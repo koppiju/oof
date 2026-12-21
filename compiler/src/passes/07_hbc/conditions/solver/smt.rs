@@ -137,16 +137,15 @@ pub(super) fn arith(op: ArithOp, a: &Int, b: &Int, r: Repr) -> Option<(String, S
         ArithOp::Add => format!("(+ {x} {y})"),
         ArithOp::Sub => format!("(- {x} {y})"),
         ArithOp::Mul => format!("(* {x} {y})"),
-        ArithOp::Div => quotient,
+        ArithOp::Div => quotient.clone(),
         // (the sign of the remainder is that of the dividend, as at run time)
         ArithOp::Rem => format!("(- {x} (* {y} {quotient}))"),
     };
     let defined = match op {
         ArithOp::Add | ArithOp::Sub | ArithOp::Mul => r.range_of(&value),
-        // (the one quotient out of range is that of the smallest value by -1)
-        ArithOp::Div => format!("(and {nonzero} {})", r.range_of(&value)),
-        // (a remainder always lies between zero and the dividend)
-        ArithOp::Rem => nonzero,
+        // (the one quotient out of range is that of the smallest value by -1, where the checked `/` and `%` both
+        // panic; a remainder itself always lies between zero and the dividend)
+        ArithOp::Div | ArithOp::Rem => format!("(and {nonzero} {})", r.range_of(&quotient)),
     };
     Some((value, defined))
 }
@@ -184,6 +183,9 @@ mod tests {
         let (value, defined) = arith(ArithOp::Div, &term("a", I8), &term("b", I8), I8).unwrap();
         assert_eq!(value, "(ite (>= a 0) (div a b) (- (div (- a) b)))");
         assert_eq!(defined, format!("(and (not (= b 0)) (<= (- 128) {value} 127))"));
+        // `-128 % -1` panics like `-128 / -1`
+        let (_, rem_defined) = arith(ArithOp::Rem, &term("a", I8), &term("b", I8), I8).unwrap();
+        assert_eq!(rem_defined, defined);
         // a constant out of the type's range, or an operand of another type, is not translated
         assert!(arith(ArithOp::Add, &term("a", U8), &Int::Const(256), U8).is_none());
         assert!(arith(ArithOp::Add, &term("a", U8), &term("b", I8), U8).is_none());

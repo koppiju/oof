@@ -444,8 +444,9 @@ u32 tile(u32 w, u32 h) {
 **Exact machine integers.** The solver reasons about the integers as the program computes them: every value lies
 in the range of its type (its width and signedness), and the arithmetic of a condition is defined only where the
 checked operation would not panic, with division truncating toward zero (see
-[Arithmetic in preconditions](#arithmetic-in-preconditions)). Checked arithmetic never wraps, so these are exactly
-the values of the machine; the solver handles them as integers with ranges rather than as bit-vectors, which lets
+[Arithmetic in preconditions](#arithmetic-in-preconditions)); `MIN / -1` and `MIN % -1` are undefined. Checked
+arithmetic never wraps, so these are exactly the values of the machine (a value the program computed without a
+check, as the condition of a parameter evaluated at entry, is exact only where its arithmetic was defined); the solver handles them as integers with ranges rather than as bit-vectors, which lets
 it relate products and quotients far more cheaply. A condition that holds for unbounded integers but not for the
 type is not proven:
 

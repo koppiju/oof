@@ -1,0 +1,14 @@
+//@ compile-fail: the precondition `a < 16` of `g` is not known to hold here
+// The product in the precondition of `f` is computed at entry without a check; with `b == 0` it may wrap (200 * 200),
+// so the solver must not conclude `a <= 15` from the range of a defined product.
+use std.io
+
+u8 g(u8 i: i < 16) { i }
+u8 f(u8 a, u8 b: b == 0 || a * a <= 100) { g(a) }
+u8 h(u8 a, u8 b) { if b == 0 { return f(a, b) }
+ 0 }
+
+u8 main() {
+    io::println(f"{h(200, 0)}")
+    0
+}

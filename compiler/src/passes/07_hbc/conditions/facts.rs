@@ -137,9 +137,12 @@ pub(crate) enum Fact {
     Le { a: Val, b: Val, k: i128, strict: bool },
     /// `a != b` (in order: built by [`Fact::ne`])
     Ne(Val, Val),
-    /// `d` holds the exact result of `a op b` (the operands of `+` and `*` in order: built by [`Fact::op`]); the
-    /// arithmetic of preconditions is known through these (`n * n` is the value of a `d = n * n` computed before)
-    Op { d: Val, op: ArithOp, a: Val, b: Val },
+    /// `d` holds the result of `a op b` (the operands of `+` and `*` in order: built by [`Fact::op`]); the arithmetic
+    /// of preconditions is known through these (`n * n` is the value of a `d = n * n` computed before). A `checked`
+    /// operation panics where the exact result does not fit its type, so `d` is the exact result; an unchecked one
+    /// (the arithmetic of a condition evaluated at entry) is exact where it is defined, which a proof of the
+    /// condition shows, but the solver does not assume it (D216)
+    Op { d: Val, op: ArithOp, a: Val, b: Val, checked: bool },
     /// the `u1` local holds whether `a op b` holds (`float`: the operands are floats)
     Cmp { c: Local, op: CmpOp, a: Val, b: Val, float: bool },
     /// the link local points to the place
@@ -161,9 +164,11 @@ impl Fact {
         if b < a { Fact::Ne(b, a) } else { Fact::Ne(a, b) }
     }
 
-    /// The fact that `d` holds `a op b`, with the operands of a commutative operator in order.
-    pub fn op(d: Val, op: ArithOp, a: Val, b: Val) -> Fact {
-        if op.commutative() && b < a { Fact::Op { d, op, a: b, b: a } } else { Fact::Op { d, op, a, b } }
+    /// The fact that `d` holds `a op b` (`checked`: see [`Fact::Op`]), with the operands of a commutative operator
+    /// in order.
+    pub fn op(d: Val, op: ArithOp, a: Val, b: Val, checked: bool) -> Fact {
+        let (a, b) = if op.commutative() && b < a { (b, a) } else { (a, b) };
+        Fact::Op { d, op, a, b, checked }
     }
 
     /// The values the fact mentions (for implied facts, those of the fact; the condition is checked separately).
@@ -189,7 +194,7 @@ impl Fact {
             Fact::Same(a, b) => Fact::same(f(a), f(b)),
             Fact::Le { a, b, k, strict } => Fact::Le { a: f(a), b: f(b), k: *k, strict: *strict },
             Fact::Ne(a, b) => Fact::ne(f(a), f(b)),
-            Fact::Op { d, op, a, b } => Fact::op(f(d), *op, f(a), f(b)),
+            Fact::Op { d, op, a, b, checked } => Fact::op(f(d), *op, f(a), f(b), *checked),
             Fact::Cmp { c, op, a, b, float } => Fact::Cmp { c: *c, op: *op, a: f(a), b: f(b), float: *float },
             Fact::Points(l, p) => Fact::Points(*l, p.clone()),
             Fact::Implied { c, value, fact } => Fact::Implied { c: *c, value: *value, fact: Box::new(fact.map_vals(f)) },
@@ -862,11 +867,11 @@ impl<'r> Facts<'r> {
                     // an unsigned remainder is below the divisor (a zero divisor panics first)
                     (BinOp::Rem, _, y) if self.is_unsigned(dest) && *y != d => {
                         let below = Fact::Le { a: d.clone(), b: y.clone(), k: -1, strict: false };
-                        let mut out = self.computed(s, d, *op, va.clone(), vb.clone(), a);
+                        let mut out = self.computed(s, d, rv, va.clone(), vb.clone());
                         out.push(below);
                         out
                     }
-                    _ => self.computed(s, d, *op, va.clone(), vb.clone(), a),
+                    _ => self.computed(s, d, rv, va.clone(), vb.clone()),
                 }
             }
             // `c = !q`: the negated comparison, and what `q` implies as implied by the other value of `c`
@@ -943,19 +948,20 @@ impl<'r> Facts<'r> {
         matches!(self.rel.kind(self.body.local(l).ty), TyKind::Bool)
     }
 
-    /// The fact `Op(d, op, a, b)` of the integer `d = a op b` (`a` is the left operand, to tell floats), unless it is
-    /// a sum or difference with a constant (which the order facts describe exactly) or of two constants; and `d` is
-    /// the same as the results of the same computation before (value numbering: the products of two preconditions
-    /// `n * n <= a.len` and `n * n <= c.len` are one value).
-    fn computed(&self, s: &State, d: Val, op: BinOp, a: Val, b: Val, left: &Operand) -> Vec<Fact> {
-        let Some(op) = ArithOp::of(op) else { return Vec::new() };
+    /// The fact `Op(d, op, a, b)` of the integer `d = a op b` (`rv`, a binary operation of the values `a` and `b`),
+    /// unless it is a sum or difference with a constant (which the order facts describe exactly) or of two constants;
+    /// and `d` is the same as the results of the same computation before (value numbering: the products of two
+    /// preconditions `n * n <= a.len` and `n * n <= c.len` are one value).
+    fn computed(&self, s: &State, d: Val, rv: &Rvalue, a: Val, b: Val) -> Vec<Fact> {
+        let (Rvalue::Binary(op, left, _) | Rvalue::UncheckedBinary(op, left, _)) = rv else { return Vec::new() };
+        let Some(op) = ArithOp::of(*op) else { return Vec::new() };
         let offset = matches!(op, ArithOp::Add | ArithOp::Sub) && b.is_const() || op == ArithOp::Add && a.is_const();
         if self.is_float(left) || offset || (a.is_const() && b.is_const()) {
             return Vec::new();
         }
-        let fact = Fact::op(d.clone(), op, a, b);
+        let fact = Fact::op(d.clone(), op, a, b, matches!(rv, Rvalue::Binary(..)));
         let earlier = s.iter().filter_map(|f| match (f, &fact) {
-            (Fact::Op { d: e, op: o, a: x, b: y }, Fact::Op { a, b, .. }) if o == &op && x == a && y == b && *e != d => {
+            (Fact::Op { d: e, op: o, a: x, b: y, .. }, Fact::Op { a, b, .. }) if o == &op && x == a && y == b && *e != d => {
                 Some(Fact::same(d.clone(), e.clone()))
             }
             _ => None,

@@ -1,0 +1,12 @@
+//@ compile-fail: the precondition `a % b == 0` of `f` is not known to hold here
+// A remainder by -1 is zero, except for the smallest value, where the checked `%` panics like the division.
+use std.io
+
+i64 f(i64 a, i64 b: a % b == 0) { a }
+i64 h(i64 a, i64 b) { if b == -1 { return f(a, b) }
+ 0 }
+
+u8 main() {
+    io::println(f"{h(-9223372036854775807 - 1, -1)}")
+    0
+}

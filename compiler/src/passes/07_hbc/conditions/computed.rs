@@ -26,7 +26,7 @@ pub(super) fn computed_facts(facts: &[Fact], known: &Known) -> Vec<Fact> {
     let mut out = Vec::new();
     let mut bounded = Vec::new();
     for f in facts {
-        let Fact::Op { d, op, a, b } = f else { continue };
+        let Fact::Op { d, op, a, b, .. } = f else { continue };
         match (known.constant(a), known.constant(b)) {
             (Some(x), Some(y)) => out.extend(op.apply(x, y).map(|v| Fact::same(d.clone(), Val::Int(v)))),
             _ if matches!(op, ArithOp::Add | ArithOp::Sub | ArithOp::Mul) => bounded.push((d, *op, a, b)),

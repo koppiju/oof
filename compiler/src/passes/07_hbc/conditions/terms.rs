@@ -91,7 +91,7 @@ fn computed_before(cx: &Facts, s: &State, known: &Known, op: ArithOp, (a, b): (&
     };
     let of_type = |d: &Val| d.place().and_then(|p| cx.rel.place_ty(&cx.body.locals, p)) == Some(ty);
     s.iter().find_map(|f| match f {
-        Fact::Op { d, op: o, a: x, b: y }
+        Fact::Op { d, op: o, a: x, b: y, .. }
             if *o == op && of_type(d) && ((same(x, a) && same(y, b)) || (op.commutative() && same(x, b) && same(y, a))) =>
         {
             Some(Affine::new(d.clone(), 0))

@@ -172,10 +172,12 @@ fn arithmetic_preconditions_are_proven_by_computations_before_the_call() {
          u8 main() {{ 0 }}"
     ));
     rejected(&format!("{SUM}i64 f([]i64 a, usize n) {{ sum(a, n) }}\nu8 main() {{ 0 }}"), "`n * n <= a.len` of `sum` is not known");
-    // the product of other values is another one; the solver relates them (D216): `(n - 1) * (n - 1) <= n * n`
-    proven(&format!(
-        "{SUM}i64 f([]i64 a: n * n <= a.len, usize n) {{ if n > 1 {{ sum(a, n - 1) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"
-    ));
+    // the product of other values is another one; the solver could relate them (`(n - 1) * (n - 1) <= n * n`), but
+    // the product of the own precondition is computed unchecked at entry, and the solver does not take it as exact
+    rejected(
+        &format!("{SUM}i64 f([]i64 a: n * n <= a.len, usize n) {{ if n > 1 {{ sum(a, n - 1) }} else {{ 0 }} }}\nu8 main() {{ 0 }}"),
+        "is not known to hold",
+    );
     rejected(
         &format!("{SUM}i64 f([]i64 a: n * n <= a.len, usize n) {{ sum(a, n + 1) }}\nu8 main() {{ 0 }}"),
         "is not known to hold",

@@ -56,6 +56,24 @@ fn arithmetic_is_checked_at_the_width_of_its_type() {
     rejected(&program(square, "i8 f(i8 y) { if y >= -12 && y <= 11 { sq(y) } else { 0 } }"), UNPROVEN);
 }
 
+/// The smallest signed value divided by -1 panics, and so does its remainder: a condition with `%` holds only where
+/// that cannot happen.
+#[test]
+fn the_smallest_value_by_minus_one_is_undefined() {
+    let divides = "i64 exact(i64 a, i64 b: a % b == 0) { a }\n";
+    rejected(&program(divides, "i64 f(i64 a, i64 b) { if b == -1 { exact(a, b) } else { 0 } }"), UNPROVEN);
+    let src = program(divides, "i64 f(i64 a, i64 b) { if b == -1 && a > 0 { exact(a, b) } else { 0 } }");
+    assert_eq!(solver_proofs(&src).len(), 1);
+}
+
+/// Only checked arithmetic yields facts about its exact result: the arithmetic of a condition evaluated at entry
+/// may wrap where another disjunct makes the condition hold (`a * a` with `b == 0`), so it bounds nothing.
+#[test]
+fn unchecked_arithmetic_bounds_nothing() {
+    let small = "u8 g(u8 i: i < 16) { i }\nu8 f(u8 a, u8 b: b == 0 || a * a <= 100) { g(a) }\n";
+    rejected(&program(small, "u8 h(u8 a) { f(a, 0) }"), UNPROVEN);
+}
+
 /// The solver refutes an obligation whose condition contradicts the facts: no square is 2.
 #[test]
 fn contradicted_obligations_are_refuted() {

@@ -262,10 +262,13 @@ impl<'a, 'r> Translation<'a, 'r> {
             // (integer facts are never strict; a strict one is about floats)
             Fact::Le { a, b, k, strict: false } => Some(smt::compare(CmpOp::Le, &self.int(a)?, &self.int(b)?, *k)),
             Fact::Ne(a, b) => Some(smt::compare(CmpOp::Ne, &self.int(a)?, &self.int(b)?, 0)),
-            Fact::Op { d, op, a, b } => {
+            // a checked operation is defined where it was reached; an unchecked one may have wrapped, and then
+            // its result says nothing about the exact one
+            Fact::Op { d, op, a, b, checked } => {
                 let Some(Int::Term(d, r)) = self.int(d) else { return None };
                 let (value, defined) = smt::arith(*op, &self.int(a)?, &self.int(b)?, r)?;
-                Some(format!("(and {defined} (= {d} {value}))"))
+                let connective = if *checked { "and" } else { "=>" };
+                Some(format!("({connective} {defined} (= {d} {value}))"))
             }
             Fact::Cmp { c, op, a, b, float: false } => {
                 let holds = smt::compare(*op, &self.int(a)?, &self.int(b)?, 0);
