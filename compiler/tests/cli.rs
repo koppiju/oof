@@ -439,11 +439,14 @@ fn static_stack_forbids_stack_checks() {
     assert!(stderr.contains("error: a proven stack bound forbids the runtime stack check P0001 in `even`"), "{stderr}");
     assert!(stderr.contains("note: `even` would check the stack here, when it is entered"), "{stderr}");
     assert!(stderr.contains("hint: bound the depth with a parameter"), "{stderr}");
-    let (code, _, stderr) = build_program("stack_bounded_recursion", &["--static-stack"]);
-    if stack_bounds_available() {
-        assert_eq!(code, Some(0), "{stderr}");
-    } else {
-        assert!(stderr.contains("hint: build with GCC"), "{stderr}");
+    // a depth bounded by a parameter, and one bounded by a cursor measure over fields
+    for program in ["stack_bounded_recursion", "stack_measure_bounded"] {
+        let (code, _, stderr) = build_program(program, &["--static-stack"]);
+        if stack_bounds_available() {
+            assert_eq!(code, Some(0), "{program}: {stderr}");
+        } else {
+            assert!(stderr.contains("hint: build with GCC"), "{program}: {stderr}");
+        }
     }
 }
 

@@ -64,6 +64,59 @@ u32 depth(&Tree t, u32 fuel: fuel <= 64) {
 The precondition is proven at every call from outside (`depth(root, 64)`), like every precondition. A depth of more
 than 65536 does not count as bounded.
 
+### Measures over fields
+
+*Since 0.2.3, preview.* A recursive descent parser does not count down a parameter: its functions pass on a link to a
+token stream and consume tokens. The compiler infers such a *cursor* measure: a struct reached through a link
+parameter with an unsigned position field `pos` and a sequence field `seq` (a growable array or a slice), measured by
+`seq.len - pos`. The recursion of a group of functions that call each other (or of one function) is bounded by it if
+
+- every call within the group passes on the link the caller received, unchanged, at the same parameter of the
+  callee (a copy of the link is fine, another stream is not);
+- `pos` only grows and `seq.len` never changes while the recursion runs: every write of `pos` through the link is
+  `pos += c` (checked, so it cannot wrap), and nothing else writes `pos` or resizes or replaces `seq` — not through
+  the link, not in a function the link is passed to, not through another link that may point to the same struct
+  (the compiler knows by type what a call may change), not by foreign code. Elements of
+  `seq` and other fields may change;
+- every cycle of calls within the group contains a *consuming* call: one made after `pos` grew since the caller was
+  entered, at a point where `pos <= seq.len` is known — after a test (`if s.at >= s.toks.len { return .. }`), after
+  an access `seq[pos]` (which is checked or proven in bounds) followed by `pos += 1`, or after a call of a function
+  that keeps it.
+
+Along a chain of nested calls, `pos` is then larger at each consuming call than at the one before and at most
+`seq.len`, so a chain makes at most `seq.len - pos` consuming calls, and between two of them every function of the
+group is active at most once. A precondition `seq.len <= n` of the functions through which the group is entered
+bounds the depth: at most `n + 1` *rounds*, each with one activation of every function of the group, and the frames of
+all of them count `n + 1` times in the bound.
+
+```oof
+struct Stream(usize at, [Tok] toks)
+
+u32 expr(&mut Stream s: s.toks.len <= 1000) {
+    t := term(s)                                     // consumes nothing yet: not a consuming call
+    if s.at >= s.toks.len { return t }
+    if Tok::Plus = s.toks[s.at] {
+        s.at += 1                                    // at <= toks.len: s.at < s.toks.len before
+        return t + expr(s)                           // a consuming call
+    }
+    t
+}
+
+u32 term(&mut Stream s: s.toks.len <= 1000) {
+    if s.at >= s.toks.len { return 0 }
+    if Tok::Num(n) = s.toks[s.at] { s.at += 1
+        return n }
+    if Tok::Open = s.toks[s.at] { s.at += 1
+        return expr(s) }                             // a consuming call: the cycle expr -> term -> expr has one
+    0
+}
+```
+
+Neither function checks the stack: the depth is at most 1001 rounds of `expr` and `term`. Without the
+preconditions the recursion still has a depth bounded by the input, `s.toks.len - s.at`, but no bound known when the
+program is built, and the functions keep their stack checks. Calls through function pointers, trait objects and
+closures that the compiler cannot resolve to a function are not followed: a recursion through them keeps its check.
+
 ## Stack checks
 
 Every other cycle of calls keeps one **stack check** (`P`): the function through which the cycle is entered
@@ -87,8 +140,8 @@ down (walk.oof:8)
   P0001  check           stack           walk.oof:8:5
          `down` calls itself, and the compiler cannot bound how deep the recursion goes
          What is checked: when the function is entered, the program checks at run time that enough stack remains for everything that runs before the next such check. If not, the program panics instead of overflowing the stack.
-         Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has one, and no parameter of the function gets smaller in every recursive call below a known bound.
-         How to remove it: bound the depth with a parameter: an unsigned integer with a precondition (`u32 depth: depth <= 64`) that every recursive call passes as `depth - 1`; or replace the recursion by a loop with an explicit work list.
+         Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has one, and no measure with a known bound gets smaller in every recursive call: neither a parameter nor a cursor over the fields behind a link (`s.toks.len - s.at`).
+         How to remove it: bound the depth with a parameter: an unsigned integer with a precondition (`u32 depth: depth <= 64`) that every recursive call passes as `depth - 1`; or by a cursor that the functions pass on by link and consume before every recursive call (`s.at += 1` after testing `s.at < s.toks.len`), with a precondition that bounds the sequence (`s.toks.len <= 4096`); or replace the recursion by a loop with an explicit work list.
 ```
 
 Destroying a value counts as a call of the destructor of every type it can contain (through owners, growable arrays
@@ -138,5 +191,6 @@ checks pass and the guard page of the system is the only protection.
 
 - Recursion through `extern` code (a C function calling back into the program) is not modelled; an `extern` call
   counts with the allowance only.
-- A depth is proven only for a function that calls itself directly with `p - c`; mutual recursion, and measures the
-  range analysis knows, keep their check.
+- A depth is proven by a parameter only for a function that calls itself directly with `p - c`; mutual recursion
+  needs a cursor measure. Measures the range analysis knows (`hi - lo` of two parameters) and recursion over the
+  shape of data (a tree walk) keep their check.

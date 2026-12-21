@@ -51,13 +51,16 @@ pub struct CycleCall {
     pub destroys: Option<DefId>,
 }
 
-/// A function that calls itself with a decreasing, bounded parameter.
+/// A recursion with a proven depth: functions that call each other (or one function that calls itself) with a
+/// measure that shrinks on every cycle of calls and has a known bound.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundedRecursion {
-    pub func: DefId,
-    /// the name of the decreasing parameter
-    pub param: String,
-    /// the largest number of activations of `func` that can be nested
+    /// the functions of the recursion, by definition order
+    pub funcs: Vec<DefId>,
+    /// the measure as written in the source: a parameter (`fuel`), or a cursor (`ts.tokens.len - ts.pointer`)
+    pub measure: String,
+    /// the largest number of nested *rounds*: in each round every function of `funcs` has at most one activation
+    /// (for one function, the largest number of its nested activations)
     pub depth: u64,
 }
 

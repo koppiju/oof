@@ -31,9 +31,11 @@
 //! back into the path of the search. Every cycle contains such an edge, so the heads cut every cycle. The search
 //! visits functions and callees in the order of their definitions: the result does not depend on hash order.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::types::TypeRel;
+use super::writes;
+use crate::utils::graph;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
@@ -46,6 +48,8 @@ use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
+
+mod measure;
 
 /// The deepest recursion that counts as bounded: a larger bound exists, but no stack is sized for it.
 pub const MAX_PROVEN_DEPTH: u64 = 1 << 16;
@@ -103,28 +107,71 @@ pub(crate) fn plan(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> StackPlan 
             }
         }
     }
-    for (def, body) in bodies {
-        // a self-call through a pointer or a destruction is not seen by the proof
-        if graph[def].get(def).is_none_or(|call| call.through_pointer || call.destroys.is_some()) {
-            continue;
-        }
-        if let Some((param, depth)) = decreasing_parameter(rel, body) {
-            graph.get_mut(def).expect("every body has a node").remove(def);
-            out.bounded.push(BoundedRecursion { func: *def, param, depth });
-        }
-    }
-    out.bounded.sort_by_key(|b| b.func);
     let roots = typed.main.iter().chain(&out.contexts).copied().collect::<Vec<_>>();
+    out.bounded = bound_recursions(rel, bodies, &mut graph, &roots, &out.pointer_targets);
     out.checks = cycle_heads(&graph, &roots);
-    // the check of a function that is also the head of another cycle covers its own recursion as well
-    let checked: Vec<DefId> = out.checks.iter().map(|c| c.func).collect();
-    out.bounded.retain(|b| !checked.contains(&b.func));
     for check in &mut out.checks {
         // the name of a declared function; a lifted one (a lambda, a `context` block) has its body only
         let declared = ((check.func.0 as usize) < program.defs.len()).then(|| program.def(check.func).span);
         check.span = declared.unwrap_or(bodies[&check.func].span);
     }
     out
+}
+
+/// The recursions of `graph` with a proven depth: the strongly connected components of the call graph whose depth
+/// a decreasing parameter ([`decreasing_parameter`], one function) or a cursor measure ([`measure::prove`]) bounds.
+/// Their calls among each other are removed from `graph`, so that no stack check cuts them. A component with a
+/// call through a pointer or a destruction among its own functions is not seen by the proofs; one entered through
+/// a function pointer (a member is in `pointer_targets`) has no bound from preconditions.
+fn bound_recursions(
+    rel: &TypeRel,
+    bodies: &FxHashMap<DefId, Body>,
+    graph: &mut BTreeMap<DefId, Edges>,
+    roots: &[DefId],
+    pointer_targets: &BTreeSet<DefId>,
+) -> Vec<BoundedRecursion> {
+    let nodes: Vec<DefId> = graph.keys().copied().collect();
+    let index = |f: &DefId| nodes.binary_search(f).expect("every callee has a node");
+    let succ: Vec<Vec<usize>> = nodes.iter().map(|f| graph[f].keys().map(index).collect()).collect();
+    let foreign = std::cell::OnceCell::new();
+    let mut out = Vec::new();
+    for component in graph::components(&succ) {
+        let mut funcs: Vec<DefId> = component.iter().map(|i| nodes[*i]).collect();
+        funcs.sort();
+        let inner = |f: &DefId| graph[f].iter().filter(|(g, _)| funcs.contains(g)).map(|(_, c)| *c).collect::<Vec<_>>();
+        let calls: Vec<Call> = funcs.iter().flat_map(inner).collect();
+        if calls.is_empty() || calls.iter().any(|c| c.through_pointer || c.destroys.is_some()) {
+            continue;
+        }
+        let decreasing = match funcs.as_slice() {
+            [f] => bodies.get(f).and_then(|body| decreasing_parameter(rel, body)),
+            _ => None,
+        };
+        let bounded = decreasing.or_else(|| {
+            let entered = entry_functions(graph, &funcs, roots);
+            if funcs.iter().any(|f| pointer_targets.contains(f)) {
+                return None;
+            }
+            let foreign = foreign.get_or_init(|| writes::foreign_effects(rel, bodies));
+            let measured = measure::prove(rel, bodies, foreign, &funcs, &entered)?;
+            let rounds = measured.bound?.checked_add(1)?;
+            let activations = rounds.checked_mul(funcs.len() as u64)?;
+            (activations <= MAX_PROVEN_DEPTH).then(|| (measured.describe(rel, bodies), rounds))
+        });
+        let Some((measure, depth)) = bounded else { continue };
+        for f in &funcs {
+            graph.get_mut(f).expect("every function has a node").retain(|g, _| !funcs.contains(g));
+        }
+        out.push(BoundedRecursion { funcs, measure, depth });
+    }
+    out.sort_by(|a, b| a.funcs.cmp(&b.funcs));
+    out
+}
+
+/// The functions of `component` through which it is entered: the roots among them and those called from outside.
+fn entry_functions(graph: &BTreeMap<DefId, Edges>, component: &[DefId], roots: &[DefId]) -> Vec<DefId> {
+    let called_from_outside = |f: &DefId| graph.iter().any(|(caller, edges)| !component.contains(caller) && edges.contains_key(f));
+    component.iter().filter(|f| roots.contains(f) || called_from_outside(f)).copied().collect()
 }
 
 /// The values `body` destroys: where, and their types. Destruction is explicit in the MIR (`Drop`, `DestroyGroup`);
@@ -265,7 +312,7 @@ fn decreasing_parameter(rel: &TypeRel, body: &Body) -> Option<(String, u64)> {
         .collect();
     body.args().enumerate().find_map(|(index, param)| {
         let TyKind::Int(int) = typed.types.kind(body.local(param).ty) else { return None };
-        if int.is_signed() || changeable.contains(&param) || writes(body, param) != 0 {
+        if int.is_signed() || changeable.contains(&param) || local_writes(body, param) != 0 {
             return None;
         }
         let decreases =
@@ -279,9 +326,10 @@ fn decreasing_parameter(rel: &TypeRel, body: &Body) -> Option<(String, u64)> {
     })
 }
 
-/// The number of statements and calls of `body` that write the whole local `local` or a part of it.
-fn writes(body: &Body, local: Local) -> usize {
-    let hits = |place: &Place| place.global.is_none() && place.local == local;
+/// The number of statements and calls of `body` that write the whole local `local` or a part of it (a place behind
+/// a link the local holds is not a part of it).
+pub(super) fn local_writes(body: &Body, local: Local) -> usize {
+    let hits = |place: &Place| place.global.is_none() && place.local == local && !place.has_deref();
     let assigned = body.blocks.iter().flat_map(|bb| &bb.statements).filter(|st| match &st.kind {
         StatementKind::Assign(place, _) | StatementKind::SetNone(place) => hits(place),
         _ => false,
@@ -299,7 +347,7 @@ fn is_decrement(body: &Body, changeable: &FxHashSet<Local>, arg: &Operand, param
     let Some(temp) = arg.place().and_then(Place::whole_local) else {
         return false;
     };
-    if writes(body, temp) != 1 || changeable.contains(&temp) {
+    if local_writes(body, temp) != 1 || changeable.contains(&temp) {
         return false;
     }
     body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| match &st.kind {

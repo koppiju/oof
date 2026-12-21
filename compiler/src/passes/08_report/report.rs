@@ -146,8 +146,9 @@ pub fn build(
         items.entry(item).or_default().push(((position, stack::CODE as u8, 0), entry));
     }
     // a function's stack check is a runtime operation like the others: a recursion proven bounded eliminates it
-    summary.instrumented += stack_plan.checks.len() + stack_plan.bounded.len();
-    summary.eliminated += stack_plan.bounded.len();
+    let proven: usize = stack_plan.bounded.iter().map(|b| b.funcs.len()).sum();
+    summary.instrumented += stack_plan.checks.len() + proven;
+    summary.eliminated += proven;
     // the checks of integer operations are no instrumentation sites: they are counted among the checks only
     if contents.arithmetic {
         let own = |f| checked_operations::is_own(program, f);

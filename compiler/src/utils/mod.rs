@@ -6,6 +6,7 @@ pub mod diag;
 pub mod format_spec;
 pub mod formatter;
 pub mod fx_hash;
+pub mod graph;
 pub mod items;
 pub mod suggest;
 pub mod timing;

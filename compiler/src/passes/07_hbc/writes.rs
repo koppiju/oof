@@ -224,6 +224,19 @@ pub(crate) fn summaries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summa
 
 /// What a body itself (without its callees) may change of its callers' lengths.
 fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
+    effects_except(rel, body, foreign, &|_| false)
+}
+
+/// What a body itself (without its callees) may change of its callers' lengths and values, leaving out the writes
+/// of the places `skip` accepts (and the resizing of the arrays there): a caller that accounts for those writes
+/// itself (the measures of recursions, `stack::measure`) asks for the effect of everything else. `foreign` is the
+/// effect of foreign code ([`foreign_effects`]).
+pub(crate) fn effects_except(
+    rel: &TypeRel,
+    body: &Body,
+    foreign: &Writes,
+    skip: &dyn Fn(&Place) -> bool,
+) -> Option<Writes> {
     let lengths = Lengths::new(rel, body);
     let mut out = Writes::default();
     for bb in &body.blocks {
@@ -239,12 +252,13 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
                 StatementKind::SetNone(p) => vec![p],
                 _ => destroyed_places(&st.kind).map(|(ps, _)| ps.iter().collect()).unwrap_or_default(),
             };
-            for p in written.into_iter().filter(|p| lengths.through_pointer(p) || p.global.is_some()) {
+            let reaches_caller = |p: &&Place| (lengths.through_pointer(p) || p.global.is_some()) && !skip(p);
+            for p in written.into_iter().filter(reaches_caller) {
                 written_through_link(rel, body, &lengths, foreign, p, &mut out)?;
             }
         }
         let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
-        if lengths.through_pointer(destination) || destination.global.is_some() {
+        if (lengths.through_pointer(destination) || destination.global.is_some()) && !skip(destination) {
             written_through_link(rel, body, &lengths, foreign, destination, &mut out)?;
         }
         match callee {
@@ -252,7 +266,7 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
             Callee::Intrinsic { kind: kind @ (Intrinsic::Push | Intrinsic::Pop), .. } => {
                 let resize = lengths.resize(callee, args)?;
                 let buffer = resize.buffer()?;
-                if lengths.through_pointer(buffer) || buffer.global.is_some() {
+                if (lengths.through_pointer(buffer) || buffer.global.is_some()) && !skip(buffer) {
                     let ty = rel.place_ty(&body.locals, buffer)?;
                     // a push keeps the elements there are (but may move them: the array's handle changes); after
                     // a pop, a push puts another element (with other arrays and pointers in it) where the last one was
@@ -294,7 +308,7 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
 /// mutable slices, owners and the elements of growable arrays: each value there may be replaced ([`replaced`]).
 /// The values are known by type: those of the places a raw address is taken of, and the targets of the links,
 /// slices and pointers converted to or from raw pointers.
-fn foreign_effects(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Writes {
+pub(crate) fn foreign_effects(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Writes {
     let mut memory: Vec<TyId> = Vec::new();
     let externs = rel.tcx.typed.fns.iter().filter(|(f, sig)| sig.is_extern && !bodies.contains_key(f));
     for (_, sig) in externs {

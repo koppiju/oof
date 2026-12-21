@@ -1,0 +1,49 @@
+//@ run
+//@ report: 1 check (1 arithmetic)
+// A recursive descent parser whose functions pass on a link to the token stream: `toks.len - at` shrinks on every
+// cycle of calls (each cycle consumes a token) and never grows, and the preconditions bound the length of the
+// stream, so the depth of the recursion is proven and no function checks the stack (book: hbc/stack.md, "Measures
+// over fields").
+use std.io
+
+@copy
+enum Tok(Num(u32), Plus, Open, Close)
+
+struct Stream(usize at, [Tok] toks)
+
+// expr := term ('+' expr)?
+u32 expr(&mut Stream s: s.toks.len <= 1000) {
+    t := term(s)
+    if s.at >= s.toks.len { return t }
+    if Tok::Plus = s.toks[s.at] {
+        s.at += 1
+        return t + expr(s)
+    }
+    t
+}
+
+// term := number | '(' expr ')'
+u32 term(&mut Stream s: s.toks.len <= 1000) {
+    if s.at >= s.toks.len { return 0 }
+    if Tok::Num(n) = s.toks[s.at] {
+        s.at += 1
+        return n
+    }
+    if Tok::Open = s.toks[s.at] {
+        s.at += 1
+        v := expr(s)
+        if s.at < s.toks.len { s.at += 1 }
+        return v
+    }
+    0
+}
+
+u8 main() {
+    // 1 + (2 + (3 + 4)) + 5
+    toks := new [Tok::Num(1), Tok::Plus, Tok::Open, Tok::Num(2), Tok::Plus, Tok::Open, Tok::Num(3), Tok::Plus,
+        Tok::Num(4), Tok::Close, Tok::Close, Tok::Plus, Tok::Num(5)]
+    mut s := Stream(0, toks)
+    if s.toks.len > 1000 { return 1 }
+    io::println(f"{expr(&mut s)}")
+    0
+}

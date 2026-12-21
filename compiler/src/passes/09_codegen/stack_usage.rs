@@ -8,7 +8,8 @@
 //! - a call of a function that checks the stack ([`Symbols::checked`]) needs only the frame of that function: the
 //!   check passes only if the *reserve* remains below that frame, and the reserve is the largest need of a checking
 //!   function ([`analyze`]);
-//! - a function whose recursion depth is proven ([`Symbols::depths`]) needs its frame once per activation;
+//! - a recursion whose depth is proven ([`Symbols::recursions`]) needs the frames of all its functions once per
+//!   round (in a round every function of the recursion has at most one activation);
 //! - a function the C compiler did not compile (the C library, `extern` functions) needs the allowance
 //!   [`EXTERNAL_FRAMES`];
 //! - every other cycle, a frame of unbounded size and a call through a pointer with unknown targets have no bound
@@ -74,8 +75,8 @@ pub(crate) fn context_symbol(func: DefId) -> String {
 pub struct Symbols {
     /// the functions that check the stack when they are entered
     pub checked: BTreeSet<String>,
-    /// the largest number of nested activations of the functions whose recursion is proven bounded
-    pub depths: BTreeMap<String, u64>,
+    /// the recursions whose depth is proven: their functions, with the largest number of nested rounds
+    pub recursions: Vec<(BTreeSet<String>, u64)>,
     /// the functions a call through a pointer in the program may reach
     pub pointer_targets: BTreeSet<String>,
     /// the contexts: entry function, bound constant and the name shown in reports
@@ -95,7 +96,7 @@ impl Symbols {
     pub fn of(plan: &StackPlan, shown: &dyn Fn(DefId) -> String) -> Symbols {
         Symbols {
             checked: plan.checks.iter().map(|c| body_symbol(c.func)).collect(),
-            depths: plan.bounded.iter().map(|b| (body_symbol(b.func), b.depth)).collect(),
+            recursions: plan.bounded.iter().map(|b| (b.funcs.iter().map(|f| body_symbol(*f)).collect(), b.depth)).collect(),
             pointer_targets: plan.pointer_targets.iter().map(|f| body_symbol(*f)).collect(),
             contexts: plan
                 .contexts
@@ -272,12 +273,10 @@ impl Needs<'_> {
         if frame.dynamic {
             return Err(Unbounded::DynamicFrame(function_name(node).to_string()));
         }
-        // the copies of a function with a proven depth: together they hold one activation
-        let depth = self.symbols.depths.get(function_name(node)).copied();
-        let group: Vec<&String> = match depth {
-            Some(_) => frames.named(function_name(node)),
-            None => vec![],
-        };
+        // the copies of the functions of a recursion with a proven depth: together they hold one round
+        let recursion = self.symbols.recursions.iter().find(|(funcs, _)| funcs.contains(function_name(node)));
+        let depth = recursion.map(|(_, depth)| *depth);
+        let group: Vec<&String> = recursion.map_or_else(Vec::new, |(funcs, _)| funcs.iter().flat_map(|f| frames.named(f)).collect());
         let mut own = frame.bytes.unwrap_or(0);
         let mut callees: BTreeSet<&String> = frame.callees.iter().collect();
         if let Some(depth) = depth {
@@ -439,10 +438,11 @@ mod tests {
         frames
     }
 
-    fn symbols(checked: &[&str], depths: &[(&str, u64)]) -> Symbols {
+    fn symbols(checked: &[&str], recursions: &[(&[&str], u64)]) -> Symbols {
+        let functions = |fs: &[&str]| fs.iter().map(|s| s.to_string()).collect();
         Symbols {
             checked: checked.iter().map(|s| s.to_string()).collect(),
-            depths: depths.iter().map(|(s, d)| (s.to_string(), *d)).collect(),
+            recursions: recursions.iter().map(|(fs, d)| (functions(fs), *d)).collect(),
             ..Symbols::default()
         }
     }
@@ -516,8 +516,22 @@ mod tests {
             ("oof_f_1.part.0", "oof_f_1"),
             ("oof_f_1.part.0", "leaf"),
         ]);
-        let stack = analyze(&frames, &symbols(&[], &[("oof_f_1", 10)]));
+        let stack = analyze(&frames, &symbols(&[], &[(&["oof_f_1"], 10)]));
         assert_eq!(stack.entries[0].bytes, Some(16 + 10 * (48 + 32) + 100));
+        assert!(stack.proven());
+    }
+
+    #[test]
+    fn a_proven_mutual_recursion_needs_the_frames_of_all_its_functions_per_round() {
+        let frames = call_graph(&[("main", 16), ("oof_f_1", 48), ("oof_f_2", 32), ("leaf", 100), ("other", 200)], &[
+            ("main", "oof_f_1"),
+            ("oof_f_1", "oof_f_2"),
+            ("oof_f_2", "oof_f_1"),
+            ("oof_f_2", "leaf"),
+            ("main", "other"),
+        ]);
+        let stack = analyze(&frames, &symbols(&[], &[(&["oof_f_1", "oof_f_2"], 4)]));
+        assert_eq!(stack.entries[0].bytes, Some(16 + 4 * (48 + 32) + 100));
         assert!(stack.proven());
     }
 

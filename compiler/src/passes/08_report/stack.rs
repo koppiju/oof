@@ -20,8 +20,10 @@ const CHECKED: &str = "What is checked: when the function is entered, the progra
                        instead of overflowing the stack.";
 
 const HINT: &str = "bound the depth with a parameter: an unsigned integer with a precondition (`u32 depth: depth <= \
-                    64`) that every recursive call passes as `depth - 1`; or replace the recursion by a loop with an \
-                    explicit work list.";
+                    64`) that every recursive call passes as `depth - 1`; or by a cursor that the functions pass on by \
+                    link and consume before every recursive call (`s.at += 1` after testing `s.at < s.toks.len`), with \
+                    a precondition that bounds the sequence (`s.toks.len <= 4096`); or replace the recursion by a loop \
+                    with an explicit work list.";
 
 const DESTRUCTION_HINT: &str = "destroy the value outside of the destructor (for example, move it out to the \
                                  code that destroys the receiver), so that destroying one value runs the destructor \
@@ -89,11 +91,14 @@ fn why_unproven(check: &StackCheck) -> &'static str {
         }
         (false, false, 0 | 1) => {
             "Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has \
-             one, and no parameter of the function gets smaller in every recursive call below a known bound."
+             one, and no measure with a known bound gets smaller in every recursive call: neither a parameter nor a \
+             cursor over the fields behind a link (`s.toks.len - s.at`)."
         }
         (false, false, _) => {
             "Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has \
-             one, and the compiler proves the depth only of a function that calls itself directly."
+             one, and no measure with a known bound gets smaller on every cycle of these calls (the depth of \
+             mutual recursion is proven only by a cursor over the fields behind a link the functions pass on, \
+             `s.toks.len - s.at`)."
         }
     }
 }

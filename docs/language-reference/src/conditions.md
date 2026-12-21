@@ -235,6 +235,16 @@ bounds analysis recognizes later computations of the same value and bounds row-m
 `n * n <= m.len`, an unsigned `i * n + j` with `i < n` and `j < n` is below `n * n`, so `m[i * n + j]` needs no
 bounds check and neither `i * n` nor the sum can overflow.
 
+### Preconditions that bound recursion
+
+A precondition that bounds a parameter also bounds the depth of a recursion that counts it down
+([the stack](hbc/stack.md#recursion-with-a-proven-depth)): `u32 depth(&Tree t, u32 fuel: fuel <= 64)` nests at most
+65 activations. *Since 0.2.3, preview:* a precondition on the length of a sequence behind a link parameter bounds a
+recursion whose functions pass the link on and consume a cursor into the sequence
+([measures over fields](hbc/stack.md#measures-over-fields)): with `u32 expr(&mut Stream s: s.toks.len <= 1000)`, a
+recursive descent parser over `s.toks` nests at most 1001 rounds of its functions. The measure itself
+(`s.toks.len - s.at`) is inferred; only its bound is written.
+
 ### Function types
 
 Preconditions are part of a function's type: `div` above has the type `fn f32 (f32 a, f32 b: b != 0)`. The parameter

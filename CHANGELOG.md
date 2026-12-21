@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Recursion measures over fields (0.2.3 preview): the stack plan bounds the depth of a recursion — also a mutual
+  one — by a cursor that its functions pass on by link, `seq.len - pos` for a position and a sequence in the struct
+  behind a link parameter (`s.toks.len - s.at` in a recursive descent parser). The measure is inferred: every call
+  within the recursion passes the link on, `pos` only grows (`pos += c`) and nothing resizes `seq` (checked through
+  the link, in the functions it is passed to and, by type, through every other link), and every cycle of calls has a
+  call made after consuming, where `pos <= seq.len` is known. A precondition `s.toks.len <= n` bounds the depth by
+  `n + 1` rounds of the recursion's functions, so they need no stack check `P`.
 - The solver tier of conditions (D216, 0.2.6 preview): an obligation that the compiler's facts neither prove nor
   refute goes to the SMT solver z3, with the facts at its point. It reasons about the machine integers exactly
   (every value in the range of its type, arithmetic defined only where the checked operation does not panic), so

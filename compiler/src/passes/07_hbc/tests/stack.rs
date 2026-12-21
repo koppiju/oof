@@ -8,10 +8,11 @@ fn checks(o: &Out) -> Vec<(String, Vec<String>)> {
     o.hbc.stack.checks.iter().map(|c| (name(&c.func), c.cycle.iter().map(name).collect())).collect()
 }
 
-/// The functions of `o` with a proven depth: name, parameter, depth.
+/// The recursions of `o` with a proven depth: the names of their functions (joined by `+`), measure, depth.
 fn bounded(o: &Out) -> Vec<(String, String, u64)> {
-    let bounded = o.hbc.stack.bounded.iter();
-    bounded.map(|b| (o.program.defs.get(b.func).name.clone(), b.param.clone(), b.depth)).collect()
+    let name = |f: &DefId| o.program.defs.get(*f).name.clone();
+    let names = |fs: &[DefId]| fs.iter().map(name).collect::<Vec<_>>().join("+");
+    o.hbc.stack.bounded.iter().map(|b| (names(&b.funcs), b.measure.clone(), b.depth)).collect()
 }
 
 #[test]
@@ -208,4 +209,131 @@ fn a_destructor_that_destroys_other_values_needs_no_check() {
          u8 main() { n := new Node(1)\n 0 }",
     );
     assert!(checks(&o).is_empty());
+}
+
+/// A token stream with a cursor, as recursive descent parsers use it.
+const STREAM: &str = "@copy\nenum Tok(Num(u32), Plus, Open, Close)\nstruct Stream(usize at, [Tok] toks)\n";
+
+/// `STREAM` with the functions `funcs` and a `main` that runs `items` on a stream of three tokens (of at most 100).
+fn stream_program(funcs: &str) -> String {
+    format!(
+        "{STREAM}{funcs}\nu8 main() {{\n mut s := Stream(0, new [Tok::Num(1), Tok::Plus, Tok::Num(2)])\n \
+         if s.toks.len > 100 {{ return 1 }}\n items(&mut s) as u8\n}}"
+    )
+}
+
+/// `items`, which sums the numbers of the stream: it calls itself after consuming a token, `step` says how. The
+/// precondition bounds the length of the stream.
+fn items(step: &str) -> String {
+    stream_program(&format!(
+        "u32 items(&mut Stream s: s.toks.len <= 100) {{\n\
+         if s.at >= s.toks.len {{ return 0 }}\n\
+         if Tok::Num(n) = s.toks[s.at] {{ s.at += 1\n return n + items(s) }}\n\
+         {step}\n items(s)\n}}"
+    ))
+}
+
+/// Asserts that `o` compiled without errors and needs no stack check.
+fn assert_unchecked(o: &Out) {
+    let errors: Vec<&str> = o.hbc.diags.iter().map(|d| d.msg.as_str()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(checks(o).is_empty(), "{:?}", checks(o));
+}
+
+/// Asserts that the recursion of `o` keeps its stack check: no cursor bounds it.
+fn assert_checked(o: &Out, why: &str) {
+    assert_eq!(checks(o).len(), 1, "{why}");
+    assert!(bounded(o).is_empty(), "{why}");
+}
+
+#[test]
+fn a_cursor_with_a_bounded_sequence_bounds_the_depth() {
+    let o = run(&items("s.at += 1"));
+    assert_unchecked(&o);
+    assert_eq!(bounded(&o), vec![("items".to_string(), "s.toks.len - s.at".to_string(), 101)]);
+}
+
+#[test]
+fn a_helper_that_consumes_keeps_the_bound() {
+    // `skip` grows the position only after a test, so `at <= toks.len` holds when it returns
+    let skip = "u0 skip(&mut Stream s) { if s.at < s.toks.len { s.at += 1 } }\n";
+    let o = run(&format!("{skip}{}", items("skip(s)\n if s.at > s.toks.len { return 0 }")));
+    // `skip` may not consume: the call after it is not a consuming one
+    assert_checked(&o, "skip may leave the position unchanged");
+    let advance = "u0 advance(&mut Stream s) { s.at += 1 }\n";
+    let o = run(&format!("{advance}{}", items("advance(s)\n if s.at > s.toks.len { return 0 }")));
+    assert_unchecked(&o);
+}
+
+#[test]
+fn mutual_recursion_through_a_cursor_is_bounded_by_its_consuming_calls() {
+    // expr -> term -> atom -> (after `(`) expr: only the last call consumes, and every cycle passes it
+    let funcs = "u32 expr(&mut Stream s: s.toks.len <= 50) { t := term(s)\n if s.at >= s.toks.len { return t }\n \
+                 if Tok::Plus = s.toks[s.at] { s.at += 1\n return t + expr(s) }\n t }\n\
+                 u32 term(&mut Stream s: s.toks.len <= 50) { atom(s) }\n\
+                 u32 atom(&mut Stream s: s.toks.len <= 50) {\n if s.at >= s.toks.len { return 0 }\n\
+                 if Tok::Num(n) = s.toks[s.at] { s.at += 1\n return n }\n\
+                 if Tok::Open = s.toks[s.at] { s.at += 1\n return expr(s) }\n 0 }\n\
+                 u32 items(&mut Stream s: s.toks.len <= 50) { expr(s) }\n";
+    let o = run(&stream_program(funcs).replace("> 100", "> 50"));
+    assert_unchecked(&o);
+    let names = "expr+term+atom";
+    assert_eq!(bounded(&o), vec![(names.to_string(), "s.toks.len - s.at".to_string(), 51)]);
+}
+
+#[test]
+fn a_recursive_call_that_consumes_nothing_keeps_the_check() {
+    let o = run(&items("if s.at == 0 { return 0 }"));
+    assert_checked(&o, "the last call is made without consuming");
+}
+
+#[test]
+fn a_position_that_may_shrink_keeps_the_check() {
+    for step in ["s.at = 0", "s.at -= 1\n s.at += 2", "s.at +%= 1"] {
+        assert_checked(&run(&items(step)), step);
+    }
+}
+
+#[test]
+fn a_consuming_call_needs_the_position_within_the_sequence() {
+    // after `+ 2` (or `+ 1` without a test) the position may be past the end: the measure may be negative
+    assert_checked(&run(&items("s.at += 2")), "+ 2");
+    let o = run(&stream_program(
+        "u32 items(&mut Stream s: s.toks.len <= 100) { if s.at > 1000 { return 0 }\n s.at += 1\n items(s) }",
+    ));
+    assert_checked(&o, "no test against the length");
+}
+
+#[test]
+fn growing_the_sequence_keeps_the_check() {
+    let push = "u0 grow(&mut [Tok] t) { t.push(Tok::Plus) }\n";
+    assert_checked(&run(&items("s.toks.push(Tok::Plus)\n s.at += 1")), "push through the link");
+    let o = run(&format!("{push}{}", items("grow(&mut s.toks)\n s.at += 1")));
+    assert_checked(&o, "push by a callee given the sequence");
+}
+
+#[test]
+fn writes_through_another_link_to_the_struct_keep_the_check() {
+    // `other` may be the same stream as `s`
+    let o = run(&stream_program(
+        "u0 rewind(&mut Stream t) { t.at = 0 }\n\
+         u32 items(&mut Stream s: s.toks.len <= 100) {\n if s.at >= s.toks.len { return 0 }\n\
+         if Tok::Num(n) = s.toks[s.at] { s.at += 1\n rewind(s)\n return n + items(s) }\n s.at += 1\n items(s)\n}",
+    ));
+    assert_checked(&o, "a callee that writes the position");
+}
+
+#[test]
+fn a_recursive_call_with_another_stream_keeps_the_check() {
+    let o = run(&stream_program(
+        "u32 items(&mut Stream s: s.toks.len <= 100) {\n if s.at >= s.toks.len { return 0 }\n\
+         s.at += 1\n mut fresh := Stream(0, new [Tok::Plus, Tok::Plus])\n items(&mut fresh)\n}",
+    ));
+    assert_checked(&o, "the call does not pass the measured link");
+}
+
+#[test]
+fn a_cursor_without_a_bounded_sequence_keeps_the_check() {
+    let o = run(&items("s.at += 1").replace(": s.toks.len <= 100", ""));
+    assert_checked(&o, "no precondition bounds the length");
 }
