@@ -93,10 +93,12 @@ that is too small); `UNSUPPORTED`: the file system does not support the operatio
 
 | Type | Description |
 |---|---|
-| `@copy pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append, pub u32 mode)` | How `open` opens a file. `read` and `write` select the access; `create` creates a missing file, `create_new` requires that it does not exist yet, `truncate` empties it, `append` makes every write go to its end. A created file gets the permission bits `mode` minus the umask (*`mode` since 0.0.8*). |
+| `@copy pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append, pub Permissions permissions)` | How `open` opens a file. `read` and `write` select the access (neither: reading); `create` creates a missing file, `create_new` requires that it does not exist yet, `truncate` empties it, `append` makes every write go to its end. A created file gets `permissions` minus the umask (*since 0.0.9*; a `Permissions` instead of the bits `u32 mode` since Q99c). |
+| `@copy @impl(Fmt, Eq) pub struct Permissions` | Who may read, write and execute a file. On POSIX the permission bits of the mode: `Permissions::from_mode(0o644)` and `p.mode()` convert (bits above `0o7777` are ignored); a port for another system maps them onto its own (`readonly` onto a read-only attribute). Methods: `readonly()`, `set_readonly(u1)` (`false` makes it writable by the owner), `readable(Who)`, `writable(Who)`, `executable(Who)` and their setters `set_readable(Who, u1)`, `set_writable(Who, u1)`, `set_executable(Who, u1)`. *Since 0.0.9.* |
+| `@copy @impl(Fmt, Eq) pub enum Who(Owner, Group, Others)` | The classes of users that permissions apply to. *Since 0.0.9.* |
 | `@copy pub enum Seek(Start(u64 offset), Current(i64 offset), End(i64 offset))` | A position for `File::seek`: an offset from the start, from the current position or from the end. |
 | `@copy @impl(Fmt, Eq) pub enum FileKind(File, Dir, Symlink, Other)` | What a path names: a regular file, a directory, a symbolic link (only where links are not followed), anything else (a device, a pipe, a socket). |
-| `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub u32 permissions, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind, the permission bits (the POSIX mode without the kind, e.g. `0o644`; *since 0.0.8*) and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
+| `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind, the permissions (*since 0.0.9*; `permissions.mode()` gives the POSIX bits, e.g. `0o644`) and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
 | `@linear pub struct File` | An open file or pipe end. Linear: it must be closed with `f->close()`. |
 | `@linear pub struct Dir` | An open directory, read entry by entry with `next`. Linear: it must be closed with `d->close()`. |
 | `@copy pub struct DirEntry(pub usize name_len, pub ?FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind as the listing reports it (`d_type`; a link is not followed), or `none` where the file system does not report kinds in listings (`DT_UNKNOWN`): `symlink_metadata` tells it then (*optional since 0.0.8*). |
@@ -105,7 +107,7 @@ that is too small); `UNSUPPORTED`: the file system does not support the operatio
 ### Functions
 
 Every function can fail with `FsErr`. Paths are byte strings passed to the system unchanged. Files are opened with
-`O_CLOEXEC`; new files get the mode of `OpenFlags` minus the process's umask.
+`O_CLOEXEC`; new files get the permissions of `OpenFlags` minus the process's umask.
 
 | Function | Description |
 |---|---|
@@ -125,14 +127,14 @@ Every function can fail with `FsErr`. Paths are byte strings passed to the syste
 | `pub u0 mut.sync() !FsErr` | Writes the file's data and metadata through to the storage device and waits until it is there (`fsync`; on macOS `F_FULLFSYNC`, which also empties the drive's cache, falling back to `fsync` where the file system does not support it). |
 | `pub u0 mut.sync_data() !FsErr` | Like `sync`, but the metadata only as far as needed to read the data back (`fdatasync`; macOS: as `sync`). *Since 0.0.8.* |
 | `pub Metadata .metadata() !FsErr` | The metadata of the open file (`fstat`). *Since 0.0.8.* |
-| `pub u0 mut.set_permissions(u32 mode) !FsErr` | Sets the permission bits of the open file (`fchmod`). *Since 0.0.8.* |
+| `pub u0 mut.set_permissions(Permissions p) !FsErr` | Sets the permissions of the open file (`fchmod`). *Since 0.0.9.* |
 | `pub usize mut.copy_range_to(&mut File to, usize max) !FsErr` | Copies at most `max` bytes from the position of this file to that of `to` inside the system and moves both positions (`copy_file_range` on Linux); returns the bytes copied, 0 at the end (and for files of `/proc`, whose size the system reports as 0: finish through a buffer after a 0). `UNSUPPORTED` where the system cannot copy these files this way: every system but Linux, special files, a destination in append mode, different file systems before Linux 5.19; copy through a buffer then. *Since 0.0.8.* |
 | `pub File .try_clone() !FsErr` | A second handle to the same open file (`fcntl` with `F_DUPFD_CLOEXEC`), which the caller must close as well: both share the position and the open flags. *Since 0.0.8.* |
 | `pub u0 close(Self f) !FsErr` | `f->close()`: closes the file. The handle is released also when closing fails; an error then means that written data may be lost. |
 | `pub u8 wait_readable(&File a, &File b) !FsErr` | Waits until `a` or `b` can be read without blocking (data, the end of the file, or an error to report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while the reader waits on the other. |
 | `pub Metadata metadata([]char path) !FsErr` | The metadata of `path`, following symbolic links. |
 | `pub Metadata symlink_metadata([]char path) !FsErr` | The metadata of `path` itself, also if it is a symbolic link. |
-| `pub u0 set_permissions([]char path, u32 mode) !FsErr` | Sets the permission bits of `path`, following symbolic links (`chmod`). *Since 0.0.8.* |
+| `pub u0 set_permissions([]char path, Permissions p) !FsErr` | Sets the permissions of `path`, following symbolic links (`chmod`). *Since 0.0.9.* |
 | `pub usize real_path([]char path, []mut char buf) !FsErr` | Writes the absolute form of `path` without symbolic links, `.` and `..` to the start of `buf` and returns its length (`realpath`; `INVALID` if it does not fit, 4096 bytes always suffice). *Since 0.0.8.* |
 | `pub u0 symlink([]char target, []char link) !FsErr` | Creates the symbolic link `link` pointing to `target`, stored as given. *Since 0.0.8.* |
 | `pub u0 hard_link([]char target, []char link) !FsErr` | Creates the hard link `link` to the file `target` (`linkat` without following a symbolic link `target`, on every system). *Since 0.0.8.* |

@@ -1,0 +1,9 @@
+//@ compile-fail: after importing the type: `use std.fs::{ Permissions }`
+// Without the type imported, the hint names the import as well.
+use std.fs::{ Path }
+
+u8 main() {
+    Path p = "never-created.txt"
+    p.set_permissions(0o600)!!
+    0
+}

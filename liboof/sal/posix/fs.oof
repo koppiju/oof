@@ -76,9 +76,8 @@ pub struct OpenFlags(
     pub u1 truncate,
     /// Open for writing, every write going to the end.
     pub u1 append,
-    /// The permission bits of a file that `open` creates (usually `0o666`, at most `0o7777`), minus those of the
-    /// process's umask.
-    pub u32 mode,
+    /// The permissions of a file that `open` creates (usually `0o666`), minus those of the process's umask.
+    pub Permissions permissions,
 )
 
 impl OpenFlags {
@@ -92,6 +91,75 @@ impl OpenFlags {
         if this.append { b += 16 }
         if this.create_new { b += 32 }
         b
+    }
+}
+
+/// The permissions of a file: which classes of users (`Who`) may read, write and execute it. Every port maps them
+/// onto its system; on POSIX systems they are the permission bits of the file mode (`0o644`: the owner may read and
+/// write, everyone else may read), which `from_mode` and `mode` convert from and to. A copy: the setters change only
+/// the value, `set_permissions` of a file or path applies it.
+@copy
+@impl(Fmt, Eq)
+pub struct Permissions(u32 bits)
+
+/// A class of users that permissions apply to.
+@copy
+@impl(Fmt, Eq)
+pub enum Who(
+    /// The owner of the file.
+    Owner,
+    /// The members of the file's group.
+    Group,
+    /// Everyone else.
+    Others,
+)
+
+impl Permissions {
+    /// The permissions with the POSIX permission bits `mode` (e.g. `0o644`; bits above `0o7777` are ignored).
+    pub Permissions from_mode(u32 mode) { Permissions(mode & 0o7777) }
+
+    /// The POSIX permission bits (e.g. `0o644`).
+    pub u32 .mode() { this.bits }
+
+    /// Whether nobody may write the file.
+    pub u1 .readonly() { this.bits & 0o222 == 0 }
+
+    /// Makes the file writable by nobody (`true`) or by its owner (`false`; the others' write permissions stay as
+    /// they are).
+    pub u0 mut.set_readonly(u1 readonly) {
+        if readonly { this.bits &= ~0o222 } else { this.bits |= 0o200 }
+    }
+
+    /// Whether `who` may read the file.
+    pub u1 .readable(Who who) { this.bits & (0o4 << shift(who)) != 0 }
+
+    /// Whether `who` may write the file.
+    pub u1 .writable(Who who) { this.bits & (0o2 << shift(who)) != 0 }
+
+    /// Whether `who` may execute the file (or, for a directory, enter it).
+    pub u1 .executable(Who who) { this.bits & (0o1 << shift(who)) != 0 }
+
+    /// Allows (`true`) or forbids (`false`) `who` to read the file.
+    pub u0 mut.set_readable(Who who, u1 on) { this.set_bit(0o4 << shift(who), on) }
+
+    /// Allows (`true`) or forbids (`false`) `who` to write the file.
+    pub u0 mut.set_writable(Who who, u1 on) { this.set_bit(0o2 << shift(who), on) }
+
+    /// Allows (`true`) or forbids (`false`) `who` to execute the file (or, for a directory, to enter it).
+    pub u0 mut.set_executable(Who who, u1 on) { this.set_bit(0o1 << shift(who), on) }
+
+    /// Sets (`on`) or clears the permission bit `bit`.
+    u0 mut.set_bit(u32 bit, u1 on) {
+        if on { this.bits |= bit } else { this.bits &= ~bit }
+    }
+}
+
+/// The position of the three permission bits of `who` in the mode.
+u32 shift(Who who) {
+    match who {
+        Owner => 6,
+        Group => 3,
+        Others => 0,
     }
 }
 
@@ -136,13 +204,12 @@ FileKind kind_of(u8 code) {
     kind_of(code)
 }
 
-/// The metadata of a file: its size in bytes, its kind, its permission bits (the POSIX mode without the kind, e.g.
-/// `0o644`: read and write for the owner, read for everyone else) and the time of its last modification
-/// (`modified_s` seconds and `modified_ns` nanoseconds since 1970-01-01 00:00 UTC). A copy: it does not change when
-/// the file does.
+/// The metadata of a file: its size in bytes, its kind, its permissions (`permissions.mode()` gives the POSIX bits,
+/// e.g. `0o644`) and the time of its last modification (`modified_s` seconds and `modified_ns` nanoseconds since
+/// 1970-01-01 00:00 UTC). A copy: it does not change when the file does.
 @copy
 @impl(Fmt)
-pub struct Metadata(pub u64 size, pub FileKind kind, pub u32 permissions, pub i64 modified_s, pub u32 modified_ns)
+pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)
 
 /// An open file, or one end of a pipe. Linear: every `File` must be closed with `f->close()`; a program that loses one
 /// does not compile. Only one handle owns the descriptor, so a `File` cannot be copied.
@@ -155,7 +222,7 @@ pub struct File(i32 fd)
 /// Errors: `NOT_FOUND`, `DENIED`, `EXISTS` (with `create_new`), `IS_DIR` (a directory opened for writing), `NOT_DIR`,
 /// `TOO_MANY`, `NO_SPACE`, `INVALID` (path too long or containing a zero byte), `OTHER`.
 pub File open([]char path, OpenFlags flags) !FsErr {
-    fd := checked(unsafe sys::oofsal_open(path as #char, path.len, flags.bits(), flags.mode))!
+    fd := checked(unsafe sys::oofsal_open(path as #char, path.len, flags.bits(), flags.permissions.bits))!
     File(fd as i32)
 }
 
@@ -253,13 +320,12 @@ impl File {
             this.fd, &mut size as #mut u64, &mut kind as #mut u8, &mut permissions as #mut u32, &mut secs as #mut i64,
             &mut nanos as #mut u32,
         ))!
-        Metadata(size, kind_of(kind), permissions, secs, nanos)
+        Metadata(size, kind_of(kind), Permissions::from_mode(permissions), secs, nanos)
     }
 
-    /// Sets the permission bits of the open file to `mode` (e.g. `0o600`; bits above `0o7777` are ignored). Errors:
-    /// `DENIED` (not the owner), `OTHER`.
-    pub u0 mut.set_permissions(u32 mode) !FsErr {
-        discard checked(unsafe sys::oofsal_set_fd_permissions(this.fd, mode))!
+    /// Sets the permissions of the open file to `p`. Errors: `DENIED` (not the owner), `OTHER`.
+    pub u0 mut.set_permissions(Permissions p) !FsErr {
+        discard checked(unsafe sys::oofsal_set_fd_permissions(this.fd, p.bits))!
     }
 
     /// Copies at most `max` bytes from the position of this file to the position of `to` inside the system, without
@@ -324,13 +390,13 @@ Metadata stat([]char path, u8 nofollow) !FsErr {
         path as #char, path.len, nofollow, &mut size as #mut u64, &mut kind as #mut u8,
         &mut permissions as #mut u32, &mut secs as #mut i64, &mut nanos as #mut u32,
     ))!
-    Metadata(size, kind_of(kind), permissions, secs, nanos)
+    Metadata(size, kind_of(kind), Permissions::from_mode(permissions), secs, nanos)
 }
 
-/// Sets the permission bits of `path`, following symbolic links, to `mode` (e.g. `0o644`; bits above `0o7777` are
-/// ignored). Errors: `NOT_FOUND`, `DENIED` (not the owner), `NOT_DIR`, `INVALID`, `OTHER`.
-pub u0 set_permissions([]char path, u32 mode) !FsErr {
-    discard checked(unsafe sys::oofsal_set_permissions(path as #char, path.len, mode))!
+/// Sets the permissions of `path`, following symbolic links, to `p`. Errors: `NOT_FOUND`, `DENIED` (not the owner),
+/// `NOT_DIR`, `INVALID`, `OTHER`.
+pub u0 set_permissions([]char path, Permissions p) !FsErr {
+    discard checked(unsafe sys::oofsal_set_permissions(path as #char, path.len, p.bits))!
 }
 
 /// Writes the absolute form of `path` without symbolic links, `.` and `..` components to the start of `buf` and

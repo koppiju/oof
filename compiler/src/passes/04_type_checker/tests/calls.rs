@@ -255,6 +255,24 @@ fn mismatches_name_the_source_of_the_expected_type() {
     assert!(found("4: ").labels_by_line(src).contains(&"3: the function returns `u32`, declared here".into()));
 }
 
+/// A value of the wrong type where a struct is expected that offers a public conversion `from_..` taking it: the
+/// fix wraps the value in the conversion (`Permissions::from_mode(0o644)`, Q99c).
+#[test]
+fn mismatches_offer_a_conversion_function_of_the_expected_type() {
+    let src = "@copy struct Mode(u32 bits)\nimpl Mode {\n pub Mode from_bits(u32 b) { Mode(b) }\n \
+               pub Mode from_name([]char n) { Mode(0) }\n}\nu0 set(Mode m) {}\nu8 main() {\n set(0o644)\n 0\n}\n";
+    let d = error_with(src, "mismatched types: expected `Mode`, found `{integer}`");
+    assert!(d.notes.iter().any(|n| n.contains("`Mode::from_bits` converts a value into one")), "{:#?}", d.notes);
+    assert!(fixed(src, "mismatched types").contains(" set(Mode::from_bits(0o644))"));
+    // text converts to the other function's parameter
+    let text = src.replace("set(0o644)", "set(\"rw\")");
+    assert!(fixed(&text, "mismatched types").contains(" set(Mode::from_name(\"rw\"))"));
+    // no conversion takes a `u1`
+    let flag = src.replace("set(0o644)", "set(true)");
+    let d = error_with(&flag, "mismatched types");
+    assert!(d.hints().iter().all(|h| !h.contains("from_")), "{:?}", d.hints());
+}
+
 /// Call errors name the declaration of the callee and suggest similar names (D87).
 #[test]
 fn call_errors_name_the_callee() {

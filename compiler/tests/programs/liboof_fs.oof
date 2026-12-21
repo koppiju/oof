@@ -3,7 +3,7 @@
 // open options, copying, permissions, directory trees, and the errors of missing files and directories.
 use std.env
 use std.fs
-use std.fs::{ File, Path }
+use std.fs::{ File, Path, Permissions }
 use std.io
 use std.io::{ Write }
 use std.process
@@ -47,7 +47,7 @@ u0 run(Path dir) !fs::FsErr {
 
 // Writes `text` to the new file `p` through the open options: only the owner may read and write it.
 u0 write_private(Path p, []char text) !fs::FsErr {
-    mut f := fs::OpenOptions().write().create_new().mode(0o600).open(p)!
+    mut f := fs::OpenOptions().write().create_new().mode(Permissions::from_mode(0o600)).open(p)!
     discard f.write(text) catch e {
         f->close() catch {}
         oof e
@@ -94,13 +94,13 @@ u0 trees(Path dir) !fs::FsErr {
     write_private(secret, "top secret")!
     write_private(secret, "again") catch e { io::println(f"create_new twice: {e}") }
     m := secret.symlink_metadata()!
-    io::println(f"private: {m.permissions == 0o600}, {m.size} bytes")
+    io::println(f"private: {m.permissions.mode() == 0o600}, {m.size} bytes")
     c_name := dir.join("x/y/copy.txt")
     Path copied = c_name
-    io::println(f"copied {secret.copy(copied)!} bytes: {copied.read_text()!}, private {copied.metadata()!.permissions == 0o600}")
+    io::println(f"copied {secret.copy(copied)!} bytes: {copied.read_text()!}, private {copied.metadata()!.permissions.mode() == 0o600}")
     copies(dir)!
-    copied.set_permissions(0o644)!
-    io::println(f"permissions changed: {copied.metadata()!.permissions == 0o644}")
+    copied.set_permissions(Permissions::from_mode(0o644))!
+    io::println(f"permissions changed: {copied.metadata()!.permissions.mode() == 0o644}")
     mut rw := fs::OpenOptions().read().write().open(copied)!
     discard rw.write("TOP") catch e {
         rw->close() catch {}

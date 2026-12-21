@@ -1,0 +1,10 @@
+//@ compile-fail: convert with `Permissions::from_mode(0o644)`
+// Permissions are a type of their own since Q99c: a bare mode is converted with `Permissions::from_mode`.
+use std.fs::{ OpenOptions, Path, Permissions }
+
+u8 main() {
+    Path p = "never-created.txt"
+    f := OpenOptions().write().create().mode(0o644).open(p)!!
+    f->close()!!
+    0
+}

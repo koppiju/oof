@@ -1,0 +1,7 @@
+mode true, readonly false
+owner reads true, writes true, runs false
+group reads true, writes false; others read false
+changed: mode true, readonly true
+applied: true
+writable again: mode true
+bits above 0o7777 are ignored: true

@@ -1,0 +1,29 @@
+//@ run
+// `Permissions` (Q99c): who may read, write and execute a file. They are created from POSIX bits, read from the
+// metadata, changed through their setters and applied with `set_permissions`.
+use std.fs::{ OpenOptions, Path, Permissions, Who }
+use std.io
+
+u8 main() {
+    Path p = "fs_permissions.txt"
+    mut f := OpenOptions().write().create().truncate().mode(Permissions::from_mode(0o600)).open(p)!!
+    f.set_permissions(Permissions::from_mode(0o640))!!
+    f->close()!!
+    mut perm := p.metadata()!!.permissions
+    io::println(f"mode {perm.mode() == 0o640}, readonly {perm.readonly()}")
+    io::println(f"owner reads {perm.readable(Who::Owner)}, writes {perm.writable(Who::Owner)}, runs {perm.executable(Who::Owner)}")
+    io::println(f"group reads {perm.readable(Who::Group)}, writes {perm.writable(Who::Group)}; others read {perm.readable(Who::Others)}")
+    perm.set_readonly(true)
+    perm.set_executable(Who::Owner, true)
+    perm.set_readable(Who::Others, true)
+    io::println(f"changed: mode {perm.mode() == 0o544}, readonly {perm.readonly()}")
+    p.set_permissions(perm)!!
+    io::println(f"applied: {p.metadata()!!.permissions == perm}")
+    perm.set_readonly(false)
+    perm.set_writable(Who::Group, true)
+    p.set_permissions(perm)!!
+    io::println(f"writable again: mode {p.metadata()!!.permissions.mode() == 0o764}")
+    io::println(f"bits above 0o7777 are ignored: {Permissions::from_mode(0o100644).mode() == 0o644}")
+    p.remove_file()!!
+    0
+}
