@@ -76,9 +76,9 @@ pub(crate) use self::checks::{ProvenChecks, elide_checks, proves_division};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-use self::entail::{Known, Num, Truth};
-use self::facts::{Facts, State, Val, negated, relation};
-use super::dataflow::{forward_at, loop_heads, on_all_edges};
+use self::entail::{Known, Truth};
+use self::facts::{Facts, State, Val, Widen, negated, relation};
+use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::ranges;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
@@ -90,7 +90,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase, TermStep};
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::fx_hash::FxHashMap;
@@ -129,10 +129,10 @@ pub(crate) fn check(
             continue;
         }
         let entry = || entry_of(&entries, rel, bodies, d);
-        let mut decided = decide_body(&Facts::new(rel, body), entry(), None);
+        let mut decided = decide_body(&Facts::new(rel, body).relational(), entry(), None);
         if !decided.failed.is_empty() {
             let results = results.get_or_init(|| ranges::result_ranges(rel, bodies));
-            decided = decide_body(&Facts::new(rel, body).with_result_ranges(results), entry(), Some(solver));
+            decided = decide_body(&Facts::new(rel, body).relational().with_result_ranges(results), entry(), Some(solver));
         }
         checked.proven_assumptions.extend(take_assumptions(body, &mut decided.failed));
         if rel.tcx.typed.tests.contains(&d) {
@@ -333,38 +333,42 @@ fn solve(cx: &Facts, mut entry: State) -> Vec<Option<State>> {
     let joins = RefCell::new(vec![0u32; cx.body.blocks.len()]);
     let join = |b: usize, acc: &mut State, new: &State| {
         let mut joins = joins.borrow_mut();
-        let changed = cx.join(acc, new, !heads[b] && joins[b] < IMPLIED_JOINS);
+        let widen = if heads[b] { Widen::Stable } else { Widen::Weaker };
+        let changed = cx.join(acc, new, !heads[b] && joins[b] < IMPLIED_JOINS, (joins[b] < RELATED_JOINS).then_some(widen));
         if changed {
             joins[b] += 1;
         }
         changed
     };
-    let transfer = |b: usize, s: &State| {
-        let mut s = s.clone();
-        let bb = &cx.body.blocks[b];
-        for st in &bb.statements {
-            statement(cx, &mut s, &st.kind);
-        }
-        cx.terminator(&mut s, &bb.terminator.kind);
-        if let TerminatorKind::Call { callee: Callee::Fn(g), args, destination, .. } = &bb.terminator.kind {
-            let post = postcondition_facts(cx, &s, *g, args, destination);
-            s.extend(post);
-        }
-        match &bb.terminator.kind {
-            TerminatorKind::If { cond, then, else_ } => match cond.place().and_then(Place::whole_local) {
-                Some(c) => vec![(*then, cx.branch(&s, c, true)), (*else_, cx.branch(&s, c, false))],
-                None => vec![(*then, Some(s.clone())), (*else_, Some(s))],
-            },
-            TerminatorKind::Switch { value, targets, otherwise } => {
-                let mut edges: Vec<_> = targets.iter().map(|(k, t)| (*t, Some(cx.switch(&s, value, *k)))).collect();
-                edges.push((*otherwise, Some(s)));
-                edges
-            }
-            k => on_all_edges(k, Some(s)),
-        }
-    };
-    forward_at(cx.body, entry, &join, &transfer)
+    forward_at(cx.body, entry, &join, &|b, s| transfer(cx, b, s))
 }
+
+/// The states on the edges out of the block `b` of the body, entered with the facts `s`.
+fn transfer(cx: &Facts, b: usize, s: &State) -> Edges<State> {
+    let mut s = s.clone();
+    let bb = &cx.body.blocks[b];
+    for st in &bb.statements {
+        statement(cx, &mut s, &st.kind);
+    }
+    cx.terminator(&mut s, &bb.terminator.kind);
+    if let TerminatorKind::Call { callee: Callee::Fn(g), args, destination, .. } = &bb.terminator.kind {
+        let post = postcondition_facts(cx, &s, *g, args, destination);
+        s.extend(post);
+    }
+    match &bb.terminator.kind {
+        TerminatorKind::If { cond, then, else_ } => match cond.place().and_then(Place::whole_local) {
+            Some(c) => vec![(*then, cx.branch(&s, c, true)), (*else_, cx.branch(&s, c, false))],
+            None => vec![(*then, Some(s.clone())), (*else_, Some(s))],
+        },
+        TerminatorKind::Switch { value, targets, otherwise } => {
+            let mut edges: Vec<_> = targets.iter().map(|(k, t)| (*t, Some(cx.switch(&s, value, *k)))).collect();
+            edges.push((*otherwise, Some(s)));
+            edges
+        }
+        k => on_all_edges(k, Some(s)),
+    }
+}
+
 
 /// The facts of the postcondition of the function `g` after a call of it with `args` into `destination` (D214), for
 /// a function that cannot fail (an error return establishes nothing, and the result is not split by outcome here).
@@ -454,6 +458,12 @@ fn precondition_call_facts(cx: &Facts) -> Vec<facts::Fact> {
 /// changing could otherwise change back and forth). Joins that change nothing do not count: in a loop, the join after
 /// the parts of `a && b` is visited again in every round of the solver, and would otherwise lose the facts of `a`.
 const IMPLIED_JOINS: u32 = 8;
+
+/// How often the in-state of a block may change by a join that keeps the relations both sides imply
+/// ([`Facts::relational`]): such a join may restate a fact in a form the earlier in-state lacks, so the in-states
+/// of a loop could otherwise go on changing (`j <= i + 1`, `j <= i + 2`, ..); after this many changes the join only
+/// shrinks the in-state, and the analysis ends.
+const RELATED_JOINS: u32 = 8;
 
 /// The effect of a statement: that of [`Facts::statement`], and after the obligation of a write (or a construction)
 /// the condition is a fact (unless it is refuted); the conditions of the struct fields the statement reads are facts
@@ -565,7 +575,7 @@ fn known(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Known {
         _ => vec![],
     });
     for v in vals.chain(query.iter().copied()) {
-        if let Some(n) = num(cx, v) {
+        if let Some(n) = cx.num(v) {
             nums.insert(v.clone(), n);
         }
     }
@@ -603,23 +613,6 @@ fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], written: &[Place]) -> Vec<
     }
     out.extend(fields::axiom_facts(cx, s, &mentioned));
     out
-}
-
-/// The kind of number of a value read from a place or returned by a call, by its type.
-fn num(cx: &Facts, v: &Val) -> Option<Num> {
-    let ty = match v {
-        Val::Len(_) => return Some(Num::Int(0, IntTy::Usize.range().1)),
-        Val::At(p) => cx.rel.place_ty(&cx.body.locals, p)?,
-        Val::Call(f, _) => cx.rel.tcx.typed.fns.get(f)?.ret,
-        Val::Int(_) | Val::Float(_) | Val::Ref(_) => return None,
-    };
-    match cx.rel.kind(ty) {
-        TyKind::Int(it) => Some(Num::Int(it.range().0, it.range().1)),
-        TyKind::Bool => Some(Num::Int(0, 1)),
-        TyKind::Char => Some(Num::Int(0, 255)),
-        TyKind::Float(_) => Some(Num::Float),
-        _ => None,
-    }
 }
 
 /// The value of a term without arithmetic in a query of the state: that of [`term_val`], an element of a local

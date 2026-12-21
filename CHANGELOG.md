@@ -39,6 +39,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   way the loop or recursion counts as proven to halt (also for `@halts`); `--strict` and `--static` reject an
   unproven measure. A recursion that also calls itself through a function pointer is not proven by its measure
   (only calls by name check it).
+- Relations at joins (0.2.8 preview): where paths meet, the facts keep every order between two values that each
+  path implies (the join of difference-bound matrices), at loop heads the orders that hold on entry and that every
+  iteration preserves, and an overwritten variable leaves the orders that ran through it (`best > 0` after
+  `if x > best { best = x }`). Measure checks are decided on each path into the end of an iteration, also for
+  differences (`decreases hi - lo`). A binary search over a slice runs without bounds and overflow checks and with
+  its measure proven, and so does Euclid's algorithm with `decreases b`. Only in functions whose conditions or
+  checks the facts decide.
 - Ranges of saturating arithmetic (0.2.8 preview): the range analysis gives the result of `+|` and `-|` the range
   of the exact operation clamped to the type, so `x +| 5` of a `u32 x < 10` is in `5..=14` and the checks that
   depend on it go. Termination proves doubling by a saturating addition from a positive start

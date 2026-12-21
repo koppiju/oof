@@ -55,7 +55,7 @@ impl Facts<'_> {
     /// Whether the value is an integer: a constant (also of `u1` and `char`), a length, or read from a place of an
     /// integer or `char` type or returned by a call of such a type. (`u1` values are left out: an order between
     /// booleans says nothing their type does not, and the join keeps what their values imply separately.)
-    fn is_integer(&self, v: &Val) -> bool {
+    pub(super) fn is_integer(&self, v: &Val) -> bool {
         match v {
             Val::Int(_) | Val::Len(_) => true,
             Val::Float(_) | Val::Ref(_) => false,
@@ -72,7 +72,7 @@ impl Facts<'_> {
 
 /// Whether the facts `s` give the integer order `a <= b + k` directly: as an order with an offset at most `k`, as
 /// `Same(a, b)` for `k >= 0`, or as constants (`a` and `b` are constants or the same as constants).
-fn implies_order(s: &State, a: &Val, b: &Val, k: i128) -> bool {
+pub(super) fn implies_order(s: &State, a: &Val, b: &Val, k: i128) -> bool {
     let tighter = (
         Bound::Included(Fact::Le { a: a.clone(), b: b.clone(), k: i128::MIN, strict: false }),
         Bound::Included(Fact::Le { a: a.clone(), b: b.clone(), k, strict: false }),

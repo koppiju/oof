@@ -465,7 +465,9 @@ u64 digits(u64 n) decreases n {
   iteration that goes on (the end of the body, `continue`) compares the measure now with the measure then. Before
   every call of itself (by name), a function compares the measure of the arguments with that of its parameters.
 - The compiler proves the check where the facts it knows show it (`i += 1` under `i < n` for `n - i`, `n / 2`
-  under `n >= 2` for `n`); then nothing of the measure remains in the program. Otherwise the check `M` stays and
+  under `n >= 2` for `n`, both of the examples above: it decides the check on each path into the end of the
+  iteration, see [relations across branches](../conditions.md#relations-across-branches-and-loops)); then nothing of
+  the measure remains in the program. Otherwise the check `M` stays and
   runs: it is reported like the checks of hybrid borrow checking (`--report`, an advice in the editor), and if the
   measure did not decrease the program panics ("the measure did not decrease (from 7 to 7)"). Either way the loop
   or the recursion ends, so it counts as proven, also for `@halts`. `--strict` and `--static` reject an unproven

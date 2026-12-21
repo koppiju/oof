@@ -246,6 +246,22 @@ impl Known {
     }
 }
 
+impl Known {
+    /// The tightest integer constraints between the values `vals`: `d[i][j] = Some(k)` if `vals[i] <= vals[j] + k`
+    /// follows (`None` if no bound does), or `None` if the point is unreachable (contradictory facts). The paths
+    /// run through every value of the facts, the constants and the bounds of the types (difference constraints).
+    pub fn distances(&self, vals: &[Val]) -> Option<Vec<Vec<Option<i128>>>> {
+        let reps: Vec<Val> = vals.iter().map(|v| self.rep(v)).collect();
+        let graph = Graph::new(self, &reps.iter().collect::<Vec<_>>());
+        if self.contradictory || graph.contradictory() {
+            return None;
+        }
+        let at: Vec<Option<usize>> = reps.iter().map(|v| graph.position(v)).collect();
+        let weight = |i: usize, j: usize| graph.dist[at[i]?][at[j]?].filter(|w| !w.strict).map(|w| w.k);
+        Some((0..vals.len()).map(|i| (0..vals.len()).map(|j| weight(i, j)).collect()).collect())
+    }
+}
+
 /// Merges the classes of `a` and `b`; whether that makes two different constants the same (a contradiction).
 fn union(parent: &mut FxHashMap<Val, Val>, a: &Val, b: &Val) -> bool {
     let (ra, rb) = (find(parent, a), find(parent, b));

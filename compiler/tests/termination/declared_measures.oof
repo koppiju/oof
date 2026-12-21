@@ -1,6 +1,7 @@
 // Loops and recursions that the inference does not prove by itself, with a declared measure (`decreases`): a binary
-// search whose bounds move on both sides, Euclid's algorithm, and a recursion on a quotient (also in a generic
-// function). Each is proven: its measure is checked, statically or at run time, in every iteration (recursive call).
+// search whose bounds move on both sides, Euclid's algorithm, a loop that halves by a call, and a recursion on a
+// quotient (also in a generic function). Each is proven: its measure is checked, statically or at run time, in every
+// iteration (recursive call); only that of the loop with the call stays a check at run time.
 use std.io
 
 @halts
@@ -26,6 +27,19 @@ u64 gcd(u64 a0, u64 b0) {
     a
 }
 
+u64 half(u64 n) { n / 2 }
+
+@halts
+u32 halvings(u64 n0) {
+    mut n := n0
+    mut k := 0u32
+    while n > 0 decreases n {
+        n = half(n)
+        k +|= 1
+    }
+    k
+}
+
 @halts
 u64 digits(u64 n) decreases n {
     if n < 10 { return 1 }
@@ -40,6 +54,6 @@ u64 halve[T](T x, u64 n) decreases n {
 
 u8 main() {
     xs := [1u32, 3, 5]
-    io::println(f"{search(xs[..], 3)} {gcd(84, 36)} {digits(123)} {halve[u8](1, 9)}")
+    io::println(f"{search(xs[..], 3)} {gcd(84, 36)} {digits(123)} {halve[u8](1, 9)} {halvings(8)}")
     0
 }

@@ -55,6 +55,7 @@
 //! states are ordered sets, so that every choice made while iterating over a state (the value a dead one is renamed
 //! to in [`kill`], the target of a link in [`Facts::normalize`]) is the same in every run.
 
+mod relations;
 mod weakening;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,6 +67,8 @@ use super::super::elements::Elements;
 use super::super::ranges::ResultRanges;
 use super::super::midpoint::{Form, Midpoints};
 use super::super::types::TypeRel;
+pub(crate) use self::relations::Widen;
+use super::entail::Num;
 use super::fields::FieldConds;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -74,7 +77,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term, TermBase};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::utils::fx_hash::FxHashSet;
 
 /// A value the analysis reasons about.
@@ -298,6 +301,9 @@ pub(crate) struct Facts<'r> {
     results: Option<&'r ResultRanges>,
     /// the element ranges of the body's constant arrays and of the views of them
     elements: Elements,
+    /// whether joins keep the order relations that every incoming path implies, and writes restate the relations
+    /// through an overwritten value ([`relations`]); set for the bodies whose conditions or checks the facts decide
+    relational: bool,
 }
 
 impl<'r> Facts<'r> {
@@ -313,7 +319,14 @@ impl<'r> Facts<'r> {
             fields: FieldConds::of(rel),
             results: None,
             elements: Elements::of(rel, body),
+            relational: false,
         }
+    }
+
+    /// The transfer functions that keep relations at joins and through overwritten values ([`relations`]): more
+    /// precise, and more costly, so only for bodies with conditions or checks that the facts decide.
+    pub fn relational(self) -> Facts<'r> {
+        Facts { relational: true, ..self }
     }
 
     /// The transfer functions that also know the ranges of the values functions return: a call of a function with
@@ -407,7 +420,8 @@ impl<'r> Facts<'r> {
         self.trackable(&p).then_some(Val::Len(p))
     }
 
-    /// `dest = rv` computes the midpoint `lo + (hi - lo) / 2` of `lo` and `hi` ([`Midpoints`]): `lo <= dest <= hi`.
+    /// `dest = rv` computes the midpoint `lo + (hi - lo) / 2` of `lo` and `hi` ([`Midpoints`]): `lo <= dest <= hi`,
+    /// and `dest < hi` where the facts state `lo < hi` (`(hi - lo) / 2 <= (hi - lo) - 1` for `hi - lo >= 1`).
     /// (`(lo + hi) / 2` is between them only where `lo <= hi`, which these facts cannot decide; it gets none.)
     fn midpoint_facts(&self, s: &State, dest: &Place, rv: &Rvalue) -> Vec<Fact> {
         let halved = dest.whole_local().and_then(|d| self.midpoints.of(d, rv)).filter(|m| m.form == Form::Halved);
@@ -416,7 +430,8 @@ impl<'r> Facts<'r> {
         let (Some(lo), Some(hi), Some(mid)) = (val(m.lo), val(m.hi), self.place_val(s, dest)) else {
             return Vec::new();
         };
-        vec![Fact::Le { a: lo, b: mid.clone(), k: 0, strict: false }, Fact::Le { a: mid, b: hi, k: 0, strict: false }]
+        let below = if weakening::implies_order(s, &lo, &hi, -1) { -1 } else { 0 };
+        vec![Fact::Le { a: lo, b: mid.clone(), k: 0, strict: false }, Fact::Le { a: mid, b: hi, k: below, strict: false }]
     }
 
     /// The lengths known as constants (`len(P) = m`) as facts relative to `d`, which now holds the constant `c`:
@@ -453,6 +468,23 @@ impl<'r> Facts<'r> {
     fn is_unsigned(&self, p: &Place) -> bool {
         let unsigned = |t| matches!(self.rel.kind(t), TyKind::Int(i) if !i.is_signed());
         self.rel.place_ty(&self.body.locals, p).is_some_and(unsigned)
+    }
+
+    /// The kind of number of a value read from a place or returned by a call, by its type.
+    pub fn num(&self, v: &Val) -> Option<Num> {
+        let ty = match v {
+            Val::Len(_) => return Some(Num::Int(0, IntTy::Usize.range().1)),
+            Val::At(p) => self.rel.place_ty(&self.body.locals, p)?,
+            Val::Call(f, _) => self.rel.tcx.typed.fns.get(f)?.ret,
+            Val::Int(_) | Val::Float(_) | Val::Ref(_) => return None,
+        };
+        match self.rel.kind(ty) {
+            TyKind::Int(it) => Some(Num::Int(it.range().0, it.range().1)),
+            TyKind::Bool => Some(Num::Int(0, 1)),
+            TyKind::Char => Some(Num::Int(0, 255)),
+            TyKind::Float(_) => Some(Num::Float),
+            _ => None,
+        }
     }
 
     /// Whether the value is a float.
@@ -515,7 +547,11 @@ impl<'r> Facts<'r> {
         let local = (p.global.is_none() && !p.has_deref()).then_some(p.local);
         let overwritten = self.overwritten_by(p);
         let memory = !self.private_write(p);
-        kill(s, &self.ending(&overwritten, kept, memory), &|l| Some(l) == local);
+        let ending = self.ending(&overwritten, kept, memory);
+        if self.relational {
+            relations::restate_through_dead(s, &ending);
+        }
+        kill(s, &ending, &|l| Some(l) == local);
         if self.lengths.through_pointer(p) {
             let lengths = self.lengths.write_may_resize(p);
             let aliased = |v: &Val| self.aliased_value(v, lengths);
@@ -1177,10 +1213,14 @@ impl<'r> Facts<'r> {
     /// the in-states there only shrink. Both kinds of join also keep the integer orders of `acc` that `new` implies in
     /// another form ([`weakening`]: `lo <= i` at the head of a loop counting `i` up from `lo`), which keeps in-states
     /// shrinking.
-    pub fn join(&self, acc: &mut State, new: &State, implied: bool) -> bool {
+    pub fn join(&self, acc: &mut State, new: &State, implied: bool, related: Option<Widen>) -> bool {
         let before: &State = acc;
         let mut out: State = before.intersection(new).cloned().collect();
         out.extend(self.weakened(before, new));
+        if let (Some(widen), true) = (related, self.relational) {
+            let kept = self.related(before, new, &out, widen);
+            out.extend(kept);
+        }
         if implied {
             let known = [self.known_bools(before), self.known_bools(new)];
             for (i, (x, y)) in [(before, new), (new, before)].into_iter().enumerate() {

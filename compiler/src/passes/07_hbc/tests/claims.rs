@@ -156,3 +156,18 @@ fn facts_never_evaluate_arithmetic_a_disjunction_skips() {
     }
     assert_eq!(super::conditions::divisions(&out, "per"), vec![false]);
 }
+
+/// An order through an overwritten value is kept (`best > 0` and `x > best` give `x > 0` before `best = x`), and
+/// joins keep what every path implies, in whatever form: `best > 0` holds after `if x > best { best = x }`.
+#[test]
+fn orders_survive_overwrites_and_joins() {
+    proven(&program("u32 f([]u32 xs) { mut best := 1u32\n for x in xs { if x > best { best = x }\n ensure best > 0 }\n best }"));
+    proven(&program("u32 f(u32 a, u32 b, u32 c) { if a < b && b < c { mut m := b\n m = c\n ensure a < m\n return m - a }\n 0 }"));
+    proven(&program(
+        "u32 f(u32 n, u1 c) { mut lo := 0u32\n mut hi := n\n mid := lo + (hi - lo) / 2\n if c { lo = mid } else { hi = mid }\n ensure lo <= hi\n 0 }",
+    ));
+    // (without the test, the overwritten value relates nothing; a loop counter is no constant at the head)
+    rejected(&program("u32 f([]u32 xs) { mut best := 1u32\n for x in xs { best = x\n ensure best > 0 }\n best }"), UNPROVEN);
+    rejected(&program("u32 f(u32 n) { mut i := 0u32\n while i < n { i += 1 }\n ensure i <= 1\n i }"), UNPROVEN);
+    rejected(&program("u32 f(u32 n, u1 c) { mut lo := 0u32\n if c { lo = 5 }\n ensure lo <= 3\n lo }"), UNPROVEN);
+}

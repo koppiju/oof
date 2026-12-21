@@ -387,6 +387,45 @@ variables directly (no fields through links, no calls): `for i in 0..m ensure k 
 bounds check. The invariants the compiler infers by itself for these analyses keep working without annotations; an
 invariant is needed only where the inferred ones are not enough.
 
+### Relations across branches and loops
+
+*Since 0.2.8, preview.* Where paths meet — after an `if`, at the head of a loop — the compiler keeps every order
+between two values (`a <= b + k`, also against constants) that **each** path implies, even where no path states it
+directly. And when a variable is overwritten, the orders that ran through its old value are kept between the
+values around it:
+
+```oof
+u32 best_of([]u32 xs) {
+    mut best := 1u32
+    for x in xs {
+        if x > best { best = x }       // `x > best > 0` gives `x > 0`, which the new `best` takes over
+        ensure best > 0                // holds on both paths
+    }
+    best
+}
+
+usize search([]u32 a, u32 key) {
+    mut lo := 0usize
+    mut hi := a.len
+    while lo < hi decreases hi - lo {  // `lo <= hi <= a.len` holds at the head: inferred
+        mid := lo + (hi - lo) / 2      // `lo <= mid < hi`
+        if a[mid] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+```
+
+The search runs without any check: `a[mid]` is in bounds (`mid < hi <= a.len`), `hi - lo` cannot overflow
+(`lo <= hi` at the head and at the end of every iteration), and its [measure](items/capabilities.md#measures-decreases)
+decreases, which the compiler shows on each of the two paths into the end of the iteration (`lo` grows on one,
+`hi` shrinks on the other).
+
+At the head of a loop the compiler keeps the orders that hold when the loop starts and that every iteration
+preserves: it infers such invariants among the values it tracks by itself. An order that every iteration weakens
+(`i <= 1`, then `i <= 2`, ..) is not an invariant and is dropped. This costs time, so the compiler does it only in
+functions whose conditions, `ensure` statements or checks it decides from facts (those with conditions, measures or
+facts only conditions give).
+
 ## `assume` in place of `ensure`
 
 *Since 0.2.5, preview* (D-2026-12-21j). `ensure` always needs a proof. Where the program cannot give one yet, every
@@ -597,9 +636,9 @@ left open in functions with facts of conditions are sent, each query once (the v
   that cannot fail, and only for direct calls.
 - A loop invariant (0.2.5, preview) that names the variable of a `for` loop over an inclusive range (`0..=n`) is not
   known after the loop; the invariants of loops over collections and iterators cannot name the element. The
-  conditions analysis relates a value written in the body to the invariant only through the facts it keeps (no
-  transitivity through an overwritten variable: after `if x > best { best = x }`, `best > 0` is not known from
-  `x > best` and an earlier `best > 0`).
+  conditions analysis relates values by orders with constant offsets (`a <= b + k`): a relation that needs a sum of
+  variables (`x + y <= n`) or a product is kept only where a condition states it, and the relations kept at a join
+  are those between at most 24 values that both paths mention.
 
 - Calls of `@pure` functions (0.2.1, preview) are never evaluated by the compiler, also not for constant arguments;
   a call is known only from a call of the same function with the same argument values before it. Their arguments

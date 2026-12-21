@@ -30,6 +30,8 @@
 //! instead of producing an inexact result, those of unchecked operations because they were proven exact (by the range
 //! analysis, or here).
 
+mod measures;
+
 use std::cell::OnceCell;
 
 use super::super::preconditions::arithmetic::quoted_operation;
@@ -145,7 +147,8 @@ impl<'b> Check<'b> {
         match self {
             Check::Division(_, x, y) => division_cannot_fail(cx, s, x, y),
             Check::Overflow(op, x, y) => cannot_overflow(cx, s, op, x, y),
-            Check::Bounds(_, a, b) | Check::Measure(_, a, b) => below(cx, s, a, b),
+            Check::Bounds(_, a, b) => below(cx, s, a, b),
+            Check::Measure(_, new, old) => measures::measure_below(cx, s, new, old),
         }
     }
 }
@@ -236,14 +239,20 @@ fn proven_checks(
     entry: impl FnOnce() -> State,
 ) -> Vec<Proven> {
     let cx = Facts::new(rel, body);
-    let cx = &match results {
+    let mut cx = match results {
         Some(results) => cx.with_result_ranges(results),
         None => cx,
     };
     let (others, solver) = match scope {
         Scope::Divisions => (false, None),
-        Scope::All { solver } => (condition_facts(cx) || has_measures(cx.body), solver),
+        Scope::All { solver } => (condition_facts(&cx) || has_measures(cx.body), solver),
     };
+    // (the relations at joins cost more: only for the bodies whose overflow, bounds and measure checks are decided
+    // here)
+    if others {
+        cx = cx.relational();
+    }
+    let cx = &cx;
     let wanted = move |st: &Statement| Check::of(st).is_some_and(|c| others || c.is_division());
     let checks = || {
         body.blocks.iter().enumerate().flat_map(move |(b, bb)| {
@@ -264,6 +273,9 @@ fn proven_checks(
         return checks().map(|(at, _)| by_facts(at)).collect();
     }
     let mut ins = solve(cx, entry());
+    // (the measure checks that the joined states leave open are decided along the paths into them)
+    let all_ins = has_measures(body).then(|| ins.clone());
+    let paths = all_ins.as_deref().map(|ins| measures::Paths::new(cx, ins));
     let mut proven = Vec::new();
     for (b, bb) in body.blocks.iter().enumerate() {
         // (only up to the last check of the block)
@@ -275,7 +287,11 @@ fn proven_checks(
             continue;
         };
         for (i, st) in bb.statements[..=last].iter().enumerate() {
-            let decided = Check::of(st).filter(|_| wanted(st)).and_then(|c| c.decide(cx, &s, solver));
+            let check = Check::of(st).filter(|_| wanted(st));
+            let decided = check.and_then(|c| c.decide(cx, &s, solver)).or_else(|| match (check, &paths) {
+                (Some(Check::Measure(_, new, old)), Some(paths)) => paths.prove(cx, b, i, new, old).then_some(false),
+                _ => None,
+            });
             if let Some(by_solver) = decided {
                 proven.push(Proven { at: (b, i), by_solver });
             }

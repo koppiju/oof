@@ -25,8 +25,7 @@ fn measures_the_facts_show_are_proven_and_removed() {
     assert!(o.mir.bodies[&o.def("up")].measures.is_empty());
 }
 
-/// A measure that does not decrease on some path stays a runtime check with its reason, and so does one where the
-/// facts lose the relation at a join.
+/// A measure that does not decrease on some path stays a runtime check with its reason.
 #[test]
 fn measures_that_are_not_shown_to_decrease_stay() {
     let o = run(&program(
@@ -58,4 +57,31 @@ fn every_recursive_call_is_checked() {
     ));
     assert_eq!(o.verdicts("f", RtKind::MeasureCheck).len(), 2);
     assert!(o.verdicts("other", RtKind::MeasureCheck).is_empty());
+}
+
+/// The facts keep the relations that every branch establishes (`lo <= hi` after `lo = mid + 1` or `hi = mid`) and the
+/// invariants of the loop head: a binary search runs without bounds checks, and its measure `hi - lo` is proven on
+/// each path into the latch; Euclid's algorithm keeps `b < old b` through the assignments of the rotation.
+#[test]
+fn measures_across_branches_and_rotations_are_proven() {
+    let o = run(&program(
+        "usize search([]u32 a, u32 x) { mut lo := 0usize\n mut hi := a.len\n\
+         while lo < hi decreases hi - lo { mid := lo + (hi - lo) / 2\n if a[mid] < x { lo = mid + 1 } else { hi = mid } }\n lo }\n\
+         u64 gcd(u64 a0, u64 b0) { mut a := a0\n mut b := b0\n while b != 0 decreases b { t := a % b\n a = b\n b = t }\n a }",
+    ));
+    for f in ["search", "gcd"] {
+        assert!(o.all_proven(f, RtKind::MeasureCheck), "{f}: {:?}", o.verdicts(f, RtKind::MeasureCheck));
+        assert!(o.remaining_ops(f).is_empty(), "{f}: {:?}", o.remaining_ops(f));
+    }
+    assert!(o.checked("search").is_empty(), "{:?}", o.arithmetic("search"));
+}
+
+/// A branch that may leave the measure as it is keeps the check: `lo = mid` does not move `lo` where `mid == lo`.
+#[test]
+fn a_branch_that_may_not_decrease_keeps_the_check() {
+    let o = run(&program(
+        "usize search([]u32 a, u32 x) { mut lo := 0usize\n mut hi := a.len\n\
+         while lo < hi decreases hi - lo { mid := lo + (hi - lo) / 2\n if a[mid] < x { lo = mid } else { hi = mid } }\n lo }",
+    ));
+    assert_eq!(o.reasons("search", RtKind::MeasureCheck), vec![ReasonKind::MaybeNotDecreasing]);
 }

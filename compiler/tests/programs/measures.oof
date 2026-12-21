@@ -1,7 +1,8 @@
 //@ run
 //@ report: M0001
-// Loops and recursions with declared measures: those the compiler proves cost nothing, the others are checked in
-// every iteration (every recursive call) and pass.
+// Loops and recursions with declared measures: those the compiler proves cost nothing (the binary search and Euclid's
+// algorithm, whose facts the compiler keeps across the branches of the body), the others are checked in every
+// iteration (every recursive call) and pass (the loop that halves by a call).
 use std.io
 
 u32 search([]u32 xs, u32 key) {
@@ -30,10 +31,23 @@ u64 digits(u64 n) decreases n {
     digits(n / 10) + 1
 }
 
+u64 halve(u64 n) { n / 2 }
+
+u32 halvings(u64 n0) {
+    mut n := n0
+    mut k := 0u32
+    while n > 0 decreases n {
+        n = halve(n)
+        k +|= 1
+    }
+    k
+}
+
 u8 main() {
     xs := [1u32, 3, 5, 7, 9, 11]
     io::println(f"{search(xs[..], 7)} {search(xs[..], 8)} {search(xs[..], 100)}")
     io::println(f"{gcd(84, 36)} {gcd(17, 5)}")
     io::println(f"{digits(0)} {digits(12345)}")
+    io::println(f"{halvings(0)} {halvings(1000)}")
     0
 }
