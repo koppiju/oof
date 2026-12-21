@@ -243,14 +243,15 @@ fn callees(graph: &BTreeMap<DefId, Edges>, func: DefId) -> Vec<(DefId, bool)> {
 }
 
 /// The parameter that bounds the recursion of the function `body`, with the largest number of nested activations:
-/// an unsigned integer parameter `p` that the body never writes, of which every call of the function by itself
+/// an unsigned integer parameter `p` that the body never writes (neither by an assignment nor through a `mut` link
+/// or raw address; a shared link cannot change it), of which every call of the function by itself
 /// passes `p - c` for a constant `c >= 1`, and whose value is at most `n` when the function is entered — by a
 /// precondition (`p <= n`, `p < n`) or by its type. A subtraction that would wrap panics (or is proven not to
 /// wrap), so the parameter of a nested activation is strictly smaller and at most `n + 1` activations are nested.
 /// `None` if there is no such parameter or more than [`MAX_PROVEN_DEPTH`] activations are possible.
 fn decreasing_parameter(typed: &Typed, body: &Body) -> Option<(String, u64)> {
     let func = body.owner;
-    let addressed = body.addressed_locals();
+    let changeable = body.writable_through_links();
     let self_calls: Vec<&Vec<Operand>> = body
         .blocks
         .iter()
@@ -261,10 +262,11 @@ fn decreasing_parameter(typed: &Typed, body: &Body) -> Option<(String, u64)> {
         .collect();
     body.args().enumerate().find_map(|(index, param)| {
         let TyKind::Int(int) = typed.types.kind(body.local(param).ty) else { return None };
-        if int.is_signed() || addressed.contains(&param) || writes(body, param) != 0 {
+        if int.is_signed() || changeable.contains(&param) || writes(body, param) != 0 {
             return None;
         }
-        let decreases = |args: &&Vec<Operand>| args.get(index).is_some_and(|arg| is_decrement(body, arg, param));
+        let decreases =
+            |args: &&Vec<Operand>| args.get(index).is_some_and(|arg| is_decrement(body, &changeable, arg, param));
         if !self_calls.iter().all(decreases) {
             return None;
         }
@@ -288,12 +290,13 @@ fn writes(body: &Body, local: Local) -> usize {
     assigned.count() + returned.count()
 }
 
-/// Whether the argument `arg` is `param - c` with a constant `c >= 1`: a temporary written once, by that subtraction.
-fn is_decrement(body: &Body, arg: &Operand, param: Local) -> bool {
+/// Whether the argument `arg` is `param - c` with a constant `c >= 1`: a temporary written once, by that subtraction,
+/// and not changeable through a link (`changeable`, [`Body::writable_through_links`]).
+fn is_decrement(body: &Body, changeable: &HashSet<Local>, arg: &Operand, param: Local) -> bool {
     let Some(temp) = arg.place().filter(|p| p.projection.is_empty() && p.global.is_none()).map(|p| p.local) else {
         return false;
     };
-    if writes(body, temp) != 1 || body.addressed_locals().contains(&temp) {
+    if writes(body, temp) != 1 || changeable.contains(&temp) {
         return false;
     }
     body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| match &st.kind {

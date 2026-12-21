@@ -39,7 +39,8 @@ stack: proven, main needs at most 32512 bytes, a context at most 32496 bytes (16
 A recursion needs no check if the compiler knows how deep it goes. That is the case for a function that calls itself
 with a parameter `p` such that
 
-- `p` has an unsigned integer type, and the function never assigns to it,
+- `p` has an unsigned integer type, and the function never assigns to it and takes no `mut` link or raw address of
+  it (shared links are fine: `memo.get(&p)` cannot change `p`),
 - every recursive call passes `p - c` for a constant `c >= 1`, and
 - `p` has a known largest value `n`: by a [precondition](../conditions.md) of the function (`p <= n`, `p < n`) or by
   its type (`u8`, `u16`).

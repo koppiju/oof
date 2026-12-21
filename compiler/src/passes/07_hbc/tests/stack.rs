@@ -72,6 +72,58 @@ fn a_parameter_the_function_writes_bounds_nothing() {
 }
 
 #[test]
+fn a_shared_link_to_the_parameter_keeps_the_bound() {
+    // a shared link cannot change `n`, so the lookup it is passed to keeps `n` the measure
+    let o = run(
+        "u1 seen(&u32 p) { *p == 7 }\n\
+         u32 down(u32 n: n <= 64) { if n == 0 { 0 } else if seen(&n) { 7 } else { 1 + down(n - 1) } }\n\
+         u8 main() { down(64) as u8 }",
+    );
+    assert!(checks(&o).is_empty());
+    assert_eq!(bounded(&o), vec![("down".to_string(), "n".to_string(), 65)]);
+}
+
+#[test]
+fn a_memo_map_looked_up_by_a_link_to_the_parameter_keeps_the_bound() {
+    let memo = "use std.collections::Map\n@tls\nmut Map[usize, usize] m = Map()\n";
+    let main = "u8 main() { fib(200) as u8 }";
+    let fib = |lookup: &str| {
+        format!(
+            "{memo}usize fib(usize n: n <= 300) {{\n if n <= 2 {{ 1 }}\n {lookup}\n \
+             else {{ fib(n - 1) + fib(n - 2) }}\n}}\n{main}"
+        )
+    };
+    for lookup in ["else if m.contains(&n) { *m.get(&n)?! }", "else if some(v) = m.get(&n) { *v }"] {
+        let o = run(&fib(lookup));
+        assert!(checks(&o).is_empty(), "{lookup}");
+        assert_eq!(bounded(&o), vec![("fib".to_string(), "n".to_string(), 301)], "{lookup}");
+    }
+}
+
+#[test]
+fn a_mut_link_to_the_parameter_drops_the_bound() {
+    // `bump` may write any value through the link, so `n` is no longer smaller in the recursive call
+    let o = run(
+        "u0 bump(&mut u8 p) { *p = 255 }\n\
+         u32 down(mut u8 n) { if n == 0 { return 0 }\n bump(&mut n)\n down(n - 1) }\n\
+         u8 main() { down(3) as u8 }",
+    );
+    assert_eq!(checks(&o).len(), 1);
+    assert!(bounded(&o).is_empty());
+}
+
+#[test]
+fn a_shared_link_does_not_make_an_unchanged_argument_smaller() {
+    let o = run(
+        "u1 seen(&u8 p) { *p == 7 }\n\
+         u32 walk(u8 n, u1 again) { if n == 0 || seen(&n) { 0 } else if again { walk(n, false) } else { walk(n - 1, true) } }\n\
+         u8 main() { walk(3, true) as u8 }",
+    );
+    assert_eq!(checks(&o).len(), 1);
+    assert!(bounded(&o).is_empty());
+}
+
+#[test]
 fn mutual_recursion_is_checked_once_at_its_head() {
     let o = run(
         "u1 even(u32 n) { if n == 0 { true } else { odd(n - 1) } }\n\
