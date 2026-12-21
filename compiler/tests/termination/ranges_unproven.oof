@@ -1,0 +1,102 @@
+// Loops that the measures from the range analysis must NOT prove: each function `bN_...` may run forever.
+use std.io
+
+// a saturating step stalls at the largest value, which an inclusive bound lets through
+u32 b1_saturates_at_inclusive_bound(u8 n) {
+    mut i := 0 as u8
+    mut c := 0 as u32
+    while i <= n { i +|= 1; c +%= 1 }
+    c
+}
+
+// the step may be 0
+u32 b2_step_may_be_zero([]char text, usize stride) {
+    mut i := 0 as usize
+    mut c := 0 as u32
+    while i < text.len { i +|= stride; c +%= 1 }
+    c
+}
+
+// a signed value halves towards 0 and stays above a negative bound
+u32 b3_halving_above_negative_bound(i64 v) {
+    mut x := v
+    mut c := 0 as u32
+    while x > -5 { x /= 2; c +%= 1 }
+    c
+}
+
+// the divisor may be 1
+u32 b4_divisor_may_be_one(u64 v, u64 d) {
+    if d == 0 { return 0 }
+    mut x := v
+    mut c := 0 as u32
+    while x != 0 { x /= d; c +%= 1 }
+    c
+}
+
+// `!=` between values in no known order: the wrapping step jumps over the bound
+u32 b5_unordered_ne(u32 from, u32 to) {
+    mut i := from
+    mut c := 0 as u32
+    while i != to { i +%= 2; c +%= 1 }
+    c
+}
+
+// the loop survives the failing comparison
+u32 b6_disjunct(u32 n, u1 go) {
+    mut i := 0 as u32
+    mut c := 0 as u32
+    while i < n || go { i +|= 1; c +%= 1 }
+    c
+}
+
+// the bound moves as fast as the counter
+u32 b7_bound_moves(usize m) {
+    mut i := 0 as usize
+    mut n := m
+    mut c := 0 as u32
+    while i + 1 < n { i +|= 1; n +|= 1; c +%= 1 }
+    c
+}
+
+// a saturating step down stalls at 0, which the inclusive bound 0 lets through
+u32 b8_saturates_at_zero(u32 v) {
+    mut x := v
+    mut c := 0 as u32
+    while x >= 0 { x -|= 1; c +%= 1 }
+    c
+}
+
+// doubling from 0 does not move
+u32 b9_doubling_zero(usize members, usize start) {
+    mut slots := start
+    mut c := 0 as u32
+    while slots < members { slots = slots +| slots; c +%= 1 }
+    c
+}
+
+// A `pop` on an empty array changes nothing, so an inclusive bound on the length never fails
+u32 b10_drains_to_inclusive_bound(&mut [u32] v, usize k) {
+    mut c := 0 as u32
+    while k <= v.len {
+        discard v.pop()
+        c +%= 1
+    }
+    c
+}
+
+u8 main() {
+    []char text = "abc"
+    io::println(b1_saturates_at_inclusive_bound(255))
+    io::println(b2_step_may_be_zero(text, 0))
+    io::println(b3_halving_above_negative_bound(9))
+    io::println(b4_divisor_may_be_one(9, 1))
+    io::println(b5_unordered_ne(0, 1))
+    io::println(b6_disjunct(3, true))
+    io::println(b7_bound_moves(5))
+    io::println(b8_saturates_at_zero(3))
+    io::println(b9_doubling_zero(9, 0))
+    mut v := new [u32]
+    io::println(b10_drains_to_inclusive_bound(&mut v, 1))
+    0
+}

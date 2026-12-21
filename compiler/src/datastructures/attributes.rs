@@ -208,6 +208,23 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
               by an `extern` function)",
     },
     AttrSpec {
+        name: "halts",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "every call of the function ends (it returns, raises its error or panics after finitely many steps), \
+              and so does everything it calls: each loop and recursion must be proven to end (checked; promised by \
+              an `extern` function)",
+    },
+    AttrSpec {
+        name: "diverges",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "the function may run forever (it may also return, unlike a function of type `never`): the compiler \
+              gives no advice on its loops and recursions, and code declared `@halts` cannot call it",
+    },
+    AttrSpec {
         name: "test",
         targets: &[AttrTarget::Fn],
         args: &["exhaustive", "sample = 1000", "sample = 1000, seed = 1"],

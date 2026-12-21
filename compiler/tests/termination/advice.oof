@@ -1,0 +1,30 @@
+// What the default mode notes: a site in a function that declares nothing, a call of a function that runs forever
+// on purpose, and a `@diverges` declaration that is not needed. With `--halts=all` the first two are errors, and
+// the foreign function must say whether it returns.
+use std.io
+
+extern "C" { i32 getchar() }
+
+@diverges u0 spin() { loop {} }
+
+@diverges u32 careful(u32 n) {
+    mut s := 0 as u32
+    for i in 0..n { s +%= i }
+    s
+}
+
+u32 search(u32 from) {
+    mut i := from
+    while i != 7 { i +%= 3 }
+    i
+}
+
+u0 waits() { spin() }
+
+u8 main() {
+    io::println(search(1))
+    io::println(careful(3))
+    io::println(unsafe getchar())
+    waits()
+    0
+}

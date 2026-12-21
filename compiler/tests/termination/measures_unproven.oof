@@ -1,0 +1,45 @@
+// Cycles of functions without a measure: none of them is proven to end, and each is reported.
+use std.io
+
+struct Stream(usize at, [u32] toks)
+
+// m1: the cursor does not advance before the call that closes the cycle
+u32 m1_ping(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    m1_pong(s)
+}
+
+u32 m1_pong(&mut Stream s) {
+    v := m1_ping(s)
+    s.at += 1
+    v
+}
+
+// m2: the cursor moves back
+u32 m2_ping(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    s.at += 1
+    m2_pong(s)
+}
+
+u32 m2_pong(&mut Stream s) {
+    if s.at > 0 { s.at -= 1 }
+    m2_ping(s)
+}
+
+// m3: an integer that the two functions pass back and forth without a decrease
+u32 m3_even(u32 n) {
+    if n == 0 { return 1 }
+    m3_odd(n)
+}
+
+u32 m3_odd(u32 n) {
+    if n == 0 { return 0 }
+    m3_even(n)
+}
+
+u8 main() {
+    mut s := Stream(0, new [1 as u32, 2, 3])
+    io::println(f"{m1_ping(&mut s)} {m2_ping(&mut s)} {m3_even(0)}")
+    0
+}

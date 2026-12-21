@@ -385,6 +385,35 @@ fn unproven_unreachable_is_reported() {
     client.shutdown();
 }
 
+/// A loop that is not proven to end gets the termination advice as an information note (D-2026-12-13b), with why
+/// and how in its hover; `@diverges` says that the function may run forever: the note moves to the call.
+#[test]
+fn unproven_loops_get_the_termination_advice() {
+    let main = uri(&workspace("termination_advice").join("main.oof"));
+    let mut client = Client::start();
+    let text = "u32 steps(u32 x) {\n    mut y := x\n    mut n := 0 as u32\n    \
+                while y > 1 { y = if y % 2 == 0 { y / 2 } else { 3 *% y +% 1 }; n +%= 1 }\n    n\n}\n\
+                u8 main() {\n    _x := steps(27)\n    0\n}\n";
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    let d = &diagnostics[0];
+    assert_eq!(d["severity"], json!(3), "information");
+    assert_eq!(d["range"]["start"]["line"], json!(3), "{d}");
+    let message = d["message"].as_str().unwrap();
+    assert!(message.contains("this loop is not proven to end"), "{message}");
+    let hover = client.hover(&main, text, "while", 0).unwrap();
+    assert!(hover.contains("declare `steps` `@diverges` if it may run forever"), "{hover}");
+    // the function may run forever on purpose: its caller is told at the call, once
+    let diverging = format!("@diverges\n{text}");
+    client.change(&main, 2, &diverging);
+    let diagnostics = client.diagnostics(&main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    assert_eq!(diagnostics[0]["message"], json!("this calls `steps`, which may run forever"));
+    assert_eq!(diagnostics[0]["range"], range_of(&diverging, "steps(27)", 0));
+    client.shutdown();
+}
+
 /// An error exit that gives values up by their error-path destructors gets an inlay hint after it and a hover
 /// section naming the destructors.
 #[test]
@@ -1880,15 +1909,15 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert_eq!(labels(&mut client, text, "@"), ["allow", "tls"]);
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
     let destructor = [
-        "allow", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic", "nowait", "pure",
-        "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
+        "allow", "diverges", "halts", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic",
+        "nowait", "pure", "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
     ];
     assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
     let constructor = [
-        "allow", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "pure", "static", "static(all)",
-        "static(arith)", "static(bounds)", "static(stack)", "strict",
+        "allow", "diverges", "halts", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "pure",
+        "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
     ];
     assert_eq!(labels(&mut client, text, "    @"), constructor);
     // capabilities (D170): on functions, and as qualifiers of function types (only those, and each once)
@@ -1896,9 +1925,9 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let on_fn = labels(&mut client, text, "@nowait\n@");
     assert!(on_fn.contains(&"noalloc".to_string()) && !on_fn.contains(&"nowait".to_string()), "{on_fn:?}");
     let text = "u0 run(@ fn u0 (u8) f) {}\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "run(@"), ["noalloc", "nopanic", "nowait", "pure"]);
+    assert_eq!(labels(&mut client, text, "run(@"), ["halts", "noalloc", "nopanic", "nowait", "pure"]);
     let text = "u0 run(@nowait @ fn u0 (u8) f) {}\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@nowait @"), ["noalloc", "nopanic", "pure"]);
+    assert_eq!(labels(&mut client, text, "@nowait @"), ["halts", "noalloc", "nopanic", "pure"]);
     // `@test` only on functions of a module
     let text = "@\nu0 check() {}\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "@").contains(&"test".to_string()));

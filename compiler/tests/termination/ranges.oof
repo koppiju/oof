@@ -1,0 +1,90 @@
+// Loops proven by measures from the range analysis: steps of unknown but positive size, saturating steps towards
+// a strict bound, halving, doubling, `!=` between ordered values, a counter plus a constant, and a condition of
+// which one conjunct counts.
+use std.io
+
+u32 pairs([]char text) {
+    mut i := 0 as usize
+    mut n := 0 as u32
+    while i + 1 < text.len {
+        n +%= 1
+        i += 2
+    }
+    n
+}
+
+u32 bits(u64 v) {
+    mut x := v
+    mut n := 0 as u32
+    while x != 0 {
+        x /= 2
+        n += 1
+    }
+    n
+}
+
+u32 shifts(u64 v) {
+    mut x := v
+    mut n := 0 as u32
+    while x > 0 {
+        x >>= 1
+        n += 1
+    }
+    n
+}
+
+usize strides([]char text, usize stride) {
+    mut i := 0 as usize
+    mut n := 0 as usize
+    while i < text.len {
+        i +|= stride.max(1)
+        n +%= 1
+    }
+    n
+}
+
+u16 cells(u16 right, u16 drawn) {
+    mut x := 0 as u16
+    mut n := 0 as u16
+    while x < right {
+        x +|= if drawn == 0 { 1 } else { drawn }
+        n +%= 1
+    }
+    n
+}
+
+usize index_slots(usize members) {
+    mut slots := 8 as usize
+    while slots < members { slots = slots +| slots }
+    slots
+}
+
+u32 until(u32 from) {
+    mut i := from.min(100)
+    mut n := 0 as u32
+    while i != 100 {
+        i += 1
+        n +%= 1
+    }
+    n
+}
+
+usize both(&usize limit, []char buf) {
+    mut i := 0 as usize
+    while i < *limit && i < buf.len { i += 1 }
+    i
+}
+
+u8 main() {
+    []char text = "abcdef"
+    limit := 4 as usize
+    io::println(pairs(text))
+    io::println(bits(1000))
+    io::println(shifts(1000))
+    io::println(strides(text, 0))
+    io::println(cells(80, 0))
+    io::println(index_slots(100))
+    io::println(until(3))
+    io::println(both(&limit, text))
+    0
+}

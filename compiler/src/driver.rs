@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::datastructures::capabilities::Capability;
+use crate::datastructures::capabilities::{Capability, HaltsMode};
 use crate::datastructures::dependencies::{Dependencies, package_of};
 use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
@@ -81,6 +81,8 @@ pub struct Options {
     pub static_categories: StaticCategories,
     /// `--no-cycle-checks`: remove the ownership cycle checks (ownership cycles then leak)
     pub no_cycle_checks: bool,
+    /// `--halts=all|advice|off`: what happens where a function is not proven to halt (D-2026-12-13b)
+    pub halts: HaltsMode,
     /// `--no-atomic-locks`: keep the locks of contended `lock` blocks that are one access to a one-word global
     /// instead of lowering them to atomic accesses (the default, D186; the option is an escape hatch for one
     /// version)
@@ -144,6 +146,11 @@ impl Options {
     pub fn request_static(&mut self, categories: StaticCategories) {
         self.static_mode = self.static_mode.max(StaticMode::Checks);
         self.static_categories = self.static_categories.union(categories);
+    }
+
+    /// What the termination inference takes for granted with these options.
+    pub fn termination_assumptions(&self) -> report::termination::Assumptions {
+        report::termination::Assumptions { cycle_checks: !self.no_cycle_checks }
     }
 
     /// The backend that builds the executable: the one named, or the default for the build ([`Backend::Auto`]); an
@@ -361,6 +368,10 @@ pub fn back_end(
         diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc));
     }
     diags.list.extend(report::stack::violations(&requirements, program, &hbc.stack));
+    diags.list.extend(timing::time("termination", || {
+        let code = (&mir.bodies, &hbc.stack);
+        report::termination::violations(program, &typed, code, options.halts, options.termination_assumptions())
+    }));
     return_on_errors!(diags);
     Ok(BackEnd { typed, mir, hbc, warnings: diags.list })
 }
@@ -537,11 +548,11 @@ fn dump_mir(checked: &Checked) {
 }
 
 /// The command line synopsis, printed on usage errors.
-pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
+pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs|termination]] [--hbc=full|optimized] \
+                     [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs|termination]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -628,6 +639,7 @@ impl Job {
             "--report=waits" => self.report = Some(report::Format::Sites(Capability::NoWait)),
             "--report=panics" => self.report = Some(report::Format::Sites(Capability::NoPanic)),
             "--report=allocs" => self.report = Some(report::Format::Sites(Capability::NoAlloc)),
+            "--report=termination" => self.report = Some(report::Format::Termination),
             "-g" | "--debug-info" => self.options.debug_info = true,
             "--hbc=full" => self.options.hbc = HbcMode::Full,
             "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
@@ -694,6 +706,12 @@ impl Job {
                 self.options.mirror_tier = MirrorTier::from_name(name).ok_or_else(|| {
                     let names: Vec<String> = MirrorTier::names().map(|n| format!("`{n}`")).collect();
                     format!("error: unknown mirror tier in `{flag}` (expected one of {})", names.join(", "))
+                })?;
+            }
+            _ if let Some(name) = flag.strip_prefix("--halts=") => {
+                self.options.halts = HaltsMode::from_name(name).ok_or_else(|| {
+                    let names: Vec<String> = HaltsMode::NAMES.iter().map(|(n, _)| format!("`{n}`")).collect();
+                    format!("error: unknown mode in `{flag}` (expected one of {})", names.join(", "))
                 })?;
             }
             _ if let Some(name) = flag.strip_prefix("--backend=") => {
@@ -792,6 +810,9 @@ fn run_timed(job: &Job) -> i32 {
                 let findings = test_runs(&checked, cap);
                 let Checked { program, typed, mir, hbc, .. } = &checked;
                 print!("{}", report::capabilities::sites_text(program, typed, &mir.bodies, hbc, cap, &findings));
+            }
+            if job.report == Some(report::Format::Termination) {
+                timing::time("termination report", || print_termination(&checked, job));
             }
             print_report(&checked.program, &report, job);
             0
@@ -900,6 +921,23 @@ fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
     }
 }
 
+/// Prints the termination report to stdout (`--report=termination`): in the plain style, every site of the whole
+/// program with its explanation, one entry each; otherwise the advice on the program itself, as the editor shows
+/// it. Then the counts.
+fn print_termination(checked: &Checked, job: &Job) {
+    let Checked { program, typed, mir, hbc, .. } = checked;
+    let code = (&mir.bodies, &hbc.stack);
+    let assumptions = job.options.termination_assumptions();
+    let plain = job.style == DiagStyle::Plain;
+    if !plain && job.options.halts == HaltsMode::Advice {
+        let mut renderer = Renderer::new(program, job.color.colors(&std::io::stdout()));
+        for d in report::termination::advice(program, typed, code, assumptions) {
+            println!("{}", renderer.render(&d));
+        }
+    }
+    print!("{}", report::termination::text(program, typed, code, assumptions, plain));
+}
+
 /// Prints the report requested by `job` (if any) to stdout, and its summary line to stderr unless the text report
 /// (which ends with the summary) was printed.
 fn print_report(program: &Program, instr_report: &Report, job: &Job) {
@@ -911,7 +949,7 @@ fn print_report(program: &Program, instr_report: &Report, job: &Job) {
         (Some(report::Format::Text), DiagStyle::Plain) => print!("{}", report::text::render(instr_report)),
         (Some(report::Format::Json), _) => println!("{}", report::json::render(instr_report)),
         // printed by `run`, from the bodies
-        (Some(report::Format::Sites(_)) | None, _) => {}
+        (Some(report::Format::Sites(_) | report::Format::Termination) | None, _) => {}
     }
     if job.report != Some(report::Format::Text) {
         eprintln!("{}", report::summary_line(instr_report));

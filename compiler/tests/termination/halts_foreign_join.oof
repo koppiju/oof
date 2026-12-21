@@ -1,0 +1,19 @@
+// `wait` joins a future that it did not start: the task behind it never ends, and `start` returns at once.
+use std.io
+use std.thread
+
+u32 never_done() {
+    mut i := 0 as u32
+    loop { i +%= 1 }
+    i
+}
+
+Future[u32] start() { thread::spawn never_done() }
+
+@halts u32 wait(Future[u32] p) { p->join() }
+
+u8 main() {
+    p := start()
+    io::println(wait(p))
+    0
+}

@@ -286,7 +286,7 @@ fn may_hold_raw(rel: &TypeRel, with_body: &FxHashSet<DefId>, body: &Body) -> boo
 }
 
 /// The globals the statements and calls of the body name.
-fn used_globals(body: &Body) -> FxHashSet<DefId> {
+pub(crate) fn used_globals(body: &Body) -> FxHashSet<DefId> {
     let mut out = FxHashSet::default();
     let mut note = |p: &Place| out.extend(p.global);
     for bb in &body.blocks {

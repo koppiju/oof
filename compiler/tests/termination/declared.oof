@@ -1,0 +1,64 @@
+// Declarations about halting that the compiler accepts: `@halts` functions whose loops and recursions are proven,
+// a `never` function that halts by exiting, a call through a `@halts` function pointer, a foreign function that
+// is taken to return, and `@diverges` functions that nothing declared `@halts` calls.
+use std.io
+use std.process
+
+extern "C" {
+    i32 abs(i32 x)
+    @halts i32 labs(i32 x)
+    @diverges u0 pause()
+}
+
+struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
+
+@halts u32 sum(u32 n) {
+    mut s := 0 as u32
+    for i in 0..n { s +%= i }
+    s
+}
+
+@halts u32 count(&Tree t) {
+    mut n := 1 as u32
+    if some(l) = &t.left { n += count(l) }
+    if some(r) = &t.right { n += count(r) }
+    n
+}
+
+// never returns, but ends: it exits
+never stop(u8 code) { process::exit(code) }
+
+@halts u32 checked(u32 n) {
+    if n > 1000 { stop(2) }
+    sum(n)
+}
+
+@halts u32 twice(@halts fn u32 (u32) f, u32 n) { f(f(n)) }
+
+@halts i32 foreign(i32 x) { unsafe abs(x) + unsafe labs(x) }
+
+// may run forever: no advice inside
+@diverges u32 collatz(u64 start) {
+    mut n := start
+    mut steps := 0 as u32
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { 3 *% n +% 1 }
+        steps +%= 1
+    }
+    steps
+}
+
+// runs forever on purpose
+never serve() {
+    loop { unsafe pause() }
+}
+
+@diverges u8 main() {
+    t := new Tree(1, none, none)
+    io::println(count(&*t))
+    io::println(checked(3))
+    io::println(twice(sum, 3))
+    io::println(foreign(-3))
+    io::println(collatz(27))
+    serve()
+}

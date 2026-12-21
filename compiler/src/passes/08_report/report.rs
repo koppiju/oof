@@ -17,6 +17,7 @@ pub mod pretty;
 pub mod probe;
 pub mod stack;
 pub mod static_mode;
+pub mod termination;
 pub mod text;
 pub mod wording;
 
@@ -49,6 +50,8 @@ pub enum Format {
     Json,
     /// the sites that break a capability (`--report=waits`, `--report=panics`, `--report=allocs`; D170), as text
     Sites(Capability),
+    /// what is not proven to halt (`--report=termination`), as text
+    Termination,
 }
 
 /// The hint of the test of a memory predicate.

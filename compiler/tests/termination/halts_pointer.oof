@@ -1,0 +1,6 @@
+// A `@halts` function calls through a pointer only if its type says `@halts`.
+@halts u32 apply(fn u32 (u32) f, u32 x) { f(x) }
+
+u32 id(u32 x) { x }
+
+u8 main() { apply(id, 1) as u8 }

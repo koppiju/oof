@@ -776,6 +776,18 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
         "since 0.2.1 (preview)",
     ),
     attr(
+        "halts",
+        "@halts\nu32 sum(u32 n) {\n    mut s := 0 as u32\n    for i in 0..n { s +%= i }\n    s\n}",
+        "language-reference/src/items/capabilities.md#termination-halts-and-diverges",
+        "since 0.2.8 (preview)",
+    ),
+    attr(
+        "diverges",
+        "@diverges\nu32 collatz_steps(u64 start) { .. }",
+        "language-reference/src/items/capabilities.md#termination-halts-and-diverges",
+        "since 0.2.8 (preview)",
+    ),
+    attr(
         "test",
         "@test\nu0 parses_numbers() { .. }\n@test(sample = 1000, seed = 1)\nu0 fib_grows(usize n: n <= 92) { .. }",
         "language-reference/src/items/functions.md#test-functions",

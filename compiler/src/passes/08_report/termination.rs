@@ -1,0 +1,419 @@
+//! Termination inference (D-2026-12-13b; book: `items/capabilities.md`, "Termination"): which functions are proven
+//! to halt.
+//!
+//! Every function is expected to halt. This module finds, on the bodies after hybrid borrow checking, what the
+//! compiler cannot prove: the *sites* of a function ([`Site`]) are
+//!
+//! - a loop without a measure ([`loops`]): no test of it counts an integer towards a stable bound;
+//! - a recursion (a cycle of the call graph) whose depth the stack analysis does not prove (`hbc::stack`: a
+//!   parameter decreasing to a bound, a cursor measure over fields) and that, if it is one function calling itself,
+//!   neither decreases an unsigned parameter nor is structural ([`descent`]: every recursive call gets storage
+//!   strictly below the storage of a link or owner parameter, in the ownership forest, which does not grow
+//!   meanwhile): every call inside the cycle;
+//! - a call through a function pointer whose type does not say `@halts`, and a call of a function declared
+//!   `@diverges`. A foreign function is taken to return unless it is declared `@diverges`.
+//!
+//! A function *may not halt* if it has a site or calls (also: destroys with a destructor, starts as a task and
+//! waits for) a function that may not halt: the least fixpoint over the call graph. Everything else halts or
+//! panics: an execution of such a function is finite, by induction over the call graph without its proven cycles.
+//!
+//! **Declarations** ([`declared`]; D-2026-12-13b). Every function is expected to halt:
+//!
+//! - nothing declared: each site of the function is an *advice* ([`diagnostics::advice`]: a note in the editor and
+//!   an entry of `--report=termination`), unless the setting says otherwise ([`HaltsMode`]);
+//! - `@halts`: the function must be proven; otherwise it is an error with every site and every call that leads to
+//!   one ([`diagnostics::violations`]). Its callers rely on the declaration;
+//! - `@diverges`: the function may run forever. No advice inside; a call of it is a site of the caller;
+//! - the return type `never`: a function that is not proven to halt and never returns is meant to run forever. No
+//!   advice inside either; a call of it is a site of the caller. (A `never` function that is proven to halt, such
+//!   as one that only panics or exits, is like every other function.)
+//!
+//! Not covered yet: loops that walk links, `decreases`, cycles of several functions without a stack measure. Waiting
+//! for a lock is taken to end, as deadlocks are excluded and the holders are functions of the same program.
+
+mod declared;
+mod descent;
+mod diagnostics;
+mod hidden;
+mod loops;
+mod text;
+mod wording;
+
+pub use self::diagnostics::{advice, violations};
+pub use self::text::text;
+
+use std::collections::BTreeMap;
+
+use self::declared::Declared;
+use self::descent::{Descent, NoDescent};
+use crate::datastructures::capabilities::Capability;
+use crate::datastructures::ir::mir::{Body, Callee, Operand, TerminatorKind};
+use crate::datastructures::span::Span;
+use crate::datastructures::stack::StackPlan;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyKind;
+use crate::passes::hbc::call_summaries::{Cause, Summary, calls_and_destructions};
+use crate::passes::hbc::sorted_defs;
+use crate::utils::graph;
+use crate::passes::hbc::stack::decreasing_parameters;
+use crate::datastructures::types::sigs::Typed;
+use crate::passes::hbc::types::TypeRel;
+use crate::passes::hbc::writes;
+use crate::passes::mir_build::TyCx;
+use crate::passes::resolver::Program;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
+use crate::utils::items::item_path;
+
+/// What the inference takes for granted. Besides: a foreign function returns unless it is declared `@diverges`
+/// (the obligation of its `extern` declaration; with `--halts=all` the program's own must say so).
+#[derive(Debug, Clone, Copy)]
+pub struct Assumptions {
+    /// the ownership checks are on: without them (`--no-cycle-checks`) the ownership forest may have cycles, and
+    /// no recursion over owned storage is proven
+    pub cycle_checks: bool,
+}
+
+/// What a function does itself that is not proven to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Kind {
+    Loop(loops::Unproven),
+    Recursion(NoDescent),
+    /// a call inside a cycle of several functions
+    MutualRecursion,
+    /// a call through a function pointer whose type does not say `@halts`
+    PointerCall,
+    /// a call through a `@halts` function pointer that may close a cycle: a function whose address is taken
+    /// reaches the caller
+    PointerCycle,
+    /// the wait for a task whose future came from outside the function
+    ForeignJoin,
+    /// a call (a start as a task, a destruction with the destructor) of a function declared `@diverges`
+    DivergingCall,
+}
+
+/// A site: where, what, the function called (for calls), and the other places of the function that make it one
+/// (the comparison that does not count, the call that decides), each with what it is.
+#[derive(Debug, Clone)]
+pub(crate) struct Site {
+    pub span: Span,
+    pub kind: Kind,
+    pub callee: Option<DefId>,
+    pub related: Vec<(Span, String)>,
+}
+
+impl Site {
+    fn call(span: Span, kind: Kind, callee: Option<DefId>) -> Site {
+        Site { span, kind, callee, related: Vec::new() }
+    }
+}
+
+/// How a recursion (a cycle of the call graph: one function that calls itself, or several that call each other) is
+/// proven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecursionProof {
+    /// by the stack analysis: a measure (a parameter, a cursor over fields) with a known bound
+    Bounded,
+    /// by the stack analysis: a cursor measure over fields that the input bounds
+    Measured,
+    /// an unsigned parameter decreases in every recursive call, from any value
+    Decreasing,
+    /// by descent in the ownership forest
+    Structural,
+}
+
+/// The counts of the report.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Stats {
+    pub loops: usize,
+    /// the proven loops by measure
+    pub loops_proven: BTreeMap<String, usize>,
+    /// the recursions: cycles of the call graph (one function that calls itself, or several)
+    pub recursions: usize,
+    /// of them, the cycles of several functions
+    pub mutual: usize,
+    pub recursions_bounded: usize,
+    /// by a cursor measure that the input bounds
+    pub recursions_measured: usize,
+    /// by a decreasing unsigned parameter without a known bound
+    pub recursions_decreasing: usize,
+    pub recursions_structural: usize,
+    /// the sites by kind
+    pub sites: BTreeMap<String, usize>,
+}
+
+/// The result of the inference.
+pub(crate) struct Termination {
+    /// the sites of each function (functions without sites have no entry)
+    pub sites: BTreeMap<DefId, Vec<Site>>,
+    /// the functions that are not proven to halt, with why: a site of their own, or the call of such a function
+    /// ([`may_not_halt`])
+    pub unproven: Summary<()>,
+    pub stats: Stats,
+}
+
+impl Termination {
+    /// Whether `f` is proven to halt.
+    pub fn proven(&self, f: DefId) -> bool {
+        !self.unproven.contains_key(&f)
+    }
+
+    /// The sites of `f` itself.
+    pub fn own(&self, f: DefId) -> &[Site] {
+        self.sites.get(&f).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Finds the sites of every body and the functions that are not proven to halt.
+pub(crate) fn analyse(
+    rel: &TypeRel,
+    bodies: &FxHashMap<DefId, Body>,
+    stack: &StackPlan,
+    assumptions: Assumptions,
+) -> Termination {
+    let sites = sites(rel, bodies, stack, assumptions);
+    let unproven = may_not_halt(rel, bodies, &sites.0);
+    Termination { sites: sites.0, unproven, stats: sites.1 }
+}
+
+/// The sites of every body, with their counts.
+fn sites(
+    rel: &TypeRel,
+    bodies: &FxHashMap<DefId, Body>,
+    stack: &StackPlan,
+    assumptions: Assumptions,
+) -> (BTreeMap<DefId, Vec<Site>>, Stats) {
+    let declared = Declared::new(rel.tcx);
+    let defs = sorted_defs(bodies);
+    let index: FxHashMap<DefId, usize> = defs.iter().enumerate().map(|(k, f)| (*f, k)).collect();
+    let calls: Vec<Vec<(Span, DefId)>> = defs.iter().map(|f| callees(rel, &bodies[f])).collect();
+    let succ: Vec<Vec<usize>> =
+        calls.iter().map(|cs| cs.iter().filter_map(|(_, g)| index.get(g).copied()).collect()).collect();
+    let installers = descent::installers(rel, bodies);
+    let behind_pointers = hidden::reached_from_pointers(&defs, bodies, &succ);
+    let mut out = Found { sites: BTreeMap::new(), stats: Stats::default() };
+    // recursion: the cycles of the call graph
+    for mut cycle in graph::components(&succ).into_iter().filter(|c| graph::is_cycle(&succ, c)) {
+        cycle.sort_unstable();
+        let funcs: Vec<DefId> = cycle.iter().map(|k| defs[*k]).collect();
+        out.stats.recursions += 1;
+        out.stats.mutual += usize::from(funcs.len() > 1);
+        let proof = recursion_proof(rel, bodies, stack, assumptions, &installers, &funcs);
+        match proof {
+            Ok(RecursionProof::Bounded) => out.stats.recursions_bounded += 1,
+            Ok(RecursionProof::Measured) => out.stats.recursions_measured += 1,
+            Ok(RecursionProof::Decreasing) => out.stats.recursions_decreasing += 1,
+            Ok(RecursionProof::Structural) => out.stats.recursions_structural += 1,
+            Err(why) => {
+                for k in &cycle {
+                    let f = defs[*k];
+                    let inside = calls[*k].iter().filter(|(_, g)| funcs.contains(g));
+                    let sites = inside.map(|(span, g)| Site {
+                        span: *span,
+                        kind: why,
+                        callee: Some(*g),
+                        related: descent_obstacle(why, rel, &bodies[&f], &installers),
+                    });
+                    out.sites.entry(f).or_default().extend(sites);
+                }
+            }
+        }
+    }
+    for f in &defs {
+        let body = &bodies[f];
+        let mut sites = Vec::new();
+        let descent = Descent { rel, body, installers: &installers };
+        for l in loops::loops(&descent) {
+            out.stats.loops += 1;
+            match l.proof {
+                Ok(measure) => *out.stats.loops_proven.entry(wording::measure_name(measure).to_string()).or_default() += 1,
+                Err(why) => sites.push(Site { span: l.span, kind: Kind::Loop(why), callee: None, related: l.related }),
+            }
+        }
+        for bb in &body.blocks {
+            let TerminatorKind::Call { callee, .. } = &bb.terminator.kind else { continue };
+            let span = bb.terminator.origin.span;
+            match callee {
+                Callee::Indirect(op) if !promises_to_halt(rel, body, op) => {
+                    sites.push(Site::call(span, Kind::PointerCall, None));
+                }
+                Callee::Indirect(_) if behind_pointers.contains(f) => {
+                    sites.push(Site::call(span, Kind::PointerCycle, None));
+                }
+                _ if hidden::is_join(callee) && hidden::joins_foreign_future(rel, body) => {
+                    sites.push(Site::call(span, Kind::ForeignJoin, None));
+                }
+                _ => {}
+            }
+        }
+        let diverging = calls[index[f]].iter().filter(|(_, g)| declared.diverges(*g).is_some());
+        sites.extend(diverging.map(|(span, g)| Site::call(*span, Kind::DivergingCall, Some(*g))));
+        if !sites.is_empty() {
+            out.sites.entry(*f).or_default().extend(sites);
+        }
+    }
+    for site in out.sites.values().flatten() {
+        *out.stats.sites.entry(wording::kind_name(site.kind).to_string()).or_default() += 1;
+    }
+    (out.sites, out.stats)
+}
+
+/// The sites and counts while they are collected.
+struct Found {
+    sites: BTreeMap<DefId, Vec<Site>>,
+    stats: Stats,
+}
+
+/// How the recursion of the functions `funcs` (a cycle of the call graph) is proven to end, or the kind of its sites.
+///
+/// A depth that the stack analysis proves (`hbc::stack`: a parameter decreasing to a known bound, or a cursor
+/// measure over fields that the input bounds) ends it, as every activation runs its loops and other calls to their
+/// end. That holds only for the calls the stack analysis sees: calls by name, not destructions or tasks among the
+/// functions of the cycle. Without such a bound, one function that calls itself is proven by a decreasing unsigned
+/// parameter or by descent along owners ([`descent`]).
+fn recursion_proof(
+    rel: &TypeRel,
+    bodies: &FxHashMap<DefId, Body>,
+    stack: &StackPlan,
+    assumptions: Assumptions,
+    installers: &FxHashSet<DefId>,
+    funcs: &[DefId],
+) -> Result<RecursionProof, Kind> {
+    let hidden = funcs.iter().any(|f| hidden_callees(rel, &bodies[f]).any(|g| funcs.contains(&g)));
+    let several = funcs.len() > 1;
+    let unproven = if several { Kind::MutualRecursion } else { Kind::Recursion(NoDescent::NoStructure) };
+    if hidden {
+        return Err(unproven);
+    }
+    let covers = |members: &[DefId]| funcs.iter().all(|f| members.contains(f));
+    if stack.bounded.iter().any(|b| covers(&b.funcs)) {
+        return Ok(RecursionProof::Bounded);
+    }
+    if stack.measured.iter().any(|m| covers(&m.funcs)) {
+        return Ok(RecursionProof::Measured);
+    }
+    let [f] = funcs else { return Err(unproven) };
+    let body = &bodies[f];
+    if !decreasing_parameters(rel, body).is_empty() {
+        Ok(RecursionProof::Decreasing)
+    } else if !assumptions.cycle_checks {
+        Err(Kind::Recursion(NoDescent::NotBelow))
+    } else {
+        Descent { rel, body, installers }.parameter().map(|_| RecursionProof::Structural).map_err(Kind::Recursion)
+    }
+}
+
+/// The functions that `body` runs other than by a call by name: the destructors of its destructions and the
+/// functions it starts as tasks.
+fn hidden_callees(rel: &TypeRel, body: &Body) -> impl Iterator<Item = DefId> {
+    let destructors = calls_and_destructions(rel, body).into_iter().filter(|(_, _, d)| *d).map(|(_, g, _)| g);
+    let tasks = body.blocks.iter().filter_map(|bb| match &bb.terminator.kind {
+        TerminatorKind::Call { callee: Callee::Spawn(s), .. } => Some(s.func),
+        _ => None,
+    });
+    destructors.chain(tasks.collect::<Vec<_>>())
+}
+
+/// Whether the type of the function pointer `op` says `@halts`.
+fn promises_to_halt(rel: &TypeRel, body: &Body, op: &Operand) -> bool {
+    let ty = op.place().and_then(|p| rel.place_ty(&body.locals, p));
+    matches!(ty.map(|t| rel.kind(t)), Some(TyKind::Fn(f)) if f.caps.contains(Capability::Halts))
+}
+
+/// Where the recursion of `body` fails to be a descent, for the explanation of its sites: the write that may make
+/// the structure grow.
+fn descent_obstacle(
+    why: Kind,
+    rel: &TypeRel,
+    body: &Body,
+    installers: &FxHashSet<DefId>,
+) -> Vec<(Span, String)> {
+    if why != Kind::Recursion(NoDescent::MayGrow) {
+        return Vec::new();
+    }
+    let install = Descent { rel, body, installers }.first_install();
+    install.map(|span| (span, "this may store an owner into the structure".to_string())).into_iter().collect()
+}
+
+/// The functions a body may run and whose end it waits for: the calls by name, the destructors of its
+/// destructions, and the tasks it starts (it, or the scope it runs in, joins them).
+fn callees(rel: &TypeRel, body: &Body) -> Vec<(Span, DefId)> {
+    let mut out: Vec<(Span, DefId)> = calls_and_destructions(rel, body).into_iter().map(|(s, g, _)| (s, g)).collect();
+    for bb in &body.blocks {
+        if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {
+            out.push((bb.terminator.origin.span, s.func));
+        }
+    }
+    out
+}
+
+/// The functions that are not proven to halt, with why: a site of their own, or the call of one that is not
+/// proven (the least fixpoint over the call graph). A function declared `@halts` or `@diverges` passes nothing on
+/// to its callers: the first is checked where it is declared, a call of the second is a site of the caller.
+fn may_not_halt(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, sites: &BTreeMap<DefId, Vec<Site>>) -> Summary<()> {
+    let declared = Declared::new(rel.tcx);
+    let opaque = |g: &DefId| declared.halts(*g) || declared.diverges(*g).is_some();
+    let defs = sorted_defs(bodies);
+    let why = |cause: Cause| BTreeMap::from([((), cause)]);
+    let mut out: Summary<()> =
+        sites.iter().filter_map(|(f, s)| Some((*f, why(Cause::Here(s.first()?.span))))).collect();
+    let calls: Vec<Vec<(Span, DefId)>> = defs.iter().map(|f| callees(rel, &bodies[f])).collect();
+    loop {
+        let before = out.len();
+        for (f, calls) in defs.iter().zip(&calls) {
+            if out.contains_key(f) {
+                continue;
+            }
+            if let Some((span, g)) = calls.iter().find(|(_, g)| out.contains_key(g) && !opaque(g)) {
+                out.insert(*f, why(Cause::Calls(*span, *g)));
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// The inference on a program, for what reads its result: the diagnostics and the report.
+struct Inferred<'i> {
+    pub program: &'i Program,
+    pub rel: &'i TypeRel<'i>,
+    pub bodies: &'i FxHashMap<DefId, Body>,
+    pub declared: Declared<'i>,
+    pub result: Termination,
+}
+
+impl Inferred<'_> {
+    /// Runs the inference on the bodies after hybrid borrow checking and hands the result to `read`.
+    pub fn with<R>(
+        program: &Program,
+        typed: &Typed,
+        (bodies, stack): (&FxHashMap<DefId, Body>, &StackPlan),
+        assumptions: Assumptions,
+        read: impl FnOnce(&Inferred) -> R,
+    ) -> R {
+        let tcx = TyCx::new(program, typed);
+        let rel = TypeRel::new(&tcx);
+        rel.set_writes(writes::summaries(&rel, bodies));
+        let result = analyse(&rel, bodies, stack, assumptions);
+        read(&Inferred { program, rel: &rel, bodies, declared: Declared::new(&tcx), result })
+    }
+
+    /// Whether `f` is meant to run forever: it has the type `never` and is not proven to halt.
+    pub fn endless(&self, f: DefId) -> bool {
+        self.declared.never(f) && !self.result.proven(f)
+    }
+
+    /// The calls of `f` (with the destructors it runs and the tasks it starts) that are not proven to halt and
+    /// pass that on to `f`: each function called once, with its first call.
+    pub fn unproven_calls(&self, f: DefId) -> Vec<(Span, DefId)> {
+        let mut seen = FxHashSet::default();
+        let passes_on = |g: DefId| !self.result.proven(g) && !self.declared.says(g);
+        let calls = callees(self.rel, &self.bodies[&f]).into_iter();
+        calls.filter(|(_, g)| passes_on(*g) && seen.insert(*g)).collect()
+    }
+
+    /// The name of the function `f`.
+    pub fn name(&self, f: DefId) -> String {
+        item_path(self.program, f)
+    }
+}

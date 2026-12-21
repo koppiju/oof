@@ -1,0 +1,112 @@
+// Loops and recursions that must NOT be proven to end: each function `aN_...` may run forever (or only ends by a
+// panic), and each one defeats a rule of the termination inference that a careless version of it would apply.
+// The program is only checked, never run.
+use std.io
+
+struct Node(i32 v, ?*mut Node next)
+struct Ring(i32 v, ?&Ring next)
+struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
+
+u0 a1_push_while_iterating(&mut [u32] v) {
+    for &_ in v { v.push(1) }
+}
+
+u32 a2_ring(&Ring r) {
+    mut c := 0 as u32
+    mut ?&Ring cur = some(r)
+    while some(n) = cur { c += 1; cur = n.next }
+    c
+}
+
+u0 a3_cursor_installs(&mut Node n) {
+    mut ?&mut Node cur = some(n)
+    while some(x) = cur {
+        old := x.next
+        x.next = some(new Node(0, old))
+        cur = x.next
+    }
+}
+
+u0 a4_two_calls_and_install(&mut Tree t) {
+    if some(l) = &mut t.left {
+        a4_two_calls_and_install(l)
+        a4_two_calls_and_install(l)
+    } else {
+        t.left = some(new Tree(0, none, none))
+    }
+}
+
+u32 a5_bound_moves(u32 m) {
+    mut i := 0 as u32
+    mut n := m
+    while i < n { i += 1; n += 1 }
+    i
+}
+
+u32 a6_stale(&Node n) {
+    mut c := 0 as u32
+    mut &Node cur = n
+    first := &n.next
+    loop {
+        c += 1
+        if some(x) = first { cur = x } else { break }
+        if cur.v == 99 { break }
+    }
+    c
+}
+
+u32 a7_same_node(&Node n) {
+    mut c := 0 as u32
+    mut &Node cur = n
+    loop {
+        c += 1
+        cur = cur
+        if c == 0 { break }
+    }
+    c
+}
+
+u32 a8_step_on_one_path(u32 n, u1 go) {
+    mut i := 0 as u32
+    while i < n { if go { i += 1 } }
+    i
+}
+
+u32 a9_counter_through_link(u32 n) {
+    mut i := 0 as u32
+    p := &mut i
+    while i < n { *p = 0; i += 1 }
+    i
+}
+
+u32 a10_recursion_through_stored_link(&Ring r) {
+    if some(n) = r.next { return 1 + a10_recursion_through_stored_link(n) }
+    0
+}
+
+u32 a11_wrapping(u8 n) {
+    mut i := 0 as u8
+    mut c := 0 as u32
+    while i < n { i = i +% 255; c += 1 }
+    c
+}
+
+u8 main() {
+    mut v := new [u32]
+    v.push(1)
+    a1_push_while_iterating(&mut v)
+    r := Ring(1, none)
+    io::println(a2_ring(&r))
+    n := new Node(1, none)
+    a3_cursor_installs(&mut *n)
+    t := new Tree(1, none, none)
+    a4_two_calls_and_install(&mut *t)
+    io::println(a5_bound_moves(3))
+    io::println(a6_stale(&*n))
+    io::println(a7_same_node(&*n))
+    io::println(a8_step_on_one_path(3, true))
+    io::println(a9_counter_through_link(3))
+    io::println(a10_recursion_through_stored_link(&r))
+    io::println(a11_wrapping(3))
+    0
+}

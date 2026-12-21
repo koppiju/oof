@@ -1,0 +1,40 @@
+// `@halts` functions that are not proven to halt: each is one error with its sites and calls.
+use std.io
+
+extern "C" { @diverges u0 pause() }
+
+u32 search(u32 from) {
+    mut i := from
+    while i != 7 { i +%= 3 }
+    i
+}
+
+u32 through(u32 x) { search(x) }
+
+@diverges u0 spin() { loop {} }
+
+never serve() { loop { unsafe pause() } }
+
+@halts u32 own_loop(u32 n) {
+    mut i := 0 as u32
+    mut bound := n
+    while i < bound { i += 1; bound += 1 }
+    i
+}
+
+@halts u32 calls_unproven(u32 x) { through(x) }
+
+@halts u0 calls_diverging() { spin() }
+
+@halts u0 calls_endless() { serve() }
+
+@halts u0 calls_foreign() { unsafe pause() }
+
+u8 main() {
+    io::println(own_loop(1))
+    io::println(calls_unproven(1))
+    calls_foreign()
+    calls_diverging()
+    calls_endless()
+    0
+}

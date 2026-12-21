@@ -1,0 +1,91 @@
+// Loops and recursions that the termination inference proves: counting loops, loops over collections that are not
+// grown, a loop that empties a worklist, walks and recursions that descend along owners.
+use std.io
+
+struct Tree(i32 v, ?*mut Tree left, ?*mut Tree right)
+struct Node(i32 v, ?*mut Node next)
+enum Expr(
+    Num(i64),
+    Add(*Expr, *Expr),
+    Neg(*Expr),
+)
+
+// descent along owners: both calls get storage that `t` owns
+u32 count(&Tree t) {
+    mut n := 1 as u32
+    if some(l) = &t.left { n += count(l) }
+    if some(r) = &t.right { n += count(r) }
+    n
+}
+
+// one recursive call per activation, and the structure changes only where no call follows
+u0 insert(&mut Tree t, i32 v) {
+    if v < t.v {
+        if some(l) = &mut t.left { insert(l, v) } else { t.left = some(new Tree(v, none, none)) }
+    } else {
+        if some(r) = &mut t.right { insert(r, v) } else { t.right = some(new Tree(v, none, none)) }
+    }
+}
+
+i64 eval(&Expr e) {
+    match *e {
+        Expr::Num(n) => n,
+        Expr::Add(a, b) => eval(a) + eval(b),
+        Expr::Neg(a) => -eval(a),
+    }
+}
+
+// an unsigned parameter that every call decreases
+u32 fib(u32 n) {
+    if n < 2 { return n }
+    fib(n - 1) + fib(n - 2)
+}
+
+// a cursor that moves down the list
+u32 length(&Node n) {
+    mut c := 0 as u32
+    mut ?&Node cur = some(n)
+    while some(x) = cur {
+        c += 1
+        cur = x.next
+    }
+    c
+}
+
+u1 small(u32 x) { x < 100 }
+
+u32 sums(&[u32] v, []u32 s) {
+    mut t := 0 as u32
+    for x in v { t += x }
+    for &x in s { t += *x }
+    for k in 0..=3 { t += k }
+    mut i := 0 as usize
+    while i < v.len { t += v[i]; i += 1 }
+    mut j := 0 as usize
+    while j < s.len && small(s[j]) { j += 1 }
+    mut k := 10 as u32
+    while k > 0 { k -= 1 }
+    t
+}
+
+u32 drain(&mut [u32] work) {
+    mut t := 0 as u32
+    while some(x) = work.pop() { t += x }
+    t
+}
+
+u8 main() {
+    t := new Tree(1, none, none)
+    insert(&mut *t, 3)
+    io::println(count(&*t))
+    e := new Expr::Neg(new Expr::Add(new Expr::Num(1), new Expr::Num(2)))
+    io::println(eval(&*e))
+    io::println(fib(5))
+    n := new Node(1, none)
+    io::println(length(&*n))
+    mut v := new [u32]
+    v.push(1)
+    io::println(sums(&v, v[..]))
+    io::println(drain(&mut v))
+    0
+}

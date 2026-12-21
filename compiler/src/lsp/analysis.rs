@@ -247,6 +247,9 @@ impl BackEndInput {
                 let report = report::build(&program, &typed, &hbc, &mir.bodies, contents);
                 let mut residual = report::residual_diags(&report);
                 residual.extend(report::checked_operations::slice_notes(&program, &typed, &mir.bodies, &hbc));
+                // the advice on what is not proven to halt (D-2026-12-13b)
+                let assumptions = Options::default().termination_assumptions();
+                residual.extend(report::termination::advice(&program, &typed, (&mir.bodies, &hbc.stack), assumptions));
                 BackEndResult { index, diags: warnings, residual, error_releases: mir.error_releases }
             }
             Err(diags) => BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new() },

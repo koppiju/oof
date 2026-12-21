@@ -316,11 +316,12 @@ impl<'p> Checker<'p> {
             static_mode,
             caps,
             postcondition: None,
+            diverges: self.diverges_attr(&item.attrs),
         }
     }
 
-    /// The capabilities declared by the attributes `@nowait`, `@nopanic`, `@noalloc` (D170) and `@pure` (D213) among
-    /// `attrs`.
+    /// The capabilities declared by the attributes `@nowait`, `@nopanic`, `@noalloc` (D170), `@pure` (D213) and
+    /// `@halts` (D-2026-12-13b) among `attrs`.
     fn declared_caps(&self, attrs: &[ast::Attribute]) -> CapDecl {
         let mut decl = CapDecl::default();
         for a in attrs {
@@ -330,6 +331,23 @@ impl<'p> Checker<'p> {
             }
         }
         decl
+    }
+
+    /// Where the function is declared `@diverges` (D-2026-12-13b); reports a function that is declared `@halts` as
+    /// well: the two say the opposite.
+    fn diverges_attr(&mut self, attrs: &[ast::Attribute]) -> Option<Span> {
+        let diverges = attrs.iter().find(|a| a.name.name == "diverges")?;
+        if let Some(halts) = attrs.iter().find(|a| a.name.name == Capability::Halts.name()) {
+            let d = self
+                .err(diverges.span, "a function cannot be declared both `@halts` and `@diverges`")
+                .local_label(halts.span, "`@halts` promises that every call of the function ends")
+                .local_label(diverges.span, "`@diverges` says that a call may run forever")
+                .note("`@halts` makes every loop and recursion that is not proven to end an error; `@diverges` \
+                       turns the advice on them off and keeps `@halts` code from calling the function")
+                .hint("keep `@halts` if every call must end, `@diverges` if the function may run forever");
+            self.emit(d);
+        }
+        Some(diverges.span)
     }
 
     /// Whether the function is declared `@noescape`; reports the attribute on a function that is not foreign

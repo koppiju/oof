@@ -308,11 +308,12 @@ fn report_name(cap: Capability) -> &'static str {
         Capability::NoPanic => "panics",
         Capability::NoAlloc => "allocs",
         Capability::Pure => unreachable!("`@pure` is checked by `purity`, before hybrid borrow checking"),
+        Capability::Halts => "termination",
     }
 }
 
 /// Why the capability matters.
-fn note(cap: Capability) -> &'static str {
+pub(super) fn note(cap: Capability) -> &'static str {
     match cap {
         Capability::NoWait => {
             "`@nowait` promises that the function never blocks, nor does anything it calls: no `lock` block that \
@@ -328,6 +329,11 @@ fn note(cap: Capability) -> &'static str {
             "`@noalloc` promises that the function never allocates heap memory, nor does anything it calls"
         }
         Capability::Pure => unreachable!("`@pure` is checked by `purity`, before hybrid borrow checking"),
+        Capability::Halts => {
+            "`@halts` promises that every call of the function ends, and so does everything it calls: it returns, \
+             raises its error or panics after finitely many steps (a panic ends it too: together with `@nopanic` \
+             every call returns)"
+        }
     }
 }
 

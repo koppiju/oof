@@ -166,13 +166,16 @@ pub struct FnSig {
     /// the static mode declared by `@static` on the function, its impl or its module (book: `hbc/static-mode.md`);
     /// the `--static` flag of the driver raises it for the whole program
     pub static_mode: StaticDecl,
-    /// the capabilities declared by `@nowait`, `@nopanic`, `@noalloc` (D170) and `@pure` (D213): verified against the
+    /// the capabilities declared by `@nowait`, `@nopanic`, `@noalloc` (D170), `@pure` (D213) and `@halts`: verified against the
     /// body and everything it calls (`passes::report::capabilities`), promised without verification by an `extern`
     /// function
     pub caps: CapDecl,
     /// the postcondition (`ensure cond`, D214) over the parameters and `TermBase::Result`: every normal return
     /// establishes it, and callers know it after the call. Filled in by the type checker with the preconditions
     pub postcondition: Option<Condition>,
+    /// where the function is declared `@diverges`: it may run forever (D-2026-12-13b;
+    /// `passes::report::termination`)
+    pub diverges: Option<Span>,
 }
 
 impl FnSig {

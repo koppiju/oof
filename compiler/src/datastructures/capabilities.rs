@@ -3,13 +3,15 @@
 //! `@pure` (D213) promises that a function has no side effects: it writes nothing its caller can see, reads no
 //! mutable global, does no I/O and never waits, nor does anything it calls. Like the three *effect* capabilities
 //! ([`Capability::EFFECTS`]) it is followed along calls, but on the MIR before hybrid borrow checking, since the
-//! conditions analysis relies on it (`passes::report::capabilities::purity`).
+//! conditions analysis relies on it (`passes::report::capabilities::purity`). `@halts` (D-2026-12-13b) promises
+//! that every call of the function ends.
 //!
 //! A function declares its capabilities with attributes; a function pointer type carries them as qualifiers
 //! (`@nowait fn u0 (u8)`). The type checker checks the conversions between function types and the calls through
 //! pointers in a function that declares capabilities; the capability check after hybrid borrow checking
 //! (`passes::report::capabilities`) verifies every declaration against the function's body and everything it
-//! calls.
+//! calls. `@halts` is verified by the termination inference (`passes::report::termination`), which looks for a proof
+//! where the effect capabilities look for sites; its setting is [`HaltsMode`].
 
 use std::fmt;
 
@@ -28,15 +30,20 @@ pub enum Capability {
     NoAlloc,
     /// has no side effects (D213): conditions and `assume` may call it
     Pure,
+    /// every call ends: it returns, raises its error, panics or exits the program after finitely many steps
+    /// (D-2026-12-13b)
+    Halts,
 }
 
 impl Capability {
     /// Every capability, in the order of the attribute table.
-    pub const ALL: [Capability; 4] = [Capability::NoWait, Capability::NoPanic, Capability::NoAlloc, Capability::Pure];
+    pub const ALL: [Capability; 5] =
+        [Capability::NoWait, Capability::NoPanic, Capability::NoAlloc, Capability::Pure, Capability::Halts];
 
     /// The capabilities checked transitively along calls (`passes::report::capabilities`): a call of a function with
     /// a body passes the callee's sites on to the caller, on the final bodies. `@pure` is followed along calls too,
-    /// but before hybrid borrow checking (`passes::report::capabilities::purity`).
+    /// but before hybrid borrow checking (`passes::report::capabilities::purity`); `@halts` needs a proof instead of
+    /// the absence of sites (`passes::report::termination`).
     pub const EFFECTS: [Capability; 3] = [Capability::NoWait, Capability::NoPanic, Capability::NoAlloc];
 
     /// The name of its attribute (`nowait`).
@@ -46,6 +53,7 @@ impl Capability {
             Capability::NoPanic => "nopanic",
             Capability::NoAlloc => "noalloc",
             Capability::Pure => "pure",
+            Capability::Halts => "halts",
         }
     }
 
@@ -61,6 +69,7 @@ impl Capability {
             Capability::NoPanic => "may panic",
             Capability::NoAlloc => "may allocate",
             Capability::Pure => "may have side effects",
+            Capability::Halts => "may run forever",
         }
     }
 
@@ -154,6 +163,31 @@ impl CapDecl {
     }
 }
 
+/// What happens where a function is not proven to halt (`--halts`, the setting `halts` of `poof.toml`;
+/// D-2026-12-13b). Functions declared `@halts` are checked in every mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HaltsMode {
+    /// an error in every function of the program itself that is not declared `@diverges`; its foreign functions
+    /// must say `@halts` or `@diverges`
+    All,
+    /// an advice: a note in the editor and an entry of `--report=termination`
+    #[default]
+    Advice,
+    /// nothing
+    Off,
+}
+
+impl HaltsMode {
+    /// The names of the modes, as written in `--halts=<name>`.
+    pub const NAMES: [(&'static str, HaltsMode); 3] =
+        [("all", HaltsMode::All), ("advice", HaltsMode::Advice), ("off", HaltsMode::Off)];
+
+    /// The mode named `name`.
+    pub fn from_name(name: &str) -> Option<HaltsMode> {
+        HaltsMode::NAMES.into_iter().find(|(n, _)| *n == name).map(|(_, m)| m)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +204,9 @@ mod tests {
         assert_eq!(Capability::from_name("static"), None);
         assert_eq!(Capability::from_name("pure"), Some(Capability::Pure));
         assert!(!Capability::EFFECTS.contains(&Capability::Pure));
+        assert_eq!(Capability::from_name("halts"), Some(Capability::Halts));
+        assert!(!Capability::EFFECTS.contains(&Capability::Halts));
+        assert_eq!(HaltsMode::from_name("all"), Some(HaltsMode::All));
+        assert_eq!(HaltsMode::from_name("strict"), None);
     }
 }

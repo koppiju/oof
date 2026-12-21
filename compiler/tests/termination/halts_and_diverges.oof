@@ -1,0 +1,4 @@
+// The two attributes say the opposite.
+@halts @diverges u0 f() {}
+
+u8 main() { f(); 0 }

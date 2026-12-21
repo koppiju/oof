@@ -58,6 +58,7 @@ mod lookups;
 mod orders;
 mod reach;
 mod refined;
+mod steps;
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -68,6 +69,7 @@ use self::lookups::{Lookups, Reads};
 use self::orders::Orders;
 use self::refined::{Intervals, Refined};
 pub(crate) use self::reach::{CallSite, Reach, reach};
+pub(crate) use self::steps::{Direction, Steps};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::elements::{self, ElementResults, Elements};
 use super::known_results::{KnownResult, known_result};

@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use oof::datastructures::capabilities::HaltsMode;
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr, StaticCategories, StaticCategory, StaticMode};
 use oof::datastructures::layout::Metadata;
 use oof::driver::{DiagStyle, Job};
@@ -38,6 +39,8 @@ pub struct Settings {
     pub static_mode: Option<(StaticMode, StaticCategories)>,
     /// whether the report lists the arithmetic checks (`false`: like `oofc --no-arith-report`)
     pub arith_report: Option<bool>,
+    /// what happens where a function is not proven to halt (like `oofc --halts`)
+    pub halts: Option<HaltsMode>,
     pub ownership_repr: Option<OwnershipRepr>,
     pub metadata: Option<Metadata>,
     pub cycle_checks: Option<bool>,
@@ -60,11 +63,12 @@ pub(crate) struct Key {
 }
 
 /// The keys of a settings table.
-const KEYS: [Key; 13] = [
+const KEYS: [Key; 14] = [
     Key { name: "report", about: "which instrumentation report is printed (like `oofc --report`)" },
     Key { name: "arith-report", about: "whether the report lists arithmetic checks (`false`: like `--no-arith-report`)" },
     Key { name: "hbc", about: "how much instrumentation hybrid borrow checking removes (like `oofc --hbc`)" },
     Key { name: "static", about: "which remaining runtime checks are errors (like `oofc --strict` / `--static=<categories>`)" },
+    Key { name: "halts", about: "what happens where a function is not proven to halt (like `oofc --halts`)" },
     Key { name: "ownership-repr", about: "the runtime representation of the ownership forest" },
     Key { name: "metadata", about: "where the metadata of memory-safety checks lives (like `oofc --metadata`)" },
     Key { name: "cycle-checks", about: "whether ownership cycle checks are kept (`false`: like `--no-cycle-checks`)" },
@@ -111,6 +115,7 @@ impl Settings {
             "arith-report" => self.arith_report = Some(v.boolean()?),
             "hbc" => self.hbc = Some(v.choice(&[("optimized", HbcMode::Optimized), ("full", HbcMode::Full)])?),
             "static" => self.static_mode = Some(v.static_mode()?),
+            "halts" => self.halts = Some(v.choice(&HaltsMode::NAMES)?),
             "ownership-repr" => {
                 let names: Vec<_> =
                     OwnershipRepr::names().filter_map(|n| Some((n, OwnershipRepr::from_name(n)?))).collect();
@@ -149,6 +154,7 @@ impl Settings {
         pick(&mut self.hbc, &over.hbc);
         pick(&mut self.static_mode, &over.static_mode);
         pick(&mut self.arith_report, &over.arith_report);
+        pick(&mut self.halts, &over.halts);
         pick(&mut self.ownership_repr, &over.ownership_repr);
         pick(&mut self.metadata, &over.metadata);
         pick(&mut self.cycle_checks, &over.cycle_checks);
@@ -179,6 +185,7 @@ impl Settings {
         if let Some(on) = self.arith_report {
             options.no_arith_report = !on;
         }
+        options.halts = self.halts.unwrap_or(options.halts);
         options.ownership_repr = self.ownership_repr.unwrap_or(options.ownership_repr);
         options.metadata = self.metadata.unwrap_or(options.metadata);
         if let Some(on) = self.cycle_checks {
@@ -367,6 +374,9 @@ mod tests {
         let all = Some((StaticMode::Checks, StaticCategories::all()));
         assert_eq!(parse("static = \"all\"").unwrap().static_mode, all);
         assert_eq!(parse("static = [\"stack\", \"bounds\", \"arith\"]").unwrap().static_mode, all);
+        assert_eq!(parse("halts = \"all\"").unwrap().halts, Some(HaltsMode::All));
+        assert_eq!(parse("halts = \"off\"").unwrap().halts, Some(HaltsMode::Off));
+        assert!(parse("halts = \"strict\"").is_err());
         // D141, D157: `report = "all"` is the text report with the explicit locks and assumptions
         let all = parse("report = \"all\"").unwrap();
         assert_eq!(all.report, Some(ReportSetting::All));

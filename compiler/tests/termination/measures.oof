@@ -1,0 +1,87 @@
+// Recursions whose depth the stack analysis proves: a cycle of two parser functions with a cursor measure whose
+// length a precondition bounds, the same parser without the bound (the input bounds it), a recursion over a cursor
+// in one function, and a parameter decreasing to a bound. Each ends.
+use std.io
+
+@copy
+enum Tok(Num(u32), Plus, Open, Close)
+
+struct Stream(usize at, [Tok] toks)
+
+u32 expr(&mut Stream s: s.toks.len <= 1000) {
+    t := term(s)
+    if s.at >= s.toks.len { return t }
+    if Tok::Plus = s.toks[s.at] {
+        s.at += 1
+        return t + expr(s)
+    }
+    t
+}
+
+u32 term(&mut Stream s: s.toks.len <= 1000) {
+    if s.at >= s.toks.len { return 0 }
+    if Tok::Num(n) = s.toks[s.at] {
+        s.at += 1
+        return n
+    }
+    if Tok::Open = s.toks[s.at] {
+        s.at += 1
+        v := expr(s)
+        if s.at < s.toks.len { s.at += 1 }
+        return v
+    }
+    0
+}
+
+// the same grammar, without a bound on the length: the input bounds the depth
+u32 open_expr(&mut Stream s) {
+    t := open_term(s)
+    if s.at >= s.toks.len { return t }
+    if Tok::Plus = s.toks[s.at] {
+        s.at += 1
+        return t + open_expr(s)
+    }
+    t
+}
+
+u32 open_term(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    if Tok::Num(n) = s.toks[s.at] {
+        s.at += 1
+        return n
+    }
+    if Tok::Open = s.toks[s.at] {
+        s.at += 1
+        v := open_expr(s)
+        if s.at < s.toks.len { s.at += 1 }
+        return v
+    }
+    0
+}
+
+// one function: counts the numbers
+u32 count_numbers(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    mut here := 0 as u32
+    if Tok::Num(_) = s.toks[s.at] { here = 1 }
+    s.at += 1
+    here + count_numbers(s)
+}
+
+u32 fuel_down(u32 fuel: fuel <= 50) {
+    if fuel == 0 { return 0 }
+    1 + fuel_down(fuel - 1)
+}
+
+u8 main() {
+    toks := new [Tok::Num(1), Tok::Plus, Tok::Open, Tok::Num(2), Tok::Plus, Tok::Num(3), Tok::Close]
+    mut s := Stream(0, toks)
+    if s.toks.len > 1000 { return 1 }
+    a := expr(&mut s)
+    s.at = 0
+    b := open_expr(&mut s)
+    s.at = 0
+    c := count_numbers(&mut s)
+    io::println(f"{a} {b} {c} {fuel_down(10)}")
+    0
+}

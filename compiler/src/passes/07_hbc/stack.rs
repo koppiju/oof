@@ -251,6 +251,19 @@ fn callees(graph: &BTreeMap<DefId, Edges>, func: DefId) -> Vec<(DefId, bool)> {
 /// `None` if there is no such parameter or more than [`MAX_PROVEN_DEPTH`] activations are possible.
 fn decreasing_parameter(rel: &TypeRel, body: &Body) -> Option<(String, u64)> {
     let typed = rel.tcx.typed;
+    decreasing_parameters(rel, body).into_iter().find_map(|(index, param)| {
+        let TyKind::Int(int) = typed.types.kind(body.local(param).ty) else { return None };
+        let largest = upper_bound(typed, body.owner, index).unwrap_or(u64::MAX).min(int.range().1 as u64);
+        let depth = largest.checked_add(1).filter(|d| *d <= MAX_PROVEN_DEPTH)?;
+        Some((body.local(param).name.clone().unwrap_or_else(|| format!("#{}", index + 1)), depth))
+    })
+}
+
+/// The unsigned integer parameters of the function `body` (with their indices) that it never writes and of which
+/// every call of the function by itself passes `p - c` for a constant `c >= 1`: each nested activation has a
+/// strictly smaller one, so the recursion ends, whatever the largest value of the parameter is.
+pub(crate) fn decreasing_parameters(rel: &TypeRel, body: &Body) -> Vec<(usize, Local)> {
+    let typed = rel.tcx.typed;
     let func = body.owner;
     let changeable = rel.writable_through_links(body);
     let self_calls: Vec<&Vec<Operand>> = body
@@ -261,20 +274,13 @@ fn decreasing_parameter(rel: &TypeRel, body: &Body) -> Option<(String, u64)> {
             _ => None,
         })
         .collect();
-    body.args().enumerate().find_map(|(index, param)| {
-        let TyKind::Int(int) = typed.types.kind(body.local(param).ty) else { return None };
-        if int.is_signed() || changeable.contains(&param) || local_writes(body, param) != 0 {
-            return None;
-        }
-        let decreases =
-            |args: &&Vec<Operand>| args.get(index).is_some_and(|arg| is_decrement(body, &changeable, arg, param));
-        if !self_calls.iter().all(decreases) {
-            return None;
-        }
-        let largest = upper_bound(typed, func, index).unwrap_or(u64::MAX).min(int.range().1 as u64);
-        let depth = largest.checked_add(1).filter(|d| *d <= MAX_PROVEN_DEPTH)?;
-        Some((body.local(param).name.clone().unwrap_or_else(|| format!("#{}", index + 1)), depth))
-    })
+    let decreasing = |(index, param): &(usize, Local)| {
+        let TyKind::Int(int) = typed.types.kind(body.local(*param).ty) else { return false };
+        let unchanged = !int.is_signed() && !changeable.contains(param) && local_writes(body, *param) == 0;
+        let decreases = |args: &&Vec<Operand>| args.get(*index).is_some_and(|arg| is_decrement(body, &changeable, arg, *param));
+        unchanged && self_calls.iter().all(decreases)
+    };
+    body.args().enumerate().filter(decreasing).collect()
 }
 
 /// The number of statements and calls of `body` that write the whole local `local` or a part of it (a place behind
