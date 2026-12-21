@@ -30,6 +30,18 @@ fn ranges_counter_below_a_bound() {
     assert!(proven("u0 f(usize n) { for i in 0..n { for j in 0..n { x := pick(0) } } }"));
 }
 
+/// A saturating `+|` or `-|` yields the exact result clamped to the range of its type.
+#[test]
+fn ranges_of_saturating_arithmetic() {
+    assert_eq!(checked("u32 f(u32 x) { if x < 10 { y := x +| 5\n return y * 1000 }\n 0 }"), []);
+    assert_eq!(checked("u8 f(u8 x) { if x < 10 { d := 5 -| x\n return d * 50 }\n 0 }"), []);
+    // clamped at the ends of the type: 255, -128
+    assert_eq!(checked("u8 f(u8 x) { y := x +| 200\n y + 1 }"), [Add]);
+    assert_eq!(checked("i8 f(i8 x) { y := x -| 100\n y - 1 }"), [Sub]);
+    assert_eq!(checked("i8 f(i8 x) { if x > 0 { y := x -| 100\n return y * 4 }\n 0 }"), [Mul]);
+    assert_eq!(checked("i8 f(i8 x) { if x > 90 { y := x -| 100\n return y * 4 }\n 0 }"), []);
+}
+
 #[test]
 fn ranges_decrement_above_a_bound() {
     assert!(proven("u0 f(usize n) { mut i := 0usize\n mut j := n\n while i < j { i += 1\n j -= 1 } }"));

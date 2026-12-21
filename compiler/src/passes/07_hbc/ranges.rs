@@ -7,7 +7,7 @@
 //! signed integer whose interval excludes the smallest value, as `0 - x`).
 //!
 //! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
-//! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, right shifts, the lengths
+//! `0..=255`), interval arithmetic (saturating `+|` and `-|` clamp to the type), remainders and divisions by positive divisors, masks, right shifts, the lengths
 //! of arrays (constant) and of other sequences (at most `isize::MAX` for elements that occupy memory:
 //! [`super::length_bound`]), the elements of constant arrays and of the slices of them ([`super::elements`]), the
 //! ranges of the values functions return and of the values of fields ([`Summaries`]),
@@ -641,16 +641,26 @@ impl<'r> Ranges<'r> {
     }
 
     /// The mathematical result of the integer operation `a op b` on operands of one type (a shift amount may have
-    /// another), with that type.
+    /// another), with that type. A saturating addition or subtraction (`+|`, `-|`) yields that of the exact one
+    /// clamped to the range of the type: it never overflows.
     fn arith(&self, s: &State, op: BinOp, a: &Operand, b: &Operand) -> Option<(IntTy, Interval)> {
         let ((int, x), (int_b, y)) = (self.operand(s, a)?, self.operand(s, b)?);
         (int == int_b || op == BinOp::Shr).then_some(())?;
-        let mut result = x.arith(op, y)?;
+        let exact = match op {
+            BinOp::AddSat => BinOp::Add,
+            BinOp::SubSat => BinOp::Sub,
+            op => op,
+        };
+        let mut result = x.arith(exact, y)?;
         let local = |o: &Operand| o.place().and_then(|p| self.tracked_local(p)).map(|(l, _)| l);
-        if let (BinOp::Sub, Some(a), Some(b)) = (op, local(a), local(b))
+        if let (BinOp::Sub, Some(a), Some(b)) = (exact, local(a), local(b))
             && s.ordered(b, a)
         {
             result.lo = result.lo.max(0);
+        }
+        if exact != op {
+            let all = Interval::of(int);
+            result = Interval { lo: result.lo.clamp(all.lo, all.hi), hi: result.hi.clamp(all.lo, all.hi) };
         }
         Some((int, result))
     }

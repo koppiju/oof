@@ -66,7 +66,9 @@ is in `0..=255`), remainders, masks and comparisons, so the counter of `while i 
 program keeps in bounds (`this.state = (this.state * a + c) % m`), unless the field is written through a link or
 raw pointer to it or is reachable by foreign code. *Preview:* it also knows the elements of an array variable
 that is only ever assigned literals of constants and of which no `mut` link or `[]mut` slice is taken
-(`a := [3u8, 5, 6]`: `a[i]` and every element of `a[1..]` are in `3..=6`). The observable behaviour does not change:
+(`a := [3u8, 5, 6]`: `a[i]` and every element of `a[1..]` are in `3..=6`). *Since 0.2.8, preview*, the result
+of a saturating `+|` or `-|` has the range of the exact operation clamped to the type (`x +| 1` of a `u8 x <= 9` is
+in `1..=10`, `n -| k` is never below 0). The observable behaviour does not change:
 an operation that can overflow keeps its check. `--hbc=full` keeps every check.
 
 Index arithmetic that grows with the counter of a `for j in lo..hi` loop (`a[i * n + j]` with unsigned `i` and `n`

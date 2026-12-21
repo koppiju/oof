@@ -32,6 +32,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `ensure` (with the fix that replaces the keyword) or its removal; before, only constant conditions counted as
   proven and the warning suggested the removal only. The errors of an unproven `ensure` — statement, postcondition
   or loop invariant — offer replacing it by `assume`.
+- Ranges of saturating arithmetic (0.2.8 preview): the range analysis gives the result of `+|` and `-|` the range
+  of the exact operation clamped to the type, so `x +| 5` of a `u32 x < 10` is in `5..=14` and the checks that
+  depend on it go. Termination proves doubling by a saturating addition from a positive start
+  (`while slots < members { slots = slots +| slots }`).
 - Differences from the ends of a range (0.2.1 preview): the fact engine reads `i != 0` of an unsigned `i` as
   `i >= 1` (and a difference from the maximum of a type as a bound below it), so `t / d.max(i)` after
   `if i == 0 { return 0 }` needs no division check and `d.max(i)` passes a precondition `k > 0`, without the solver.

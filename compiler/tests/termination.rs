@@ -223,14 +223,14 @@ fn all_makes_the_advice_errors_and_foreign_functions_strict() {
 
 /// Steps of unknown positive size, saturating steps towards a strict bound, halving, doubling, `!=` between
 /// ordered values, a counter plus a constant and a counting conjunct are measures. Doubling by a saturating addition
-/// (`index_slots`) is not proven yet: the range analysis gives a saturating addition no interval, so it does not
-/// know that the step is at least 1.
+/// from 8 (`index_slots`) is one too: the range analysis clamps `slots +| slots` to the type, so `slots` stays at
+/// least 8 and every step adds at least 8 until it saturates at the maximum, which ends `slots < members`.
 #[test]
 fn measures_from_the_range_analysis_are_proven() {
     let text = report("ranges.oof");
-    assert!(text.contains("program: 7 of 9 proven"), "{text}");
-    assert!(text.contains("loops: 7 of 8 proven (7 counting)"), "{text}");
-    assert!(text.contains("in `index_slots`: this loop is not proven to end"), "{text}");
+    assert!(text.contains("program: 9 of 9 proven"), "{text}");
+    assert!(text.contains("loops: 8 of 8 proven (8 counting)"), "{text}");
+    assert!(!text.contains("in `index_slots`"), "{text}");
 }
 
 /// A step that may be 0, a saturating step under an inclusive bound, halving above a negative bound, a divisor

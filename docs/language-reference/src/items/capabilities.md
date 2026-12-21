@@ -405,14 +405,14 @@ globals, and `main` those of all globals).
 | Rule | Proves |
 |---|---|
 | counting | a loop whose condition compares a counter with a bound: the counter moves towards the bound in every round, the bound does not change. `for` over ranges, arrays, slices and growable arrays that the loop does not resize, `while i < n` |
-| measures from the range analysis | counters whose step is not a constant but known to be at least 1 (`i += n.max(1)`), halving and shifting towards 0 (`while x != 0 { x /= 2 }`), doubling, `i != n` where `i <= n` is known, `i + 1 < n`; one counting comparison of an `&&` condition is enough |
+| measures from the range analysis | counters whose step is not a constant but known to be at least 1 (`i += n.max(1)`), halving and shifting towards 0 (`while x != 0 { x /= 2 }`), doubling (also saturating, `slots = slots +| slots` from a positive start, *since 0.2.8*), `i != n` where `i <= n` is known, `i + 1 < n`; one counting comparison of an `&&` condition is enough |
 | draining | `while some(x) = work.pop() { .. }` and `while k < work.len { work.pop() }` without a `push` to `work` |
 | a proven depth | a recursion whose depth the [stack analysis](../hbc/stack.md#recursion-with-a-proven-depth) bounds: a parameter that decreases to a bound (`fuel - 1` with `fuel <= 50`), or a cursor measure over fields (`s.toks.len - s.at` in a recursive descent parser), also in a cycle of several functions and also when only the input bounds it |
 | decreasing parameter | `f(n - 1)` on an unsigned parameter, without a bound |
 | descent along owners | a recursion that calls itself only on what its parameter *owns* (`&t.left`, an element of an owned array, the variant of an enum), and a loop that moves a cursor to what the current object owns (`cur = n.next` over owners). Sound because the heap is an [ownership forest](../hbc/ownership-forest.md): no object owns itself. The structure must not grow before the recursive call: storing an owner into it is allowed only where no recursive call follows, in a function with one recursive call per activation (walk down, then insert) |
 
 Not proven (yet): loops that end when a call says so (reading input, iterators), walks along links (`parent`,
-`prev`, rings), counters and bounds kept in fields, saturating steps (`i +|= n`), calls through function pointers
+`prev`, rings), counters and bounds kept in fields, saturating steps under an inclusive bound (`while i <= n { i +|= 1 }` stalls at the maximum), calls through function pointers
 whose type does not say `@halts`. Two more calls are not proven: a call through a `@halts` pointer in a function
 that a function used as a value reaches (the pointer may hold that function, and the calls form a cycle), and a
 `join` of a future that the function received from outside (the task behind it was started elsewhere). A call of a
