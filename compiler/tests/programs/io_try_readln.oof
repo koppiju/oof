@@ -1,0 +1,19 @@
+//@ run
+//@ stdin: first\nlast without a line break
+// The `try_` forms return the errors of standard input instead of panicking; a last line without a line break is
+// read too.
+use std.io
+use std.io::{ IoErr }
+
+u0 echo() !IoErr {
+    while some(line) = io::try_readln()! { io::println(f"<{line}>") }
+    io::println(f"rest: [{io::try_read()!}]")
+}
+
+u8 main() {
+    echo() catch e {
+        io::println(f"failed: {e}")
+        return 1
+    }
+    0
+}

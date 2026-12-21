@@ -8,6 +8,7 @@ Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comme
 | `//@ exit: N` | expected exit status (default 0) |
 | `//@ panic: TEXT` | the program must abort, and stderr must contain TEXT |
 | `//@ compile-fail: TEXT` | compilation must fail with a diagnostic containing TEXT |
+| `//@ stdin: TEXT` | the standard input of the program, with the escapes `\n`, `\r` and `\\` (several directives are concatenated); empty by default |
 | `//@ warning: TEXT` | compilation must report a warning containing TEXT; every warning must be expected by such a directive (the programs are free of warnings otherwise) |
 | `//@ report: TEXT` | the text instrumentation report (`--report`) must contain TEXT |
 | `//@ report-header: TEXT` | the report must contain TEXT if the metadata of roots is kept in headers (`--metadata=header`) |
