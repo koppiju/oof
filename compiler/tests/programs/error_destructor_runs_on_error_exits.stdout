@@ -1,0 +1,13 @@
+close 1
+close 2
+close 3
+close 4
+error drop 4
+error drop 3
+error drop 2
+error drop 1
+failed
+caught, passing it on
+error drop 5
+failed again
+error drop 6

@@ -178,6 +178,11 @@ impl File {
     /// Closes the file: `f->close()`. Consumes the handle, which is released also when closing fails; an error then
     /// means that written data may be lost.
     pub u0 close(Self f) !FsErr
+
+    /// Gives the file up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the file (`@implicit(on_error)`); call it as `f->drop()` to give a file up on purpose. Use
+    /// `close` where the result matters: a failed close of a written file means that data may be lost.
+    @implicit(on_error) pub u0 drop(Self self)
 }
 
 /// Waits until `a` or `b` can be read without blocking (data is there, the end of the file, or an error to report).
@@ -251,6 +256,10 @@ impl Dir {
 
     /// Closes the directory: `d->close()`. Consumes the handle, which is released also when closing fails.
     pub u0 close(Self d) !FsErr
+
+    /// Gives the directory up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the directory (`@implicit(on_error)`); call it as `d->drop()` to give one up on purpose.
+    @implicit(on_error) pub u0 drop(Self self)
 }
 
 /// An open directory by which its entries are listed, opened and removed: names given to its methods are resolved in
@@ -288,4 +297,8 @@ impl DirHandle {
 
     /// Closes the handle: `h->close()`. Consumes it, which is released also when closing fails.
     pub u0 close(Self h) !FsErr
+
+    /// Gives the handle up: closes it and ignores a failure. Runs by itself where an error leaves a function that
+    /// still holds the handle (`@implicit(on_error)`); call it as `h->drop()` to give one up on purpose.
+    @implicit(on_error) pub u0 drop(Self self)
 }

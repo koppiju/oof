@@ -1,0 +1,30 @@
+//@ run
+// A destructor has no error set: an error-path destructor handles the failure of the close it calls, and the
+// function fails with its own error.
+use std.io
+
+errset E(BAD, CLOSE_FAILED)
+
+@linear
+struct Res(i32 id)
+
+impl Res {
+    u0 close(Self r) !E {
+        _, .. := r
+        oof::CLOSE_FAILED
+    }
+
+    @implicit(on_error) u0 drop(Self self) {
+        self->close() catch e { io::println(f"close failed with {e}, ignored") }
+    }
+}
+
+u0 work() !E {
+    _r := Res(1)
+    oof::BAD
+}
+
+u8 main() {
+    work() catch e { io::println(f"work failed with {e}") }
+    0
+}

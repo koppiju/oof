@@ -216,6 +216,22 @@ fn destructors_are_called_explicitly_only_if_explicit() {
     );
 }
 
+/// `@implicit(on_error)` marks an explicit destructor that also runs on error exits: the type stays linear, the
+/// destructor callable (`docs/language-reference/src/errors.md#error-path-destructors`).
+#[test]
+fn error_path_destructors_stay_explicit() {
+    let t = ok("@linear struct F(i32 fd)\nimpl F {\n @implicit(on_error) u0 drop(Self self) { }\n}\nu8 main() { F(1)->drop()\n 0 }");
+    assert!(t.structs.values().any(|s| s.destructor.is_some_and(|d| d.on_error && !d.implicit && !d.provided)));
+    let bad = "@linear struct F(i32 fd)\nimpl F {\n @implicit(always) u0 drop(Self self) { }\n}\nu8 main() { 0 }";
+    err_labeled(bad, "the only argument of `@implicit` is `on_error`", &["the destructor is declared implicit here"]);
+    let both = "@linear struct F(i32 fd)\nimpl F {\n @implicit @implicit(on_error) u0 drop(Self self) { }\n}\nu8 main() { 0 }";
+    err(both, "exclude each other [`@implicit` makes the type affine (destroyed implicitly everywhere)");
+    err(
+        "@copy struct F(i32 fd)\nimpl F {\n @implicit(on_error)\n u0 close(Self self) { }\n}\nu8 main() { 0 }",
+        "`@implicit` can only be used on destructors",
+    );
+}
+
 #[test]
 fn static_mode_arguments_are_checked() {
     let src = "@static(bound)\nu8 main() { 0 }";

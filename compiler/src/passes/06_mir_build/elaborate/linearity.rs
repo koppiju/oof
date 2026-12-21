@@ -21,6 +21,13 @@
 //! consumes them in its destructor); the body of an explicit destructor destroys `self` field by field, which is
 //! checked like any other drop site.
 //!
+//! Error exits (the failure edge of `f()!`, `oof`) are drop sites too. There, a linear value whose type has an
+//! error-path destructor (`@implicit(on_error)`, book: `errors.md`, "Error-path destructors") visible here is not an
+//! error: it is given up by calling that destructor (an [`Role::ErrorDrop`] action, which rewriting turns into a
+//! call). Plain structs and tuples holding such values, and optionals of them, are given up part by part. The same
+//! holds for the fields of `self` left at the end of an error-path destructor's own body (an empty body gives the
+//! fields up in error mode). Every release is recorded as an [`ErrorRelease`].
+//!
 //! The exception are growable arrays of linear elements (`[Promise[T]]`): destroying an empty one destroys no
 //! element, and whether it is empty is generally known only at run time (e.g. after spawning N contexts and joining
 //! them one by one with `pop`). Their destruction is allowed and marked to be preceded by an emptiness obligation
@@ -31,7 +38,7 @@ use std::collections::HashSet;
 
 use super::dataflow::{Analysis, State};
 use super::plan::{Action, Plan, Role, SiteKind};
-use crate::datastructures::ir::mir::{Body, Local, Origin, Place, Projection, RETURN_PLACE};
+use crate::datastructures::ir::mir::{Body, ErrorRelease, Local, Origin, Place, Projection, RETURN_PLACE};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
@@ -98,7 +105,12 @@ pub(super) struct LinearityChecker<'t, 'a> {
     reported: HashSet<Local>,
     /// fields of `self` reported already at the end of an `@implicit` destructor
     reported_members: HashSet<usize>,
+    /// the body is the error-path destructor (`@implicit(on_error)`) of its type: the fields of `self` left at its
+    /// end are given up in error mode
+    in_on_error_destructor: bool,
     pub diags: Vec<Diag>,
+    /// the values given up by error-path destructors at the error exits of the body
+    pub releases: Vec<ErrorRelease>,
 }
 
 /// The struct or enum whose explicit destructor the body of `owner` is, if any: destroying the body's parameter
@@ -116,41 +128,132 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             implicit_destructor_of: tcx.typed.implicit_destructor_owner(body.owner),
             reported: HashSet::new(),
             reported_members: HashSet::new(),
+            in_on_error_destructor: tcx.typed.destructor_owner(body.owner).is_some_and(|(_, d)| d.on_error),
             diags: Vec::new(),
+            releases: Vec::new(),
         }
     }
 
     /// Checks the actions of the drop plan of the site at `origin`; marks the destructions of growable arrays of
     /// linear elements with their emptiness obligation. `failing`: the site is a scope exit of the function failing
-    /// with an error (`!` passing one on, or `oof`).
+    /// with an error (`!` passing one on, or `oof`), where values with a visible error-path destructor are given up
+    /// by it.
     pub fn site(&mut self, body: &Body, plan: &mut Plan, origin: Origin, failing: bool) {
-        for action in &mut plan.actions {
-            let Action { place, flag, role, .. } = &*action;
-            let Some(ty) = self.tcx.place_ty_id(&body.locals, place) else { continue };
-            let linear = match role {
-                Role::Value => self.linear_part(place, ty),
+        let mut actions = Vec::with_capacity(plan.actions.len());
+        for mut action in std::mem::take(&mut plan.actions) {
+            let Some(ty) = self.tcx.place_ty_id(&body.locals, &action.place) else {
+                actions.push(action);
+                continue;
+            };
+            let linear = match &action.role {
+                Role::Value => self.linear_part(&action.place, ty),
                 // the remaining parts of a partially moved value are actions of their own: a shell or the frame
                 // storage of a local destroys no value, a destructor action runs only the destructor of the value's
                 // own type
-                Role::Shell | Role::Storage => None,
+                Role::Shell | Role::Storage | Role::ErrorDrop { .. } => None,
                 Role::Destructor(_) => rule(self.tcx, self.tcx.kind(ty), self.module).map(|_| ty),
             };
-            let Some(linear) = linear else { continue };
-            if matches!(role, Role::Value) && matches!(self.tcx.kind(ty), TyKind::Buffer(_)) {
+            let Some(linear) = linear else {
+                actions.push(action);
+                continue;
+            };
+            let value = matches!(action.role, Role::Value);
+            if value && matches!(self.tcx.kind(ty), TyKind::Buffer(_)) {
                 action.must_be_empty = true;
+                actions.push(action);
                 continue;
             }
-            if self.reported.insert(place.local) {
-                let exit = Exit { site: &plan.kind, maybe: flag.is_some(), failing, origin };
-                let mut d = self.report(body, place, Found { ty, linear }, exit);
-                if matches!(role, Role::Destructor(_)) {
-                    let desc = self.tcx.place_desc(&body.locals, place);
+            if value && self.error_mode(failing, &action.place) {
+                let mut parts = Vec::new();
+                if self.error_parts(action.place.clone(), ty, action.flag, &mut parts) {
+                    self.record_releases(body, &parts, origin);
+                    actions.extend(parts);
+                    continue;
+                }
+            }
+            if self.reported.insert(action.place.local) {
+                let exit = Exit { site: &plan.kind, maybe: action.flag.is_some(), failing, origin };
+                let mut d = self.report(body, &action.place, Found { ty, linear }, exit);
+                if matches!(action.role, Role::Destructor(_)) {
+                    let desc = self.tcx.place_desc(&body.locals, &action.place);
                     d = d.note(format!(
                         "`{desc}` has been partially moved out, but destroying the rest still runs its destructor"
                     ));
                 }
                 self.diags.push(d);
             }
+            actions.push(action);
+        }
+        plan.actions = actions;
+    }
+
+    /// Whether a destruction of the value at `place` at a site is in error mode, where error-path destructors give
+    /// values up: the site is an error exit (`failing`), or it destroys what is left of `self` in an error-path
+    /// destructor's body.
+    fn error_mode(&self, failing: bool, place: &Place) -> bool {
+        failing || (self.in_on_error_destructor && place.local == Local(1) && place.global.is_none())
+    }
+
+    /// The error-path destructor of the struct or enum `def` if it is visible here: `pub`, or `def` is declared in
+    /// this module.
+    fn error_destructor(&self, def: DefId) -> Option<DefId> {
+        let tcx = self.tcx;
+        let dtor = tcx.typed.destructor(def).filter(|d| d.on_error)?;
+        (tcx.program.def(dtor.def).is_pub || tcx.def_module(def) == self.module).then_some(dtor.def)
+    }
+
+    /// The actions destroying the value of type `ty` at `place` in error mode (under the drop flag of `flag`), pushed
+    /// to `out`: a value with a visible error-path destructor is given up by it, the fields of a struct without a
+    /// destructor (or of `self` in its own destructor) part by part, an optional by its payload; parts without
+    /// linear values are destroyed as usual. `false` if some linear part has no visible error-path destructor.
+    fn error_parts(&self, place: Place, ty: TyId, flag: Option<usize>, out: &mut Vec<Action>) -> bool {
+        let tcx = self.tcx;
+        let own = |def: DefId| place == Place::local(Local(1)) && self.explicit_destructor_of == Some(def);
+        let error_drop = |k: &TyKind| match k {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if !own(*def) => self.error_destructor(*def),
+            _ => None,
+        };
+        let kind = tcx.kind(ty);
+        let own_value = matches!(kind, TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if own(*def));
+        if !own_value && self.linear_in(ty).is_none() {
+            out.push(Action::value(place, flag));
+            return true;
+        }
+        if let Some(dtor) = error_drop(kind) {
+            out.push(Action::new(place, flag, Role::ErrorDrop { dtor, payload: false }));
+            return true;
+        }
+        match kind {
+            TyKind::Optional(inner) => match error_drop(tcx.kind(*inner)) {
+                Some(dtor) => {
+                    out.push(Action::new(place, flag, Role::ErrorDrop { dtor, payload: true }));
+                    true
+                }
+                None => false,
+            },
+            TyKind::Struct { def, .. } if own(*def) || tcx.typed.destructor(*def).is_none() => {
+                tcx.struct_fields(ty).into_iter().enumerate().filter(|(_, f)| tcx.needs_destroy(*f)).all(|(i, f)| {
+                    self.error_parts(place.project(Projection::Field(i as u32)), f, flag, out)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// Records the values that the error-drop actions among `parts` give up at the error exit at `origin`.
+    fn record_releases(&mut self, body: &Body, parts: &[Action], origin: Origin) {
+        let tcx = self.tcx;
+        for a in parts {
+            let Role::ErrorDrop { dtor, .. } = a.role else { continue };
+            let owner = tcx.typed.destructor_owner(dtor).map(|(o, _)| o);
+            let ty = owner.map_or_else(|| tcx.program.def(dtor).name.clone(), |o| self.decl_name(o).to_string());
+            self.releases.push(ErrorRelease {
+                item: body.owner,
+                module: self.module,
+                span: origin.span,
+                value: tcx.place_ref(&body.locals, &a.place),
+                destructor: format!("{ty}::drop"),
+            });
         }
     }
 
@@ -315,9 +418,34 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             _ => self.hint(&rule, named),
         };
         let d = self.with_declarations(d, &rule).note(self.why(&rule)).note(hint);
-        match named.filter(|_| failing) {
+        let d = match named.filter(|_| failing) {
             Some(x) => d.hint(self.error_path_hint(&rule, x)),
             None => d,
+        };
+        match self.error_destructor_hint(&rule).filter(|_| failing) {
+            Some(h) => d.hint(h),
+            None => d,
+        }
+    }
+
+    /// For an error exit: how the program could let the type of `rule` be given up on error exits itself, by an
+    /// error-path destructor (only for types of the program, which a fix can change).
+    fn error_destructor_hint(&self, rule: &Rule) -> Option<String> {
+        let (Rule::Explicit(s) | Rule::Private(s)) = rule else { return None };
+        if !self.editable(*s) {
+            return None;
+        }
+        let n = self.decl_name(*s);
+        match self.tcx.typed.destructor(*s) {
+            Some(d) if d.on_error => Some(format!(
+                "or make the error-path destructor of `{n}` `pub`, so that it gives values of `{n}` up on error exits \
+                 here too"
+            )),
+            _ => Some(format!(
+                "or give `{n}` an error-path destructor, `@implicit(on_error) u0 drop(Self self) {{ .. }}`: it gives \
+                 the values of `{n}` up wherever an error leaves a function, while every other path still consumes \
+                 them explicitly"
+            )),
         }
     }
 
@@ -520,6 +648,10 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Explicit(_) if tcx.typed.destructor(s).is_some_and(|d| d.provided) => {
                 format!("`{n}` is declared `@linear`: {consumed}{private}")
             }
+            Rule::Explicit(_) if tcx.typed.destructor(s).is_some_and(|d| d.on_error) => format!(
+                "the destructor of `{n}` is `@implicit(on_error)`: it runs implicitly only where an error leaves a \
+                 function; elsewhere {consumed}{private}"
+            ),
             Rule::Explicit(_) => format!("the destructor of `{n}` is explicit (not `@implicit`): {consumed}{private}"),
             _ => format!(
                 "the destructor of `{n}` is private to module `{m}`: outside of it, values of `{n}` cannot be \

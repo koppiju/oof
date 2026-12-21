@@ -40,6 +40,11 @@ pub(super) enum Role {
     /// only the user destructor of the partially moved struct runs, told the availability of each field; its
     /// remaining parts are destroyed by actions of their own
     Destructor(Vec<Availability>),
+    /// the value is given up by the error-path destructor `dtor` of its type (`@implicit(on_error)`, book:
+    /// `errors.md`, "Error-path destructors"), called on it like `T::drop(x)`; set by the
+    /// [linearity](super::linearity) check at error exits. `payload`: the place is an optional, whose payload is
+    /// given up if it holds one.
+    ErrorDrop { dtor: DefId, payload: bool },
 }
 
 /// Whether a field of a partially moved struct is available when its destructor runs.
@@ -51,11 +56,11 @@ pub(super) enum Availability {
 }
 
 impl Action {
-    fn new(place: Place, flag: Option<usize>, role: Role) -> Action {
+    pub fn new(place: Place, flag: Option<usize>, role: Role) -> Action {
         Action { place, flag, role, must_be_empty: false }
     }
 
-    fn value(place: Place, flag: Option<usize>) -> Action {
+    pub fn value(place: Place, flag: Option<usize>) -> Action {
         Action::new(place, flag, Role::Value)
     }
 

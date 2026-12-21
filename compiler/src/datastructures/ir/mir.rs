@@ -26,6 +26,22 @@ pub struct BlockId(pub u32);
 /// it holds a success until a `Failure` is assigned to it, and the returned value is stored into its `Payload`.
 pub const RETURN_PLACE: Local = Local(0);
 
+/// A value given up by the error-path destructor of its type (`@implicit(on_error)`, book: `errors.md`,
+/// "Error-path destructors") where an error exit (`!`, `oof`) leaves a function. Not a runtime check: the language
+/// server shows it as a hint at the exit, and `--report=json` lists it under `error_releases`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorRelease {
+    /// the function the exit is in
+    pub item: DefId,
+    /// the error exit: the forwarded call (`f()!`) or the `oof`
+    pub module: ModuleId,
+    pub span: Span,
+    /// the value given up, e.g. `` `f` `` or "a temporary value"
+    pub value: String,
+    /// the destructor that gives it up, e.g. `File::drop`
+    pub destructor: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Body {
     pub owner: DefId,

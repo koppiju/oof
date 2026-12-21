@@ -279,15 +279,12 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 // the file system operations on paths
 // -------------------------------------------------------------------------------------------------
 
-/// The whole contents of the file `p`. Opens and closes the file itself, also when reading fails. Errors: those of
-/// `File::open` and of reading.
+/// The whole contents of the file `p`. Opens and closes the file itself, also when reading fails (then through its
+/// error-path destructor). Errors: those of `File::open` and of reading.
 [u8] read_bytes(Path p) !FsErr {
     mut f := File::open(p)!
     mut out := new [u8]
-    read_rest(&mut f, &mut out) catch e {
-        f->close() catch {}
-        oof e
-    }
+    read_rest(&mut f, &mut out)!
     f->close()!
     out
 }
@@ -297,10 +294,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 [char] read_text(Path p) !FsErr {
     mut f := File::open(p)!
     mut out := new [char]
-    read_rest(&mut f, &mut out) catch e {
-        f->close() catch {}
-        oof e
-    }
+    read_rest(&mut f, &mut out)!
     f->close()!
     out
 }
@@ -309,10 +303,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 /// writing fails.
 u0 write_bytes(Path p, []u8 bytes) !FsErr {
     mut f := File::create(p)!
-    write_every(&mut f, bytes) catch e {
-        f->close() catch {}
-        oof e
-    }
+    write_every(&mut f, bytes)!
     f->close()!
 }
 
@@ -320,10 +311,7 @@ u0 write_bytes(Path p, []u8 bytes) !FsErr {
 /// writing fails.
 u0 write_text(Path p, []char text) !FsErr {
     mut f := File::create(p)!
-    write_every(&mut f, text) catch e {
-        f->close() catch {}
-        oof e
-    }
+    write_every(&mut f, text)!
     f->close()!
 }
 
@@ -464,10 +452,10 @@ u0 empty(sal_fs::DirHandle root) !FsErr {
     mut dirs := new [sal_fs::DirHandle]
     empty_tree(root, &mut dirs) catch e {
         // the handles are only read, never written: closing them loses nothing, so a failure to close is ignored
-        while some(dir) = dirs.pop() { dir->close() catch {} }
+        while some(dir) = dirs.pop() { dir->drop() }
         oof e
     }
-    while some(dir) = dirs.pop() { dir->close() catch {} }
+    while some(dir) = dirs.pop() { dir->drop() }
 }
 
 /// A directory of the walk of `empty_tree` besides its handle: its name in its parent and those of its
@@ -540,10 +528,7 @@ u0 descend(sal_fs::DirHandle dir, [char] name, &mut [sal_fs::DirHandle] dirs, &m
 u0 remove_files(&mut sal_fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
     mut stream := dir.entries()!
     mut names := new [[char]]
-    read_names(&mut stream, &mut names) catch e {
-        stream->close() catch {}
-        oof e
-    }
+    read_names(&mut stream, &mut names)!
     stream->close()!
     for name in names {
         dir.remove_file(name) catch e {
@@ -558,20 +543,10 @@ u0 remove_files(&mut sal_fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
 /// accessible than the source while being written.
 u64 copy(Path from, Path to) !FsErr {
     mut src := File::open(from)!
-    m := src.metadata() catch e {
-        src->close() catch {}
-        oof e
-    }
-    mut dst := fs::OpenOptions().write().create().truncate().mode(m.permissions).open(to) catch e {
-        src->close() catch {}
-        oof e
-    }
-    n := copy_rest(&mut src, &mut dst, m.permissions) catch e {
-        src->close() catch {}
-        dst->close() catch {}
-        oof e
-    }
-    src->close() catch {}
+    m := src.metadata()!
+    mut dst := fs::OpenOptions().write().create().truncate().mode(m.permissions).open(to)!
+    n := copy_rest(&mut src, &mut dst, m.permissions)!
+    src->drop()
     dst->close()!
     n
 }
@@ -622,10 +597,7 @@ u64 copy_buffered(&mut File from, &mut File to) !FsErr {
 [DirEntry] read_dir(Path p) !FsErr {
     mut d := sal_fs::open_dir(p)!
     mut entries := new [DirEntry]
-    read_entries(p, &mut d, &mut entries) catch e {
-        d->close() catch {}
-        oof e
-    }
+    read_entries(p, &mut d, &mut entries)!
     d->close()!
     entries
 }

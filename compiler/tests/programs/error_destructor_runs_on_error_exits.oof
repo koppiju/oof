@@ -1,0 +1,71 @@
+//@ run
+// Error-path destructors (`@implicit(on_error)`): an error exit gives up the linear values still live, in reverse
+// order of declaration: a value of the type itself, a wrapper whose empty error-path destructor gives up its fields,
+// an optional holding one, and a tuple. On the success path every value is consumed explicitly.
+use std.io
+
+errset E(BAD)
+
+@linear
+struct Res(i32 id)
+
+impl Res {
+    u0 close(Self r) !E {
+        id, .. := r
+        io::println(f"close {id}")
+    }
+
+    @implicit(on_error) u0 drop(Self self) {
+        io::println(f"error drop {self.id}")
+        _, .. := self
+    }
+}
+
+@linear
+struct Pair(Res a, i32 n)
+
+impl Pair {
+    // field-wise in error mode: gives up `a` by `Res::drop`
+    @implicit(on_error) u0 drop(Self self) {}
+}
+
+u0 may_fail(u1 fail) !E { if fail { oof::BAD } }
+
+u0 work(u1 fail) !E {
+    r := Res(1)
+    p := Pair(Res(2), 5)
+    ?Res o = Res(3)
+    t := (Res(4), 7)
+    may_fail(fail)!
+    r->close()!
+    a, _ := p
+    a->close()!
+    x := o ?? oof::BAD
+    x->close()!
+    t0, _ := t
+    t0->close()!
+}
+
+// `oof` inside a `catch` block passes the error on: an error exit too
+u0 rethrow() !E {
+    r := Res(5)
+    may_fail(true) catch e {
+        io::println("caught, passing it on")
+        oof e
+    }
+    r->close()!
+}
+
+// the error-path destructor can be called explicitly to give a value up on purpose
+u0 give_up() {
+    r := Res(6)
+    r->drop()
+}
+
+u8 main() {
+    work(false) catch {}
+    work(true) catch { io::println("failed") }
+    rethrow() catch { io::println("failed again") }
+    give_up()
+    0
+}

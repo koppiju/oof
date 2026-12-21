@@ -87,6 +87,8 @@ pub struct MirOutput {
     pub instrs: Vec<InstrInfo>,
     /// errors of the definite-initialization analysis
     pub diags: Vec<Diag>,
+    /// the values given up by error-path destructors at error exits, in body order
+    pub error_releases: Vec<mir::ErrorRelease>,
 }
 
 /// Phase 0 (HIR → HIR, before [`build`]): lifts every lambda, then every `context` block, into a function of its
@@ -163,7 +165,14 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     out.diags.extend(lower::unpacked_linked_receivers(&tcx, lowered.iter().map(|(m, body, _)| (*m, body))));
     // phases 3-4 per body
     for (module, mut body, mut sites) in lowered {
-        out.diags.extend(elaborate::elaborate(&tcx, &mut body, &mut sites, module));
+        let elaborated = elaborate::elaborate(&tcx, &mut body, &mut sites, module);
+        out.diags.extend(elaborated.diags);
+        for r in elaborated.releases {
+            // the instances of a generic function release the same values
+            if !out.error_releases.iter().any(|o| (o.module, o.span, &o.value) == (r.module, r.span, &r.value)) {
+                out.error_releases.push(r);
+            }
+        }
         cfg::remove_unreachable(&mut body);
         sites::renumber(&mut body, &sites, &mut out.instrs);
         out.bodies.insert(body.owner, body);

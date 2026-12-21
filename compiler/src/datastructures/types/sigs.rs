@@ -34,6 +34,10 @@ pub struct Destructor {
     /// otherwise the destructor is only called explicitly (`T::drop(x)`), so values of the type must always be
     /// consumed explicitly
     pub implicit: bool,
+    /// `@implicit(on_error)` (book: `errors.md`, "Error-path destructors"): an explicit destructor of a linear type
+    /// that also runs where an error exit (`!`, `oof`) gives up a value, where the destructor is visible; normal
+    /// paths stay linear. Never set together with `implicit`.
+    pub on_error: bool,
     /// provided by the compiler: the explicit, private, field-wise destructor of a struct or enum declared `@linear`
     /// without a written destructor
     pub provided: bool,
@@ -260,6 +264,11 @@ impl Typed {
     /// destructor.
     pub fn implicit_destructor(&self, def: DefId) -> Option<DefId> {
         self.destructor(def).filter(|d| d.implicit).map(|d| d.def)
+    }
+
+    /// The error-path destructor of the struct or enum `def`: its `@implicit(on_error)` destructor.
+    pub fn on_error_destructor(&self, def: DefId) -> Option<DefId> {
+        self.destructor(def).filter(|d| d.on_error).map(|d| d.def)
     }
 
     /// The structs and enums with a destructor.

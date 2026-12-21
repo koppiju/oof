@@ -135,13 +135,13 @@ u8 main() {
     if some(input) = child.take_stdin() {
         mut f := input
         discard f.write("through two pipes\n") catch { 0 }
-        f->close() catch {}
+        f->drop()
     }
     if some(output) = child.take_stdout() {
         mut f := output
         mut [char; 64] buf = ['\0'; 64]
         n := f.read(&mut buf) catch { 0 }
-        f->close() catch {}
+        f->drop()
         if n <= buf.len { io::print(buf[..n]) }
     }
     io::println(child->wait()!!)

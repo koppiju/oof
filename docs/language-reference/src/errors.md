@@ -196,6 +196,66 @@ u32 broken([]char path) !ParseErr {
 `!` is a postfix operator with the same precedence as calls and field access. Note that `f()!=x` is lexed as
 `f() != x`. Write `f()! == x` to compare a forwarded result.
 
+## Error-path destructors
+
+*Since 0.0.9.* Values of [linear types](ownership/lifecycle.md#destructors) are never destroyed implicitly, and an
+error exit — the failure of a forwarded call `f()!`, or a throw `oof::E` / `oof e`, also inside a `catch` block —
+destroys the live values of the function (rule 3 above). Without more, every `!` while a file or socket is open is
+an error, and the code has to catch the error, give the handle up and throw again.
+
+The author of a linear type can mark its destructor `@implicit(on_error)`: it then runs where an error exit gives a
+value up, and nowhere else. On every other path the type stays linear: a function that succeeds must still consume
+the value explicitly (`f->close()!`, which reports a failed close), and forgetting that is still a compile error.
+
+```oof
+@linear
+pub struct Conn(net::Socket sock)
+
+impl Conn {
+    pub u0 close(Self c) !NetErr { sock, .. := c; sock->close()! }
+
+    /// Gives the connection up without reporting a failure.
+    @implicit(on_error) pub u0 drop(Self self) {}
+}
+
+u0 greet(SocketAddr a) !NetErr {
+    mut c := connect(a)!
+    c.send("hello")!            // if this fails, `c` is given up by `Conn::drop`
+    c->close()!                 // success path: still explicit, its error is reported
+}
+```
+
+1. `@implicit(on_error)` may be written only on a destructor `u0 drop(Self self)`. Such a destructor is explicit:
+   the type is linear, and the destructor can be called where it is visible (`c->drop()` gives a value up on
+   purpose, ignoring what `close` would report).
+2. It acts where it is visible, like `@implicit`: everywhere for a `pub` one, inside the declaring module for a
+   private one. Elsewhere error exits treat the type as linear (the error names the functions that consume it).
+3. At an error exit, every live value (variables, parameters, temporaries of the expression) is destroyed in the
+   usual order. A value of a linear type with a visible error-path destructor is given up by calling it. Tuples and
+   optionals are given up part by part: `(Conn, u32)` gives up its `Conn`, a `?Conn` only if it holds one (a test of
+   the tag, no runtime check). Any other linear value left at an error exit is a compile error, as before.
+4. An error-path destructor with an empty body (`@implicit(on_error) pub u0 drop(Self self) {}`) gives up the fields
+   of `self` in error mode: each field with a visible error-path destructor is given up by it, the others are
+   destroyed as usual. In general, the fields left at the end of an error-path destructor's body may hold such
+   values. That is how a wrapper (`TcpStream` around `net::Socket`) gets one in one line.
+5. A destructor has no error set, so a failure inside it is handled there; a failed close on an error exit is
+   discarded. The function fails with its own error anyway, and the descriptor is released either way.
+6. Only exits that pass an error on run error-path destructors. A `catch` block that handles the error and goes on,
+   returns a value or breaks out is an ordinary path, where the type is linear. Panics (`!!`, `oof::E!!`) run no
+   destructors at all.
+7. Not yet: growable arrays of such values (`[Conn]`) must still be empty when they are destroyed at an error exit,
+   values of such types inside other structs and enums are given up only through those types' own error-path
+   destructors, and generic code has no bound for "can be given up on an error exit".
+
+The standard library's handles have error-path destructors: `File`, `Dir`, `DirHandle` (`std.fs`), the sockets of
+`std.net` and `sal.net` and `Lookup`. They close the handle and ignore a failure. `Child` and `Promise` have none:
+giving them up would have to wait for another process or thread.
+
+An error-path destructor is a hidden call, though no runtime check: it does not appear in the text report. The
+editor shows an inlay hint after every exit that gives something up (`on error: drops f, s`; the hover lists the
+destructors), `--report=json` lists the exits under `error_releases`, and `--report=waits|panics|allocs` attribute
+what the destructor does to the exit.
+
 ## Aborting on errors
 
 `call!!` panics if the call fails. On success it yields the call's value. The panic message names the error id and

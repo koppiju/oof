@@ -23,6 +23,13 @@ the error is reported, because a failed close may mean that written data is lost
 `Path` (`read_bytes`, `read_text`, `write_bytes`, `write_text`, `read_dir`, `copy`, `remove_dir_all`) open and
 close their files and directories themselves, on every path, also when reading or writing fails.
 
+An error that leaves a function closes its files (*since 0.0.9*): `File`, the directory handles and the sockets of
+`std.net` have an [error-path destructor](../../language-reference/src/errors.md#error-path-destructors),
+`@implicit(on_error) pub u0 drop(Self self)`, which closes the handle and ignores a failure. So `f.write_all(b)!`
+needs no `catch` that closes `f` before passing the error on, while a function that succeeds must still close its
+files itself. `f->drop()` gives a file up on purpose (closing it without reporting a failure), e.g. in a `catch`
+block that handles the error.
+
 ## Errors
 
 Every fallible function and method fails with [`FsErr`](sal.md#salfs), re-exported here:
@@ -110,17 +117,11 @@ use std.io::{ Read, Write }
 // Writes a line into the file `p`, then reads the file back as text.
 [char] round_trip(Path p) !io::IoErr {
     mut f := File::create(p)!
-    f.write_line("first") catch e {
-        f->close() catch {}
-        oof e
-    }
+    f.write_line("first")!          // if this fails, `f` is closed by its error-path destructor
     f->close()!
     mut g := File::open(p)!
     mut [char] text = new [char]
-    g.read_text_to_end(&mut text) catch e {
-        g->close() catch {}
-        oof e
-    }
+    g.read_text_to_end(&mut text)!
     g->close()!
     text
 }
@@ -223,7 +224,7 @@ u8 main() {
     file.write_text("first line\n")!!
     mut f := File::append(file)!!
     f.write_text("second line\n") catch e {
-        f->close() catch {}
+        f->drop()                   // gives the file up: closes it, ignoring a failure
         io::eprintln(f"cannot append: {e}")
         return 1
     }

@@ -1,0 +1,9 @@
+//@ compile-fail: the only argument of `@implicit` is `on_error`
+@linear
+struct Res(i32 id)
+
+impl Res {
+    @implicit(on_err) u0 drop(Self self) { _, .. := self }
+}
+
+u8 main() { 0 }

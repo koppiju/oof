@@ -574,6 +574,23 @@ pub struct Report {
     /// the checks erased because an earlier check subsumes them, by item and position
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subsumed: Vec<SubsumedCheck>,
+    /// the values given up by error-path destructors where error exits leave their functions (only in the JSON form:
+    /// they are no runtime checks; the language server shows them at the exits)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub error_releases: Vec<ReportErrorRelease>,
+}
+
+/// A value given up by its error-path destructor (`@implicit(on_error)`) at an error exit, in the JSON report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReportErrorRelease {
+    /// item path of the function the exit is in
+    pub item: String,
+    /// `file:line:col` of the error exit (the forwarded call or the `oof`)
+    pub location: String,
+    /// the value given up, e.g. `` `f` ``
+    pub value: String,
+    /// the destructor that gives it up, e.g. `File::drop`
+    pub destructor: String,
 }
 
 /// A check erased because an earlier check that dominates it passed, and nothing since could have made it fail: its

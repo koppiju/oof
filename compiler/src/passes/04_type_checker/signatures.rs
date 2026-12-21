@@ -261,11 +261,13 @@ impl<'p> Checker<'p> {
         if let (Some(sd), Some(st), true) = (self_def, self_ty, is_destructor) {
             let well_formed = receiver.is_none() && params.len() == 1 && params[0].ty == st && ret == self.common.unit;
             if self.check_destructor_sig(sig, well_formed, errset.is_some()) {
-                let implicit = Self::has_attr(&item.attrs, "implicit");
+                let kind = self.implicit_kind(&item.attrs);
+                let implicit = kind == Some(ImplicitKind::Always);
                 if implicit && params[0].mutable {
                     self.report_mut_implicit_receiver(&sig.params[0]);
                 }
-                let dtor = Some(Destructor { def, implicit, provided });
+                let on_error = kind == Some(ImplicitKind::OnError);
+                let dtor = Some(Destructor { def, implicit, on_error, provided });
                 if let Some(s) = self.structs.get_mut(&sd) {
                     s.destructor = dtor;
                 } else if let Some(e) = self.enums.get_mut(&sd) {
@@ -337,6 +339,40 @@ impl<'p> Checker<'p> {
                 .fix(self.removal("remove `@implicit`", a.span));
             self.emit(d);
         }
+    }
+
+    /// The kind of implicit destruction the `@implicit` attributes among `attrs` (of a destructor) declare: `@implicit`
+    /// (all implicit destruction) or `@implicit(on_error)` (only error exits, book: `errors.md`, "Error-path
+    /// destructors"). Reports arguments other than `on_error` and both forms written together.
+    fn implicit_kind(&mut self, attrs: &[ast::Attribute]) -> Option<ImplicitKind> {
+        let mut kind = None;
+        for a in attrs.iter().filter(|a| a.name.name == "implicit") {
+            let this = match a.args.as_slice() {
+                [] => ImplicitKind::Always,
+                [arg] if is_word(arg, "on_error") => ImplicitKind::OnError,
+                args => {
+                    let at = args.iter().find(|x| !is_word(x, "on_error")).unwrap_or(&args[0]).span;
+                    let d = Diag::error(self.module, at, "the only argument of `@implicit` is `on_error`")
+                        .local_label(a.span, "the destructor is declared implicit here")
+                        .note("`@implicit` runs the destructor wherever a value goes out of scope; \
+                               `@implicit(on_error)` only where an error exit (`!`, `oof`) gives a value up")
+                        .hint("write `@implicit` or `@implicit(on_error)`");
+                    self.diags.push(d);
+                    continue;
+                }
+            };
+            match kind {
+                Some(k) if k != this => {
+                    let d = Diag::error(self.module, a.span, "`@implicit` and `@implicit(on_error)` exclude each other")
+                        .note("`@implicit` makes the type affine (destroyed implicitly everywhere); \
+                               `@implicit(on_error)` keeps it linear and destroys it implicitly only on error exits")
+                        .fix(self.removal("remove this attribute", a.span));
+                    self.diags.push(d);
+                }
+                _ => kind = Some(this),
+            }
+        }
+        kind
     }
 
     /// Reports the `mut` receiver `self` of an `@implicit` destructor.
@@ -583,4 +619,19 @@ impl<'p> Checker<'p> {
             _ => {}
         }
     }
+}
+
+/// What an `@implicit` attribute on a destructor declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImplicitKind {
+    /// `@implicit`: the destructor runs wherever a value goes out of scope
+    Always,
+    /// `@implicit(on_error)`: only where an error exit gives a value up
+    OnError,
+}
+
+/// Whether the attribute argument `arg` is the single word `word`.
+fn is_word(arg: &ast::Expr, word: &str) -> bool {
+    matches!(&arg.kind, ast::ExprKind::Path { path, type_args }
+        if type_args.is_empty() && path.segments.len() == 1 && path.segments[0].name == word)
 }

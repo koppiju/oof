@@ -12,21 +12,23 @@ use crate::utils::diag::Diag;
 use super::FileView;
 
 impl FileView<'_> {
-    /// The declaration of the symbol named at `position` (the type, signature or inferred type and the doc comment)
-    /// and the runtime operations that remain at the position.
+    /// The declaration of the symbol named at `position` (the type, signature or inferred type and the doc comment),
+    /// the runtime operations that remain at the position and what an error exit there gives up.
     pub fn hover(&self, position: Position) -> Option<Hover> {
         let offset = self.offset(position)?;
         let symbol = self.table().at(self.module, offset);
         let residual: Vec<&Diag> = self.analysis.residual.iter().filter(|d| self.covers(d, offset)).collect();
         let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
+        let release = self.error_release_at(offset);
         let mut sections: Vec<String> = symbol.iter().map(|(id, _)| self.symbol_text(*id)).collect();
         sections.extend(element.iter().map(|(text, _)| text.clone()));
         sections.extend(residual.iter().map(|d| residual_text(d)));
+        sections.extend(release.iter().map(|(text, _)| text.clone()));
         if sections.is_empty() {
             return None;
         }
         let span = symbol.map(|(_, span)| span).or(element.map(|(_, span)| span));
-        let span = span.or_else(|| residual.first().map(|d| d.span))?;
+        let span = span.or_else(|| residual.first().map(|d| d.span)).or(release.map(|(_, span)| span))?;
         let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };
         Some(Hover { contents: HoverContents::Markup(contents), range: self.range(span) })
     }

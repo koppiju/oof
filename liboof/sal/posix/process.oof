@@ -99,7 +99,7 @@ impl Spawned {
 
 /// Closes `f` if there is one; errors are ignored (the descriptor is released anyway).
 pub u0 close(?fs::File f) {
-    if some(file) = f { file->close() catch {} }
+    if some(file) = f { file->drop() }
 }
 
 /// The file of a pipe end, `none` for -1.

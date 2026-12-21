@@ -7,7 +7,8 @@
 //!
 //! **Roots:** the concrete items of the program's own modules (functions and global initializers), and the library
 //! functions that run without being named: the entry hooks of the port, functions called from C (`extern`), and the
-//! `@implicit` destructors, which implicit destruction runs.
+//! `@implicit` destructors, which implicit destruction runs. An error-path destructor (`@implicit(on_error)`) is
+//! reached with the first body that constructs a value of its type.
 //!
 //! **Algorithm:** the other library functions and globals wait, not rewritten yet, in [`Mono::deferred`] and
 //! [`Mono::deferred_statics`]. After each round of instantiation ([`Mono::drain`]) the bodies not scanned yet are
@@ -22,6 +23,8 @@ use std::collections::HashSet;
 use super::Mono;
 use crate::datastructures::ir::hir::{Body, ExprKind};
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::Typed;
+use crate::passes::resolver::Program;
 
 impl Mono<'_> {
     /// Moves the library functions and globals that wait for a reference into [`Mono::deferred`] and
@@ -64,7 +67,7 @@ impl Mono<'_> {
         let mut scanned: HashSet<DefId> = HashSet::new();
         let mut statics: Vec<DefId> = self.typed.statics.keys().copied().collect();
         statics.sort();
-        let mut named: Vec<DefId> = statics.iter().flat_map(|s| named_items(&self.typed.statics[s].1)).collect();
+        let mut named: Vec<DefId> = statics.iter().flat_map(|s| named_items(&self.typed, self.program, &self.typed.statics[s].1)).collect();
         loop {
             while let Some(def) = named.pop() {
                 named.extend(self.reach(def));
@@ -77,7 +80,7 @@ impl Mono<'_> {
             fresh.sort();
             for d in fresh {
                 scanned.insert(d);
-                named.extend(named_items(&self.typed.bodies[&d]));
+                named.extend(named_items(&self.typed, self.program, &self.typed.bodies[&d]));
             }
         }
     }
@@ -94,7 +97,7 @@ impl Mono<'_> {
         let Some((ty, mut body)) = self.deferred_statics.remove(&def) else { return Vec::new() };
         let ty = self.concrete(ty, &[]);
         self.rewrite_body(&mut body, &[]);
-        let named = named_items(&body);
+        let named = named_items(&self.typed, self.program, &body);
         self.typed.statics.insert(def, (ty, body));
         named
     }
@@ -119,11 +122,15 @@ impl Mono<'_> {
     }
 }
 
-/// The functions and globals that `body` names: callees, functions whose address it takes, globals it uses.
-fn named_items(body: &Body) -> Vec<DefId> {
+/// The functions and globals that `body` names: callees, functions whose address it takes, globals it uses, and the
+/// error-path destructors of the structs and enums it constructs (an error exit may give their values up, see
+/// `docs/language-reference/src/errors.md`; a type whose values are never constructed needs none).
+fn named_items(typed: &Typed, program: &Program, body: &Body) -> Vec<DefId> {
     let named = body.exprs.iter().filter_map(|e| match &e.kind {
         ExprKind::Call { callee, .. } => Some(*callee),
         ExprKind::FnRef { def, .. } | ExprKind::Static(def) => Some(*def),
+        ExprKind::StructInit { def, .. } => typed.on_error_destructor(*def),
+        ExprKind::VariantInit { variant, .. } => typed.on_error_destructor(program.def(*variant).parent?),
         _ => None,
     });
     named.collect()

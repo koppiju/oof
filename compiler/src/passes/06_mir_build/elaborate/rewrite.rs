@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use super::dataflow::{Analysis, Effect};
 use super::plan::{Action, Availability, Plan, Role, SiteKind};
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Const, FieldAvailability, Local, LocalDecl, Operand, Origin, PartialMember, Place, RtKind,
-    Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
+    BasicBlock, BlockId, Callee, Const, FieldAvailability, Local, LocalDecl, Operand, Origin, PartialMember, Place,
+    Projection, RtKind, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -113,6 +113,7 @@ impl Rewriter<'_, '_, '_> {
             Role::Value => None,
             Role::Shell => Some(PartialMember::Shell),
             Role::Storage => Some(PartialMember::Storage),
+            Role::ErrorDrop { .. } => unreachable!("an error-drop action is a call, not a member of a group"),
             Role::Destructor(fields) => Some(PartialMember::Destructor(
                 fields
                     .iter()
@@ -230,6 +231,61 @@ impl Rewriter<'_, '_, '_> {
         out
     }
 
+    /// Ends block `at` with the statements `stmts` and a branch on `cond`: to a new block, which is returned, or to
+    /// `else_`.
+    fn branch(&mut self, at: usize, stmts: Vec<Statement>, cond: Operand, else_: usize, origin: Origin) -> usize {
+        let then = self.new_block();
+        let kind = TerminatorKind::If { cond, then: BlockId(then as u32), else_: BlockId(else_ as u32) };
+        self.out[at] = Some(BasicBlock { statements: stmts, terminator: Terminator { kind, origin } });
+        then
+    }
+
+    /// Gives up the value of the error-drop action `action` (see [`Role::ErrorDrop`]) by calling the error-path
+    /// destructor `dtor` on it, at the end of block `cur` after `stmts`: under its drop flag, and for an optional
+    /// (`payload`) only if it holds a payload. Returns the block in which the rewriting continues (`stmts` is empty
+    /// then).
+    fn error_drop(
+        &mut self,
+        cur: usize,
+        stmts: &mut Vec<Statement>,
+        action: &Action,
+        (dtor, payload): (DefId, bool),
+        origin: Origin,
+    ) -> usize {
+        let cont = self.new_block();
+        let mut at = cur;
+        if let Some(f) = action.flag {
+            let flag = Operand::Copy(Place::local(self.flag_of[&f]));
+            at = self.branch(at, std::mem::take(stmts), flag, cont, origin);
+        }
+        let mut arg = action.place.clone();
+        if payload {
+            let some = self.temp(self.cx.tcx.typed.common.bool, origin.span);
+            stmts.push(Statement { kind: StatementKind::StorageLive(some), origin });
+            let test = Rvalue::IsSome(arg.clone());
+            stmts.push(Statement { kind: StatementKind::Assign(Place::local(some), test), origin });
+            at = self.branch(at, std::mem::take(stmts), Operand::Copy(Place::local(some)), cont, origin);
+            arg = arg.project(Projection::Payload);
+        }
+        let args = vec![Operand::Move(arg)];
+        stmts.extend(self.move_checks(&args, origin));
+        let result = self.temp(self.cx.tcx.typed.common.unit, origin.span);
+        stmts.push(Statement { kind: StatementKind::StorageLive(result), origin });
+        let after = self.new_block();
+        let call = TerminatorKind::Call {
+            callee: Callee::Fn(dtor),
+            args,
+            destination: Place::local(result),
+            target: BlockId(after as u32),
+            lent: Vec::new(),
+        };
+        self.out[at] = Some(BasicBlock { statements: std::mem::take(stmts), terminator: Terminator { kind: call, origin } });
+        let dead = Statement { kind: StatementKind::StorageDead(result), origin };
+        let goto = Terminator { kind: TerminatorKind::Goto(BlockId(cont as u32)), origin };
+        self.out[after] = Some(BasicBlock { statements: vec![dead], terminator: goto });
+        cont
+    }
+
     /// Rewrites block `b`. A flagged destruction splits the block: `if flag { destroy } ` continues in a new block.
     pub fn block(&mut self, b: usize, bb: BasicBlock, plans: &HashMap<(usize, usize), Plan>) {
         let mut cur = b;
@@ -255,6 +311,14 @@ impl Rewriter<'_, '_, '_> {
                 // runs of unconditional members form one group; conditional members are destroyed alone
                 let mut run: Vec<&Action> = Vec::new();
                 for action in &plan.actions {
+                    if let Role::ErrorDrop { dtor, payload } = action.role {
+                        if !run.is_empty() {
+                            let r = std::mem::take(&mut run);
+                            stmts.extend(self.destroy(&r, &plan.kind, whole.as_ref(), origin));
+                        }
+                        cur = self.error_drop(cur, &mut stmts, action, (dtor, payload), origin);
+                        continue;
+                    }
                     let Some(f) = &action.flag else {
                         run.push(action);
                         continue;

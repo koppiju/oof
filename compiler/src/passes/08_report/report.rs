@@ -21,10 +21,11 @@ use self::held_views::Registrations;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
     CheckRef, Classified, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LockBlock, Reason, ReasonKind, Report,
-    ReportEntry, ReportLock, ReportLockTarget, ReportSummary, SiteRole, SubsumedCheck, Verdict, needed_by,
+    ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSummary, SiteRole, SubsumedCheck, Verdict,
+    needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
-use crate::datastructures::ir::mir::{InstrId, RtKind};
+use crate::datastructures::ir::mir::{ErrorRelease, InstrId, RtKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
@@ -192,7 +193,7 @@ pub fn build(program: &Program, typed: &Typed, table: &InstrTable, stack_plan: &
     let items: Vec<ItemReport> = out.into_iter().map(|(_, r)| r).collect();
     let subsumed = subsumed_checks(program, table);
     summary.subsumed = subsumed.len();
-    Report { items, summary, stack: None, locks: lock_blocks(program, table), subsumed }
+    Report { items, summary, stack: None, locks: lock_blocks(program, table), subsumed, error_releases: Vec::new() }
 }
 
 /// The checks erased by subsumption, each with the check that subsumes it, in source order.
@@ -230,6 +231,21 @@ fn lock_blocks(program: &Program, table: &InstrTable) -> Vec<ReportLock> {
         }
     };
     table.lock_blocks.iter().map(block).collect()
+}
+
+/// The JSON entries of the values given up by error-path destructors at error exits (`releases`, from drop
+/// elaboration).
+pub fn error_releases(program: &Program, releases: &[ErrorRelease]) -> Vec<ReportErrorRelease> {
+    let entry = |r: &ErrorRelease| {
+        let (file, line, col) = short_location(program, r.module, r.span.lo);
+        ReportErrorRelease {
+            item: item_path(program, r.item),
+            location: format!("{file}:{line}:{col}"),
+            value: r.value.clone(),
+            destructor: r.destructor.clone(),
+        }
+    };
+    releases.iter().map(entry).collect()
 }
 
 /// Whether the program writes the operation `e` itself, so that the report lists it only on request: the locks and

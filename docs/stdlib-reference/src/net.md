@@ -11,10 +11,7 @@ use std.net::{ NetErr, TcpStream }
 
 u0 fetch() !NetErr {
     mut s := TcpStream::connect("example.org", 80)!       // resolves the name, tries each address
-    s.write_all("GET / HTTP/1.0\r\nHost: example.org\r\n\r\n") catch e {
-        s->close() catch {}
-        oof e
-    }
+    s.write_all("GET / HTTP/1.0\r\nHost: example.org\r\n\r\n")!   // closes `s` if it fails
     mut [char; 4096] buf = ['\0'; 4096]
     n := s.read(&mut buf) catch { 0 }
     if n <= buf.len { io::println(buf[..n]) }
@@ -26,7 +23,8 @@ u0 fetch() !NetErr {
 
 - **Sockets are linear.** `TcpStream`, `TcpListener`, `UdpSocket`, `UnixStream` and `UnixListener` must be closed
   with `s->close()`, which can fail; the descriptor is released also then. Forgetting to close one is a compile
-  error.
+  error. An error that leaves a function closes its sockets (their `@implicit(on_error)` destructor `drop`, *since
+  0.0.9*), and `s->drop()` gives a socket up on purpose, ignoring a failure.
 - **Errors** are the ids of `NetErr` (re-exported from `sal.net`), the same at every layer:
 
   | Id | Meaning |

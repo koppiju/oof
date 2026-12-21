@@ -230,6 +230,29 @@ fn remaining_runtime_checks_are_reported() {
     client.shutdown();
 }
 
+/// An error exit that gives values up by their error-path destructors gets an inlay hint after it and a hover
+/// section naming the destructors.
+#[test]
+fn error_exits_show_what_their_error_path_destructors_give_up() {
+    let main = uri(&workspace("error_releases").join("main.oof"));
+    let mut client = Client::start();
+    let text = "errset E(BAD)\n@linear\nstruct Res(i32 id)\nimpl Res {\n    u0 close(Self r) !E { _, .. := r }\n    \
+                @implicit(on_error) u0 drop(Self self) { _, .. := self }\n}\nu0 may_fail() !E { oof::BAD }\n\
+                u0 work() !E {\n    r := Res(1)\n    may_fail()!\n    r->close()!\n}\nu8 main() { work() catch {}; 0 }\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 14, "character": 0 } });
+    let hints = client.request("textDocument/inlayHint", json!({ "textDocument": { "uri": main }, "range": range }));
+    let hints = hints.as_array().expect("inlay hints");
+    assert_eq!(hints.len(), 1, "{hints:#?}");
+    assert_eq!(hints[0]["position"], json!({ "line": 10, "character": 15 }), "after `may_fail()!`");
+    assert_eq!(hints[0]["label"], json!("on error: drops r"));
+    assert!(hints[0]["tooltip"].as_str().unwrap().contains("- `r` by `Res::drop`"), "{hints:#?}");
+    let hover = client.hover(&main, text, "may_fail()!", 0).unwrap();
+    assert!(hover.contains("**error exit**") && hover.contains("`Res::drop`"), "{hover}");
+    client.shutdown();
+}
+
 /// A check at the end of a scope is reported at its closing brace (not the whole block), with the declaration of
 /// the destroyed variable and the creation of the counted link as related locations; places in temporaries are
 /// named by where their values go. (`head` is destroyed before `tail`, whose successor links back to it.)
@@ -330,6 +353,7 @@ fn the_capabilities_include_the_navigation_and_editing_requests() {
     assert_eq!(capabilities["renameProvider"]["prepareProvider"], json!(true));
     assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":", ">", "@", "(", ","]));
     assert_eq!(capabilities["semanticTokensProvider"]["full"], json!(true));
+    assert_eq!(capabilities["inlayHintProvider"], json!(true));
     client.shutdown();
 }
 
@@ -1159,11 +1183,16 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "@\nmut i32 counter = 0\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@"), ["allow", "tls"]);
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
-    let destructor = ["allow", "implicit", "implicit_discardable", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"];
+    let destructor = [
+        "allow", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic", "nowait", "static",
+        "static(bounds)", "strict",
+    ];
     assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "    @"), ["allow", "implicit", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"]);
+    let constructor =
+        ["allow", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"];
+    assert_eq!(labels(&mut client, text, "    @"), constructor);
     // capabilities (D170): on functions, and as qualifiers of function types (only those, and each once)
     let text = "@nowait\n@\nu0 handler() {}\nu8 main() { 0 }\n";
     let on_fn = labels(&mut client, text, "@nowait\n@");
