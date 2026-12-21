@@ -173,6 +173,9 @@ pub struct FnSig {
     /// the postcondition (`ensure cond`, D214) over the parameters and `TermBase::Result`: every normal return
     /// establishes it, and callers know it after the call. Filled in by the type checker with the preconditions
     pub postcondition: Option<Condition>,
+    /// whether the postcondition is written with `assume` (D-2026-12-21j): checked at every normal return instead of
+    /// proven; callers learn only its conjuncts that no destructor run at the return can change
+    pub postcondition_checked: bool,
     /// where the function is declared `@diverges`: it may run forever (D-2026-12-13b;
     /// `passes::report::termination`)
     pub diverges: Option<Span>,

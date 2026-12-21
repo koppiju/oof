@@ -14,7 +14,9 @@ assume workers.len == 0     // checked at run time; afterwards a fact for the co
 
 Its static partner is `ensure c` (*since 0.2.5, preview*, see [Loop invariants and
 `ensure`](../conditions.md#loop-invariants-and-ensure)): the compiler must prove `c` there, and no check is ever
-inserted. Replacing an `assume` by `ensure` shows whether its check is still needed.
+inserted. Replacing an `assume` by `ensure` shows whether its check is still needed. `assume` also stands wherever
+`ensure` can (*since 0.2.5, preview*): as a postcondition checked at every return and as a loop invariant checked at
+the head of the loop (see [`assume` in place of `ensure`](../conditions.md#assume-in-place-of-ensure)).
 
 ## Semantics
 
@@ -261,19 +263,25 @@ An `assume a && b` has one entry per conjunct. Every runtime check of a program 
 compiler (and reported with the reason why it could not be proven) or written in the source as an `assume` (and
 listed on request).
 
-An `assume` whose condition the compiler proves generates no check, and a warning asks to remove it, so that a
-program does not keep assumptions the compiler has learned to prove:
+An `assume` whose condition the compiler proves generates no check, and a warning suggests `ensure` instead (or
+removing it), so that a program does not keep assumptions the compiler has learned to prove:
 
 ```text
-warning: this `assume` always holds: `true`
+warning: this `assume` always holds: `n < 20`
 note: the compiler proves the condition, so the `assume` generates no check
+hint: replace `assume` by `ensure`: the compiler proves the condition and keeps proving it as the code changes
 hint: remove the `assume`
 ```
 
-Editors offer the removal as a quick fix (for a proven conjunct of `a && b`, the hint asks to remove the conjunct).
+Editors offer both as quick fixes (for a proven conjunct of `a && b`, the hint suggests stating the conjunct with
+`ensure` or removing it from the `assume`). *Since 0.2.5, preview*, the warning suggests `ensure`; before, it asked
+only for the removal.
 
 The compiler proves an assumption if its condition is a constant `true` after its analyses (for the memory
-predicates: if the analysis proves the check the predicate stands for, or the predicate is already a fact).
+predicates: if the analysis proves the check the predicate stands for, or the predicate is already a fact), or —
+*since 0.2.5, preview* — if the condition lies in the fragment of [conditions](../conditions.md#the-fragment) and
+follows from what the compiler knows where it is checked, as an `ensure` there would. A postcondition or loop
+invariant written with `assume` needs this for all its checks (every return, every path into the loop's head).
 
 The category of an assumption is that of the first memory predicate in its condition (`lifetime` for `unlinked`,
 `ownership` for `owns`, `access` for `unviewed`, `deadlock` for `unlocked`), `condition` otherwise. The predicates in

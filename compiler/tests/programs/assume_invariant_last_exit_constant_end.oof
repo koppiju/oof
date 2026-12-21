@@ -1,0 +1,10 @@
+//@ panic: the assumed condition `d > 0` does not hold
+// As `assume_invariant_last_exit`, with a constant end: the division after the loop keeps its check or the
+// invariant is checked on the last exit.
+u8 main() {
+    mut d := 1u32
+    for i in 0u32..=3 assume d > 0 {
+        if i == 3 { d = 0 }
+    }
+    (100 / d) as u8
+}

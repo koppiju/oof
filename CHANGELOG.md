@@ -8,6 +8,16 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `assume` wherever `ensure` can stand (D-2026-12-21j, *since 0.2.5, preview*): a postcondition `R f(..) assume c
+  { .. }` is checked at run time at every normal return, a loop invariant `while c assume inv { .. }` (also after
+  `loop` and `for` heads) at the head of the loop, when it starts and before every further iteration. Both are
+  runtime checks of kind `S` like the statement (reported as assumed, forbidden in static mode) and known afterwards
+  as with `ensure`: callers learn the postcondition (except conjuncts that read through links, read globals or call
+  functions), the loop's body and the code after it the invariant. The compiler tries to prove every `assume`, in
+  every position, from the same facts as `ensure`: one it proves generates no check and warns, now suggesting
+  `ensure` (with the fix that replaces the keyword) or its removal; before, only constant conditions counted as
+  proven and the warning suggested the removal only. The errors of an unproven `ensure` — statement, postcondition
+  or loop invariant — offer replacing it by `assume`.
 - Differences from the ends of a range (0.2.1 preview): the fact engine reads `i != 0` of an unsigned `i` as
   `i >= 1` (and a difference from the maximum of a type as a bound below it), so `t / d.max(i)` after
   `if i == 0 { return 0 }` needs no division check and `d.max(i)` passes a precondition `k > 0`, without the solver.

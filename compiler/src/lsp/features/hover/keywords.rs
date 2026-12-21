@@ -78,9 +78,11 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     doc(
         "assume",
-        "assume condition",
+        "assume condition  ·  R f(params) assume c { .. }  ·  while c assume inv { .. }",
         "States a condition the compiler cannot prove: it is checked at run time (a panic if it fails) and is a fact \
-         for the compiler afterwards. The only runtime checks allowed in `@strict` code.",
+         for the compiler afterwards. The only runtime checks allowed in `@strict` code. It stands wherever `ensure` \
+         can: after a signature it is a postcondition checked at every return, after a loop head an invariant checked \
+         before every iteration.",
         "drain(&mut workers)\nassume workers.len == 0",
         "language-reference/src/hbc/assume.md",
         "since 0.0.6",

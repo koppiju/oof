@@ -217,9 +217,15 @@ impl Parser {
     // Functions
     // --------------------------------------------------------------------------------------------
 
-    /// An optional clause `ensure cond`: a condition the compiler proves statically (D214, D215). After a function's
+    /// An optional clause `ensure cond`: a condition the compiler proves statically (D214, D215), or `assume cond`, its
+    /// form checked at run time (D-2026-12-21j), as the condition wrapped in an [`ExprKind::Assume`]. After a function's
     /// signature it is the postcondition, after the head of a loop its invariant.
     pub(super) fn ensure_clause(&mut self) -> PResult<Option<Box<Expr>>> {
+        let lo = self.span().lo;
+        if self.eat_kw(Keyword::Assume) {
+            let cond = Box::new(self.expr()?);
+            return Ok(Some(Box::new(super::expr::mk(ExprKind::Assume(cond), self.span_from(lo)))));
+        }
         if !self.eat_kw(Keyword::Ensure) {
             return Ok(None);
         }

@@ -303,6 +303,9 @@ pub(crate) struct Builder<'a, 'b> {
     /// the obligation of the function's postcondition (D214) at a normal return, over the return place and the
     /// parameters' values at the start ([`Builder::prepare_postcondition`])
     postcondition: Option<CondObligation>,
+    /// for a postcondition written with `assume`: the places its check reads for the result and the `mut`
+    /// parameters it reads (their copies from the start)
+    post_bound: Vec<(LocalId, Place)>,
     /// the expressions whose values the function returns at its end ([`Builder::collect_tail_leaves`]): the
     /// postcondition is an obligation after each
     tail_leaves: HashSet<ExprId>,
@@ -362,6 +365,7 @@ pub(crate) fn lower_body(
         call_results: Vec::new(),
         assumed_tests: None,
         postcondition: None,
+        post_bound: Vec::new(),
         tail_leaves: HashSet::new(),
         errors: Vec::new(),
         joint_writes: Vec::new(),

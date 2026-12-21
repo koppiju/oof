@@ -1,0 +1,14 @@
+//@ panic: the assumed condition `d > 0` does not hold
+// The last value of an included end leaves the loop without passing its head: the assumed invariant is checked on
+// that exit too, since the code after the loop relies on it.
+u32 pos(u32 x: x > 0) { x }
+
+u32 run(u32 n) {
+    mut d := 1u32
+    for i in 0u32..=n assume d > 0 {
+        if i == n { d = 0 }
+    }
+    pos(d)
+}
+
+u8 main() { run(3) as u8 }

@@ -1,0 +1,9 @@
+//@ panic: runtime check S0002 in weekday failed: the assumed condition `weekday >= 1` does not hold
+// A false assumed postcondition panics at the return that breaks it, naming the conjunct. The first return proves
+// the postcondition and checks nothing; the second keeps its checks.
+u32 weekday(u32 code) assume weekday >= 1 && weekday <= 7 {
+    if code == 0 { return 7 }
+    code / 10
+}
+
+u8 main() { weekday(5) as u8 }

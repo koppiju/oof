@@ -6,6 +6,11 @@
 //! an argument, read by an ordinary local expression (`CondScope::locals`). Hybrid borrow checking proves them
 //! (`hbc::conditions`); they never run.
 //!
+//! Written with `assume` instead of `ensure` (D-2026-12-21j), a loop invariant or a postcondition is checked at run
+//! time: the claim also gets the condition as an expression free of side effects, checked like that of the statement
+//! `assume` ([`Checker::assumed_condition`]). The statement `assume` gets a claim too where its condition lies in the
+//! fragment: the compiler tries to prove it, to suggest `ensure` (`hbc::assumptions`).
+//!
 //! A loop invariant holds at the loop's head, before each iteration binds its variables: it cannot read the variable
 //! of a loop over elements or the bindings of a `while` pattern. The variable of a `for` loop over a range is the
 //! exception: at the head it is the value of the iteration that starts there.
@@ -14,10 +19,21 @@ use std::cell::RefCell;
 
 use super::super::conditions::{ClaimRead, CondScope, GlobalUse};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{Claim, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::hir::{self, Claim, ExprId, ExprKind, LocalId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::Condition;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyId;
 use crate::passes::type_checker::Checker;
+
+/// The condition of a clause after a signature or a loop head, and whether it is written with `assume` (checked at
+/// run time) rather than `ensure` (the parser wraps an `assume` clause in [`ast::ExprKind::Assume`]).
+pub(in crate::passes::type_checker) fn clause_condition(clause: &ast::Expr) -> (&ast::Expr, bool) {
+    match &clause.kind {
+        ast::ExprKind::Assume(cond) => (cond, true),
+        _ => (clause, false),
+    }
+}
 
 /// The locals a loop declares for its iterations, which its invariant cannot read (see the module documentation).
 #[derive(Clone, Copy)]
@@ -35,13 +51,24 @@ impl Checker<'_> {
             return self.error_expr(span, origin);
         };
         let unit = self.common.unit;
-        self.add_expr(ExprKind::Ensure(Box::new(Claim::new(cond, &reads))), unit, span, origin)
+        self.add_expr(ExprKind::Ensure(Box::new(Claim::new(cond, &reads, None))), unit, span, origin)
+    }
+
+    /// The claim of the condition `cond` of the statement `assume`, if it lies in the fragment of conditions (without
+    /// errors if it does not: the statement allows more).
+    pub(super) fn assumed_claim(&mut self, cond: &ast::Expr) -> Option<Box<Claim>> {
+        let reported = self.diags.list.len();
+        let claim = self.claim(cond, "an `assume` condition");
+        self.diags.list.truncate(reported);
+        let (cond, reads) = claim?;
+        Some(Box::new(Claim::new(cond, &reads, None)))
     }
 
     /// The invariant `inv` of a loop (if written), checked where all locals the loop declares are visible; reading
     /// one of them other than the counter of a range is an error.
     pub(super) fn loop_invariant(&mut self, inv: Option<&ast::Expr>, own: LoopLocals) -> Option<Box<Claim>> {
-        let (cond, reads) = self.claim(inv?, "a loop invariant")?;
+        let (inv, assumed) = clause_condition(inv?);
+        let (cond, reads) = self.claim(inv, "a loop invariant")?;
         let mut ok = true;
         for r in &reads {
             if (r.local.0 as usize) >= own.first && Some(r.local) != own.counter {
@@ -49,7 +76,33 @@ impl Checker<'_> {
                 ok = false;
             }
         }
-        ok.then(|| Box::new(Claim::new(cond, &reads)))
+        if !ok {
+            return None;
+        }
+        let check = assumed.then(|| self.assumed_condition(inv));
+        Some(Box::new(Claim::new(cond, &reads, check)))
+    }
+
+    /// The check of the postcondition of the function `def` with the signature `sig` and the return type `ret`, if
+    /// it is written with `assume` (and is a valid condition): the local named like the function, which stands for
+    /// the result, and the condition as a `u1` expression over it and the parameters. Called in the scope of the
+    /// parameters, after the body.
+    pub(in crate::passes::type_checker) fn post_check(
+        &mut self,
+        def: DefId,
+        sig: &ast::FnSig,
+        ret: TyId,
+    ) -> Option<(LocalId, ExprId)> {
+        let (cond, true) = clause_condition(sig.ensure.as_deref()?) else { return None };
+        self.fns.get(&def)?.postcondition.as_ref()?;
+        self.b.push_scope();
+        // (declared nowhere in the source: an empty span, so that editors find the function at its name)
+        let at = Span::new(cond.span.lo, cond.span.lo);
+        let result = self.b.add_local(&sig.name.name, ret, false, hir::LocalKind::Binding, at);
+        self.b.declare(&sig.name.name, result);
+        let check = self.assumed_condition(cond);
+        self.b.pop_scope();
+        Some((result, check))
     }
 
     /// Reports that a loop invariant reads `l`, a variable bound by each iteration (at `span`).
@@ -83,7 +136,7 @@ impl Checker<'_> {
 }
 
 impl Claim {
-    fn new(cond: Condition, reads: &[ClaimRead]) -> Claim {
-        Claim { cond, reads: reads.iter().map(|r| r.expr).collect() }
+    fn new(cond: Condition, reads: &[ClaimRead], check: Option<ExprId>) -> Claim {
+        Claim { cond, reads: reads.iter().map(|r| r.expr).collect(), check }
     }
 }

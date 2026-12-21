@@ -442,8 +442,10 @@ impl<'p> Checker<'p> {
             self.b.declare(&p.name, l);
         }
         let value = self.check_fn_block(block, sig.ret, &f.sig);
+        let post_check = self.post_check(def, &f.sig, sig.ret);
         self.b.pop_scope();
-        let body = self.finish_body(value);
+        let mut body = self.finish_body(value);
+        body.post_check = post_check;
         self.check_condition_writes(&body);
         self.check_field_condition_links(&body);
         self.check_intrinsic_uses(&body);

@@ -185,9 +185,14 @@ impl Builder<'_, '_> {
         });
         self.next_iteration(inv.as_deref(), self.end_of_body(body.expr), false, blocks.latch);
         // (an invariant that reads the counter runs the latch on every path into the next iteration itself)
-        if inv.is_none_or(|inv| !inv.runs_latch()) {
+        if inv.as_ref().is_none_or(|inv| !inv.runs_latch()) {
+            // the exit after the last value of an included end skips the head, so it checks an assumed invariant
+            let exit = match (&inv, &latch.end) {
+                (Some(inv), RangeEnd::Included | RangeEnd::Flag(_)) => self.checked_exit(inv, blocks.exit),
+                _ => blocks.exit,
+            };
             self.cur = blocks.latch;
-            self.count_latch(&latch);
+            self.count_latch(&CountLatch { exit, ..latch });
             self.goto(blocks.header);
         }
     }

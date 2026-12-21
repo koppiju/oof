@@ -40,7 +40,7 @@ impl Builder<'_, '_> {
             ExprKind::Match { scrutinee, arms } => self.match_into(dest, *scrutinee, arms),
             ExprKind::Lock { targets, body } => self.lock_into(dest, targets, *body),
             ExprKind::Return(v) => self.return_from(*v),
-            ExprKind::Assume(c) => self.assume(*c),
+            ExprKind::Assume(c, claim) => self.assume_statement(*c, claim.as_deref()),
             ExprKind::Ensure(claim) => self.ensure(claim),
             ExprKind::Break { value } => self.break_from(*value),
             ExprKind::Continue => self.continue_in(),

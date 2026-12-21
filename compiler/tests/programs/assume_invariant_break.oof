@@ -1,0 +1,19 @@
+//@ compile-fail: the precondition `d > 0` of `pos` is not known to hold here
+// A `while` loop left by `break` after breaking the invariant: the break leaves without the check, so the code after
+// the loop cannot rely on the invariant.
+u32 pos(u32 x: x > 0) { x }
+
+u32 run(u32 n) {
+    mut d := 1u32
+    mut i := 0u32
+    while i < n assume d > 0 {
+        if i == 2 {
+            d = 0
+            break
+        }
+        i += 1
+    }
+    pos(d)
+}
+
+u8 main() { run(3) as u8 }

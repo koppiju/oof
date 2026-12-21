@@ -1,0 +1,9 @@
+//@ panic: runtime check S0001 in main failed: the assumed condition `d < 8` does not hold
+// The invariant is checked again after every iteration: the fourth check fails.
+u8 main() {
+    mut d := 1 as u32
+    while d < 100 assume d < 8 {
+        d *= 2
+    }
+    0
+}

@@ -234,10 +234,11 @@ impl Classifier<'_, '_> {
         }
     }
 
-    /// The places a loop invariant reads (it is never evaluated).
+    /// The places a loop invariant reads (they are never evaluated), and its check if it is written with `assume`.
     fn walk_claim(&mut self, claim: Option<&Claim>) {
         if let Some(c) = claim {
             self.walk_all(&c.reads, Use::Read);
+            self.walk_all(c.check.as_slice(), Use::Value);
         }
     }
 

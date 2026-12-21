@@ -75,14 +75,20 @@ fn assumed_unlocked_proves_the_deadlock_check_of_a_wait() {
     assert!(matches!(v[..], [Verdict::Residual(_), Verdict::Proven]), "the test stays, the wait is proven: {v:?}");
 }
 
+/// A proven `assume` suggests `ensure` (D-2026-12-21j) or its removal; a proven conjunct only names them.
 #[test]
-fn a_proven_assumption_offers_its_removal() {
+fn a_proven_assumption_suggests_ensure_or_its_removal() {
     let src = "u8 main() {\n    assume true\n    mut a := 1\n    assume a > 0 && true\n    0\n}\n";
     let o = run(src);
-    let [whole, conjunct] = o.hbc.diags.as_slice() else { panic!("two warnings expected: {:?}", o.hbc.diags) };
-    assert_eq!(whole.fixed(src), "u8 main() {\n    mut a := 1\n    assume a > 0 && true\n    0\n}\n");
+    let [whole, a, conjunct] = o.hbc.diags.as_slice() else { panic!("three warnings expected: {:?}", o.hbc.diags) };
+    assert_eq!(whole.fixed(src), "u8 main() {\n    ensure true\n    mut a := 1\n    assume a > 0 && true\n    0\n}\n");
+    let removal = crate::utils::diag::Diag { fixes: whole.fixes[1..].to_vec(), ..whole.clone() };
+    assert_eq!(removal.fixed(src), "u8 main() {\n    mut a := 1\n    assume a > 0 && true\n    0\n}\n");
+    // `a > 0` holds by the facts, `true` is a constant
+    assert_eq!(a.msg, "this `assume` always holds: `a > 0`");
     assert!(conjunct.fixes.is_empty(), "a conjunct is not removed with its statement");
-    assert_eq!(conjunct.hints(), vec!["remove the condition from the `assume`"]);
+    let hint = "state the condition with `ensure` instead, which the compiler proves, or remove it from the `assume`";
+    assert_eq!(conjunct.hints(), vec![hint]);
 }
 
 #[test]

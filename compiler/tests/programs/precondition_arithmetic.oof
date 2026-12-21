@@ -1,9 +1,9 @@
 //@ run
 //@ report: 2 checks (2 arithmetic)
-//@ report-all: (2 arithmetic, 2 condition; 2 assumed)
 // Preconditions may compute with integers (`+ - * / %`, Q101). `n * n <= a.len` lets `mul` index its flat n x n
 // matrices with `i * n + j` without bounds or overflow checks: the product rule bounds `i * n + j` by `n * n` for
-// `i, j < n`. The callers show the condition once per call: `square` by its own precondition, `main` by `assume`.
+// `i, j < n`. The callers show the condition once per call: `square` by its own precondition, `main` by `ensure`,
+// which the compiler proves from the loop that fills the arrays.
 use std.io
 
 u0 mul([]i64 a: n * n <= a.len, []i64 b: n * n <= b.len, []mut i64 c: n * n <= c.len, usize n) {
@@ -29,7 +29,7 @@ u8 main() {
         a.push(i as i64)
         c.push(0)
     }
-    assume n * n <= a.len && n * n <= c.len
+    ensure n * n <= a.len && n * n <= c.len
     square(&a, &mut c, n)
     for x in c { io::print(f"{x} ") }
     io::println("")

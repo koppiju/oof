@@ -13,7 +13,8 @@
 //!   (D214), the postcondition is an obligation over the return place and the parameters, before the scopes are
 //!   exited (their places are still there). At the end of the body it follows every expression in tail position
 //!   (`Builder::collect_tail_leaves`). A `mut` parameter it reads is copied at the start: the postcondition
-//!   means the value it had then.
+//!   means the value it had then. A postcondition written with `assume` (D-2026-12-21j) is checked there instead
+//!   (`Builder::assume_with`), over the same places; its obligation is only tried (`ObligationReason::Assumed`).
 //! - After every write to a variable with a condition (D148) — an initialization, an assignment to it or to a part
 //!   of it, a write through the binding of a `lock` of it — the condition is an obligation; for a local it is then a
 //!   fact as well. The type checker makes sure there are no other writes (no mutable links to such a variable).
@@ -68,16 +69,31 @@ impl Builder<'_, '_> {
             Term::Place { base: place, path: path.to_vec(), ty }
         });
         let func = self.tcx.program.def(self.owner).name.clone();
-        let reason = ObligationReason::Return { func, declared: (self.tcx.def_module(self.owner), post.span) };
+        let reason = match self.hir.post_check {
+            Some(_) => ObligationReason::Assumed { sites: Vec::new() },
+            None => ObligationReason::Return { func, declared: (self.tcx.def_module(self.owner), post.span) },
+        };
         self.postcondition = Some(CondObligation { cond, text: post.text, reason, written: Vec::new() });
+        if let Some((result, _)) = self.hir.post_check {
+            let params = at_start.iter().map(|(i, copy)| (self.hir.params[*i as usize], Place::local(*copy)));
+            self.post_bound = std::iter::once((result, ret)).chain(params).collect();
+        }
         self.collect_tail_leaves(self.hir.value);
     }
 
-    /// The obligation of the postcondition at a normal return, if the function has one.
+    /// The obligation of the postcondition at a normal return, if the function has one; if it is written with
+    /// `assume`, followed by its checks.
     pub(super) fn postcondition_obligation(&mut self) {
-        if let Some(o) = self.postcondition.clone() {
+        let Some(o) = self.postcondition.clone() else { return };
+        let Some((_, check)) = self.hir.post_check else {
             self.push(StatementKind::CondObligation(Box::new(o)));
-        }
+            return;
+        };
+        let at = self.assumed_obligation(o.cond, o.text);
+        let bound = std::mem::take(&mut self.post_bound);
+        let sites = self.assume_with(check, &bound);
+        self.post_bound = bound;
+        self.set_assumed_sites(at, sites);
     }
 
     /// The expressions in tail position of the body `e` that end a path to the end of the function: through the

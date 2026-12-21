@@ -90,6 +90,14 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
     }
     let item = body.owner;
     visit_ids(body, &mut |id| id.ordinal = map[&id.ordinal]);
+    // the checks of an `assume` that its obligation names (without those of unreachable code, which are gone)
+    for st in body.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+        if let mir::StatementKind::CondObligation(o) = &mut st.kind
+            && let mir::ObligationReason::Assumed { sites } = &mut o.reason
+        {
+            sites.retain_mut(|id| map.get(&id.ordinal).map(|new| id.ordinal = *new).is_some());
+        }
+    }
     // the registrations of the lenders' views (none is removed: each is the registration of the binding's arm or block)
     for id in body.lenders.values_mut() {
         id.ordinal = map[&id.ordinal];

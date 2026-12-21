@@ -1,5 +1,5 @@
 //@ run
-// Conditions on variables (D148): every write establishes the condition (proven, or by `assume`), and every read
+// Conditions on variables (D148): every write establishes the condition (proven, also with `ensure`, or checked by `assume`), and every read
 // may use it as a fact — here to call `per`, whose divisor must not be zero.
 use std.io
 use std.thread
@@ -21,7 +21,7 @@ u8 main() {
     r.hi = r.hi + 2
     mut u32 z: z != 0 = 1
     t := y - 20
-    assume t != 0
+    ensure t != 0
     z = t
     io::println(f"{per(100, x)} {per(105, y)} {per(40, base)} {per(r.hi, r.hi)} {per(7, z)}")
     sync u32 count: count > 0 = 1

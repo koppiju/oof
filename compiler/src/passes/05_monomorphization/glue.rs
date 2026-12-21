@@ -52,6 +52,7 @@ impl Builder {
             value: ExprId(0),
             unresolved_names: vec![],
             folded_constants: vec![],
+            post_check: None,
         };
         Builder { body, span }
     }

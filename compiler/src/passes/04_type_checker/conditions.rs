@@ -15,6 +15,7 @@ mod calls;
 use std::cell::RefCell;
 
 use super::Checker;
+use super::expr::claims::clause_condition;
 use super::types::int_suffix_ty;
 use crate::datastructures::ir::ast::{self, BinOp, DeclModifier, UnOp};
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, LocalId};
@@ -124,6 +125,7 @@ impl Checker<'_> {
                 let post = self.postcondition(def, f, e, scope);
                 if let Some(sig) = self.fns.get_mut(&def) {
                     sig.postcondition = post;
+                    sig.postcondition_checked = clause_condition(e).1;
                 }
             }
         }
@@ -168,17 +170,20 @@ impl Checker<'_> {
         }
     }
 
-    /// The postcondition `ensure e` of the function `def` (D214): it may use what the preconditions may (`scope`) and
-    /// the function's name for its result. A function without a body has nothing that proves it, and a `mut`
-    /// parameter of a type that is moved has no value from the start of the call at the return.
-    fn postcondition(&mut self, def: DefId, f: &ast::FnItem, e: &ast::Expr, mut scope: CondScope) -> Option<Condition> {
+    /// The postcondition `ensure e` (the `clause`) of the function `def` (D214): it may use what the preconditions
+    /// may (`scope`) and the function's name for its result. A function without a body has nothing that proves it,
+    /// and a `mut` parameter of a type that is moved has no value from the start of the call at the return. Written
+    /// with `assume` (D-2026-12-21j), it is checked at every return instead.
+    fn postcondition(&mut self, def: DefId, f: &ast::FnItem, clause: &ast::Expr, mut scope: CondScope) -> Option<Condition> {
         let name = &f.sig.name;
+        let (e, assumed) = clause_condition(clause);
         if f.body.is_none() {
+            let (verb, keyword) = if assumed { ("checks", "assume") } else { ("proves", "ensure") };
             let d = self
-                .err(e.span, format!("`{}` has no body, so nothing proves its postcondition", name.name))
+                .err(e.span, format!("`{}` has no body, so nothing {verb} its postcondition", name.name))
                 .with_label(Label { module: self.module, span: f.sig.span, msg: "declared without a body here".into() })
-                .note("a postcondition is proven at every return of the function's body, and callers rely on it")
-                .hint("give the function a body, or remove the `ensure` clause");
+                .note("a postcondition holds at every return of the function's body, and callers rely on it")
+                .hint(format!("give the function a body, or remove the `{keyword}` clause"));
             self.emit(d);
             return None;
         }

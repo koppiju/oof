@@ -62,9 +62,13 @@ fn opt_sx(e: &Option<Box<Expr>>) -> String {
     e.as_ref().map(|e| sx(e)).unwrap_or_else(|| "_".into())
 }
 
-/// The invariant of a loop, ` (ensure inv)`, or nothing.
+/// The invariant of a loop, ` (ensure inv)` or ` (assume inv)`, or nothing.
 fn invariant_sx(e: &Option<Box<Expr>>) -> String {
-    e.as_ref().map(|e| format!(" (ensure {})", sx(e))).unwrap_or_default()
+    match e.as_deref().map(|e| &e.kind) {
+        Some(ExprKind::Assume(inv)) => format!(" (assume {})", sx(inv)),
+        Some(_) => format!(" (ensure {})", e.as_deref().map(sx).unwrap_or_default()),
+        None => String::new(),
+    }
 }
 
 fn args_sx(args: &[Arg]) -> String {
@@ -2456,4 +2460,16 @@ fn ensure_statements_and_loop_invariants() {
     assert_eq!(body("for (a, b) in ps ensure k > 0 { }"), "{tail (for (a, b) ps (ensure (> k 0)) {})}");
     // without `ensure`, a loop has no invariant
     assert_eq!(body("while c { }"), "{tail (while c {})}");
+}
+
+/// `assume` stands wherever `ensure` can: after a signature and after the head of a loop (D-2026-12-21j). The clause
+/// is the condition wrapped in an `assume` expression.
+#[test]
+fn assume_clauses_follow_signatures_and_loop_heads() {
+    let module = m("u32 day(u32 n) assume day <= 366 { n }\n");
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!("a function") };
+    assert_eq!(f.sig.ensure.as_deref().map(sx).as_deref(), Some("(assume (<= day 366))"));
+    assert_eq!(body("while i < n assume i <= n { i += 1 }"), "{tail (while (< i n) (assume (<= i n)) {tail (+= i 1)})}");
+    assert_eq!(body("loop assume a { }"), "{tail (loop (assume a) {})}");
+    assert_eq!(body("for i in 0..n assume s <= i { }"), "{tail (for i (.. 0 n) (assume (<= s i)) {})}");
 }

@@ -449,6 +449,7 @@ impl<'p> Checker<'p> {
             value,
             unresolved_names: b.unresolved_names.into_iter().map(|(s, t)| (s, self.resolve_default(t))).collect(),
             folded_constants: b.folded_constants,
+            post_check: None,
         }
     }
 }

@@ -10,8 +10,8 @@ use std.io
 u8 main() {
     mut xs := new [i32]
     xs.push(4)
-    n := 3
-    assume n > 0 && xs.len == 1
+    n := xs[0]                 // (an element: no fact proves the assumptions below)
+    assume n > 0 && (xs.len as i32) < n
     assume !(xs[0] == 0) || n < 2
     assume true
     io::println(f"assumed {n} {xs[0]}")

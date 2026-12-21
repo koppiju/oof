@@ -26,11 +26,29 @@ use std::collections::{BTreeSet, HashMap};
 /// ordinary sub-expressions, so every pass that renames, captures or lifts locals sees them; they are never
 /// evaluated.
 ///
+/// Written with `assume` instead (D-2026-12-21j), the condition is checked at run time: `check` is the `u1`
+/// expression that is evaluated (free of side effects, like the condition of the statement `assume`), and the claim
+/// is what the analyses learn from it; the compiler tries to prove it only to suggest `ensure`.
+///
 /// [`TermBase::Arg`]: crate::datastructures::types::conditions::TermBase::Arg
 #[derive(Debug, Clone)]
 pub struct Claim {
     pub cond: Condition,
     pub reads: Vec<ExprId>,
+    /// the condition as an expression checked at run time, if it is written with `assume`
+    pub check: Option<ExprId>,
+}
+
+impl Claim {
+    /// The sub-expressions of the claim: the reads and the check.
+    pub fn exprs(&self) -> impl Iterator<Item = &ExprId> {
+        self.reads.iter().chain(&self.check)
+    }
+
+    /// The sub-expressions of the claim, mutable.
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut ExprId> {
+        self.reads.iter_mut().chain(&mut self.check)
+    }
 }
 
 /// A local variable (parameter, binding or temporary) of a body: an index into [`Body::locals`].
@@ -62,6 +80,9 @@ pub struct Body {
     /// the uses of associated constants that the type checker replaced by their values (D201), with the constant
     /// each one names: editors find the constant through them
     pub folded_constants: Vec<(ExprId, DefId)>,
+    /// a postcondition written with `assume` (D-2026-12-21j): the local that stands for the result (named like the
+    /// function) and the `u1` expression checked at every normal return
+    pub post_check: Option<(LocalId, ExprId)>,
 }
 
 impl Body {
@@ -100,7 +121,7 @@ impl Body {
     /// A body consisting of the expression `root` of this body and everything it refers to (the locals are kept,
     /// expressions and patterns are renumbered in visiting order). Used to split a body into parts.
     pub fn extract(&self, root: ExprId) -> Body {
-        let mut part = self.extract_exprs(root);
+        let mut part = self.extract_exprs(root, true);
         part.locals = self.locals.clone();
         part
     }
@@ -109,7 +130,7 @@ impl Body {
     /// this body): like [`Self::extract`], but with only the locals the part names (its parameters, and those its
     /// expressions and patterns name), in their old order and renumbered.
     pub fn extract_function(&self, root: ExprId, params: Vec<LocalId>) -> Body {
-        let mut part = self.extract_exprs(root);
+        let mut part = self.extract_exprs(root, false);
         part.params = params;
         let mut named = BTreeSet::new();
         let mut mark = |x: &mut LocalId| {
@@ -128,10 +149,12 @@ impl Body {
         part
     }
 
-    /// The expressions and patterns of [`Self::extract`], without locals.
-    fn extract_exprs(&self, root: ExprId) -> Body {
+    /// The expressions and patterns of [`Self::extract`], without locals; with the check of the postcondition if
+    /// `keep_post_check` (the part is the function itself, not a function made of a part of it).
+    fn extract_exprs(&self, root: ExprId, keep_post_check: bool) -> Body {
         let mut x = Extractor { src: self, exprs: Vec::new(), pats: Vec::new(), expr_map: HashMap::new(), pat_map: HashMap::new() };
         let value = x.expr(root);
+        let post_check = self.post_check.filter(|_| keep_post_check).map(|(result, check)| (result, x.expr(check)));
         Body {
             owner: self.owner,
             params: self.params.clone(),
@@ -143,6 +166,7 @@ impl Body {
             folded_constants: (self.folded_constants.iter())
                 .filter_map(|(e, c)| Some((*x.expr_map.get(e)?, *c)))
                 .collect(),
+            post_check,
         }
     }
 
@@ -386,8 +410,9 @@ pub enum ExprKind {
     /// it without freeing the memory; the address is dropped. Written in the source, so not a report entry.
     Leak(ExprId),
     /// `assume cond` (type `u0`): `cond` is a `u1` expression without side effects, checked at run time and a fact
-    /// for the static analyses afterwards (D104)
-    Assume(ExprId),
+    /// for the static analyses afterwards (D104); the claim, if the condition lies in the fragment of conditions,
+    /// lets the compiler try to prove it, to suggest `ensure` (D-2026-12-21j)
+    Assume(ExprId, Option<Box<Claim>>),
     /// `ensure cond` (type `u0`, D215): the condition must be proven statically; it is a fact afterwards
     Ensure(Box<Claim>),
     Binary { op: BinOp, lhs: ExprId, rhs: ExprId },
@@ -520,7 +545,6 @@ impl ExprKind {
             | ExprKind::New(x)
             | ExprKind::Discard(x)
             | ExprKind::Leak(x)
-            | ExprKind::Assume(x)
             | ExprKind::Cast(x)
             | ExprKind::Coerce { expr: x, .. }
             | ExprKind::Field { base: x, .. }
@@ -559,14 +583,18 @@ impl ExprKind {
                 e(then);
                 else_.iter_mut().for_each(e)
             }
-            ExprKind::Ensure(claim) => claim.reads.iter_mut().for_each(e),
+            ExprKind::Ensure(claim) => claim.exprs_mut().for_each(e),
+            ExprKind::Assume(x, claim) => {
+                e(x);
+                claim.iter_mut().flat_map(|c| c.exprs_mut()).for_each(e)
+            }
             ExprKind::Loop { body, invariant } => {
-                invariant.iter_mut().flat_map(|c| &mut c.reads).for_each(&mut *e);
+                invariant.iter_mut().flat_map(|c| c.exprs_mut()).for_each(&mut *e);
                 e(body)
             }
             ExprKind::While { cond: c, body, invariant } => {
                 cond(c, e, p);
-                invariant.iter_mut().flat_map(|c| &mut c.reads).for_each(&mut *e);
+                invariant.iter_mut().flat_map(|c| c.exprs_mut()).for_each(&mut *e);
                 e(body)
             }
             ExprKind::For { iter, body, invariant, .. } => {
@@ -582,7 +610,7 @@ impl ExprKind {
                         p(pat)
                     }
                 }
-                invariant.iter_mut().flat_map(|c| &mut c.reads).for_each(&mut *e);
+                invariant.iter_mut().flat_map(|c| c.exprs_mut()).for_each(&mut *e);
                 e(body)
             }
             ExprKind::Match { scrutinee, arms } => {
@@ -673,7 +701,7 @@ impl ExprKind {
             | ExprKind::EmptySequence
             | ExprKind::Discard(_)
             | ExprKind::Leak(_)
-            | ExprKind::Assume(_)
+            | ExprKind::Assume(..)
             | ExprKind::Ensure(_)
             | ExprKind::Binary { .. }
             | ExprKind::Assign { .. }
@@ -706,10 +734,12 @@ impl ExprKind {
         }
     }
 
-    /// The condition the expression proves statically (D215): that of `ensure`, or a loop's invariant.
+    /// The condition the expression proves statically (D215): that of `ensure`, or a loop's invariant; or that of
+    /// the statement `assume`, which the compiler tries to prove.
     pub fn claim_mut(&mut self) -> Option<&mut Claim> {
         match self {
             ExprKind::Ensure(c) => Some(c),
+            ExprKind::Assume(_, c) => c.as_deref_mut(),
             ExprKind::Loop { invariant, .. } | ExprKind::While { invariant, .. } | ExprKind::For { invariant, .. } => {
                 invariant.as_deref_mut()
             }

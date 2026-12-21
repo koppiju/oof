@@ -252,7 +252,16 @@ impl Checker<'_> {
     /// preconditions or may fail.
     fn check_cond_callee(&mut self, f: DefId, name: &str, span: Span) -> Lowered<()> {
         let pure = self.pure_callee(f, span);
-        let sig = &self.fns[&f];
+        let Some(sig) = self.fns.get(&f) else {
+            // an intrinsic such as a memory predicate: a test of the runtime state, not a value of its arguments
+            let d = self
+                .err(span, format!("`{name}` is no function a condition can call"))
+                .note("the compiler reasons about a condition without running it; only functions declared in oof \
+                       code, whose result depends on their arguments, can be part of it")
+                .hint(format!("test `{name}` with `if` or `assume` instead"));
+            self.emit(d);
+            return Err(Reported);
+        };
         let refusal = if !pure {
             Some((
                 format!("`{name}` is not `@pure`, so a condition cannot call it"),

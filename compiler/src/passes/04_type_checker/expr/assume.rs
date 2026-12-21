@@ -30,6 +30,15 @@ const HINT_OTHER: &str = "compute the value before the `assume` and assume a con
 impl Checker<'_> {
     /// `assume cond` (see the module documentation).
     pub(super) fn check_assume(&mut self, cond: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
+        let c = self.assumed_condition(cond);
+        let claim = self.assumed_claim(cond);
+        let unit = self.common.unit;
+        self.add_expr(ExprKind::Assume(c, claim), unit, span, origin)
+    }
+
+    /// The condition `cond` of an `assume` (the statement, or a postcondition or loop invariant written with
+    /// `assume`): a `u1` expression free of side effects (see the module documentation).
+    pub(in crate::passes::type_checker) fn assumed_condition(&mut self, cond: &ast::Expr) -> ExprId {
         let b = self.common.bool;
         let c = self.check_coerce(cond, b);
         if let Some(i) = self.impurity(c, false) {
@@ -43,8 +52,7 @@ impl Checker<'_> {
                 .hint(i.hint);
             self.emit(d);
         }
-        let unit = self.common.unit;
-        self.add_expr(ExprKind::Assume(c), unit, span, origin)
+        c
     }
 
     /// The first part of the condition `e` that is not allowed, if any. `place`: `e` is used as a place (the base of

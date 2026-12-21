@@ -1,0 +1,19 @@
+// A loop invariant written with `assume` is checked at the head of the loop, on entry and after every iteration, and
+// is known inside the loop and after it (D-2026-12-21j).
+use std.io
+
+u32 pos(u32 x: x > 0) { x }
+
+u8 main() {
+    mut d := 1 as u32
+    mut s := 0 as u32
+    while d < 100 assume d > 0 {
+        s += pos(d)
+        d *= 2
+    }
+    for i in 0u32..3 assume s >= i * 40 {
+        s += i
+    }
+    io::println(f"{s} {pos(d)}")
+    0
+}

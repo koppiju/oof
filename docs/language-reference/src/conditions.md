@@ -387,6 +387,61 @@ variables directly (no fields through links, no calls): `for i in 0..m ensure k 
 bounds check. The invariants the compiler infers by itself for these analyses keep working without annotations; an
 invariant is needed only where the inferred ones are not enough.
 
+## `assume` in place of `ensure`
+
+*Since 0.2.5, preview* (D-2026-12-21j). `ensure` always needs a proof. Where the program cannot give one yet, every
+position of `ensure` also takes [`assume`](hbc/assume.md), its dynamic form: the same condition, checked at run time
+instead of proven, and known afterwards exactly as with `ensure`.
+
+```oof
+u32 day_of_year(Date d) assume day_of_year >= 1 && day_of_year <= 366 {
+    ..                                 // checked at every return
+}
+
+u32 per_day(u32 total, Date d) {
+    total / day_of_year(d)             // no division check: the result is at least 1
+}
+
+u32 scan(u32 n, u32 step0) {
+    mut step := step0
+    while step < n assume step > 0 {   // checked when the loop starts and before every further iteration
+        step *= 2
+    }
+    n / step                           // no division check: `step > 0` is known after the loop
+}
+```
+
+- **The statement** `assume c` is checked where it stands ([Assumptions](hbc/assume.md)).
+- **A postcondition** `R f(..) assume c { .. }` is checked at every normal return, where `ensure` would be proven:
+  the end of the body (after every expression in tail position) and every `return`, not a return with an error.
+  It reads the same values: the result under the function's name, the parameters with their values at the start
+  of the call. Callers know it after the call as for `ensure`, except for the conjuncts that read through links,
+  read globals or call functions: the check runs before the destructors at the return, which may still change
+  those.
+- **A loop invariant** `while c assume inv { .. }` (also after `loop` and `for` heads) is checked at the head of
+  the loop: when the loop starts and before every further iteration, before the test of `while`. A `for` over a
+  range with an included end (`0..=n`) that ends after its last value leaves without passing the head, so `inv` is
+  checked on that exit as well. Inside the loop and after it, the code knows `inv` (and after a `while` that ends by
+  its test, the negated test), except after a `break`, which leaves without a check.
+
+The condition is the same as for `ensure`: in the fragment of conditions, and free of side effects. Each conjunct of
+`a && b` is a check of its own. The checks are runtime checks of kind `S`, like that of the statement: they panic
+with `runtime check S0001 in f failed: the assumed condition `..` does not hold`, the report lists them as **check
+(assumed)** (with `--report=all`), and [static mode](hbc/static-mode.md) forbids them.
+
+The compiler tries to prove every `assume`, in every position. One it proves needs no check: it generates none and
+gets a warning that suggests `ensure` instead (with the fix that replaces the keyword), or removing it:
+
+```text
+warning: this `assume` always holds: `f < 20`
+note: the compiler proves the condition, so the `assume` generates no check
+hint: replace `assume` by `ensure`: the compiler proves the condition and keeps proving it as the code changes
+hint: remove the `assume`
+```
+
+The other way round, the error of an `ensure` the compiler cannot prove — a statement, a postcondition or a loop
+invariant — offers to replace `ensure` by `assume`: a runtime check that the report lists.
+
 ## Conditions on variables
 
 A variable declared `T x: cond = init` (also `mut x: cond = init`, `sync T x: cond = init` and globals) has an

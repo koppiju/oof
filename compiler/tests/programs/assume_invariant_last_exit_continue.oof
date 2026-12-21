@@ -1,0 +1,16 @@
+//@ panic: the assumed condition `d > 0` does not hold
+// As `assume_invariant_last_exit`, leaving through `continue` after the last value.
+u32 pos(u32 x: x > 0) { x }
+
+u32 run(u32 n) {
+    mut d := 1u32
+    for i in 0u32..=n assume d > 0 {
+        if i == n {
+            d = 0
+            continue
+        }
+    }
+    pos(d)
+}
+
+u8 main() { run(3) as u8 }

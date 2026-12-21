@@ -1,0 +1,14 @@
+//@ panic: the assumed condition `d > 0` does not hold
+// As `assume_invariant_last_exit`, over a range stored in a variable, whose end a flag includes.
+u32 pos(u32 x: x > 0) { x }
+
+u32 run(u32 n) {
+    r := 0u32..=n
+    mut d := 1u32
+    for i in r assume d > 0 {
+        if i == n { d = 0 }
+    }
+    pos(d)
+}
+
+u8 main() { run(3) as u8 }

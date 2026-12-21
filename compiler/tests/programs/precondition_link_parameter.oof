@@ -1,7 +1,7 @@
 //@ run
 // A precondition over the places reached through a link parameter (`ts.pointer < ts.tokens.len`) is proven at
-// a call that passes the link on, from a test (`if`, `if` as a value, an early `return`) or an `assume` of it before
-// the call, also after writes through the link and in a recursive call.
+// a call that passes the link on, from a test (`if`, `if` as a value, an early `return`), an `ensure` or an `assume` of
+// it before the call, also after writes through the link and in a recursive call.
 use std.io
 
 @copy enum ParseErr( UnexpectedEnd )
@@ -19,7 +19,7 @@ u32 sum(&mut Tokens ts: ts.pointer < ts.tokens.len) !ParseErr {
 
 u32 first(&mut Tokens ts) {
     if ts.pointer >= ts.tokens.len { return 0 }
-    assume ts.pointer < ts.tokens.len
+    ensure ts.pointer < ts.tokens.len
     sum(ts) catch { 0 }
 }
 

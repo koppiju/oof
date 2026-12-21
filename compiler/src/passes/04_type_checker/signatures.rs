@@ -316,6 +316,7 @@ impl<'p> Checker<'p> {
             static_mode,
             caps,
             postcondition: None,
+            postcondition_checked: false,
             diverges: self.diverges_attr(&item.attrs),
         }
     }

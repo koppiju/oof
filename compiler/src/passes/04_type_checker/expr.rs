@@ -5,7 +5,7 @@ mod assume;
 mod bare_variants;
 mod blocks;
 mod calls;
-mod claims;
+pub(super) mod claims;
 mod collect;
 mod collections;
 mod concurrency;

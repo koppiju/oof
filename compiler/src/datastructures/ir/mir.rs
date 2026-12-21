@@ -581,6 +581,10 @@ pub enum ObligationReason {
     Ensure,
     /// the invariant of a loop (D215), declared at `declared`, at the site `site` of the loop
     Invariant { declared: (ModuleId, Span), site: InvariantSite },
+    /// a condition written with `assume` (D104, D-2026-12-21j), checked at run time by the assumption checks `sites`
+    /// right after the obligation: never an error, only tried, so that the checks can go and the `assume` be
+    /// suggested as `ensure` where all obligations naming a site are proven (`hbc::assumptions`)
+    Assumed { sites: Vec<InstrId> },
 }
 
 /// Where a loop invariant is an obligation (D215). Together the sites `Entry` and `Iteration` cover every edge into the

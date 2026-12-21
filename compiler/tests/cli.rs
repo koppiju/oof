@@ -79,6 +79,13 @@ fn check_strict_forbids_implicit_checks_and_allows_assume() {
     let (code, stderr) = check("assume_condition.oof", "--static");
     assert_eq!(code, Some(1));
     assert!(stderr.contains("static mode forbids the assumption S0001 in `main`"), "{stderr}");
+    // also an assumed postcondition or loop invariant (D-2026-12-21j)
+    let (code, stderr) = check("assume_postcondition.oof", "--static");
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("static mode forbids the assumption S0002 in `weekday`"), "{stderr}");
+    let (code, stderr) = check("assume_invariant.oof", "--static");
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("static mode forbids the assumption S0001 in `main`"), "{stderr}");
 }
 
 /// A static-mode error names the `@static` attribute and the field its reason is about, and proposes a fix.

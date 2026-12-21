@@ -280,6 +280,10 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     sync_moves.insert(mir);
     let mut conditions = timing::time("conditions", || conditions::check(&rel, program, &mir.bodies, settings.solver));
     diags.extend(conditions.diags);
+    if settings.mode == HbcMode::Optimized {
+        // (the full mode keeps every check)
+        assumptions::settle(&mut mir.bodies, &conditions.proven_assumptions);
+    }
     emptiness::remove_obligations(&mut mir.bodies);
     conditions::remove_obligations(&mut mir.bodies);
     drop(obligations);

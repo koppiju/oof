@@ -1,0 +1,15 @@
+// A postcondition written with `assume` is checked at every normal return; the caller knows it after the call, so
+// `100 / weekday(..)` needs no division check of its own (D-2026-12-21j).
+use std.io
+
+// (a day code such as 35 or 70 holds the weekday in its tens)
+u32 weekday(u32 code) assume weekday >= 1 && weekday <= 7 {
+    if code == 0 { return 7 }
+    code / 10
+}
+
+u8 main() {
+    io::println(100 / weekday(35))
+    io::println(weekday(70))
+    0
+}

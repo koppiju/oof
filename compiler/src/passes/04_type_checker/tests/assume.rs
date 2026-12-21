@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn assume_takes_a_pure_bool_condition() {
     let t = ok_main("mut a := new [i32]\nn := 3\nassume n > 0 && a.len == 0 || !(n == 2)");
-    assert!(t.bodies.values().flat_map(|b| &b.exprs).any(|e| matches!(e.kind, ExprKind::Assume(_))));
+    assert!(t.bodies.values().flat_map(|b| &b.exprs).any(|e| matches!(e.kind, ExprKind::Assume(..))));
 }
 
 #[test]

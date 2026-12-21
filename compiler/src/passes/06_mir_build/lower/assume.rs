@@ -6,28 +6,68 @@
 //! condition as a fact without knowing `assume`: emptiness of arrays, bounds, integer ranges. The memory predicates
 //! in the condition are tests ([`super::predicates`]) that belong to the assumption; its report category is that of
 //! the first one.
+//!
+//! The same checks stand for a postcondition or a loop invariant written with `assume` (D-2026-12-21j,
+//! [`Builder::assume_with`]). Where the condition lies in the fragment of conditions, an obligation that hybrid
+//! borrow checking only tries to prove precedes the checks ([`ObligationReason::Assumed`]): proven, the checks go and
+//! the compiler suggests `ensure`.
+
+use std::collections::HashMap;
 
 use super::Builder;
 use crate::datastructures::instrumentation::{SiteRole, category};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{ExprId, ExprKind};
-use crate::datastructures::ir::mir::{Operand, RtKind, RtOp, RtOpKind, StatementKind, TerminatorKind};
+use crate::datastructures::ir::hir::{Claim, ExprId, ExprKind, LocalId};
+use crate::datastructures::ir::mir::{
+    BlockId, InstrId, ObligationReason, Operand, Place, RtKind, RtOp, RtOpKind, StatementKind, TerminatorKind,
+};
 
 impl Builder<'_, '_> {
-    /// `assume cond` (see the module documentation). A conjunction `a && b` is assumed conjunct by conjunct (the
-    /// same checks in the same order), so that each conjunct is a fact of its own and the failing one is named.
-    pub(super) fn assume(&mut self, cond: ExprId) {
-        if let ExprKind::Binary { op: BinOp::And, lhs, rhs } = &self.hir.expr(cond).kind {
-            let (lhs, rhs) = (*lhs, *rhs);
-            self.assume(lhs);
-            self.assume(rhs);
-            return;
+    /// The statement `assume cond`, with the obligation of its `claim` (if its condition lies in the fragment of
+    /// conditions) before the checks.
+    pub(super) fn assume_statement(&mut self, cond: ExprId, claim: Option<&Claim>) {
+        let obligation = claim.map(|c| {
+            let cond = self.claim_cond(c, None);
+            self.assumed_obligation(cond, c.cond.text.clone())
+        });
+        let sites = self.assume(cond);
+        if let Some(at) = obligation {
+            self.set_assumed_sites(at, sites);
         }
-        self.with_origin(cond, |this| this.assume_conjunct(cond));
     }
 
-    /// `assume cond` for a condition that is not a conjunction, at the origin of the condition.
-    fn assume_conjunct(&mut self, cond: ExprId) {
+    /// The checks of the condition `cond` of an `assume` clause, with the locals `bound` read at the given places (the
+    /// result of a function at its return place, a `mut` parameter at its copy from the start, the variable of a
+    /// counting loop at its counter). Returns the sites of the checks.
+    pub(super) fn assume_with(&mut self, cond: ExprId, bound: &[(LocalId, Place)]) -> Vec<InstrId> {
+        let saved: HashMap<LocalId, Option<Place>> =
+            bound.iter().map(|(l, p)| (*l, self.guard_bindings.insert(*l, p.clone()))).collect();
+        let sites = self.assume(cond);
+        for (l, old) in saved {
+            match old {
+                Some(p) => self.guard_bindings.insert(l, p),
+                None => self.guard_bindings.remove(&l),
+            };
+        }
+        sites
+    }
+
+    /// `assume cond` (see the module documentation); returns the sites of its checks. A conjunction `a && b` is
+    /// assumed conjunct by conjunct (the same checks in the same order), so that each conjunct is a fact of its own
+    /// and the failing one is named.
+    pub(super) fn assume(&mut self, cond: ExprId) -> Vec<InstrId> {
+        if let ExprKind::Binary { op: BinOp::And, lhs, rhs } = &self.hir.expr(cond).kind {
+            let (lhs, rhs) = (*lhs, *rhs);
+            let mut sites = self.assume(lhs);
+            sites.extend(self.assume(rhs));
+            return sites;
+        }
+        vec![self.with_origin(cond, |this| this.assume_conjunct(cond))]
+    }
+
+    /// `assume cond` for a condition that is not a conjunction, at the origin of the condition; returns the site of
+    /// its check.
+    fn assume_conjunct(&mut self, cond: ExprId) -> InstrId {
         let text = self.source_text(cond);
         let saved = self.assumed_tests.replace(Vec::new());
         let value = self.cond_value(cond);
@@ -47,6 +87,14 @@ impl Builder<'_, '_> {
         self.push(StatementKind::Rt(RtOp { id, kind: RtOpKind::FailAssumption { cond: c.local, text }, test: None }));
         self.terminate(TerminatorKind::Panic(msg));
         self.cur = ok;
+        id
+    }
+
+    /// Sets the checks of the obligation at `at`, an [`ObligationReason::Assumed`] pushed before they existed.
+    pub(super) fn set_assumed_sites(&mut self, (block, index): (BlockId, usize), sites: Vec<InstrId>) {
+        let st = &mut self.body.blocks[block.0 as usize].statements[index];
+        let StatementKind::CondObligation(o) = &mut st.kind else { unreachable!("the obligation of an `assume`") };
+        o.reason = ObligationReason::Assumed { sites };
     }
 
     /// The source text of the expression `e` (on one line).

@@ -1,0 +1,13 @@
+//@ panic: the assumed condition `d > 0` does not hold
+// As `assume_invariant_last_exit`, over the elements of an array: the loop is left at its head, after the check.
+u32 pos(u32 x: x > 0) { x }
+
+u32 run([]u32 xs) {
+    mut d := 1u32
+    for x in xs assume d > 0 {
+        if x == 3 { d = 0 }
+    }
+    pos(d)
+}
+
+u8 main() { run([1u32, 2, 3][..]) as u8 }

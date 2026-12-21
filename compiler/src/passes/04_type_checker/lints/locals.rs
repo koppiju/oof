@@ -93,7 +93,9 @@ impl Lints<'_> {
         let moved_out = self.typed.moved_out.get(&def).map(Vec::as_slice).unwrap_or_default();
         for (i, decl) in body.locals.iter().enumerate() {
             let (l, idx) = (LocalId(i as u32), i);
-            if !decl.has_source_name() || decl.kind == LocalKind::This {
+            // (the result in a postcondition written with `assume` is the function's name, not a variable)
+            let result = body.post_check.is_some_and(|(r, _)| r == l);
+            if !decl.has_source_name() || decl.kind == LocalKind::This || result {
                 continue;
             }
             let moved_from = moved_out.iter().find(|(b, _)| *b == l).map(|(_, place)| *place);
