@@ -432,13 +432,14 @@ fn assert_leak_free(files: &[PathBuf]) {
     }
 }
 
-/// The programs that manage raw memory themselves (`//@ run` programs calling `malloc`) stay inside their
-/// allocations: built with AddressSanitizer (`OOFC_CFLAGS=-fsanitize=address`) in both modes, they run without
-/// reports. This checks that `sizeof` covers the C type the backend emits (`sizeof_layouts.oof`). Skipped if the C
-/// compiler cannot build with AddressSanitizer.
+/// The programs that manage raw memory themselves (`//@ run` programs calling `malloc` or using `cix.mem`) stay
+/// inside their allocations: built with AddressSanitizer (`OOFC_CFLAGS=-fsanitize=address`) in both modes, they run
+/// without reports. This checks that `sizeof` covers the C type the backend emits (`sizeof_layouts.oof`) and that the
+/// element counts of `cix.mem` cover exactly the bytes of the elements. Skipped if the C compiler cannot build with
+/// AddressSanitizer.
 #[test]
 fn raw_memory_programs_are_asan_clean() {
-    let files = run_programs_where(|_, src| src.contains("malloc("));
+    let files = run_programs_where(|_, src| src.contains("malloc(") || src.contains("use cix.mem"));
     // leak detection is off: programs may keep raw blocks on purpose (macOS has no LeakSanitizer anyway)
     let env = [("ASAN_OPTIONS", "detect_leaks=0")];
     if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "AddressSanitizer", &env) {

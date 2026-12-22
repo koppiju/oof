@@ -1,0 +1,16 @@
+//@ panic: integer overflow
+// The counts of `cix.mem` are elements (D231): a count whose size in bytes, `count * sizeof(T)`, does not fit into a
+// `usize` panics before any memory is touched, instead of copying a wrapped-around number of bytes.
+use cix.mem
+use cix.num
+use std.io
+
+u8 main() {
+    mut [u64; 2] a = [1, 2]
+    p := &mut a as #mut u64
+    unsafe mem::set(p, 0, 1)
+    io::println(f"{a[0]} {a[1]}")
+    unsafe mem::copy(p, p + 1, num::max_value[usize]() / 4)
+    io::println("not reached")
+    0
+}

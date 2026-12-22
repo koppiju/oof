@@ -30,7 +30,8 @@ enum Change {
     Signature { hint: &'static str },
 }
 
-/// The typed heap of `sal.heap` (D229) replaced its byte-level functions.
+/// The typed heap of `sal.heap` (D229) and the typed raw memory operations of `cix.mem` (D231) replaced their
+/// byte-level functions.
 const RETIRED: &[Retired] = &[
     Retired {
         module: "sal.heap",
@@ -57,7 +58,32 @@ const RETIRED: &[Retired] = &[
               no block and no flag",
         change: Change::Signature { hint: "resize with `unsafe heap::realloc(&mut p, count)!` and keep using `p`" },
     },
+    Retired {
+        module: "cix.mem",
+        name: "copy",
+        why: "`cix.mem` is typed: `copy[T](#mut T dst, #T src, usize count)` copies `count` values of type `T` (not \
+              bytes) between pointers to the same element type",
+        change: Change::Signature { hint: MEM_HINT },
+    },
+    Retired {
+        module: "cix.mem",
+        name: "move",
+        why: "`cix.mem` is typed: `move[T](#mut T dst, #T src, usize count)` moves `count` values of type `T` (not \
+              bytes) between pointers to the same element type",
+        change: Change::Signature { hint: MEM_HINT },
+    },
+    Retired {
+        module: "cix.mem",
+        name: "set",
+        why: "`cix.mem` is typed: `set[T](#mut T dst, u8 byte, usize count)` sets every byte of `count` values of type \
+              `T` (not `count` bytes)",
+        change: Change::Signature { hint: MEM_HINT },
+    },
 ];
+
+/// How a call of a function of `cix.mem` is written now.
+const MEM_HINT: &str = "pass pointers to the elements (`#own T` and `#mut T` lend themselves where `#T` is expected) \
+                        and count elements, not bytes; for raw bytes, convert both pointers with `as #u8`";
 
 impl Checker<'_> {
     /// The entry of [`RETIRED`] for the function `name` of the module named `module`.

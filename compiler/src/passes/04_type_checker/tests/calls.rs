@@ -452,6 +452,23 @@ fn calls_of_the_replaced_heap_functions_name_their_replacement() {
     assert!(d.hints().contains(&hint), "{:?}", d.notes);
 }
 
+/// `cix.mem` counts elements of the pointee type (D231): a byte-level call written the old way, with a byte pointer
+/// and a pointer to other elements, explains the typed signature; byte pointers on both sides still copy bytes.
+#[test]
+fn calls_of_the_byte_level_memory_functions_explain_the_typed_ones() {
+    let main = |body: &str| {
+        format!("use cix.mem\nu8 main() {{\n mut [u64; 2] a = [1, 2]\n mut [u8; 16] b = [0; 16]\n{body}\n 0\n}}\n")
+    };
+    let src = main(" unsafe mem::copy(&mut b as #mut u8, &a as #u64, 16)");
+    let d = error_with(&src, "mismatched types: expected `#u8`, found `#u64`");
+    assert!(d.notes.iter().any(|n| n.contains("copies `count` values of type `T` (not bytes)")), "{:?}", d.notes);
+    assert!(d.hints().iter().any(|h| h.contains("count elements, not bytes")), "{:?}", d.notes);
+    let d = error_with(&main(" unsafe mem::set(&mut a as #mut u64, 0, 16, 1)"), "expected 3 arguments, found 4");
+    assert!(d.notes.iter().any(|n| n.contains("sets every byte of `count` values")), "{:?}", d.notes);
+    ok(&main(" unsafe mem::copy(&mut b as #mut u8, (&a as #u64) as #u8, 16)"));
+    ok(&main(" unsafe mem::move(&mut a as #mut u64, &a as #u64, 2)"));
+}
+
 /// A method that the receiver lacks but a type made from it has names that type and how to make one (D219: a
 /// `Path` reads no contents, a `File` opened from it does).
 #[test]

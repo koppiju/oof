@@ -1,0 +1,57 @@
+//@ run
+// The owner's `Vector` with `clone` (D231): `mem::copy` copies `len` elements from `this.buf` into a new block
+// without casts. The new `#own T` lends itself as the `#mut T` destination and stays owned, so it is moved into the
+// clone afterwards; `this.buf`, read through `&this`, lends itself as the `#T` source. Both vectors are dropped.
+use sal.heap
+use cix.mem
+use std.io
+
+pub struct Vector[T](#own T buf, usize cap, usize len)
+
+impl Vector[T] {
+    pub Self empty() { Vector(unsafe heap::alloc[T](4)!!, 4, 0) }
+
+    pub u0 mut.push(T elem) {
+        if this.len == this.cap {
+            this.cap = this.cap * 2
+            unsafe heap::realloc(&mut this.buf, this.cap)!!
+        }
+        unsafe *this.buf[this.len] = elem
+        this.len += 1
+    }
+
+    pub T .get(usize i) {
+        assume i < this.len
+        unsafe *this.buf[i]
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        buf, .. := self
+        unsafe heap::dealloc(buf)
+    }
+}
+
+impl Vector[T: Copy] {
+    pub Self .clone() {
+        buf := unsafe heap::alloc[T](this.cap)!!
+        unsafe mem::copy(buf, this.buf, this.len)
+        Self(buf, this.cap, this.len)
+    }
+}
+
+u0 show(&Vector[u64] v) {
+    for i in 0..v.len { io::print(f"{v.get(i)} ") }
+    io::println(f"(len {v.len}, cap {v.cap})")
+}
+
+u8 main() {
+    mut v := Vector[u64]::empty()
+    for i in 0..10 { v.push(i * i) }
+    mut w := v.clone()
+    v.push(100)
+    w.push(7)
+    show(&v)
+    show(&w)
+    0
+}

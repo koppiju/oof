@@ -29,6 +29,14 @@ the minimum, shift amounts beyond the width), `cix` defines it. None of them pan
 instrumentation report. The `unsafe` ones (`cix.mem`, `cix.atomic`, `cix.volatile`, `unchecked` division,
 `unreachable`) carry the obligations of [unsafe code](../unsafe.md).
 
+`cix.mem` is typed (*since 0.0.9*): `copy[T]`, `move[T]` and `set[T]` take pointers to elements of type `T` and
+count elements, not bytes. They are ordinary generic functions over the byte-level intrinsics `llvm.memcpy`,
+`llvm.memmove` and `llvm.memset`: they compute the size `count * sizeof(T)` with checked arithmetic, so a count whose
+size does not fit into a `usize` panics (`integer overflow`) instead of touching a wrapped-around number of bytes,
+like every other overflow (it is a [`@nopanic`](../items/capabilities.md) site, not a report entry). Owning and
+mutable raw pointers are passed without casts, since raw pointers lend themselves as weaker ones
+([conversions](../types/indirection.md#raw-pointers)).
+
 The C backend lowers each intrinsic to the GCC/Clang builtin or C library function with the same meaning
 (`__builtin_popcountll`, `__builtin_add_overflow`, `__atomic_fetch_add`, `sqrt`, …); Clang turns these into the LLVM
 intrinsics named here.
