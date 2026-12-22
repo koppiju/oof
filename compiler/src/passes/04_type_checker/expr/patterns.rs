@@ -438,6 +438,12 @@ impl<'p> Checker<'p> {
                 Some((d, v))
             }
             TyKind::Error => Some((d, v)),
+            // a variant of an enum of a set that holds values (D228)
+            TyKind::EnumSet(_) if self.set_atoms(ty).contains(&parent) => Some((d, v)),
+            TyKind::EnumSet(_) => {
+                self.report_id_not_in_set(d, ty, "", span);
+                None
+            }
             _ => {
                 let ts = self.ty_str(ty);
                 let en = self.program.def(parent).name.clone();
@@ -453,7 +459,17 @@ impl<'p> Checker<'p> {
         if !matches!(self.kind_of(ty), TyKind::EnumSet(_)) {
             return None;
         }
-        self.numbered_variant(path)
+        if let Some(v) = self.numbered_variant(path) {
+            return Some(v);
+        }
+        // a variant without payload of an enum with payloads, in a set that holds values
+        match self.lookup_path(path)? {
+            Binding::Def(d) if self.program.def(d).kind == DefKind::Variant => {
+                let without_payload = self.variant_sig(d).is_some_and(|(_, v)| v.fields.is_empty());
+                (without_payload && self.set_holds_values(ty)).then_some(d)
+            }
+            _ => None,
+        }
     }
 
     /// The pattern of error id or variant `id` matching a value of type `ty`, which must be an enum set type

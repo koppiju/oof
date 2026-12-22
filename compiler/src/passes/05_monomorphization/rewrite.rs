@@ -5,7 +5,7 @@
 
 use super::Mono;
 use crate::datastructures::cix::{AtomicOrdering, CixCall, CixOp, constant_ordering};
-use crate::datastructures::ir::hir::{Body, ExprId, ExprKind, Intrinsic, Lit, PatKind};
+use crate::datastructures::ir::hir::{Body, ExprId, ExprKind, Intrinsic, Lit, PatId, PatKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 
@@ -25,6 +25,7 @@ impl Mono<'_> {
                 PatKind::Const(d) | PatKind::Variant { def: d, .. } => *d = self.instance_variant(*d, ty),
                 _ => {}
             }
+            self.wrap_set_pattern(body, PatId(i as u32));
         }
         for i in 0..body.exprs.len() {
             let ty = body.exprs[i].ty;
@@ -61,6 +62,11 @@ impl Mono<'_> {
                     }
                 }
                 ExprKind::SizeOf(t) => *t = self.concrete(*t, args),
+                ExprKind::Coerce { kind: k, expr } => {
+                    if let Some(wrapped) = self.wrap_set_value(body, *k, *expr, ty) {
+                        kind = wrapped;
+                    }
+                }
                 _ => {}
             }
             body.exprs[i].kind = kind;

@@ -1,0 +1,54 @@
+//@ run
+// Enum sets of enums with payloads hold values (D228): a function fails with the variants of several enums, `!`
+// and `oof::V(..)` wrap them, `match` names them through their enums, `{e}` writes the held value, and a set widens
+// to a larger set.
+use std.io
+
+@copy
+@impl(Fmt)
+struct Pos(u32 line)
+
+@impl(Fmt)
+enum ParseErr(Unexpected(char c, Pos at), End)
+
+@copy
+enum IoErr(Closed)
+
+use ParseErr | IoErr as ReadErr
+
+@copy
+enum Other(Late)
+
+char next(u32 i) !ParseErr {
+    if i == 0 { oof::End }
+    if i == 1 { oof::Unexpected('?', Pos(3)) }
+    'x'
+}
+
+char read(u32 i) !ReadErr {
+    if i == 9 { oof::Closed }
+    next(i)!
+}
+
+[char] describe(ReadErr e) {
+    match e {
+        ParseErr::Unexpected(c, at) => f"unexpected {c} at {at}".to_str(),
+        ParseErr::End => "end".to_str(),
+        IoErr::Closed => "closed".to_str(),
+    }
+}
+
+u8 main() {
+    for i in 0..4 {
+        u32 n = if i == 3 { 9 } else { i }
+        c := read(n) catch e {
+            io::println(f"{e} / {describe(e)}")
+            continue
+        }
+        io::println(f"{c}")
+    }
+    ReadErr x = ParseErr::End
+    ReadErr | Other y = x
+    io::println(f"{y}")
+    0
+}

@@ -6,7 +6,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, StructSig, VariantSig};
-use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, FnTy, TyId, TyKind};
 use crate::utils::diag::Diag;
 
 impl Mono<'_> {
@@ -50,6 +50,10 @@ impl Mono<'_> {
                 TyKind::Ext { def, args: args.iter().map(|a| self.instantiate_types(*a)).collect() }
             }
             TyKind::Result { ok, err } => TyKind::Result { ok: self.instantiate_types(ok), err: self.instantiate_types(err) },
+            // a set holding values is its wrapper enum (D228)
+            TyKind::EnumSet(EnumSetTy::Union(atoms)) if self.set_holds_values(&atoms) => {
+                TyKind::Enum { def: self.set_wrapper(atoms), args: vec![] }
+            }
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
             TyKind::Tuple(elems) => {
                 let elems: Vec<TyId> = elems.iter().map(|e| self.instantiate_types(*e)).collect();

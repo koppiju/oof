@@ -248,6 +248,8 @@ impl<'p> Checker<'p> {
                 let fields = self.variant_sig(d).map(|(_, v)| v.fields).unwrap_or_default();
                 fields.into_iter().map(|f| self.types.subst(f, &args)).collect()
             }
+            // the enums of a set are not generic
+            (Ctor::Def(d), TyKind::EnumSet(_)) => self.variant_sig(d).map(|(_, v)| v.fields).unwrap_or_default(),
             _ => vec![],
         }
     }

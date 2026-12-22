@@ -309,7 +309,11 @@ impl<'p> Checker<'p> {
         match self.types.kind(ty).clone() {
             TyKind::Unit => false,
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
-            TyKind::EnumSet(_) => true,
+            // a set holding values is copied if all its enums are copy types
+            TyKind::EnumSet(_) => {
+                let atoms = self.set_atoms(ty);
+                atoms.into_iter().all(|a| self.enums.get(&a).is_none_or(|e| e.is_copy))
+            }
             // a result is copied like a pair of its value and error (D228)
             TyKind::Enum { def, args } if Some(def) == self.lang.result => args.into_iter().all(|a| self.is_copy(a)),
             // a copy type (its type arguments are bounded by `Copy`)
@@ -435,7 +439,8 @@ impl<'p> Checker<'p> {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never => true,
             TyKind::Enum { def, .. } => !self.is_sum_type(def),
-            TyKind::EnumSet(_) | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::EnumSet(_) => !self.set_holds_values(ty),
+            TyKind::Raw { .. } | TyKind::Fn(_) => true,
             TyKind::Optional(inner) => {
                 let inner = self.resolve(inner);
                 inner == self.common.never || self.supports_eq(inner)
