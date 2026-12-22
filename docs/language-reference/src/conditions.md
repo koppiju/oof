@@ -459,6 +459,43 @@ preserves: it infers such invariants among the values it tracks by itself. An or
 functions whose conditions, `ensure` statements or checks it decides from facts (those with conditions, measures or
 facts only conditions give).
 
+### Sums kept through updates
+
+*Since 0.2.8, preview.* An update `x += e` or `x -= e` (by a constant, or by a value the update leaves unchanged)
+keeps what was known about sums and differences of the old `x`: the old value is the new one minus `e`, so
+`t == issued + left` before `left -= 1` is `t == issued + left + 1` after it (Hoare's assignment rule). The compiler
+keeps such **linear equations** (up to four values with integer coefficients) through updates, joins and loops, and
+uses them where a condition adds or subtracts two values. The textbook invariants of counting loops are proven
+without the solver:
+
+```oof
+u32 print_batch(u32 count: count <= 100) {
+    mut left := count
+    mut issued := 0u32
+    while left > 0 ensure issued + left == count {
+        left -= 1                      // issued + left == count - 1
+        issued += 1                    // issued + left == count again
+    }
+    ensure issued == count             // the invariant with `left == 0` (the test failed, `left` is unsigned)
+    issued
+}
+
+u32 sell([]u32 requests) {
+    mut free := 100u32
+    mut sold := 0u32
+    for n in requests ensure free + sold == 100 {
+        if n <= free { free -= n; sold += n }    // the same `n` moves from `free` to `sold`
+    }
+    sold
+}
+```
+
+An equation ends when a value in it may change otherwise: an assignment that is no such update (`x = y - x`), a
+write through a link, a call that may write. A wrong invariant stays an error (`issued += 2` above: *never holds at
+the end of an iteration*), as does an update on only one path. Where all but two values of an equation are known
+constants (also by their bounds, as `left` after the loop above), it gives their difference. Like the relations
+across branches, this happens only in functions whose conditions or checks the compiler decides from facts.
+
 ## `assume` in place of `ensure`
 
 *Since 0.2.5, preview* (D-2026-12-21j). `ensure` always needs a proof. Where the program cannot give one yet, every

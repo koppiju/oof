@@ -171,3 +171,52 @@ fn orders_survive_overwrites_and_joins() {
     rejected(&program("u32 f(u32 n) { mut i := 0u32\n while i < n { i += 1 }\n ensure i <= 1\n i }"), UNPROVEN);
     rejected(&program("u32 f(u32 n, u1 c) { mut lo := 0u32\n if c { lo = 5 }\n ensure lo <= 3\n lo }"), UNPROVEN);
 }
+
+/// Updates keep the equations about the values they change (Hoare's assignment rule): `t = issued + left` holds for
+/// the new values after `left -= 1` and `issued += 1`, so the textbook invariants of counting loops are proven, and
+/// after the loop the invariant with the failed test gives the result. Wrong invariants are still rejected.
+#[test]
+fn sums_survive_updates() {
+    let batch = |inv: &str, step: &str| {
+        program(&format!(
+            "u32 f(u32 count: count <= 100) {{ mut left := count\n mut issued := 0u32\n \
+             while left > 0 ensure {inv} {{ left -= 1\n issued += {step} }}\n ensure issued == count\n issued }}"
+        ))
+    };
+    proven(&batch("issued + left == count", "1"));
+    rejected(&batch("issued + left == count", "2"), "the loop invariant `issued + left == count` never holds at the end of an iteration");
+    rejected(&batch("issued + left == count + 1", "1"), "never holds when the loop starts");
+    let sell = |body: &str| {
+        program(&format!(
+            "u32 f([]u32 requests) {{ mut free := 100u32\n mut sold := 0u32\n \
+             for n in requests ensure free + sold == 100 {{ {body} }}\n ensure free + sold == 100\n sold }}"
+        ))
+    };
+    proven(&sell("if n <= free { free -= n\n sold += n }"));
+    proven(&sell("if n <= free { sold += n\n free = free - n }"));
+    // an update on one path only, an update by a value that changed in between, a write through a link
+    rejected(&sell("if n <= free { free -= n } else { sold += n }"), UNPROVEN);
+    rejected(&sell("mut m := n\n if m <= free { free -= m\n m += 1\n sold += m }"), UNPROVEN);
+    let bump = "u0 bump(&mut u32 x) { *x += 1 }\n";
+    rejected(&format!("{bump}{}", sell("if n <= free { free -= n\n bump(&mut free)\n sold += n }")), UNPROVEN);
+}
+
+/// A join keeps an equation only where every path states it: an update on one path (before a `break`, under an
+/// `if`) ends the equation of a condition after the join, also one evaluated without checks (`ensure`, an
+/// invariant). Such conditions are unknown there, never proven and never refuted.
+#[test]
+fn equations_changed_on_one_path_end_at_the_join() {
+    let f = |body: &str| program(&format!("u32 f(u32 n, u32 a, u32 b: a <= 100 && b <= 100) {{ mut free := 100u32\n mut sold := 0u32\n mut x := a\n mut y := b\n {body}\n sold }}"));
+    rejected(&f("ensure free + sold == 100\n if n == 3 { free -= 1 }\n ensure free + sold == 100"), UNPROVEN);
+    rejected(&f("ensure free + sold == 100\n if n == 3 { free -= 1 }\n ensure free + sold == 99"), UNPROVEN);
+    rejected(&f("ensure x + y == a + b\n if n == 3 { x += 1 }\n ensure x + y == a + b + 1"), UNPROVEN);
+    let sell = |body: &str| {
+        program(&format!(
+            "u32 f([]u32 requests) {{ mut free := 100u32\n mut sold := 0u32\n \
+             for n in requests ensure free + sold == 100 {{ {body} }}\n ensure free + sold == 100\n sold }}"
+        ))
+    };
+    rejected(&sell("if n <= free { free -= n\n if n == 3 { break }\n sold += n }"), "of `ensure` is not known to hold");
+    rejected(&sell("free -= 1\n if n == 3 { break }\n sold += 1"), "of `ensure` is not known to hold");
+    rejected(&sell("if n == 3 { free -= 1 }"), "is not known to hold at the end of an iteration");
+}

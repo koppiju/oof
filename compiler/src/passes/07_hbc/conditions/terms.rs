@@ -8,11 +8,12 @@
 //! *Definedness.* A precondition with arithmetic holds only if its arithmetic is defined: every result fits into its
 //! type and no divisor is zero (the callee computes it without checks). A term is only known if it is defined at the
 //! point: a fold or offset whose result is shown to lie in the range of the type, or a value `d` of the type that
-//! holds the exact result (checked arithmetic panics instead of producing an inexact one). A term that is not known
+//! holds the exact result (checked arithmetic panics instead of producing an inexact one). A sum or difference may
+//! also be known by an equation of the facts ([`linear`]), as a value plus an offset shown to lie in the range. A term that is not known
 //! makes the comparison unknown, so an obligation whose arithmetic may be undefined is never proven.
 
 use super::entail::{Known, Truth};
-use super::facts::{relation, Facts, Fact, State, Val};
+use super::facts::{relation, Facts, Fact, State, Val, linear};
 use super::{query_val, term_val};
 use crate::datastructures::ir::mir::Place;
 use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term};
@@ -76,6 +77,19 @@ pub(super) fn resolve(cx: &Facts, s: &State, known: &Known, t: &Term<Place>) -> 
         return Some(x);
     }
     computed_before(cx, s, known, *op, (&a, &b), *ty)
+        .or_else(|| by_equation(s, known, *op, (&a, &b)).filter(|x| within(known, x, lo, hi)))
+}
+
+/// `a + b` (or `a - b`) as a value of an equation of the facts plus an offset ([`linear::sum_value`]: `t = issued +
+/// left` restated through updates of both); the caller checks that it lies in the range of the type.
+fn by_equation(s: &State, known: &Known, op: ArithOp, (a, b): (&Affine, &Affine)) -> Option<Affine> {
+    let sign = match op {
+        ArithOp::Add => 1,
+        ArithOp::Sub => -1,
+        _ => return None,
+    };
+    let (d, k) = linear::sum_value(s, known, &a.val, &b.val, sign)?;
+    Some(Affine::new(d, k + a.offset + sign * b.offset))
 }
 
 /// Whether `x` lies in `lo ..= hi`.

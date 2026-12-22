@@ -91,6 +91,12 @@ pub(super) fn literal(v: i128) -> String {
     }
 }
 
+/// The formula `c1 * t1 + .. + cn * tn + k == 0` of the terms `ti` with the coefficients `ci`.
+pub(super) fn linear(terms: &[(String, i128)], k: i128) -> String {
+    let sum: Vec<String> = terms.iter().map(|(t, c)| format!("(* {} {t})", literal(*c))).collect();
+    format!("(= (+ {} {}) 0)", sum.join(" "), literal(k))
+}
+
 /// The formula `a op b + k`.
 pub(super) fn compare(op: CmpOp, a: &Int, b: &Int, k: i128) -> String {
     if let (Int::Const(x), Int::Const(y)) = (a, b)

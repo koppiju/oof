@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Sums kept through updates (*since 0.2.8, preview*): `x += e` and `x -= e` (by a constant or by a value the update
+  leaves unchanged) keep the equations about sums and differences of the old `x`, restated for the new one (Hoare's
+  assignment rule), through joins and loops. The textbook invariants `while left > 0 ensure issued + left == count {
+  left -= 1; issued += 1 }` and `for n in requests ensure free + sold == 100 { if n <= free { free -= n; sold += n }
+  }` are proven without the solver, and after the first loop `ensure issued == count` follows from the invariant and
+  the failed test. Wrong invariants and updates on one path only are still rejected.
 - Collecting `for` with `=>` bodies (D-2026-12-22c part B, 0.0.22 preview): `ls := for i in 0..10 => if i % 2 == 0
   => i` collects the even numbers into `[i32]`, as the collecting `for` of D65 does with braces; nested collecting
   loops give nested arrays and are never flattened. A loop that initializes a variable without having a value is

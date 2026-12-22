@@ -324,6 +324,12 @@ impl<'a, 'r> Translation<'a, 'r> {
                 let connective = if *checked { "and" } else { "=>" };
                 Some(format!("({connective} {defined} (= {d} {value}))"))
             }
+            // (an equation with an unchecked operation in it is exact only where that one was defined, which the
+            // equation no longer shows)
+            Fact::Lin { terms, k, checked: true } => {
+                let terms = terms.iter().map(|(v, c)| Some((self.int(v)?.term(), *c))).collect::<Option<Vec<_>>>()?;
+                Some(smt::linear(&terms, *k))
+            }
             Fact::Cmp { c, op, a, b, float: false } => {
                 let holds = smt::compare(*op, &self.int(a)?, &self.int(b)?, 0);
                 Some(format!("(= {} {holds})", self.flag(*c, true)?))

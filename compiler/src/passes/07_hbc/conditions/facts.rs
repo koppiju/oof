@@ -6,6 +6,7 @@
 //! | `Le { a, b, k }` | `a = b + k` / `a = b - k` (checked arithmetic: the result is exact), the edges of a branch on a comparison, the result of `max`, `min` or `clamp` of integers ([`super::super::known_results`]) | the same |
 //! | `Ne(a, b)` | the edges of a branch on `a != b` / `a == b`, `saturating_pow` of a nonzero base | the same |
 //! | `Op(d, op, a, b)` | `d = a op b` of integers, `op` one of `+ - * / %` (not a sum or difference with a constant, which `Le` describes): checked arithmetic panics instead of wrapping, unchecked arithmetic is proven exact, so `d` holds the exact result | the same, for `d`, `a`, `b` |
+//! | `Lin(terms, k)` | (relational bodies, [`linear`]) an update `x = x + e` / `x = x - e` (`e` a constant, or a value the write leaves unchanged) restates the sums, differences and equations about the old `x`, and for a value `e` also its copies and exact differences, for the new `x` | the same, for every term |
 //! | `Cmp(c, op, a, b)` | `c = a op b`; `c = !d` of a `d` with a comparison (negated), and of every `u1` local `d` as `d < 1` (`if !p.ordered() { return }` leaves `p.ordered()`); `c = d` of a `u1` local `d` with one (`ok := x != 0` copies the temporary of the comparison) | the same, for `c`, `a`, `b` |
 //! | `Points(l, P)` | `l = &P`; `l = q` of a link `q` (`P` is `*q`) (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through (a write to a link `q` with `P` = `*q..` first restates the facts about `P` through `*l`) |
 //!
@@ -55,6 +56,7 @@
 //! states are ordered sets, so that every choice made while iterating over a state (the value a dead one is renamed
 //! to in [`kill`], the target of a link in [`Facts::normalize`]) is the same in every run.
 
+pub(crate) mod linear;
 mod relations;
 mod weakening;
 
@@ -146,6 +148,10 @@ pub(crate) enum Fact {
     /// (the arithmetic of a condition evaluated at entry) is exact where it is defined, which a proof of the
     /// condition shows, but the solver does not assume it (D216)
     Op { d: Val, op: ArithOp, a: Val, b: Val, checked: bool },
+    /// the linear equation `c1 * v1 + .. + cn * vn + k == 0` over the exact values of integers ([`linear`]: the
+    /// terms in order with nonzero coefficients, the first positive, built by [`linear::equation`]); `checked` as
+    /// for [`Fact::Op`] (every operation it was derived from is checked)
+    Lin { terms: Vec<(Val, i128)>, k: i128, checked: bool },
     /// the `u1` local holds whether `a op b` holds (`float`: the operands are floats)
     Cmp { c: Local, op: CmpOp, a: Val, b: Val, float: bool },
     /// the link local points to the place
@@ -181,27 +187,33 @@ impl Fact {
         while let Fact::Implied { fact, .. } = f {
             f = fact;
         }
-        let vals = match f {
+        match f {
             Fact::Same(a, b) | Fact::Le { a, b, .. } | Fact::Ne(a, b) | Fact::Cmp { a, b, .. } => {
-                [Some(a), Some(b), None]
+                FactVals::Fixed([Some(a), Some(b), None], 0)
             }
-            Fact::Op { d, a, b, .. } => [Some(d), Some(a), Some(b)],
-            Fact::Points(..) | Fact::Implied { .. } => [None, None, None],
-        };
-        vals.into_iter().flatten()
+            Fact::Op { d, a, b, .. } => FactVals::Fixed([Some(d), Some(a), Some(b)], 0),
+            Fact::Lin { terms, .. } => FactVals::Terms(terms.iter()),
+            Fact::Points(..) | Fact::Implied { .. } => FactVals::Fixed([None, None, None], 0),
+        }
     }
 
-    /// The fact with every value replaced by `f(value)`.
-    fn map_vals(&self, f: &dyn Fn(&Val) -> Val) -> Fact {
-        match self {
+    /// The fact with every value replaced by `f(value)`; none if it says nothing then (a linear equation whose
+    /// terms cancel, see [`linear::equation`]).
+    fn map_vals(&self, f: &dyn Fn(&Val) -> Val) -> Option<Fact> {
+        Some(match self {
             Fact::Same(a, b) => Fact::same(f(a), f(b)),
             Fact::Le { a, b, k, strict } => Fact::Le { a: f(a), b: f(b), k: *k, strict: *strict },
             Fact::Ne(a, b) => Fact::ne(f(a), f(b)),
             Fact::Op { d, op, a, b, checked } => Fact::op(f(d), *op, f(a), f(b), *checked),
+            Fact::Lin { terms, k, checked } => {
+                linear::equation(terms.iter().map(|(v, c)| (f(v), *c)).collect(), *k, *checked)?
+            }
             Fact::Cmp { c, op, a, b, float } => Fact::Cmp { c: *c, op: *op, a: f(a), b: f(b), float: *float },
             Fact::Points(l, p) => Fact::Points(*l, p.clone()),
-            Fact::Implied { c, value, fact } => Fact::Implied { c: *c, value: *value, fact: Box::new(fact.map_vals(f)) },
-        }
+            Fact::Implied { c, value, fact } => {
+                Fact::Implied { c: *c, value: *value, fact: Box::new(fact.map_vals(f)?) }
+            }
+        })
     }
 
     /// Whether the fact has the one representation its constructor gives it ([`Fact::same`], [`Fact::ne`],
@@ -210,6 +222,7 @@ impl Fact {
         match self {
             Fact::Same(a, b) | Fact::Ne(a, b) => a <= b,
             Fact::Op { op, a, b, .. } => !(op.commutative() && b < a),
+            Fact::Lin { terms, k, checked } => linear::equation(terms.clone(), *k, *checked).as_ref() == Some(self),
             Fact::Implied { fact, .. } => fact.in_order(),
             Fact::Le { .. } | Fact::Cmp { .. } | Fact::Points(..) => true,
         }
@@ -243,6 +256,28 @@ impl Fact {
     fn mentions(&self, p: &Place) -> bool {
         self.vals().any(|v| v.places().into_iter().any(|q| q.may_overlap(p)))
             || self.conditions().any(|c| Place::local(c).may_overlap(p))
+    }
+}
+
+/// The values of a fact ([`Fact::vals`]): up to three, or the terms of an equation.
+enum FactVals<'f> {
+    /// the values (the `None`s last), and the index of the next one
+    Fixed([Option<&'f Val>; 3], usize),
+    Terms(std::slice::Iter<'f, (Val, i128)>),
+}
+
+impl<'f> Iterator for FactVals<'f> {
+    type Item = &'f Val;
+
+    fn next(&mut self) -> Option<&'f Val> {
+        match self {
+            FactVals::Fixed(vals, i) => {
+                let v = *vals.get(*i)?;
+                *i += 1;
+                v
+            }
+            FactVals::Terms(terms) => terms.next().map(|(v, _)| v),
+        }
     }
 }
 
@@ -691,8 +726,8 @@ impl<'r> Facts<'r> {
         *s = std::mem::take(s)
             .into_iter()
             .filter(|f| !matches!(f, Fact::Points(m, t) if *m == l && *t == target))
-            .map(|f| match f {
-                Fact::Points(m, t) => Fact::Points(m, moved(&t)),
+            .filter_map(|f| match f {
+                Fact::Points(m, t) => Some(Fact::Points(m, moved(&t))),
                 f => f.map_vals(&val),
             })
             .collect();
@@ -773,6 +808,10 @@ impl<'r> Facts<'r> {
             self.shift(s, &target, k);
             return;
         }
+        if let Some(by) = self.self_update(s, &target, rv) {
+            self.update(s, &target, by, matches!(rv, Rvalue::Binary(..)));
+            return;
+        }
         let reads = rv.operands().into_iter().filter_map(Operand::place).chain(rv.place());
         let reads_old = reads.map(|p| self.normalize(s, p)).any(|p| p.may_overlap(&target));
         let mut generated = if reads_old { Vec::new() } else { self.generated(s, dest, rv) };
@@ -808,8 +847,42 @@ impl<'r> Facts<'r> {
         }
     }
 
+    /// `(e, sign)` if `rv` is `target + e` or `target - e` (`sign` -1) of integers, with a value `e` that is no
+    /// constant and that a write to `target` leaves unchanged (`free -= n`); only for relational bodies, which keep
+    /// the equations such an update restates ([`linear`]).
+    fn self_update(&self, s: &State, target: &Place, rv: &Rvalue) -> Option<(Val, i128)> {
+        let (Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b)) = rv else { return None };
+        if !self.relational || !self.is_integer(&Val::At(target.clone())) {
+            return None;
+        }
+        let is_target = |o: &Operand| o.place().is_some_and(|p| self.normalize(s, p) == *target);
+        let (e, sign) = match op {
+            BinOp::Add if is_target(a) => (b, 1),
+            BinOp::Add if is_target(b) => (a, 1),
+            BinOp::Sub if is_target(a) => (b, -1),
+            _ => return None,
+        };
+        let e = self.val(s, e)?;
+        let unchanged = !e.is_const() && e != Val::At(target.clone()) && !self.changed_by_write(target)(&e);
+        unchanged.then_some((e, sign))
+    }
+
+    /// `target = target + sign * e` (see [`Facts::self_update`]): as for any write, but the equations about the old
+    /// value, and its copies and exact differences, are restated for the new one ([`linear::restated`]); `checked`:
+    /// the arithmetic is checked.
+    fn update(&self, s: &mut State, target: &Place, (e, sign): (Val, i128), checked: bool) {
+        let v = Val::At(target.clone());
+        // (the orders through the old value are restated as for any write; the equations below keep the rest)
+        relations::restate_through_dead(s, &|x| *x == v);
+        self.kill_written(s, target, &|x| *x == v);
+        let condition = |f: &Fact| f.conditions().any(|c| Some(c) == target.whole_local());
+        let about = take_about(s, &v, &condition);
+        s.extend(linear::restated(&about, &v, (&[(e, -sign)], 0), checked, true));
+    }
+
     /// `target = target + k`: the facts about the old value hold for the new one shifted by `k` (orders shift,
-    /// copies become exact differences); differences and comparisons end. Everything else the write may change ends
+    /// copies become exact differences, and in relational bodies equations, sums and differences are restated,
+    /// [`linear`]); differences and comparisons end. Everything else the write may change ends
     /// first, as for any write ([`Facts::kill_written`]): the values that overlap `target`, those a link with an
     /// unknown target may read it by, and for a write through a link the values reached through links. A fact
     /// relating `target` to such a value (`*l == b`, then `b += 1` where `l` may point to `b`) is renamed to
@@ -820,6 +893,9 @@ impl<'r> Facts<'r> {
         self.kill_written(s, target, &|x| *x == v);
         let condition = |f: &Fact| f.conditions().any(|c| Some(c) == target.whole_local());
         let about = take_about(s, &v, &condition);
+        if self.relational {
+            s.extend(linear::restated(&about, &v, (&[], -k), true, false));
+        }
         s.extend(shifted(about, &v, k));
     }
 
@@ -1221,6 +1297,9 @@ impl<'r> Facts<'r> {
             let kept = self.related(before, new, &out, widen);
             out.extend(kept);
         }
+        if self.relational {
+            out.extend(linear::common(before, new));
+        }
         if implied {
             let known = [self.known_bools(before), self.known_bools(new)];
             for (i, (x, y)) in [(before, new), (new, before)].into_iter().enumerate() {
@@ -1281,7 +1360,7 @@ pub(crate) fn translate(s: &State, map: &[(Place, Place)]) -> State {
     s.iter()
         .filter(|f| matches!(f, Fact::Same(..) | Fact::Le { .. } | Fact::Ne(..)))
         .filter(|f| f.vals().all(|v| val(v).is_some()))
-        .map(|f| f.map_vals(&|v| val(v).expect("translatable")))
+        .filter_map(|f| f.map_vals(&|v| val(v).expect("translatable")))
         .collect()
 }
 
@@ -1356,7 +1435,7 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
     for f in &changed {
         s.remove(f);
     }
-    s.extend(changed.iter().map(|f| f.map_vals(&renamed)).filter(kept));
+    s.extend(changed.iter().filter_map(|f| f.map_vals(&renamed)).filter(kept));
 }
 
 /// The value `v` renamed by `subst`: itself, or for a call the call with its arguments renamed (see [`rename_arg`]).

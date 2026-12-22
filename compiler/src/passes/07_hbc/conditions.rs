@@ -579,7 +579,7 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: &[Place]) -> Trut
         },
         CondExpr::Cmp(op, a, b) => {
             let leaves: Vec<Val> = terms::leaves(cx, s, a).into_iter().chain(terms::leaves(cx, s, b)).collect();
-            let k = known(cx, s, &leaves.iter().collect::<Vec<_>>(), exclude);
+            let k = prepared(cx, s, &leaves.iter().collect::<Vec<_>>(), exclude, true);
             let (Some(va), Some(vb)) = (terms::resolve(cx, s, &k, a), terms::resolve(cx, s, &k, b)) else {
                 return Truth::Unknown;
             };
@@ -588,18 +588,27 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: &[Place]) -> Trut
         }
         CondExpr::Test(t) => {
             let Some(v) = query_val(cx, s, t) else { return Truth::Unknown };
-            known(cx, s, &[&v], exclude).compare(CmpOp::Eq, &v, &Val::Int(1), false)
+            prepared(cx, s, &[&v], exclude, true).compare(CmpOp::Eq, &v, &Val::Int(1), false)
         }
     }
 }
 
-/// The facts of the state prepared for queries about `query`.
+/// The facts of the state prepared for queries about `query` (of checks: without what the equations give, see
+/// [`prepared`]).
 fn known(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Known {
+    prepared(cx, s, query, exclude, false)
+}
+
+/// The facts of the state prepared for queries about `query`; with `equations`, also what the equations give with
+/// the constants put in (`t = issued + left` with `left = 0`, [`facts::linear::derived`]): for the obligations of
+/// conditions, not for the many queries of checks, which pay for it in every body with arithmetic.
+fn prepared(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place], equations: bool) -> Known {
     let facts = query_facts(cx, s, query, exclude);
     let mut nums = FxHashMap::default();
     let vals = facts.iter().flat_map(|f| match f {
         facts::Fact::Same(a, b) | facts::Fact::Le { a, b, .. } | facts::Fact::Ne(a, b) => vec![a, b],
         facts::Fact::Op { d, a, b, .. } => vec![d, a, b],
+        facts::Fact::Lin { terms, .. } => terms.iter().map(|(v, _)| v).collect(),
         _ => vec![],
     });
     for v in vals.chain(query.iter().copied()) {
@@ -609,7 +618,10 @@ fn known(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Known {
     }
     let known = Known::new(facts.iter(), nums.clone());
     // the constants and bounds of the values of arithmetic (`t = n * n` with `n = 3` is 9)
-    let computed = computed::computed_facts(&facts, &known);
+    let mut computed = computed::computed_facts(&facts, &known);
+    if equations {
+        computed.extend(facts::linear::derived(&facts, &known));
+    }
     if computed.is_empty() { known } else { Known::new(facts.iter().chain(&computed), nums) }
 }
 
