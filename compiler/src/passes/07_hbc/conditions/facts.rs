@@ -7,7 +7,7 @@
 //! | `Ne(a, b)` | the edges of a branch on `a != b` / `a == b` | the same |
 //! | `Op(d, op, a, b)` | `d = a op b` of integers, `op` one of `+ - * / %` (not a sum or difference with a constant, which `Le` describes): checked arithmetic panics instead of wrapping, unchecked arithmetic is proven exact, so `d` holds the exact result | the same, for `d`, `a`, `b` |
 //! | `Cmp(c, op, a, b)` | `c = a op b`; `c = !d` of a `d` with a comparison (negated) | the same, for `c`, `a`, `b` |
-//! | `Points(l, P)` | `l = &P` (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through |
+//! | `Points(l, P)` | `l = &P`; `l = q` of a link `q` (`P` is `*q`) (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through (a write to a link `q` with `P` = `*q..` first restates the facts about `P` through `*l`) |
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
 //! reached through a dereference, is a global or is a local that a `mut` link or raw address is taken of
@@ -344,6 +344,7 @@ impl<'r> Facts<'r> {
     /// is; a write through a link of a value without sequences, links or owners in it changes no length.
     pub fn write(&self, s: &mut State, p: &Place) {
         let p = self.normalize(s, p);
+        self.reroot(s, &p);
         let local = p.global.is_none().then_some(p.local);
         let overwritten = |v: &Val| match v {
             Val::Len(q) => replaces(&p, q),
@@ -353,6 +354,44 @@ impl<'r> Facts<'r> {
         if p.has_deref() {
             self.kill_aliased(s, self.lengths.write_may_resize(&p));
         }
+    }
+
+    /// Whether the place holds a link (not an owner: the target of an owner ends with it).
+    fn is_link(&self, p: &Place) -> bool {
+        self.rel.place_ty(&self.body.locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Link { .. }))
+    }
+
+    /// Before the link at `p` is written (or ends): the storage it points to stays as it is, so the facts about
+    /// places reached through it are restated through another link known to point into it (`Points(l, *p..)`, a
+    /// copy of the link such as a link parameter passed on to a callee), instead of being lost with `p`.
+    fn reroot(&self, s: &mut State, p: &Place) {
+        if !self.is_link(p) {
+            return;
+        }
+        let through = p.project(Projection::Deref);
+        let other = s.iter().find_map(|f| match f {
+            Fact::Points(l, t) if t.starts_with(&through) && !p.uses_local(*l) && !t.uses_local(*l) => Some((*l, t.clone())),
+            _ => None,
+        });
+        let Some((l, target)) = other else { return };
+        let base = Place::local(l).project(Projection::Deref);
+        let moved = |q: &Place| match q.starts_with(&target) {
+            true => base.project_all(&q.projection[target.projection.len()..]),
+            false => q.clone(),
+        };
+        let val = |v: &Val| match v {
+            Val::At(q) => Val::At(moved(q)),
+            Val::Len(q) => Val::Len(moved(q)),
+            c => c.clone(),
+        };
+        *s = std::mem::take(s)
+            .into_iter()
+            .filter(|f| !matches!(f, Fact::Points(m, t) if *m == l && *t == target))
+            .map(|f| match f {
+                Fact::Points(m, t) => Fact::Points(m, moved(&t)),
+                f => f.map_vals(&val),
+            })
+            .collect();
     }
 
     /// Kills the facts that a callee, a destructor or another thread may invalidate.
@@ -470,6 +509,12 @@ impl<'r> Facts<'r> {
                     && let (Some(a), Some(b)) = (self.len_val(s, dest), self.len_val(s, p))
                 {
                     out.push(Fact::same(a, b));
+                }
+                // a copy of a link points to the same place (a link parameter passed on: `*l` is `*q`)
+                if let (Some(l), Some(q)) = (whole, o.place())
+                    && self.is_link(dest)
+                {
+                    out.push(Fact::Points(l, self.normalize(s, &q.project(Projection::Deref))));
                 }
                 // a copy of a link to a sequence points to the same sequence (a link parameter passed on)
                 let target = |p: &Place| self.len_val(s, &p.project(Projection::Deref));

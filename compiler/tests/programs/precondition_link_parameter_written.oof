@@ -1,0 +1,15 @@
+//@ compile-fail: the precondition `ts.pointer < ts.tokens.len` of `next` is not known to hold here
+// A write through the link parameter between the test and the call ends the fact about `ts.pointer`.
+struct Tokens([u32] tokens, usize pointer)
+
+u32 next(&mut Tokens ts: ts.pointer < ts.tokens.len) { ts.tokens[ts.pointer] }
+
+u32 f(&mut Tokens ts) {
+    if ts.pointer < ts.tokens.len {
+        ts.pointer += 1
+        return next(ts)
+    }
+    0
+}
+
+u8 main() { 0 }
