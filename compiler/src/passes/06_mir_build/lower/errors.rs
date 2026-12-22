@@ -91,6 +91,16 @@ impl Builder<'_, '_> {
                 self.at_operator(1, |b| b.push_failure(carried, ErrorExit::Forward));
                 self.leave_failed();
             }
+            // the error moved into `binding`, the function returns the value made from it (not a failure)
+            Handler::ReturnFromError { binding, value } => {
+                let held = self.declare(binding);
+                let error = self.error_value(error, error_ty);
+                self.push(StatementKind::Assign(Place::local(held), Rvalue::Use(error)));
+                let ret = self.ret_value.clone();
+                self.expr_into(&ret, value);
+                self.cleanup(0);
+                self.terminate(TerminatorKind::Return);
+            }
             // the error moved into `binding`, its text formatted, then the panic (which destroys nothing)
             Handler::AbortWithText { binding, text } => {
                 let callee = match self.hir.called_fn(call) {

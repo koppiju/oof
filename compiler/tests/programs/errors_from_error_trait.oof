@@ -1,0 +1,36 @@
+//@ run
+// `x!` in a function that returns a type implementing `FromError[E]` instead of failing (D228) returns
+// `R::from_error(e)` when `x` fails with `e`.
+use std.io
+
+@copy
+enum FsErr(NotFound, Denied)
+
+@copy
+@impl(Fmt)
+struct Response(u16 code)
+
+impl FromError[FsErr] for Response {
+    Self from_error(FsErr error) {
+        match error {
+            FsErr::NotFound => Response(404),
+            FsErr::Denied => Response(403),
+        }
+    }
+}
+
+u32 open(u32 n) !FsErr {
+    if n == 0 { oof::NotFound }
+    if n == 1 { oof::Denied }
+    n
+}
+
+Response serve(u32 n) {
+    size := open(n)!
+    Response(200 + size as u16)
+}
+
+u8 main() {
+    io::println(f"{serve(5)} {serve(0)} {serve(1)}")
+    0
+}

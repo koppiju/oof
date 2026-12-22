@@ -49,7 +49,7 @@ impl Mono<'_> {
             TyKind::Ext { def, args } => {
                 TyKind::Ext { def, args: args.iter().map(|a| self.instantiate_types(*a)).collect() }
             }
-            TyKind::Result { ok, err } => TyKind::Result { ok: self.instantiate_types(ok), err },
+            TyKind::Result { ok, err } => TyKind::Result { ok: self.instantiate_types(ok), err: self.instantiate_types(err) },
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
             TyKind::Tuple(elems) => {
                 let elems: Vec<TyId> = elems.iter().map(|e| self.instantiate_types(*e)).collect();
@@ -66,7 +66,8 @@ impl Mono<'_> {
             TyKind::Fn(f) => {
                 let params = f.params.iter().map(|p| self.instantiate_types(*p)).collect();
                 let ret = self.instantiate_types(f.ret);
-                TyKind::Fn(FnTy { params, ret, ..f })
+                let errset = f.errset.map(|e| self.instantiate_types(e));
+                TyKind::Fn(FnTy { params, ret, errset, ..f })
             }
             _ => return ty,
         };
@@ -114,6 +115,7 @@ impl Mono<'_> {
             p.ty = self.concrete(p.ty, args);
         }
         out.ret = self.concrete(sig.ret, args);
+        out.errset = sig.errset.map(|e| self.concrete(e, args));
         out.result = self.concrete(sig.result, args);
         out.self_ty = sig.self_ty.map(|t| self.concrete(t, args));
         out

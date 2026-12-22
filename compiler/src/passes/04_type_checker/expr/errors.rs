@@ -83,6 +83,16 @@ impl<'p> Checker<'p> {
             // a stored result (D228)
             return Some(FallibleCall { call, value, errset });
         }
+        // any other `Fallible` value is handled through its outcome, `X::into_result(x)` (D228)
+        if let (Some(tr), Some(member)) = (self.lang.fallible, self.lang.into_result)
+            && !matches!(self.kind_of(ty), TyKind::Result { .. } | TyKind::Error)
+            && self.implements(ty, tr)
+        {
+            let outcome = self.trait_call(member, (ty, tr), vec![call], e.span, e.id);
+            if let TyKind::Result { ok: value, err: errset } = self.kind_of(self.ety(outcome)) {
+                return Some(FallibleCall { call: outcome, value, errset });
+            }
+        }
         match self.kind_of(ty) {
             TyKind::Result { ok: value, err: errset } => Some(FallibleCall { call, value, errset }),
             TyKind::Error => None,
@@ -315,7 +325,8 @@ impl<'p> Checker<'p> {
     pub(super) fn check_forward(&mut self, expr: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let operator = Span::new(span.hi.saturating_sub(1), span.hi);
         let Some(fc) = self.check_fallible_call(expr, "`!`", Some(operator)) else { return self.error_expr(span, origin) };
-        if let Some(handler) = self.forward_conversion(fc.errset, span, origin) {
+        let returned = self.return_from_error(fc.errset, span, origin);
+        if let Some(handler) = returned.or_else(|| self.forward_conversion(fc.errset, span, origin)) {
             self.leave_all_loops(span);
             return self.handled(fc, handler, span, origin);
         }
@@ -348,6 +359,27 @@ impl<'p> Checker<'p> {
         let error = converts.then(|| self.coerce(value, own));
         self.b.pop_scope();
         Some(Handler::ForwardConverted { binding, error: error? })
+    }
+
+    /// The handler of `call!` in a function that cannot fail but returns a type `R` implementing `FromError[E]`
+    /// (D228): it returns `R::from_error(e)`, with the error converted to `E` (as an error is when forwarded). `None`
+    /// in other functions, or if `R` does not implement `FromError`.
+    fn return_from_error(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
+        let (tr, member, ret) = (self.lang.from_error?, self.lang.from_error_fn?, self.b.ret?);
+        if self.b.errset.is_some() || self.b.context_depth > 0 || self.b.lambda.is_some() || !self.implements(ret, tr) {
+            return None;
+        }
+        let target = *self.trait_args_of(ret, tr)?.first()?;
+        self.b.push_scope();
+        let binding = self.b.add_local("<error>", error_ty, false, LocalKind::Binding, span);
+        let error = self.local_expr(binding, span, origin);
+        let converts = self.error_fits(error_ty, target) || !self.fitting_implicit_inits(error, target).is_empty();
+        let value = converts.then(|| {
+            let error = self.coerce(error, target);
+            self.trait_call(member, (ret, tr), vec![error], span, origin)
+        });
+        self.b.pop_scope();
+        Some(Handler::ReturnFromError { binding, value: value? })
     }
 
     /// The handler of `call!!` for an error held as a value whose type implements `Fmt` (D228): the panic prints the

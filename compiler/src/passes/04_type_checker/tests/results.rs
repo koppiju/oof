@@ -134,7 +134,8 @@ fn error_values_must_fit_the_error_type() {
     );
     err("u0 g() !u0 { }\nu8 main() { 0 }", "`u0` cannot be the error type of a function");
     err("u0 g() !&u8 { }\nu8 main() { 0 }", "it holds the link `&u8`");
-    err("u0 g[T]() !T { }\nu8 main() { 0 }", "type parameters are not supported yet");
+    // a type parameter is an error type too; its instances decide how the error is held
+    ok("u32 g[E](E e, u1 fail) !E { if fail { oof e }\n 1 }\n@copy enum A(X)\n        u8 main() { u32 a = g(A::X, true) catch { 2 }\n u32 b = g(\"text\".to_str(), false)!!\n 0 }");
 }
 
 #[test]
@@ -167,4 +168,22 @@ fn forwarding_converts_errors_by_implicit_constructors() {
     // without a conversion, the error types must fit
     err("@copy enum FsErr(NotFound)\nstruct Other([char] w)\nu32 open() !FsErr { oof::NotFound }\n\
          u32 load() !Other { open()! }\nu8 main() { 0 }", "cannot forward errors of `FsErr`");
+}
+
+#[test]
+fn fallible_and_from_error_types() {
+    let parsed = "@copy enum PErr(Bad)\nstruct Parsed(u32 v, u1 ok)\n\
+                  impl Fallible[u32, PErr] for Parsed {\n Result[u32, PErr] into_result(Self self) { if !self.ok { oof::Bad }\n self.v }\n}\n";
+    ok(&format!("{parsed}u32 f() !PErr {{ Parsed(1, true)! }}\nu8 main() {{ u32 x = Parsed(1, false) catch {{ 0 }}\n 0 }}"));
+    let response = "@copy enum FsErr(NotFound)\n@copy struct Resp(u16 code)\n\
+                    impl FromError[FsErr] for Resp { Self from_error(FsErr error) { Resp(404) } }\n\
+                    u32 open() !FsErr { oof::NotFound }\n";
+    let t = ok(&format!("{response}Resp serve() {{ n := open()!\n Resp(200) }}\nu8 main() {{ 0 }}"));
+    let returns = t.bodies.values().any(|b| {
+        b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Handle { handler: Handler::ReturnFromError { .. }, .. }))
+    });
+    assert!(returns);
+    // a return type that does not implement `FromError` cannot take the error
+    err("@copy enum FsErr(NotFound)\nu32 open() !FsErr { oof::NotFound }\nu32 serve() { open()! }\nu8 main() { 0 }",
+        "this function has no error set clause");
 }

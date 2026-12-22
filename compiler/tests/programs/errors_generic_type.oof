@@ -1,0 +1,23 @@
+//@ run
+// A type parameter can be an error type (D228): each instance holds its errors as its type needs (an enum
+// without payloads as a variant id, text as a value), and `!` forwards them through generic functions.
+use std.io
+@copy
+enum A(X, Y)
+
+u32 g[E](E e, u1 fail) !E {
+    if fail { oof e }
+    1
+}
+
+u32 twice[E](E e, u1 fail) !E {
+    g(e, fail)! * 2
+}
+
+u8 main() {
+    u32 a = twice(A::Y, true) catch e { io::println(f"{e}"); 7 }
+    u32 b = twice("text".to_str(), false)!!
+    u32 c = twice("bad".to_str(), true) catch e { io::println(e); 9 }
+    io::println(f"{a} {b} {c}")
+    0
+}
