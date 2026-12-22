@@ -130,7 +130,12 @@ impl<'p> Checker<'p> {
                 self.common.error
             }
         };
-        self.check_value_ty(ty, span, "a variable");
+        let valueless_loop = declared.is_none()
+            && self.is_unit_like(ty)
+            && init_id.is_some_and(|id| self.report_valueless_loop(id, &name.name));
+        if !valueless_loop {
+            self.check_value_ty(ty, span, "a variable");
+        }
         if let Some(id) = init_id
             && self.resolve(self.ety(id)) == self.common.never
         {

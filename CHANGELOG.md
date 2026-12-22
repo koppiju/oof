@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Collecting `for` with `=>` bodies (D-2026-12-22c part B, 0.0.22 preview): `ls := for i in 0..10 => if i % 2 == 0
+  => i` collects the even numbers into `[i32]`, as the collecting `for` of D65 does with braces; nested collecting
+  loops give nested arrays and are never flattened. A loop that initializes a variable without having a value is
+  now one error at the loop, labelling its body (*this `for` loop has no value for `x`*, also for `while` and
+  `loop`), instead of an error about a variable of type `u0`.
 - Arithmetic of postconditions at calls (0.2.8 preview): callers learn a postcondition's sums, differences
   and products with the arguments in place of the parameters, folded with constant arguments (`left := reserve(8, 3)`
   of `ensure reserve == free - count` gives `left == 5`, also without the solver). The fact engine solves a sum or

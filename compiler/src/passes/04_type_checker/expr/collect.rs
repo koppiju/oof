@@ -52,6 +52,48 @@ struct Elements {
 }
 
 impl<'p> Checker<'p> {
+    /// Reports the loop `init` that initializes a variable of type `u0` because it has no value (D-2026-12-22c): a `for` whose body has
+    /// none (type `u0`, or it always leaves the iteration) collects nothing, a `while` never has a value and a
+    /// `loop` only that of a `break`. True if reported (the variable then gets no error of its own for being `u0`);
+    /// a loop whose body is erroneous was reported already and needs no further error.
+    pub(super) fn report_valueless_loop(&mut self, init: ExprId, var: &str) -> bool {
+        let (what, body, note, hint) = match self.ex(init).kind {
+            ExprKind::For { body, collect: None, .. } => (
+                "`for` loop",
+                body,
+                "a `for` loop used as a value collects the values of its body, one per iteration, but this body has no \
+                 value",
+                "end the body with the value to collect (`for i in r => i * i`), or write the loop as a statement",
+            ),
+            ExprKind::While { body, .. } => (
+                "`while` loop",
+                body,
+                "a `while` loop has no value: only a `for` loop collects the values of its body",
+                "collect with a `for` loop, or compute the value in a `loop` and leave it with `break e`",
+            ),
+            ExprKind::Loop { body, .. } => (
+                "`loop`",
+                body,
+                "a `loop` has the value of its `break e`, and this one has no `break` with a value",
+                "leave the loop with `break e`, where `e` is the value of the variable",
+            ),
+            _ => return false,
+        };
+        let body_ty = self.ety(body);
+        if !self.is_unit_like(body_ty) || matches!(self.kind_of(body_ty), TyKind::Error) {
+            return true;
+        }
+        let span = self.ex(init).span;
+        let body_span = self.ex(body).span;
+        let d = self
+            .err(span, format!("this {what} has no value for `{var}`"))
+            .local_label(body_span, "this body has no value")
+            .note(note)
+            .hint(hint);
+        self.emit(d);
+        true
+    }
+
     /// The expectation for the body of a `for` loop: the element type of an expected collection, as a hint only (a
     /// body of type `?T` may still be filtered).
     pub(super) fn for_body_expect(&mut self, into: CollectInto) -> Expect {

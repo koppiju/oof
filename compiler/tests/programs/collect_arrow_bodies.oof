@@ -1,0 +1,14 @@
+//@ run
+// D-2026-12-22c: a `for` used as a value collects the values of its body, also written `=> e`; an `if` without
+// `else` filters, and a nested collecting `for` gives an array of arrays (no flattening).
+use std.io
+
+u8 main() {
+    ls := for i in 0..10 => if i % 2 == 0 => i
+    sq := for i in 0..5 => i * i
+    rows := for i in 0..3 => for j in 0..i => j
+    words := for w in ["a", "bb", "ccc"] => if w.len > 1 => w.len
+    io::println(f"{ls} {sq} {rows} {words}")
+    io::println(f"{ls.len} {rows[2].len}")
+    0
+}

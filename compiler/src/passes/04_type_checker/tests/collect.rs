@@ -146,3 +146,40 @@ fn if_without_else_without_value_is_a_statement() {
     assert_eq!(local_ty(&t, "x"), "i32");
     err_main("u1 c = true\nu0 u = if c { }\ni32 v = if c { }", "mismatched types: expected `i32`, found `u0`");
 }
+
+// ------------------------------------------------------------------------------------------------
+// `=>` bodies and loops without a value (D-2026-12-22c)
+// ------------------------------------------------------------------------------------------------
+
+/// `for .. => e` collects like `for .. { e }`; an `if` without `else` filters; a nested collecting `for` gives an
+/// array of arrays (no flattening).
+#[test]
+fn arrow_bodies_collect() {
+    let t = ok_main(
+        "ls := for i in 0..10 => if i % 2 == 0 => i\nsq := for i in 0..5 => i * i\nn := for i in 0..3 => for j in 0..i => j\n\
+         m := for i in 0..3 => if i > 0 => 1u8 else => 2",
+    );
+    assert_eq!(local_ty(&t, "ls"), "[i32]");
+    assert_eq!(local_ty(&t, "sq"), "[i32; 5]");
+    assert_eq!(local_ty(&t, "n"), "[[i32]]");
+    assert_eq!(local_ty(&t, "m"), "[u8; 3]");
+}
+
+/// A loop that initializes a variable but has no value is one error that says why, at the loop, with its body as a
+/// label (not an error about a `u0` variable).
+#[test]
+fn loops_without_a_value_cannot_initialize_variables() {
+    let src = "use std.io\nu8 main() {\nx := for i in 0..3 => io::println(f\"{i}\")\n0\n}";
+    err_labeled(src, "this `for` loop has no value for `x` [a `for` loop used as a value collects", &["this body has no value"]);
+    let (_, diags) = check(src);
+    assert_eq!(diags.errors().count(), 1, "{:#?}", diags.errors().map(|d| &d.msg).collect::<Vec<_>>());
+    err_main("x := for i in 0..3 => return 1", "this `for` loop has no value for `x`");
+    err_main("mut i := 0\nx := while i < 3 => i += 1", "this `while` loop has no value for `x` [a `while` loop has no value");
+    err_main("x := loop => break", "this `loop` has no value for `x` [a `loop` has the value of its `break e`");
+    // a body with a value was reported as the loop's error already
+    let (_, diags) = check("u8 main() {\nx := while false => 1\n0\n}");
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert_eq!(errors, ["the body of a `while` or `loop` must have type `u0`, found `{integer}`"]);
+    // with a declared type the mismatch is reported as usual
+    err_main("[u32] x = for i in 0..3 => discard i", "mismatched types");
+}

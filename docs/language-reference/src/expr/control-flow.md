@@ -360,8 +360,22 @@ Values that do not have the form of `E` (`Map m = for i in xs { i }`) or a body 
 the element type and the constructor.
 
 Nested collecting loops build nested collections: `for i in 0..3 { for j in 0..2 { i * j } }` has type
-`[[i32; 2]; 3]`. A collecting loop whose value is not used is an error (an unused value); end the body with a
-statement of type `u0` to use the loop as a statement.
+`[[i32; 2]; 3]`. They are never flattened: an inner loop is a value like any other, so `for i in 0..3 => for j in
+0..i => j` is `[[], [0], [0, 1]]` of type `[[i32]]` (the inner counts are not known, so both levels are growable
+arrays); a flat result is collected by pushing into one growable array. A collecting loop whose value is not used
+is an error (an unused value); end the body with a statement of type `u0` to use the loop as a statement.
+
+**With `=>` bodies** (*since 0.0.22, preview*, D-2026-12-22c). The [one-expression body](#bodies-with-one-expression)
+`=> e` collects like `{ e }`, and the branch `if c => v` without `else` filters as above:
+
+```oof
+ls := for i in 0..10 => if i % 2 == 0 => i     // [i32]: [0, 2, 4, 6, 8]
+sq := for i in 0..5 => i * i                   // [i32; 5]
+```
+
+A loop that initializes a variable but has no value is an error at the loop that labels its body: *this `for` loop
+has no value for `x`* (a `for` whose body has type `u0` or always leaves the iteration collects nothing), *this
+`while` loop has no value* (only `for` collects) and *this `loop` has no value* (it has the value of a `break e`).
 
 ## `break` and `continue`
 
