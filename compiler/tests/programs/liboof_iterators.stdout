@@ -1,0 +1,15 @@
+ada=36 alan=41 grace=45 
+ada:36 alan:41 grace:45 
+doubled [74, 84, 92]
+3 names, ada: true
+74: ada
+ada/74 alan/84 grace/92 
+set 4 26
+big [3, 4, 5]
+true 4
+0 1 2 3 4 
+0 40 10 30
+rest [10, 20, 30]
+a b c <c> <b> <a> 
+heap 5 25
+largest first [9, 7, 5, 3, 1]

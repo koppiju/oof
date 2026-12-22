@@ -30,6 +30,25 @@ twice gets the warning `duplicate_key`.
 
 The hash function is FNV-1a: fast, but not suitable for keys chosen by an attacker who wants to make the table slow.
 
+Every collection works with `for` loops through the iterator traits of the prelude (D225, see
+[prelude](prelude.md#iterators)): `for x in &c` links to the elements (`Iterable`), `for x in &mut c` links to them
+mutably (`IterableMut`, not for sets and heaps, whose elements must not change in place), and `for x in c` consumes
+the collection (`IntoIterator`):
+
+| Collection | `for x in &c` | `for x in &mut c` | `for x in c` |
+|---|---|---|---|
+| `Map[K, V]` | `(&K, &V)`, in the order of the entries | `(&K, &mut V)` | `(K, V)`, in the order of the entries |
+| `Set[T]` | `&T`, in the order of insertion | — | `T`, in the order of insertion |
+| `Deque[T]` | `&T`, front to back | `&mut T`, front to back | `T`, front to back |
+| `Heap[T]` | `&T`, in no particular order | — | `T`, largest first (as `pop`) |
+
+The iterator types (`MapIter`, `MapIterMut`, `MapDrain`, `SetIter`, `SetDrain`, `DequeIter`, `DequeIterMut`,
+`DequeDrain`, `HeapIter`, `HeapDrain`) are public, so that an iterator can be stored or advanced by hand
+(`mut it := m.iter()`, `it.next()`). An iterator of links holds a link to its collection: changing the collection
+while one of its links is still used is checked like every link into it (a relocation or lifetime check in the
+report; a loop that only reads needs none). A collecting loop converts into another collection where one is
+expected: `Set[[char]] names = for (name, _) in &ages { name.copy() }`.
+
 ## `Map[K, V]`
 
 ```oof
@@ -55,6 +74,9 @@ entry into the gap; an open-addressing index over them is at most half full. The
 | `pub ?V .get_copy(&K key)` | A copy of the value of `key`, or `none`. Needs `V: Copy`. |
 | `pub [V] .values()` | Copies of the values, in the order of the entries. Needs `V: Copy`. |
 | `pub [K] .keys()` | Copies of the keys, in the order of the entries. Needs `K: Copy`. |
+| `MapIter[K, V] .iter()` | An iterator over the entries `(&K, &V)` (`Iterable`): `for (k, v) in &m`. |
+| `MapIterMut[K, V] mut.iter_mut()` | An iterator over the entries with mutable values `(&K, &mut V)` (`IterableMut`): `for (k, v) in &mut m`. |
+| `MapDrain[K, V] into_iter(Self m)` | Consumes the map: an iterator over the entries `(K, V)` (`IntoIterator`): `for (k, v) in m`. |
 
 ## `Set[T]`
 
@@ -75,14 +97,18 @@ A set of values: a `Map` without values. The methods need `T: Hash + Eq`.
 | `pub u1 mut.remove(&T x)` | Removes `x` and returns whether it was an element. |
 | `pub u0 mut.clear()` | Removes every element. |
 | `pub [T] .elements()` | Copies of the elements, in the order of insertion (until a removal moves the last one into the gap). Needs `T: Copy`. |
+| `SetIter[T] .iter()` | An iterator over links to the elements (`Iterable`): `for x in &s`. |
+| `SetDrain[T] into_iter(Self s)` | Consumes the set: an iterator over the elements (`IntoIterator`): `for x in s`. |
 
 ## `Deque[T]`
 
 ```oof
-pub struct Deque[T]([?T] slots, usize head, usize len)
+pub struct Deque[T]([T] front, [T] back)
 ```
 
-A double-ended queue in a ring buffer: adding and removing at both ends takes constant time (amortized).
+A double-ended queue of two stacks: `front` holds the first elements in reverse order, `back` the others in order.
+An end that runs empty takes half of the elements of the other, so adding and removing at both ends takes constant
+time (amortized), and every element is an element of a growable array that an iterator can link to.
 
 | Method | Description |
 |---|---|
@@ -98,6 +124,9 @@ A double-ended queue in a ring buffer: adding and removing at both ends takes co
 | `pub ?T .get_copy(usize i)` | A copy of the element at position `i` from the front, `none` if `i` is not below `len()`. Needs `T: Copy`. |
 | `pub ?T .front_copy()` | A copy of the front element, `none` if the queue is empty. Needs `T: Copy`. |
 | `pub ?T .back_copy()` | A copy of the back element, `none` if the queue is empty. Needs `T: Copy`. |
+| `DequeIter[T] .iter()` | An iterator over links to the elements, front to back (`Iterable`): `for x in &q`. |
+| `DequeIterMut[T] mut.iter_mut()` | An iterator over mutable links to the elements, front to back (`IterableMut`): `for x in &mut q`. |
+| `DequeDrain[T] into_iter(Self q)` | Consumes the queue: an iterator over the elements, front to back (`IntoIterator`): `for x in q`. |
 
 ## `Heap[T]`
 
@@ -118,6 +147,8 @@ A priority queue: a binary heap in a growable array, `pop` removes the largest e
 | `pub ?T mut.pop()` | Removes the largest element and returns it; `none` if the heap is empty. Of equal elements, any may come first. |
 | `pub ?&T .peek()` | A link to the largest element, `none` if the heap is empty. |
 | `pub ?T .peek_copy()` | A copy of the largest element, `none` if the heap is empty. Needs `T: Copy`. |
+| `HeapIter[T] .iter()` | An iterator over links to the elements in the order of the array, not sorted (`Iterable`): `for x in &h`. |
+| `HeapDrain[T] into_iter(Self h)` | Consumes the heap: an iterator over the elements, largest first (`IntoIterator`): `for x in h`. |
 
 ## Example
 
@@ -130,11 +161,7 @@ u8 main() {
     old := ages.insert("ada", 37)                                // the key converts to a new `[char]`
     [char] key = "ada"
     io::println(f"{ages.get_copy(&key) else 0} (was {old else 0}), {ages.len()} entries")
-    for i in 0..ages.len() {
-        if some(k) = ages.key_at(i) {
-            if some(v) = ages.value_at(i) { io::println(f"  {k}: {v}") }
-        }
-    }
+    for (k, v) in &ages { io::println(f"  {k}: {v}") }
     mut seen := Set[u32]()
     for x in [3u32, 1, 3, 2, 1] {
         if !seen.insert(x) { io::println(f"duplicate {x}") }

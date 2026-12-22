@@ -5,7 +5,7 @@ fib (report_library_check_at_call.oof:14)
          Why it can't be proven: the link from `m.get(&n)` (report_library_check_at_call.oof:16:23) may point into these elements. Links into the elements of a growable array are counted at run time, and this check tests that count: the compiler does not follow a link after the call that returns it, so it cannot see whether the link is still in use here.
          When it fails: only if a link from `m.get(&n)` is still in use when `m.insert(n, r)` makes the array grow. Otherwise it passes, at the cost of testing a counter: code that does not keep such a link across the call is fine as written.
          How to remove it: call `m.get_copy(&n)` instead of `m.get(&n)`: it returns a copy of the value instead of a link into the elements. The check disappears once your code takes no links into them.
-         Inside: `collections::Map[usize, usize]::insert` at <std.collections>:84:9
+         Inside: `collections::Map[usize, usize]::insert` at <std.collections>:85:9
          Called at: report_library_check_at_call.oof:17:50 `m.insert(n, r)`
          Link from: report_library_check_at_call.oof:16:23 `m.get(&n)`: returns a link that may point into the elements (R0001)
 

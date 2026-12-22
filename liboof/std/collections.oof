@@ -1,7 +1,8 @@
-// Collections: `Map[K, V]` (a hash table), `Set[T]`, `Deque[T]` (a double-ended queue in a ring buffer) and
+// Collections: `Map[K, V]` (a hash table), `Set[T]`, `Deque[T]` (a double-ended queue of two stacks) and
 // `Heap[T]` (a priority queue, the largest element first). Elements are moved in and out; the functions that
-// return elements without removing them return copies (`get_copy`, `front_copy`, `peek_copy`) and need copy types.
-// Like all of liboof, every function is proven statically.
+// return elements without removing them return links or copies (`get_copy`, `front_copy`, `peek_copy`, which need
+// copy types). Every collection implements the iterator traits of the prelude (D225), so that `for` loops visit its
+// elements. Like all of liboof, every function is proven statically.
 
 use .hash::{ Hash }
 use cix.arith
@@ -222,6 +223,87 @@ impl Map[K: Hash + Eq + Copy, V] {
     }
 }
 
+// The iterators of a map (D225): `for (k, v) in &m` links to the entries in their order, `for (k, v) in &mut m`
+// links to the values mutably, `for (k, v) in m` consumes the map.
+
+impl Iterable[(&K, &V)] for Map[K, V] {
+    MapIter[K, V] .iter() { MapIter(this, 0) }
+}
+
+impl IterableMut[(&K, &mut V)] for Map[K, V] {
+    MapIterMut[K, V] mut.iter_mut() { MapIterMut(this, 0) }
+}
+
+impl IntoIterator[(K, V)] for Map[K, V] {
+    MapDrain[K, V] into_iter(Self m) {
+        entries, _ := m
+        MapDrain(reversed(entries))
+    }
+}
+
+/// An iterator over links to the entries of a map, in the order of the entries: `for (k, v) in &m` (`m.iter()`).
+/// It links to the map, which therefore cannot be changed while the iterator is used.
+pub struct MapIter[K, V](&Map[K, V] map, usize i)
+
+impl Iterator[(&K, &V)] for MapIter[K, V] {
+    ?(&K, &V) mut.next() {
+        []Entry[K, V] entries = this.map.entries[..]
+        i := this.i
+        if i >= entries.len { return none }
+        // `i` is below the length of an array in memory: `i + 1` does not wrap
+        this.i = i +% 1
+        e := &entries[i]
+        (&e.key, &e.value)
+    }
+}
+
+/// An iterator over the entries of a map with mutable links to the values: `for (k, v) in &mut m`
+/// (`m.iter_mut()`). The keys stay read-only, since changing one would misplace its entry.
+pub struct MapIterMut[K, V](&mut Map[K, V] map, usize i)
+
+impl Iterator[(&K, &mut V)] for MapIterMut[K, V] {
+    ?(&K, &mut V) mut.next() {
+        []mut Entry[K, V] entries = this.map.entries[..]
+        i := this.i
+        if i >= entries.len { return none }
+        // `i` is below the length of an array in memory: `i + 1` does not wrap
+        this.i = i +% 1
+        e := &mut entries[i]
+        (&e.key, &mut e.value)
+    }
+}
+
+/// An iterator that owns the entries of a consumed map and hands them out in their order: `for (k, v) in m`
+/// (`m->into_iter()`). The entries are kept in reverse order, so that each one is taken from the end.
+pub struct MapDrain[K, V]([Entry[K, V]] entries)
+
+impl Iterator[(K, V)] for MapDrain[K, V] {
+    ?(K, V) mut.next() {
+        e := this.entries.pop() else return none
+        k, v := e
+        (k, v)
+    }
+}
+
+/// `items` in reverse order (reversed in place).
+[T] reversed[T]([T] items) {
+    mut [T] out = items
+    {
+        []mut T s = out[..]
+        mut usize lo = 0
+        mut usize hi = s.len
+        // swaps `s[lo]` and `s[hi - 1]` while they are different elements
+        while lo +| 1 < hi {
+            hi = hi -% 1
+            if lo < s.len {
+                if hi < s.len { swap(&mut s[lo], &mut s[hi]) }
+            }
+            lo = lo +% 1
+        }
+    }
+    out
+}
+
 /// The index slot where the search for `key` starts in a table of `n` slots.
 usize home[K: Hash](&K key, usize n) {
     if n == 0 { return 0 }
@@ -278,122 +360,129 @@ impl Set[T: Hash + Eq + Copy] {
     pub [T] .elements() { this.map.keys() }
 }
 
+// The iterators of a set (D225): `for x in &s` links to the elements in the order of insertion, `for x in s`
+// consumes the set.
+
+impl Iterable[&T] for Set[T] {
+    SetIter[T] .iter() { SetIter(this, 0) }
+}
+
+impl IntoIterator[T] for Set[T] {
+    SetDrain[T] into_iter(Self s) { SetDrain(s.map->into_iter()) }
+}
+
+/// An iterator over links to the elements of a set, in the order of insertion: `for x in &s` (`s.iter()`). It
+/// links to the set, which therefore cannot be changed while the iterator is used.
+pub struct SetIter[T](&Set[T] set, usize i)
+
+impl Iterator[&T] for SetIter[T] {
+    ?&T mut.next() {
+        []Entry[T, u1] entries = this.set.map.entries[..]
+        i := this.i
+        if i >= entries.len { return none }
+        // `i` is below the length of an array in memory: `i + 1` does not wrap
+        this.i = i +% 1
+        &entries[i].key
+    }
+}
+
+/// An iterator that owns the elements of a consumed set and hands them out in the order of insertion:
+/// `for x in s` (`s->into_iter()`).
+pub struct SetDrain[T](MapDrain[T, u1] entries)
+
+impl Iterator[T] for SetDrain[T] {
+    ?T mut.next() {
+        e := this.entries.next() else return none
+        x, _ := e
+        x
+    }
+}
+
 // --------------------------------------------------------------------------------------------
 // Deque
 // --------------------------------------------------------------------------------------------
 
-/// A double-ended queue in a ring buffer: `len` elements from `slots[head]` on, wrapping around.
-pub struct Deque[T]([?T] slots, usize head, usize len)
+/// A double-ended queue: two stacks back to back. `front` holds the first elements in reverse order (its last
+/// element is the front of the queue), `back` the others in order (its last element is the back). An end that runs
+/// empty takes half of the elements of the other, so that every operation takes constant time (amortized), and every
+/// element is a plain element of a growable array that iterators can link to.
+pub struct Deque[T]([T] front, [T] back)
 
 impl Deque[T] {
     /// An empty queue: `Deque[T]()`.
-    pub Self init() { Self(new [?T], 0, 0) }
+    pub Self init() { Self(new [T], new [T]) }
 
     /// The queue with the elements `elements`, the first in front; a list literal converts implicitly:
     /// `Deque[u8] q = [1, 2]`.
-    @implicit pub Self init([T] elements) {
-        mut q := Deque[T]()
-        for x in elements { q.push_back(x) }
-        q
-    }
+    @implicit pub Self init([T] elements) { Self(new [T], elements) }
 
     /// The number of elements.
-    pub usize .len() { this.len }
+    pub usize .len() {
+        // the lengths of two arrays in memory: the sum does not wrap
+        this.front.len +% this.back.len
+    }
 
     /// Whether the queue has no elements.
-    pub u1 .is_empty() { this.len == 0 }
-
-    /// The slot of the element at position `i` (< `len`) from the front.
-    usize .slot(usize i) {
-        n := this.slots.len
-        if n == 0 { return 0 }
-        unsafe arith::rem_unchecked(this.head +% i, n)
-    }
-
-    /// Doubles the number of slots (at least 8), moving the elements to the start in order.
-    u0 mut.grow() {
-        mut usize n = this.slots.len +| this.slots.len
-        if n < 8 { n = 8 }
-        mut [?T] slots = new [?T]
-        for i in 0..this.len {
-            j := this.slot(i)
-            slots.push(take(&mut this.slots, j))
-        }
-        while slots.len < n { slots.push(none) }
-        this.slots = slots
-        this.head = 0
-    }
+    pub u1 .is_empty() { this.front.len == 0 && this.back.len == 0 }
 
     /// Adds `x` at the back.
-    pub u0 mut.push_back(T x) {
-        if this.len == this.slots.len { this.grow() }
-        j := this.slot(this.len)
-        []mut ?T slots = this.slots[..]
-        if j < slots.len { slots[j] = some(x) }
-        // `len` stays at most the number of slots, the length of an array in memory: `len + 1` does not wrap
-        this.len = this.len +% 1
-    }
+    pub u0 mut.push_back(T x) { this.back.push(x) }
 
     /// Adds `x` at the front.
-    pub u0 mut.push_front(T x) {
-        if this.len == this.slots.len { this.grow() }
-        n := this.slots.len
-        // the slots are not empty after `grow`
-        h := if this.head == 0 { n -% 1 } else { this.head -% 1 }
-        this.head = h
-        []mut ?T slots = this.slots[..]
-        if h < slots.len { slots[h] = some(x) }
-        // `len` stays at most the number of slots, the length of an array in memory: `len + 1` does not wrap
-        this.len = this.len +% 1
-    }
+    pub u0 mut.push_front(T x) { this.front.push(x) }
 
     /// Removes the front element; `none` if the queue is empty.
     pub ?T mut.pop_front() {
-        n := this.len
-        if n == 0 { return none }
-        j := this.head
-        this.head = this.slot(1)
-        this.len = n - 1
-        []mut ?T slots = this.slots[..]
-        if j < slots.len { return replace(&mut slots[j], none) }
-        none
+        if this.front.len == 0 { this.refill(true) }
+        this.front.pop()
     }
 
     /// Removes the back element; `none` if the queue is empty.
     pub ?T mut.pop_back() {
-        n := this.len
-        if n == 0 { return none }
-        last := n - 1
-        this.len = last
-        j := this.slot(last)
-        []mut ?T slots = this.slots[..]
-        if j < slots.len { return replace(&mut slots[j], none) }
-        none
+        if this.back.len == 0 { this.refill(false) }
+        this.back.pop()
     }
 
     /// Removes every element.
     pub u0 mut.clear() {
-        this.slots = new [?T]
-        this.head = 0
-        this.len = 0
+        this.front = new [T]
+        this.back = new [T]
     }
-}
 
-/// The element in slot `j` of `slots`, taken out (`none` past the end). A function of its own, so that no slice of
-/// `slots` is alive while the caller grows another array.
-?T take[T](&mut [?T] slots, usize j) {
-    []mut ?T s = slots[..]
-    if j < s.len { return replace(&mut s[j], none) }
-    none
+    /// Moves the half of the elements of the other stack that lies towards the empty stack (the front stack if
+    /// `to_front`) into it, at least one: they are the elements at that end of the queue. The other half stays in
+    /// its stack, in its order.
+    u0 mut.refill(u1 to_front) {
+        n := if to_front { this.back.len } else { this.front.len }
+        mut [T] rest = new [T]
+        // the elements that stay, the one farthest from the empty end first
+        for _ in 0..n / 2 {
+            if some(x) = this.take_end(!to_front) { rest.push(x) }
+        }
+        while some(x) = this.take_end(!to_front) { this.put_end(to_front, x) }
+        while some(x) = rest.pop() { this.put_end(!to_front, x) }
+    }
+
+    /// Removes the last element of the front stack (`front`) or of the back stack.
+    ?T mut.take_end(u1 front) { if front { this.front.pop() } else { this.back.pop() } }
+
+    /// Adds `x` to the end of the front stack (`front`) or of the back stack.
+    u0 mut.put_end(u1 front, T x) { if front { this.front.push(x) } else { this.back.push(x) } }
 }
 
 impl Deque[T: Copy] {
     /// A copy of the element at position `i` from the front, `none` if `i` is not below `len`.
     pub ?T .get_copy(usize i) {
-        if i >= this.len { return none }
-        j := this.slot(i)
-        []?T slots = this.slots[..]
-        if j < slots.len { return slots[j] }
+        []T front = this.front[..]
+        if i < front.len {
+            // `i < len`: no wrap
+            k := front.len -% 1 -% i
+            if k < front.len { return front[k] }
+            return none
+        }
+        []T back = this.back[..]
+        j := i -% front.len
+        if j < back.len { return back[j] }
         none
     }
 
@@ -402,10 +491,79 @@ impl Deque[T: Copy] {
 
     /// A copy of the back element, `none` if the queue is empty.
     pub ?T .back_copy() {
-        n := this.len
+        n := this.len()
         if n == 0 { return none }
-        this.get_copy(n - 1)
+        this.get_copy(n -% 1)
     }
+}
+
+// The iterators of a queue (D225): `for x in &q` and `for x in &mut q` link to the elements from front to back,
+// `for x in q` consumes the queue.
+
+impl Iterable[&T] for Deque[T] {
+    DequeIter[T] .iter() { DequeIter(this, 0) }
+}
+
+impl IterableMut[&mut T] for Deque[T] {
+    DequeIterMut[T] mut.iter_mut() { DequeIterMut(this, 0) }
+}
+
+impl IntoIterator[T] for Deque[T] {
+    DequeDrain[T] into_iter(Self q) { DequeDrain(q) }
+}
+
+/// An iterator over links to the elements of a queue, from front to back: `for x in &q` (`q.iter()`). It links to
+/// the queue, which therefore cannot be changed while the iterator is used.
+pub struct DequeIter[T](&Deque[T] queue, usize i)
+
+impl Iterator[&T] for DequeIter[T] {
+    ?&T mut.next() {
+        i := this.i
+        []T front = this.queue.front[..]
+        []T back = this.queue.back[..]
+        if i < front.len {
+            // `i < len`: no wrap; `i + 1` stays below the length of an array in memory
+            this.i = i +% 1
+            k := front.len -% 1 -% i
+            if k < front.len { return &front[k] }
+            return none
+        }
+        j := i -% front.len
+        if j >= back.len { return none }
+        this.i = i +% 1
+        &back[j]
+    }
+}
+
+/// An iterator over mutable links to the elements of a queue, from front to back: `for x in &mut q`
+/// (`q.iter_mut()`).
+pub struct DequeIterMut[T](&mut Deque[T] queue, usize i)
+
+impl Iterator[&mut T] for DequeIterMut[T] {
+    ?&mut T mut.next() {
+        i := this.i
+        []mut T front = this.queue.front[..]
+        if i < front.len {
+            // `i < len`: no wrap; `i + 1` stays below the length of an array in memory
+            this.i = i +% 1
+            k := front.len -% 1 -% i
+            if k < front.len { return &mut front[k] }
+            return none
+        }
+        j := i -% front.len
+        []mut T back = this.queue.back[..]
+        if j >= back.len { return none }
+        this.i = i +% 1
+        &mut back[j]
+    }
+}
+
+/// An iterator that owns the elements of a consumed queue and hands them out from front to back: `for x in q`
+/// (`q->into_iter()`).
+pub struct DequeDrain[T](Deque[T] queue)
+
+impl Iterator[T] for DequeDrain[T] {
+    ?T mut.next() { this.queue.pop_front() }
 }
 
 // --------------------------------------------------------------------------------------------
@@ -509,4 +667,38 @@ impl Heap[T: Ord + Copy] {
         if first < items.len { return items[first] }
         none
     }
+}
+
+// The iterators of a heap (D225): `for x in &h` links to the elements in no particular order, `for x in h`
+// consumes the heap, the largest element first.
+
+impl Iterable[&T] for Heap[T] {
+    HeapIter[T] .iter() { HeapIter(this, 0) }
+}
+
+impl IntoIterator[T] for Heap[T: Ord] {
+    HeapDrain[T] into_iter(Self h) { HeapDrain(h) }
+}
+
+/// An iterator over links to the elements of a heap, in the order of its array (not sorted): `for x in &h`
+/// (`h.iter()`). It links to the heap, which therefore cannot be changed while the iterator is used.
+pub struct HeapIter[T](&Heap[T] heap, usize i)
+
+impl Iterator[&T] for HeapIter[T] {
+    ?&T mut.next() {
+        []T items = this.heap.items[..]
+        i := this.i
+        if i >= items.len { return none }
+        // `i` is below the length of an array in memory: `i + 1` does not wrap
+        this.i = i +% 1
+        &items[i]
+    }
+}
+
+/// An iterator that owns the elements of a consumed heap and hands them out largest first, as `pop` does:
+/// `for x in h` (`h->into_iter()`).
+pub struct HeapDrain[T](Heap[T] heap)
+
+impl Iterator[T] for HeapDrain[T: Ord] {
+    ?T mut.next() { this.heap.pop() }
 }
