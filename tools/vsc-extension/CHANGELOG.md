@@ -4,6 +4,10 @@
 
 - Setting `oof.inlayHints.types` (default on), passed to the language server: shows inferred types as inlay hints
   (`i32 x := 32`, `Map[usize, [char]] m = ..`); clicking a hint writes the type.
+- The hover of a remaining runtime check shows its details once: the diagnostic's message (which VS Code shows in
+  the hover as plain text) is the headline only, and the server's hover lists what is checked, why it can't be
+  proven and how to remove it, without repeating the headline.
+
 - Setting `oof.inlayHints.implicitConversions` (default off), passed to the language server: shows the calls of
   `@implicit` constructors as inlay hints around the converted value; without it, the hover names the conversion.
 - String literals with escaped quotes in the holes of f-strings (`f"{u32::parse(\"17\")!!}"`, as accepted by the

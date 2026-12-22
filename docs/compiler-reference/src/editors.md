@@ -15,11 +15,18 @@ While you type, the server checks the open files, including changes that are not
   fixes (rename an unused variable to `_x`, remove an unneeded `mut` or an unused import, ..);
 - once the program has no errors, **every runtime check that remains** after hybrid borrow checking, one diagnostic
   of severity *information* at the instrumented operation (source `oof-hbc`). The message names the entry of the
-  [instrumentation report](../../language-reference/book/hbc/report.html) (``runtime bounds check B0001 remains in `main`: index into `a` ``) and
-  lists its reasons and the hints how to make it static. A function without such diagnostics performs no runtime
+  [instrumentation report](../../language-reference/book/hbc/report.html) (``runtime check B0001 in `main`: index into `a`, and the compiler cannot
+  prove that the index is smaller than the length``); the hover at the operation lists what is checked, why it
+  cannot be proven and how to remove it, and the related locations of the entry are related information. A function without such diagnostics performs no runtime
   checks; this is the editor view of driving a program to [static mode](../../language-reference/book/hbc/static-mode.html).
 
 Bookkeeping and blocking operations that remain are shown the same way; entries of `unsafe` contexts are not shown.
+
+Editors show the message of a diagnostic in the hover as plain text, next to the hover of the server. So that
+nothing is shown twice, the notes of a diagnostic go where they are shown once: a diagnostic whose notes the hover
+shows (a remaining runtime check) has only its headline as message, and the hover shows the notes as a formatted
+list without repeating the headline; the hover does not show errors and warnings, so their notes stay part of the
+message. The Problems panel shows the headlines and related locations.
 
 The server runs the pipeline through hybrid borrow checking with the default options of `oofc check` (optimized
 analysis, no `--static`); declared `@static` and `@strict` modes apply, so residual checks they forbid appear as
@@ -67,7 +74,8 @@ functions and of their instances refer to the generic definitions.
   (`u0 mut.shift(i32 d)`), the kind of a type (`@copy struct Point(i32 x, i32 y)`, `affine struct`, `@linear struct`,
   `@copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
   (*field* in `Point`) and its doc comment (the `///` lines before the declaration). At an operation with a
-  remaining runtime check, the hover also shows the entry of the instrumentation report with its reasons and hints.
+  remaining runtime check, the hover also shows the reasons and hints of the entry of the instrumentation report (its
+  headline is the message of the diagnostic there).
   Types are shown under the names of the type aliases of the module (`Text t` for `use [char] as Text`); the hover of
   an alias shows its declaration and, if the declaration names another alias, the expanded type
   (`use Text as Name // = [char]`).

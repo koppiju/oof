@@ -228,10 +228,13 @@ fn remaining_runtime_checks_are_reported() {
     let message = d["message"].as_str().unwrap();
     let headline = "runtime check B0001 in `main`: index into `a`, and the compiler cannot prove that the index is \
                     smaller than the length";
-    assert!(message.starts_with(headline), "{message}");
-    assert!(message.contains("What is checked: before the element is accessed"), "{message}");
-    assert!(message.contains("Why it can't be proven: the index is computed at run time"), "{message}");
-    assert!(message.contains("How to remove it: iterate with `for x in a`"), "{message}");
+    // only the headline: the hover shows the details, and editors show the message in the hover too
+    assert_eq!(message, headline);
+    let hover = client.hover(&main, text, "a[i]", 0).unwrap();
+    assert!(!hover.contains("runtime check B0001"), "the headline is not repeated: {hover}");
+    assert!(hover.contains("- What is checked: before the element is accessed"), "{hover}");
+    assert!(hover.contains("- Why it can't be proven: the index is computed at run time"), "{hover}");
+    assert!(hover.contains("- How to remove it: iterate with `for x in a`"), "{hover}");
     client.shutdown();
 }
 
@@ -458,8 +461,9 @@ fn scope_end_checks_point_at_the_closing_brace() {
     let check = diagnostics.iter().find(|d| d["message"].as_str().unwrap().contains("check L0002")).expect("the check");
     assert_eq!(check["range"]["start"], json!({ "line": 7, "character": 4 }), "{check}");
     assert_eq!(check["range"]["end"], json!({ "line": 7, "character": 5 }), "{check}");
-    let message = check["message"].as_str().unwrap();
-    assert!(message.contains("fields of the objects `tail` owns can hold links to `head`"), "{message}");
+    // the explanation is in the hover at the brace, not in the message
+    let hover = client.hover(&main, text, "}\n    0", 0).unwrap();
+    assert!(hover.contains("fields of the objects `tail` owns can hold links to `head`"), "{hover}");
     let related: Vec<(u64, String)> = check["relatedInformation"]
         .as_array()
         .unwrap()
@@ -576,7 +580,7 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     assert!(px.contains("&i32 px"), "{px}");
     // the bounds check that remains at `a[i]`
     let index = client.hover(&main, text, "a[i]", 0).unwrap();
-    assert!(index.contains("runtime check B0001 in `main`"), "{index}");
+    assert!(index.contains("What is checked:"), "{index}");
     assert!(index.contains("How to remove it: iterate with `for x in a`"), "{index}");
     // no name and no check: no hover
     assert_eq!(client.hover(&main, text, "{\n    a :=", 0), None);

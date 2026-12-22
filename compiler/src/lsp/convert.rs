@@ -74,6 +74,14 @@ impl DiagSource {
             DiagSource::Hbc => "oof-hbc",
         }
     }
+
+    /// Whether the hover at the diagnostic shows its notes (see `FileView::hover`). Editors show a diagnostic's
+    /// message in the hover as plain text next to the server's hover, so the message of such a diagnostic is only its
+    /// headline, and the notes are shown once, formatted, by the hover; the notes of the other diagnostics are part
+    /// of their message, so that nothing is lost.
+    pub fn notes_in_hover(self) -> bool {
+        self == DiagSource::Hbc
+    }
 }
 
 /// The file of one module as the editor shows it.
@@ -125,7 +133,7 @@ impl<'p> ProgramFiles<'p> {
     }
 
     /// The LSP form of `d` with the URI of its file: labels become related information, notes are appended to the
-    /// message. `None` if `d` is located in a library module or a module without a file: the editor shows the
+    /// message unless the hover shows them ([`DiagSource::notes_in_hover`]). `None` if `d` is located in a library module or a module without a file: the editor shows the
     /// library's files for reading only, so they get no diagnostics (labels located there are kept).
     pub fn diagnostic(&self, d: &Diag, source: DiagSource) -> Option<(Url, Diagnostic)> {
         if self.file(d.module)?.library {
@@ -140,7 +148,8 @@ impl<'p> ProgramFiles<'p> {
                 Some(DiagnosticRelatedInformation { location, message: l.msg.clone() })
             })
             .collect();
-        let message = std::iter::once(d.msg.as_str()).chain(d.notes.iter().map(String::as_str)).collect::<Vec<_>>();
+        let notes = d.notes.iter().filter(|_| !source.notes_in_hover()).map(String::as_str);
+        let message = std::iter::once(d.msg.as_str()).chain(notes).collect::<Vec<_>>();
         let diagnostic = Diagnostic {
             range: location.range,
             severity: Some(severity(d.severity)),

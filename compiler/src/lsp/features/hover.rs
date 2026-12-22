@@ -21,7 +21,13 @@ impl FileView<'_> {
     pub fn hover(&self, position: Position) -> Option<Hover> {
         let offset = self.offset(position)?;
         let symbol = self.table().at(self.module, offset).filter(|(_, name)| !self.operator_after(*name, offset));
-        let residual: Vec<&Diag> = self.analysis.residual.iter().filter(|d| self.covers(d, offset)).collect();
+        let residual: Vec<(String, Span)> = self
+            .analysis
+            .residual
+            .iter()
+            .filter(|d| self.covers(d, offset))
+            .filter_map(|d| Some((residual_text(d)?, d.span)))
+            .collect();
         let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
         let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span));
         let release = self.error_release_at(offset);
@@ -29,14 +35,14 @@ impl FileView<'_> {
         let mut sections: Vec<String> = syntax.iter().map(|(text, _)| text.clone()).collect();
         sections.extend(symbol.iter().map(|(id, span)| self.symbol_text(*id, *span)));
         sections.extend(element.iter().map(|(text, _)| text.clone()));
-        sections.extend(residual.iter().map(|d| residual_text(d)));
+        sections.extend(residual.iter().map(|(text, _)| text.clone()));
         sections.extend(release.iter().map(|(text, _)| text.clone()));
         sections.extend(implicit.iter().map(|(text, _)| text.clone()));
         if sections.is_empty() {
             return None;
         }
         let span = syntax.map(|(_, span)| span).or(symbol.map(|(_, span)| span)).or(element.map(|(_, span)| span));
-        let span = span.or_else(|| residual.first().map(|d| d.span)).or(release.map(|(_, span)| span));
+        let span = span.or_else(|| residual.first().map(|(_, span)| *span)).or(release.map(|(_, span)| span));
         let span = span.or(implicit.map(|(_, span)| span))?;
         let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };
         Some(Hover { contents: HoverContents::Markup(contents), range: self.range(span) })
@@ -106,10 +112,12 @@ impl FileView<'_> {
     }
 }
 
-/// The hover text of a runtime operation that remains: the report entry with its reasons and hints.
-fn residual_text(d: &Diag) -> String {
-    let notes = d.notes.iter().map(|n| format!("\n- {n}")).collect::<String>();
-    format!("**{}**{notes}", d.msg)
+/// The hover text of a runtime operation that remains: the reasons and hints of its report entry, one item each. The
+/// headline is left out: the editor shows it already, as the message of the diagnostic at the operation (whose
+/// notes are therefore not part of the message, see `DiagSource::notes_in_hover`). `None` without notes.
+fn residual_text(d: &Diag) -> Option<String> {
+    let items: Vec<String> = d.notes.iter().map(|n| format!("- {n}")).collect();
+    (!items.is_empty()).then(|| items.join("\n"))
 }
 
 fn kind_name(kind: SymbolKind) -> &'static str {
