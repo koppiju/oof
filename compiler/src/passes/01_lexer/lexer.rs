@@ -726,49 +726,18 @@ impl<'a> Lexer<'a> {
         self.push(kind, lo);
     }
 
+    /// A number literal: an integer (`42`, `0xff`, `1_000u64`) or a float (`1.5`, `2e10`, `3f32`), or the index of
+    /// a tuple element after `.`.
     fn number(&mut self) {
         let lo = self.pos;
         if self.after_dot() {
             self.element_index(lo);
             return;
         }
-        let radix = match (self.peek(0), self.peek(1)) {
-            (Some(b'0'), Some(b'x')) => 16,
-            (Some(b'0'), Some(b'b')) => 2,
-            (Some(b'0'), Some(b'o')) => 8,
-            _ => 10,
-        };
-        if radix != 10 {
-            self.pos += 2;
-        }
-
+        let radix = self.radix_prefix();
         let digits = self.digits(radix);
-        let mut is_float = false;
         let mut text = digits.clone();
-
-        if radix == 10 {
-            // fraction: only if a digit follows the dot (so that `0..10` and `x.0.f` work)
-            if self.peek(0) == Some(b'.') && self.peek(1).is_some_and(|c| c.is_ascii_digit()) {
-                self.pos += 1;
-                is_float = true;
-                text.push('.');
-                text.push_str(&self.digits(10));
-            }
-            // exponent
-            if matches!(self.peek(0), Some(b'e' | b'E')) {
-                let sign = matches!(self.peek(1), Some(b'+' | b'-'));
-                let digit_at = if sign { 2 } else { 1 };
-                if self.peek(digit_at).is_some_and(|c| c.is_ascii_digit()) {
-                    is_float = true;
-                    text.push('e');
-                    if sign {
-                        text.push(self.peek(1).unwrap() as char);
-                    }
-                    self.pos += digit_at;
-                    text.push_str(&self.digits(10));
-                }
-            }
-        }
+        let has_float_part = radix == 10 && self.float_part(&mut text);
 
         if digits.is_empty() {
             self.error(
@@ -787,51 +756,84 @@ impl<'a> Lexer<'a> {
         } else {
             None
         };
-
-        let float_suffix = match suffix {
-            Some("f32") => Some(Some(FloatSuffix::F32)),
-            Some("f64") => Some(Some(FloatSuffix::F64)),
-            _ => None,
-        };
-
-        if is_float || (float_suffix.is_some() && radix == 10) {
-            let suffix = match (suffix, float_suffix) {
-                (None, _) => None,
-                (Some(_), Some(s)) => s,
+        let float_suffix = suffix.and_then(float_suffix);
+        if has_float_part || (float_suffix.is_some() && radix == 10) {
+            match (suffix, float_suffix) {
                 (Some(s), None) => {
-                    self.error(
-                        format!("invalid suffix '{}' for a floating point literal", s),
-                        suffix_lo,
-                        self.pos,
-                        "use the suffix `f32` or `f64`",
-                    );
-                    self.push(TokenKind::Error, lo);
-                    return;
+                    self.invalid_suffix(lo, suffix_lo, s, "a floating point", "use the suffix `f32` or `f64`");
                 }
-            };
-            let value = text.parse::<f64>().unwrap_or(f64::INFINITY);
-            self.push(TokenKind::Float { value, suffix }, lo);
+                _ => self.float_literal(lo, &text, float_suffix),
+            }
             return;
         }
+        match suffix.map(|s| (s, int_suffix(s))) {
+            Some((s, None)) => self.invalid_suffix(
+                lo,
+                suffix_lo,
+                s,
+                "an integer",
+                "use an integer type as suffix, e.g. `u8`, `i32` or `usize`",
+            ),
+            suffix => self.int_literal(lo, &digits, radix, suffix.and_then(|(_, s)| s)),
+        }
+    }
 
-        let suffix = match suffix {
-            None => None,
-            Some(s) => match int_suffix(s) {
-                Some(s) => Some(s),
-                None => {
-                    self.error(
-                        format!("invalid suffix '{}' for an integer literal", s),
-                        suffix_lo,
-                        self.pos,
-                        "use an integer type as suffix, e.g. `u8`, `i32` or `usize`",
-                    );
-                    self.push(TokenKind::Error, lo);
-                    return;
-                }
-            },
+    /// Consumes a radix prefix (`0x`, `0b`, `0o`) and returns the radix (10 without prefix).
+    fn radix_prefix(&mut self) -> u32 {
+        let radix = match (self.peek(0), self.peek(1)) {
+            (Some(b'0'), Some(b'x')) => 16,
+            (Some(b'0'), Some(b'b')) => 2,
+            (Some(b'0'), Some(b'o')) => 8,
+            _ => 10,
         };
+        if radix != 10 {
+            self.pos += 2;
+        }
+        radix
+    }
 
-        match u64::from_str_radix(&digits, radix) {
+    /// Consumes the fraction and exponent of a decimal literal, appending them to `text`; whether there was any.
+    /// A fraction needs a digit after the dot (so that `0..10` and `x.0.f` work), an exponent a digit after `e`/`e±`.
+    fn float_part(&mut self, text: &mut String) -> bool {
+        let mut is_float = false;
+        if self.peek(0) == Some(b'.') && self.peek(1).is_some_and(|c| c.is_ascii_digit()) {
+            self.pos += 1;
+            is_float = true;
+            text.push('.');
+            text.push_str(&self.digits(10));
+        }
+        if matches!(self.peek(0), Some(b'e' | b'E')) {
+            let sign = matches!(self.peek(1), Some(b'+' | b'-'));
+            let digit_at = if sign { 2 } else { 1 };
+            if self.peek(digit_at).is_some_and(|c| c.is_ascii_digit()) {
+                is_float = true;
+                text.push('e');
+                if sign {
+                    text.push(self.peek(1).unwrap() as char);
+                }
+                self.pos += digit_at;
+                text.push_str(&self.digits(10));
+            }
+        }
+        is_float
+    }
+
+    /// Reports the suffix `suffix` (at `suffix_lo..pos`) as invalid for `literal` literals of the number at `lo`.
+    fn invalid_suffix(&mut self, lo: usize, suffix_lo: usize, suffix: &str, literal: &str, hint: &'static str) {
+        let msg = format!("invalid suffix '{suffix}' for {literal} literal");
+        self.error(msg, suffix_lo, self.pos, hint);
+        self.push(TokenKind::Error, lo);
+    }
+
+    /// A float literal with the digits `text` (out-of-range values become infinity).
+    fn float_literal(&mut self, lo: usize, text: &str, suffix: Option<FloatSuffix>) {
+        let value = text.parse::<f64>().unwrap_or(f64::INFINITY);
+        self.push(TokenKind::Float { value, suffix }, lo);
+    }
+
+    /// An integer literal with the digits `digits` in `radix`; values above `u64::MAX` are reported.
+    fn int_literal(&mut self, lo: usize, digits: &str, radix: u32, suffix: Option<IntSuffix>) {
+        match u64::from_str_radix(digits, radix) {
             Ok(value) => self.push(TokenKind::Int { value, suffix }, lo),
             Err(_) => {
                 self.error(
@@ -1022,6 +1024,15 @@ impl<'a> Lexer<'a> {
             valid = false;
         }
         self.push(if valid { TokenKind::Str(bytes) } else { TokenKind::Error }, lo);
+    }
+}
+
+/// The float type named by a literal suffix (`f32`, `f64`).
+fn float_suffix(s: &str) -> Option<FloatSuffix> {
+    match s {
+        "f32" => Some(FloatSuffix::F32),
+        "f64" => Some(FloatSuffix::F64),
+        _ => None,
     }
 }
 
