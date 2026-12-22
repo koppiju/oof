@@ -645,53 +645,67 @@ impl Job {
     /// Applies the command line option `flag`, one of the options of [`USAGE`] except `-o`. Returns `Ok(false)` if
     /// `flag` is no such option, and the error message if its value is unknown.
     pub fn apply_flag(&mut self, flag: &str) -> Result<bool, String> {
-        match flag {
-            "--report" | "--report=text" => self.report = Some(report::Format::Text),
-            "--report=all" => {
-                self.report = Some(report::Format::Text);
+        if let Some(format) = report_format(flag) {
+            self.report = Some(format);
+            if flag == "--report=all" {
                 self.options.report_explicit = true;
             }
-            "--report=json" => self.report = Some(report::Format::Json),
-            "--report=waits" => self.report = Some(report::Format::Sites(Capability::NoWait)),
-            "--report=panics" => self.report = Some(report::Format::Sites(Capability::NoPanic)),
-            "--report=allocs" => self.report = Some(report::Format::Sites(Capability::NoAlloc)),
-            "--report=termination" => self.report = Some(report::Format::Termination { json: false }),
-            "--report=termination-json" => self.report = Some(report::Format::Termination { json: true }),
-            "-g" | "--debug-info" => self.options.debug_info = true,
-            "--hbc=full" => self.options.hbc = HbcMode::Full,
-            "--hbc=optimized" | "--hbc=opt" => self.options.hbc = HbcMode::Optimized,
-            "--strict" => self.options.static_mode = self.options.static_mode.max(StaticMode::Strict),
-            "--static" => self.options.request_static(StaticCategories::default()),
-            "--static-stack" => self.options.request_static(StaticCategories::default().with(StaticCategory::Stack)),
-            "--no-arith-report" => self.options.no_arith_report = true,
+            return Ok(true);
+        }
+        if self.apply_switch(flag) {
+            return Ok(true);
+        }
+        self.apply_valued_flag(flag)
+    }
+
+    /// Applies an option without a value of its own (`--strict`, `--no-pins`, `--solver=z3`); whether `flag` is one.
+    fn apply_switch(&mut self, flag: &str) -> bool {
+        let options = &mut self.options;
+        match flag {
+            "-g" | "--debug-info" => options.debug_info = true,
+            "--hbc=full" => options.hbc = HbcMode::Full,
+            "--hbc=optimized" | "--hbc=opt" => options.hbc = HbcMode::Optimized,
+            "--strict" => options.static_mode = options.static_mode.max(StaticMode::Strict),
+            "--static" => options.request_static(StaticCategories::default()),
+            "--static-stack" => options.request_static(StaticCategories::default().with(StaticCategory::Stack)),
+            "--no-arith-report" => options.no_arith_report = true,
+            "--no-cycle-checks" => options.no_cycle_checks = true,
+            "--no-atomic-locks" => options.no_atomic_locks = true,
+            "--warnings=error" => self.deny_warnings = true,
+            "--warnings=warn" => self.deny_warnings = false,
+            "--time-passes" => self.time_passes = true,
+            "--no-count-fusion" => options.no_count_fusion = true,
+            "--no-pins" => options.no_pins = true,
+            "--no-thread-locals" => options.no_thread_locals = true,
+            "--no-untaken-counts" => options.no_untaken_counts = true,
+            "--no-unread-counts" => options.no_unread_counts = true,
+            "--error-traces" => options.no_error_traces = false,
+            "--no-error-traces" => options.no_error_traces = true,
+            "--no-object-invariants" => options.no_object_invariants = true,
+            "--no-start-roots" => options.no_start_roots = true,
+            "--runtime-asserts" => options.runtime_asserts = true,
+            "--no-empty-slots" => options.no_empty_slots = true,
+            "--solver=z3" => options.solver.enabled = true,
+            "--solver=none" => options.solver.enabled = false,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Applies an option of the form `--name=value` whose value is checked; `Ok(false)` if `flag` is no such option.
+    fn apply_valued_flag(&mut self, flag: &str) -> Result<bool, String> {
+        let options = &mut self.options;
+        match flag {
             _ if let Some(list) = flag.strip_prefix("--static=") => {
                 let categories = StaticCategories::parse(list).ok_or_else(|| {
                     let expected = StaticCategories::EXPECTED;
                     format!("error: unknown category of static mode in `{flag}` (expected {expected})")
                 })?;
-                self.options.request_static(categories);
+                options.request_static(categories);
             }
-            "--no-cycle-checks" => self.options.no_cycle_checks = true,
-            "--no-atomic-locks" => self.options.no_atomic_locks = true,
-            "--warnings=error" => self.deny_warnings = true,
-            "--warnings=warn" => self.deny_warnings = false,
-            "--time-passes" => self.time_passes = true,
-            "--no-count-fusion" => self.options.no_count_fusion = true,
-            "--no-pins" => self.options.no_pins = true,
-            "--no-thread-locals" => self.options.no_thread_locals = true,
-            "--no-untaken-counts" => self.options.no_untaken_counts = true,
-            "--no-unread-counts" => self.options.no_unread_counts = true,
-            "--error-traces" => self.options.no_error_traces = false,
-            "--no-error-traces" => self.options.no_error_traces = true,
-            "--no-object-invariants" => self.options.no_object_invariants = true,
-            "--no-start-roots" => self.options.no_start_roots = true,
-            "--runtime-asserts" => self.options.runtime_asserts = true,
-            "--no-empty-slots" => self.options.no_empty_slots = true,
-            "--solver=z3" => self.options.solver.enabled = true,
-            "--solver=none" => self.options.solver.enabled = false,
             _ if let Some(n) = flag.strip_prefix("--solver-rlimit=") => {
                 let default = SolverSettings::DEFAULT_RLIMIT;
-                self.options.solver.rlimit = n.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                options.solver.rlimit = n.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
                     format!("error: the resource limit in `{flag}` is not a positive number (the default is {default})")
                 })?;
             }
@@ -713,32 +727,30 @@ impl Job {
                 })?;
             }
             _ if let Some(name) = flag.strip_prefix("--ownership-repr=") => {
-                self.options.ownership_repr = OwnershipRepr::from_name(name).ok_or_else(|| {
-                    let names: Vec<String> = OwnershipRepr::names().map(|n| format!("`{n}`")).collect();
-                    let names = names.join(", ");
+                options.ownership_repr = OwnershipRepr::from_name(name).ok_or_else(|| {
+                    let names = quoted_names(OwnershipRepr::names());
                     format!("error: unknown ownership representation in `{flag}` (expected one of {names})")
                 })?;
             }
             _ if let Some(name) = flag.strip_prefix("--mirror-tier=") => {
-                self.options.mirror_tier = MirrorTier::from_name(name).ok_or_else(|| {
-                    let names: Vec<String> = MirrorTier::names().map(|n| format!("`{n}`")).collect();
-                    format!("error: unknown mirror tier in `{flag}` (expected one of {})", names.join(", "))
+                options.mirror_tier = MirrorTier::from_name(name).ok_or_else(|| {
+                    let names = quoted_names(MirrorTier::names());
+                    format!("error: unknown mirror tier in `{flag}` (expected one of {names})")
                 })?;
             }
             _ if let Some(name) = flag.strip_prefix("--halts=") => {
-                self.options.halts = HaltsMode::from_name(name).ok_or_else(|| {
-                    let names: Vec<String> = HaltsMode::NAMES.iter().map(|(n, _)| format!("`{n}`")).collect();
-                    format!("error: unknown mode in `{flag}` (expected one of {})", names.join(", "))
+                options.halts = HaltsMode::from_name(name).ok_or_else(|| {
+                    let names = quoted_names(HaltsMode::NAMES.iter().map(|(n, _)| *n));
+                    format!("error: unknown mode in `{flag}` (expected one of {names})")
                 })?;
             }
             _ if let Some(name) = flag.strip_prefix("--backend=") => {
-                self.options.backend =
+                options.backend =
                     Backend::from_name(name).ok_or_else(|| format!("error: unknown backend `{name}` (c, llvm)"))?;
             }
             _ if let Some(name) = flag.strip_prefix("--metadata=") => {
-                self.options.metadata = Metadata::from_name(name).ok_or_else(|| {
-                    let names: Vec<String> = Metadata::names().map(|n| format!("`{n}`")).collect();
-                    let names = names.join(", ");
+                options.metadata = Metadata::from_name(name).ok_or_else(|| {
+                    let names = quoted_names(Metadata::names());
                     format!("error: unknown metadata location in `{flag}` (expected one of {names})")
                 })?;
             }
@@ -746,6 +758,25 @@ impl Job {
         }
         Ok(true)
     }
+}
+
+/// The report format that the option `flag` selects, if it is one of the `--report` options.
+fn report_format(flag: &str) -> Option<report::Format> {
+    Some(match flag {
+        "--report" | "--report=text" | "--report=all" => report::Format::Text,
+        "--report=json" => report::Format::Json,
+        "--report=waits" => report::Format::Sites(Capability::NoWait),
+        "--report=panics" => report::Format::Sites(Capability::NoPanic),
+        "--report=allocs" => report::Format::Sites(Capability::NoAlloc),
+        "--report=termination" => report::Format::Termination { json: false },
+        "--report=termination-json" => report::Format::Termination { json: true },
+        _ => return None,
+    })
+}
+
+/// The names of the accepted values of an option, each in backticks, separated by commas: "`a`, `b`, `c`".
+fn quoted_names<'n>(names: impl Iterator<Item = &'n str>) -> String {
+    names.map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
 }
 
 /// What the option `--link-lib` or `--link-search` takes, for its usage error.
