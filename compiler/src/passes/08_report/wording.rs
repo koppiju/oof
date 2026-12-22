@@ -458,41 +458,7 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
     let has = |k: ReasonKind| reasons.iter().any(|r| r.kind == k);
     let mut out: Vec<&str> = Vec::new();
     match kind {
-        RtKind::LifetimeCheck => {
-            // what an invariant that does not hold everywhere would have shown can be stated at the check
-            out.extend(reasons.iter().filter_map(|r| Some(r.remedy.as_ref()?.hint.as_str())));
-            if has(ReasonKind::StoredLink) {
-                out.push(
-                    "clear the links into the object before it is destroyed (for example, set \
-                     the `prev` fields that point to it to `none`), test that an optional is `none` before \
-                     overwriting it, or keep the linked objects in one destruction group.",
-                );
-            }
-            if has(ReasonKind::Removal) {
-                out.push(
-                    "to refuse the removal of a linked object instead of stopping, test it first \
-                     (`if !unlinked(*a[i]) { return false }`): the check stays, but it no longer fails.",
-                );
-            }
-            if has(ReasonKind::HeapTarget) {
-                out.push(
-                    "use the link before anything can destroy the object it points into, or let a local variable \
-                     of this function own the object: the compiler follows links into storage that its local \
-                     variables own.",
-                );
-            }
-            if has(ReasonKind::Loop) || has(ReasonKind::PathJoin) {
-                out.push(
-                    "a link ends at its last use: use the link only before the destruction, on every path to it.",
-                );
-            }
-            if has(ReasonKind::UnknownCallee) {
-                out.push("do not pass the link to function pointers or extern functions.");
-            }
-            if has(ReasonKind::MetadataUse) {
-                out.push("make the access or ownership checks on the variable static first.");
-            }
-        }
+        RtKind::LifetimeCheck => out.extend(lifetime_hints(reasons)),
         RtKind::RelocationCheck => {
             if has(ReasonKind::Loop) || has(ReasonKind::PathJoin) || has(ReasonKind::HeldLink) {
                 out.push(
@@ -572,6 +538,46 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
         ),
     }
     out.into_iter().map(str::to_string).collect()
+}
+
+/// The hints for a lifetime check: the remedies its reasons carry, then one hint per kind of reason.
+fn lifetime_hints(reasons: &[Reason]) -> Vec<&str> {
+    let has = |k: ReasonKind| reasons.iter().any(|r| r.kind == k);
+    let mut out: Vec<&str> = Vec::new();
+    // what an invariant that does not hold everywhere would have shown can be stated at the check
+    out.extend(reasons.iter().filter_map(|r| Some(r.remedy.as_ref()?.hint.as_str())));
+    if has(ReasonKind::StoredLink) {
+        out.push(
+            "clear the links into the object before it is destroyed (for example, set \
+             the `prev` fields that point to it to `none`), test that an optional is `none` before \
+             overwriting it, or keep the linked objects in one destruction group.",
+        );
+    }
+    if has(ReasonKind::Removal) {
+        out.push(
+            "to refuse the removal of a linked object instead of stopping, test it first \
+             (`if !unlinked(*a[i]) { return false }`): the check stays, but it no longer fails.",
+        );
+    }
+    if has(ReasonKind::HeapTarget) {
+        out.push(
+            "use the link before anything can destroy the object it points into, or let a local variable \
+             of this function own the object: the compiler follows links into storage that its local \
+             variables own.",
+        );
+    }
+    if has(ReasonKind::Loop) || has(ReasonKind::PathJoin) {
+        out.push(
+            "a link ends at its last use: use the link only before the destruction, on every path to it.",
+        );
+    }
+    if has(ReasonKind::UnknownCallee) {
+        out.push("do not pass the link to function pointers or extern functions.");
+    }
+    if has(ReasonKind::MetadataUse) {
+        out.push("make the access or ownership checks on the variable static first.");
+    }
+    out
 }
 
 #[cfg(test)]
