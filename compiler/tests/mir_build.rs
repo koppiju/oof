@@ -166,6 +166,69 @@ fn#5(_1: struct#2) -> i32 {
     );
 }
 
+/// Moving out of the target of an optional owner takes the owner into a temporary first (leaving `none`): the move
+/// out of its target is tracked, so the temporary ends as a shell and the optional, now `none`, destroys nothing.
+/// Moving out of the target in place left the optional destroying the target a second time.
+#[test]
+fn moving_out_of_an_optional_owner_target_takes_the_owner() {
+    snapshot(
+        "struct T(i64 v)\nstruct H(i64 value, ?&mut T link)\n\
+         i64 f(*mut H h) {\n mut ?*mut H first = none\n first = h\n value, _ := *first?!\n value\n}\nu8 main() { 0 }",
+        "f",
+        r#"
+fn#5(_1: *struct#2) -> i64 {
+    let _0: i64;
+    let _2: u0;
+    let mut _3: ?*struct#2; // first
+    let _4: ?*struct#2;
+    let _5: u1;
+    let _6: *struct#2;
+    let _7: struct#2;
+    let _8: i64; // value
+    let _9: ?&mut struct#0;
+    bb0: {
+        rt o0001 set_parent(_1, none);
+        StorageLive(_3);
+        _3 = const none;
+        StorageLive(_4);
+        _4 = some(move _1);
+        _3 = move _4;
+        StorageDead(_4);
+        StorageLive(_5);
+        _5 = is_some(_3);
+        if copy _5 -> [true: bb1, false: bb2];
+    }
+    bb1: {
+        StorageLive(_6);
+        _6 = move (_3 as some);
+        SetNone(_3);
+        StorageLive(_7);
+        DestroyGroup([storage((*_6))], check L0001);
+        _7 = move (*_6);
+        StorageLive(_8);
+        _8 = copy _7.0;
+        StorageLive(_9);
+        _9 = move _7.1;
+        DestroyGroup([_9]);
+        StorageDead(_9);
+        StorageDead(_7);
+        DestroyGroup([shell(_6)], check L0002);
+        StorageDead(_6);
+        StorageDead(_5);
+        _0 = copy _8;
+        StorageDead(_8);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+    bb2: {
+        panic("unwrapped none");
+    }
+}
+"#,
+    );
+}
+
 #[test]
 fn conditional_move_uses_a_drop_flag() {
     snapshot(

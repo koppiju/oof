@@ -33,6 +33,12 @@ are still initialized are destroyed, and the allocation itself is freed. Freeing
 [lifetime check](../hbc/lifetime.md) like any destruction: a link into the allocation that is still alive at that
 point is an error (see [Destruction](../hbc/destruction.md#partially-moved-objects)).
 
+Moving out of the target of an **optional owner** (`T x = *o?!`, `a, b := *o?!`, `x := (*o?!).f`) takes the owner out
+of the optional first, which leaves `o` holding `none` (wherever `o` is: a variable, a field, the target of another
+owner, or a place reached through a mutable link, where taking an optional is allowed). The move then works as for a
+plain owner: the rest of the target is destroyed and the allocation freed when the moved-out owner ends, at the end of
+the statement.
+
 ### Moves out of linked places
 
 The compiler tracks the moved-out state of a place, but not of the links that may point to it. A link to a moved-out

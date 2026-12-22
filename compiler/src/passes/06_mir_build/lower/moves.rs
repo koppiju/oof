@@ -3,6 +3,8 @@
 //!
 //! - a place reached through an *immutable* link (or slice, or raw pointer) cannot be moved out of at all;
 //! - an optional (or the payload of one) reached through a mutable link is *taken*: it is left `none`;
+//! - a move out of the target of an optional owner (`*o?!`, `(*o?!).f`) takes the owner out of the optional first
+//!   (leaving `none`) and moves out of the target of the taken owner, a tracked temporary;
 //! - no other value reached through a link can be moved out (D14), a non-optional field of a struct neither (since
 //!   0.0.6; before, its availability was tracked at run time by the checks `I`): the place would be left moved-out
 //!   where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead, and an optional field
@@ -110,6 +112,9 @@ impl Builder<'_, '_> {
             return Operand::Copy(p);
         }
         self.check_guard_access(&p, GuardAccess::Move);
+        if let Some(rebased) = self.take_optional_owner(&p) {
+            return self.transfer(rebased, ty, unpacking);
+        }
         match self.move_kind(&p, ty, unpacking) {
             Err(f) => {
                 self.report_forbidden(&p, f);
@@ -130,6 +135,32 @@ impl Builder<'_, '_> {
                 Operand::Move(Place::local(t))
             }
         }
+    }
+
+    /// For a move out of (a part of) the target of an optional owner, `*o?!` or `(*o?!).f`: takes the owner out of
+    /// the optional into a temporary, leaving `none`, and returns the moved place rebased onto the temporary's
+    /// target. The payload of an optional is not a tracked place, so a move out of the target in place would go
+    /// unnoticed by drop elaboration: the optional would destroy the target again later (releasing its links twice,
+    /// or destroying a moved-out owner). The temporary is a local owner, so the move out of its target is tracked
+    /// and the temporary ends as a shell whose storage is checked and freed. `None` if `p` is not such a place or
+    /// the owner cannot be taken (the move out of `p` is then judged as it is).
+    fn take_optional_owner(&mut self, p: &Place) -> Option<Place> {
+        if p.global.is_some() {
+            return None;
+        }
+        let explicit = self.tcx.explicit_derefs(&self.body.locals, p);
+        let k = explicit.projection.windows(2).position(|w| w == [Projection::Payload, Projection::Deref])?;
+        let owner = Place { local: explicit.local, projection: explicit.projection[..=k].to_vec(), global: None };
+        let owner_ty = self.tcx.place_ty_id(&self.body.locals, &owner)?;
+        if !matches!(self.kind(owner_ty), TyKind::Owner { .. })
+            || !matches!(self.move_kind(&owner, owner_ty, false), Ok(MoveOut::Take))
+        {
+            return None;
+        }
+        let Operand::Move(taken) = self.transfer(owner, owner_ty, false) else { return None };
+        let mut projection = taken.projection;
+        projection.extend_from_slice(&explicit.projection[k + 1..]);
+        Some(Place { local: taken.local, projection, global: None })
     }
 
     /// Reports the forbidden transfer out of `p`, with the declarations involved.
