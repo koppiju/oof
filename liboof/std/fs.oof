@@ -12,8 +12,8 @@ use sal.fs
 use sal.fs::{ OpenFlags }
 
 /// From `sal.fs`: `File`, an open file (`read`, `write`, `read_at`, `write_at`, `seek`, `position`, `set_len`,
-/// `sync`, `sync_data`, `metadata`, `set_permissions`, `try_close` and `drop`; `close`, `read_text`, ... are added
-/// here); `FsErr`, why a file system operation failed; `Metadata`, the `size`, `kind`, `permissions`, `modified_s`
+/// `sync`, `sync_data`, `metadata`, `set_permissions`, `try_clone`, `try_close` and `drop`; `close`, `clone`,
+/// `read_text`, ... are added here); `FsErr`, why a file system operation failed; `Metadata`, the `size`, `kind`, `permissions`, `modified_s`
 /// and `modified_ns` of a file; `Kind`, what a path names (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position
 /// for `File::seek`; `Permissions`, who may read, write and execute a file (`Permissions::from_mode(0o644)`,
 /// `p.readonly()`), with `Who`, the classes of users.
@@ -61,6 +61,12 @@ impl File {
     /// closing fails, which rarely happens but means that written data may be lost (`try_close` returns the
     /// error instead; `drop` ignores it).
     pub u0 close(Self f) { f->try_close()!! }
+
+    /// A second handle to the same open file, which must be closed as well: both share the position and the open
+    /// flags, and the file stays open until both are closed. Not the `Clone` trait: the handle is not an independent
+    /// copy, and `File` does not implement `Clone`. Panics if the system has no descriptor left (`try_clone` returns
+    /// the error instead).
+    pub File .clone() { this.try_clone()!! }
 
     /// The rest of the file, from its position to its end, as text (not checked to be UTF-8); the position is at
     /// the end afterwards. Panics if reading fails (`try_read_text` returns the error instead).

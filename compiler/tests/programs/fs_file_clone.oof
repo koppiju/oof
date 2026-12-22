@@ -1,0 +1,32 @@
+//@ run
+// `f.clone()` (D218): a second handle to the same open file, panicking on the rare failure (no descriptor left);
+// `try_clone` returns that error. Both handles share the position and must be closed. `File` is linear and does not
+// implement the `Clone` trait: the method is an ordinary one.
+use std.fs::{ File, FsErr, Path, Seek }
+use std.io
+
+u0 shared(Path p) !FsErr {
+    mut w := File::create(p)!
+    w.write_text("hello world")
+    w->close()
+    mut f := File::open(p)!
+    mut g := f.clone()
+    discard g.seek(Seek::Start(6))!
+    io::println(f"after seeking the clone: {f.read_text()}")
+    g->close()
+    mut h := f.try_clone()!
+    discard h.seek(Seek::Start(0))!
+    h->try_close()!
+    io::println(f"the original after closing both clones: {f.read_text()}")
+    f->close()
+}
+
+u8 main() {
+    Path p = "fs_file_clone.txt"
+    shared(p) catch e {
+        io::println(f"unexpected error {e}")
+        return 1
+    }
+    p.remove_file()!!
+    0
+}
