@@ -841,14 +841,7 @@ pub fn run(job: &Job) -> i32 {
 /// [`run`], whose passes are timed if timing is on ([`Job::time_passes`]).
 fn run_timed(job: &Job) -> i32 {
     let options = Options { binary: job.out.is_some(), ..job.options };
-    let checked = match check(&job.file, &job.deps, &DiskSources, options) {
-        Ok(checked) => checked,
-        Err(rejected) => {
-            print_diags(&rejected.program, &rejected.diags, job);
-            return 1;
-        }
-    };
-    print_diags(&checked.program, &checked.warnings, job);
+    let Some(checked) = check_job(job, options) else { return 1 };
     if job.deny_warnings && checked.warnings.iter().any(|d| d.severity == Severity::Warning) {
         eprintln!("error: the program has warnings, and `--warnings=error` makes them errors");
         return 1;
@@ -934,14 +927,7 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
 
 /// Checks the program of `job` and runs it in the interpreter with the command-line arguments `args`.
 fn interpret_job(job: &Job, args: Vec<String>) -> i32 {
-    let checked = match check(&job.file, &job.deps, &DiskSources, job.options) {
-        Ok(checked) => checked,
-        Err(rejected) => {
-            print_diags(&rejected.program, &rejected.diags, job);
-            return 1;
-        }
-    };
-    print_diags(&checked.program, &checked.warnings, job);
+    let Some(checked) = check_job(job, job.options) else { return 1 };
     // the playground (the WebAssembly build) must stop a runaway program; on the command line, Ctrl-C does
     let limits = crate::interpreter::Limits::default();
     let limits = if cfg!(target_os = "wasi") { limits } else { limits.unlimited_steps() };
@@ -1007,14 +993,7 @@ fn takes_value(option: &str) -> bool {
 /// selection names no test.
 pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
     let options = Options { tests: true, binary: true, ..job.options };
-    let checked = match check(&job.file, &job.deps, &DiskSources, options) {
-        Ok(checked) => checked,
-        Err(rejected) => {
-            print_diags(&rejected.program, &rejected.diags, job);
-            return 1;
-        }
-    };
-    print_diags(&checked.program, &checked.warnings, job);
+    let Some(checked) = check_job(job, options) else { return 1 };
     let exe = job.out.clone().unwrap_or_else(|| job.file.with_extension("test"));
     // without tests there is nothing to build (a library without `main` would not even link)
     if !checked.typed.tests.is_empty()
@@ -1026,6 +1005,21 @@ pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
     // a bare file name would be looked up in `PATH`
     let exe = std::path::absolute(&exe).unwrap_or(exe);
     testing::run_tests(&exe, &checked.program, &checked.typed, &checked.hbc.unproven_claims, selection)
+}
+
+/// Checks the program of `job` with `options` and prints its diagnostics (errors or warnings) to stderr; `None` if
+/// the program has errors.
+fn check_job(job: &Job, options: Options) -> Option<Checked> {
+    match check(&job.file, &job.deps, &DiskSources, options) {
+        Ok(checked) => {
+            print_diags(&checked.program, &checked.warnings, job);
+            Some(checked)
+        }
+        Err(rejected) => {
+            print_diags(&rejected.program, &rejected.diags, job);
+            None
+        }
+    }
 }
 
 /// Prints `diags` (each once) to stderr in the style of `job`.
