@@ -292,3 +292,23 @@ fn a_rotation_through_a_slot_link_keeps_the_parent_links() {
     let o = run(&tree("", main));
     assert!(checks(&o, "drop_left") >= 1, "a parent link may point into the destroyed subtree from outside");
 }
+
+/// The report of a check that stays names the invariant that would have proven it, the write that breaks it, and
+/// the `assume` that states what it would have shown.
+#[test]
+fn a_dropped_invariant_is_named_with_the_write_that_breaks_it() {
+    let steal = "u0 mut.steal(&mut List other) { this.tail = other.tail }";
+    let o = run(&list(steal, "mut m := List::empty()\nm.steal(&mut l)\nl.push(3)"));
+    let reasons: Vec<crate::datastructures::instrumentation::Reason> = o
+        .verdicts("push", RtKind::LifetimeCheck)
+        .into_iter()
+        .flat_map(|v| match v {
+            Verdict::Residual(reasons) => reasons,
+            _ => Vec::new(),
+        })
+        .collect();
+    let details: Vec<&str> = reasons.iter().map(|r| r.detail.as_str()).collect();
+    assert!(details.iter().any(|d| d.contains("the target of List.tail") && d.contains("in `steal` breaks it")), "{details:?}");
+    let hints: Vec<&str> = reasons.iter().filter_map(|r| Some(r.remedy.as_ref()?.hint.as_str())).collect();
+    assert!(hints.iter().any(|h| h.contains("`assume t.next == none`")), "{hints:?}");
+}

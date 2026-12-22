@@ -64,6 +64,11 @@
 //! premises about links in variables ([`window::Premises`]), which [`Candidates::proven_checks`] decides once the
 //! uncounted holders of the program are known.
 //!
+//! # Report
+//!
+//! A lifetime check that stays names the candidate that would have proven it, with the write after which it did
+//! not hold any more, and the `assume` that states what it would have shown ([`Candidates::advice`]).
+//!
 //! # Use
 //!
 //! The facts analysis ([`super::facts`]) holds the fact `Clean` from a sync point until the first statement for
@@ -81,9 +86,12 @@ use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, InstrId, Local, LocalDecl, Operand, Place, Projection, Rvalue, StatementKind,
     TerminatorKind,
 };
+use crate::datastructures::instrumentation::{Insertion, Remedy};
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
+use crate::utils::items;
 
 /// A field of a struct type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -159,6 +167,8 @@ pub(crate) struct Candidates {
     destructions: Vec<(InstrId, window::Premises)>,
     /// for destruction checks that are not proven: a stored link that may still point into the destroyed object
     hints: HashMap<InstrId, String>,
+    /// the candidates that do not hold, for the report ([`Candidates::advice`])
+    dropped: Vec<Dropped>,
     /// where the program stores links
     links: LinkClasses,
     /// the fields of all structs of the program by their type: what a link to storage of that type may point to
@@ -168,6 +178,26 @@ pub(crate) struct Candidates {
     types: std::rc::Rc<TypeMemo>,
     /// the assumed facts about locals
     contracts: Contracts,
+}
+
+/// A candidate that does not hold.
+#[derive(Debug, Clone)]
+struct Dropped {
+    candidate: Candidate,
+    /// what was not shown, and at which sync point of which function
+    why: String,
+    /// the last write before that sync point to a field the candidate speaks about, with its function
+    write: Option<(DefId, Span)>,
+    /// the round of the fixpoint in which it was dropped: the later, the fewer writes break it
+    round: usize,
+}
+
+/// What the report says about a lifetime check that stays because a candidate does not hold ([`Candidates::advice`]).
+pub(crate) struct Advice {
+    /// the invariant that would prove the check, and the write that breaks it
+    pub detail: String,
+    /// the `assume` that states what the invariant would have shown
+    pub remedy: Option<Remedy>,
 }
 
 /// A fact about two locals of a function: if `below` holds a link to an object, that object is owned, through
@@ -631,6 +661,122 @@ impl Candidates {
     /// on some path, where the window check saw one.
     pub(crate) fn hints(&self) -> impl Iterator<Item = (InstrId, &str)> {
         self.hints.iter().map(|(id, hint)| (*id, hint.as_str()))
+    }
+
+    /// For a lifetime check that stays: the candidate that would have proven it had it held, with the write that
+    /// breaks it, and for an overwritten slot the `assume` that states what the candidate would have shown (the
+    /// slot is empty). Of several candidates the one that was dropped last is named.
+    pub(crate) fn advice(&self, rel: &TypeRel, body: &Body, id: InstrId) -> Option<Advice> {
+        let tcx = rel.tcx;
+        let (block, at, places) = body.blocks.iter().find_map(|bb| {
+            bb.statements.iter().enumerate().find_map(|(i, st)| match &st.kind {
+                StatementKind::DestroyGroup { check: Some(c), places, .. } if *c == id => Some((bb, i, places)),
+                _ => None,
+            })
+        })?;
+        // the slot whose old value the group is: `_o = move SLOT; DestroyGroup([_o])`
+        let slot = match &places[..] {
+            [old] if old.projection.is_empty() => block.statements[..at].iter().rev().find_map(|st| match &st.kind {
+                StatementKind::Assign(dest, Rvalue::Use(Operand::Move(slot))) if dest == old => Some(slot),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let field = slot.and_then(|slot| match written(rel, &body.locals, slot) {
+            Written::Field(f) => Some(f),
+            _ => None,
+        });
+        // the classes of links into what is destroyed
+        let roots: BTreeSet<TyId> = places
+            .iter()
+            .filter_map(|p| rel.place_ty(&body.locals, p))
+            .flat_map(|t| rel.heap_roots_of_value(t).set)
+            .collect();
+        let classes: BTreeSet<FieldRef> =
+            roots.iter().flat_map(|r| self.links.fields.get(r).into_iter().flatten().copied()).collect();
+        let empties = |c: &Candidate| match (*c, field) {
+            (Candidate::NoneTogether { strukt, then, .. }, Some(f)) => strukt == f.strukt && then == f.field,
+            (Candidate::End { target, .. }, Some(f)) => target == f,
+            _ => false,
+        };
+        let bounds = |c: &Candidate| match *c {
+            Candidate::Mirror { back, .. } | Candidate::MirrorAny { back, .. } | Candidate::Owned(back) => {
+                classes.contains(&back)
+            }
+            _ => false,
+        };
+        // Candidates that every program with a chain of nodes breaks at once are not worth a sentence: an owned
+        // object that owns nothing in turn, a neighbour without a neighbour, fields of a node that are `none`
+        // together, a field that mirrors itself.
+        let chain = |d: &Dropped| match d.candidate {
+            Candidate::End { holder, target } => {
+                holder.strukt == target.strukt
+                    || (is_owner(rel, field_ty(rel, holder.strukt, holder.field))
+                        && is_owner(rel, field_ty(rel, target.strukt, target.field)))
+            }
+            Candidate::NoneTogether { strukt, .. } => owned_structs(rel, strukt).contains(&strukt),
+            Candidate::Mirror { back, forward } => back == forward,
+            _ => false,
+        };
+        let last = |wanted: &dyn Fn(&Candidate) -> bool| {
+            let dropped = self.dropped.iter().filter(|d| d.round > 0 && !chain(d) && wanted(&d.candidate));
+            dropped.max_by_key(|d| d.round)
+        };
+        let (dropped, shows) = match (last(&empties), last(&bounds)) {
+            (Some(d), _) => (d, "the slot would be known to be empty"),
+            (None, Some(d)) => (d, "the links into the destroyed object would be known"),
+            (None, None) => return None,
+        };
+        // the candidate may have fallen because one it rests on fell before: that one is what a write breaks
+        let cause = self.cause(dropped);
+        let write = cause.write.map(|(f, span)| {
+            let (file, line, column) = items::short_location(tcx.program, tcx.def_module(f), span.lo);
+            format!("; the write at {file}:{line}:{column} in `{}` breaks it", tcx.program.def(f).name)
+        });
+        let rests_on = match cause.candidate == dropped.candidate {
+            true => String::new(),
+            false => format!("which rests on: {} ", describe(rel, &cause.candidate)),
+        };
+        let detail = format!(
+            "{shows} if this held everywhere: {} {rests_on}(it does not: {}{})",
+            describe(rel, &dropped.candidate),
+            cause.why,
+            write.unwrap_or_default()
+        );
+        // the `assume` in front of the statement, if it starts its line
+        let remedy = slot.filter(|_| empties(&dropped.candidate)).map(|slot| {
+            let text = format!("assume {} == none", tcx.place_desc(&body.locals, slot));
+            let source = &tcx.program.module(tcx.def_module(body.owner)).source;
+            let lo = block.statements[at].origin.span.lo.min(source.len());
+            let line = source[..lo].rfind('\n').map_or(0, |i| i + 1);
+            let indent = &source[line..lo];
+            let insertion = indent.chars().all(|c| c == ' ' || c == '\t').then(|| Insertion {
+                title: format!("add `{text}`"),
+                at: lo,
+                text: format!("{text}\n{indent}"),
+            });
+            Remedy { hint: format!("if the slot is empty here on every path, state it: `{text}` before this statement"), insertion }
+        });
+        Some(Advice { detail, remedy })
+    }
+
+    /// The dropped candidate behind the fall of `dropped`: the proof of an `End` uses `Unique` or `Owned` of its
+    /// holder field, that of a `Unique` uses `Owned`; if one of those fell in an earlier round, it is the cause (and
+    /// so on).
+    fn cause<'a>(&'a self, dropped: &'a Dropped) -> &'a Dropped {
+        let rests_on = |c: &Candidate, on: &Candidate| match (*c, *on) {
+            (Candidate::End { holder, .. }, Candidate::Unique(f) | Candidate::Owned(f)) => f == holder,
+            (Candidate::Unique(g), Candidate::Owned(f)) => f == g,
+            _ => false,
+        };
+        let earlier = self.dropped.iter().filter(|d| {
+            d.round > 0 && d.round < dropped.round && rests_on(&dropped.candidate, &d.candidate)
+        });
+        // (`Owned` before `Unique`: the other way round is the dependency)
+        match earlier.max_by_key(|d| (d.round, matches!(d.candidate, Candidate::Owned(_)))) {
+            Some(cause) => self.cause(cause),
+            None => dropped,
+        }
     }
 
     /// The destruction checks proven by the invariants: those of the window check whose group has no heap root
@@ -1105,15 +1251,19 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
         return Candidates::default();
     }
     let mut live = candidates(rel, bodies);
-    let drop = |live: &mut BTreeSet<Candidate>, failed: Vec<(Candidate, String)>| {
+    let mut dropped_all: Vec<Dropped> = Vec::new();
+    let mut drop = |live: &mut BTreeSet<Candidate>, failed: Vec<(Candidate, String)>, at: &HashMap<Candidate, (DefId, Span)>, round: usize| {
         for (candidate, why) in failed {
-            if live.remove(&candidate) && trace {
-                eprintln!("invariant dropped: {} ({why})", describe(rel, &candidate));
+            if live.remove(&candidate) {
+                if trace {
+                    eprintln!("invariant dropped: {} ({why})", describe(rel, &candidate));
+                }
+                dropped_all.push(Dropped { candidate, why, write: at.get(&candidate).copied(), round });
             }
         }
     };
     let poisoned = scan::poisoned(rel, bodies, &Candidates::new(rel, live.clone()));
-    drop(&mut live, poisoned);
+    drop(&mut live, poisoned, &HashMap::new(), 0);
     let defs = super::sorted_defs(bodies);
     let mut contracts = Contracts::candidates(rel, bodies);
     let slots = std::rc::Rc::new(slot_fields(rel, bodies));
@@ -1165,7 +1315,9 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
             }
         }
         let dropped: Vec<Candidate> = failed.iter().map(|(c, _)| *c).filter(|c| live.contains(c)).collect();
-        drop(&mut live, failed);
+        let at: HashMap<Candidate, (DefId, Span)> =
+            defs.iter().flat_map(|d| outcomes[d].failed_at.iter().map(|(c, span)| (*c, (*d, *span)))).collect();
+        drop(&mut live, failed, &at, rounds);
         // (Every failure of a round is the failure of something that is assumed, so each round drops something.
         // Should a kept outcome ever name only what is gone already, nothing is claimed.)
         if dropped.is_empty() && dropped_facts.is_empty() {
@@ -1185,6 +1337,7 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
         }
     }
     let fixpoint = started.elapsed();
+    proven.dropped = dropped_all;
     // the destruction checks that the invariants prove
     proven.links = LinkClasses::of(rel, bodies);
     for d in defs.iter().filter(|d| !exploded.contains(d)) {

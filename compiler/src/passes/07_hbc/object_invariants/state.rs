@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Candidate, Candidates, Fact, FieldIs, FieldRef, Rel, View};
 use crate::datastructures::ir::mir::Local;
+use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyId;
 
 /// An object named by the path (index into [`State::objs`]).
@@ -105,6 +106,10 @@ pub(super) struct State {
     /// caller, an element, a payload). Cell `k` is modelled as a variable behind the locals of the body
     /// ([`State::cell`]); an owner it held at the start of the window was owned by no object through a field.
     pub cells: Vec<TyId>,
+    /// the writes of the window to fields of structs, in the order of their execution, with the statement: for
+    /// the report of a candidate the window does not re-establish. (A new object counts as a write to all fields
+    /// of its struct: field `u32::MAX`.)
+    pub writes: Vec<(FieldRef, Span)>,
     /// the facts about fields the window starts with; like `assume`, until recorded
     pub assume_fields: Vec<FieldIs>,
     /// the view through which the loop head the window starts at is seen, until its statement is executed

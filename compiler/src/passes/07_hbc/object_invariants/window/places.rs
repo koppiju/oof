@@ -351,6 +351,13 @@ impl<'r> Exec<'_, 'r> {
         self.w.inv.slots.keys().any(|f| *f != t && (rel.inline_in(t, *f) || rel.inline_in(*f, t)))
     }
 
+    /// Records the statement as a write to the field ([`State::writes`]).
+    pub(super) fn note_write(&mut self, strukt: TyId, field: u32) {
+        if let Some(at) = self.at {
+            self.st.writes.push((FieldRef { strukt, field }, at));
+        }
+    }
+
     /// Whether the local is a cell of the state ([`State::cells`]), no local of the body.
     pub(super) fn is_cell(&self, l: Local) -> bool {
         l.0 as usize >= self.w.body.locals.len()
