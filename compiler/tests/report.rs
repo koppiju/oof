@@ -373,19 +373,19 @@ fn site_report_lists_implicit_conversions_to_growable_arrays() {
 /// a secondary location; a relocation check also labels where the links into the elements come from in the
 /// program (`m.get(&n)`), says when it fails and names the call returning a copy that removes it.
 ///
-/// The analyses prove the check of the program (count fusion removes the counting of the links `get` returns, so
-/// nothing adds to the count it reads); the test turns that step off to keep it.
+/// The analyses prove the check of the program (the memo map is a thread-local global no caller links into, and
+/// count fusion removes the counting of the links `get` returns); the test turns those two steps off to keep it.
 #[test]
 fn library_checks_are_reported_at_the_calls_of_the_program() {
-    let kept = || Options { no_untaken_counts: true, ..Options::default() };
-    let flag = "--no-untaken-counts";
+    let kept = || Options { no_thread_locals: true, no_untaken_counts: true, ..Options::default() };
+    let flags = ["--no-thread-locals", "--no-untaken-counts"];
     snapshot_with("report_library_check_at_call.oof", "report_library_check_at_call.report", kept());
-    let (advice, summary) = check_output("report_library_check_at_call.oof", &["--report", flag]);
+    let (advice, summary) = check_output("report_library_check_at_call.oof", &["--report", flags[0], flags[1]]);
     compare("report_library_check_at_call.advice", &advice);
     // the text report ends with the summary: it is not printed again
     assert!(!summary.contains("hbc:"), "{summary}");
 
-    let (stdout, summary) = check_output("report_library_check_at_call.oof", &["--report=json", flag]);
+    let (stdout, summary) = check_output("report_library_check_at_call.oof", &["--report=json", flags[0], flags[1]]);
     assert!(summary.contains("hbc: 1 check (1 relocation)"), "{summary}");
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
     assert_eq!(json["summary"]["by_category"], serde_json::json!({ "relocation": 1 }));

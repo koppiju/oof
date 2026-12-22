@@ -1,0 +1,16 @@
+//@ panic: runtime check R0002 in main failed
+// The array moves out of the thread-local global into a local, and a link into it taken before is still alive
+// when the local grows.
+use std.io
+struct Bag([u32] items)
+@tls
+mut Bag bag = Bag(new [u32])
+[u32] steal() { replace(&mut bag.items, new [u32]) }
+u8 main() {
+    bag.items.push(7)
+    r := &bag.items[0]
+    mut mine := steal()
+    for i in 0..100 { mine.push(i as u32) }
+    io::println(f"{*r}")
+    0
+}

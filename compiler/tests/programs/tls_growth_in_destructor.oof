@@ -1,0 +1,23 @@
+//@ panic: runtime check R0001 in Noisy::drop failed
+// An implicit destructor grows the thread-local array while a link into it is alive: the destruction of a local
+// runs it, no call names it.
+use std.io
+@tls
+mut [u32] v = new [u32]
+struct Noisy(u32 id)
+impl Noisy {
+    @implicit pub u0 drop(Self self) {
+        for i in 0..100 { v.push(self.id + i as u32) }
+    }
+}
+u0 scope() {
+    n := Noisy(3)
+    io::println(f"{n.id}")
+}
+u8 main() {
+    v.push(7)
+    r := &v[0]
+    scope()
+    io::println(f"{*r}")
+    0
+}

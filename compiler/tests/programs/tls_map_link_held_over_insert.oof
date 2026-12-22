@@ -1,0 +1,15 @@
+//@ panic: runtime check R0001 in collections::Map[usize, usize]::insert failed
+// A link into the entries of a thread-local map is alive while the map grows: the relocation check of
+// `Map::insert` stays and fails, with and without the static analysis.
+use std.io
+use std.collections::Map
+@tls
+mut Map[usize, usize] m = Map()
+u8 main() {
+    discard m.insert(1, 2)
+    if some(r) = m.get(&1) {
+        for i in 10..200 { discard m.insert(i, i) }
+        io::println(f"{*r}")
+    }
+    0
+}

@@ -26,6 +26,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--mirror-percent P` | percentage of programs with mirror scenarios: doubly linked lists, parent links, pairs of links (default 30) |
 | `--payload-percent P` | percentage of programs with scenarios of links into enum payloads that leave their match arm (default 20) |
 | `--destructor-percent P` | percentage of programs with destructor scenarios: explicit and error-path destructors, generic wrappers (default 20) |
+| `--thread-local-percent P` | percentage of programs with thread-local scenarios: links and slices into the storage of `@tls` globals, held over calls and recursion that grow it (default 20) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |

@@ -9,8 +9,8 @@
 //! tuples (D153), [`graphs`] graph and callback scenarios, [`inserts`] linked structures built by insert
 //! functions and constructors, [`lending`] links lent by match arms and `lock` blocks to helpers (D193),
 //! [`mirrors`] structures whose links can be mirrored, [`payloads`] links into enum payloads that leave their
-//! match arm, and [`destructors`] explicit and error-path destructors run by named calls, error exits and function
-//! pointers.
+//! match arm, [`destructors`] explicit and error-path destructors run by named calls, error exits and function
+//! pointers, and [`thread_locals`] links into the storage of `@tls` globals held over calls that grow it.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -32,6 +32,7 @@ mod payloads;
 mod scope;
 mod script;
 mod stmt;
+mod thread_locals;
 mod tuples;
 pub mod types;
 
@@ -62,6 +63,8 @@ pub struct Limits {
     pub payload_percent: usize,
     /// the percentage of programs with destructor scenarios ([`destructors`])
     pub destructor_percent: usize,
+    /// the percentage of programs with thread-local scenarios ([`thread_locals`])
+    pub thread_local_percent: usize,
 }
 
 impl Default for Limits {
@@ -76,6 +79,7 @@ impl Default for Limits {
             mirror_percent: 30,
             payload_percent: 20,
             destructor_percent: 20,
+            thread_local_percent: 20,
         }
     }
 }
@@ -257,6 +261,10 @@ mod tests {
             "->finish()!",
             ":= dt_pick(x + ",
             "DtPlain::drop(",
+            ":= tl_first()",
+            "= tl_map.get(&",
+            "tl_pick(cs + ",
+            ":= TlNoisy(",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

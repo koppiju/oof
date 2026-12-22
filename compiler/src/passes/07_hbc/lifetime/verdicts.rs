@@ -158,13 +158,32 @@ pub(crate) struct LiveLinks {
     pub target: Option<Local>,
 }
 
+/// The results of the region analysis: on the program, and on the program with its thread-local globals handed
+/// down as link parameters (`thread_locals`; `None` if it has no such global).
+#[derive(Clone, Copy)]
+pub(crate) struct TrackedRegions<'c> {
+    pub regions: &'c Regions,
+    pub thread_locals: Option<&'c Regions>,
+}
+
+impl TrackedRegions<'_> {
+    /// The tracking of the `i`-th place inspected by `check`: that of the program, unless only the analysis with
+    /// the thread-local globals as regions shows that no holder links into the inspected storage.
+    fn tracking(&self, check: InstrId, i: usize) -> &Tracking {
+        match self.thread_locals.map(|r| r.tracking(check, i)) {
+            Some(unlinked @ Tracking::Tracked(holders)) if holders.is_empty() => unlinked,
+            _ => self.regions.tracking(check, i),
+        }
+    }
+}
+
 /// What the analyses of this module know at the checks of one body.
 struct Checks<'c, 'r> {
     rel: &'r TypeRel<'r>,
     body: &'c Body,
     links: &'c LocalLinks,
     counted: &'c TySet,
-    regions: &'c Regions,
+    regions: TrackedRegions<'c>,
     /// the link creations of the program, which the reasons of relocation checks name
     creations: &'c LinkCreations,
     /// the blocks in a loop
@@ -316,7 +335,7 @@ impl Hbc<'_, '_> {
         body: &Body,
         links: &LocalLinks,
         counted: &TySet,
-        regions: &Regions,
+        regions: TrackedRegions,
         creations: &LinkCreations,
     ) -> Vec<LiveLinks> {
         let cx = Checks { rel: self.rel, body, links, counted, regions, creations, cyclic: in_cycle(body) };

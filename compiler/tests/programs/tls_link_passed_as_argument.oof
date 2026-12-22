@@ -1,0 +1,15 @@
+//@ panic: runtime check R0001 in grow_with failed
+// A link into a thread-local array is passed as an argument to the function that grows the array through the
+// global: the argument is a link of the caller held over the growth.
+use std.io
+@tls
+mut [u32] v = new [u32]
+u0 grow_with(&u32 r) {
+    for i in 0..100 { v.push(i as u32) }
+    io::println(f"{*r}")
+}
+u8 main() {
+    v.push(7)
+    grow_with(&v[0])
+    0
+}

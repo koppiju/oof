@@ -231,6 +231,40 @@ R0002  check  relocation  `push` onto `items` may relocate its buffer
        reason:  `first` may still link into the checked value here
 ```
 
+### Thread-local globals
+
+*Preview.* A `@tls` global is, for the thread that owns the instance, a variable of the function the thread starts
+in (`main`, or the code of a context), of which every function that uses the global is handed a link. The compiler
+follows it that way: the heap storage a thread-local global owns is a region like that of a local, and what a
+function needs from its callers — that none of them holds a link into the storage while it runs — is judged at
+every call, through recursion as well.
+
+```oof
+@tls
+mut Map[usize, usize] memo = Map()
+
+usize fib(usize n: n <= 300) {
+    if n <= 2 { 1 }
+    else if some(r) = memo.get(&n) { *r }           // the only link into the entries ends in this arm
+    else {
+        r := fib(n - 1) + fib(n - 2)
+        discard memo.insert(n, r)                   // no check: no link into the map exists, in no caller
+        r
+    }
+}
+```
+
+A link that is alive over a call that grows or destroys the storage — in the function itself, in a caller further
+up, stored in a global or in the storage itself — keeps the check, which fails as it would without the analysis.
+The check is not moved to the caller: a relocation check runs only if the array has to grow, which only the callee
+knows.
+
+Nothing is proven this way about a thread-local global that a function uses which may run without a call the
+compiler sees: a function called through a function pointer the compiler cannot resolve, an `@implicit`
+destructor, the initializer of another global, an entry hook, a test function, or a function declared `extern`.
+Each context's thread has instances of its own, which start fresh with the context. `--no-thread-locals` turns
+the analysis off (for measuring what it proves).
+
 ### Links in local values
 
 *Since 0.0.6.* A link need not be in a link variable to be followed. A local variable whose value holds links — a struct, enum or

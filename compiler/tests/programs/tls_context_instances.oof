@@ -1,0 +1,42 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+// Every thread has its own instance of a thread-local global: the contexts grow and read theirs while `main` holds
+// no link into its own at any call, so the relocation check of `grow` is proven for all of them. (The link stored
+// in `counted` makes links into arrays of the type counted ones: the proof is not the type's.)
+use std.io
+struct Keep(?&u32 l)
+@tls
+mut [u32] v = new [u32]
+u0 grow(u32 n) {
+    for i in 0..n { v.push(i) }
+}
+u32 total() {
+    mut u32 t = 0
+    for x in v[..] { t += x }
+    t
+}
+u0 keep(&mut Keep k, &u32 l) {
+    k.l = some(l)
+    k.l = none
+}
+u0 counted() {
+    k := new Keep(none)
+    mut xs := new [u32]
+    xs.push(1)
+    keep(&mut *k, &xs[0])
+}
+u8 main() {
+    counted()
+    grow(10)
+    a := context {
+        grow(100)
+        total()
+    }
+    b := context {
+        grow(50)
+        total()
+    }
+    grow(20)
+    io::println(f"{a->join()} {b->join()} {total()}")
+    0
+}

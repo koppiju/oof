@@ -1,0 +1,13 @@
+//@ panic: runtime check R0001 in grow failed
+// A caller holds a link into a thread-local array while a function it calls grows the array.
+use std.io
+@tls
+mut [u32] v = new [u32]
+u0 grow() { for i in 0..100 { v.push(i as u32) } }
+u8 main() {
+    v.push(7)
+    r := &v[0]
+    grow()
+    io::println(f"{*r}")
+    0
+}
