@@ -186,6 +186,11 @@ impl Cx<'_> {
             Some(TyKind::Int(_)) => format!("oofrt_fmt_u64({sink}, (uint64_t)({v}), {spec_c}); "),
             Some(TyKind::Float(FloatTy::F32)) => format!("oofrt_fmt_f32({sink}, {v}, {spec_c}); "),
             Some(TyKind::Float(FloatTy::F64)) => format!("oofrt_fmt_f64({sink}, {v}, {spec_c}); "),
+            // the address in hex with the prefix, `0x7ffc5a1e2b40` (`0x0` for null); the target is never read
+            Some(TyKind::Raw { .. }) => {
+                let hex = c_spec(&FormatSpec { radix: Radix::Hex, alternate: true, ..*spec });
+                format!("oofrt_fmt_u64({sink}, (uint64_t)(uintptr_t)({v}), {hex}); ")
+            }
             Some(TyKind::Bool) => format!("oofrt_fmt_bool({sink}, {v}, {spec_c}); "),
             Some(TyKind::Char) => format!("oofrt_fmt_char({sink}, {v}, {spec_c}); "),
             Some(TyKind::Slice { elem, .. }) if matches!(self.kind(elem), TyKind::Char) => {

@@ -129,6 +129,10 @@ fn printing() {
     ok(&format!("{src}@impl(Fmt) @copy struct P(i32 x)\nu8 main() {{ io::println(f\"{{P(1)}}\"); [char] s = P(2).to_str(); 0 }}"));
     err(&format!("{src}u8 main() {{ io::println(f\"{{1.5:x}}\"); 0 }}"), "does not apply to a value of type `f64`");
     err(&format!("{src}u8 main() {{ s := f\"a\"; 0 }}"), "an f-string is not a value");
+    // a raw pointer is written as its address, padded like a number; no radix, no `#`
+    let raw = format!("{src}u8 main() {{ #u8 p = 0usize as #u8; ?#mut u8 q = none; io::println(f\"{{p}} {{p:>8}} {{q}}\"); 0 }}");
+    ok(&raw);
+    err(&raw.replace("{p:>8}", "{p:x}"), "the format specification `x` does not apply to a value of type `#u8`");
 }
 
 /// The alternate form `#` (D154) applies to values written by their `Fmt`, which read it with `out.alternate()`;

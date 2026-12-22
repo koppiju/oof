@@ -24,6 +24,8 @@
 //! - `signatures.rs`: signatures of structs, enums, functions and globals; enum and struct rules,
 //! - `structs.rs`: copy types versus move types: copy fields, implicit bounds of type parameters, `@impl(...)`
 //!   requests,
+//! - `derived.rs`: the traits `@impl(...)` asks for: their members checked at the declaration, and why an instance
+//!   does not implement one at a use,
 //! - `affinity.rs`: affine and `linear` move types, provided and `@implicit` destructors, `Affine`,
 //! - `on_error.rs`: error-path destructors, the methods of linear types marked `@implicit(on_error)`,
 //! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
@@ -62,6 +64,7 @@ mod retired;
 mod sources;
 mod consts;
 mod ctors;
+mod derived;
 mod enum_sets;
 mod errsets;
 mod expr;
@@ -255,8 +258,8 @@ pub(super) struct Checker<'p> {
     module_static: HashMap<ModuleId, StaticDecl>,
     /// the move types declared `@impl(Clone)`
     derived_clone: HashSet<DefId>,
-    /// the span of `Clone` in the `@impl(..)` of every type in `derived_clone`
-    clone_requests: HashMap<DefId, Span>,
+    /// the span of every trait in the `@impl(..)` of a struct or enum, by `(type, trait)`
+    impl_requests: HashMap<(DefId, DefId), Span>,
     derived_fmt: HashSet<DefId>,
     /// the structs and enums declared `@impl(Eq)` (D143)
     derived_eq: HashSet<DefId>,
@@ -335,7 +338,7 @@ impl<'p> Checker<'p> {
             module_static: HashMap::new(),
             trait_impls: Vec::new(),
             derived_clone: HashSet::new(),
-            clone_requests: HashMap::new(),
+            impl_requests: HashMap::new(),
             derived_fmt: HashSet::new(),
             derived_eq: HashSet::new(),
             derived_hash: HashSet::new(),

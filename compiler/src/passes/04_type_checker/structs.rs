@@ -17,7 +17,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::{Binding, DROP};
 use crate::datastructures::attributes::{ATTRIBUTES, AttrTarget, attribute, attributes_for};
 use crate::utils::diag::Diag;
@@ -290,18 +290,12 @@ impl<'p> Checker<'p> {
                 .label(self.module, ty.name.span, format!("`{}` is declared without `@copy`", name))
                 .note(format!("hint: declare `copy {} {}` if all its fields are copy types", ty.keyword, name));
             self.diags.push(d);
-        } else if Some(tr) == self.lang.clone {
-            self.derived_clone.insert(def);
-            self.clone_requests.insert(def, arg.span);
-        } else if Some(tr) == self.lang.fmt {
-            if self.is_plain_enum_item(def) {
+        } else if let Some(derived) = self.derived_set_mut(tr) {
+            derived.insert(def);
+            self.impl_requests.insert((def, tr), arg.span);
+            if Some(tr) == self.lang.fmt && self.is_plain_enum_item(def) {
                 self.redundant_plain_enum_fmt(ty, attr, index);
             }
-            self.derived_fmt.insert(def);
-        } else if Some(tr) == self.lang.eq {
-            self.derived_eq.insert(def);
-        } else if Some(tr) == self.lang.hash {
-            self.derived_hash.insert(def);
         } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
             let why = "only `Clone`, `Fmt`, `Eq` and `Hash` can be requested with `@impl`";
@@ -459,116 +453,6 @@ impl<'p> Checker<'p> {
                 .note(format!("hint: remove `@copy` to make `{n}` a move type with a destructor"));
             self.diags.push(diag);
         }
-    }
-
-    /// `@impl(Tr)` of the trait `tr` (`Clone`, `Fmt` or `Eq`, `docs/language-reference/src/items/structs.md#impl`)
-    /// on the struct or enum `def` named `name` with the `members` (fields, or the payload fields of all variants):
-    /// every member type must implement `tr` (members whose type depends on a type parameter: for the instances that
-    /// do; for `Fmt`, links and optionals and owners of links are members too, D156); `does` says what the
-    /// implementation does with every member.
-    pub(super) fn check_derived_fields(&mut self, name: &str, members: &[Member], tr: DefId, does: &str) {
-        let tn = self.program.def(tr).name.clone();
-        for m in members {
-            if !self.types.has_params(m.ty) && !self.is_derivable_member(m.ty, tr) {
-                let ts = self.ty_str(m.ty);
-                let msg = format!("{} of type `{}` does not implement `{tn}`", m.desc, ts);
-                self.error_because(
-                    m.span,
-                    format!("`@impl({tn})` is not possible for `{name}`: {msg}"),
-                    does,
-                    format!("implement `{tn}` for `{ts}`, or write `impl {tn} for {name} {{ .. }}` by hand"),
-                );
-            }
-        }
-    }
-
-    /// Whether a field or payload of type `ty` lets the compiler implement `tr` for its struct or enum.
-    fn is_derivable_member(&mut self, ty: TyId, tr: DefId) -> bool {
-        match Some(tr) == self.lang.fmt {
-            true => self.is_fmt_member(ty),
-            false => self.implements(ty, tr),
-        }
-    }
-
-    /// The traits requested with `@impl(..)` of the struct or enum `def` named `name` with the `members`, checked
-    /// against its members (`Clone` also against links, D138).
-    pub(super) fn check_derived_traits(&mut self, def: DefId, name: &ast::Ident, members: &[Member]) {
-        if let Some(clone) = self.lang.clone.filter(|_| self.derived_clone.contains(&def))
-            && !self.check_derived_clone_links(def, name, members)
-        {
-            self.check_derived_fields(&name.name, members, clone, "the implicit `clone` clones every field");
-        }
-        if let Some(fmt) = self.lang.fmt.filter(|_| self.derived_fmt.contains(&def)) {
-            self.check_derived_fields(&name.name, members, fmt, "the implicit `fmt` writes every field");
-        }
-        if let Some(eq) = self.lang.eq.filter(|_| self.derived_eq.contains(&def)) {
-            self.check_derived_fields(&name.name, members, eq, "the implicit `eq` compares every field");
-        }
-        if let Some(hash) = self.lang.hash.filter(|_| self.derived_hash.contains(&def)) {
-            self.check_derived_fields(&name.name, members, hash, "the implicit `hash` hashes every field");
-        }
-    }
-
-    /// `@impl(Clone)` on the struct or enum `def` (D138): no member may hold a link (or slice), also not inside an
-    /// optional, an array or an inline struct or enum. A clone made field by field would link into the original
-    /// value (a cloned list node's `prev` points into the old list), and copying a `&mut` link out of the
-    /// read-only `&Self` would give write access through it. The error is reported at `Clone` in the attribute,
-    /// with a label on every such member. Returns whether it was reported.
-    fn check_derived_clone_links(&mut self, def: DefId, name: &ast::Ident, members: &[Member]) -> bool {
-        let mut linking = Vec::new();
-        for m in members {
-            if let Some(link) = self.link_stored_inline(m.ty, &mut Vec::new()) {
-                let (ty, link) = (self.ty_str(m.ty), self.ty_str(link));
-                let label = match ty == link {
-                    true => format!("{} holds a link (`{ty}`)", m.desc),
-                    false => format!("{} holds a link: `{ty}` stores `{link}`", m.desc),
-                };
-                linking.push((m.span, label));
-            }
-        }
-        if linking.is_empty() {
-            return false;
-        }
-        let name = &name.name;
-        let at = self.clone_requests.get(&def).copied().unwrap_or(self.program.def(def).span);
-        let msg = format!("`Clone` cannot be implemented for `{name}`: it has fields that hold links");
-        let mut d = self.err(at, msg);
-        for (span, label) in linking {
-            d = d.label(self.module, span, label);
-        }
-        let d = d
-            .note(
-                "the implicit `clone` copies every field: a copied link still points into the original value, and \
-                 copying a `&mut` link out of the read-only `&Self` would give write access to what it links",
-            )
-            .hint(format!("implement `Clone` for `{name}` by hand (`impl Clone for {name} {{ .. }}`), or don't store links in `{name}`"));
-        self.emit(d);
-        true
-    }
-
-    /// The link or slice type a value of type `ty` stores inline: itself, or in an optional, an array, a tuple, or the
-    /// fields of an inline struct or enum (not in the objects of owners). `visiting` holds the types being visited.
-    fn link_stored_inline(&mut self, ty: TyId, visiting: &mut Vec<TyId>) -> Option<TyId> {
-        if visiting.contains(&ty) {
-            return None;
-        }
-        visiting.push(ty);
-        let (def, args) = match self.types.kind(ty).clone() {
-            TyKind::Link { .. } | TyKind::Slice { .. } => return Some(ty),
-            TyKind::Optional(inner) | TyKind::Array { elem: inner, .. } => return self.link_stored_inline(inner, visiting),
-            TyKind::Tuple(elems) => return elems.into_iter().find_map(|e| self.link_stored_inline(e, visiting)),
-            TyKind::Struct { def, args } | TyKind::Enum { def, args } => (def, args),
-            _ => return None,
-        };
-        let fields: Vec<TyId> = match (self.structs.get(&def), self.enums.get(&def)) {
-            (Some(s), _) => s.fields.iter().map(|f| f.ty).collect(),
-            (None, Some(e)) => e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect(),
-            (None, None) => Vec::new(),
-        };
-        fields.into_iter().find_map(|f| {
-            let f = self.types.subst(f, &args);
-            self.link_stored_inline(f, visiting)
-        })
     }
 
     /// Reports a private field of struct `def` accessed outside of its module

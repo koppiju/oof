@@ -1,0 +1,301 @@
+//! The traits that `@impl(Clone, Fmt, Eq, Hash)` asks the compiler to implement for a struct or enum
+//! (`docs/language-reference/src/items/structs.md#impl`): the implementation is made field by field, so every field
+//! (payload) must implement the trait.
+//!
+//! At the declaration, a field whose type is concrete must implement the trait, and a field whose type depends on a
+//! type parameter must implement it for *some* type arguments: `@impl(Fmt)` on `struct Box[T](T x)` covers the
+//! instances whose `T` implements `Fmt`, but on `struct Vec[T](#own T buf)` it would cover no instance, since a raw
+//! pointer is never formatted. At a use of an instance that the request does not cover (`Box[S]` for an `S` without
+//! `Fmt`), the diagnostics say which field is the reason ([`Checker::explain_unmet_derived`]) instead of proposing to
+//! add the `@impl` that is already there.
+
+use std::collections::HashSet;
+
+use super::Checker;
+use super::affinity::Member;
+use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::generics::{GenericParam, Generics};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::diag::Diag;
+
+/// Why an instance of a struct or enum declared `@impl(Tr)` does not implement `Tr`: the first member that does not.
+struct UnmetDerived {
+    /// the struct or enum
+    def: DefId,
+    /// the member as declared (with the declaration's type)
+    member: Member,
+    /// the member's type in the instance
+    ty: TyId,
+}
+
+impl<'p> Checker<'p> {
+    /// The set of the structs and enums declared `@impl(tr)`, if the compiler can implement `tr`.
+    pub(super) fn derived_set_mut(&mut self, tr: DefId) -> Option<&mut HashSet<DefId>> {
+        let l = self.lang;
+        match Some(tr) {
+            t if t == l.clone => Some(&mut self.derived_clone),
+            t if t == l.fmt => Some(&mut self.derived_fmt),
+            t if t == l.eq => Some(&mut self.derived_eq),
+            t if t == l.hash => Some(&mut self.derived_hash),
+            _ => None,
+        }
+    }
+
+    /// Whether the struct or enum `def` is declared `@impl(tr)`.
+    fn derives(&mut self, def: DefId, tr: DefId) -> bool {
+        self.derived_set_mut(tr).is_some_and(|set| set.contains(&def))
+    }
+
+    /// The span of `tr` in the `@impl(..)` of the struct or enum `def`, if it is written there.
+    fn request_span(&self, def: DefId, tr: Option<DefId>) -> Option<Span> {
+        self.impl_requests.get(&(def, tr?)).copied()
+    }
+
+    /// `@impl(Tr)` of the trait `tr` on the struct or enum `def` named `name` with the `members` (fields, or the
+    /// payload fields of all variants): every member type must implement `tr` (for `Fmt`, links and optionals and
+    /// owners of links are members too, D156). A member whose type depends on a type parameter must implement it for
+    /// some type arguments ([`Checker::is_derivable_for_some_instance`]); the instances whose arguments do not are
+    /// explained at their uses. `does` says what the implementation does with every member.
+    pub(super) fn check_derived_fields(&mut self, def: DefId, name: &str, members: &[Member], tr: DefId, does: &str) {
+        let tn = self.program.def(tr).name.clone();
+        let hand_written = self.hand_impl_example(def, tr);
+        for m in members {
+            let generic = self.types.has_params(m.ty);
+            let derivable = match generic {
+                true => self.is_derivable_for_some_instance(m.ty, tr),
+                false => self.is_derivable_member(m.ty, tr),
+            };
+            if derivable {
+                continue;
+            }
+            let ts = self.ty_str(m.ty);
+            let (msg, hint) = match generic {
+                true => (
+                    format!("{} of type `{ts}` does not implement `{tn}` for any type arguments", m.desc),
+                    format!("remove `{tn}` from `@impl` and write the impl by hand: `{hand_written}`"),
+                ),
+                false => (
+                    format!("{} of type `{ts}` does not implement `{tn}`", m.desc),
+                    format!("implement `{tn}` for `{ts}`, or remove `{tn}` from `@impl` and write `{hand_written}`"),
+                ),
+            };
+            let mut d = self.err(m.span, format!("`@impl({tn})` is not possible for `{name}`: {msg}")).note(does);
+            if let Some(at) = self.request_span(def, Some(tr)) {
+                d = d.local_label(at, format!("`{tn}` is requested here"));
+            }
+            if generic {
+                d = d.note(format!(
+                    "whatever the type arguments are, `{ts}` does not implement `{tn}`, so `@impl({tn})` would cover \
+                     no instance of `{name}`"
+                ));
+            }
+            self.emit(d.hint(hint));
+        }
+    }
+
+    /// Whether a field or payload of type `ty` lets the compiler implement `tr` for its struct or enum.
+    fn is_derivable_member(&mut self, ty: TyId, tr: DefId) -> bool {
+        match Some(tr) == self.lang.fmt {
+            true => self.is_fmt_member(ty),
+            false => self.implements(ty, tr),
+        }
+    }
+
+    /// Whether a member type `ty` that depends on the type parameters of the item being checked lets the compiler
+    /// implement `tr` for at least one instance: it does when the parameters are bounded by every trait (except the
+    /// numeric markers, which exclude each other), since more bounds never make a type implement fewer traits. A
+    /// raw pointer `#own T` is no `Fmt` member whatever `T` is; `T` and `?*T` are.
+    fn is_derivable_for_some_instance(&mut self, ty: TyId, tr: DefId) -> bool {
+        let num = self.lang.num;
+        let mut every: Vec<DefId> = self.traits.keys().copied().filter(|t| num.class_of(*t).is_none()).collect();
+        every.sort();
+        let params = self.generics.params.iter().map(|p| GenericParam { name: p.name.clone(), bounds: every.clone() });
+        let permissive = Generics { params: params.collect(), inherited: self.generics.inherited };
+        let env = std::mem::replace(&mut self.generics, permissive);
+        let derivable = self.is_derivable_member(ty, tr);
+        self.generics = env;
+        derivable
+    }
+
+    /// An impl of `tr` for the struct or enum `def` written by hand, as an example for hints:
+    /// `impl Fmt for Vec[T: Fmt] { u0 .fmt(&mut Formatter out) { .. } }`.
+    fn hand_impl_example(&self, def: DefId, tr: DefId) -> String {
+        let (name, tn) = (&self.program.def(def).name, &self.program.def(tr).name);
+        let params: Vec<String> = match self.item_generics.get(&def) {
+            Some(g) => g.own().iter().map(|p| format!("{}: {tn}", p.name)).collect(),
+            None => Vec::new(),
+        };
+        let ty = match params.is_empty() {
+            true => name.clone(),
+            false => format!("{name}[{}]", params.join(", ")),
+        };
+        let l = self.lang;
+        let method = match Some(tr) {
+            t if t == l.clone => "Self .clone() { .. }",
+            t if t == l.fmt => "u0 .fmt(&mut Formatter out) { .. }",
+            t if t == l.eq => "u1 .eq(&Self other) { .. }",
+            t if t == l.hash => "u0 .hash(&mut Hasher h) { .. }",
+            _ => "..",
+        };
+        format!("impl {tn} for {ty} {{ {method} }}")
+    }
+
+    /// The reason why `ty`, an instance of a struct or enum declared `@impl(tr)`, does not implement `tr`; `None` if
+    /// it does, or if its declaration does not ask for `tr`.
+    fn unmet_derived(&mut self, ty: TyId, tr: DefId) -> Option<UnmetDerived> {
+        let (TyKind::Struct { def, args } | TyKind::Enum { def, args }) = self.kind_of(ty) else { return None };
+        if !self.derives(def, tr) || self.implements(ty, tr) {
+            return None;
+        }
+        for member in self.decl_members(def) {
+            let inst = self.types.subst(member.ty, &args);
+            if !self.is_derivable_member(inst, tr) {
+                return Some(UnmetDerived { def, member, ty: inst });
+            }
+        }
+        None
+    }
+
+    /// A trait with a method `name` that the declaration of `ty` asks for with `@impl(..)`, but which this instance
+    /// does not implement (`b.clone()` for a `Box[S]` with an `S` without `Clone`).
+    pub(super) fn unmet_derived_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
+        let l = self.lang;
+        let derivable = [l.clone, l.fmt, l.eq, l.hash].into_iter().flatten();
+        derivable.into_iter().find(|tr| self.trait_member(*tr, name).is_some() && self.unmet_derived(ty, *tr).is_some())
+    }
+
+    /// [`Checker::explain_unmet_derived`] for the trait `tr` if there is one, else `d` with the `hint`.
+    pub(super) fn explain_or_hint(&mut self, d: Diag, ty: TyId, tr: Option<DefId>, hint: impl AsRef<str>) -> Diag {
+        match tr {
+            Some(tr) => self.explain_unmet_derived(d, ty, tr).unwrap_or_else(|d| d.hint(hint)),
+            None => d.hint(hint),
+        }
+    }
+
+    /// The members (fields, or payload fields of all variants) of the struct or enum `def` as declared.
+    fn decl_members(&self, def: DefId) -> Vec<Member> {
+        match (self.struct_items.get(&def), self.enum_items.get(&def)) {
+            (Some(&(_, _, s)), _) => self.struct_members(def, s),
+            (None, Some(&(_, _, e))) => self.enum_members(def, e),
+            (None, None) => Vec::new(),
+        }
+    }
+
+    /// Adds to `d`, an error that `ty` does not implement `tr` where it is used, why: the declaration of `ty` asks
+    /// for `@impl(Tr)`, which covers only the instances whose members implement `Tr`, and the member that does not
+    /// here (labels at the `@impl` argument and at the member). `Err(d)` unchanged if that is not the reason.
+    pub(super) fn explain_unmet_derived(&mut self, d: Diag, ty: TyId, tr: DefId) -> Result<Diag, Diag> {
+        let Some(u) = self.unmet_derived(ty, tr) else { return Err(d) };
+        let decl = self.program.def(u.def);
+        let (module, name) = (decl.module, decl.name.clone());
+        let tn = self.program.def(tr).name.clone();
+        let (ts, ms) = (self.ty_str(ty), self.ty_str(u.ty));
+        let parts = if self.enums.contains_key(&u.def) { "payloads" } else { "fields" };
+        // the innermost instance that misses `tr` for the same reason is the one to fix (`S` in `Box[Box[S]]`)
+        let mut path = vec![ty, u.ty];
+        while let Some(inner) = self.unmet_derived(path[path.len() - 1], tr)
+            && !path.contains(&inner.ty)
+        {
+            path.push(inner.ty);
+        }
+        let culprit = path[path.len() - 1];
+        let cs = self.ty_str(culprit);
+        let mut d = d.note(format!(
+            "`@impl({tn})` of `{name}` covers only the instances whose {parts} implement `{tn}`; {} of `{ts}` has type \
+             `{ms}`, which does not",
+            u.member.desc
+        ));
+        if let Some(at) = self.request_span(u.def, Some(tr)) {
+            d = d.label(module, at, format!("`{name}` asks for `{tn}` here"));
+        }
+        let declared = self.ty_str(u.member.ty);
+        let d = d
+            .label(module, u.member.span, format!("{} is declared with type `{declared}`", u.member.desc))
+            .hint(format!("implement `{tn}` for `{cs}`"));
+        Ok(d)
+    }
+
+    /// The traits requested with `@impl(..)` of the struct or enum `def` named `name` with the `members`, checked
+    /// against its members (`Clone` also against links, D138).
+    pub(super) fn check_derived_traits(&mut self, def: DefId, name: &ast::Ident, members: &[Member]) {
+        if let Some(clone) = self.lang.clone.filter(|_| self.derived_clone.contains(&def))
+            && !self.check_derived_clone_links(def, name, members)
+        {
+            self.check_derived_fields(def, &name.name, members, clone, "the implicit `clone` clones every field");
+        }
+        if let Some(fmt) = self.lang.fmt.filter(|_| self.derived_fmt.contains(&def)) {
+            self.check_derived_fields(def, &name.name, members, fmt, "the implicit `fmt` writes every field");
+        }
+        if let Some(eq) = self.lang.eq.filter(|_| self.derived_eq.contains(&def)) {
+            self.check_derived_fields(def, &name.name, members, eq, "the implicit `eq` compares every field");
+        }
+        if let Some(hash) = self.lang.hash.filter(|_| self.derived_hash.contains(&def)) {
+            self.check_derived_fields(def, &name.name, members, hash, "the implicit `hash` hashes every field");
+        }
+    }
+
+    /// `@impl(Clone)` on the struct or enum `def` (D138): no member may hold a link (or slice), also not inside an
+    /// optional, an array or an inline struct or enum. A clone made field by field would link into the original
+    /// value (a cloned list node's `prev` points into the old list), and copying a `&mut` link out of the
+    /// read-only `&Self` would give write access through it. The error is reported at `Clone` in the attribute,
+    /// with a label on every such member. Returns whether it was reported.
+    fn check_derived_clone_links(&mut self, def: DefId, name: &ast::Ident, members: &[Member]) -> bool {
+        let mut linking = Vec::new();
+        for m in members {
+            if let Some(link) = self.link_stored_inline(m.ty, &mut Vec::new()) {
+                let (ty, link) = (self.ty_str(m.ty), self.ty_str(link));
+                let label = match ty == link {
+                    true => format!("{} holds a link (`{ty}`)", m.desc),
+                    false => format!("{} holds a link: `{ty}` stores `{link}`", m.desc),
+                };
+                linking.push((m.span, label));
+            }
+        }
+        if linking.is_empty() {
+            return false;
+        }
+        let name = &name.name;
+        let at = self.request_span(def, self.lang.clone).unwrap_or(self.program.def(def).span);
+        let msg = format!("`Clone` cannot be implemented for `{name}`: it has fields that hold links");
+        let mut d = self.err(at, msg);
+        for (span, label) in linking {
+            d = d.label(self.module, span, label);
+        }
+        let d = d
+            .note(
+                "the implicit `clone` copies every field: a copied link still points into the original value, and \
+                 copying a `&mut` link out of the read-only `&Self` would give write access to what it links",
+            )
+            .hint(format!("implement `Clone` for `{name}` by hand (`impl Clone for {name} {{ .. }}`), or don't store links in `{name}`"));
+        self.emit(d);
+        true
+    }
+
+    /// The link or slice type a value of type `ty` stores inline: itself, or in an optional, an array, a tuple, or the
+    /// fields of an inline struct or enum (not in the objects of owners). `visiting` holds the types being visited.
+    fn link_stored_inline(&mut self, ty: TyId, visiting: &mut Vec<TyId>) -> Option<TyId> {
+        if visiting.contains(&ty) {
+            return None;
+        }
+        visiting.push(ty);
+        let (def, args) = match self.types.kind(ty).clone() {
+            TyKind::Link { .. } | TyKind::Slice { .. } => return Some(ty),
+            TyKind::Optional(inner) | TyKind::Array { elem: inner, .. } => return self.link_stored_inline(inner, visiting),
+            TyKind::Tuple(elems) => return elems.into_iter().find_map(|e| self.link_stored_inline(e, visiting)),
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } => (def, args),
+            _ => return None,
+        };
+        let fields: Vec<TyId> = match (self.structs.get(&def), self.enums.get(&def)) {
+            (Some(s), _) => s.fields.iter().map(|f| f.ty).collect(),
+            (None, Some(e)) => e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect(),
+            (None, None) => Vec::new(),
+        };
+        fields.into_iter().find_map(|f| {
+            let f = self.types.subst(f, &args);
+            self.link_stored_inline(f, visiting)
+        })
+    }
+
+}

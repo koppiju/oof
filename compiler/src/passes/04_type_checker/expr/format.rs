@@ -27,7 +27,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
-use crate::utils::diag::{Edit, Fix};
+use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::format_spec::{FormatSpec, Piece, template};
 
 /// A part of what is written: text, or a value (with its format specification).
@@ -455,7 +455,10 @@ impl<'p> Checker<'p> {
             return Some(HoleKind::Primitive);
         }
         match self.kind_of(t) {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => Some(HoleKind::Primitive),
+            // a raw pointer is written as its address, `0x7ffc..` (never read through)
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Raw { .. } => {
+                Some(HoleKind::Primitive)
+            }
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) if elem == ch => {
                 Some(HoleKind::Text)
             }
@@ -478,30 +481,42 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(span, format!("a value of type `{ts}` cannot be formatted"))
                     .note(
-                        "formattable are numbers, `u1`, `char`, strings, error ids, arrays, slices and growable arrays \
-                         of formattable elements, and the types implementing `Fmt`",
+                        "formattable are numbers, `u1`, `char`, strings, error ids, raw pointers (as their address), \
+                         arrays, slices and growable arrays of formattable elements, and the types implementing `Fmt`",
                     );
-                let d = match k {
-                    TyKind::Struct { .. } => {
-                        d.hint(format!("add `@impl(Fmt)` to the declaration of `{ts}`, or implement `Fmt` for it"))
-                    }
-                    TyKind::Param { name, .. } => d.hint(format!("add the bound `{name}: Fmt` to the type parameter")),
-                    TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
-                        let es = self.ty_str(elem);
-                        let why = "a sequence is formatted (`[a, b]`) when its element type implements `Fmt`";
-                        d.note(format!("{why}, and `{es}` does not"))
-                            .hint(format!("implement `Fmt` for `{es}`, or format the elements one by one"))
-                    }
-                    TyKind::Optional(t) => {
-                        let ps = self.ty_str(t);
-                        d.note(format!("an optional is formatted (`none`, `some(..)`) when its payload type implements `Fmt`, and `{ps}` does not"))
-                            .hint(format!("implement `Fmt` for `{ps}`, or match the optional and format its parts"))
-                    }
-                    _ => d.hint(format!("implement `Fmt` for `{ts}`, or format its parts")),
+                let explained = match self.lang.fmt {
+                    Some(fmt) => self.explain_unmet_derived(d, t, fmt),
+                    None => Err(d),
                 };
+                let d = explained.unwrap_or_else(|d| self.unformattable_hint(d, k, &ts));
                 self.emit(d);
                 None
             }
+        }
+    }
+
+    /// The hint (and notes) for a value of type `ts` (of kind `k`) that cannot be formatted.
+    fn unformattable_hint(&mut self, d: Diag, k: TyKind, ts: &str) -> Diag {
+        match k {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if !self.derived_fmt.contains(&def) => {
+                d.hint(format!("add `@impl(Fmt)` to the declaration of `{ts}`, or implement `Fmt` for it"))
+            }
+            TyKind::Param { name, .. } => d.hint(format!("add the bound `{name}: Fmt` to the type parameter")),
+            TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
+                let es = self.ty_str(elem);
+                let why = "a sequence is formatted (`[a, b]`) when its element type implements `Fmt`";
+                d.note(format!("{why}, and `{es}` does not"))
+                    .hint(format!("implement `Fmt` for `{es}`, or format the elements one by one"))
+            }
+            TyKind::Optional(t) => {
+                let ps = self.ty_str(t);
+                d.note(format!(
+                    "an optional is formatted (`none`, `some(..)`) when its payload type implements `Fmt`, and `{ps}` \
+                     does not"
+                ))
+                .hint(format!("implement `Fmt` for `{ps}`, or match the optional and format its parts"))
+            }
+            _ => d.hint(format!("implement `Fmt` for `{ts}`, or format its parts")),
         }
     }
 

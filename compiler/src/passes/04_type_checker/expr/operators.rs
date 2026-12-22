@@ -370,8 +370,10 @@ impl<'p> Checker<'p> {
             _ => {
                 let d = self
                     .err(span, format!("operator `{}` cannot be applied to values of type `{}`", op.symbol(), ts))
-                    .note(format!("`{}` is not defined for `{ts}`", op.symbol()))
-                    .hint("apply the operator to numbers (or implement `Eq` / `Ord` for comparisons)");
+                    .note(format!("`{}` is not defined for `{ts}`", op.symbol()));
+                let eq = self.lang.eq.filter(|_| matches!(op, BinOp::Eq | BinOp::Ne));
+                let hint = "apply the operator to numbers (or implement `Eq` / `Ord` for comparisons)";
+                let d = self.explain_or_hint(d, t, eq, hint);
                 self.emit(d);
             }
         }

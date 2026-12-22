@@ -330,9 +330,9 @@ impl<'p> Checker<'p> {
                 .to_string(),
             _ => format!("hint: implement it: `impl {} for {} {{ .. }}`", tr, ts),
         };
-        let d = Diag::error(ob.module, ob.span, format!("the trait bound `{}: {}` is not satisfied", ts, tr))
-            .note(required)
-            .note(note);
+        let msg = format!("the trait bound `{}: {}` is not satisfied", ts, tr);
+        let d = Diag::error(ob.module, ob.span, msg).note(required);
+        let d = self.explain_unmet_derived(d, ob.ty, ob.trait_).unwrap_or_else(|d| d.note(note));
         self.diags.push(d);
     }
 
@@ -433,7 +433,7 @@ impl<'p> Checker<'p> {
         None
     }
 
-    /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, strings (`[]char`, `[N]char`,
+    /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, raw pointers (their address), strings (`[]char`, `[N]char`,
     /// `[char]`), arrays, slices and growable arrays of `Fmt` elements (D203), error sets (every one, D154),
     /// optionals and owners of `Fmt` types (D156), the structs and enums declared `@impl(Fmt)` whose fields are
     /// formattable members, and the tuples whose elements are formattable members (D153: a link element is written
@@ -442,6 +442,8 @@ impl<'p> Checker<'p> {
         let Some(fmt) = self.lang.fmt else { return false };
         match self.kind_of(ty) {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => true,
+            // its address, `0x7ffc..`: formatting never reads through a raw pointer
+            TyKind::Raw { .. } => true,
             // text, or `[a, b, c]` (D203)
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
                 elem == self.common.char || self.implements(elem, fmt)

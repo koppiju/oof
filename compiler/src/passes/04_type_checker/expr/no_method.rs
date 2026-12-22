@@ -41,6 +41,8 @@ impl Checker<'_> {
             self.wrap_hint(d, wrapper, &name.name, &ts)
         } else if let Some((owner, makers)) = self.made_type_with_method(ty, &name.name) {
             self.make_first_hint(d, owner, &makers, &name.name, &ts)
+        } else if let Some(tr) = self.unmet_derived_with_method(ty, &name.name) {
+            self.explain_unmet_derived(d, ty, tr).unwrap_or_else(|d| d)
         } else if is_builtin_receiver(&kind) {
             d.note(format!(
                 "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.string`, \

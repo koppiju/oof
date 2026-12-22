@@ -168,8 +168,8 @@ impl<'p> Checker<'p> {
                 let ts = self.ty_str(et);
                 let d = self
                     .err(span, format!("elements of type `{ts}` cannot be compared with `==`, so `in` cannot find them"))
-                    .note("`in` looks for an element equal to the value")
-                    .hint(format!("implement `Eq` for `{ts}`"));
+                    .note("`in` looks for an element equal to the value");
+                let d = self.explain_or_hint(d, et, self.lang.eq, format!("implement `Eq` for `{ts}`"));
                 self.emit(d);
             }
             return self.add_expr(ExprKind::Error, bool_ty, span, origin);
