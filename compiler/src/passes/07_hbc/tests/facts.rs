@@ -120,8 +120,11 @@ fn an_optional_known_to_be_none_is_overwritten_without_a_check() {
 /// assignment of `none` establishes it again.
 #[test]
 fn the_none_fact_ends_at_a_possible_write() {
+    // (without the object invariants, which prove the overwrite another way: whatever such a write puts into the
+    // slot is a new node that nothing links to)
+    let facts_only = super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) };
     for before in ["*other = new Node(0, none, none)", "fill(&mut curr.next)", "fill(other)"] {
-        let o = run(&append(before));
+        let o = run_with(&append(before), facts_only);
         assert!(!o.all_proven("append", RtKind::LifetimeCheck), "{before}");
     }
     // the new node links to the last node, which the store at the head may destroy

@@ -56,3 +56,4 @@ u8 main() {
     io::println(f"{l.len} {l.sum()} {l.sum_backwards()}")
     0
 }   // l is destroyed as a group: the prev links inside the list do not prevent it
+//@ no-object-invariants

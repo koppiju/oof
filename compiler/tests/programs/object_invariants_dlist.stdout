@@ -1,0 +1,8 @@
+built: len 11 sum 30 back 18422
+pop -3 8
+inserted: len 11 sum 135 back 45051
+removed: len 8 sum 62 back 675129
+popped: len 3 sum 2 back 1952
+cleared: len 0 sum 0 back 0
+empty pop -1 -1
+refilled: len 10 sum 80 back 938742

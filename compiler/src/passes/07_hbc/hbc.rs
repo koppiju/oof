@@ -90,6 +90,7 @@ pub(crate) mod lifetime;
 pub(crate) mod linear_globals;
 pub(crate) mod midpoint;
 pub(crate) mod mirrors;
+pub(crate) mod object_invariants;
 pub(crate) mod ownership;
 pub(crate) mod pins;
 pub(crate) mod promises;
@@ -166,6 +167,9 @@ pub struct Settings {
     /// whether the checks whose link counts no remaining operation takes are proven after the erasure of link
     /// counts (`lifetime::verdicts`; `--no-untaken-counts` turns it off)
     pub untaken_counts: bool,
+    /// whether invariants over the optional fields of objects are inferred and used by the facts analysis
+    /// ([`object_invariants`]; `--no-object-invariants` turns it off)
+    pub object_invariants: bool,
 }
 
 impl Default for Settings {
@@ -181,6 +185,7 @@ impl Default for Settings {
             pins: true,
             thread_locals: true,
             untaken_counts: true,
+            object_invariants: true,
         }
     }
 }
@@ -423,7 +428,11 @@ impl Hbc<'_, '_> {
         let infeasible: HashSet<InstrId> =
             defs.iter().flat_map(|d| feasibility::infeasible_sites(&mir.bodies[d], failure_free)).collect();
         // on the full instrumentation: every retain and view registration that may kill a fact is still there
-        let by_facts = facts::proven(rel, &mir.bodies);
+        let invariants = match settings.object_invariants {
+            true => object_invariants::infer(rel, &mir.bodies),
+            false => object_invariants::Invariants::default(),
+        };
+        let by_facts = facts::proven(rel, &mir.bodies, &invariants);
         let subsumed = subsumption::subsumed(rel, &mir.bodies);
 
         // 1. checks other than lifetime and relocation
@@ -506,7 +515,18 @@ impl Hbc<'_, '_> {
             let live = self.lifetime_checks(&mir.bodies[d], &links[d], &counted, tracked, &creations);
             obligations.extend(live.into_iter().map(|l| (*d, l)));
         }
+        // destructions into whose group no stored link points, where no local holds a counted link either
+        let mut by_facts = by_facts;
+        by_facts.extend(invariants.proven_checks(rel, &mir.bodies));
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
+        // a destruction that stays checked: name the link that still points into the object, where one is known
+        for (id, hint) in invariants.hints() {
+            if let Some(Verdict::Residual(reasons)) = self.verdicts.get_mut(&id)
+                && let Some(stored) = reasons.iter_mut().find(|r| r.kind == ReasonKind::StoredLink)
+            {
+                stored.detail = format!("{}; on a path to this point, {hint} still points into the destroyed object", stored.detail);
+            }
+        }
         // a check that an earlier test proves never fails: the test fails first
         let mut refuted = HashSet::new();
         for (d, r) in refutations.into_iter().filter(|(_, r)| !by_facts.contains(&r.check)) {

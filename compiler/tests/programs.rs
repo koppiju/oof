@@ -45,6 +45,9 @@ struct Directives {
     hbc_optimized: bool,
     /// compile with `--no-atomic-locks` (`//@ no-atomic-locks`): every contended `lock` block acquires its lock
     no_atomic_locks: bool,
+    /// compile with `--no-object-invariants` (`//@ no-object-invariants`): the program tests a check that the
+    /// inferred object invariants would prove
+    no_object_invariants: bool,
     /// substrings of the expected warnings: each warning must contain one of them, and each must be found
     warnings: Vec<String>,
     /// the standard input of the program (`//@ stdin: TEXT`, with the escapes `\n`, `\r` and `\\`); empty by default
@@ -72,6 +75,7 @@ fn directives(src: &str) -> Directives {
             "warning" => d.warnings.push(val),
             "stdin" => d.stdin.push_str(&unescape(&val)),
             "no-atomic-locks" => d.no_atomic_locks = true,
+            "no-object-invariants" => d.no_object_invariants = true,
             "hbc" => match val.as_str() {
                 "full" => d.hbc_full = true,
                 "optimized" => d.hbc_optimized = true,
@@ -169,6 +173,7 @@ fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata, mirrors: Mi
         metadata,
         mirror_tier: mirrors,
         no_atomic_locks: d.no_atomic_locks,
+        no_object_invariants: d.no_object_invariants,
         ..Options::default()
     };
     let options = Options { hbc: mode, ..base };
@@ -361,6 +366,7 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
                 .arg(&exe)
                 .arg(format!("--hbc={mode}"))
                 .args(d.no_atomic_locks.then_some("--no-atomic-locks"))
+                .args(d.no_object_invariants.then_some("--no-object-invariants"))
                 .output()
                 .expect("run the compiler");
             if !built.status.success() {

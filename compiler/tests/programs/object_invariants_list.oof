@@ -1,0 +1,46 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// owner_list: a minimal list: owning `next`, linking `prev` and `tail`.
+// Invariants an inference would need:
+//   I1  head == none  <=>  tail == none
+//   I2  tail = some(t)  =>  t.next == none  (the tail is the last node)   -> `t.next = new ..` destroys nothing
+//   I3  n.next = some(m)  =>  m.prev == some(n);   head = some(h)  =>  h.prev == none   (prev mirrors next)
+//   I4  every link into a node is `prev` of its successor or `tail` of its list (no outside links)
+use std.io
+
+pub struct Node[T] (T value, ?*mut Node[T] next, ?&mut Node[T] prev)
+pub struct List[T] (?*mut Node[T] head, ?&mut Node[T] tail)
+impl List[T] {
+    pub Self empty() { List(none, none) }
+    pub u0 mut.push(T value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+}
+
+i64 sum(&List[i64] l) {
+    mut i64 s = 0
+    mut ?&Node[i64] cur = l.head
+    while some(n) = cur {
+        s += n.value
+        cur = n.next
+    }
+    s
+}
+
+i64 sum_back(&List[i64] l) {
+    mut i64 s = 0
+    mut ?&Node[i64] cur = l.tail
+    while some(n) = cur {
+        s = s * 3 + n.value
+        cur = n.prev
+    }
+    s
+}
+
+u8 main() {
+    mut List[i64] l = List::empty()
+    for i in 1..=10 { l.push(i * i) }
+    io::println(f"owner_list {sum(&l)} {sum_back(&l)}")
+    0
+}

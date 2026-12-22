@@ -61,6 +61,8 @@ pub struct Options {
     /// `--no-untaken-counts`: keep the lifetime and relocation checks whose link counts no remaining operation
     /// takes (`hbc::lifetime::verdicts`); for measuring what that rule proves
     pub no_untaken_counts: bool,
+    /// `--no-object-invariants`: do not infer invariants over the optional fields of objects
+    pub no_object_invariants: bool,
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
     /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
@@ -240,6 +242,7 @@ pub fn back_end(
         pins: !options.no_pins,
         thread_locals: !options.no_thread_locals,
         untaken_counts: !options.no_untaken_counts,
+        object_invariants: !options.no_object_invariants,
     };
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
@@ -386,10 +389,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-thread-locals] [--no-untaken-counts] [--mirror-tier=off|walk] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-thread-locals] [--no-untaken-counts] [--mirror-tier=off|walk] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -479,6 +482,7 @@ impl Job {
             "--no-untaken-counts" => self.options.no_untaken_counts = true,
             "--error-traces" => self.options.no_error_traces = false,
             "--no-error-traces" => self.options.no_error_traces = true,
+            "--no-object-invariants" => self.options.no_object_invariants = true,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")

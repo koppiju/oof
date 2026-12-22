@@ -313,20 +313,24 @@ fn stored_link_into_a_destroyed_binding_is_refuted() {
     assert!(run(&fixed).hbc.diags.is_empty());
 }
 
-/// D158: only a link that is still stored on every path makes the check fail always; clearing the field, storing
-/// conditionally or calling a function (which may change the field) keep the runtime check.
+/// D158: only a link that is still stored on every path makes the check fail always; storing conditionally or
+/// calling a function (which may change the field) keep the runtime check. A field that is cleared again on every
+/// path holds no link when the node is destroyed: the object invariants prove that check (the node is new, and
+/// the only link ever stored to it is gone).
 #[test]
 fn stored_links_that_may_be_gone_are_not_refuted() {
     let variants = [
-        ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.tail = none\n"),
-        ("this.tail = some(&mut *head)\n", "if v > 0 { this.tail = some(&mut *head) }\n"),
-        ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.forget()\n"),
+        ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.tail = none\n", true),
+        ("this.tail = some(&mut *head)\n", "if v > 0 { this.tail = some(&mut *head) }\n", false),
+        ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.forget()\n", false),
     ];
-    for (from, to) in variants {
+    for (from, to, proven) in variants {
         let src = MOVED_HEAD.replace(from, to);
         let o = run(&src);
         assert!(o.hbc.diags.is_empty(), "{src}\n{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
-        assert!(!o.all_proven("push", RtKind::LifetimeCheck), "{src}");
+        assert_eq!(o.all_proven("push", RtKind::LifetimeCheck), proven, "{src}");
+        let without = run_with(&src, super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) });
+        assert!(!without.all_proven("push", RtKind::LifetimeCheck), "{src}");
     }
 }
 

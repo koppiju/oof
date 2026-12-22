@@ -1,0 +1,15 @@
+built: len 24 walked 24 hash 938887 root 11 child links 23
+get 0 1 7 false
+rotated: len 24 walked 24 hash 775178 root 48 child links 23
+promoted: len 24 walked 24 hash 775178 root 37 child links 23
+remove 11: true
+remove 48: true
+remove 22: false
+remove 5: true
+remove 0: true
+remove 30: true
+remove 33: false
+remove 70: false
+removed: len 19 walked 19 hash 943859 root 37 child links 18
+mixed: len 32 walked 32 hash 603123 root 42 child links 31
+drained: len 4 walked 4 hash 114246 root 5 child links 3

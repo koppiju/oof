@@ -1,0 +1,162 @@
+//@ run
+// deque: a generic double-ended queue as a doubly linked list. Unlike `dlist`, the list is owned from the
+// *back*: `prev` owns the predecessor, `next` and `front` are links (the mirror image), and the elements are
+// moved out of the nodes when they are popped (used with i64 and with owners `*mut Job`).
+// Operations: push_front, push_back, pop_front, pop_back, peek at both ends, rotate, append (moves all elements of
+// another deque), clear, iteration in both directions, destruction of a non-empty deque.
+// Invariants an inference would need:
+//   I1  back == none  <=>  front == none
+//   I2  front = some(f)  =>  f.prev == none
+//   I3  n.prev = some(m)  =>  m.next == some(n);   back = some(b)  =>  b.next == none
+//   I4  the only links into a node are `next` of its predecessor and `front` of its deque
+use std.io
+
+struct Job(i64 id, i64 cost)
+
+struct Node[T](T value, ?*mut Node[T] prev, ?&mut Node[T] next)
+
+struct Deque[T](?*mut Node[T] back, ?&mut Node[T] front, usize len)
+
+impl Deque[T] {
+    Self empty() { Deque(none, none, 0) }
+
+    u0 mut.push_front(T value) {
+        if some(f) = this.front {
+            f.prev = new Node(value, none, f)
+            this.front = f.prev
+        } else {
+            this.back = new Node(value, none, none)
+            this.front = this.back
+        }
+        this.len += 1
+    }
+
+    u0 mut.push_back(T value) {
+        node := new Node(value, this.back, none)
+        if some(p) = &mut node.prev { p.next = &mut *node } else { this.front = &mut *node }
+        this.back = node
+        this.len += 1
+    }
+
+    ?T mut.pop_back() {
+        last := this.back else return none
+        if some(p) = last.prev {
+            p.next = none
+            this.back = p
+        } else {
+            this.front = none
+        }
+        this.len -= 1
+        value, _, _ := *last
+        value
+    }
+
+    ?T mut.pop_front() {
+        f := this.front else return none
+        mut ?*mut Node[T] first = none
+        if some(n) = f.next {
+            first = n.prev              // moves the first node out of its successor
+            this.front = n
+        } else {
+            first = this.back
+            this.front = none
+        }
+        this.len -= 1
+        node := first else return none
+        value, _, _ := *node
+        value
+    }
+
+    ?&T .peek_front() {
+        if some(f) = this.front { return &f.value }
+        none
+    }
+
+    ?&T .peek_back() {
+        if some(b) = &this.back { return &b.value }
+        none
+    }
+
+    // moves the first element to the back
+    u0 mut.rotate() {
+        if some(v) = this.pop_front() { this.push_back(v) }
+    }
+
+    // moves all elements of `other` behind the elements of this deque
+    u0 mut.append(&mut Deque[T] other) {
+        of := other.front else return
+        of.prev = this.back
+        if some(p) = &mut of.prev { p.next = of } else { this.front = of }
+        this.back = other.back
+        other.front = none
+        this.len += other.len
+        other.len = 0
+    }
+
+    u0 mut.clear() {
+        this.front = none
+        this.back = none
+        this.len = 0
+    }
+}
+
+i64 forward(&Deque[i64] d) {
+    mut i64 h = 0
+    mut ?&Node[i64] cur = d.front
+    while some(n) = cur {
+        h = (h * 31 + n.value) % 1000003
+        cur = n.next
+    }
+    h
+}
+
+i64 backward(&Deque[i64] d) {
+    mut i64 h = 0
+    mut ?&Node[i64] cur = d.back
+    while some(n) = cur {
+        h = (h * 31 + n.value) % 1000003
+        cur = n.prev
+    }
+    h
+}
+
+i64 cost(&Deque[*mut Job] d) {
+    mut i64 c = 0
+    mut ?&Node[*mut Job] cur = d.back
+    while some(n) = cur {
+        c += n.value.cost
+        cur = n.prev
+    }
+    c
+}
+
+u8 main() {
+    mut Deque[i64] d = Deque::empty()
+    for i in 1..=6 { d.push_back(i); d.push_front(-i) }
+    io::println(f"built {d.len} {forward(&d)} {backward(&d)}")
+    io::println(f"pop {d.pop_front() else 0} {d.pop_back() else 0} {d.pop_front() else 0}")
+    for _ in 0..4 { d.rotate() }
+    io::println(f"rotated {d.len} {forward(&d)} {backward(&d)}")
+    if some(f) = d.peek_front() { io::println(f"front {*f}") }
+    if some(b) = d.peek_back() { io::println(f"back {*b}") }
+    mut Deque[i64] e = Deque::empty()
+    d.append(&mut e)
+    for i in 0..3 { e.push_front(100 + i) }
+    d.append(&mut e)
+    io::println(f"appended {d.len} {e.len} {forward(&d)} {backward(&d)}")
+    e.append(&mut d)
+    io::println(f"moved {d.len} {e.len} {forward(&e)} {backward(&e)}")
+    while some(v) = e.pop_front() { if v == 2 { break } }
+    io::println(f"drained {e.len} {forward(&e)} {backward(&e)}")
+    e.clear()
+    io::println(f"cleared {e.len} {e.pop_back() else -1} {e.pop_front() else -1}")
+    e.push_back(1)
+
+    mut Deque[*mut Job] jobs = Deque::empty()
+    for i in 1..=5 { jobs.push_back(new Job(i, i * 10)) }
+    jobs.rotate()
+    if some(j) = jobs.pop_front() { io::println(f"job {j.id}") }
+    if some(j) = jobs.pop_back() { io::println(f"job {j.id}") }
+    io::println(f"jobs {jobs.len} cost {cost(&jobs)}")
+    0
+}   // the non-empty deques are destroyed here

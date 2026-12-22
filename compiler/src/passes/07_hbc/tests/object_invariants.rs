@@ -1,0 +1,294 @@
+//! Object invariants over optional fields (`object_invariants`): the lifetime checks of an intrusive list are
+//! proven from invariants that every write site of the program re-establishes, and stay where some write breaks
+//! them.
+
+use super::*;
+
+/// The owner's list: `next` owns, `prev` and `tail` link. `methods` are further methods of `List` (one per line or
+/// with the lines of a method separated by newlines), `main` are the statements of `main` after two pushes.
+fn list(methods: &str, main: &str) -> String {
+    let indented = |text: &str, by: &str| text.lines().map(|l| format!("{by}{}\n", l.trim())).collect::<String>();
+    let template = r#"struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+impl List {
+    Self empty() { List(none, none) }
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+METHODS}
+u8 main() {
+    mut l := List::empty()
+    l.push(1)
+    l.push(2)
+MAIN    0
+}
+"#;
+    template.replace("METHODS", &indented(methods, "    ")).replace("MAIN", &indented(main, "    "))
+}
+
+/// `pop` as it should be written: the tail moves to the predecessor before the last node is destroyed.
+const POP: &str = "?i64 mut.pop() {\n\
+    if some(last) = this.tail {\n\
+    if some(pre) = last.prev { v := last.value; this.tail = some(pre); pre.next = none; v } \
+    else { v := last.value; this.tail = none; this.head = none; v }\n\
+    }\n}";
+
+/// The number of lifetime checks of `f` that stay.
+fn checks(o: &Out, f: &str) -> usize {
+    o.verdicts(f, RtKind::LifetimeCheck).iter().filter(|v| matches!(v, Verdict::Residual(_))).count()
+}
+
+fn without_invariants(src: &str) -> Out {
+    run_with(src, super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) })
+}
+
+#[test]
+fn push_overwrites_slots_that_the_invariants_show_empty() {
+    let src = list("", "");
+    assert_eq!(checks(&without_invariants(&src), "push"), 2, "both overwrites are checked without the invariants");
+    let o = run(&src);
+    assert_eq!(checks(&o, "push"), 0);
+    assert!(o.remaining_ops("push").is_empty(), "no link is counted either: {:?}", o.remaining_ops("push"));
+}
+
+#[test]
+fn pop_destroys_a_node_no_stored_link_points_to() {
+    let o = run(&list(POP, "discard l.pop()"));
+    assert_eq!((checks(&o, "push"), checks(&o, "pop")), (0, 0));
+    assert!(o.remaining_ops("pop").is_empty(), "{:?}", o.remaining_ops("pop"));
+}
+
+/// The destruction of the last node while `tail` still links to it stays checked, and the reason names the link.
+#[test]
+fn a_tail_that_still_links_to_the_destroyed_node_is_named() {
+    let buggy = POP.replace("this.tail = some(pre); pre.next = none", "last.prev = none; pre.next = none");
+    let o = run(&list(&buggy, "discard l.pop()"));
+    assert!(checks(&o, "pop") >= 1);
+    let details: Vec<String> = o
+        .verdicts("pop", RtKind::LifetimeCheck)
+        .into_iter()
+        .flat_map(|v| match v {
+            Verdict::Residual(reasons) => reasons.into_iter().map(|r| r.detail).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert!(details.iter().any(|d| d.contains("`this.tail` still points into the destroyed object")), "{details:?}");
+}
+
+/// What keeps a check is a write after which a stored link may point into the destroyed nodes, not a write that
+/// only breaks a fact about `none`: a list whose tail was forgotten, moved back or given a successor still has no
+/// link into the chain that an overwrite destroys (`prev` links come from the chain itself, the tail is a node of
+/// its own list). A tail taken from another list is such a link.
+#[test]
+fn only_a_possible_link_into_the_destroyed_nodes_keeps_the_checks() {
+    let harmless = [
+        "u0 mut.forget() { this.tail = none }",
+        "u0 mut.rewind() { if some(t) = this.tail { this.tail = t.prev } }",
+        "u0 mut.grow() { if some(t) = this.tail { t.next = new Node(0, none, t) } }",
+    ];
+    for method in harmless {
+        assert_eq!(checks(&run(&list(method, "")), "push"), 0, "{method}");
+    }
+    let sharing = "u0 mut.share(&mut List other) { this.tail = other.tail }";
+    assert!(checks(&run(&list(sharing, "")), "push") >= 1);
+}
+
+/// A field that is written without being named (through a link to it) has no invariants.
+#[test]
+fn a_write_through_a_link_to_the_field_drops_its_invariants() {
+    let put = "u0 put(&mut ?*mut Node slot, i64 v) { *slot = new Node(v, none, none) }\n";
+    let src = format!("{put}{}", list("u0 mut.reset(i64 v) { put(&mut this.head, v) }", ""));
+    assert!(checks(&run(&src), "push") >= 1);
+}
+
+/// A link that a caller holds across the call is no stored link: the check in the callee stays.
+#[test]
+fn a_link_held_by_a_caller_keeps_the_check_of_the_callee() {
+    let last = format!("{POP}\n?&mut Node mut.last() {{ this.tail }}");
+    let o = run(&list(&last, "if some(n) = l.last() { discard l.pop(); n.value = 3 }"));
+    assert!(checks(&o, "pop") >= 1);
+}
+
+/// `insert_after` may assume that its node is one of the list, because every call passes a node `find` returned
+/// for the same list; a call with a node of another list takes that away.
+#[test]
+fn a_node_parameter_is_a_node_of_the_list_if_every_call_passes_one() {
+    let methods = "?&mut Node mut.find(i64 v) {\n\
+                   mut ?&mut Node cur = this.head\n\
+                   while some(n) = cur { if n.value == v { return n }; cur = n.next }\n\
+                   none\n\
+                   }\n\
+                   u0 mut.insert_after(&mut Node at, i64 v) {\n\
+                   node := new Node(v, none, at)\n\
+                   if some(rest) = at.next { rest.prev = &mut *node; node.next = rest } else { this.tail = &mut *node }\n\
+                   at.next = node\n\
+                   }\n\
+                   u0 mut.clear() { this.tail = none; this.head = none }";
+    let own = run(&list(methods, "if some(n) = l.find(1) { l.insert_after(n, 5) }\nl.clear()"));
+    assert_eq!((checks(&own, "insert_after"), checks(&own, "clear"), checks(&own, "push")), (0, 0, 0));
+    let foreign = "mut m := List::empty()\nif some(n) = l.find(1) { m.insert_after(n, 5) }\nl.clear()";
+    let other = run(&list(methods, foreign));
+    assert!(checks(&other, "clear") >= 1, "the tail of `m` may link into the chain of `l`");
+}
+
+/// Threads are not covered: nothing is inferred in a program that starts a context.
+#[test]
+fn a_program_with_contexts_has_no_object_invariants() {
+    let src = list("", "p := context { 1 }\ndiscard p->join()");
+    assert_eq!(checks(&run(&src), "push"), 2);
+}
+
+/// A singly linked list with a tail link (no `prev`): `methods` are further methods, `main` the statements of
+/// `main` after two pushes.
+fn slist(methods: &str, main: &str) -> String {
+    let indented = |text: &str, by: &str| text.lines().map(|l| format!("{by}{}\n", l.trim())).collect::<String>();
+    let template = r#"struct Node(i64 value, ?*mut Node next)
+struct List(?*mut Node head, ?&mut Node tail)
+impl List {
+    Self empty() { List(none, none) }
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none); this.tail = t.next }
+        else { this.head = new Node(value, none); this.tail = this.head }
+    }
+METHODS}
+u8 main() {
+    mut l := List::empty()
+    l.push(1)
+    l.push(2)
+MAIN    0
+}
+"#;
+    template.replace("METHODS", &indented(methods, "    ")).replace("MAIN", &indented(main, "    "))
+}
+
+/// An in-place `reverse`: the list is taken apart in a loop and the reversed part hangs in `done`. `END` is the
+/// statement after the loop, `BODY` an extra statement of the loop.
+const REVERSE: &str = "u0 mut.reverse() {\n\
+    mut ?*mut Node rest = this.head\n\
+    mut ?*mut Node done = none\n\
+    this.tail = none\n\
+    while some(n) = rest {\n\
+    rest = n.next\n\
+    if done == none { this.tail = &mut *n }\n\
+    BODY\n\
+    n.next = done\n\
+    done = n\n\
+    }\n\
+    END\n\
+    }";
+
+/// A loop that takes the list apart keeps the invariants: its head is seen as if the variable that holds the
+/// part that is done were stored in the field the code after the loop puts it in.
+#[test]
+fn a_loop_that_takes_the_list_apart_keeps_its_invariants() {
+    let reverse = REVERSE.replace("BODY", "").replace("END", "this.head = done");
+    let o = run(&slist(&reverse, "l.reverse()\nl.push(3)"));
+    assert_eq!((checks(&o, "reverse"), checks(&o, "push")), (0, 0));
+    assert!(o.remaining_ops("push").is_empty(), "{:?}", o.remaining_ops("push"));
+}
+
+/// ... but only if the code after the loop re-establishes them, and no call sees the list while it is apart.
+#[test]
+fn a_loop_that_leaves_the_list_apart_drops_its_invariants() {
+    let lost = REVERSE.replace("BODY", "").replace("END", "this.head = rest");
+    let o = run(&slist(&lost, "l.reverse()\nl.push(3)"));
+    assert!(checks(&o, "reverse") >= 1, "the reversed chain is destroyed while the tail links into it");
+    assert!(checks(&o, "push") >= 1);
+    let interrupted = REVERSE.replace("BODY", "if n.value == 2 { this.push(9) }").replace("END", "this.head = done");
+    let o = run(&slist(&interrupted, "l.reverse()"));
+    assert!(checks(&o, "reverse") >= 1, "`push` appends behind the tail while the list is apart");
+}
+
+/// A search with a trailing cursor: `before.next` is `cur`, and while there is no `before`, `cur` is the head.
+/// Removing the node that was found keeps the invariants of the list; forgetting to move the tail does not.
+#[test]
+fn a_trailing_cursor_knows_its_successor() {
+    let remove = "?*mut Node mut.remove(i64 v) {\n\
+                  mut ?&mut Node before = none\n\
+                  mut ?&mut Node cur = this.head\n\
+                  while some(n) = cur { if n.value == v { break }; before = n; cur = n.next }\n\
+                  found := cur else return none\n\
+                  rest := found.next\n\
+                  TAIL\n\
+                  if some(b) = before { node := b.next; b.next = rest; return node }\n\
+                  node := this.head\n\
+                  this.head = rest\n\
+                  node\n\
+                  }";
+    let good = remove.replace("TAIL", "if rest == none { this.tail = before }");
+    let o = run(&slist(&good, "discard l.remove(2)\nl.push(3)"));
+    assert_eq!((checks(&o, "remove"), checks(&o, "push"), checks(&o, "main")), (0, 0, 0));
+    let stale = remove.replace("TAIL", "");
+    let o = run(&slist(&stale, "discard l.remove(2)\nl.push(3)"));
+    assert!(checks(&o, "main") + checks(&o, "push") >= 1, "the tail may link to the removed node");
+}
+
+/// A link to the target of an optional owner (`c = this.head`) is `none` for an empty list: what the function
+/// does on that path counts.
+#[test]
+fn the_path_of_an_empty_list_is_checked() {
+    let sneak = "u0 mut.sneak(&mut Node foreign) {\n?&mut Node c = this.head\nif c == none { this.tail = foreign }\n}\n\
+                 ?&mut Node mut.last() { this.tail }";
+    let o = run(&list(&format!("{POP}\n{sneak}"), "mut m := List::empty()\nif some(n) = l.last() { m.sneak(n) }\ndiscard l.pop()"));
+    assert!(checks(&o, "pop") >= 1, "the tail of `m` links to the node `pop` destroys");
+}
+
+/// A binary tree with parent links, rotated through a link to the slot that owns the rotated node.
+fn tree(rotate_end: &str, main: &str) -> String {
+    let template = r#"struct Node(i64 key, ?*mut Node left, ?*mut Node right, ?&mut Node parent)
+struct Tree(?*mut Node root)
+u0 rotate_left(&mut ?*mut Node slot) {
+    x := *slot else return
+    y := x.right else { *slot = x; return }
+    y.parent = x.parent
+    x.right = y.left
+    if some(c) = &mut x.right { c.parent = &mut *x }
+    ROTATE_END
+    y.left = x
+    *slot = y
+}
+impl Tree {
+    u0 mut.insert(i64 key) {
+        if this.root == none { this.root = new Node(key, none, none, none); return }
+        mut &mut Node cur = this.root?!
+        loop {
+            if key < cur.key {
+                if some(l) = &mut cur.left { cur = l } else { cur.left = new Node(key, none, none, cur); break }
+            } else {
+                if some(r) = &mut cur.right { cur = r } else { cur.right = new Node(key, none, none, cur); break }
+            }
+        }
+    }
+    u0 mut.rotate_root() { rotate_left(&mut this.root) }
+    u0 mut.rotate_below() { if some(r) = &mut this.root { rotate_left(&mut r.right) } }
+    u0 mut.drop_left() { if some(r) = &mut this.root { r.left = none } }
+}
+u8 main() {
+    mut t := Tree(none)
+    t.insert(2)
+    t.insert(1)
+    t.insert(4)
+    t.insert(3)
+    t.insert(5)
+MAIN
+    0
+}
+"#;
+    template.replace("ROTATE_END", rotate_end).replace("MAIN", main)
+}
+
+/// A write through a link to an owner slot is followed to the fields the link may point to: a rotation keeps
+/// "a child's parent link points to its owner" and "a parent link points to the owner of its node", which prove
+/// the destruction of a subtree.
+#[test]
+fn a_rotation_through_a_slot_link_keeps_the_parent_links() {
+    let main = "t.rotate_root()\nt.rotate_below()\nt.drop_left()";
+    let o = run(&tree("x.parent = &mut *y", main));
+    for f in ["rotate_left", "drop_left", "insert", "main"] {
+        assert_eq!(checks(&o, f), 0, "{f}");
+    }
+    // a rotation that leaves the parent link of the rotated node behind breaks them
+    let o = run(&tree("", main));
+    assert!(checks(&o, "drop_left") >= 1, "a parent link may point into the destroyed subtree from outside");
+}

@@ -52,3 +52,4 @@ u8 main() {
     io::println(f"{l.pop()} {l.pop()} {l.pop()} {l.length}")
     0
 }
+//@ no-object-invariants

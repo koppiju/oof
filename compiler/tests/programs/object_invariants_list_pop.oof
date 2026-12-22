@@ -1,0 +1,44 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// owner_list_pop: the minimal list with a correct `pop`: `this.tail = some(pre_last)` before
+// `pre_last.next = none`, so nothing links to the last node when it is destroyed. Target: 0 checks.
+// Invariants an inference would need (see `owner_list.oof`): I1, I2, I3 (`last.prev = some(p)` => `p.next` owns
+// `last`) and I4 (the only links into the last node are `tail` and nothing else, since it has no successor).
+use std.io
+
+pub struct Node[T] (T value, ?*mut Node[T] next, ?&mut Node[T] prev)
+pub struct List[T] (?*mut Node[T] head, ?&mut Node[T] tail)
+impl List[T] {
+    pub Self empty() { List(none, none) }
+    pub u0 mut.push(T value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+    pub ?T mut.pop() {
+        if some(last) = this.tail {
+            if some(pre_last) = last.prev { v := last.value; last.prev = none; this.tail = some(pre_last); pre_last.next = none; v }
+            else { v := last.value; this.tail = none; this.head = none; v }
+        }
+    }
+}
+
+i64 sum(&List[i64] l) {
+    mut i64 s = 0
+    mut ?&Node[i64] cur = l.head
+    while some(n) = cur {
+        s = s * 100 + n.value
+        cur = n.next
+    }
+    s
+}
+
+u8 main() {
+    mut List[i64] l = List::empty()
+    l.push(23)
+    l.push(34)
+    l.push(45)
+    io::println(f"owner_list_pop {sum(&l)}")
+    discard l.pop()
+    io::println(f"owner_list_pop {sum(&l)}")
+    0
+}

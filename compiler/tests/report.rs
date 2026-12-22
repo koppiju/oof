@@ -6,8 +6,14 @@ use oof::datastructures::instrumentation::HbcMode;
 use oof::driver::{compile, Options};
 use oof::passes::report;
 
+/// The options of the report tests: without the inferred object invariants, which prove most of the checks whose
+/// report entries these tests are about.
+fn snapshot_options() -> Options {
+    Options { no_object_invariants: true, ..Options::default() }
+}
+
 fn snapshot(program: &str, snapshot: &str, mode: HbcMode) {
-    snapshot_with(program, snapshot, Options { hbc: mode, ..Options::default() });
+    snapshot_with(program, snapshot, Options { hbc: mode, ..snapshot_options() });
 }
 
 /// Like [`snapshot`], compiling with `options`.
@@ -63,7 +69,7 @@ fn append_report_groups_the_bookkeeping_by_check() {
 fn check_output(program: &str, args: &[&str]) -> (String, String) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["check", &format!("tests/programs/{program}"), "--color=never"])
+        .args(["check", &format!("tests/programs/{program}"), "--color=never", "--no-object-invariants"])
         .args(args)
         .output()
         .expect("failed to run the compiler");
@@ -119,7 +125,7 @@ fn json_error_releases_name_the_release_method() {
 fn assume_and_its_bookkeeping_are_reported_only_on_request() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let compiled =
-        compile(&root.join("tests/programs/assume_max/main.oof"), None, Options::default()).expect("compiles");
+        compile(&root.join("tests/programs/assume_max/main.oof"), None, snapshot_options()).expect("compiles");
     assert!(compiled.report.items.is_empty(), "{}", report::text::render(&compiled.report));
     // the text report ends with the summary
     let (summary, _) = check_output("assume_max/main.oof", &["--report"]);
@@ -136,7 +142,7 @@ fn assume_and_its_bookkeeping_are_reported_only_on_request() {
 #[test]
 fn assume_report_lists_the_bookkeeping_its_test_reads() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let options = Options { report_explicit: true, ..Options::default() };
+    let options = Options { report_explicit: true, ..snapshot_options() };
     let compiled = compile(&root.join("tests/programs/assume_max/main.oof"), None, options).expect("compiles");
     compare("assume_max.report", &report::text::render(&compiled.report));
     let (advice, _) = check_output("assume_max/main.oof", &["--report=all"]);
@@ -159,7 +165,7 @@ fn assume_report_lists_the_bookkeeping_its_test_reads() {
 #[test]
 fn dlist_report_contents() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let compiled = compile(&root.join("tests/programs/dlist.oof"), None, Options::default()).expect("compiles");
+    let compiled = compile(&root.join("tests/programs/dlist.oof"), None, snapshot_options()).expect("compiles");
     let text = report::text::render(&compiled.report);
     // the destruction of the list stays a lifetime check because of the stored `prev`/`tail` links
     assert!(text.contains("destroying `l` at the end of the scope"));
@@ -176,8 +182,8 @@ fn dlist_report_contents() {
 fn full_mode_reports_everything() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let path = root.join("tests/programs/dlist.oof");
-    let full = compile(&path, None, Options { hbc: HbcMode::Full, ..Options::default() }).expect("compiles");
-    let opt = compile(&path, None, Options::default()).expect("compiles");
+    let full = compile(&path, None, Options { hbc: HbcMode::Full, ..snapshot_options() }).expect("compiles");
+    let opt = compile(&path, None, snapshot_options()).expect("compiles");
     assert_eq!(full.report.summary.eliminated, 0);
     assert_eq!(full.report.summary.instrumented, opt.report.summary.instrumented);
     assert!(opt.report.summary.eliminated > 0);
@@ -187,7 +193,7 @@ fn full_mode_reports_everything() {
 #[test]
 fn json_report() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let compiled = compile(&root.join("tests/programs/dlist.oof"), None, Options::default()).expect("compiles");
+    let compiled = compile(&root.join("tests/programs/dlist.oof"), None, snapshot_options()).expect("compiles");
     let json: serde_json::Value = serde_json::from_str(&report::json::render(&compiled.report)).expect("valid json");
     assert_eq!(json["summary"]["checks"], 3);
     assert_eq!(json["items"][0]["item"], "List::push_back");
@@ -233,7 +239,7 @@ fn unsafe_contexts_are_reported() {
         "extern \"C\" {\n usize strlen(#char s);\n}\nu8 main() { usize n = unsafe strlen(\"hi\" as #char)\n 0 }\n",
     )
     .unwrap();
-    let compiled = compile(&file, None, Options::default()).expect("compiles");
+    let compiled = compile(&file, None, snapshot_options()).expect("compiles");
     let text = report::text::render(&compiled.report);
     assert!(text.contains("U0001  unsafe          unsafe"), "{text}");
     assert!(text.contains("unsafe call to `strlen`"), "{text}");
@@ -346,7 +352,7 @@ fn access_check_names_types_as_written() {
 #[test]
 fn invariant_checks_are_marked() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let compiled = compile(&root.join("tests/programs/user_game.oof"), None, Options::default()).expect("compiles");
+    let compiled = compile(&root.join("tests/programs/user_game.oof"), None, snapshot_options()).expect("compiles");
     let json: serde_json::Value = serde_json::from_str(&report::json::render(&compiled.report)).expect("valid json");
     assert_eq!(json["summary"]["invariant"], 1);
     let entries = json["items"].as_array().unwrap().iter().flat_map(|i| i["entries"].as_array().unwrap());
@@ -393,7 +399,7 @@ fn site_report_lists_implicit_conversions_to_growable_arrays() {
 /// count fusion removes the counting of the links `get` returns); the test turns those two steps off to keep it.
 #[test]
 fn library_checks_are_reported_at_the_calls_of_the_program() {
-    let kept = || Options { no_thread_locals: true, no_untaken_counts: true, ..Options::default() };
+    let kept = || Options { no_thread_locals: true, no_untaken_counts: true, ..snapshot_options() };
     let flags = ["--no-thread-locals", "--no-untaken-counts"];
     snapshot_with("report_library_check_at_call.oof", "report_library_check_at_call.report", kept());
     let (advice, summary) = check_output("report_library_check_at_call.oof", &["--report", flags[0], flags[1]]);
@@ -437,7 +443,7 @@ fn library_checks_are_reported_at_the_calls_of_the_program() {
 fn summary_counts_add_up() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for program in ["dlist.oof", "report_library_check_at_call.oof", "append_stops_early.oof", "bounds_hints.oof"] {
-        let compiled = compile(&root.join("tests/programs").join(program), None, Options::default()).expect("compiles");
+        let compiled = compile(&root.join("tests/programs").join(program), None, snapshot_options()).expect("compiles");
         let s = &compiled.report.summary;
         let remaining = s.checks + s.bookkeeping + s.tests + s.blocking;
         assert_eq!(s.instrumented - s.eliminated - s.disabled_cycle_checks, remaining, "{program}: {s:?}");

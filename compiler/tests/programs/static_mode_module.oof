@@ -12,3 +12,4 @@ u8 main() {
     link(new Node(1, none, none), new Node(2, none, none))
     0
 }
+//@ no-object-invariants

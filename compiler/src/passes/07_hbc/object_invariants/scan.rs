@@ -1,0 +1,387 @@
+//! What the window check ([`super::window`]) cannot follow, found by one pass over all bodies: the candidates about
+//! fields that may be written without being named, about structs that are copied, reached by raw pointers or
+//! foreign code, or stored in globals.
+
+use std::collections::{BTreeSet, HashMap};
+
+use super::{Candidate, Candidates, FieldRef, Written, field_ty, written};
+use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::mir::{
+    Body, Callee, Local, LocalDecl, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::hbc::types::TypeRel;
+
+/// The types a value of type `t` mentions, through every type constructor (pointers included). Returns whether a
+/// generic parameter is among them.
+fn mentioned(rel: &TypeRel, t: TyId, seen: &mut BTreeSet<TyId>) -> bool {
+    if !seen.insert(t) {
+        return false;
+    }
+    let typed = rel.tcx.typed;
+    let mut generic = false;
+    let mut visit = |x: TyId, seen: &mut BTreeSet<TyId>| generic |= mentioned(rel, x, seen);
+    match rel.kind(t) {
+        TyKind::Struct { def, .. } => {
+            for f in typed.structs.get(def).map_or(&[][..], |s| &s.fields) {
+                visit(f.ty, seen);
+            }
+        }
+        TyKind::Enum { def, .. } => {
+            for f in typed.enums.get(def).iter().flat_map(|e| e.variants.iter().flat_map(|v| &v.fields)) {
+                visit(*f, seen);
+            }
+        }
+        TyKind::Fallible { value, errset } => {
+            visit(*value, seen);
+            visit(*errset, seen);
+        }
+        TyKind::Array { elem: x, .. }
+        | TyKind::Optional(x)
+        | TyKind::Owner { target: x, .. }
+        | TyKind::Buffer(x)
+        | TyKind::Link { target: x, .. }
+        | TyKind::Slice { elem: x, .. }
+        | TyKind::Raw { target: x, .. }
+        | TyKind::Promise(x)
+        | TyKind::Smu(x) => visit(*x, seen),
+        TyKind::Tuple(xs) => xs.iter().for_each(|x| visit(*x, seen)),
+        TyKind::Fn(f) => {
+            f.params.iter().for_each(|x| visit(*x, seen));
+            visit(f.ret, seen);
+        }
+        TyKind::Param { .. } | TyKind::Error | TyKind::Ext { .. } => generic = true,
+        _ => {}
+    }
+    generic
+}
+
+/// The types a value of type `t` mentions ([`mentioned`]).
+pub(super) fn mentioned_types(rel: &TypeRel, t: TyId) -> BTreeSet<TyId> {
+    let mut seen = BTreeSet::new();
+    mentioned(rel, t, &mut seen);
+    seen
+}
+
+/// The types the bodies use (mentioned by the types of their locals).
+pub(super) fn types(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<TyId> {
+    let mut seen = BTreeSet::new();
+    for l in bodies.values().flat_map(|b| &b.locals) {
+        mentioned(rel, l.ty, &mut seen);
+    }
+    for (ty, _) in rel.tcx.typed.statics.values() {
+        mentioned(rel, *ty, &mut seen);
+    }
+    seen
+}
+
+/// The struct types the bodies use.
+pub(super) fn structs(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Vec<TyId> {
+    types(rel, bodies).into_iter().filter(|t| matches!(rel.kind(*t), TyKind::Struct { .. })).collect()
+}
+
+/// Whether the program uses something the claim of the module does not cover: threads (another thread's window
+/// could be open at this thread's sync point), or types that are not known (generic code that was not
+/// monomorphized).
+pub(super) fn unsupported(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> bool {
+    let mut seen = BTreeSet::new();
+    bodies.values().any(|body| {
+        let threads = body.blocks.iter().any(|bb| {
+            let locks = bb.statements.iter().any(|st| match &st.kind {
+                StatementKind::ReleaseLocks { .. } => true,
+                StatementKind::Rt(op) => matches!(op.kind, RtOpKind::AcquireLocks { .. }),
+                _ => false,
+            });
+            let starts = matches!(
+                &bb.terminator.kind,
+                TerminatorKind::Call {
+                    callee: Callee::Spawn(_)
+                        | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. },
+                    ..
+                }
+            );
+            locks || starts
+        });
+        threads || body.locals.iter().any(|l| l.smu || mentioned(rel, l.ty, &mut seen))
+    })
+}
+
+/// The scan of one program.
+struct Scan<'r> {
+    rel: &'r TypeRel<'r>,
+    candidates: &'r Candidates,
+    /// the fields the candidates speak about, with their types
+    fields: Vec<(FieldRef, TyId)>,
+    /// the structs the candidates speak about
+    structs: BTreeSet<TyId>,
+    /// the function being scanned
+    at: String,
+    out: Vec<(Candidate, String)>,
+}
+
+impl Scan<'_> {
+    fn drop_field(&mut self, f: FieldRef, why: &str) {
+        let about = self.candidates.about(f).to_vec();
+        self.out.extend(about.into_iter().map(|c| (c, format!("{why}, in {}", self.at))));
+    }
+
+    fn drop_struct(&mut self, s: TyId, why: &str) {
+        let fields: Vec<FieldRef> = self.fields.iter().map(|(f, _)| *f).filter(|f| f.strukt == s).collect();
+        for f in fields {
+            self.drop_field(f, why);
+        }
+    }
+
+    /// A write of a value of type `ty` to storage that is no named field: it may be any tracked field whose type
+    /// contains `ty` or is contained in it.
+    fn wild_write(&mut self, ty: Option<TyId>, why: &str) {
+        let rel = self.rel;
+        let hit = |fty: TyId| ty.is_none_or(|t| rel.inline_in(t, fty) || rel.inline_in(fty, t));
+        let fields: Vec<FieldRef> = self.fields.iter().filter(|(_, fty)| hit(*fty)).map(|(f, _)| *f).collect();
+        for f in fields {
+            self.drop_field(f, why);
+        }
+    }
+
+    /// A raw pointer to storage of type `ty` exists: code the check does not follow may write the fields stored in
+    /// it, or that it is a part of. (Premise: a raw pointer is used within the value it was taken of; it does not
+    /// reach the neighbouring fields of the struct that value is stored in.)
+    fn exposed(&mut self, ty: Option<TyId>, why: &str) {
+        self.wild_write(ty, why);
+    }
+
+    /// Everything a value of type `ty` can reach is lost.
+    fn reached(&mut self, ty: Option<TyId>, why: &str) {
+        let mut seen = BTreeSet::new();
+        let all = ty.is_none_or(|t| mentioned(self.rel, t, &mut seen));
+        let structs: Vec<TyId> = self.structs.iter().copied().filter(|s| all || seen.contains(s)).collect();
+        for s in structs {
+            self.drop_struct(s, why);
+        }
+    }
+
+    /// A write to (or a move out of) `place`.
+    fn write(&mut self, locals: &[LocalDecl], place: &Place) {
+        match written(self.rel, locals, place) {
+            Written::Local => {}
+            Written::Field(f) => {
+                // a struct stored inline in the field is written without its fields being named
+                let inline = field_ty(self.rel, f.strukt, f.field).map(|t| self.rel.inline_types(t));
+                let nested: Vec<TyId> =
+                    self.structs.iter().copied().filter(|s| inline.as_ref().is_none_or(|i| i.contains(s))).collect();
+                for s in nested {
+                    self.drop_struct(s, "a value of the struct is written as a part of a field");
+                }
+            }
+            // The target of a pointer. If it holds no struct, the window check follows the pointer to the fields
+            // of exactly this type (or gives the body up, with every candidate about such a field); what is left
+            // here are the fields that contain such storage or are a part of it.
+            Written::Target(Some(t)) if !self.rel.inline_types(t).iter().any(|x| self.structs.contains(x)) => {
+                let rel = self.rel;
+                let hit = |fty: TyId| fty != t && (rel.inline_in(t, fty) || rel.inline_in(fty, t));
+                let fields: Vec<FieldRef> = self.fields.iter().filter(|(_, fty)| hit(*fty)).map(|(f, _)| *f).collect();
+                for f in fields {
+                    self.drop_field(f, "a write to a part of the field does not name it");
+                }
+            }
+            Written::Target(ty) => self.wild_write(ty, "a write that does not name the field may reach it"),
+            Written::Element(ty) => self.element_write(ty),
+        }
+    }
+
+    /// A write of a value of type `ty` to an element: an element is no field, but the fields of a struct stored in
+    /// it are written with it.
+    fn element_write(&mut self, ty: Option<TyId>) {
+        let inline = ty.map(|t| self.rel.inline_types(t));
+        let stored: Vec<TyId> =
+            self.structs.iter().copied().filter(|s| inline.as_ref().is_none_or(|i| i.contains(s))).collect();
+        for s in stored {
+            self.drop_struct(s, "a value of the struct is written as an element");
+        }
+    }
+
+    fn operand(&mut self, locals: &[LocalDecl], o: &Operand) {
+        match o {
+            // a struct value moved out of the object a pointer points to is the same object in another place
+            Operand::Move(p)
+                if p.projection.last() == Some(&crate::datastructures::ir::mir::Projection::Deref)
+                    && self.rel.place_ty(locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Struct { .. })) => {}
+            Operand::Move(p) => self.write(locals, p),
+            Operand::Copy(p) => {
+                let copied = self.rel.place_ty(locals, p).map(|t| self.rel.inline_types(t));
+                let structs: Vec<TyId> =
+                    self.structs.iter().copied().filter(|s| copied.as_ref().is_none_or(|c| c.contains(s))).collect();
+                for s in structs {
+                    self.drop_struct(s, "a value of the struct is copied");
+                }
+            }
+            Operand::Const(_) => {}
+        }
+    }
+
+    fn operand_ty(&self, locals: &[LocalDecl], o: &Operand) -> Option<Option<TyId>> {
+        match o {
+            Operand::Copy(p) | Operand::Move(p) => Some(self.rel.place_ty(locals, p)),
+            Operand::Const(_) => None,
+        }
+    }
+
+    /// The target type of a pointer type (`Some(None)`: a pointer whose target type is not known); `None` for a
+    /// type that is no pointer.
+    fn target(&self, ty: Option<TyId>) -> Option<Option<TyId>> {
+        let Some(ty) = ty else { return Some(None) };
+        let pointer = match self.rel.kind(ty) {
+            TyKind::Optional(inner) => *inner,
+            _ => ty,
+        };
+        match self.rel.kind(pointer) {
+            TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Raw { target, .. } => {
+                Some(Some(*target))
+            }
+            TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => Some(Some(*elem)),
+            _ => None,
+        }
+    }
+
+    fn body(&mut self, bodies: &HashMap<DefId, Body>, body: &Body) {
+        let locals = &body.locals;
+        let element_links = element_links(self.rel, body);
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                match &st.kind {
+                    StatementKind::Assign(dest, rv) => {
+                        self.write(locals, dest);
+                        for o in rv.operands() {
+                            self.operand(locals, o);
+                        }
+                        match rv {
+                            Rvalue::RawAddr { place, .. } => {
+                                self.exposed(self.rel.place_ty(locals, place), "a raw pointer is taken into it");
+                            }
+                            Rvalue::Cast(o, to) if matches!(self.rel.kind(*to), TyKind::Raw { .. }) => {
+                                if let Some(from) = self.operand_ty(locals, o).and_then(|t| self.target(t)) {
+                                    self.exposed(from, "a pointer to it becomes a raw pointer");
+                                }
+                                if let Some(to) = self.target(Some(*to)) {
+                                    self.exposed(to, "a raw pointer is cast to its type");
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    StatementKind::SetNone(p) => self.write(locals, p),
+                    StatementKind::Rt(op) => {
+                        if let RtOpKind::Expose { link, .. } = &op.kind
+                            && let Some(target) = self.target(self.rel.place_ty(locals, link))
+                        {
+                            self.exposed(target, "a link to it becomes a raw pointer");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
+            self.write(locals, destination);
+            for a in args {
+                self.operand(locals, a);
+            }
+            let arg_tys: Vec<Option<TyId>> = args.iter().filter_map(|a| self.operand_ty(locals, a)).collect();
+            match callee {
+                Callee::Fn(f) if bodies.contains_key(f) => {}
+                Callee::Fn(_) | Callee::Indirect(_) => {
+                    for t in arg_tys {
+                        self.reached(t, "it is passed to code the compiler does not see");
+                    }
+                }
+                Callee::Intrinsic { kind, .. } => match kind {
+                    Intrinsic::Println
+                    | Intrinsic::Print
+                    | Intrinsic::Len
+                    | Intrinsic::Push
+                    | Intrinsic::Pop
+                    | Intrinsic::Cancelled
+                    | Intrinsic::Unlinked
+                    | Intrinsic::Owns
+                    | Intrinsic::Unviewed
+                    | Intrinsic::Unlocked => {}
+                    _ => {
+                        // `swap`, `replace` and the low-level intrinsics write through their pointer arguments; a
+                        // link that was taken of an element writes an element
+                        // (`replace(place, value)` writes through its first argument only)
+                        let written = if *kind == Intrinsic::Replace { &args[..args.len().min(1)] } else { &args[..] };
+                        let pointers = written.iter().filter_map(|a| Some((a, self.target(self.operand_ty(locals, a)?)?)));
+                        for (arg, target) in pointers.collect::<Vec<_>>() {
+                            let to_element = matches!(arg, Operand::Copy(p) | Operand::Move(p)
+                                if p.whole_local().is_some_and(|l| element_links.contains(&l)));
+                            if to_element {
+                                self.element_write(target);
+                            } else {
+                                self.wild_write(target, "an intrinsic writes through a pointer that may reach the field");
+                            }
+                        }
+                    }
+                },
+                Callee::Spawn(_) => {}
+            }
+        }
+    }
+}
+
+/// The locals that only ever hold a link taken of an element (of a buffer, a slice or an array; [`Written::Element`]):
+/// every assignment to them is such a link.
+fn element_links(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
+    let mut links = BTreeSet::new();
+    let mut others: BTreeSet<Local> = (1..=body.arg_count as u32).map(Local).collect();
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            match &st.kind {
+                StatementKind::Assign(dest, Rvalue::Link { place, .. })
+                    if dest.projection.is_empty() && matches!(written(rel, &body.locals, place), Written::Element(_)) =>
+                {
+                    links.insert(dest.local);
+                }
+                StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => {
+                    others.insert(dest.local);
+                }
+                _ => {}
+            }
+        }
+        if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
+            others.insert(destination.local);
+        }
+    }
+    links.retain(|l| !others.contains(l));
+    links
+}
+
+/// The candidates the window check cannot be trusted with, each with the reason.
+pub(super) fn poisoned(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    candidates: &Candidates,
+) -> Vec<(Candidate, String)> {
+    let fields: Vec<(FieldRef, TyId)> = candidates
+        .set
+        .iter()
+        .flat_map(Candidate::fields)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|f| Some((f, field_ty(rel, f.strukt, f.field)?)))
+        .collect();
+    let structs = fields.iter().map(|(f, _)| f.strukt).collect();
+    let mut scan = Scan { rel, candidates, fields, structs, at: String::new(), out: Vec::new() };
+    for body in bodies.values() {
+        scan.at = rel.tcx.program.def(body.owner).name.clone();
+        scan.body(bodies, body);
+    }
+    scan.at = "a global".to_string();
+    for (ty, _) in rel.tcx.typed.statics.values() {
+        let inline = rel.inline_types(*ty);
+        let stored: Vec<TyId> = scan.structs.iter().copied().filter(|s| inline.contains(s)).collect();
+        for s in stored {
+            scan.drop_struct(s, "a value of the struct is stored in a global");
+        }
+    }
+    scan.out
+}

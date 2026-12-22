@@ -1,0 +1,69 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A singly linked list with a tail link whose `reverse` takes the list apart in a loop: while it runs, the part
+// that is done hangs in the variable `done` and the list's `head` is `none`. The loop head is checked as if
+// `done` were stored in `this.head` (a view), so the invariants of the list ("head and tail are none together",
+// "the tail has no successor", "the tail is a node of its list") survive the loop and prove every check.
+use std.io
+
+struct Node(i64 value, ?*mut Node next)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    Self empty() { List(none, none) }
+
+    u0 mut.push_back(i64 value) {
+        if some(t) = this.tail {
+            t.next = new Node(value, none)
+            this.tail = t.next
+        } else {
+            this.head = new Node(value, none)
+            this.tail = this.head
+        }
+    }
+
+    ?i64 mut.pop_front() {
+        first := this.head else return none
+        this.head = first.next
+        if this.head == none { this.tail = none }
+        first.value
+    }
+
+    u0 mut.reverse() {
+        mut ?*mut Node rest = this.head
+        mut ?*mut Node done = none
+        this.tail = none
+        while some(n) = rest {
+            rest = n.next
+            if done == none { this.tail = &mut *n }
+            n.next = done
+            done = n
+        }
+        this.head = done
+    }
+
+    i64 .digits() {
+        mut i64 s = 0
+        mut ?&Node cur = this.head
+        while some(n) = cur {
+            s = s * 10 + n.value
+            cur = n.next
+        }
+        s
+    }
+}
+
+u8 main() {
+    mut l := List::empty()
+    l.reverse()
+    for i in 1..=5 { l.push_back(i) }
+    l.reverse()
+    io::println(f"reversed {l.digits()}")
+    l.push_back(6)
+    io::println(f"pushed {l.digits()}")
+    l.reverse()
+    discard l.pop_front()
+    io::println(f"popped {l.digits()}")
+    0
+}

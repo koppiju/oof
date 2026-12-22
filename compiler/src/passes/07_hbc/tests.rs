@@ -17,6 +17,7 @@ mod invariants;
 mod lifetime;
 mod lock_order;
 mod mirrors;
+mod object_invariants;
 mod ownership;
 mod pins;
 mod ranges;

@@ -85,6 +85,7 @@ use std::collections::{HashMap, HashSet};
 use aliasing::{Aliasing, link_creation};
 
 use super::dataflow::{Edges, forward_at};
+use super::object_invariants::Invariants;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
@@ -105,6 +106,9 @@ enum Fact {
     Const(Local, bool),
     /// the local holds an owner allocated by `new` in this body, and no link into the local was created since
     Fresh(Local),
+    /// every object satisfies the object invariants of the program ([`super::object_invariants`]): nothing that may
+    /// break one was done since the last sync point (the function's entry, the return of a call)
+    Clean,
 }
 
 impl Fact {
@@ -114,7 +118,7 @@ impl Fact {
             Fact::Unlinked(p) | Fact::Unviewed(p) | Fact::IsNone(p) => p.uses_local(l),
             Fact::Points(x, p) => *x == l || p.uses_local(l),
             Fact::Const(c, _) | Fact::Fresh(c) => *c == l,
-            Fact::Unlocked => false,
+            Fact::Unlocked | Fact::Clean => false,
         }
     }
 }
@@ -135,12 +139,12 @@ fn entails(s: &State, e: &(Option<Cond>, Fact)) -> bool {
 }
 
 /// The checks (and tests) of all bodies proven by facts.
-pub(crate) fn proven(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<InstrId> {
+pub(crate) fn proven(rel: &TypeRel, bodies: &HashMap<DefId, Body>, invariants: &Invariants) -> HashSet<InstrId> {
     let mut returns = HashMap::new();
     let mut out = HashSet::new();
     for def in callees_first(bodies) {
         let body = &bodies[&def];
-        let facts = Facts { rel, body, aliasing: Aliasing::new(rel, body), returns: &returns };
+        let facts = Facts { rel, body, aliasing: Aliasing::new(rel, body), returns: &returns, invariants };
         let (proven, returned) = facts.run();
         out.extend(proven);
         if let Some(returned) = returned {
@@ -279,7 +283,7 @@ fn about_values(f: &Fact) -> bool {
     match f {
         Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) => true,
         Fact::Unviewed(p) => p.has_deref(),
-        Fact::Unlinked(_) | Fact::Unlocked | Fact::Fresh(_) => false,
+        Fact::Unlinked(_) | Fact::Unlocked | Fact::Fresh(_) | Fact::Clean => false,
     }
 }
 
@@ -306,6 +310,8 @@ struct Facts<'r> {
     aliasing: Aliasing<'r>,
     /// the summaries of the callees analysed so far
     returns: &'r HashMap<DefId, Returned>,
+    /// the object invariants of the program
+    invariants: &'r Invariants,
 }
 
 impl Facts<'_> {
@@ -320,7 +326,9 @@ impl Facts<'_> {
         let mut out = Vec::new();
         // what holds on the returns seen so far
         let mut returned: Option<Returned> = None;
-        for (b, s) in forward_at(self.body, State::new(), &join, &transfer).into_iter().enumerate() {
+        // the invariants hold when the function is entered
+        let entry: State = (!self.invariants.is_empty()).then_some((None, Fact::Clean)).into_iter().collect();
+        for (b, s) in forward_at(self.body, entry, &join, &transfer).into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             let bb = &self.body.blocks[b];
             for st in &bb.statements {
@@ -354,7 +362,10 @@ impl Facts<'_> {
             StatementKind::Assign(dest, rv) => {
                 // the facts about a value moved into a whole local hold for the local (see `moved_facts`)
                 let moved = moved_facts(s, dest, rv);
-                let created = created_facts(s, dest, rv);
+                let mut created = created_facts(s, dest, rv);
+                if s.contains(&(None, Fact::Clean)) {
+                    created.extend(self.invariant_facts(dest, rv, &created));
+                }
                 let constructed = constructed_facts(s, dest, rv);
                 let linked = link_creation(rv);
                 let through_links = dest.has_deref() || dest.global.is_some();
@@ -371,12 +382,14 @@ impl Facts<'_> {
                 s.extend(moved);
                 s.extend(created);
                 s.extend(constructed);
+                self.disturbed(s, st);
             }
             StatementKind::SetNone(p) => {
                 self.write(s, p, p.has_deref());
                 if p.global.is_none() {
                     s.insert((None, Fact::IsNone(p.clone())));
                 }
+                self.disturbed(s, st);
             }
             StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => written(s, *l),
             StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
@@ -385,6 +398,64 @@ impl Facts<'_> {
             // without the lock, another thread may link to or view the storage, and an access to it fails
             StatementKind::ReleaseLocks { .. } => kill(s, not_unlocked),
             StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
+        }
+    }
+
+    /// Ends `Clean` if the statement may break an object invariant.
+    fn disturbed(&self, s: &mut State, st: &StatementKind) {
+        if self.invariants.disturbs(self.rel, self.body, st) {
+            kill(s, |f| *f == Fact::Clean);
+        }
+    }
+
+    /// The `none` facts the object invariants give for the assignment `dest = rv` while they hold (`created`: the
+    /// facts the assignment establishes by itself):
+    ///
+    /// - a failed `is_some(P.f)` shows `P.f` to be `none`, and with it every field that is `none` whenever `f` is;
+    /// - a local that receives the pointer stored in `P.f` (its payload, or a link to its target) points to an
+    ///   object whose end fields are `none`.
+    fn invariant_facts(&self, dest: &Place, rv: &Rvalue, created: &[(Option<Cond>, Fact)]) -> Vec<(Option<Cond>, Fact)> {
+        let field_of = |q: &Place| match (q.projection.last(), self.invariants.field_at(self.rel, self.body, q)) {
+            (Some(Projection::Field(_)), Some(f)) => Some(f),
+            _ => None,
+        };
+        let sibling = |q: &Place, g: u32| {
+            let mut sibling = q.clone();
+            sibling.projection.pop();
+            sibling.project(Projection::Field(g))
+        };
+        match rv {
+            Rvalue::IsSome(_) => {
+                let mut out = Vec::new();
+                for (cond, fact) in created {
+                    let Fact::IsNone(q) = fact else { continue };
+                    let Some(f) = field_of(q) else { continue };
+                    let also = self.invariants.none_with(f.strukt, f.field);
+                    out.extend(also.into_iter().map(|g| (*cond, Fact::IsNone(sibling(q, g)))));
+                }
+                out
+            }
+            Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Link { place: p, .. } => {
+                let Some(l) = dest.whole_local() else { return Vec::new() };
+                // the place of the field: without the payload read, or the dereference a link is taken of
+                let mut q = p.clone();
+                let is_link = matches!(rv, Rvalue::Link { .. });
+                if is_link && q.projection.pop() != Some(Projection::Deref) {
+                    return Vec::new();
+                }
+                let payload = q.projection.last() == Some(&Projection::Payload);
+                if payload {
+                    q.projection.pop();
+                }
+                if !(payload || is_link) || q.global.is_some() || q.uses_local(l) {
+                    return Vec::new();
+                }
+                let Some(f) = field_of(&q) else { return Vec::new() };
+                let target = Place::local(l).project(Projection::Deref);
+                let ends = self.invariants.end_fields(f).into_iter();
+                ends.map(|g| (None, Fact::IsNone(target.project(Projection::Field(g))))).collect()
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -428,7 +499,7 @@ impl Facts<'_> {
     fn behind_link(&self, f: &Fact) -> bool {
         match f {
             Fact::IsNone(p) | Fact::Unviewed(p) | Fact::Points(_, p) => self.aliasing.behind_link(p),
-            Fact::Unlinked(_) | Fact::Unlocked | Fact::Const(..) | Fact::Fresh(_) => false,
+            Fact::Unlinked(_) | Fact::Unlocked | Fact::Const(..) | Fact::Fresh(_) | Fact::Clean => false,
         }
     }
 
@@ -469,6 +540,14 @@ impl Facts<'_> {
             self.read(s, a);
         }
         self.write(s, destination, destination.has_deref() || destination.global.is_some());
+        // a call is a sync point: every invariant holds when it returns
+        kill(s, |f| *f == Fact::Clean);
+        if !is_transparent(callee)
+            && !self.invariants.is_empty()
+            && !self.invariants.call_disturbs(self.rel, self.body, destination, args)
+        {
+            s.insert((None, Fact::Clean));
+        }
         if let Callee::Fn(f) = callee
             && let Some(returned) = self.returns.get(f)
             && let Some(d) = destination.whole_local()

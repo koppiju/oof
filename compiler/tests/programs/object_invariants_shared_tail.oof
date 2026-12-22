@@ -1,0 +1,52 @@
+//@ panic: runtime check L0001 in List[i64]::push failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (two lists sharing a tail): `b.tail` is set to the tail of `a`, so `b.push` appends to the chain of `a` and
+// links to the new node; the next `a.push` then overwrites `t.next` although it is not none (I2 is broken) and
+// destroys the node `b.tail` links to. The `t.next = new ..` of `push` must keep its check and fail.)
+// owner_list: a minimal list: owning `next`, linking `prev` and `tail`.
+// Invariants an inference would need:
+//   I1  head == none  <=>  tail == none
+//   I2  tail = some(t)  =>  t.next == none  (the tail is the last node)   -> `t.next = new ..` destroys nothing
+//   I3  n.next = some(m)  =>  m.prev == some(n);   head = some(h)  =>  h.prev == none   (prev mirrors next)
+//   I4  every link into a node is `prev` of its successor or `tail` of its list (no outside links)
+use std.io
+
+pub struct Node[T] (T value, ?*mut Node[T] next, ?&mut Node[T] prev)
+pub struct List[T] (?*mut Node[T] head, ?&mut Node[T] tail)
+impl List[T] {
+    pub Self empty() { List(none, none) }
+    pub u0 mut.push(T value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+}
+
+i64 sum(&List[i64] l) {
+    mut i64 s = 0
+    mut ?&Node[i64] cur = l.head
+    while some(n) = cur {
+        s += n.value
+        cur = n.next
+    }
+    s
+}
+
+i64 sum_back(&List[i64] l) {
+    mut i64 s = 0
+    mut ?&Node[i64] cur = l.tail
+    while some(n) = cur {
+        s = s * 3 + n.value
+        cur = n.prev
+    }
+    s
+}
+
+u8 main() {
+    mut List[i64] l = List::empty()
+    for i in 1..=10 { l.push(i * i) }
+    mut List[i64] b = List::empty()
+    b.tail = l.tail             // BROKEN: two lists share a tail node
+    b.push(7)
+    l.push(8)                   // overwrites the `next` that owns the node `b.tail` links to
+    io::println(f"owner_list {sum(&l)} {sum_back(&l)}")
+    0
+}

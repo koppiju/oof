@@ -17,3 +17,4 @@ u8 main() {
     }
     0
 }
+//@ no-object-invariants

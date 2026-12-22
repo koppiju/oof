@@ -1,0 +1,396 @@
+//! Places of the symbolic state: where a MIR place lies, the case splits that name what is found there, and the
+//! cut of ownership facts at a write to an owner field.
+
+use super::*;
+
+impl<'r> Exec<'_, 'r> {
+    /// An owner field of `q` is about to be written (or moved out of): what `q` owned through it at the start is no
+    /// longer below the objects above `q`. For every `Owned` invariant whose holder may be above `q`, the holder
+    /// must be known; the ways that led through `q` are forgotten, and the holder's link is checked at the end of
+    /// the window.
+    pub(super) fn cut(&mut self, q: Sym, i: u32) -> Res<()> {
+        let (rel, inv) = (self.w.rel, self.w.inv);
+        let field = FieldRef { strukt: self.st.objs[q].ty, field: i };
+        let unchanged = self.st.is_unwritten(Slot::Field(q, i)) && self.st.objs[q].kind != Kind::New;
+        // (a struct stored in the field owns what its owner fields hold)
+        let inline = field_ty(rel, field.strukt, i).is_some_and(|t| matches!(rel.kind(t), TyKind::Struct { .. }));
+        let owns = self.w.owner(field.strukt, i) || inline;
+        if !owns || !unchanged || self.st.objs[q].init.get(&i) == Some(&V::None) {
+            return Ok(());
+        }
+        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
+        self.sharpen();
+        let above = self.st.above_at_start(&owner, q);
+        let owned: Vec<FieldRef> = inv
+            .set
+            .iter()
+            .filter_map(|c| match c {
+                Candidate::Owned(f) if inv.paths.contains(&field) && self.w.may_own(f.strukt, field.strukt) => Some(*f),
+                _ => None,
+            })
+            .collect();
+        // a struct in a variable is owned by nothing: no holder is above it
+        let in_variable = self.st.objs[q].home.is_some_and(|l| self.st.locals.get(&l) == Some(&V::Agg(q)));
+        // every object above `q` at the start, if the state knows all of them: the owners up to an object that a
+        // variable held
+        let all_above = self.st.owners_up_to_variable(&owner, q);
+        for f in owned {
+            match above.iter().copied().find(|x| self.st.objs[*x].ty == f.strukt) {
+                None if in_variable || all_above.is_some() => {}
+                None => self.st.violated.push(Candidate::Owned(f)),
+                Some(x) => {
+                    // the holder's link must be known before the ways to its target are forgotten
+                    let link = Slot::Field(x, f.field);
+                    if self.st.get(link).is_none_or(|v| !matches!(v, V::None | V::Ptr(_)))
+                        && self.st.is_unwritten(link)
+                        && let Some(target) = field_ty(rel, f.strukt, f.field).and_then(|t| pointee(rel, t))
+                    {
+                        return self.split_pointer(link, target, true);
+                    }
+                    self.st.moved_below.insert((x, f.field));
+                }
+            }
+        }
+        // A fact "`below` was below `above`, on a way that is still there" survives if the way does not lead through
+        // the written field: it ends above `q`; or it starts below `q` (ownership has no cycles, so `q` is not on
+        // it); or it lies in another tree: below another object of the type of the fact's holder than the one
+        // above `q` (an object of a type that is not below itself has one such object above it); or it starts at an
+        // object that is neither `q` nor above it, where all objects above `q` are known.
+        let st = &self.st;
+        let nested = |ty: TyId| self.w.owned(ty).contains(&ty);
+        let keep = |w: &Within| {
+            let other_tree = above.iter().any(|x| {
+                *x != w.holder && st.objs[*x].ty == st.objs[w.holder].ty && !nested(st.objs[*x].ty)
+            });
+            above.contains(&w.below)
+                || (w.above != q && st.above_at_start(&owner, w.above).contains(&q))
+                || other_tree
+                || all_above.as_ref().is_some_and(|all| !all.contains(&w.above))
+        };
+        let kept: Vec<Within> = st.within.iter().filter(|w| keep(w)).copied().collect();
+        self.st.within = kept;
+        Ok(())
+    }
+
+    /// Makes the ownership facts as precise as the known fields allow ([`State::sharpen`]).
+    pub(super) fn sharpen(&mut self) {
+        self.w.sharpen(&mut self.st);
+    }
+
+    /// Whether values of the type are owners (possibly optional).
+    pub(super) fn is_owner(&self, t: TyId) -> bool {
+        match self.rel().kind(t) {
+            TyKind::Owner { .. } => true,
+            TyKind::Optional(inner) => matches!(self.rel().kind(*inner), TyKind::Owner { .. }),
+            _ => false,
+        }
+    }
+
+    /// A case split on the pointer in `slot` (to a struct of type `target`): `none` if `optional`, each named
+    /// object it may be, or an object not named so far.
+    pub(super) fn split_pointer<T>(&self, slot: Slot, target: TyId, optional: bool) -> Res<T> {
+        let (pre, inv) = (self.pre, self.w.inv);
+        if pre.get(slot) != self.st.get(slot) || pre.is_unwritten(slot) != self.st.is_unwritten(slot) {
+            return Err(Stop::GiveUp("a value changed and read by one statement"));
+        }
+        let from_start = pre.is_unwritten(slot);
+        // the target of an owner that a variable held at the start of the window was owned by no object
+        let rooted = from_start && matches!(slot, Slot::Local(l) if self.is_owner(self.local_ty(l)));
+        let mut states = Vec::new();
+        let mut alternative = |mut s: State, v: V| {
+            if let V::Ptr(o) = v {
+                s.objs[o].rooted |= rooted;
+            }
+            if s.refine(inv, slot, v) {
+                states.push(s);
+            }
+        };
+        if optional && pre.get(slot) != Some(V::Some) {
+            alternative(pre.clone(), V::None);
+        }
+        for e in pre.may_be(target, from_start) {
+            alternative(pre.clone(), V::Ptr(e));
+        }
+        let mut s = pre.clone();
+        let n = s.add(target, if from_start { Kind::Old } else { Kind::Any });
+        s.objs[n].name = self.slot_name(slot);
+        alternative(s, V::Ptr(n));
+        Err(Stop::Fork(states))
+    }
+
+    /// A case split on the link in `slot` to storage of type `target` (which holds no struct): a field of that type
+    /// of a named object or of one not named so far, a variable of this function a link was taken of, or a cell ([`State::cells`]).
+    pub(super) fn split_slot<T>(&self, slot: Slot, target: TyId) -> Res<T> {
+        let (pre, inv) = (self.pre, self.w.inv);
+        if pre.get(slot) != self.st.get(slot) || pre.is_unwritten(slot) != self.st.is_unwritten(slot) {
+            return Err(Stop::GiveUp("a value changed and read by one statement"));
+        }
+        // (the same for a cell or a linked variable of a type that overlaps with the target's)
+        let rel = self.w.rel;
+        let overlaps = |t: TyId| t != target && (rel.inline_in(t, target) || rel.inline_in(target, t));
+        let linked = pre.linked.iter().map(|l| self.w.body.locals[l.0 as usize].ty);
+        if pre.cells.iter().copied().chain(linked).any(overlaps) {
+            return Err(Stop::GiveUp("links to storage of overlapping types"));
+        }
+        let from_start = pre.is_unwritten(slot);
+        let mut states = Vec::new();
+        let mut alternative = |mut s: State, v: V| {
+            if s.refine(inv, slot, v) {
+                states.push(s);
+            }
+        };
+        for f in inv.slots.get(&target).map_or(&[][..], Vec::as_slice) {
+            for e in pre.may_be(f.strukt, from_start) {
+                alternative(pre.clone(), V::At(Slot::Field(e, f.field)));
+            }
+            let mut s = pre.clone();
+            let n = s.add(f.strukt, if from_start { Kind::Old } else { Kind::Any });
+            alternative(s, V::At(Slot::Field(n, f.field)));
+        }
+        let locals = self.w.body.locals.len();
+        for l in pre.linked.iter().filter(|l| self.w.body.locals[l.0 as usize].ty == target) {
+            alternative(pre.clone(), V::At(Slot::Local(*l)));
+        }
+        for k in (0..pre.cells.len()).filter(|k| pre.cells[*k] == target) {
+            alternative(pre.clone(), V::At(State::cell(locals, k)));
+        }
+        let mut s = pre.clone();
+        let cell = s.add_cell(locals, target);
+        alternative(s, V::At(cell));
+        Err(Stop::Fork(states))
+    }
+
+    /// A case split on the struct value in `slot`: a named object it may be, or one not named so far.
+    pub(super) fn split_value<T>(&self, slot: Slot, ty: TyId) -> Res<T> {
+        let (pre, inv) = (self.pre, self.w.inv);
+        if pre.get(slot) != self.st.get(slot) || pre.is_unwritten(slot) != self.st.is_unwritten(slot) {
+            return Err(Stop::GiveUp("a value changed and read by one statement"));
+        }
+        let from_start = pre.is_unwritten(slot);
+        let home = match slot {
+            Slot::Local(l) => Some(l),
+            Slot::Field(..) => None,
+        };
+        let mut states = Vec::new();
+        // two locals are two objects
+        let known = pre.may_be(ty, from_start).into_iter().filter(|e| home.is_none() || pre.objs[*e].home.is_none());
+        let mut s = pre.clone();
+        let n = s.add(ty, if from_start { Kind::Old } else { Kind::Any });
+        s.objs[n].name = self.slot_name(slot);
+        for (mut s, e) in known.map(|e| (pre.clone(), e)).chain([(s, n)]) {
+            s.objs[e].home = s.objs[e].home.or(home);
+            if s.refine(inv, slot, V::Agg(e)) {
+                states.push(s);
+            }
+        }
+        Err(Stop::Fork(states))
+    }
+
+    /// The object of struct type `ty` found in storage the state does not model: the next of the statement's scratch
+    /// list, or a case split that adds it.
+    pub(super) fn found(&mut self, ty: TyId) -> Res<Sym> {
+        if let Some(s) = self.st.scratch.get(self.cursor) {
+            self.cursor += 1;
+            return Ok(*s);
+        }
+        let pre = self.pre;
+        let mut states: Vec<State> = Vec::new();
+        for e in pre.may_be(ty, false) {
+            let mut s = pre.clone();
+            s.scratch.push(e);
+            states.push(s);
+        }
+        let mut s = pre.clone();
+        let n = s.add(ty, Kind::Any);
+        s.scratch.push(n);
+        states.push(s);
+        Err(Stop::Fork(states))
+    }
+
+    /// The source name of the storage, if it has one: a variable, or a field of a named object.
+    pub(super) fn slot_name(&self, slot: Slot) -> Option<String> {
+        match slot {
+            Slot::Local(l) => self.w.body.locals.get(l.0 as usize).and_then(|decl| decl.name.clone()),
+            Slot::Field(o, i) => {
+                let object = self.pre.objs[o].name.as_ref()?;
+                let field = FieldRef { strukt: self.pre.objs[o].ty, field: i };
+                Some(format!("{object}.{}", super::super::field_name(self.w.rel, field)))
+            }
+        }
+    }
+
+    pub(super) fn struct_ty(&self, ty: PTy) -> Option<TyId> {
+        match ty {
+            PTy::Ty(t) if matches!(self.rel().kind(t), TyKind::Struct { .. }) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The object that is the struct value at `loc`.
+    pub(super) fn object_at(&mut self, loc: Loc, ty: TyId) -> Res<Sym> {
+        match loc {
+            Loc::Obj(o) => Ok(o),
+            Loc::Slot(s) => match self.st.get(s) {
+                Some(V::Agg(o)) => Ok(o),
+                Some(V::Ptr(_) | V::None | V::Bool(_) | V::At(_)) => Err(Stop::GiveUp("a struct value is expected")),
+                _ if self.st.lost.contains(&s) => self.found(ty),
+                _ => self.split_value(s, ty),
+            },
+            Loc::Unmodeled => self.found(ty),
+        }
+    }
+
+    /// The target of the pointer at `loc`.
+    pub(super) fn deref(&mut self, loc: Loc, ty: PTy) -> Res<(Loc, PTy)> {
+        let rel = self.w.rel;
+        let after = rel.tcx.project_ty(ty, &Projection::Deref);
+        let followed = matches!(ty, PTy::Ty(t) if pointee(rel, t).is_some());
+        let Some(target) = self.struct_ty(after).filter(|_| followed) else {
+            // a link to storage that holds no struct: a variable, a field, or something else
+            let holds_struct = |t: TyId| rel.inline_types(t).iter().any(|x| matches!(rel.kind(*x), TyKind::Struct { .. }));
+            let target = match (ty, after) {
+                (PTy::Ty(p), PTy::Ty(t)) if matches!(rel.kind(p), TyKind::Link { .. }) && !holds_struct(t) => Some(t),
+                _ => None,
+            };
+            return Ok(match loc {
+                Loc::Slot(s) => match (self.st.get(s), target) {
+                    (Some(V::At(to)), _) => (Loc::Slot(to), after),
+                    (Some(V::None), _) => return Err(Stop::Infeasible),
+                    // (storage of a type that contains a field's type, or is a part of one, is not followed: a link
+                    // to it and a link to that field could name the same storage twice)
+                    (None | Some(V::Unknown | V::Some), Some(t)) if !self.st.lost.contains(&s) && !self.overlaps_field(t) => {
+                        return self.split_slot(s, t);
+                    }
+                    _ => (Loc::Unmodeled, after),
+                },
+                _ => (Loc::Unmodeled, after),
+            });
+        };
+        let loc = match loc {
+            Loc::Slot(s) => match self.st.get(s) {
+                Some(V::Ptr(o)) => Loc::Obj(o),
+                Some(V::None) => return Err(Stop::Infeasible),
+                Some(V::Agg(_) | V::Bool(_) | V::At(_)) => return Err(Stop::GiveUp("a pointer is expected")),
+                _ if self.st.lost.contains(&s) => Loc::Obj(self.found(target)?),
+                _ => return self.split_pointer(s, target, false),
+            },
+            Loc::Obj(_) => return Err(Stop::GiveUp("a pointer is expected")),
+            Loc::Unmodeled => Loc::Obj(self.found(target)?),
+        };
+        Ok((loc, after))
+    }
+
+    /// Where the place lies, and its type.
+    pub(super) fn resolve(&mut self, place: &Place) -> Res<(Loc, PTy)> {
+        let rel = self.w.rel;
+        let tcx = rel.tcx;
+        let mut ty = PTy::Ty(tcx.base_ty(&self.w.body.locals, place));
+        let mut loc = if place.global.is_some() { Loc::Unmodeled } else { Loc::Slot(Slot::Local(place.local)) };
+        for p in &place.projection {
+            match p {
+                Projection::Deref => (loc, ty) = self.deref(loc, ty)?,
+                Projection::Payload => {
+                    if let Loc::Slot(s) = loc
+                        && self.st.get(s) == Some(V::None)
+                    {
+                        return Err(Stop::Infeasible);
+                    }
+                    ty = tcx.project_ty(ty, p);
+                }
+                Projection::Field(i) => {
+                    // a field projection dereferences a pointer implicitly
+                    if let PTy::Ty(t) = ty
+                        && !matches!(rel.kind(t), TyKind::Struct { .. })
+                        && super::super::struct_behind(rel, t).is_some()
+                    {
+                        (loc, ty) = self.deref(loc, ty)?;
+                    }
+                    loc = match self.struct_ty(ty) {
+                        Some(t) => Loc::Slot(Slot::Field(self.object_at(loc, t)?, *i)),
+                        None => Loc::Unmodeled,
+                    };
+                    ty = tcx.project_ty(ty, p);
+                }
+                Projection::Index(_) | Projection::ConstIndex(_) | Projection::Downcast(_) => {
+                    loc = Loc::Unmodeled;
+                    ty = tcx.project_ty(ty, p);
+                }
+            }
+        }
+        Ok((loc, ty))
+    }
+
+    /// Whether the place is the target of an optional pointer (not of its payload): `*p` with `p` of type `?*T` or
+    /// `?&T`. `Some(Some(T))` if `T` is a struct.
+    pub(super) fn optional_pointer(&self, place: &Place) -> Option<Option<TyId>> {
+        let (last, pointer) = place.projection.split_last()?;
+        let rel = self.w.rel;
+        let mut ty = PTy::Ty(rel.tcx.base_ty(&self.w.body.locals, place));
+        for p in pointer {
+            ty = rel.tcx.project_ty(ty, p);
+        }
+        match ty {
+            PTy::Ty(t) if *last == Projection::Deref && is_optional(rel, t) => Some(pointee(rel, t)),
+            _ => None,
+        }
+    }
+
+    /// A case split on whether the optional in `slot` (which holds no pointer to a struct) is `none`.
+    pub(super) fn split_some<T>(&self, slot: Slot) -> Res<T> {
+        let states = [V::None, V::Some].into_iter().filter_map(|v| {
+            let mut s = self.pre.clone();
+            s.refine(self.w.inv, slot, v).then_some(s)
+        });
+        Err(Stop::Fork(states.collect()))
+    }
+
+    /// Whether a field of a struct of the program has a type that contains storage of type `t` or is a part of it
+    /// (and is not `t`).
+    pub(super) fn overlaps_field(&self, t: TyId) -> bool {
+        let rel = self.w.rel;
+        self.w.inv.slots.keys().any(|f| *f != t && (rel.inline_in(t, *f) || rel.inline_in(*f, t)))
+    }
+
+    /// Whether the local is a cell of the state ([`State::cells`]), no local of the body.
+    pub(super) fn is_cell(&self, l: Local) -> bool {
+        l.0 as usize >= self.w.body.locals.len()
+    }
+
+    /// The type of a local of the body or of a cell.
+    pub(super) fn local_ty(&self, l: Local) -> TyId {
+        let locals = &self.w.body.locals;
+        locals.get(l.0 as usize).map_or_else(|| self.st.cells[l.0 as usize - locals.len()], |decl| decl.ty)
+    }
+
+    /// A write to (or a move out of) storage the state does not model. If it may be a variable or a field of an
+    /// object — the target of a pointer, holding a pointer, an optional or a struct —, or a struct in an element,
+    /// what the state knows may no longer be true: the body is given up.
+    pub(super) fn unfollowed(&mut self, place: &Place) -> Res<()> {
+        let rel = self.w.rel;
+        let has = |t: TyId, wanted: &dyn Fn(&TyKind) -> bool| rel.inline_types(t).iter().any(|x| wanted(rel.kind(*x)));
+        let is_struct = |k: &TyKind| matches!(k, TyKind::Struct { .. });
+        let is_value = |k: &TyKind| {
+            matches!(
+                k,
+                TyKind::Struct { .. }
+                    | TyKind::Optional(_)
+                    | TyKind::Owner { .. }
+                    | TyKind::Link { .. }
+                    | TyKind::Slice { .. }
+                    | TyKind::Buffer(_)
+                    | TyKind::Param { .. }
+            )
+        };
+        let lost = match super::super::written(rel, &self.w.body.locals, place) {
+            super::super::Written::Local | super::super::Written::Field(_) => false,
+            super::super::Written::Target(ty) => ty.is_none_or(|t| has(t, &is_value)),
+            super::super::Written::Element(ty) => ty.is_none_or(|t| has(t, &is_struct)),
+        };
+        if lost {
+            return Err(Stop::GiveUp("a write the check does not follow"));
+        }
+        // an element or a payload that is written may be a cell
+        self.st.lose_cells(self.w.body.locals.len());
+        Ok(())
+    }
+}
