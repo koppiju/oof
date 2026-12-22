@@ -34,6 +34,7 @@ use crate::datastructures::instrumentation::{
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{Body, ErrorRelease, InstrId, RtKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::hbc::HbcOutput;
@@ -61,6 +62,9 @@ const TEST_HINT: &str = "it disappears where the compiler proves the predicate: 
 /// Order of the entries of an item: source position, category code, ordinal.
 type SortKey = (usize, u8, u32);
 
+/// The entries of the report by item, each with its sort key (sorted only when the item reports are built).
+type ItemEntries = BTreeMap<DefId, Vec<(SortKey, ReportEntry)>>;
+
 /// What the report lists besides the runtime operations the compiler inserts for memory safety, the stack checks
 /// and the `unsafe` contexts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,9 +83,9 @@ struct SourceEntry {
 }
 
 /// Builds the report of a program from what hybrid borrow checking found (`hbc`: the classified operations and the
-/// stack checks), with the further entries that `contents` asks for. `bodies` are the bodies after hybrid borrow checking (their calls
-/// attribute the operations of library functions to the program's calls; their integer operations are the
-/// arithmetic checks).
+/// stack checks), with the further entries that `contents` asks for. `bodies` are the bodies after hybrid borrow
+/// checking (their calls attribute the operations of library functions to the program's calls; their integer
+/// operations are the arithmetic checks).
 pub fn build(
     program: &Program,
     typed: &Typed,
@@ -92,7 +96,7 @@ pub fn build(
     let (table, stack_plan, explicit) = (&hbc.table, &hbc.stack, contents.explicit);
     let graph = CallGraph::new(program, typed, bodies);
     // (item) -> entries with their sort key
-    let mut items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>> = BTreeMap::new();
+    let mut items: ItemEntries = BTreeMap::new();
     let mut summary = ReportSummary {
         mode: match table.mode {
             HbcMode::Full => "full".into(),
@@ -102,6 +106,51 @@ pub fn build(
         locks: Some(table.locks).filter(|l| explicit && l.blocks > 0),
         ..Default::default()
     };
+    add_table_entries(program, &graph, table, explicit, &mut summary, &mut items);
+    let unsafe_entry = SourceKind {
+        code: 'U',
+        kind: EntryKind::Unsafe,
+        category: "unsafe",
+        reason: "memory safety is assumed, not checked",
+        why: "Why it is not checked: the programmer is responsible for the safety of this code (see 'Unsafe code and \
+              FFI').",
+    };
+    summary.unsafe_contexts = add_source_entries(program, &mut items, unsafe_contexts(program, typed), &unsafe_entry);
+    add_stack_entries(program, stack_plan, &mut summary, &mut items);
+    // the checks of integer operations are no instrumentation sites: they are counted among the checks only
+    if contents.arithmetic {
+        let own = |f| checked_operations::is_own(program, f);
+        for (item, key, entry) in checked_operations::arithmetic_entries(program, typed, bodies, hbc, own) {
+            summary.checks += 1;
+            items.entry(item).or_default().push((key, entry));
+        }
+    }
+    attribute_library_entries(&graph, &mut items);
+    finish_entries(&graph, &mut summary, &mut items);
+    let items = item_reports(program, items);
+    summary.functions = items.len();
+    let subsumed = subsumed_checks(program, table);
+    summary.subsumed = subsumed.len();
+    let solver_proven = solver_proofs(program, &hbc.solver_proofs);
+    summary.solver_proven = solver_proven.len();
+    summary.solver_proven_checks = solver_proven.iter().filter(|p| p.kind == SolverProofKind::Check).count();
+    let locks = lock_blocks(program, table);
+    // the full list of the arithmetic checks comes with the full report
+    let group_arithmetic = !explicit;
+    let error_releases = Vec::new();
+    Report { items, summary, group_arithmetic, stack: None, locks, subsumed, solver_proven, error_releases }
+}
+
+/// Adds the listed operations of the instrumentation table `table` to `items` and counts them in `summary`;
+/// `explicit`: the operations the program writes itself are listed too (`--report=all`).
+fn add_table_entries(
+    program: &Program,
+    graph: &CallGraph,
+    table: &InstrTable,
+    explicit: bool,
+    summary: &mut ReportSummary,
+    items: &mut ItemEntries,
+) {
     let readers_of = Readers::new(table, explicit);
     let registrations = Registrations::new(table);
     for e in &table.entries {
@@ -129,20 +178,16 @@ pub fn build(
         if !listed(e, explicit) {
             continue;
         }
-        let entry = table_entry(program, &graph, &registrations, e, &readers);
-        count_entry(&mut summary, entry.kind);
+        let entry = table_entry(program, graph, &registrations, e, &readers);
+        count_entry(summary, entry.kind);
         let key = (e.info.origin.span.lo, e.info.id.kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
     }
-    let unsafe_entry = SourceKind {
-        code: 'U',
-        kind: EntryKind::Unsafe,
-        category: "unsafe",
-        reason: "memory safety is assumed, not checked",
-        why: "Why it is not checked: the programmer is responsible for the safety of this code (see 'Unsafe code and \
-              FFI').",
-    };
-    summary.unsafe_contexts = add_source_entries(program, &mut items, unsafe_contexts(program, typed), &unsafe_entry);
+}
+
+/// Adds the stack checks of `stack_plan` to `items` and counts them in `summary`, together with the checks that
+/// proven-bounded recursions eliminate.
+fn add_stack_entries(program: &Program, stack_plan: &StackPlan, summary: &mut ReportSummary, items: &mut ItemEntries) {
     for (item, position, entry) in stack::entries(program, stack_plan) {
         summary.checks += 1;
         summary.stack_checks += 1;
@@ -155,15 +200,11 @@ pub fn build(
     let needs = stack_plan.need_checks().count();
     summary.instrumented += stack_plan.checks.len() + needs + proven;
     summary.eliminated += proven;
-    // the checks of integer operations are no instrumentation sites: they are counted among the checks only
-    if contents.arithmetic {
-        let own = |f| checked_operations::is_own(program, f);
-        for (item, key, entry) in checked_operations::arithmetic_entries(program, typed, bodies, hbc, own) {
-            summary.checks += 1;
-            items.entry(item).or_default().push((key, entry));
-        }
-    }
-    attribute_library_entries(&graph, &mut items);
+}
+
+/// Counts the checks of every entry by category and words the links of relocated operations (`graph` names a
+/// copy as the alternative where one exists).
+fn finish_entries(graph: &CallGraph, summary: &mut ReportSummary, items: &mut ItemEntries) {
     for e in items.values_mut().flatten().map(|(_, e)| e) {
         if matches!(e.kind, EntryKind::Check | EntryKind::AssumedCheck | EntryKind::InvariantCheck) {
             *summary.by_category.entry(e.category.clone()).or_default() += 1;
@@ -173,18 +214,6 @@ pub fn build(
             wording::relocation_links(e, copy);
         }
     }
-    let items = item_reports(program, items);
-    summary.functions = items.len();
-    let subsumed = subsumed_checks(program, table);
-    summary.subsumed = subsumed.len();
-    let solver_proven = solver_proofs(program, &hbc.solver_proofs);
-    summary.solver_proven = solver_proven.len();
-    summary.solver_proven_checks = solver_proven.iter().filter(|p| p.kind == SolverProofKind::Check).count();
-    let locks = lock_blocks(program, table);
-    // the full list of the arithmetic checks comes with the full report
-    let group_arithmetic = !explicit;
-    let error_releases = Vec::new();
-    Report { items, summary, group_arithmetic, stack: None, locks, subsumed, solver_proven, error_releases }
 }
 
 /// The report entry of the operation `e` of the instrumentation table that the report lists; `readers` are the
@@ -270,7 +299,7 @@ fn count_entry(summary: &mut ReportSummary, kind: EntryKind) {
 
 /// The reports of the items with entries, in the order of their declarations; the entries of each item sorted by
 /// their keys.
-fn item_reports(program: &Program, items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>>) -> Vec<ItemReport> {
+fn item_reports(program: &Program, items: ItemEntries) -> Vec<ItemReport> {
     let mut out: Vec<(DefId, ItemReport)> = items
         .into_iter()
         .map(|(item, mut entries)| {
@@ -297,7 +326,7 @@ fn item_reports(program: &Program, items: BTreeMap<DefId, Vec<(SortKey, ReportEn
 /// Lists the entries of library functions that the program's own code reaches (except bookkeeping, which is shown
 /// with the checks that need it) at the outermost calls from the program's code that reach them: in the function
 /// with the first such call, at that call, with the library location as `inside` (see [`attribution`]).
-fn attribute_library_entries(graph: &CallGraph, items: &mut BTreeMap<DefId, Vec<(SortKey, ReportEntry)>>) {
+fn attribute_library_entries(graph: &CallGraph, items: &mut ItemEntries) {
     let library: Vec<DefId> = items.keys().copied().filter(|f| graph.is_library(*f)).collect();
     for f in library {
         let mut kept = Vec::new();
@@ -652,7 +681,7 @@ struct SourceKind {
 /// their number.
 fn add_source_entries(
     program: &Program,
-    items: &mut BTreeMap<DefId, Vec<(SortKey, ReportEntry)>>,
+    items: &mut ItemEntries,
     mut entries: Vec<SourceEntry>,
     what: &SourceKind,
 ) -> usize {
