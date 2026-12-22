@@ -51,8 +51,20 @@ argument).
 
 A lambda does not capture anything. Its body may refer to items (functions, types, global variables, constants)
 and to its own parameters and local variables, but not to local variables, parameters or `this` of the enclosing
-function. `break` and `continue` cannot refer to loops outside the lambda. A lambda cannot fail: it has no error set,
-so errors inside it must be handled there (`catch`, `!!`).
+function. `break` and `continue` cannot refer to loops outside the lambda. *Since 0.0.9-preview (D228)*, a
+lambda can fail: where a function type `fn T (..) !E` is expected, it fails with `E` (`!` and `oof` inside it as in a
+function declared `!E`); without an expected function type, its error type is inferred: the union of the enum sets
+and enums without payloads it forwards and raises, or the one other error type they all are (several different ones
+are an error that asks for an expected type). Where the expected function type cannot fail, errors inside the lambda
+must be handled there (`catch`, `!!`).
+
+```oof
+checked := (char c) => {                // fn u32 (char) !ParseErr | RangeErr
+    v := digit(c)!                      // ParseErr
+    if v > 5 { oof RangeErr::TooBig }
+    v
+}
+```
 
 ```oof
 u32 base = 10
