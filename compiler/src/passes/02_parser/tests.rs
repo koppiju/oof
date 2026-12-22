@@ -371,10 +371,43 @@ fn logical_comparison_and_coalesce_levels() {
     assert_eq!(e("a == b && c < d"), "(&& (== a b) (< c d))");
     assert_eq!(e("a < b == c"), "(== (< a b) c)");
     assert_eq!(e("a == b < c"), "(== a (< b c))");
-    assert_eq!(e("a ?? b ?? c"), "(?? a (?? b c))");
-    assert_eq!(e("a || b ?? c"), "(?? (|| a b) c)");
+    assert_eq!(e("a else b else c"), "(else a (else b c))");
+    assert_eq!(e("a || b else c"), "(else (|| a b) c)");
     assert_eq!(e("a <= b"), "(<= a b)");
     assert_eq!(e("a >= b != c"), "(!= (>= a b) c)");
+}
+
+/// D222: `else` after an expression is the fallback of an optional; after the block of an `if` it is the `if`'s.
+#[test]
+fn else_fallback_and_else_of_if() {
+    assert_eq!(e("a else { 0 }"), "(else a {tail 0})");
+    assert_eq!(e("a else return none"), "(else a (return none))");
+    assert_eq!(e("a else { return none }"), "(else a {tail (return none)})");
+    assert_eq!(e("a + 1 else b * 2"), "(else (+ a 1) (* b 2))");
+    assert_eq!(e("a else b == c"), "(else a (== b c))");
+    assert_eq!(e("if c { a } else { b }"), "(if c {tail a} {tail b})");
+    assert_eq!(e("if some(x) = o { x } else { 0 }"), "(if (let some(x) o) {tail x} {tail 0})");
+    assert_eq!(e("if a { 1 } else if b { 2 } else { 3 }"), "(if a {tail 1} (if b {tail 2} {tail 3}))");
+    // the condition of an `if` may use the fallback; the block after it is the `if`'s
+    assert_eq!(e("if o else false { 1 }"), "(if (else o false) {tail 1} _)");
+    assert_eq!(e("if some(x) = a else b { x }"), "(if (let some(x) (else a b)) {tail x} _)");
+    // the fallback of an `if` value needs parentheses
+    assert_eq!(e("(if c { a }) else b"), "(else (paren (if c {tail a} _)) b)");
+    assert_eq!(body("x := if c { a } else { b }"), "{(local None := x (if c {tail a} {tail b}))}");
+    assert_eq!(body("x := o\n    else {\n        0\n    }"), "{(local None := x (else o {tail 0}))}");
+}
+
+/// D222: `??` was removed; it is reported with a fix to `else` and parsed as the fallback.
+#[test]
+fn removed_coalesce_is_reported_with_a_fix() {
+    let src = "u32 f(?u32 a) { a ?? 0 }";
+    let (module, errors) = parse_module(src);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].msg, "`??` was replaced by `else`: write `a else b`");
+    assert_eq!(&src[errors[0].span.lo..errors[0].span.hi], "??");
+    assert_eq!(errors[0].fixes[0].apply(src), "u32 f(?u32 a) { a else 0 }");
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!("a function") };
+    assert_eq!(block_sx(f.body.as_ref().unwrap()), "{tail (else a 0)}");
 }
 
 #[test]
@@ -384,7 +417,7 @@ fn ranges_and_assignment() {
     assert_eq!(e("..b"), "(.. _ b)");
     assert_eq!(e("a.."), "(.. a _)");
     assert_eq!(e(".."), "(.. _ _)");
-    assert_eq!(e("a ?? b..c"), "(.. (?? a b) c)");
+    assert_eq!(e("a else b..c"), "(.. (else a b) c)");
     assert_eq!(e("x = a..b"), "(= x (.. a b))");
     assert_eq!(e("x = y + 1"), "(= x (+ y 1))");
     assert_eq!(e("x += 1"), "(+= x 1)");
@@ -483,17 +516,17 @@ fn casts() {
     assert_eq!(e("s as #char"), "(as s #char)");
 }
 
-/// D221: an `as` after the right operand of `??`, after a `catch` handler or after `!`, `!!`, `?!` converts the whole
+/// D221: an `as` after the right operand of `else`, after a `catch` handler or after `!`, `!!`, `?!` converts the whole
 /// error or optional handling expression; casts in arithmetic keep their binding.
 #[test]
 fn casts_after_error_and_optional_handling() {
-    assert_eq!(e("a ?? b as T"), "(as (?? a b) T)");
-    assert_eq!(e("a ?? b as T as U"), "(as (as (?? a b) T) U)");
-    assert_eq!(e("a ?? b ?? c as T"), "(as (?? a (?? b c)) T)");
-    assert_eq!(e("a ?? (b as T)"), "(?? a (paren (as b T)))");
-    assert_eq!(e("(a ?? b) as T"), "(as (paren (?? a b)) T)");
-    assert_eq!(e("x = a ?? b as T"), "(= x (as (?? a b) T))");
-    assert_eq!(e("a ?? b as T ?? c"), "(?? a (?? (as b T) c))");
+    assert_eq!(e("a else b as T"), "(as (else a b) T)");
+    assert_eq!(e("a else b as T as U"), "(as (as (else a b) T) U)");
+    assert_eq!(e("a else b else c as T"), "(as (else a (else b c)) T)");
+    assert_eq!(e("a else (b as T)"), "(else a (paren (as b T)))");
+    assert_eq!(e("(a else b) as T"), "(as (paren (else a b)) T)");
+    assert_eq!(e("x = a else b as T"), "(= x (as (else a b) T))");
+    assert_eq!(e("a else b as T else c"), "(else a (else (as b T) c))");
     assert_eq!(e("f() catch { 0 } as T"), "(as (catch (call f) {tail 0}) T)");
     assert_eq!(e("x catch { 0 } as T as U"), "(as (as (catch x {tail 0}) T) U)");
     assert_eq!(e("g()! as T"), "(as (fwd (call g)) T)");
@@ -501,19 +534,19 @@ fn casts_after_error_and_optional_handling() {
     assert_eq!(e("g()?! as T"), "(as (unwrap (call g)) T)");
     // the prefix `unsafe` covers the whole following expression, the conversion included
     assert_eq!(
-        e("unsafe grow(p, n) ?? { oof::OUT_OF_MEMORY!! } as #mut T"),
-        "(unsafe (as (?? (call grow p n) {tail (oof!! ::OUT_OF_MEMORY)}) #mut T))"
+        e("unsafe grow(p, n) else { oof::OUT_OF_MEMORY!! } as #mut T"),
+        "(unsafe (as (else (call grow p n) {tail (oof!! ::OUT_OF_MEMORY)}) #mut T))"
     );
 }
 
-/// Casts inside arithmetic bind as before D221, also in the right operand of `??`.
+/// Casts inside arithmetic bind as before D221, also in the right operand of `else`.
 #[test]
 fn casts_in_arithmetic_keep_their_binding() {
     assert_eq!(e("a as f64 / b as f64"), "(/ (as a f64) (as b f64))");
     assert_eq!(e("i as usize + 1"), "(+ (as i usize) 1)");
-    assert_eq!(e("a ?? x as f64 / y"), "(?? a (/ (as x f64) y))");
-    assert_eq!(e("a ?? b + c as T"), "(?? a (+ b (as c T)))");
-    assert_eq!(e("a ?? b as T == c"), "(?? a (== (as b T) c))");
+    assert_eq!(e("a else x as f64 / y"), "(else a (/ (as x f64) y))");
+    assert_eq!(e("a else b + c as T"), "(else a (+ b (as c T)))");
+    assert_eq!(e("a else b as T == c"), "(else a (== (as b T) c))");
     assert_eq!(e("a + f() catch { 0 } as T"), "(+ a (as (catch (call f) {tail 0}) T))");
 }
 
@@ -654,7 +687,7 @@ fn oof_expressions() {
     assert_eq!(e("oof f()!!!!"), "(oof!! (abort (call f)))");
     assert_eq!(e("oof x?!!!"), "(oof!! (unwrap x))");
     assert_eq!(e("oof f()!!.x"), "(oof (. (abort (call f)) x))");
-    assert_eq!(e("opt ?? oof::MISSING"), "(?? opt (oof ::MISSING))");
+    assert_eq!(e("opt else oof::MISSING"), "(else opt (oof ::MISSING))");
     let (expr, _) = parse_expr("oof a + b!!");
     let expr = expr.unwrap();
     assert_eq!(expr.span, Span::new(0, 11));
@@ -669,8 +702,8 @@ fn jump_expressions() {
     assert_eq!(e("break"), "(break _)");
     assert_eq!(e("break x"), "(break x)");
     assert_eq!(e("continue"), "(continue)");
-    assert_eq!(e("opt ?? return 0"), "(?? opt (return 0))");
-    assert_eq!(e("list.head ?? return"), "(?? (. list head) (return _))");
+    assert_eq!(e("opt else return 0"), "(else opt (return 0))");
+    assert_eq!(e("list.head else return"), "(else (. list head) (return _))");
 }
 
 #[test]
@@ -1743,7 +1776,7 @@ fn deeply_nested_input_is_rejected_without_overflow() {
         format!("x{}", ".f".repeat(n)),
         format!("x{}", "()".repeat(n)),
         format!("x{}", " + x".repeat(n)),
-        format!("x{}", " ?? x".repeat(n)),
+        format!("x{}", " else x".repeat(n)),
         format!("if x {{}}{}", " else if x {}".repeat(n)),
         "?".repeat(n) + "u8",
         "{".repeat(n),
@@ -1815,8 +1848,8 @@ fn line_breaks_end_statements_only_where_the_next_line_can_start_one() {
     assert_eq!(body("a\n&b"), "{a nosemi; tail (& b)}");
     assert_eq!(body("f()\n!b"), "{(call f) nosemi; tail (not b)}");
     // other operators continue the previous line, also when the line ends with an operator
-    assert_eq!(body("x := a ??\n b"), "{(local None := x (?? a b))}");
-    assert_eq!(body("x := a\n ?? b"), "{(local None := x (?? a b))}");
+    assert_eq!(body("x := a else\n b"), "{(local None := x (else a b))}");
+    assert_eq!(body("x := a\n else b"), "{(local None := x (else a b))}");
     assert_eq!(body("x := a\n + b\n == c"), "{(local None := x (== (+ a b) c))}");
     assert_eq!(body("a\n = 3"), "{tail (= a 3)}");
     assert_eq!(body("x := a +\n -b"), "{(local None := x (+ a (neg b)))}");

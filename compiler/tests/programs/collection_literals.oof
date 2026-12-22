@@ -39,6 +39,6 @@ u8 main() {
     mut Deque q = ["b", "c"]
     q.push_front("a")
     mut Heap h = [5, 1, 9]
-    io::println(f"{q.pop_front() ?? "-"} {q.len()} {h.pop() ?? 0}")
+    io::println(f"{q.pop_front() else "-"} {q.len()} {h.pop() else 0}")
     0
 }

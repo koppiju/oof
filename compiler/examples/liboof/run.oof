@@ -8,7 +8,7 @@ use std.process::{ Command }
 use std.time::{ Instant }
 
 u8 main() {
-    program := env::arg(1) ?? {
+    program := env::arg(1) else {
         io::eprintln("usage: run PROGRAM [ARGUMENT...]")
         return 2
     }

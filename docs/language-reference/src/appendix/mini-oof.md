@@ -45,7 +45,7 @@ to `*mut T` ([Frozen values](../types/indirection.md#frozen-values)). Slices are
 | Global variables | always immutable | may be mutable (`@tls` or `smu`, see [Global variables](../items/globals.md)) |
 | Function overloading | not allowed | allowed for different parameter lists ([Calls](../expr/calls.md#overload-resolution)) |
 | Integer overflow | unspecified | checked, panics ([Primitive types](../types/primitive.md)) |
-| `?T` | type only, no way to construct or inspect it | `none`, `some(e)`, `if some(x) = e`, `??`, `?!`, `match` ([Optionals](../types/optionals.md)) |
+| `?T` | type only, no way to construct or inspect it | `none`, `some(e)`, `if some(x) = e`, `else`, `?!`, `match` ([Optionals](../types/optionals.md)) |
 
 ## Constructs new in oof
 
@@ -61,7 +61,7 @@ to `*mut T` ([Frozen values](../types/indirection.md#frozen-values)). Slices are
 - `x := e` shorthand declarations and `x, y := s` unpacking (instead of the `var` and `unpack` keywords), `discard`, `typeof`, `sizeof`
 - optional semicolons: a line break ends a statement ([Statement termination](../expr/blocks.md#statement-termination))
 - `lock` blocks (held views) and, as a design, `context` blocks and `smu` storage ([Concurrency](../concurrency.md))
-- compound assignment, `%`, bitwise and shift operators, `as`, `??`, ranges
+- compound assignment, `%`, bitwise and shift operators, `as`, `else`, ranges
 - lambdas and function pointer types (mini-oof has no function pointers)
 - named arguments
 - `use` with `std` paths, brace lists, wildcards and renaming ([Modules](../items/modules.md))

@@ -42,7 +42,7 @@ u0 remove(u1 fails) !Err {
 }
 
 u8 main() {
-    io::println(f"{copy(5, false, false) catch { none } ?? 0}")
+    io::println(f"{copy(5, false, false) catch { none } else 0}")
     io::println(f"{copy(50, false, false) catch { some(1) } == none}")
     raised := copy(50, true, false) catch e {
         io::println(f"raised: {e == Err::FULL}")

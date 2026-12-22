@@ -58,7 +58,7 @@ u8 main() {
     x := 0b0110_1000u8
     io::println(f"{x.count_ones()} {x.leading_zeros()} {x.trailing_zeros()}")
     io::println(f"{x.rotate_left(4)} {x.reverse_bits()} {0x1234u16.swap_bytes():x}")
-    io::println(f"{64u32.is_power_of_two()} {100u32.next_power_of_two() ?? 0} {200u8.next_power_of_two() == none}")
+    io::println(f"{64u32.is_power_of_two()} {100u32.next_power_of_two() else 0} {200u8.next_power_of_two() == none}")
     flags := 0u32.with_bit(3).with_bit_flipped(0)
     io::println(f"{flags} {flags.bit(3)} {flags.bit(40)} {flags.without_bit(3)} {u32::from_be(7u32.to_be())}")
     0

@@ -40,7 +40,7 @@ u0 work(u1 fail) !E {
     r->close()!
     a, _ := p
     a->close()!
-    x := o ?? oof::BAD
+    x := o else oof::BAD
     x->close()!
     t0, _ := t
     t0->close()!

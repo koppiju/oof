@@ -15,7 +15,7 @@ syn case match
 " Operators come first: a comment starting at the same column (`//`, `/*`) is defined later and wins.
 syn match oofOperator display '[-+*/%&|^~!=<>?.:#]'
 syn match oofArrow    display '->\|=>'
-syn match oofOperator display '?!\|??\|!!\|:=\|::\|\.\.=\|\.\.'
+syn match oofOperator display '?!\|!!\|:=\|::\|\.\.=\|\.\.'
 
 " Keywords
 syn keyword oofConditional if else match

@@ -430,7 +430,7 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, lt, span, origin)
     }
 
-    /// `a ?? b` (`docs/language-reference/src/expr/operators.md#??`): the payload of the optional `a`, or `b`. If `b` is
+    /// `a else b` (`docs/language-reference/src/expr/operators.md#else`): the payload of the optional `a`, or `b`. If `b` is
     /// itself optional (and not a payload), the result is optional.
     fn check_coalesce(&mut self, lhs: &ast::Expr, rhs: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let op = BinOp::Coalesce;
@@ -442,9 +442,9 @@ impl<'p> Checker<'p> {
                 if kind != TyKind::Error {
                     let ts = self.ty_str(lt);
                     let d = self
-                        .err(lhs.span, format!("the left operand of `??` must be an optional, found `{}`", ts))
-                        .note("`a ?? b` is the payload of the optional `a`, or `b` if `a` is `none`")
-                        .hint("remove `?? ..`: the value is never `none`");
+                        .err(lhs.span, format!("the left operand of `else` must be an optional, found `{}`", ts))
+                        .note("`a else b` is the payload of the optional `a`, or `b` if `a` is `none`")
+                        .hint("remove `else ..`: the value is never `none`");
                     self.emit(d);
                 }
                 let r = self.check_expr(rhs, Expect::None);

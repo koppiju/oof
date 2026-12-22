@@ -221,7 +221,7 @@ fn forwarding_needs_a_superset_clause() {
 fn throwing_errors() {
     ok(&with_sets("u32 f() !AppErr { oof::DENIED }\nu8 main() { 0 }"));
     ok(&with_sets("u32 f() !AppErr { oof::ParseErr::NOT_FOUND }\nu8 main() { 0 }"));
-    ok(&with_sets("u32 f(?u32 o) !AppErr { o ?? oof::AppErr::BAD }\nu8 main() { 0 }"));
+    ok(&with_sets("u32 f(?u32 o) !AppErr { o else oof::AppErr::BAD }\nu8 main() { 0 }"));
     ok(&with_sets("u32 f() !AppErr { IoErr e = IoErr::DENIED\n oof e }\nu8 main() { 0 }"));
     ok(&with_sets("u32 f() !all { oof::MathErr::OVERFLOW }\nu8 main() { 0 }"));
     err(&with_sets("u32 f() !AppErr { oof::NOT_FOUND }\nu8 main() { 0 }"), "the error id `NOT_FOUND` is ambiguous");

@@ -137,7 +137,7 @@ u8 main() {
     l.set_nonblocking(false)!!
     names(&l) catch e { io::println(f"names: {e}") }
     l->close()
-    tmp := env::var("TMPDIR") ?? "/tmp"
+    tmp := env::var("TMPDIR") else "/tmp"
     Path base = tmp
     name := base.join(f"oof-net-{process::pid()}.sock")
     Path file = name

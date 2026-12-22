@@ -111,6 +111,8 @@ fn syntax_key(tokens: &[Token], i: usize) -> Option<(&'static str, Span)> {
         TokenKind::Keyword(Keyword::Mut) if punct_before(Punct::And) => Some(("&mut", with_prev())),
         TokenKind::Keyword(Keyword::Mut) if punct_before(Punct::Star) => Some(("*mut", with_prev())),
         TokenKind::Keyword(Keyword::Mut) if punct_before(Punct::Hash) => Some(("#mut", with_prev())),
+        // `e else f` (D222); an `else` after the block of an `if` belongs to the `if`
+        TokenKind::Keyword(Keyword::Else) if !punct_before(Punct::RBrace) => one("e else f"),
         TokenKind::Keyword(k) => one(KEYWORDS.iter().find(|(_, kw)| kw == k)?.0),
         TokenKind::Ident(name) if name == "own" && punct_before(Punct::Hash) => Some(("#own", with_prev())),
         TokenKind::Ident(name) if name == "empty" || name == "all" => {
@@ -141,7 +143,6 @@ fn punct_key(tokens: &[Token], i: usize, p: Punct, next: Option<&TokenKind>) -> 
         P::Question => ("?", false),
         P::QuestionBang => ("?!", false),
         P::BangBang => ("!!", false),
-        P::QuestionQuestion => ("??", false),
         P::Arrow => ("->", false),
         P::ColonEq => (":=", false),
         P::DotDot | P::DotDotEq => ("..", false),
@@ -233,9 +234,18 @@ mod tests {
         assert_eq!(key(src, "*Node l", 0).as_deref(), Some("*"));
     }
 
+    /// D222: an `else` after the block of an `if` belongs to the `if`, after any other operand it is the fallback.
+    #[test]
+    fn else_of_an_if_and_fallback_else() {
+        let src = "u0 f(?u32 o, u1 c) {\n    x := if c { 1 } else { 2 }\n    y := o else 0\n    z := o\n        else { 3 }\n}";
+        assert_eq!(key(src, "else", 0).as_deref(), Some("else"));
+        assert_eq!(key(src, "else", 1).as_deref(), Some("e else f"));
+        assert_eq!(key(src, "else", 2).as_deref(), Some("e else f"));
+    }
+
     #[test]
     fn operators_are_told_apart_by_their_neighbours() {
-        let src = "u32 f() !MathErr {\n    x := a * b & c\n    y := g()!\n    z := h()!!\n    w := o?! ?? 0\n    \
+        let src = "u32 f() !MathErr {\n    x := a * b & c\n    y := g()!\n    z := h()!!\n    w := o?! else 0\n    \
                    v := a[i] +% 1 +| 2\n    if !done && k !in s { p->join() }\n    *q = 1\n    r := &x\n}";
         assert_eq!(key(src, "!MathErr", 0).as_deref(), Some("!E"));
         assert_eq!(key(src, ":=", 0).as_deref(), Some(":="));
@@ -244,7 +254,7 @@ mod tests {
         assert_eq!(key(src, "!\n", 0).as_deref(), Some("!"));
         assert_eq!(key(src, "!!", 0).as_deref(), Some("!!"));
         assert_eq!(key(src, "?!", 0).as_deref(), Some("?!"));
-        assert_eq!(key(src, "??", 0).as_deref(), Some("??"));
+        assert_eq!(key(src, "else", 0).as_deref(), Some("e else f"));
         assert_eq!(key(src, "[i]", 0).as_deref(), Some("[index"));
         assert_eq!(key(src, "+%", 0).as_deref(), Some("+%"));
         assert_eq!(key(src, "+|", 0).as_deref(), Some("+|"));

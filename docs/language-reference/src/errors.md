@@ -61,7 +61,7 @@ oof_expr  = "oof" "::" path [ "!!" ]          // path: an error id, `E` or `Set:
    block are compile errors (`oof::E!!` is allowed).
 
 An `oof` expression is a [diverging expression](expr/index.md#diverging-expressions). It is usually written as a
-statement (`oof::E`), but it can also stand where a value is expected: `u32 n = opt ?? oof::MISSING`. Like the
+statement (`oof::E`), but it can also stand where a value is expected: `u32 n = opt else oof::MISSING`. Like the
 operand of `return`, the operand of `oof e` extends as far to the right as possible. A `!!` that directly follows
 the operand belongs to the `oof` expression and is not applied to the operand as a postfix operator.
 

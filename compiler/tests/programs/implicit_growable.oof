@@ -33,7 +33,7 @@ u8 main() {
     mut m := Map[u32, [char]]()
     discard m.insert(0, "hansi")
     discard m.insert(1, "franz")
-    old := m.insert(0, "sepp") ?? "-"
+    old := m.insert(0, "sepp") else "-"
     if some(name) = m.get(&1) { io::println(f"{name} {old} {m.len()}") }
 
     mut [[char]] v = ["a", "bc"]

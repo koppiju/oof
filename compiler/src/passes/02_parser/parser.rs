@@ -18,7 +18,7 @@
 //! `( )` and `[ ]` line breaks are insignificant; inside `{ }` they are significant. Where they are significant, an
 //! operator token at the start of a line does not continue the expression of the previous line if it can also
 //! start an expression: binary `-` `*` `&` `..` `..=` and postfix `(` `[` `!`. All other operators (`.`, `+`,
-//! `==`, `??`, `as`, `catch`, `!!`, `=`, ...) continue it. Operands of `return`/`break` and range upper bounds must
+//! `==`, `else`, `as`, `catch`, `!!`, `=`, ...) continue it. Operands of `return`/`break` and range upper bounds must
 //! start on the same line. A typed declaration `T x` ends at a line break; the name must be on the type's line.
 //!
 //! Node ids are assigned in a separate pass after parsing because the parent of a binary or postfix expression is

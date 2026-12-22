@@ -61,6 +61,8 @@ impl Parser {
         let op = match self.peek() {
             TokenKind::Keyword(Keyword::As) => return Some((Infix::Cast, 14, Assoc::Left)),
             TokenKind::Keyword(Keyword::In) => return Some((Infix::In { negated: false }, BP_IN, Assoc::Non)),
+            // `a else b` (D222); an `else` right after the block of an `if` was taken by the `if` already
+            TokenKind::Keyword(Keyword::Else) => return Some((Infix::Bin(BinOp::Coalesce), BP_COALESCE, Assoc::Right)),
             TokenKind::Punct(Punct::Bang) if self.nth_is_kw(1, Keyword::In) => {
                 return Some((Infix::In { negated: true }, BP_IN, Assoc::Non));
             }
@@ -88,6 +90,7 @@ impl Parser {
             MinusPipeEq => assign(Some(BinOp::SubSat)),
             DotDot => Some((Infix::Range { inclusive: false }, BP_RANGE, Assoc::Non)),
             DotDotEq => Some((Infix::Range { inclusive: true }, BP_RANGE, Assoc::Non)),
+            // the removed `a ?? b`: reported and parsed as `a else b` (see `report_removed_coalesce`)
             QuestionQuestion => bin(BinOp::Coalesce, BP_COALESCE, Assoc::Right),
             OrOr => bin(BinOp::Or, 4, Assoc::Left),
             AndAnd => bin(BinOp::And, 5, Assoc::Left),
@@ -155,6 +158,9 @@ impl Parser {
                 let (msg, hint) = chain_message(bp);
                 self.error_hint(msg, op_span, hint);
             }
+            if self.at(Punct::QuestionQuestion) {
+                self.report_removed_coalesce(op_span);
+            }
             self.bump();
             let kind = match op {
                 Infix::In { negated } => {
@@ -190,6 +196,14 @@ impl Parser {
             last_non_assoc = if assoc == Assoc::Non { Some(bp) } else { None };
         }
         Ok(lhs)
+    }
+
+    /// `a ?? b` was replaced by `a else b` (D222): the error offers the rewrite.
+    fn report_removed_coalesce(&mut self, op: Span) {
+        let notes = vec!["`a else b` is the payload of the optional `a`, or `b` if `a` is `none`".into()];
+        let fixes = vec![Fix::replace("replace `??` by `else`", op, "else")];
+        let msg = "`??` was replaced by `else`: write `a else b`";
+        self.push_error(ParseError { notes, fixes, ..ParseError::new(msg, op) });
     }
 
     /// The right operand of `in`: an operand of the next level, or a range of such operands (`0..10`, `..=n`).
@@ -1166,11 +1180,12 @@ fn chain_message(bp: u8) -> (&'static str, &'static str) {
     }
 }
 
-/// `lhs ?? rhs` (D221): an `as` that ends the right operand converts the whole `??` expression, so `a ?? b as T` is
-/// `(a ?? b) as T`. The right operand was parsed with the usual binding of `as` (`b as T`); the casts at its top are
-/// moved above the `??`, keeping their order (`a ?? b as T as U` is `((a ?? b) as T) as U`). Since `??` is
-/// right-associative, a chain `a ?? b ?? c as T` converts the whole chain. A cast that is an operand of a tighter
-/// operator (`a ?? x as f64 / y`) or written in parentheses (`a ?? (b as T)`) stays in the right operand.
+/// `lhs else rhs` (D221, D222): an `as` that ends the right operand converts the whole `else` expression, so
+/// `a else b as T` is `(a else b) as T`. The right operand was parsed with the usual binding of `as` (`b as T`); the
+/// casts at its top are moved above the `else`, keeping their order (`a else b as T as U` is
+/// `((a else b) as T) as U`). Since `else` is right-associative, a chain `a else b else c as T` converts the whole
+/// chain. A cast that is an operand of a tighter operator (`a else x as f64 / y`) or written in parentheses
+/// (`a else (b as T)`) stays in the right operand.
 fn coalesce(lhs: Expr, rhs: Expr) -> ExprKind {
     match rhs.kind {
         ExprKind::Cast { expr, ty } => {

@@ -126,7 +126,7 @@ u8 main() {
     mut Map[[char], u32] ages = [("ada", 36), ("alan", 41)]      // a collection literal
     old := ages.insert("ada", 37)                                // the key converts to a new `[char]`
     [char] key = "ada"
-    io::println(f"{ages.get_copy(&key) ?? 0} (was {old ?? 0}), {ages.len()} entries")
+    io::println(f"{ages.get_copy(&key) else 0} (was {old else 0}), {ages.len()} entries")
     for i in 0..ages.len() {
         if some(k) = ages.key_at(i) {
             if some(v) = ages.value_at(i) { io::println(f"  {k}: {v}") }
@@ -139,7 +139,7 @@ u8 main() {
     io::println(f"{seen.len()} distinct")
     mut Deque[i32] queue = [2, 3]
     queue.push_front(1)
-    io::println(f"front {queue.front_copy() ?? 0}, back {queue.back_copy() ?? 0}")
+    io::println(f"front {queue.front_copy() else 0}, back {queue.back_copy() else 0}")
     while some(x) = queue.pop_front() { io::print(f"{x} ") }
     io::println("")
     mut Heap[u32] heap = [5, 1, 8, 3]

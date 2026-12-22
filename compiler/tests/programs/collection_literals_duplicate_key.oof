@@ -7,7 +7,7 @@ use std.io
 @allow(duplicate_key)
 u32 quiet() {
     Map[u8, u32] m = [(1, 10), (1, 20)]
-    m.get_copy(&1) ?? 0
+    m.get_copy(&1) else 0
 }
 
 u8 main() {

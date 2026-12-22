@@ -54,7 +54,7 @@ Punctuation tokens (longest match):
 +   -   *   /   %   &   |   ^   ~   !   =   <   >   .   ,   ;   :   @   #   ?
 (   )   [   ]   {   }
 ==  !=  <=  >=  &&  ||  <<  >>  +=  -=  *=  /=  %=  &=  |=  ^=  <<= >>=
-::  :=  ..  ..= =>  !!  ??  ?!
+::  :=  ..  ..= =>  !!  ??  ?!                // `??` only to report the removed operator
 ```
 
 A `terminator` that is a line break is subject to the rules in
@@ -168,8 +168,9 @@ assign_expr     = range_expr [ assign_op assign_expr ] ;              // non-ass
 assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
                 | "+%=" | "-%=" | "*%=" | "+|=" | "-|=" ;
 range_expr      = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
-coalesce        = or_expr [ "??" coalesce ] { "as" type } ;      // an `as` that ends the right operand of `??`
-                                                                 // converts the whole `??` expression (since 0.0.9)
+coalesce        = or_expr [ "else" coalesce ] { "as" type } ;    // fallback of an optional (since 0.0.9; was `??`);
+                                                                 // an `as` that ends the right operand of `else`
+                                                                 // converts the whole `else` expression
 or_expr         = and_expr { "||" and_expr } ;
 and_expr        = eq_expr { "&&" eq_expr } ;
 eq_expr         = ord_expr [ ( "==" | "!=" ) ord_expr ] ;

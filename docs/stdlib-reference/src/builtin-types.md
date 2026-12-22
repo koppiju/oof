@@ -84,8 +84,8 @@ use std.io
 u8 main() {
     mut v := new [10, 20, 30, 40]
     v.push(50)
-    last := v.pop() ?? 0
-    moved := v.swap_remove(0) ?? 0
+    last := v.pop() else 0
+    moved := v.swap_remove(0) else 0
     io::println(f"{last} {moved} {v.len} {v[0]}")
     []i32 view = v
     io::println(f"{view[1..] == [20, 30]} {20 in v} {new [1, 2] < new [1, 3]}")

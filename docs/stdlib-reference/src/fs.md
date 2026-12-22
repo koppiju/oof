@@ -337,7 +337,7 @@ u8 main() {
     r->close()
     m := file.metadata()!!
     io::println(f"{m.size} bytes, a file: {m.kind == fs::Kind::File}")
-    io::println(f"{file.file_name() ?? ""} in {file.parent() ?? ""}, extension {file.extension() ?? ""}")
+    io::println(f"{file.file_name() else ""} in {file.parent() else ""}, extension {file.extension() else ""}")
     backup := dir.join("notes.bak")
     io::println(f"copied {file.copy(backup)!!} bytes")
     Path missing = "no-such-file"

@@ -1,0 +1,58 @@
+//@ run
+// `e else return none` (D222) is the payload of an optional, or returns `none` from the function, destroying the
+// variables that are alive like a written `return none` (every `Bag` is dropped exactly once, also when the function
+// returns early). It composes with the error operators: `f()! else return none` forwards the error first.
+use std.io
+use std.num
+
+struct Bag([u32] items, [char] name)
+
+impl Bag {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.name}") }
+}
+
+?u32 sum(?u32 a, ?u32 b) { (a else return none) + (b else return none) }
+
+?usize count(?Bag b) {
+    _guard := Bag(new [u32], "guard")
+    bag := b else return none
+    bag.items.len
+}
+
+?u32 parse_opt([]char s) !num::ParseErr {
+    if s.len == 0 { return none }
+    u32::parse(s)!
+}
+
+?u32 doubled([]char s) !num::ParseErr {
+    v := parse_opt(s)! else return none
+    v * 2
+}
+
+?u32 doubled_or_panic([]char s) {
+    v := parse_opt(s)!! else {
+        io::println("nothing to double")
+        return none
+    }
+    v * 2
+}
+
+/// The first element above `limit`, found in a loop: `else return none` leaves the loop and the function.
+?u32 first_above([u32] values, u32 limit) {
+    mut usize i = 0
+    loop {
+        v := *(values.get(i) else return none)
+        if v > limit { return v }
+        i += 1
+    }
+}
+
+u8 main() {
+    io::println(f"{sum(some(1), some(2)) else 0} {sum(none, some(2)) else 0}")
+    io::println(f"{count(some(Bag(new [1, 2], "full"))) else 99}")
+    io::println(f"{count(none) else 99}")
+    io::println(f"{doubled("21")!! else 0} {doubled("")!! else 7} {doubled("x") catch { none } else 5}")
+    io::println(f"{doubled_or_panic("4") else 0} {doubled_or_panic("") else 1}")
+    io::println(f"{first_above(new [1, 5, 9], 4) else 0} {first_above(new [1, 2], 4) else 0}")
+    0
+}

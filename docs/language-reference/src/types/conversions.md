@@ -78,7 +78,7 @@ discard names.insert(0, "hansi")      // the literal is copied into a new [char]
   lives until the end of the statement, or of the scope of the variable it initializes. An f-string is also the
   receiver of text methods (`f"x{i}".len`); see [f-strings](../expr/format.md).
 - The conversion applies only where the target type is given: a declaration with a type, an assignment, an argument,
-  a return value, a field of a constructor, an element of a list literal, the right operand of `??`, `as`. It never
+  a return value, a field of a constructor, an element of a list literal, the right operand of `else`, `as`. It never
   applies where expressions meet in a common type (the operands of `==`, the branches of an `if` without expected
   type) and not to the receiver of a method call, whose method is looked up on the receiver's own type:
   `x := "abc"` stays a `&[char; 3]`, and `buf == "abc"` compares without allocating.

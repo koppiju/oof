@@ -17,7 +17,8 @@ if some(x) = b {             // binds x if b is some(..)
     io::println(f"{x}")
 }
 
-u32 v = b ?? 0               // b if b is some, otherwise the right operand
+u32 v = b else 0             // b's payload if b is some, otherwise the right operand
+u32 n = b else return none   // in a function returning an optional: give none back to the caller
 u32 w = b?!                  // b's payload; panics if b is none
 ```
 
@@ -27,7 +28,7 @@ binding moves the payload out of `e` and leaves `e` as `none` (see below).
 
 `e?!` unwraps the optional and panics with a message naming the source location if it is `none` (*since 0.0.2*;
 0.0.1 wrote `e!!`, which now only [aborts on errors](../errors.md#aborting-on-errors)).
-`a ?? b` evaluates `b` only if `a` is `none`.
+`a else b` evaluates `b` only if `a` is `none` (*since 0.0.9*; before, `a ?? b`, see [`else`](../expr/operators.md#else)).
 
 ## Moving out of optionals
 

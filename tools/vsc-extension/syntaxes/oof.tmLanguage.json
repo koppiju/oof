@@ -844,10 +844,6 @@
           "match": "!!|\\?!"
         },
         {
-          "name": "keyword.operator.coalesce.oof",
-          "match": "\\?\\?"
-        },
-        {
           "name": "keyword.operator.bitwise.shift.oof",
           "match": "<<|>>"
         },

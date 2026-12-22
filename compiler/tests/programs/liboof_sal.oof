@@ -17,7 +17,7 @@ use std.io
 
 // A path in the temporary directory that no other run of this program uses.
 [char] temp_path([]char name) {
-    mut [char] p = env::var("TMPDIR") ?? "/tmp"
+    mut [char] p = env::var("TMPDIR") else "/tmp"
     for c in f"/oof-sal-{process::pid()}-".to_str() { p.push(c) }
     for c in name { p.push(c) }
     p
@@ -59,7 +59,7 @@ u0 shared_position(&mut fs::File f) !fs::FsErr {
 // where the system can, `UNSUPPORTED` elsewhere) and one in append mode (`UNSUPPORTED` everywhere).
 u0 copies_inside([]char from) !fs::FsErr {
     plain := copy_inside(from, temp_path("copy"), fs::OpenFlags(false, true, true, true, false, false, fs::Permissions::from_mode(0o600)))!
-    io::println(f"copied inside: {(plain ?? 5) == 5}")
+    io::println(f"copied inside: {(plain else 5) == 5}")
     appended := copy_inside(from, temp_path("append"), fs::OpenFlags(false, false, true, true, false, true, fs::Permissions::from_mode(0o600)))!
     io::println(f"copied inside in append mode: {appended == none}")
 }
@@ -244,7 +244,7 @@ u8 main() {
     for b in bytes { nonzero = nonzero || b != 0 }
     io::println(f"random bytes: {nonzero}")
     ?#own u8 block := unsafe heap::alloc(64, 8)
-    p := block ?? return 1
+    p := block else return 1
     unsafe { *p = 7u8 }
     q, grown := unsafe heap::realloc(p, 4096)
     io::println(f"heap byte {unsafe *q}, grown {grown}")
