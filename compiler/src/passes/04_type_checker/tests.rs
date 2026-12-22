@@ -24,6 +24,7 @@ mod errors;
 mod generic_traits;
 mod generics;
 mod growable;
+mod inferred_errors;
 mod implicit_inits;
 mod intrinsics;
 mod items;

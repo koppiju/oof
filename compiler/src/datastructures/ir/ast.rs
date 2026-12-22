@@ -336,6 +336,9 @@ pub enum TypeKind {
     /// a value given for a const parameter (D164): a literal or an expression of constants and const parameters
     /// (`3`, `'a'`, `true`, `N + 1`). A plain name (`N`) is a `Path`; the type checker decides what it denotes.
     Const(Box<Expr>),
+    /// a bare `!` without a type: the error set is inferred from the function's body (D249); only the error clause
+    /// of a function with a body may have it (the type checker reports it elsewhere)
+    InferredErrors,
 }
 
 /// The operator of an enum set type (D228).

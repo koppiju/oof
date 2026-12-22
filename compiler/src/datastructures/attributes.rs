@@ -252,6 +252,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
             "unreachable_code",
             "duplicate_key",
             "cancel_without_check",
+            "inferred_error_set",
         ],
         optional_args: false,
         doc: "silences the named warnings in the item (`docs/compiler-reference/src/warnings.md`)",

@@ -909,6 +909,20 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     client.shutdown();
 }
 
+/// Hover over a function with a bare `!` shows the error set inferred from its body (D249).
+#[test]
+fn hover_shows_an_inferred_error_set() {
+    let main = uri(&workspace("hover_inferred_errors").join("main.oof"));
+    let text = "@copy enum E(A)\nu32 load(u32 n) ! {\n    if n == 0 { oof \"zero\" }\n    if n == 1 { oof::E::A }\n    n\n}\n\
+                u8 main() {\n    discard load(2) catch 0\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert!(client.diagnostics(&main).is_empty());
+    let load = client.hover(&main, text, "load", 0).unwrap();
+    assert!(load.contains("u32 load(u32 n) !E | [char]  // inferred error set"), "{load}");
+    client.shutdown();
+}
+
 /// Hover over a function names the tests whose system under test covers it (`@test(sut = ..)`, D-2026-12-21i): the
 /// function itself, its type or its module.
 #[test]

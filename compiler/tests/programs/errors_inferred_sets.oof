@@ -1,0 +1,52 @@
+//@ run
+//@ warning: `nothing` cannot fail: its inferred error set is empty
+// Inferred error sets (D249): a bare `!` fails with the union of everything the body forwards and throws; mutually
+// recursive functions get the least sets closed under their calls. A set that stays empty gets a warning.
+use std.io
+
+@copy
+enum ParseErr(Empty, BAD_DIGIT)
+
+u32 parse([]char s) !ParseErr {
+    if s.len == 0 { oof::Empty }
+    s.len as u32
+}
+
+u32 load(u32 n, []char s) ! {
+    if n == 1 { oof "one" }
+    if n == 2 { oof 42u32 }
+    parse(s)!
+}
+
+// mutually recursive: the least sets closed under the calls
+u32 even(u32 n) ! {
+    if n == 0 { return 1 }
+    if n == 7 { oof "seven" }
+    odd(n - 1)!
+}
+
+u32 odd(u32 n) ! {
+    if n == 0 { oof::ParseErr::Empty }
+    even(n - 1)!
+}
+
+u32 nothing() ! { 3 }
+
+u8 main() {
+    for n in 1..4 {
+        v := load(n, "") catch e {
+            match e {
+                [char] m => io::println(f"text {m}"),
+                u32 c => io::println(f"code {c}"),
+                ParseErr p => io::println(f"parse {p}"),
+            }
+            0
+        }
+        io::println(f"{v}")
+    }
+    a := even(4) catch e { io::println(f"{e}"); 9 }
+    b := even(9) catch e { io::println(f"{e}"); 9 }
+    io::println(f"{a} {b} {odd(4) catch 5}")
+    discard nothing()!!
+    0
+}

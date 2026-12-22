@@ -373,7 +373,7 @@ impl<'p> Checker<'p> {
                     self.bounded_args(module, a, out);
                 }
             }
-            K::SelfType => {}
+            K::SelfType | K::InferredErrors => {}
             K::Tuple(elems) => elems.iter().for_each(|t| self.bounded_args(module, t, out)),
             K::SetOp { lhs, rhs, .. } => {
                 self.bounded_args(module, lhs, out);

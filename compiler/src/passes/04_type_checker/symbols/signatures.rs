@@ -83,7 +83,8 @@ impl<'a> Signatures<'a> {
         format!("{}{} {}{}", if f.is_pub { "pub " } else { "" }, self.ty(f.ty), f.name, cond(f.cond.as_ref()))
     }
 
-    /// `unsafe u32 mut.get[T: Ord](T a, mut u32 n) !IoErr`, `u32 max(u32 a, u32 b) ensure max >= a`.
+    /// `unsafe u32 mut.get[T: Ord](T a, mut u32 n) !IoErr`, `u32 max(u32 a, u32 b) ensure max >= a`; an inferred
+    /// error set (`!` alone, D249) is shown with a comment.
     pub fn function(&self, def: DefId, f: &ast::FnSig) -> String {
         let generics = generics(&f.generics);
         let Some(sig) = self.typed.fns.get(&def).or_else(|| self.typed.generic.fns.get(&def)) else {
@@ -97,9 +98,13 @@ impl<'a> Signatures<'a> {
             None => "",
         };
         let error_ty = sig.error_ty.map(|e| format!(" !{}", self.ty(e))).unwrap_or_default();
+        // a bare `!` shows the set inferred from the body (D249)
+        let inferred = f.error_ty.as_ref().is_some_and(|t| matches!(t.kind, ast::TypeKind::InferredErrors));
+        let note = if inferred { "  // inferred error set" } else { "" };
         let unsafe_ = if sig.is_unsafe { "unsafe " } else { "" };
         let ensure = postcondition(sig);
-        format!("{unsafe_}{} {receiver}{}{generics}({}){error_ty}{ensure}", self.ty(sig.ret), f.name.name, params.join(", "))
+        let (ret, name) = (self.ty(sig.ret), &f.name.name);
+        format!("{unsafe_}{ret} {receiver}{name}{generics}({}){error_ty}{ensure}{note}", params.join(", "))
     }
 
     /// `T MAX = max_value[T]()`: the associated constant `def` named `name` with its value `value` (D201).

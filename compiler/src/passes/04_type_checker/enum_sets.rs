@@ -268,6 +268,10 @@ impl<'p> Checker<'p> {
         }
         let ty = match &t.kind {
             ast::TypeKind::SetOp { op: ast::SetOp::Union, .. } => self.lower_error_union(t),
+            ast::TypeKind::InferredErrors => {
+                self.report_inferred_errors_here(t.span, "in a function type");
+                return None;
+            }
             _ => self.lower_ty(t),
         };
         match self.kind_of(ty) {

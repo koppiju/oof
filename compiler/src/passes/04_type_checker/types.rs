@@ -69,6 +69,11 @@ impl<'p> Checker<'p> {
         use ast::TypeKind as K;
         match &t.kind {
             K::Path { path, args } => self.lower_path_ty(path, args, t),
+            // only an error clause has it, which `lower_error_type` lowers
+            K::InferredErrors => {
+                self.report_inferred_errors_here(t.span, "here");
+                self.common.error
+            }
             K::SelfType => match self.self_ty {
                 Some(s) => s,
                 None => {

@@ -130,7 +130,8 @@ impl<'p> Checker<'p> {
 
     /// The members of the error union `ty`, as written in diagnostics (`` `[char]`, `u32`, `ParseErr` ``).
     pub(super) fn members_str(&mut self, ty: TyId) -> String {
-        let atoms: Vec<String> = self.set_atoms(ty).iter().map(|a| format!("`{}`", self.program.def(*a).name)).collect();
+        let atoms = self.set_atoms(ty);
+        let atoms: Vec<String> = atoms.iter().map(|a| format!("`{}`", self.program.def(*a).name)).collect();
         let values: Vec<String> = self.set_values(ty).into_iter().map(|v| format!("`{}`", self.ty_str(v))).collect();
         values.into_iter().chain(atoms).collect::<Vec<_>>().join(", ")
     }

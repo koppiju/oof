@@ -1,0 +1,7 @@
+//@ compile-fail: an error set cannot be inferred in a trait member
+// The error types of a trait member and its implementations must agree before the bodies are known (D249).
+trait Reader {
+    u32 read(u32 n) !
+}
+
+u8 main() { 0 }

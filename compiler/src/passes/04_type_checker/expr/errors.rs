@@ -262,7 +262,7 @@ impl<'p> Checker<'p> {
         let own = self.b.error_ty;
         match own {
             // a lambda without an expected function type fails with what it forwards and raises (D228)
-            None if self.record_lambda_error(error_ty) => {}
+            None if self.record_inferred_error(error_ty) => {}
             None if self.b.lambda.is_some() => self.error_because(
                 span,
                 format!("{}: a lambda cannot fail where its function type has no error type", action),
@@ -413,7 +413,8 @@ impl<'p> Checker<'p> {
     /// in other functions, or if `R` does not implement `FromError` for an error type the error converts to.
     fn return_from_error(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
         let (tr, member, ret) = (self.lang.from_error?, self.lang.from_error_fn?, self.b.ret?);
-        if self.b.error_ty.is_some() || self.b.context_depth > 0 || self.b.lambda.is_some() || !self.implements(ret, tr) {
+        let fallible = self.b.error_ty.is_some() || self.b.infers_errors;
+        if fallible || self.b.context_depth > 0 || self.b.lambda.is_some() || !self.implements(ret, tr) {
             return None;
         }
         self.b.push_scope();
@@ -601,10 +602,15 @@ impl<'p> Checker<'p> {
                 let set = self.ty_str(own);
                 let msg = format!("`{}` is not a variant of `{}`, the error type of this function", name, set);
                 let clause = self.error_clause_label();
-                let hint = format!(
-                    "add `{name}` to an enum of the clause, qualify it (`oof::Enum::{name}`), or panic with \
-                     `oof::{name}!!`"
-                );
+                let hint = match self.b.owner.is_some_and(|f| self.inferred_fns.contains_key(&f)) {
+                    // the set is inferred from qualified throws: an unqualified name finds no enum (D249)
+                    true => format!("the error set of this function is inferred: name the variant through its enum, \
+                                     `oof::Enum::{name}`"),
+                    false => format!(
+                        "add `{name}` to an enum of the clause, qualify it (`oof::Enum::{name}`), or panic with \
+                         `oof::{name}!!`"
+                    ),
+                };
                 let d = self.err(span, msg).with_label_opt(clause).hint(hint);
                 self.emit(d);
                 None
@@ -650,7 +656,7 @@ impl<'p> Checker<'p> {
             TyKind::Error => None,
             // a panic names the value by its type
             _ if abort => Some(v),
-            _ if self.b.error_ty.is_none() && self.record_lambda_error(ty) => Some(v),
+            _ if self.b.error_ty.is_none() && self.record_inferred_error(ty) => Some(v),
             _ => {
                 match self.b.error_ty {
                     // the function fails with variants, not with values
@@ -736,6 +742,11 @@ impl<'p> Checker<'p> {
         // the variant of a member of a union enum is a value of the member: converted into the union enum
         Some(match own {
             Some(own) => self.coerce(value, own),
+            None if !abort => {
+                let ty = self.ety(value);
+                self.check_may_fail(ty, "throw", span);
+                value
+            }
             None => value,
         })
     }

@@ -427,6 +427,11 @@ impl<'p> Checker<'p> {
         let sig = self.fns[&def].clone();
         self.b = BodyCx::new(def, sig.ret);
         self.b.error_ty = sig.error_ty;
+        // a probe of an inferred error set collects the errors instead (D249)
+        if self.probing_errors {
+            self.b.error_ty = None;
+            self.b.infers_errors = true;
+        }
         self.b.push_scope();
         if let (Some(mutable), Some(st)) = (sig.receiver, self_ty) {
             let ty = self.types.link(mutable, st);

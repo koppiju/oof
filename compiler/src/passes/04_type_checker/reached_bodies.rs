@@ -24,6 +24,8 @@ impl Checker<'_> {
     /// Checks the bodies of the functions that `library` selects (see the module documentation).
     pub(super) fn check_fn_bodies(&mut self, library: LibraryFns) {
         self.defer_obligations = false;
+        // the bodies are checked against the error sets inferred from them (D249)
+        self.infer_error_sets();
         let with_body: Vec<DefId> =
             self.fn_items.iter().filter(|(_, i)| i.f.body.is_some() && !i.is_extern).map(|(d, _)| *d).collect();
         let mut pending: HashSet<DefId> = with_body.iter().copied().collect();

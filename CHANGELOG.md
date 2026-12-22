@@ -53,6 +53,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   They are read from the capability check, the purity check and the termination inference that the language server
   runs anyway. The signature in hover and signature help shows the postcondition (`ensure c`, `assume c`); the hover
   line on functions that halt only once their inputs arrive is now part of the attributes.
+- Inferred error sets (D249, 0.0.20 preview): `T f(..) ! { .. }` fails with the error union of everything its body
+  forwards, throws or returns as a stored result's error; functions that call each other get the least sets (a
+  fixpoint from the empty set). A bare `!` is an error in function types, trait members and functions without a
+  body (hint: write the set); an empty set is a warning with a fix that removes the `!`, and a `pub` function of a
+  library gets the lint `inferred_error_set`, whose fix writes the set. Hover shows the inferred set.
 - Error unions (D249, 0.0.20 preview): an error type may join any types, `u32 load() ![char] | u32 | ParseErr`.
   The union is a set (order and repetitions do not matter); `oof v` converts a value to its member (a string
   literal to `[char]`; a value that fits several members is an error with a hint), `!` forwards unions and enum

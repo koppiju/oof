@@ -43,6 +43,7 @@ fn ty_str(t: &Type) -> String {
             s
         }
         TypeKind::SetOp { op, lhs, rhs } => format!("{} {} {}", ty_str(lhs), op.symbol(), ty_str(rhs)),
+        TypeKind::InferredErrors => "<inferred>".into(),
     }
 }
 

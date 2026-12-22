@@ -82,6 +82,7 @@ mod implicit_destruction;
 mod implicit_inits;
 mod impl_instances;
 mod infer;
+mod inferred_errors;
 mod init_order;
 mod intrinsics;
 mod items;
@@ -335,6 +336,13 @@ pub(super) struct Checker<'p> {
     b: BodyCx,
     /// the entry hooks declared so far (`entry_hooks.rs`)
     entry_hooks: Vec<DefId>,
+    /// the functions declared with a bare `!`, which infer their error sets (D249, `inferred_errors.rs`), with the
+    /// span of the `!`
+    inferred_fns: BTreeMap<DefId, Span>,
+    /// whether the body being checked is probed for the errors of an inferred set (`inferred_errors.rs`)
+    probing_errors: bool,
+    /// the errors the probed body forwards and throws so far
+    probed_errors: Vec<TyId>,
 }
 
 impl<'p> Checker<'p> {
@@ -405,6 +413,9 @@ impl<'p> Checker<'p> {
             generics: Generics::default(),
             b: BodyCx::default(),
             entry_hooks: Vec::new(),
+            inferred_fns: BTreeMap::new(),
+            probing_errors: false,
+            probed_errors: Vec::new(),
         }
     }
 

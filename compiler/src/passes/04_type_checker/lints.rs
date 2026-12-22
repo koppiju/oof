@@ -47,10 +47,13 @@ pub enum Lint {
     /// a `cancel` of a task that never observes the cancellation (reported by hybrid borrow checking, which knows
     /// the spawned code after monomorphization: `hbc::concurrency::cancels`)
     CancelWithoutCheck,
+    /// a `pub` function of a library that infers its error set (D249, reported by the type checker:
+    /// `inferred_errors.rs`)
+    InferredErrorSet,
 }
 
 impl Lint {
-    pub const ALL: [Lint; 7] = [
+    pub const ALL: [Lint; 8] = [
         Lint::UnusedVariable,
         Lint::UnusedMut,
         Lint::UnusedImport,
@@ -58,6 +61,7 @@ impl Lint {
         Lint::UnreachableCode,
         Lint::DuplicateKey,
         Lint::CancelWithoutCheck,
+        Lint::InferredErrorSet,
     ];
 
     /// The name of the lint in `@allow(..)`.
@@ -70,6 +74,7 @@ impl Lint {
             Lint::UnreachableCode => "unreachable_code",
             Lint::DuplicateKey => "duplicate_key",
             Lint::CancelWithoutCheck => "cancel_without_check",
+            Lint::InferredErrorSet => "inferred_error_set",
         }
     }
 

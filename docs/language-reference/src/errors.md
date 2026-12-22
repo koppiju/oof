@@ -168,6 +168,36 @@ u0 show(u32 n, []char s) {
 8. Unions of types other than enums are error types only, after `!` and as the error type of `Result[T, A | B]`;
    elsewhere `A | B` combines enums. General union types may come later.
 
+## Inferred error sets
+
+*Since 0.0.20 (preview), D249.* A bare `!` lets the compiler infer the error type from the body: `T f(..) ! { .. }`
+fails with the [error union](#error-unions) of everything its body forwards (`call!`), throws (`oof ..`) and returns
+as the error of a stored result.
+
+```oof
+u32 load(u32 n, []char s) ! {               // inferred: ![char] | u32 | ParseErr
+    if n == 1 { oof "one" }                 // a message is raised as `[char]`
+    if n == 2 { oof 42u32 }
+    parse(s)!
+}
+```
+
+1. The set is the least one that the body needs. Functions that call each other are solved together: every set
+   starts empty and grows by what the bodies forward and throw until nothing changes, so `even` and `odd` that call
+   each other with `!` fail with exactly the errors one of them throws. Sets that still grow after many rounds
+   (through error types that nest deeper each time) are an error that asks to write the type.
+2. A throw names a variant through its enum (`oof::ParseErr::Empty`): an unqualified `oof::Empty` has no declared
+   type to look in. A string literal is thrown as `[char]`, other values as their own type.
+3. Callers see the inferred set like a written one: they handle it, forward it and match its members. Hover in the
+   language server shows it, marked `// inferred error set`.
+4. A bare `!` needs a body: it is an error in function types (`fn u32 () !`), in trait members (declarations and
+   implementations) and in functions without a body, whose errors must be known without one; the hint says to write
+   the set. A function returning `Result[T, E]` cannot have it either.
+5. A set that stays empty gets a warning that the function cannot fail, with a fix that removes the `!`.
+6. A `pub` function of a library (liboof, a dependency, or a program whose root module is `lib.oof`) gets the
+   warning `inferred_error_set`: its callers would depend on a set that changes with the body. The fix writes the
+   inferred set; `@allow(inferred_error_set)` silences it.
+
 ## `Fallible` and `FromError`
 
 *Since 0.0.9-preview (D228).* The prelude traits connect other types to error handling:
@@ -695,6 +725,7 @@ declared in the trait.
 | `enum U = E \| F` | a union enum with the variants of `E` and `F`; `!E \| F` names the set inline |
 | `T f() ![char] \| u32 \| E` | an error union: `f` fails with a value of one of the members (*since 0.0.20, preview*) |
 | `match e { u32 n => .. }` | a type pattern: matches the member `u32` of an error union |
+| `T f() ! { .. }` | the error set of `f` is inferred from its body (*since 0.0.20, preview*) |
 | `T f() !E { ... }` | `f` returns a `T` or fails with an error of type `E`; the same as `Result[T, E] f()` |
 | `oof::A`, `oof::A(x)` | fail the current function with the variant `A` (with a payload) |
 | `oof e` | fail with the error held by `e` |

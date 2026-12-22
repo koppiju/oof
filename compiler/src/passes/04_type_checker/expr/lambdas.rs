@@ -181,22 +181,6 @@ impl<'p> Checker<'p> {
         (ret, error_ty)
     }
 
-    /// Whether the errors raised here make the error type of the code being checked: a lambda without an expected
-    /// function type (D228), outside of spawned blocks.
-    pub(super) fn infers_error_type(&self) -> bool {
-        self.b.lambda.is_some_and(|cx| cx.infers_errors) && self.b.context_depth == 0
-    }
-
-    /// Records that the lambda being checked fails with errors of type `error` if it infers its error type (D228);
-    /// whether it does.
-    pub(super) fn record_lambda_error(&mut self, error: TyId) -> bool {
-        let infers = self.infers_error_type();
-        if infers {
-            self.b.lambda_errors.push(error);
-        }
-        infers
-    }
-
     /// The operand of a `return` in a lambda whose return type is not known yet: its type becomes the return type.
     pub(super) fn infer_lambda_return(&mut self, value: &ast::Expr) -> ExprId {
         let v = self.check_expr(value, Expect::None);

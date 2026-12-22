@@ -1026,6 +1026,33 @@ fn dependencies_are_given_with_dep() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("is not of the form `<name>=<dir>`"));
 }
 
+/// A `pub` function of a library that infers its error set (`!` alone, D249) gets the lint `inferred_error_set`,
+/// whose fix writes the set; `@allow(inferred_error_set)` silences it, and the program's own functions never get it.
+#[test]
+fn public_library_functions_with_inferred_error_sets_are_linted() {
+    let dir = common::target_tmp().join("cli-inferred-errors");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("nums/src")).unwrap();
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    let lib = "pub u32 parse(u32 n) ! {\n    if n == 0 { oof \"zero\" }\n    n\n}\n\n\
+               @allow(inferred_error_set)\npub u32 quiet(u32 n) ! { parse(n)! }\n\nu32 private(u32 n) ! { parse(n)! }\n\n\
+               pub u32 used(u32 n) { private(n) catch 0 }\n";
+    std::fs::write(dir.join("nums/src/lib.oof"), lib).unwrap();
+    let main = "use dep.nums\n\npub u32 mine(u32 n) ! { nums::parse(n)! }\n\n\
+                u8 main() {\n    discard mine(1) catch 0\n    discard nums::quiet(1) catch 0\n    nums::used(1) as u8\n}\n";
+    std::fs::write(dir.join("app/main.oof"), main).unwrap();
+    let out = common::command(env!("CARGO_BIN_EXE_oofc"))
+        .args(["check", "app/main.oof", "--diagnostics=plain", "--dep", "nums=nums"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(stderr.matches("infers its error set").count(), 1, "{stderr}");
+    assert!(stderr.contains("the public function `parse` infers its error set"), "{stderr}");
+    assert!(stderr.contains("its errors are `[char]`"), "{stderr}");
+}
+
 /// `--link-lib <name>` links a native library into the executable, with both backends (here zlib, whose `crc32`
 /// the program declares as an extern function); a library the linker does not find is an error that names it and
 /// the system package to install.

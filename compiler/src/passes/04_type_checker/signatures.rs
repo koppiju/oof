@@ -229,10 +229,14 @@ impl<'p> Checker<'p> {
         self.enter_fn(def);
         let sig = &f.sig;
         let params = self.param_sigs(sig, is_extern);
+        // a bare `!` (D249): the error set starts empty and is inferred from the body (`inferred_errors.rs`)
+        let inferred = self.inferred_clause(def, sig, f.body.is_some() && !is_extern, in_trait || in_trait_impl);
+        let clause = sig.error_ty.as_ref().filter(|t| !matches!(t.kind, ast::TypeKind::InferredErrors));
         let (ret, error_ty) = match self.opaque_ret_param(def) {
-            Some(param) => (param, self.lower_error_type(sig.error_ty.as_ref())),
-            None => self.lower_return(&sig.ret, sig.error_ty.as_ref()),
+            Some(param) => (param, self.lower_error_type(clause)),
+            None => self.lower_return(&sig.ret, clause),
         };
+        let error_ty = inferred.or(error_ty);
         if is_extern {
             if error_ty.is_some() {
                 let d = self

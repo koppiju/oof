@@ -31,12 +31,14 @@ main.oof:2:5: note: `x` is declared here
 | `unreachable_code` | `this code is never executed` | the statements of a block after a statement that never completes (its type is `never`): `return`, `break`, `continue`, a throw `oof::E`, a panic `!!`, a call of a function returning `never`, a `loop` without `break`. The diverging statement is labelled | removing the code (the fix) |
 | `duplicate_key` | ``the key `0` is given twice in this map literal`` | a map [collection literal](../../language-reference/book/types/arrays.html#collection-literals) that gives the same constant key (a literal number, character, `u1` or text) in two entries: the later entry replaces the earlier one, as a repeated `insert` does (*since 0.0.14*) | removing an entry (the fix) |
 | `cancel_without_check` | ``this `cancel` waits for the task to finish, like a `join` `` | a `cancel` of a future that comes from a `thread::spawn` in the same function, when neither the spawned code nor anything it calls checks `thread::cancelled()` or joins or cancels a task: cancellation is cooperative, so the task runs to its end (see [Cancellation](../../language-reference/book/concurrency.html#cancellation)). The spawns are labelled. Code the compiler does not follow (calls through function values, `extern` functions, futures passed in) counts as checking. Found after monomorphization, so it is reported only for programs without errors (*preview*) | checking `thread::cancelled()` in the task's loop; `join` if waiting is intended |
+| `inferred_error_set` | ``the public function `parse` infers its error set`` | a `pub` function of a library (liboof, a dependency, or a program whose root module is `lib.oof`) declared with a bare `!`: its callers would depend on an [error set inferred from its body](../../language-reference/book/errors.html#inferred-error-sets), which changes with the body (*since 0.0.20, preview*) | writing the set (the fix) |
 
 A variable gets at most one of these warnings (lost changes before unused before unneeded `mut`).
 
 Other warnings have no name and cannot be silenced with `@allow`; each is removed by the change its hint proposes:
 an [`assume`](../../language-reference/book/hbc/assume.html) the compiler proves, an unreachable `match` arm, a
-redundant `@impl(..)`, a type parameter of an `impl` whose name is close to a type.
+redundant `@impl(..)`, a type parameter of an `impl` whose name is close to a type, a bare `!` whose inferred error set
+is empty.
 
 ## `@allow`
 

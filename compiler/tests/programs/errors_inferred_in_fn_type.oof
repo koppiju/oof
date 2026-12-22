@@ -1,0 +1,5 @@
+//@ compile-fail: an error set cannot be inferred in a function type
+// A bare `!` takes the errors from a body (D249): a function type has none.
+use fn u32 (u32) ! as Step
+
+u8 main() { 0 }

@@ -236,7 +236,7 @@ impl<'a> Walker<'a, '_> {
                 self.item_path(path);
                 args.iter().for_each(|a| self.ty(a));
             }
-            ast::TypeKind::SelfType => {}
+            ast::TypeKind::SelfType | ast::TypeKind::InferredErrors => {}
             ast::TypeKind::Array { elem, len } => {
                 self.ty(elem);
                 self.expr(len);

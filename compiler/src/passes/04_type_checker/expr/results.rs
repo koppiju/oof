@@ -117,7 +117,17 @@ impl Checker<'_> {
     /// is a set or union enum with more variants), its value returned.
     fn returned_result(&mut self, e: ExprId, from: TyId, to: TyId, commit: bool) -> Option<(ExprId, u8)> {
         let (ok, err) = self.result_parts(from)?;
-        let own = self.b.error_ty?;
+        // a probe of an inferred error set takes the error type as it is (D249)
+        let own = match self.b.error_ty {
+            Some(own) => own,
+            None if self.infers_error_type() => {
+                if commit {
+                    self.record_inferred_error(err);
+                }
+                err
+            }
+            None => return None,
+        };
         let span = self.ex(e).span;
         let returned = self.b.lambda.is_none() && self.b.context_depth == 0 && self.expects_return_value(span);
         let converts = !self.error_fits(err, own) && (self.error_widens(err, own) || self.set_subset(err, own));

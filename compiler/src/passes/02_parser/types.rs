@@ -438,9 +438,13 @@ impl Parser {
     }
 
     /// The error type after `!` of a function or function type: a type, usually an enum or an enum set type
-    /// (`!E`, `!A | B`).
+    /// (`!E`, `!A | B`); a bare `!` (no type follows) is an inferred error set (D249), spanning the `!`.
     pub(super) fn error_type(&mut self) -> PResult<Type> {
-        if self.at_type_start() { self.ty() } else { Err(self.unexpected("error type")) }
+        if self.at_type_start() {
+            return self.ty();
+        }
+        let hi = self.prev_hi();
+        Ok(Type { kind: TypeKind::InferredErrors, span: Span::new(hi.saturating_sub(1), hi) })
     }
 }
 
@@ -480,6 +484,7 @@ pub fn looks_like_type(ty: &Type) -> bool {
         TypeKind::Tuple(elems) => elems.iter().all(looks_like_type),
         TypeKind::SetOp { lhs, rhs, .. } => looks_like_type(lhs) && looks_like_type(rhs),
         TypeKind::Const(_) => false,
+        TypeKind::InferredErrors => false,
     }
 }
 
@@ -522,5 +527,6 @@ pub(super) fn type_text(ty: &Type) -> String {
         TypeKind::Fn { .. } => "fn ..".into(),
         TypeKind::SetOp { op, lhs, rhs } => format!("{} {} {}", type_text(lhs), op.symbol(), type_text(rhs)),
         TypeKind::Const(_) => "..".into(),
+        TypeKind::InferredErrors => String::new(),
     }
 }

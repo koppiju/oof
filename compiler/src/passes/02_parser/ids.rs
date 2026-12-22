@@ -136,7 +136,7 @@ impl Renumber {
     fn ty(&mut self, ty: &mut Type) {
         match &mut ty.kind {
             TypeKind::Path { args, .. } => self.types(args),
-            TypeKind::SelfType => {}
+            TypeKind::SelfType | TypeKind::InferredErrors => {}
             TypeKind::Array { elem, len } => {
                 self.ty(elem);
                 self.expr(len);

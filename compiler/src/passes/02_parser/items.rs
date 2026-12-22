@@ -1050,7 +1050,7 @@ fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
             std::iter::once(&**ret).chain(params.iter().map(|p| &p.ty)).find_map(|t| first_occurrence_in(t, name))
         }
         TypeKind::SetOp { lhs, rhs, .. } => first_occurrence_in(lhs, name).or_else(|| first_occurrence_in(rhs, name)),
-        TypeKind::SelfType | TypeKind::Const(_) => None,
+        TypeKind::SelfType | TypeKind::Const(_) | TypeKind::InferredErrors => None,
     }
 }
 

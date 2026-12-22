@@ -152,7 +152,7 @@ fn header_names<'t>(ty: &'t ast::Type, at: Position<'t>, out: &mut Vec<HeaderNam
             header_names(lhs, at, out);
             header_names(rhs, at, out);
         }
-        K::SelfType | K::Const(_) => {}
+        K::SelfType | K::Const(_) | K::InferredErrors => {}
     }
 }
 
