@@ -948,11 +948,78 @@ fn else_without_braces() {
     assert!(!errs.is_empty());
     // braces stay required after the condition
     let (_, errors) = parse_module("u0 f() { if c return 1 }");
-    assert_eq!(errors[0].msg, "expected `{` after the condition of `if`, found keyword `return`");
-    assert_eq!(errors[0].labels[0].1, "the branch of this `if` needs braces");
+    assert_eq!(errors[0].msg, "expected `{` or `=>` after the condition of `if`, found keyword `return`");
+    assert_eq!(errors[0].labels[0].1, "the branch of this `if` needs braces or `=>`");
     assert!(errors[0].notes.iter().any(|n| n.contains("only the branch after `else`")), "{errors:?}");
     let (_, errors) = parse_module("u0 f() { x := if c { 1 } else if d 2 else 3 }");
-    assert_eq!(errors[0].msg, "expected `{` after the condition of `if`, found integer literal");
+    assert_eq!(errors[0].msg, "expected `{` or `=>` after the condition of `if`, found integer literal");
+}
+
+/// The rendered bodies of the functions of the module `src`, in order.
+#[track_caller]
+fn fn_bodies(src: &str) -> Vec<String> {
+    let module = m(src);
+    let bodies = module.items.iter().filter_map(|i| match &i.kind {
+        ItemKind::Fn(f) => f.body.as_ref().map(block_sx),
+        _ => None,
+    });
+    bodies.collect()
+}
+
+/// D-2026-12-22c: `=> expr` is exactly the block `{ expr }` wherever a body follows: the trees are the same.
+#[test]
+fn arrow_bodies_are_blocks() {
+    let same = |arrow: &str, braces: &str| assert_eq!(e(arrow), e(braces), "{arrow}");
+    same("if c => 1 else => 2", "if c { 1 } else { 2 }");
+    same("if c => 1 else if d => 2 else => 3", "if c { 1 } else if d { 2 } else { 3 }");
+    same("if c => 1 else 2", "if c { 1 } else 2");
+    same("while c => i += 1", "while c { i += 1 }");
+    same("while c ensure i <= 5 => i += 1", "while c ensure i <= 5 { i += 1 }");
+    same("while some(x) = it.next() => s += x", "while some(x) = it.next() { s += x }");
+    same("for i in 0..n => s += i", "for i in 0..n { s += i }");
+    same("for (k, v) in m => s += v", "for (k, v) in m { s += v }");
+    same("loop => break", "loop { break }");
+    // a dangling `else` belongs to the innermost `if`
+    same("if a => if b => x else => y else => z", "if a { if b { x } else { y } } else { z }");
+    // inside the branch `if c => a`, `else` is the `if`'s, not `a else b`; elsewhere it is the operator
+    same("if c => o else => v", "if c { o } else { v }");
+    same("while c => o else v", "while c { o else v }");
+    same("if c => (o else v) else => w", "if c { (o else v) } else { w }");
+    // a parenthesized condition is no lambda, a lambda in the body is one
+    same("if (a || b) => 1 else => 2", "if (a || b) { 1 } else { 2 }");
+    same("if c => (x) => x else => (y) => y", "if c { (x) => x } else { (y) => y }");
+    same("f((x) => if x => 1 else => 2)", "f((x) => if x { 1 } else { 2 })");
+    same("match x { 1 => if c => a else => b, _ => d }", "match x { 1 => if c { a } else { b }, _ => d }");
+    same("match x { 1 => while c => a(), _ => d }", "match x { 1 => while c { a() }, _ => d }");
+    // function bodies, also after a postcondition, a measure and on methods
+    let arrow = "f32 div(f32 a, f32 b) => a / b\nu32 inc(u32 x) ensure inc > x => x + 1\nu32 g(u32 n) decreases n => n\n\
+                 impl P { u32 .get() => this.x }";
+    let braces = "f32 div(f32 a, f32 b) { a / b }\nu32 inc(u32 x) ensure inc > x { x + 1 }\nu32 g(u32 n) decreases n { n }\n\
+                  impl P { u32 .get() { this.x } }";
+    assert_eq!(fn_bodies(arrow), fn_bodies(braces));
+    assert_eq!(fn_bodies(arrow).len(), 3, "the method is inside the impl");
+}
+
+/// A body `=> expr` ends where an expression statement ends: at the line break or `;`.
+#[test]
+fn arrow_bodies_end_like_expressions() {
+    assert_eq!(body("while c => i += 1\ny()"), body("while c { i += 1 }\ny()"));
+    assert_eq!(body("if c => a() else => b()\ny()"), "{(if c {tail (call a)} {tail (call b)}) nosemi; tail (call y)}");
+    assert_eq!(body("if c => a()\nelse => b()"), body("if c { a() }\nelse { b() }"));
+    assert_eq!(body("for i in r => a(i); b()"), body("for i in r { a(i) }; b()"));
+    assert_eq!(fn_bodies("u32 f() => 1\nu32 g() => 2;\nu8 main() { 0 }").len(), 3);
+    let errs = module_errors("u0 f() { while c => a() b() }");
+    assert_eq!(errs[0].0, "expected `;` or a line break, found identifier `b`", "{errs:?}");
+    let errs = module_errors("u32 f() => 1 u32 g() => 2");
+    assert!(!errs.is_empty());
+    let errs = module_errors("u0 f() { if c => }");
+    assert!(errs[0].0.starts_with("expected expression"), "{errs:?}");
+    // the spans of the expression are its own
+    let src = "u32 f(u32 x) => x + 1";
+    let module = m(src);
+    let ItemKind::Fn(f) = &module.items[0].kind else { unreachable!() };
+    let tail = f.body.as_ref().unwrap().tail.as_ref().unwrap();
+    assert_eq!(&src[tail.span.lo..tail.span.hi], "x + 1");
 }
 
 #[test]

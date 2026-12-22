@@ -67,6 +67,8 @@ impl Parser {
             // `a else b` (D222) and `e catch ..` (D241) share a level and associate to the left, each removing one
             // layer of its operand, except that a `catch` after a `catch` handles its handler (see `catch_expr`); an
             // `else` right after the block of an `if` was taken by the `if` already
+            // (in the branch `if c => a`, the `else` is the `if`'s)
+            TokenKind::Keyword(Keyword::Else) if self.else_ends => return None,
             TokenKind::Keyword(Keyword::Else) => return Some((Infix::Bin(BinOp::Coalesce), BP_COALESCE, Assoc::Left)),
             TokenKind::Keyword(Keyword::Catch) => return Some((Infix::Catch, BP_COALESCE, Assoc::Left)),
             TokenKind::Punct(Punct::Bang) if self.nth_is_kw(1, Keyword::In) => {
@@ -1012,7 +1014,7 @@ impl Parser {
     /// match guard. Only the parentheses are counted; anything else between them is skipped.
     fn at_lambda(&self) -> bool {
         // a parameter never starts with `(` (checking that first keeps nested parentheses linear)
-        if self.in_guard || self.nth_is(1, Punct::LParen) {
+        if self.arrow_ends || self.nth_is(1, Punct::LParen) {
             return false;
         }
         let mut depth = 0usize;
@@ -1133,14 +1135,14 @@ impl Parser {
                 self.bump();
                 let invariant = self.ensure_clause()?;
                 let measure = self.decreases_clause()?;
-                ExprKind::Loop { body: self.block()?, invariant, measure }
+                ExprKind::Loop { body: self.body()?, invariant, measure }
             }
             TokenKind::Keyword(Keyword::While) => {
                 self.bump();
                 let cond = self.cond()?;
                 let invariant = self.ensure_clause()?;
                 let measure = self.decreases_clause()?;
-                let body = self.block()?;
+                let body = self.body()?;
                 ExprKind::While { cond: Box::new(cond), body, invariant, measure }
             }
             TokenKind::Keyword(Keyword::For) => self.for_expr()?,
@@ -1160,26 +1162,27 @@ impl Parser {
         let if_kw = self.expect_kw(Keyword::If)?;
         let lo = if_kw.lo;
         let cond = self.cond()?;
-        if !self.at(Punct::LBrace) {
+        if !self.at(Punct::LBrace) && !self.at(Punct::FatArrow) {
             return Err(self.missing_branch_braces(if_kw));
         }
-        let then = self.block()?;
+        let then = self.else_ending(|p| p.body())?;
         let else_ = if self.eat_kw(Keyword::Else) { Some(Box::new(self.else_branch()?)) } else { None };
         Ok(mk(ExprKind::If { cond: Box::new(cond), then, else_ }, self.span_from(lo)))
     }
 
-    /// The error for a branch without braces after the condition of the `if` at `if_kw` (`if c return 1`): only the
-    /// branch after `else` may go without them (D-2026-12-13d).
+    /// The error for a branch without braces or `=>` after the condition of the `if` at `if_kw` (`if c return 1`):
+    /// only the branch after `else` may go without them (D-2026-12-13d), and `=> expr` stands for `{ expr }`
+    /// (D-2026-12-22c).
     fn missing_branch_braces(&mut self, if_kw: Span) -> Fatal {
         if *self.peek() != TokenKind::Error {
-            let msg = format!("expected `{{` after the condition of `if`, found {}", describe(self.peek()));
+            let msg = format!("expected `{{` or `=>` after the condition of `if`, found {}", describe(self.peek()));
             let error = ParseError {
-                labels: vec![(if_kw, "the branch of this `if` needs braces".into())],
+                labels: vec![(if_kw, "the branch of this `if` needs braces or `=>`".into())],
                 notes: vec![
-                    "the branch after an `if` condition is always a block; only the branch after `else` may be \
-                     written without braces"
+                    "the branch after an `if` condition is a block, `{ .. }` or `=> expr` for a single expression; \
+                     only the branch after `else` may be written without either"
                         .into(),
-                    "hint: put the branch in braces: `if c { .. }`".into(),
+                    "hint: put the branch in braces, `if c { .. }`, or write `if c => ..`".into(),
                 ],
                 ..ParseError::new(msg, self.span())
             };
@@ -1188,24 +1191,28 @@ impl Parser {
         Fatal
     }
 
-    /// The branch after the `else` of an `if`: `else if ..`, a block, or any other expression without braces
-    /// (D-2026-12-13d: `else return x`, `else oof::E`, `x := if c { 1 } else 2`), which extends as far as an expression
+    /// The branch after the `else` of an `if`: `else if ..`, a block (also `else => expr`), or any other expression
+    /// without braces (D-2026-12-13d: `else return x`, `else oof::E`, `x := if c { 1 } else 2`), which extends as far as an expression
     /// does (it ends at the end of the statement).
     fn else_branch(&mut self) -> PResult<Expr> {
         if self.at_kw(Keyword::If) {
             return self.if_expr();
         }
-        if self.at(Punct::LBrace) {
+        if self.at(Punct::LBrace) || self.at(Punct::FatArrow) {
             let lo = self.span().lo;
-            let block = self.block()?;
+            let block = self.body()?;
             return Ok(mk(ExprKind::Block(block), self.span_from(lo)));
         }
         self.expr()
     }
 
     /// The condition of `if`/`while`: `pattern = expr` if a pattern followed by a top-level `=` can be parsed,
-    /// otherwise an expression.
+    /// otherwise an expression. A `=>` ends it (the body `=> expr` follows).
     fn cond(&mut self) -> PResult<Cond> {
+        self.arrow_ending(true, |p| p.cond_inner())
+    }
+
+    fn cond_inner(&mut self) -> PResult<Cond> {
         let snap = self.snapshot();
         if let Ok(pat) = self.pattern()
             && self.clean_since(snap)
@@ -1233,20 +1240,20 @@ impl Parser {
         if self.at(Punct::LParen) && self.nth_is_kw(self.closing_paren_offset() + 1, Keyword::In) {
             let binding = self.for_unpack_targets()?;
             self.expect_kw(Keyword::In)?;
-            let iter = self.expr()?;
+            let iter = self.arrow_ending(true, |p| p.expr())?;
             let invariant = self.ensure_clause()?;
-            let body = self.block()?;
+            let body = self.body()?;
             return Ok(ExprKind::For { binder, ty: None, binding, iter: Box::new(iter), body, invariant });
         }
         let ty = if self.at_ident() && self.nth_is_kw(1, Keyword::In) { None } else { Some(self.ty()?) };
         let binding = ForTarget::Name(self.expect_ident()?);
         self.expect_kw(Keyword::In)?;
-        let iter = self.expr()?;
+        let iter = self.arrow_ending(true, |p| p.expr())?;
         if let ExprKind::In { .. } = iter.kind {
             self.report_membership_as_sequence(iter.span);
         }
         let invariant = self.ensure_clause()?;
-        let body = self.block()?;
+        let body = self.body()?;
         Ok(ExprKind::For { binder, ty, binding, iter: Box::new(iter), body, invariant })
     }
 
@@ -1332,10 +1339,7 @@ impl Parser {
 
     /// The guard of a match arm: the `=>` after it ends the guard, so `p if (a || b) => ..` is not a lambda.
     fn guard(&mut self) -> PResult<Expr> {
-        self.in_guard = true;
-        let guard = self.expr();
-        self.in_guard = false;
-        guard
+        self.arrow_ending(true, |p| p.expr())
     }
 
     /// `lock place as [mut] name {, place as [mut] name} { }`

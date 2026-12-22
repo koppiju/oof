@@ -108,7 +108,8 @@ union_enum_decl = "enum" identifier "=" path { "|" path } terminator ;   // sinc
 
 // functions                                                  (Functions, Traits, extern)
 function_decl   = [ "unsafe" ] type identifier [ generic_params ]
-                  "(" [ params ] ")" [ error_clause ] [ ensure_clause ] [ decreases_clause ] block ;
+                  "(" [ params ] ")" [ error_clause ] [ ensure_clause ] [ decreases_clause ] body ;
+body            = block | "=>" expression ;   // `=> e` is the block `{ e }`; since 0.0.22, preview (D-2026-12-22c)
 ensure_clause   = "ensure" expression ;     // postcondition (0.2.4, D214) or loop invariant (0.2.5, D215); preview
 decreases_clause = "decreases" expression ; // measure (0.2.8, preview); `decreases` is not a keyword
 params          = param { "," param } [ "," ] ;
@@ -127,10 +128,10 @@ const_expr      = expression ;                                        // restric
 // traits and impls                                           (Traits and implementations)
 trait_decl      = "trait" identifier [ generic_params ] "{" { trait_member } "}" ;
 trait_member    = { attribute } [ "unsafe" ] type fn_name [ generic_params ]
-                  "(" [ params ] ")" [ error_clause ] ( terminator | block ) ;
+                  "(" [ params ] ")" [ error_clause ] ( terminator | body ) ;
 impl_decl       = "impl" [ path [ type_args ] "for" ] type [ ":" path { "+" path } ] "{" { impl_member } "}" ;   // parameters: see Generic impls
 impl_member     = { attribute } [ "pub" ] [ "override" ] [ "unsafe" ] type fn_name [ generic_params ]
-                  "(" [ params ] ")" [ error_clause ] block
+                  "(" [ params ] ")" [ error_clause ] body
                 | { attribute } [ "pub" ] type identifier "=" const_expr terminator ;   // associated constant, since 0.0.9
 fn_name         = identifier                                          // associated function
                 | "." identifier                                      // method
@@ -247,15 +248,16 @@ block_like      = block
                 | match_expr
                 | lock_block ;
 unsafe_block    = "unsafe" block ;
-if_expr         = "if" condition block { "else" "if" condition block } [ "else" ( block | expression ) ] ;
+if_expr         = "if" condition body { "else" "if" condition body } [ "else" ( body | expression ) ] ;
+                                       // in the body `=> e` of a branch, an `else` ends `e` and belongs to the `if`
 condition       = expression
                 | pattern "=" expression ;
-loop_expr       = "loop" [ ensure_clause ] [ decreases_clause ] block ;   // invariants since 0.2.5, measures 0.2.8
-while_expr      = "while" condition [ ensure_clause ] [ decreases_clause ] block ;
-for_expr        = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression [ ensure_clause ] block
+loop_expr       = "loop" [ ensure_clause ] [ decreases_clause ] body ;   // invariants since 0.2.5, measures 0.2.8
+while_expr      = "while" condition [ ensure_clause ] [ decreases_clause ] body ;
+for_expr        = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression [ ensure_clause ] body
                                                                      // "&" binders since 0.0.6
                 | "for" [ "&" [ "mut" ] ] "(" unpack_target { "," unpack_target } ")" "in" expression
-                  [ ensure_clause ] block ;                          // unpacking tuples, since 0.0.9
+                  [ ensure_clause ] body ;                           // unpacking tuples, since 0.0.9
 match_expr      = "match" expression "{" { match_arm } "}" ;
 match_arm       = pattern [ "if" expression ] "=>" ( expression "," | block_like [ "," ] ) ;  // last "," optional
 lock_block      = "lock" lock_target { "," lock_target } block ;

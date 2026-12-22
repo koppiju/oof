@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Bodies with one expression (D-2026-12-22c, 0.0.22 preview): `=> e` stands for the block `{ e }` after the
+  head of a function or method (`f32 div(f32 a, f32 b) => a / b`, also after `ensure` and `decreases`), a branch of
+  `if` (`if c => x else if d => y else => z`), and the head of `while`, `for` and `loop` (`while c => i += 1`). Pure
+  syntax: the parser builds the block. In the branch `if c => a` an `else` belongs to the `if`; the `=>` after a
+  condition is never the start of a lambda.
 - Inferred attributes in the editor (*since 0.2.8, preview*): hovering a function, at its declaration or a call,
   names the attributes the compiler infers for it, declared or not (`@pure`, `@nopanic`, `@noalloc`, `@nowait`,
   `@halts` or `@halts(input)`), and for each one that does not hold the first reason in one line ("not `@nopanic`:

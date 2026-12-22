@@ -223,13 +223,13 @@ impl Parser {
     pub(super) fn ensure_clause(&mut self) -> PResult<Option<Box<Expr>>> {
         let lo = self.span().lo;
         if self.eat_kw(Keyword::Assume) {
-            let cond = Box::new(self.expr()?);
+            let cond = Box::new(self.arrow_ending(true, |p| p.expr())?);
             return Ok(Some(Box::new(super::expr::mk(ExprKind::Assume(cond), self.span_from(lo)))));
         }
         if !self.eat_kw(Keyword::Ensure) {
             return Ok(None);
         }
-        Ok(Some(Box::new(self.expr()?)))
+        Ok(Some(Box::new(self.arrow_ending(true, |p| p.expr())?)))
     }
 
     /// An optional clause `decreases measure` (after `ensure`, if both are written): the measure of a loop or of a
@@ -239,7 +239,7 @@ impl Parser {
             return Ok(None);
         }
         self.bump();
-        Ok(Some(Box::new(self.expr()?)))
+        Ok(Some(Box::new(self.arrow_ending(true, |p| p.expr())?)))
     }
 
     /// The part of a function `[override] [unsafe] R [mut] [.] name [generics] ( params ) [!E {| E}] [ensure cond]
@@ -265,10 +265,18 @@ impl Parser {
         let ensure = self.ensure_clause()?;
         let decreases = self.decreases_clause()?;
         let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, error_ty, ensure, decreases, span };
-        // a function without body ends with `;` or at the end of the line
-        let body = if self.at(Punct::LBrace) { Some(self.block()?) } else {
-            self.end_stmt()?;
-            None
+        // a function without body ends with `;` or at the end of the line, and so does a body `=> expr`
+        let body = match self.peek() {
+            TokenKind::Punct(Punct::LBrace) => Some(self.block()?),
+            TokenKind::Punct(Punct::FatArrow) => {
+                let body = self.body()?;
+                self.end_stmt()?;
+                Some(body)
+            }
+            _ => {
+                self.end_stmt()?;
+                None
+            }
         };
         Ok(FnItem { sig, body, constant: false })
     }
@@ -774,7 +782,7 @@ impl Parser {
             decreases: None,
             span,
         };
-        let body = Block { id: DUMMY_ID, stmts: vec![], span: s.value.span, tail: Some(Box::new(s.value)) };
+        let body = Block { id: DUMMY_ID, stmts: vec![], span: s.value.span, tail: Some(Box::new(s.value)), arrow: false };
         Item { id, attrs, is_pub, kind: ItemKind::Fn(FnItem { sig, body: Some(body), constant: true }), span }
     }
 

@@ -17,6 +17,18 @@ impl Parser {
         self.nested(|p| p.delimited(true, |p| p.block_inner()))
     }
 
+    /// The body of a function, an `if` branch or a loop: a block, or `=> expr`, which is exactly the block `{ expr }`
+    /// (D-2026-12-22c). The expression extends as far as an expression does, so it ends where an expression
+    /// statement would end; a `(..) =>` in it starts a lambda again.
+    pub(super) fn body(&mut self) -> PResult<Block> {
+        if !self.at(Punct::FatArrow) {
+            return self.block();
+        }
+        let lo = self.bump().lo;
+        let tail = self.arrow_ending(false, |p| p.expr())?;
+        Ok(Block { id: DUMMY_ID, stmts: Vec::new(), tail: Some(Box::new(tail)), span: self.span_from(lo), arrow: true })
+    }
+
     fn block_inner(&mut self) -> PResult<Block> {
         let open = self.expect(Punct::LBrace)?;
         let lo = open.lo;
@@ -24,7 +36,7 @@ impl Parser {
         let mut tail = None;
         while !self.at(Punct::RBrace) && !self.at_eof() {
             if self.ends_unclosed_block(open) {
-                return Ok(Block { id: DUMMY_ID, stmts, tail, span: self.span_from(lo) });
+                return Ok(Block { id: DUMMY_ID, stmts, tail, span: self.span_from(lo), arrow: false });
             }
             let start = self.pos;
             match self.element() {
@@ -53,7 +65,7 @@ impl Parser {
         } else {
             self.expect(Punct::RBrace)?;
         }
-        Ok(Block { id: DUMMY_ID, stmts, tail, span: self.span_from(lo) })
+        Ok(Block { id: DUMMY_ID, stmts, tail, span: self.span_from(lo), arrow: false })
     }
 
     fn element(&mut self) -> PResult<Element> {
@@ -282,15 +294,20 @@ impl Parser {
     }
 }
 
-/// True if the block-like expression `e` ends with the closing brace of a block, false for an `if` whose `else`
-/// branch is an expression without braces (D-2026-12-13d), which ends like any expression.
+/// True if the block-like expression `e` ends with the closing brace of a block, false if it ends with an expression
+/// written without braces — a branch after `else` (D-2026-12-13d) or a body `=> expr` (D-2026-12-22c) — which ends
+/// like any expression.
 pub(super) fn ends_with_block(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::If { else_: Some(branch), .. } => match &branch.kind {
-            ExprKind::Block(_) => true,
+            ExprKind::Block(b) => !b.arrow,
             ExprKind::If { .. } => ends_with_block(branch),
             _ => false,
         },
+        ExprKind::If { then: body, else_: None, .. }
+        | ExprKind::While { body, .. }
+        | ExprKind::For { body, .. }
+        | ExprKind::Loop { body, .. } => !body.arrow,
         _ => true,
     }
 }

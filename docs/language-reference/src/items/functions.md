@@ -2,7 +2,8 @@
 
 ```text
 function_decl = [ "unsafe" ] type identifier [ generic_params ]
-                "(" [ params ] ")" [ error_clause ] block ;
+                "(" [ params ] ")" [ error_clause ] body ;
+body          = block | "=>" expression ;   // since 0.0.22, preview
 params        = param { "," param } [ "," ] ;
 param         = [ "mut" ] type identifier [ ":" condition ] ;
 error_clause  = "!" type ;     // the error type: usually an enum or an enum set, `!A | B` (D228)
@@ -26,6 +27,24 @@ pub f64 mean([]f64 xs) {
 The same form, with a `.` or `mut.` before the name, declares methods inside `impl` blocks. Without a body, it
 declares required trait functions and foreign functions. See [Traits](traits.md) and [`extern`](extern.md).
 Generic functions are described in [Generics](../types/generics.md).
+
+## Bodies with one expression
+
+*Since 0.0.22, preview* (D-2026-12-22c). A body that is a single expression may be written `=> e` instead of
+`{ e }`, also after a postcondition or a measure and for methods; it is exactly that block, and it ends at the end
+of the line (or at `;`):
+
+```oof
+f32 div(f32 a, f32 b) => a / b
+u32 inc(u32 x) ensure inc > x => x + 1
+
+impl Point {
+    u32 .sum() => this.x + this.y
+}
+```
+
+The same form is available for the branches of `if` and the bodies of loops (see
+[Control flow](../expr/control-flow.md#bodies-with-one-expression)).
 
 ## Parameters
 

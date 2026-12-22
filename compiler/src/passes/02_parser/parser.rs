@@ -217,9 +217,14 @@ pub(super) struct Parser {
     depth: u32,
     /// whether line breaks end statements here (false inside `( )` and `[ ]`)
     newlines: bool,
-    /// whether a `=>` here ends the guard of a match arm, so that `(..) =>` does not start a lambda (only at the top
-    /// level of a guard, not inside brackets or blocks)
-    pub(super) in_guard: bool,
+    /// whether a `=>` here ends the expression being parsed — the guard of a match arm, the condition of an `if` or a
+    /// loop, a clause before an `=> expr` body — so that `(..) =>` does not start a lambda (only at the top level of
+    /// that expression, not inside brackets or blocks)
+    pub(super) arrow_ends: bool,
+    /// whether an `else` here ends the expression being parsed instead of continuing it as `a else b`: in the branch
+    /// `if c => a` (D-2026-12-22c), whose `else` belongs to the `if` (only at the top level of the branch, not inside
+    /// brackets or blocks)
+    pub(super) else_ends: bool,
     /// byte offset of the first character of every line of the source
     line_starts: Vec<usize>,
     /// the columns of the items being parsed, innermost last (see `at_item_after_unclosed_block`)
@@ -250,7 +255,8 @@ impl Parser {
             type_nesting: 0,
             depth: 0,
             newlines: true,
-            in_guard: false,
+            arrow_ends: false,
+            else_ends: false,
         }
     }
 
@@ -369,14 +375,31 @@ impl Parser {
         self.newlines && self.token(0).newline_before
     }
 
-    /// Runs `f` with line breaks significant (`true`, in blocks) or insignificant (`false`, inside brackets). Inside
-    /// the delimiters, `=>` never ends a match guard.
-    pub(super) fn delimited<T>(&mut self, significant: bool, f: impl FnOnce(&mut Parser) -> T) -> T {
-        let saved = (self.newlines, self.in_guard);
-        self.newlines = significant;
-        self.in_guard = false;
+    /// Runs `f` with `=>` ending expressions (`ends`, see [`Parser::arrow_ends`]) or starting lambdas as usual.
+    pub(super) fn arrow_ending<T>(&mut self, ends: bool, f: impl FnOnce(&mut Parser) -> T) -> T {
+        let saved = std::mem::replace(&mut self.arrow_ends, ends);
         let result = f(self);
-        (self.newlines, self.in_guard) = saved;
+        self.arrow_ends = saved;
+        result
+    }
+
+    /// Runs `f` with `else` ending expressions (see [`Parser::else_ends`]).
+    pub(super) fn else_ending<T>(&mut self, f: impl FnOnce(&mut Parser) -> T) -> T {
+        let saved = std::mem::replace(&mut self.else_ends, true);
+        let result = f(self);
+        self.else_ends = saved;
+        result
+    }
+
+    /// Runs `f` with line breaks significant (`true`, in blocks) or insignificant (`false`, inside brackets). Inside
+    /// the delimiters, `=>` never ends the expression around them.
+    pub(super) fn delimited<T>(&mut self, significant: bool, f: impl FnOnce(&mut Parser) -> T) -> T {
+        let saved = (self.newlines, self.arrow_ends, self.else_ends);
+        self.newlines = significant;
+        self.arrow_ends = false;
+        self.else_ends = false;
+        let result = f(self);
+        (self.newlines, self.arrow_ends, self.else_ends) = saved;
         result
     }
 

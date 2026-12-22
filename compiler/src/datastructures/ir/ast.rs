@@ -359,6 +359,9 @@ pub struct Block {
     /// trailing expression without `;` — the value of the block
     pub tail: Option<Box<Expr>>,
     pub span: Span,
+    /// written `=> expr` (D-2026-12-22c), which is `{ expr }`: only the parser tells them apart, since a statement
+    /// ends after such a body as after an expression, not after its closing brace
+    pub arrow: bool,
 }
 
 /// What handles the error of `e catch ..` (D241).

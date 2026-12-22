@@ -3,7 +3,8 @@
 ## Conditions
 
 ```text
-if_expr   = "if" condition block { "else" "if" condition block } [ "else" ( block | expression ) ] ;
+if_expr   = "if" condition body { "else" "if" condition body } [ "else" ( body | expression ) ] ;
+body      = block | "=>" expression ;
 condition = expression
           | pattern "=" expression ;
 ```
@@ -28,6 +29,31 @@ for x in xs {
     if x % 2 == 0 { found = x } else continue
 }
 ```
+
+### Bodies with one expression
+
+*Since 0.0.22, preview* (D-2026-12-22c). Wherever a block follows — a branch of `if`, the body of a loop or of a
+[function](../items/functions.md#bodies-with-one-expression) — `=> e` may stand for the block `{ e }`. It is exactly
+that block (its own scope included); the compiler makes no other difference:
+
+```oof
+u32 sign(i32 x) => if x > 0 => 1 else if x < 0 => 2 else => 0
+while i < n => i += 1
+for k in 0..4 => sum += k
+while j < 5 ensure j <= 5 => j += 1
+```
+
+The expression extends as far as an expression does and ends with the statement, at a line break or `;`, like the
+branch after `else`. Two rules settle what follows it:
+
+- The branch after `else` is written `else => e`, which reads like the other branches; `else e` without the arrow
+  stays valid (see above), and both are the same. In the branch `if c => a` an `else` ends `a` and belongs to the
+  `if`, so it is never the operator `a else b` there (write `if c => (a else b)`); a dangling `else` belongs to the
+  innermost `if`: `if a => if b => x else => y else => z` is `if a { if b { x } else { y } } else { z }`. In the
+  bodies of loops and functions `else` is the operator as usual.
+- The `=>` after the condition ends it, so `if (a || b) => 1` has a parenthesized condition, not a lambda; a lambda
+  in the body is one (`if c => (x) => x + 1 else => f`). In a `match` arm, `x => if c => a else => b` is an arm whose
+  value is the `if`.
 
 A pattern condition holds if the value of `e` matches the refutable pattern `p`
 (see [Pattern matching](match.md)). The bindings of `p` are in scope only in the block that follows. `e` is a place
@@ -77,9 +103,10 @@ u32 y   = if c { 1 }           // error: mismatched types: expected `u32`, found
 ## Loops
 
 ```text
-loop_expr  = "loop" [ ensure_clause ] [ decreases_clause ] block ;
-while_expr = "while" condition [ ensure_clause ] [ decreases_clause ] block ;
-for_expr   = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression [ ensure_clause ] block ;
+loop_expr  = "loop" [ ensure_clause ] [ decreases_clause ] body ;
+while_expr = "while" condition [ ensure_clause ] [ decreases_clause ] body ;
+for_expr   = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression [ ensure_clause ] body ;
+body       = block | "=>" expression ;          // `=> e` is `{ e }`, since 0.0.22, preview
 ```
 
 Loops have no labels (see [Keywords](../lexical/keywords.md#no-labels)).
@@ -100,7 +127,7 @@ for i in 0..n ensure seen <= i {           // `i`: the value of the iteration ab
 [measure](../items/capabilities.md#measures-decreases): an unsigned integer that every iteration makes smaller, which
 proves that the loop ends (`while lo < hi decreases hi - lo { .. }`).
 
-The body of each loop is a block; each iteration executes it in a fresh scope, whose variables are destroyed at
+The body of each loop is a block (also written [`=> e`](#bodies-with-one-expression)); each iteration executes it in a fresh scope, whose variables are destroyed at
 the end of the iteration.
 
 ### `loop`

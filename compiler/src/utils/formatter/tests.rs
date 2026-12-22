@@ -181,3 +181,12 @@ fn book_examples_keep_their_tokens() {
     }
     assert!(formatted > 150, "only {formatted} examples parse");
 }
+
+/// D-2026-12-22c: bodies `=> e` stay on their line, with spaces around the arrow.
+#[test]
+fn keeps_arrow_bodies() {
+    let src = "f32 div(f32 a, f32 b) => a / b\n\nu8 main() {\n    mut i := 0u32\n    while i < 3 => i += 1\n    \
+               x := if i > 2 => 1 else => 2\n    0\n}\n";
+    assert_eq!(fmt(src), src);
+    assert_eq!(fmt("u32 f(u32 x)=>x+1\n"), "u32 f(u32 x) => x + 1\n");
+}

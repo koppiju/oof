@@ -106,12 +106,12 @@ impl Parser {
         let mut hidden = Vec::new();
         let call = hoist_call_parts(call, &mut hidden);
         let span = call.span;
-        let body = Block { id: DUMMY_ID, stmts: vec![], tail: Some(Box::new(call)), span };
+        let body = Block { id: DUMMY_ID, stmts: vec![], tail: Some(Box::new(call)), span, arrow: false };
         let spawn = mk(ExprKind::Spawn { executor, keyword, body }, self.span_from(lo));
         if hidden.is_empty() {
             return Ok(spawn);
         }
-        let outer = Block { id: DUMMY_ID, stmts: hidden, tail: Some(Box::new(spawn)), span: self.span_from(lo) };
+        let outer = Block { id: DUMMY_ID, stmts: hidden, tail: Some(Box::new(spawn)), span: self.span_from(lo), arrow: false };
         Ok(mk(ExprKind::Block(outer), self.span_from(lo)))
     }
 }
