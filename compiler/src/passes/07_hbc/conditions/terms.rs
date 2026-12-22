@@ -12,10 +12,10 @@
 //! makes the comparison unknown, so an obligation whose arithmetic may be undefined is never proven.
 
 use super::entail::{Known, Truth};
-use super::facts::{Facts, Fact, State, Val};
-use super::query_val;
+use super::facts::{relation, Facts, Fact, State, Val};
+use super::{query_val, term_val};
 use crate::datastructures::ir::mir::Place;
-use crate::datastructures::types::conditions::{ArithOp, CmpOp, Term};
+use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term};
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// An integer value known as `val + offset` (a constant always has the offset 0).
@@ -90,12 +90,100 @@ fn computed_before(cx: &Facts, s: &State, known: &Known, op: ArithOp, (a, b): (&
         (x.offset == 0 && *v == x.val) || known.compare_offset(CmpOp::Eq, v, &x.val, x.offset, false) == Truth::Holds
     };
     let of_type = |d: &Val| d.place().and_then(|p| cx.rel.place_ty(&cx.body.locals, p)) == Some(ty);
-    s.iter().find_map(|f| match f {
+    let computed = s.iter().find_map(|f| match f {
         Fact::Op { d, op: o, a: x, b: y, .. }
             if *o == op && of_type(d) && ((same(x, a) && same(y, b)) || (op.commutative() && same(x, b) && same(y, a))) =>
         {
             Some(Affine::new(d.clone(), 0))
         }
         _ => None,
+    });
+    computed.or_else(|| undone(cx, s, known, &same, op, (a, b), ty))
+}
+
+/// The value that `a op b` is by an operation that it undoes, if that value lies in the range of `ty` (so `a op b`
+/// is defined): `d + y` of `d = x - y` is `x`, `x - d` of `d = x - y` is `y`, and `d - y` of `d = x + y` is `x`
+/// (`reserve + count == free` of a `reserve = free - count`). Only checked operations are known to be exact
+/// ([`Fact::Op`]), so only theirs are undone.
+fn undone(cx: &Facts, s: &State, known: &Known, same: &dyn Fn(&Val, &Affine) -> bool, op: ArithOp, (a, b): (&Affine, &Affine), ty: TyId) -> Option<Affine> {
+    let TyKind::Int(it) = cx.rel.kind(ty) else { return None };
+    let (lo, hi) = it.range();
+    s.iter().find_map(|f| {
+        let Fact::Op { d, op: o, a: x, b: y, checked: true } = f else { return None };
+        let value = match (op, o) {
+            (ArithOp::Add, ArithOp::Sub) if (same(d, a) && same(y, b)) || (same(d, b) && same(y, a)) => x,
+            (ArithOp::Sub, ArithOp::Sub) if same(x, a) && same(d, b) => y,
+            (ArithOp::Sub, ArithOp::Add) if same(d, a) && same(y, b) => x,
+            (ArithOp::Sub, ArithOp::Add) if same(d, a) && same(x, b) => y,
+            _ => return None,
+        };
+        Some(Affine::new(value.clone(), 0)).filter(|v| within(known, v, lo, hi))
     })
+}
+
+/// One side of a comparison whose arithmetic is defined, as the facts can state it: a value plus a constant offset,
+/// or an operation `a op b` of two values.
+enum Side {
+    Affine(Affine),
+    Op(ArithOp, Val, Val),
+}
+
+/// The facts of the comparison `c` (a conjunct of a postcondition, over the values at the call) whose arithmetic is
+/// defined: a proof showed that every result of it fits its type ([`resolve`]), or a check computed it with overflow
+/// checks (`assume`), so the arithmetic is exact and the sides compare as integers (D214). Arithmetic of constants is folded (`left == 8 - 3`
+/// gives `left == 5`), a sum or difference with a constant is an offset (`r + 3 == free` gives `r <= free - 3` and
+/// `free - 3 <= r`), and `d == a op b` of a value `d` is the fact `Op(d, op, a, b)`; other comparisons (an operation
+/// compared by order, or nested operations of values) teach nothing.
+pub(super) fn defined_arithmetic_facts(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<Fact> {
+    let CondExpr::Cmp(op, a, b) = c else { return Vec::new() };
+    match (side(cx, s, a), side(cx, s, b)) {
+        (Some(Side::Affine(x)), Some(Side::Affine(y))) => affine_relation(*op, x, y),
+        (Some(Side::Op(o, x, y)), Some(Side::Affine(d))) | (Some(Side::Affine(d)), Some(Side::Op(o, x, y)))
+            if *op == CmpOp::Eq && d.offset == 0 && !d.val.is_const() =>
+        {
+            vec![Fact::op(d.val, o, x, y, true)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The side `t` of a comparison whose arithmetic is defined (see [`defined_arithmetic_facts`]).
+fn side(cx: &Facts, s: &State, t: &Term<Place>) -> Option<Side> {
+    let Term::Arith { op, lhs, rhs, .. } = t else { return Some(Side::Affine(Affine::new(term_val(cx, s, t)?, 0))) };
+    let operand = |t| match side(cx, s, t)? {
+        Side::Affine(x) => Some(x),
+        Side::Op(..) => None,
+    };
+    let (a, b) = (operand(lhs)?, operand(rhs)?);
+    let affine = |val: &Val, offset: Option<i128>| Some(Side::Affine(Affine::new(val.clone(), offset?)));
+    match (op, a.constant(), b.constant()) {
+        (_, Some(x), Some(y)) => affine(&Val::Int(op.apply(x, y)?), Some(0)),
+        (ArithOp::Add, _, Some(c)) => affine(&a.val, a.offset.checked_add(c)),
+        (ArithOp::Add, Some(c), _) => affine(&b.val, b.offset.checked_add(c)),
+        (ArithOp::Sub, _, Some(c)) => affine(&a.val, a.offset.checked_sub(c)),
+        _ if a.offset == 0 && b.offset == 0 => Some(Side::Op(*op, a.val, b.val)),
+        _ => None,
+    }
+}
+
+/// The facts of `x op y` of two integers known as values plus offsets.
+fn affine_relation(op: CmpOp, x: Affine, y: Affine) -> Vec<Fact> {
+    // x.val op y.val + k
+    let Some(k) = y.offset.checked_sub(x.offset) else { return Vec::new() };
+    match (x.val, y.val) {
+        (a, b) if k == 0 => relation(op, a, b, false),
+        (a, Val::Int(c)) => c.checked_add(k).map_or_else(Vec::new, |c| relation(op, a, Val::Int(c), false)),
+        (Val::Int(c), b) => c.checked_sub(k).map_or_else(Vec::new, |c| relation(op, Val::Int(c), b, false)),
+        (a, b) => {
+            let le = |a: &Val, b: &Val, k: i128| Fact::Le { a: a.clone(), b: b.clone(), k, strict: false };
+            match op {
+                CmpOp::Eq => vec![le(&a, &b, k), le(&b, &a, -k)],
+                CmpOp::Le => vec![le(&a, &b, k)],
+                CmpOp::Lt => vec![le(&a, &b, k - 1)],
+                CmpOp::Ge => vec![le(&b, &a, -k)],
+                CmpOp::Gt => vec![le(&b, &a, -k - 1)],
+                CmpOp::Ne => Vec::new(),
+            }
+        }
+    }
 }

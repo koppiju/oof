@@ -1,14 +1,33 @@
 //! Postconditions (D214): obligations at the normal returns of a function, facts after its calls.
 
-/// The messages of the errors about pre- and postconditions.
+use crate::datastructures::instrumentation::{HbcMode, SolverSettings};
+use crate::passes::hbc::Settings;
+
+/// The messages of the errors about pre- and postconditions and `ensure` statements.
 fn errors(src: &str) -> Vec<String> {
-    let out = super::run(src);
-    out.hbc.diags.iter().map(|d| d.msg.clone()).filter(|m| m.contains("precondition") || m.contains("postcondition")).collect()
+    messages(super::run(src))
+}
+
+/// The errors of [`errors`], proving with the facts alone (no solver).
+fn errors_by_facts(src: &str) -> Vec<String> {
+    let solver = SolverSettings { enabled: false, ..SolverSettings::default() };
+    messages(super::run_with(src, Settings { solver, ..HbcMode::Optimized.into() }))
+}
+
+fn messages(out: super::Out) -> Vec<String> {
+    let about = |m: &String| m.contains("precondition") || m.contains("postcondition") || m.contains("of `ensure`");
+    out.hbc.diags.iter().map(|d| d.msg.clone()).filter(about).collect()
 }
 
 #[track_caller]
 fn proven(src: &str) {
     let errors = errors(src);
+    assert!(errors.is_empty(), "unexpected: {errors:#?}\nin:\n{src}");
+}
+
+#[track_caller]
+fn proven_by_facts(src: &str) {
+    let errors = errors_by_facts(src);
     assert!(errors.is_empty(), "unexpected: {errors:#?}\nin:\n{src}");
 }
 
@@ -73,6 +92,41 @@ fn callers_know_postconditions() {
     rejected(&program(next, "u32 f() { mut u32 n = 5\n n = next(n)\n zero(n) }"), "never holds");
         // a recursive call uses the postcondition it proves
     proven(&program("", "u32 f(u32 n) ensure f >= 1 { if n == 0 { return 1 }\n f(n - 1) }"));
+}
+
+const RESERVE: &str = "u32 reserve(u32 free, u32 count: count <= free) ensure reserve == free - count { free - count }\n";
+const TAKE: &str = "u32 take(u32 free, u32 count: count <= free) ensure take + count == free { free - count }\n";
+
+/// The arithmetic of a proven postcondition is defined, so callers learn it with the arguments in place of the
+/// parameters: folded with constant arguments, as offsets, or as the operation the result is.
+#[test]
+fn callers_know_arithmetic_of_postconditions() {
+    let decls = format!("{RESERVE}{TAKE}");
+    proven_by_facts(&program(&decls, "u0 f() { l := reserve(8, 3)\n ensure l == 5\n ensure l < 9\n ensure l + 3 == 8 }"));
+    proven_by_facts(&program(&decls, "u0 f() { l := take(8, 3)\n ensure l == 5 }"));
+    proven_by_facts(&program(&decls, "u0 f(u32 a, u32 b: b <= a) { l := reserve(a, b)\n ensure l <= a\n ensure l + b == a }"));
+    proven_by_facts(&program(&decls, "u0 f(u32 a, u32 b: b <= a) { l := take(a, b)\n ensure l <= a }"));
+    let next = "u32 next(u32 n: n < 100) ensure next == n + 1 { n + 1 }\n";
+    proven_by_facts(&program(next, "u0 f(u32 x: x < 50) { y := next(x)\n ensure y > x\n ensure y - 1 == x }"));
+    rejected(&program(&decls, "u0 f() { l := reserve(8, 3)\n ensure l == 6 }"), "never holds");
+    // the check of a postcondition written with `assume` computes with overflow checks: its arithmetic is defined
+    let sub = "u32 sub(u32 a, u32 b) assume sub + b == a { a -% b }\n";
+    proven_by_facts(&program(sub, "u0 f() { s := sub(8, 3)\n ensure s == 5 }"));
+    rejected(&program(sub, "u0 f() { s := sub(8, 3)\n ensure s == 6 }"), "never holds");
+}
+
+/// Facts the fact engine derives from defined sums and differences, which the callee's proof needs.
+#[test]
+fn sums_and_differences_prove_postconditions() {
+    proven_by_facts(&program(RESERVE, ""));
+    proven_by_facts(&program(TAKE, ""));
+    proven_by_facts(&program("", "u32 f(u32 a, u32 b: b <= a) ensure f <= a { a - b }"));
+    proven_by_facts(&program("", "u32 f(u32 a: a < 1000, u32 b: b <= 10) ensure f <= a + 10 && f >= a { a + b }"));
+    proven_by_facts(&program("", "u32 f(u32 a, u32 b) ensure f >= a && f - a == b { a + b }"));
+    proven_by_facts(&program("", "u32 f(u32 a, u32 b: b <= a) ensure a - f == b { a - b }"));
+    rejected(&program("", "u32 f(u32 a, u32 b: b <= a) ensure f < a { a - b }"), "postcondition");
+    // an assumption computes its arithmetic with overflow checks: after it, `a - b` is defined
+    proven_by_facts(&program("", "u0 f(u32 a, u32 b: b <= 9) { assume a - b > 7\n ensure a - b <= a }"));
 }
 
 /// What a parameter links to is read at the return, and callers read it after the call.

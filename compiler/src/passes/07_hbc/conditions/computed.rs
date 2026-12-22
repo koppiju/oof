@@ -2,10 +2,15 @@
 //!
 //! - *Folding.* A value computed from values that are the same as constants is the constant result (`t = n * n` with
 //!   `n = 3` is 9).
+//! - *Solving.* (checked operations only, see below) An operand of a sum or difference whose result and other operand are constants is a constant too
+//!   (`free = left + count` with `free = 8` and `count = 3` gives `left = 5`).
 //! - *Bounds.* A sum, difference or product of operands with constant bounds lies between the smallest and the
 //!   largest result at the corners of the bounds: `t = i + 1` with `i < 16` and `u = t * 5000` give `u <= 80000`,
 //!   which a precondition `x <= 100000` of a call `g(u)` needs (difference constraints relate no products). The
 //!   bounds of a result carry over to the operations it is an operand of (`m * m * 1000`).
+//! - *Distances.* (checked operations only) A sum or difference lies as far from one operand as the bounds of the other allow: `d = a - b`
+//!   with `0 <= b` gives `d <= a` (a defined unsigned difference is at most its minuend), `d = a + b` with
+//!   `b <= 10` gives `d <= a + 10`. These are difference constraints between `d` and the operand.
 //!
 //! *Soundness.* `Op(d, op, a, b)` says that `d` holds the exact result of `a op b` (checked arithmetic panics instead
 //! of wrapping, unchecked arithmetic is proven exact), and the bounds of the operands hold at the point ([`Known`]).
@@ -13,7 +18,11 @@
 //! the other operand), so over a box of integer operands the result takes its extremes at corners. Results are exact
 //! `i128` arithmetic; a corner whose result does not fit `i128` gives no bounds. The bounds of a result `d` that is an
 //! operand of another operation hold wherever the facts hold (the facts `Op` about `d` and about its operands hold
-//! at the point), and intersecting two bounds that hold gives bounds that hold.
+//! at the point), and intersecting two bounds that hold gives bounds that hold. Solving and distances rely on the
+//! identities of the integers between `d` and its operands, so they use only the operations known to be exact
+//! (`checked`: a checked operation panics instead of producing another result, and a postcondition's arithmetic was
+//! proven defined); an unchecked one (the arithmetic of a precondition evaluated at the start of a function) is exact
+//! only where the precondition's proof showed it defined, which [`Fact::Op`] leaves to the conditions.
 
 use super::entail::Known;
 use super::facts::{Fact, Val};
@@ -26,10 +35,15 @@ pub(super) fn computed_facts(facts: &[Fact], known: &Known) -> Vec<Fact> {
     let mut out = Vec::new();
     let mut bounded = Vec::new();
     for f in facts {
-        let Fact::Op { d, op, a, b, .. } = f else { continue };
+        let Fact::Op { d, op, a, b, checked } = f else { continue };
         match (known.constant(a), known.constant(b)) {
             (Some(x), Some(y)) => out.extend(op.apply(x, y).map(|v| Fact::same(d.clone(), Val::Int(v)))),
-            _ if matches!(op, ArithOp::Add | ArithOp::Sub | ArithOp::Mul) => bounded.push((d, *op, a, b)),
+            _ if matches!(op, ArithOp::Add | ArithOp::Sub | ArithOp::Mul) => {
+                if *checked {
+                    out.extend(solved(*op, (d, a, b), known));
+                }
+                bounded.push((d, *op, a, b, *checked));
+            }
             _ => {}
         }
     }
@@ -37,16 +51,54 @@ pub(super) fn computed_facts(facts: &[Fact], known: &Known) -> Vec<Fact> {
         return out;
     }
     // (values that are the same share their bounds: an operation is known by the representatives of its values)
-    let ops: Vec<[Val; 3]> = bounded.iter().map(|(d, _, a, b)| [*d, *a, *b].map(|v| known.rep(v))).collect();
+    let ops: Vec<[Val; 3]> = bounded.iter().map(|(d, _, a, b, _)| [*d, *a, *b].map(|v| known.rep(v))).collect();
     let operands: Vec<&Val> = ops.iter().flat_map(|[_, a, b]| [a, b]).collect();
     let Some(bounds) = known.bounds(&operands) else { return out };
     let given: FxHashMap<&Val, Bounds> = operands.into_iter().zip(bounds).collect();
     let ops: Vec<Operation> = ops.iter().zip(&bounded).map(|([d, a, b], (_, op, ..))| (d, *op, a, b)).collect();
-    for (d, (lo, hi)) in result_bounds(&ops, &given) {
+    let results = result_bounds(&ops, &given);
+    for (d, &(lo, hi)) in &results {
         let le = |a: Val, b: Val| Fact::Le { a, b, k: 0, strict: false };
-        out.extend([le(Val::Int(lo), d.clone()), le(d.clone(), Val::Int(hi))]);
+        out.extend([le(Val::Int(lo), (*d).clone()), le((*d).clone(), Val::Int(hi))]);
+    }
+    let bounds_of = |v: &Val| tightest(given.get(v).copied().unwrap_or((None, None)), results.get(v).copied());
+    for (&(d, op, a, b), _) in ops.iter().zip(&bounded).filter(|(_, (.., checked))| *checked) {
+        out.extend(distances(op, (d, a, b), &bounds_of));
     }
     out
+}
+
+/// The operand of `d = a op b` (`+` or `-`) that follows from the constants `d` and the other operand.
+fn solved(op: ArithOp, (d, a, b): (&Val, &Val, &Val), known: &Known) -> Option<Fact> {
+    let c = known.constant(d)?;
+    let (unknown, value) = match (op, known.constant(a), known.constant(b)) {
+        (ArithOp::Add, None, Some(y)) => (a, c.checked_sub(y)?),
+        (ArithOp::Add, Some(x), None) => (b, c.checked_sub(x)?),
+        (ArithOp::Sub, None, Some(y)) => (a, c.checked_add(y)?),
+        (ArithOp::Sub, Some(x), None) => (b, x.checked_sub(c)?),
+        _ => return None,
+    };
+    Some(Fact::same(unknown.clone(), Val::Int(value)))
+}
+
+/// The difference constraints between the result of `d = a op b` (`+` or `-`) and its operands, from the bounds of
+/// the other operand: `d - a` lies in the bounds of `b` (`+`) or of `-b` (`-`), and `d - b` in those of `a` (`+`).
+fn distances(op: ArithOp, (d, a, b): (&Val, &Val, &Val), bounds_of: &dyn Fn(&Val) -> Bounds) -> Vec<Fact> {
+    let le = |x: &Val, y: &Val, k: i128| Fact::Le { a: x.clone(), b: y.clone(), k, strict: false };
+    // `d - x` lies in `lo ..= hi`: `d <= x + hi` and `x <= d - lo`
+    let within = |x: &Val, (lo, hi): Bounds| {
+        let upper = hi.map(|hi| le(d, x, hi));
+        let lower = lo.and_then(|lo| lo.checked_neg()).map(|k| le(x, d, k));
+        upper.into_iter().chain(lower)
+    };
+    match op {
+        ArithOp::Add => within(a, bounds_of(b)).chain(within(b, bounds_of(a))).collect(),
+        ArithOp::Sub => {
+            let (lo, hi) = bounds_of(b);
+            within(a, (hi.and_then(i128::checked_neg), lo.and_then(i128::checked_neg))).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Constant bounds `(lo, hi)` of a value, each if known.

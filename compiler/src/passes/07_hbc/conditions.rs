@@ -391,7 +391,10 @@ fn transfer(cx: &Facts, b: usize, s: &State) -> Edges<State> {
 /// A conjunct is left out if it reads an argument that is no place or constant, a value that owns memory moved into
 /// the callee (the callee may have changed or freed it), or an argument the destination overlaps (`x = f(x)`: the
 /// argument's value is gone). Of a postcondition written with `assume`, a conjunct that reads a link target or a
-/// global or calls a function is left out as well (see the module documentation).
+/// global or calls a function is left out as well (see the module documentation). The arithmetic of a postcondition
+/// that holds is defined — a proof showed it ([`terms::resolve`]), and the check of one written with `assume`
+/// computes with overflow checks — so its conjuncts with arithmetic are facts as well
+/// ([`terms::defined_arithmetic_facts`]).
 fn postcondition_facts(cx: &Facts, s: &State, g: DefId, args: &[Operand], destination: &Place) -> Vec<facts::Fact> {
     let Some(sig) = cx.rel.tcx.typed.fns.get(&g) else { return Vec::new() };
     let Some(post) = sig.postcondition.as_ref().filter(|_| sig.error_ty.is_none()) else { return Vec::new() };
@@ -422,7 +425,12 @@ fn postcondition_facts(cx: &Facts, s: &State, g: DefId, args: &[Operand], destin
                 Term::Bool(false)
             })
         });
-        if named {
+        if !named {
+            continue;
+        }
+        if c.has_arithmetic() {
+            out.extend(tracked(cx, terms::defined_arithmetic_facts(cx, s, &c)));
+        } else {
             out.extend(conjunct_facts(cx, s, &c));
         }
     }
@@ -517,7 +525,11 @@ fn statement(cx: &Facts, s: &mut State, st: &StatementKind) {
 
 /// The facts that hold when the conjunct `c` (a comparison, a `u1` term or its negation) holds.
 fn conjunct_facts(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<facts::Fact> {
-    let mut facts = facts_of_conjunct(cx, c, &|t| term_val(cx, s, t));
+    tracked(cx, facts_of_conjunct(cx, c, &|t| term_val(cx, s, t)))
+}
+
+/// The `facts` that mention only values a state may hold.
+fn tracked(cx: &Facts, mut facts: Vec<facts::Fact>) -> Vec<facts::Fact> {
     // (a fact about `a[i]` would outlive a change of `i`: states never mention places with index projections)
     facts.retain(|f| f.vals().all(|v| cx.is_tracked(v)));
     facts

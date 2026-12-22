@@ -348,7 +348,21 @@ may change what links reach, so its postcondition is proven without the facts ab
 **After a call** of a function with a postcondition that cannot fail, the postcondition is a fact about the result
 and the arguments: after `m := max(x, 100)`, `m >= 100` is known. An argument the callee may change — a variable
 it also gets a mutable link to (`f(x, &mut x)`), a field of such a variable, a global — is left out: the
-postcondition speaks of its value at the call. A fallible function's postcondition describes its
+postcondition speaks of its value at the call.
+
+*Since 0.2.8, preview:* callers also learn the **arithmetic** of a postcondition: the proof at the returns showed
+that every sum, difference or product in it fits its type, so it holds as exact integer arithmetic over the values at
+the call. With constant arguments it is folded (after `left := reserve(8, 3)` of a `reserve` that ensures
+`reserve == free - count`, `left == 5` is known), a sum or difference with a constant is an offset
+(`take + count == free` gives `take == free - 3` for `count = 3`), and `result == a op b` is known as the operation
+(after `l := reserve(f, c)`, `l + c == f` and `l <= f` follow). The compiler also derives, without the solver, what a
+defined sum or difference says about its operands: `d = a - b` with `b >= 0` is at most `a` (so a defined unsigned
+difference never exceeds its minuend), `d + b` is `a` again, and `d = a + b` lies within the bounds of `b` from `a`.
+A comparison by order of an operation of two variables (`r < free - count`), nested operations (`r == a - b - c`) and
+products compared with variables are left to the solver. Callers learn the arithmetic of a postcondition written
+with `assume` in the same way: its check computes with overflow checks, so its arithmetic is defined where it passes.
+
+A fallible function's postcondition describes its
 successful results, but its callers learn nothing from it yet; neither do calls through function pointers (a
 function type has no postcondition). A function without a body (in a trait or `extern` block) cannot have one.
 

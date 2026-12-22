@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Arithmetic of postconditions at calls (0.2.8 preview): callers learn a postcondition's sums, differences
+  and products with the arguments in place of the parameters, folded with constant arguments (`left := reserve(8, 3)`
+  of `ensure reserve == free - count` gives `left == 5`, also without the solver). The fact engine solves a sum or
+  difference for an operand with constant result and operand, relates a defined sum or difference to its operands
+  (`a - b <= a` for `b >= 0`) and undoes it (`(a - b) + b == a`), so `ensure reserve + count == free` and
+  `ensure reserve <= free` of `free - count` are proven without the solver.
 - Const generic parameters (D164, *since 0.0.11, preview*): generic parameters that are compile-time values of an
   integer type, `u1` or `char`, `struct Matrix[T, usize R, usize C]([[T; C]; R] cells)`, `T sum[usize N](&[T; N] xs)`.
   The values are given explicitly (`Matrix[f64, 3, 3]`) or inferred from array lengths, may be computed with `+ - * /
