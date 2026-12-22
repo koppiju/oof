@@ -22,8 +22,10 @@
 //!   `thread::spawn` block that does not contain it, passing a closure that moves a captured value to a function (it
 //!   could call it twice; a closure capturing it may, the move then happens at that closure's call), nesting
 //!   closures deeper than [`MAX_DEPTH`] (a recursive function wrapping a closure in a closure) and needing more than
-//!   [`MAX_INSTANCES`] instances. So *a parameter of function type is non-escaping exactly if the function only calls it and passes it
-//!   on to non-escaping parameters*; no annotation says so, the specialization checks it.
+//!   [`MAX_INSTANCES`] instances. A closure taking more than [`MAX_CAPTURES`] values (those of the closures it uses
+//!   included) is an error where it is written, checked before its captures are collected. So *a parameter of
+//!   function type is non-escaping exactly if the function only calls it and passes it on to non-escaping
+//!   parameters*; no annotation says so, the specialization checks it.
 //!
 //! **Order:** the bodies of the program first (functions in `DefId` order, then global initializers), then the
 //! instances in the order they are requested. Each body is compacted afterwards, which drops the closures' leftover
@@ -54,11 +56,22 @@ const MAX_DEPTH: usize = 8;
 /// the cap keeps compilation fast and reports such code.
 const MAX_INSTANCES: usize = 512;
 
+/// How many values a closure may capture, counting those of the closures it uses. Each captured value is an
+/// argument of every call of the closure and a parameter of every instance it is passed to, and a closure that uses
+/// several closures, which each use several others, captures exponentially many values in the nesting (`W^D` for
+/// `W` closures per level and `D` levels). A lambda captures a handful of values, and a chain of [`MAX_DEPTH`]
+/// closures that each add a few stays far below 256; above it, calls with hundreds of arguments would make the
+/// compiler (and the C compiler) slow for no realistic program.
+const MAX_CAPTURES: usize = 256;
+
 /// A closure known statically in a body: its lifted function and the values passed for its captures.
 #[derive(Debug, Clone)]
 struct Bound {
     func: DefId,
     caps: Vec<Cap>,
+    /// the number of values passed for the captures at a call, those of nested closures included (the length of
+    /// [`Bound::leaves`]; at most [`MAX_CAPTURES`])
+    size: usize,
     /// where the closure was written, for diagnostics
     origin: Origin,
 }
@@ -104,6 +117,12 @@ struct Shape {
 }
 
 impl Bound {
+    /// The closure of the lifted function `func` with the captures `caps`, written at `origin`.
+    fn new(func: DefId, caps: Vec<Cap>, origin: Origin) -> Bound {
+        let size = caps.iter().map(Cap::size).sum();
+        Bound { func, caps, size, origin }
+    }
+
     /// The structure of the closure.
     fn shape(&self) -> Shape {
         let caps = self.caps.iter().map(|c| match c {
@@ -131,6 +150,16 @@ impl Bound {
             }
         }
         out
+    }
+}
+
+impl Cap {
+    /// The number of values passed for this capture at a call: one, or those of a nested closure.
+    fn size(&self) -> usize {
+        match self {
+            Cap::Leaf { .. } => 1,
+            Cap::Nested(b) => b.size,
+        }
     }
 }
 

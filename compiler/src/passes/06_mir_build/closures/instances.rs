@@ -125,5 +125,5 @@ fn bound_param(typed: &Typed, shape: &Shape, origin: &Origin, add_param: &mut dy
         }
         Some(s) => Cap::Nested(bound_param(typed, s, origin, add_param)),
     });
-    Bound { func: shape.func, caps: caps.collect(), origin: origin.clone() }
+    Bound::new(shape.func, caps.collect(), origin.clone())
 }

@@ -1,7 +1,8 @@
 //! The errors for uses of closures that specialization cannot remove (see [`super`]): each names the use, labels the
-//! closure and the variable it captures, says why closures are restricted and how to fix the code.
+//! closure and the variable it captures, says why closures are restricted and how to fix the code. A closure with
+//! too many captures has an error of its own ([`too_many_captures`]).
 
-use super::{MAX_DEPTH, MAX_INSTANCES, Origin};
+use super::{MAX_CAPTURES, MAX_DEPTH, MAX_INSTANCES, Origin};
 use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -137,4 +138,37 @@ impl Escape {
             Escape::Value => ("used as a value here: it can only be called or passed to a function".into(), pass_params.into()),
         }
     }
+}
+
+/// A closure that captures one of the closures it uses.
+pub(super) struct NestedCapture {
+    /// the name of the variable holding the nested closure
+    pub(super) name: String,
+    /// the use of the variable in the lambda
+    pub(super) span: Span,
+    /// the number of values it captures
+    pub(super) size: usize,
+}
+
+/// The error for the closure written at `span` of `module`, which would have `size` captures (more than
+/// [`MAX_CAPTURES`]), most of them those of the closures `nested` it uses.
+pub(super) fn too_many_captures(module: ModuleId, span: Span, size: usize, nested: &[NestedCapture]) -> Diag {
+    let mut d = Diag::error(
+        module,
+        span,
+        format!("this closure would take {size} captured values, more than the {MAX_CAPTURES} a closure may take"),
+    )
+    .label(module, span, "the closure is written here");
+    for n in nested {
+        let text = format!("it uses the closure `{}`, which takes {} captured values", n.name, n.size);
+        d = d.label(module, n.span, text);
+    }
+    d.note(
+        "a closure takes the values it captures at every call, also those of the closures it uses: a closure that uses \
+         several closures, which each use several others, takes exponentially many values in the nesting (D169)",
+    )
+    .hint(
+        "use fewer closures in this lambda, or turn the nested lambdas into named functions that take the values they \
+         need as parameters",
+    )
 }

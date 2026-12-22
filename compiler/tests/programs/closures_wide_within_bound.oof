@@ -1,0 +1,28 @@
+//@ run
+// Closures that each call four closures of the level below, four levels deep: the closure passed to `take` takes
+// 4^4 = 256 captured values, the most a closure may take (D169), and still compiles.
+use std.io
+u0 take(fn u0 () f) { f() }
+u8 main() {
+    mut x := 0u32
+    c0_0 := () => x +%= 1
+    c0_1 := () => x +%= 2
+    c0_2 := () => x +%= 3
+    c0_3 := () => x +%= 4
+    c1_0 := () => { c0_0(); c0_1(); c0_2(); c0_3() }
+    c1_1 := () => { c0_1(); c0_2(); c0_3(); c0_0() }
+    c1_2 := () => { c0_2(); c0_3(); c0_0(); c0_1() }
+    c1_3 := () => { c0_3(); c0_0(); c0_1(); c0_2() }
+    c2_0 := () => { c1_0(); c1_1(); c1_2(); c1_3() }
+    c2_1 := () => { c1_1(); c1_2(); c1_3(); c1_0() }
+    c2_2 := () => { c1_2(); c1_3(); c1_0(); c1_1() }
+    c2_3 := () => { c1_3(); c1_0(); c1_1(); c1_2() }
+    c3_0 := () => { c2_0(); c2_1(); c2_2(); c2_3() }
+    c3_1 := () => { c2_1(); c2_2(); c2_3(); c2_0() }
+    c3_2 := () => { c2_2(); c2_3(); c2_0(); c2_1() }
+    c3_3 := () => { c2_3(); c2_0(); c2_1(); c2_2() }
+    c4_0 := () => { c3_0(); c3_1(); c3_2(); c3_3() }
+    take(c4_0)
+    io::println(f"{x}")
+    0
+}

@@ -117,8 +117,10 @@ captures passed after its arguments. A function a closure is passed to is compil
 parameters of the instance, and the instance calls the lambda's function directly. All calls passing the same
 closure share the instance, also recursive ones. A recursive function that wraps its function parameter in a new
 closure at every call would need an instance per level; nesting closures more than 8 deep is an error, and so is a
-program that would need more than 512 instances. A function whose calls all pass closures is only compiled as its
-instances.
+program that would need more than 512 instances. A closure takes the values of the closures it uses at every call
+too, so a closure may take at most 256 captured values, those of the closures it uses included: closures that each
+call several closures, which each call several others, multiply them with every level. A function whose calls all
+pass closures is only compiled as its instances.
 
 Lambdas without captures are unchanged: a lambda that uses nothing of the enclosing function is equivalent to a
 private function item declared at module level with a compiler-chosen name, its value is a function pointer and it can

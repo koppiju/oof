@@ -1,10 +1,10 @@
 //! The rewriting of one body (see [`super`]): bindings of closures to locals are removed, calls of closures become
 //! direct calls, calls passing closures call instances, and every other use of a closure is reported.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::escapes::Escape;
-use super::{Bound, Cap, MAX_DEPTH, Origin, Specializer, Take};
+use super::escapes::{self, Escape, NestedCapture};
+use super::{Bound, Cap, MAX_CAPTURES, MAX_DEPTH, Origin, Specializer, Take};
 use crate::datastructures::ir::hir::{Block, Body, Expr, ExprId, ExprKind, Lit, LocalId, Stmt};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -24,7 +24,7 @@ pub(super) fn rewrite(
 ) {
     let module = def_module(program, def);
     let bound = bound.into_iter().map(|(l, b)| (l, (b, 0))).collect();
-    let mut r = Rewriter { sp, program, typed, body, module, bound, spawn_depth: 0 };
+    let mut r = Rewriter { sp, program, typed, body, module, bound, too_large: HashSet::new(), spawn_depth: 0 };
     let value = r.body.value;
     r.visit_operand(value, Escape::Returned);
 }
@@ -46,6 +46,9 @@ struct Rewriter<'r> {
     module: ModuleId,
     /// the locals bound to closures, with the number of `thread::spawn` blocks around their binding
     bound: HashMap<LocalId, (Bound, u32)>,
+    /// the locals that would have been bound to closures with too many captures (reported): closures using them are
+    /// dropped without another error
+    too_large: HashSet<LocalId>,
     /// the number of `thread::spawn` blocks around the expression being rewritten
     spawn_depth: u32,
 }
@@ -104,6 +107,10 @@ impl Rewriter<'_> {
                         continue;
                     }
                     Some(c) => self.escape(*init, &c, Escape::MutVariable),
+                    // (a closure with too many captures, reported and replaced by an error expression)
+                    None if matches!(self.body.expr(*init).kind, ExprKind::Error) => {
+                        self.too_large.insert(*local);
+                    }
                     None => self.visit(*init),
                 },
                 Stmt::Local { init: None, .. } => {}
@@ -244,11 +251,15 @@ impl Rewriter<'_> {
         let span = expr.span;
         match expr.kind.clone() {
             ExprKind::Closure { func, captures } => {
+                if !self.fits(e, &captures) {
+                    self.body.exprs[e.0 as usize].kind = ExprKind::Error;
+                    return None;
+                }
                 let caps: Vec<Cap> = captures.iter().map(|c| self.capture(*c)).collect();
                 let first = captures.first().expect("a closure captures something");
                 let capture = self.capture_label(*first);
                 let origin = Origin { module: self.module, span, capture, passed: Vec::new() };
-                Some(Bound { func, caps, origin })
+                Some(Bound::new(func, caps, origin))
             }
             ExprKind::Local(l) => {
                 let (b, depth) = self.bound.get(&l)?.clone();
@@ -260,6 +271,37 @@ impl Rewriter<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Whether the closure `e` with the capture expressions `captures` takes at most [`MAX_CAPTURES`] values, counted
+    /// before its captures are collected, so that no larger closure is ever built. Reports it if not, unless it uses a
+    /// closure that was too large itself (reported already).
+    fn fits(&mut self, e: ExprId, captures: &[ExprId]) -> bool {
+        let mut size = 0;
+        let mut nested = Vec::new();
+        for c in captures {
+            let ExprKind::Local(local) = self.body.expr(*c).kind else {
+                size += 1;
+                continue;
+            };
+            if self.too_large.contains(&local) {
+                return false;
+            }
+            match self.bound.get(&local) {
+                Some((b, _)) => {
+                    let name = self.body.local(local).name.clone();
+                    nested.push(NestedCapture { name, span: self.body.expr(*c).span, size: b.size });
+                    size += b.size;
+                }
+                None => size += 1,
+            }
+        }
+        if size <= MAX_CAPTURES {
+            return true;
+        }
+        let d = escapes::too_many_captures(self.module, self.body.expr(e).span, size, &nested);
+        self.sp.diags.push(d);
+        false
     }
 
     /// The capture whose value a closure expression passes as `e` (see `lambdas::capture_value`).

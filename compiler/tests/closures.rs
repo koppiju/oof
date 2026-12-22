@@ -251,3 +251,54 @@ fn replaced_originals_are_dropped() {
         assert!(names.iter().any(|n| n == kept), "`{kept}` is missing: {names:?}");
     }
 }
+
+/// A program whose closures each call `width` closures of the level below, `depth` levels deep, ending in closures
+/// that write `x`; `tail` follows the closures in `main` (review probes c01–c05).
+fn wide_closures(width: usize, depth: usize, tail: &str) -> String {
+    let mut src = String::from("u0 take(fn u0 () f) { f() }\nu8 main() {\n mut x := 0u32\n");
+    for i in 0..width {
+        src += &format!(" c0_{i} := () => x +%= {}\n", i + 1);
+    }
+    for k in 1..=depth {
+        for i in 0..width {
+            let calls: Vec<String> = (0..width).map(|j| format!("c{}_{}()", k - 1, (i + j) % width)).collect();
+            src += &format!(" c{k}_{i} := () => {{ {} }}\n", calls.join("; "));
+        }
+    }
+    src + tail + "\n 0\n}"
+}
+
+/// A closure that would capture more than 256 values (those of the closures it uses included) is an error at the
+/// closure, before its captures are collected, so that wide nesting fails fast instead of growing exponentially —
+/// whether the closures are only bound, called or passed on (review probes c01–c05). Each too-large closure is
+/// reported once; the closures that use it are not reported again.
+#[test]
+fn closures_with_too_many_captures_are_errors() {
+    let msg = "more than the 256 a closure may take";
+    for (width, depth, tail) in [(2, 24, ""), (2, 24, " c24_0()"), (4, 7, " take(c7_0)"), (4, 6, " c6_1()")] {
+        let started = std::time::Instant::now();
+        let (_, _, errors) = lift(&wide_closures(width, depth, tail));
+        assert!(started.elapsed().as_secs() < 10, "specialization took {:?}", started.elapsed());
+        assert_eq!(errors.len(), width, "{width}x{depth}: one error per too large closure: {errors:?}");
+        assert!(errors.iter().all(|d| d.msg.contains(msg)), "{errors:?}");
+    }
+    let src = wide_closures(2, 9, "");
+    let (_, _, errors) = lift(&src);
+    let [d, _] = errors.as_slice() else { panic!("{errors:?}") };
+    assert!(d.msg.starts_with("this closure would take 512 captured values"), "{}", d.msg);
+    assert_eq!(labels(&src, d), vec![
+        "22: the closure is written here",
+        "22: it uses the closure `c8_0`, which takes 256 captured values",
+        "22: it uses the closure `c8_1`, which takes 256 captured values",
+    ]);
+}
+
+/// Closures up to 256 captured values compile: four levels of closures that each call four others, called directly
+/// and passed on; the instance takes the 256 values after its (empty) parameter.
+#[test]
+fn wide_closures_within_the_bound_compile() {
+    let (program, typed) = lift_ok(&wide_closures(4, 4, " c4_0()\n take(c4_1)"));
+    let instance = |d: &&DefId| item_path(&program, **d).starts_with("take[");
+    let take = typed.bodies.keys().find(instance).expect("an instance of `take`");
+    assert_eq!(typed.fns[take].params.len(), 1 + 256);
+}
