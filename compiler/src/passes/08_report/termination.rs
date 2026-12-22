@@ -264,79 +264,14 @@ fn sites(
     assumptions: Assumptions,
     graph: &CallGraph,
 ) -> (BTreeMap<DefId, Vec<Site>>, Stats) {
-    let declared = Declared::new(rel.tcx);
-    let (defs, calls, succ) = (&graph.defs, &graph.calls, &graph.succ);
     let installers = descent::installers(rel, bodies);
-    let behind_pointers = hidden::reached_from_pointers(defs, bodies, succ);
-    let own = |f: DefId| Group::of(program, f) != Group::Std;
-    let behind_foreign_code = hidden::reached_from_foreign_code(rel, defs, bodies, succ, own);
     let mut out = Found { sites: BTreeMap::new(), stats: Stats::default() };
-    // recursion: the cycles of the call graph
-    for mut cycle in graph::components(succ).into_iter().filter(|c| graph::is_cycle(succ, c)) {
-        cycle.sort_unstable();
-        let funcs: Vec<DefId> = cycle.iter().map(|k| defs[*k]).collect();
-        out.stats.recursions += 1;
-        out.stats.mutual += usize::from(funcs.len() > 1);
-        let hidden = cycle.iter().any(|k| calls[*k].iter().any(|c| !c.by_name && funcs.contains(&c.callee)));
-        let proof = recursion_proof(rel, bodies, stack, assumptions, &installers, (&funcs, hidden));
-        match proof {
-            Ok(RecursionProof::Bounded) => out.stats.recursions_bounded += 1,
-            Ok(RecursionProof::Measured) => out.stats.recursions_measured += 1,
-            Ok(RecursionProof::Decreasing) => out.stats.recursions_decreasing += 1,
-            Ok(RecursionProof::Structural) => out.stats.recursions_structural += 1,
-            Ok(RecursionProof::Declared) => out.stats.recursions_declared += 1,
-            Err(why) => {
-                for k in &cycle {
-                    let f = defs[*k];
-                    let inside = calls[*k].iter().filter(|c| funcs.contains(&c.callee));
-                    let sites = inside.map(|c| Site {
-                        span: c.span,
-                        kind: why,
-                        callee: Some(c.callee),
-                        related: descent_obstacle(why, rel, &bodies[&f], &installers),
-                    });
-                    out.sites.entry(f).or_default().extend(sites);
-                }
-            }
-        }
-    }
-    for (k, f) in defs.iter().enumerate() {
-        let body = &bodies[f];
-        let mut sites = Vec::new();
-        let descent = Descent { rel, body, installers: &installers };
-        for l in loops::loops(&descent, assumptions.cycle_checks) {
-            out.stats.loops += 1;
-            match l.proof {
-                Ok(measure) => *out.stats.loops_proven.entry(wording::measure_name(measure).to_string()).or_default() += 1,
-                Err(why) => sites.push(Site { span: l.span, kind: Kind::Loop(why), callee: None, related: l.related }),
-            }
-        }
-        for bb in &body.blocks {
-            let TerminatorKind::Call { callee, .. } = &bb.terminator.kind else { continue };
-            let span = bb.terminator.origin.span;
-            match callee {
-                Callee::Indirect(op) if !promises_to_halt(rel, body, op) => {
-                    sites.push(Site::call(span, Kind::PointerCall, None));
-                }
-                Callee::Indirect(_) if behind_pointers.contains(f) => {
-                    sites.push(Site::call(span, Kind::PointerCycle, None));
-                }
-                _ if hidden::is_join(callee) && hidden::joins_foreign_future(rel, body) => {
-                    sites.push(Site::call(span, Kind::ForeignJoin, None));
-                }
-                Callee::Fn(g) if hidden::is_foreign(rel, *g) && behind_foreign_code.contains(f) => {
-                    sites.push(Site::call(span, Kind::ForeignCallback, Some(*g)));
-                }
-                _ => {}
-            }
-        }
-        for c in &calls[k] {
-            if declared.diverges(c.callee).is_some() {
-                sites.push(Site::call(c.span, Kind::DivergingCall, Some(c.callee)));
-            } else if declared.halts_input(c.callee).is_some() {
-                sites.push(Site::call(c.span, Kind::InputWait, Some(c.callee)));
-            }
-        }
+    out.recursions(rel, bodies, stack, assumptions, &installers, graph);
+    let calls = CallSites::new(program, rel, bodies, graph);
+    for (k, f) in graph.defs.iter().enumerate() {
+        let descent = Descent { rel, body: &bodies[f], installers: &installers };
+        let mut sites = out.loops(&descent, assumptions);
+        sites.extend(calls.of(&descent, k, *f));
         if !sites.is_empty() {
             out.sites.entry(*f).or_default().extend(sites);
         }
@@ -351,6 +286,125 @@ fn sites(
 struct Found {
     sites: BTreeMap<DefId, Vec<Site>>,
     stats: Stats,
+}
+
+impl Found {
+    /// Counts the recursions (the cycles of the call graph) by how they are proven to end, and adds a site for every
+    /// call inside an unproven one.
+    fn recursions(
+        &mut self,
+        rel: &TypeRel,
+        bodies: &FxHashMap<DefId, Body>,
+        stack: &StackPlan,
+        assumptions: Assumptions,
+        installers: &FxHashSet<DefId>,
+        graph: &CallGraph,
+    ) {
+        let (defs, calls, succ) = (&graph.defs, &graph.calls, &graph.succ);
+        for mut cycle in graph::components(succ).into_iter().filter(|c| graph::is_cycle(succ, c)) {
+            cycle.sort_unstable();
+            let funcs: Vec<DefId> = cycle.iter().map(|k| defs[*k]).collect();
+            self.stats.recursions += 1;
+            self.stats.mutual += usize::from(funcs.len() > 1);
+            let hidden = cycle.iter().any(|k| calls[*k].iter().any(|c| !c.by_name && funcs.contains(&c.callee)));
+            let proof = recursion_proof(rel, bodies, stack, assumptions, installers, (&funcs, hidden));
+            match proof {
+                Ok(RecursionProof::Bounded) => self.stats.recursions_bounded += 1,
+                Ok(RecursionProof::Measured) => self.stats.recursions_measured += 1,
+                Ok(RecursionProof::Decreasing) => self.stats.recursions_decreasing += 1,
+                Ok(RecursionProof::Structural) => self.stats.recursions_structural += 1,
+                Ok(RecursionProof::Declared) => self.stats.recursions_declared += 1,
+                Err(why) => {
+                    for k in &cycle {
+                        let f = defs[*k];
+                        let inside = calls[*k].iter().filter(|c| funcs.contains(&c.callee));
+                        let sites = inside.map(|c| Site {
+                            span: c.span,
+                            kind: why,
+                            callee: Some(c.callee),
+                            related: descent_obstacle(why, rel, &bodies[&f], installers),
+                        });
+                        self.sites.entry(f).or_default().extend(sites);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Counts the loops of the body of `descent` by the measure that proves them, and returns a site for each
+    /// unproven one.
+    fn loops(&mut self, descent: &Descent, assumptions: Assumptions) -> Vec<Site> {
+        let mut sites = Vec::new();
+        for l in loops::loops(descent, assumptions.cycle_checks) {
+            self.stats.loops += 1;
+            match l.proof {
+                Ok(measure) => {
+                    *self.stats.loops_proven.entry(wording::measure_name(measure).to_string()).or_default() += 1;
+                }
+                Err(why) => sites.push(Site { span: l.span, kind: Kind::Loop(why), callee: None, related: l.related }),
+            }
+        }
+        sites
+    }
+}
+
+/// What decides whether a call is a site of its own (other than a recursive call): the declared behaviour of the
+/// callees and the functions that function pointers or foreign code may reach.
+struct CallSites<'a> {
+    declared: Declared<'a>,
+    graph: &'a CallGraph,
+    /// the functions reached from a function whose address is taken
+    behind_pointers: FxHashSet<DefId>,
+    /// the functions reached from a function handed to foreign code
+    behind_foreign_code: FxHashSet<DefId>,
+}
+
+impl<'a> CallSites<'a> {
+    fn new(program: &Program, rel: &'a TypeRel, bodies: &FxHashMap<DefId, Body>, graph: &'a CallGraph) -> Self {
+        let (defs, succ) = (&graph.defs, &graph.succ);
+        let own = |f: DefId| Group::of(program, f) != Group::Std;
+        CallSites {
+            declared: Declared::new(rel.tcx),
+            graph,
+            behind_pointers: hidden::reached_from_pointers(defs, bodies, succ),
+            behind_foreign_code: hidden::reached_from_foreign_code(rel, defs, bodies, succ, own),
+        }
+    }
+
+    /// The call sites of the function `f` (at position `k` of the call graph), whose body `descent` holds: calls
+    /// through pointers, joins of foreign tasks, foreign calls that may call back, and calls of functions declared
+    /// to diverge or to wait for input.
+    fn of(&self, descent: &Descent, k: usize, f: DefId) -> Vec<Site> {
+        let (rel, body) = (descent.rel, descent.body);
+        let mut sites = Vec::new();
+        for bb in &body.blocks {
+            let TerminatorKind::Call { callee, .. } = &bb.terminator.kind else { continue };
+            let span = bb.terminator.origin.span;
+            match callee {
+                Callee::Indirect(op) if !promises_to_halt(rel, body, op) => {
+                    sites.push(Site::call(span, Kind::PointerCall, None));
+                }
+                Callee::Indirect(_) if self.behind_pointers.contains(&f) => {
+                    sites.push(Site::call(span, Kind::PointerCycle, None));
+                }
+                _ if hidden::is_join(callee) && hidden::joins_foreign_future(rel, body) => {
+                    sites.push(Site::call(span, Kind::ForeignJoin, None));
+                }
+                Callee::Fn(g) if hidden::is_foreign(rel, *g) && self.behind_foreign_code.contains(&f) => {
+                    sites.push(Site::call(span, Kind::ForeignCallback, Some(*g)));
+                }
+                _ => {}
+            }
+        }
+        for c in &self.graph.calls[k] {
+            if self.declared.diverges(c.callee).is_some() {
+                sites.push(Site::call(c.span, Kind::DivergingCall, Some(c.callee)));
+            } else if self.declared.halts_input(c.callee).is_some() {
+                sites.push(Site::call(c.span, Kind::InputWait, Some(c.callee)));
+            }
+        }
+        sites
+    }
 }
 
 /// How the recursion of the functions `funcs` (a cycle of the call graph) is proven to end, or the kind of its sites.
