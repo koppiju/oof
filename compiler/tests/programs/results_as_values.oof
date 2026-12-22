@@ -1,0 +1,72 @@
+//@ run
+// Results are values (D228): a call's outcome is stored (`r := f()`, `Result[T, E] r = f()`), passed, kept in a
+// growable array, matched with `Ok(v)` / `Err(e)`, handled later with `!`, `catch` or `!!`, widened to a larger
+// error type, built from a value (`Ok` implicitly) or an error, and returned as the outcome of a fallible function.
+use std.io
+
+@copy
+enum ParseErr(Empty, BadDigit)
+
+@copy
+enum RangeErr(TooBig)
+
+u32 digit(char c) !ParseErr {
+    if c < '0' || c > '9' { oof::BadDigit }
+    (c as u8 - '0' as u8) as u32
+}
+
+[]char describe(Result[u32, ParseErr] r) {
+    match r {
+        Ok(_) => "ok",
+        Err(ParseErr::Empty) => "empty",
+        Err(ParseErr::BadDigit) => "bad digit",
+    }
+}
+
+Result[u32, ParseErr | RangeErr] checked(char c) {
+    r := digit(c)
+    v := r!
+    if v > 5 { oof::TooBig }
+    v
+}
+
+u32 first(char a, char b) !ParseErr {
+    r := digit(a)
+    if b == '!' { return r }
+    s := digit(b)
+    s
+}
+
+[char] word(u32 n) !RangeErr {
+    if n > 3 { oof::TooBig }
+    f"w{n}"
+}
+
+u8 main() {
+    owned := word(2)
+    _kept := word(9)
+    Result[[char], RangeErr] made_owned = f"made".to_str()
+    [char] got = owned!!
+    io::println(f"{got} {made_owned catch { f"none".to_str() }}")
+    r := digit('7')
+    Result[u32, ParseErr] bad = digit('x')
+    io::println(f"{describe(r)} {describe(bad)}")
+    u32 v = r catch { 0 }
+    u32 w = bad catch e { io::println(f"caught {e}"); 1 }
+    io::println(f"{v} {w}")
+    Result[u32, ParseErr] made = 3
+    Result[u32, ParseErr] failed = Err(ParseErr::Empty)
+    Result[u32, ParseErr | RangeErr] wide = failed
+    match wide {
+        Ok(x) => io::println(f"ok {x}"),
+        Err(e) => io::println(f"err {e:#}"),
+    }
+    [Result[u32, ParseErr]] all = [digit('1'), digit('?'), made]
+    mut u32 sum = 0
+    for x in all { sum += x catch { 100 } }
+    io::println(f"{sum}")
+    u32 c = checked('9') catch e { io::println(f"checked: {e}"); 0 }
+    io::println(f"{first('2', '!')!!} {first('?', '3') catch { 9 }} {first('2', '4')!!}")
+    io::println(f"{c} {checked('3')!!}")
+    0
+}

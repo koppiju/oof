@@ -30,8 +30,10 @@ use std.str
 use std.string
 
 /// The outcome of an operation that can fail (D228): `Ok` with its value, or `Err` with the error. A function that can
-/// fail returns it: `T f() !E` is the same signature as `Result[T, E] f()`. The callers handle the error at the call
-/// with `catch { .. }`, forward it with `!` or panic with `!!`.
+/// fail returns it: `T f() !E` is the same signature as `Result[T, E] f()`. A result is handled with `catch { .. }`,
+/// forwarded with `!` or turned into a panic with `!!`, at the call or later: `r := f()` stores it, and `match`
+/// tells `Ok(v)` from `Err(e)`. It is copied if `T` and `E` are copy types, and linear if one of them is linear.
+@linear(T, E)
 pub enum Result[T, E](
     /// Success, with the value.
     Ok(T value),

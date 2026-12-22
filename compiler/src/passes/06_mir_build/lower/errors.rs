@@ -19,46 +19,35 @@ use super::Builder;
 use super::scopes::ScopeKind;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Handler};
 use crate::datastructures::ir::mir::{
-    Const, ErrorExit, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    AggregateKind, BlockId, Const, ErrorExit, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::span::Span;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::items;
 
 impl Builder<'_, '_> {
     /// `dest = call` with the failure of `call` handled by `handler`; on success `dest` receives `ok` (the call's
-    /// value, possibly converted).
+    /// value, possibly converted). `call` is a call's outcome or a stored result (D228).
     pub(super) fn handle_into(&mut self, dest: &Place, call: ExprId, ok: ExprId, handler: &Handler) {
         let result_ty = self.ty(call);
-        let error_ty = match self.kind(result_ty) {
-            TyKind::Result { err, .. } => *err,
-            _ => self.tcx.typed.common.u32,
-        };
         let result = self.temp_unscoped(result_ty);
         self.expr_into(&Place::local(result), call);
-        let word_ty = self.tcx.typed.types.error_word(error_ty);
-        let error = Place::local(self.temp_unscoped(word_ty));
-        self.push(StatementKind::Assign(error.clone(), Rvalue::Discriminant(Place::local(result))));
-        let succeeded = self.new_block();
-        let failed = self.new_block();
+        let split = self.split_result(result);
         let join = self.new_block();
-        let switch = TerminatorKind::Switch {
-            value: Operand::Copy(error.clone()),
-            targets: vec![(0, succeeded)],
-            otherwise: failed,
-        };
-        self.terminate(switch);
 
-        self.cur = succeeded;
+        self.cur = split.succeeded;
         self.call_results.push(result);
         self.expr_into(dest, ok);
         self.call_results.pop();
         self.push(StatementKind::StorageDead(result));
         self.goto(join);
 
-        self.cur = failed;
+        self.cur = split.failed;
+        let (error_ty, word_ty) = (split.error_ty, self.tcx.typed.types.error_word(split.error_ty));
+        let error = self.error_word_of(result, &split);
         self.push(StatementKind::StorageDead(result));
-        let error = Operand::Copy(error);
         match *handler {
             Handler::Catch { binding, block } => {
                 self.push_scope(ScopeKind::Block);
@@ -87,6 +76,91 @@ impl Builder<'_, '_> {
             }
         }
         self.cur = join;
+    }
+
+    /// `dest = x` for a call's outcome or stored result `x` stored as the result of the type of `dest` (D228,
+    /// `Coercion::StoreResult` and `ResultWiden`): `Ok` with the value, or `Err` with the error converted to the
+    /// error type of `dest`.
+    pub(super) fn store_result_into(&mut self, dest: &Place, x: ExprId) {
+        let source = self.temp_unscoped(self.ty(x));
+        self.expr_into(&Place::local(source), x);
+        let split = self.split_result(source);
+        let (ok_variant, err_variant, dest_error_ty) = self.result_variants(self.place_ty_id(dest));
+        let join = self.new_block();
+
+        self.cur = split.succeeded;
+        let value = Operand::Move(self.result_value_place(source));
+        self.assign(dest.clone(), Rvalue::Aggregate(AggregateKind::Variant(ok_variant), vec![value]));
+        self.push(StatementKind::StorageDead(source));
+        self.goto(join);
+
+        self.cur = split.failed;
+        let word = self.error_word_of(source, &split);
+        let word_ty = self.tcx.typed.types.error_word(dest_error_ty);
+        let error = self.converted_error(word, word_ty, dest_error_ty);
+        self.assign(dest.clone(), Rvalue::Aggregate(AggregateKind::Variant(err_variant), vec![error]));
+        self.push(StatementKind::StorageDead(source));
+        self.goto(join);
+        self.cur = join;
+    }
+
+    /// Tests whether the result in `result` (a call's outcome or a stored result) succeeded and branches: the
+    /// current block ends, [`ResultSplit::succeeded`] and [`ResultSplit::failed`] continue.
+    fn split_result(&mut self, result: Local) -> ResultSplit {
+        let ty = self.place_ty_id(&Place::local(result));
+        let (error_ty, test_ty, stored) = match self.kind(ty) {
+            TyKind::Result { err, .. } => (*err, self.tcx.typed.types.error_word(*err), false),
+            TyKind::Enum { def, .. } => {
+                let sig = &self.tcx.typed.enums[def];
+                (sig.variants[1].fields[0], sig.repr, true)
+            }
+            _ => unreachable!("a result"),
+        };
+        // the error word of an outcome (0 = success), the discriminant of a stored result (`Ok` = 0)
+        let test = Place::local(self.temp_unscoped(test_ty));
+        self.push(StatementKind::Assign(test.clone(), Rvalue::Discriminant(Place::local(result))));
+        let (succeeded, failed) = (self.new_block(), self.new_block());
+        let value = Operand::Copy(test.clone());
+        self.terminate(TerminatorKind::Switch { value, targets: vec![(0, succeeded)], otherwise: failed });
+        ResultSplit { succeeded, failed, error_ty, test, stored }
+    }
+
+    /// The error of the failed result in `result` as its variant id (the error word of a call's outcome).
+    fn error_word_of(&mut self, result: Local, split: &ResultSplit) -> Operand {
+        if !split.stored {
+            return Operand::Copy(split.test.clone());
+        }
+        let payload = Place::local(result).project(Projection::Downcast(1)).project(Projection::Field(0));
+        let word_ty = self.tcx.typed.types.error_word(split.error_ty);
+        self.converted_error(Operand::Copy(payload), split.error_ty, word_ty)
+    }
+
+    /// The error `error` of type `from` as a value of `to` (both error types of the same set, or one the error word
+    /// of the other): unchanged, or converted between discriminant and variant id.
+    fn converted_error(&mut self, error: Operand, from: TyId, to: TyId) -> Operand {
+        if from == to {
+            return error;
+        }
+        let t = self.temp(to);
+        self.push(StatementKind::Assign(Place::local(t), Rvalue::Cast(error, to)));
+        Operand::Move(Place::local(t))
+    }
+
+    /// The place of the value of the succeeded result in `result`: the payload of a call's outcome, the field of `Ok`
+    /// of a stored result.
+    pub(super) fn result_value_place(&self, result: Local) -> Place {
+        let place = Place::local(result);
+        match self.place_kind(&place) {
+            Some(TyKind::Enum { .. }) => place.project(Projection::Downcast(0)).project(Projection::Field(0)),
+            _ => place.project(Projection::Payload),
+        }
+    }
+
+    /// The variants `Ok` and `Err` of the stored result type `ty`, and its error type.
+    fn result_variants(&self, ty: TyId) -> (DefId, DefId, TyId) {
+        let TyKind::Enum { def, .. } = self.kind(ty) else { unreachable!("a stored result") };
+        let v = &self.tcx.typed.enums[def].variants;
+        (v[0].def, v[1].def, v[1].fields[0])
     }
 
     /// `oof::E` / `oof e`: the current function fails with the error id `error` — a new error (`oof::E`) or one held
@@ -153,4 +227,17 @@ impl Builder<'_, '_> {
         self.cleanup(0);
         self.terminate(TerminatorKind::Return);
     }
+}
+
+/// How a result was tested for success ([`Builder::split_result`]).
+struct ResultSplit {
+    /// the blocks continuing after success and after failure
+    succeeded: BlockId,
+    failed: BlockId,
+    /// the error type of the result
+    error_ty: TyId,
+    /// the tested value: the error word of a call's outcome, the discriminant of a stored result
+    test: Place,
+    /// a stored result (the prelude enum), not a call's outcome
+    stored: bool,
 }

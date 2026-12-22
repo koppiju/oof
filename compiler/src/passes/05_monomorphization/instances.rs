@@ -194,6 +194,11 @@ impl Mono<'_> {
             self.struct_instance(inst, &sig, &args);
         } else if let Some(sig) = self.generic_enums.get(&def).cloned() {
             self.enum_instance(inst, &sig, &args);
+            // a result of copy types is a copy type itself (D228), without the provided destructor
+            if Some(def) == self.generic.lang.result && args.iter().all(|a| self.is_copy(*a)) {
+                let sig = self.typed.enums.get_mut(&inst).expect("the instance");
+                (sig.is_copy, sig.destructor) = (true, None);
+            }
         }
         inst
     }

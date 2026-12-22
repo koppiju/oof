@@ -94,6 +94,10 @@ impl<'p> Checker<'p> {
                 if t == self.common.never {
                     *diverges = true;
                 }
+                if *semi && self.is_result_value(t) {
+                    self.report_lost_result(t, expr.span);
+                    return vec![hir::Stmt::Expr(id)];
+                }
                 self.check_unused_value(id, t, expr.span, *semi);
                 vec![hir::Stmt::Expr(id)]
             }
@@ -153,7 +157,13 @@ impl<'p> Checker<'p> {
                 let because = ty.map(|a| self.here(a.span, declared));
                 Some(self.check_coerce_because(e, t, because))
             }
-            (None, Some(e)) => Some(self.check_expr(e, Expect::None)),
+            (None, Some(e)) => {
+                // `r := f()` stores the outcome of a call as a result (D228)
+                self.b.store_outcome = true;
+                let id = self.check_expr(e, Expect::None);
+                self.b.store_outcome = false;
+                Some(id)
+            }
             (_, None) => None,
         };
         (declared, init_id)

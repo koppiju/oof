@@ -39,12 +39,67 @@ fn trait_impls_may_use_either_form() {
 }
 
 #[test]
-fn results_are_only_return_types_so_far() {
-    err(&with_enums("u8 main() { Result[u32, ParseErr] r = 1; 0 }"), "can only be the return type of a function");
-    err(&with_enums("u0 f(Result[u32, ParseErr] r) {}\nu8 main() { 0 }"), "can only be the return type");
+fn result_return_types_are_checked() {
     err(&with_enums("Result[u32, ParseErr] f() !RangeErr { 1 }\nu8 main() { 0 }"), "cannot have an error clause as well");
     err(&with_enums("Result[u32] f() { 1 }\nu8 main() { 0 }"), "`Result` takes two type arguments, found 1");
     err(&with_enums("@copy struct S(u8 x)\nResult[u32, S] f() { 1 }\nu8 main() { 0 }"), "cannot be the error type");
     // a call of either form must be handled
     err(&with_enums("Result[u32, ParseErr] f() { 1 }\nu8 main() { u32 x = f(); 0 }"), "unhandled errors of `ParseErr`");
+}
+
+// ------------------------------------------------------------------------------------------------
+// results as values
+// ------------------------------------------------------------------------------------------------
+
+const DIGIT: &str = "u32 digit(char c) !ParseErr { if c < '0' { oof::BadDigit }\n 1 }\n";
+
+fn with_digit(rest: &str) -> String {
+    format!("{ENUMS}{DIGIT}{rest}")
+}
+
+#[test]
+fn outcomes_are_stored_where_a_result_is_expected() {
+    let t = ok(&with_digit(
+        "u0 take(Result[u32, ParseErr] r) { discard r catch { 0 } }\n\
+         u8 main() {\n r := digit('1')\n Result[u32, ParseErr | RangeErr] w = digit('2')\n take(digit('3'))\n \
+         u32 a = r!!\n u32 b = w catch { 0 }\n 0\n}",
+    ));
+    assert!(has_coercion(&t, Coercion::StoreResult));
+    // a value where a result is expected is `Ok`, a stored result widens to a larger error type
+    let t = ok(&with_digit(
+        "u8 main() {\n Result[u32, ParseErr] a = 5\n Result[u32, ParseErr | RangeErr] b = a\n \
+         Result[u32, ParseErr] c = Err(ParseErr::Empty)\n u32 x = b catch { 0 }\n u32 y = c catch { 0 }\n 0\n}",
+    ));
+    assert!(has_coercion(&t, Coercion::ResultWiden));
+    err(&with_digit("u8 main() { Result[u32, RangeErr] r = digit('1'); 0 }"), "mismatched types");
+    // a value is not narrowed: the error type must contain the stored one
+    err(&with_digit("u8 main() { r := digit('1'); Result[u32, RangeErr] s = r; 0 }"), "mismatched types");
+}
+
+#[test]
+fn results_are_handled_matched_and_never_lost() {
+    ok(&with_digit(
+        "u32 f() !ParseErr {\n r := digit('1')\n u32 v = r!\n v\n}\n\
+         u8 main() {\n r := digit('2')\n u32 v = match r { Ok(v) => v, Err(_) => 0 }\n u8 n = 0\n n\n}",
+    ));
+    err(&with_digit("u8 main() { r := digit('1'); r; 0 }"), "unhandled result of type `Result[u32, ParseErr]`");
+    err(&with_digit("u8 main() { r := digit('1'); discard r; 0 }"), "unhandled result");
+    // a call's outcome is still handled where a plain value is expected
+    err(&with_digit("u8 main() { u32 x = digit('1'); 0 }"), "unhandled errors of `ParseErr`");
+    err(&with_digit("u8 main() { digit('1'); 0 }"), "unhandled errors of `ParseErr`");
+}
+
+#[test]
+fn stored_results_are_returned_as_outcomes() {
+    ok(&with_digit(
+        "u32 f(char c) !ParseErr | RangeErr {\n r := digit(c)\n if c == '0' { return r }\n r\n}\nu8 main() { 0 }",
+    ));
+    // not into a smaller error type, and not where a plain value is expected
+    err(&with_digit("u32 f(char c) !RangeErr {\n r := digit(c)\n r\n}\nu8 main() { 0 }"), "mismatched types");
+    err(&with_digit("u32 f(char c) {\n r := digit(c)\n r\n}\nu8 main() { 0 }"), "mismatched types");
+}
+
+#[test]
+fn results_of_copy_types_are_copied() {
+    ok(&with_digit("u8 main() {\n r := digit('1')\n s := r\n u32 a = r!!\n u32 b = s!!\n 0\n}"));
 }

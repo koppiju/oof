@@ -437,6 +437,10 @@ impl<'p> Checker<'p> {
         if let Some(r) = self.coerce_through_ext(e, to, commit, allocating) {
             return Some(r);
         }
+        // into and out of stored results (D228)
+        if let Some(r) = self.result_coercion(e, from, to, commit) {
+            return Some(r);
+        }
         // `T` → `?T`; a new owner `*mut T` may be frozen on the way (`?*T x = new T(..)`)
         if let TyKind::Optional(inner) = tk
             && (self.eq_infer(from, inner, commit).is_some() || self.freezes(from, inner, commit))

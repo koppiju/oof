@@ -79,6 +79,9 @@ pub(super) struct BodyCx {
     pub this_local: Option<LocalId>,
     /// nesting depth of `context` blocks
     pub context_depth: u32,
+    /// set while the initializer of a variable without a declared type is checked: a call's outcome there is stored
+    /// as a result (`r := f()`, D228). Only the outermost expression sees it
+    pub store_outcome: bool,
     /// set while checking the place of a `lock` target: `smu` variables may be named
     pub allow_smu: bool,
     /// the innermost enclosing lambda

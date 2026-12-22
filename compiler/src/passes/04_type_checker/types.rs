@@ -212,13 +212,12 @@ impl<'p> Checker<'p> {
         let binding = self.program.resolve_path(self.module, path);
         if let Some(Binding::Def(d)) = binding
             && Some(d) == self.lang.result
+            && let [ok, err] = args
         {
-            let d = self
-                .err(t.span, "`Result[T, E]` can only be the return type of a function so far")
-                .note("a result is handled where the function is called; storing results as values is not supported yet")
-                .hint("handle the call with `catch { .. }`, `!` or `!!` and store its value");
-            self.emit(d);
-            return self.common.error;
+            // a stored result (D228): its error type is one as after `!`
+            let ok = self.lower_ty(ok);
+            let Some(err) = self.lower_error_type(Some(err)) else { return self.common.error };
+            return self.types.intern(TyKind::Enum { def: d, args: vec![ok, err] });
         }
         if let Some(set) = self.errset_type_of(path, binding.as_ref()) {
             if !args.is_empty() {
@@ -311,6 +310,8 @@ impl<'p> Checker<'p> {
             TyKind::Unit => false,
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::EnumSet(_) => true,
+            // a result is copied like a pair of its value and error (D228)
+            TyKind::Enum { def, args } if Some(def) == self.lang.result => args.into_iter().all(|a| self.is_copy(a)),
             // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Enum { def, .. } => self.enums.get(&def).is_none_or(|e| e.is_copy),
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,

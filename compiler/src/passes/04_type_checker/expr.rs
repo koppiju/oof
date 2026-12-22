@@ -27,6 +27,7 @@ mod optionals;
 pub(super) mod overloads;
 mod patterns;
 mod predicates;
+mod results;
 mod sequence_cmp;
 mod string_patterns;
 mod tuples;
@@ -119,6 +120,7 @@ impl<'p> Checker<'p> {
     fn check_expr_kind(&mut self, e: &ast::Expr, ex: Expect) -> ExprId {
         use ast::ExprKind as K;
         let (span, origin) = (e.span, e.id);
+        let store = std::mem::take(&mut self.b.store_outcome);
         match &e.kind {
             K::Lit(lit) => self.check_lit(lit, false, span, origin),
             K::Path { path, type_args } => self.check_path_expr(path, type_args, ex, span, origin),
@@ -153,7 +155,10 @@ impl<'p> Checker<'p> {
             K::NewBuffer(t) => self.check_new_buffer(t, span, origin),
             K::Discard(inner) => {
                 let v = self.check_expr(inner, Expect::None);
-                self.ety_default(v);
+                let t = self.ety_default(v);
+                if self.is_result_value(t) {
+                    self.report_lost_result(t, inner.span);
+                }
                 let unit = self.common.unit;
                 self.add_expr(ExprKind::Discard(v), unit, span, origin)
             }
@@ -171,7 +176,14 @@ impl<'p> Checker<'p> {
                 self.reject(d, origin)
             }
             K::Call { .. } | K::MethodCall { .. } => {
+                // the outcome is stored where a result is expected or a variable takes it (D228)
                 let call = self.check_call_expr(e, ex).expect("a call");
+                if self.expects_result(ex) {
+                    return call;
+                }
+                if store {
+                    return self.store_outcome(call);
+                }
                 self.require_handled(call)
             }
             K::Field { base, name } => self.check_field(base, name, span, origin),
