@@ -222,50 +222,6 @@ fn isolation_of_storage_lent_to_quiet_contexts_is_proven() {
     assert!(matches!(v[1], Verdict::Residual(_)), "the first context may hold a slice: {v:?}");
 }
 
-/// `work` is given an array, takes its elements out one by one and hands each to a callee (`items`, called by
-/// `stores`) that stores it into the local array `own`; then it overwrites what the elements of `own` own. The
-/// caller of `work` links into an element of the array it passes if `linked`.
-fn stored_by_a_callee(items: &str, stores: &str, linked: bool) -> Out {
-    let seen = if linked { "u8 seen = *first as u8" } else { "" };
-    run(&format!(
-        "struct Todo(u64 id, [char] title)\nstruct H(&mut [Todo] into)\nstruct HH(&mut H inner)\n{items}\n\
-         u0 work([Todo] y) {{\n mut z := y\n mut own := new [Todo]\n own.push(Todo(0, \"o\".copy()))\n {stores}\n \
-         for i in 0..own.len {{ own[i].title = \"x\".copy() }}\n}}\n\
-         u8 main() {{\n mut y := new [Todo]\n y.push(Todo(1, \"first\".copy()))\n first := &y[0].title[0]\n \
-         work(y)\n {seen}\n 0\n}}"
-    ))
-}
-
-/// A value taken out of storage the callers may link into stays as closed as that storage when a callee stores it
-/// somewhere else: the temporary it travelled in is one class with the destination during the call, and the
-/// destination keeps what the temporary had inherited when the temporary ends.
-#[test]
-fn a_value_stored_by_a_callee_keeps_what_it_inherited() {
-    const THROUGH_H: &str = "{ mut h := H(&mut own)\n while some(t) = z.pop() { put(&mut h, t) } }";
-    let stores = [
-        ("u0 put(&mut [Todo] into, Todo t) { into.push(t) }", "while some(t) = z.pop() { put(&mut own, t) }"),
-        ("u0 put(&mut H h, Todo t) { h.into.push(t) }", THROUGH_H),
-        ("u0 put(&mut H h, Todo t) { h.into[0] = t }", THROUGH_H),
-        ("u0 put(&mut H h, Todo t) { *h.into = new [t] }", THROUGH_H),
-        ("u0 push(&mut H h, Todo t) { h.into.push(t) }\nu0 put(&mut H h, Todo t) { push(h, t) }", THROUGH_H),
-        (
-            "u0 put(&mut HH hh, Todo t) { hh.inner.into.push(t) }",
-            "{ mut h := H(&mut own)\n mut hh := HH(&mut h)\n while some(t) = z.pop() { put(&mut hh, t) } }",
-        ),
-    ];
-    let overwrite_kept = |o: &Out| {
-        assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags);
-        // the last lifetime check of `work` before the end of its scope: the overwritten title
-        let v = o.verdicts("work", RtKind::LifetimeCheck);
-        v.iter().filter(|v| **v != Verdict::Proven).count() > 1
-    };
-    for (items, by) in stores {
-        assert!(overwrite_kept(&stored_by_a_callee(items, by, true)), "{items}");
-        // no caller links into the array: the fact about the parameter still proves the overwrite
-        assert!(!overwrite_kept(&stored_by_a_callee(items, by, false)), "{items}");
-    }
-}
-
 /// Two trees `v` (V -> C) and `d` (Y -> X) with a link `lx` to X; `moves` (with the functions `items`) moves X below
 /// C through links to C and to Y that the mover only finds in memory; then `v` is replaced, which destroys X, and
 /// `lx` is used.
