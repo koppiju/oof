@@ -29,7 +29,14 @@ impl<'p> Checker<'p> {
             self.check_module_attrs(&m.ast.attrs);
             let module_static = self.static_mode(&m.ast.attrs);
             self.module_static.insert(m.id, module_static);
-            for item in &m.ast.items {
+            // the traits first, so that bounds can tell generic traits
+            for item in m.ast.items.iter().filter(|i| matches!(i.kind, ast::ItemKind::Trait(_))) {
+                self.collect_item(m.id, item, false);
+            }
+        }
+        for m in &program.modules {
+            self.enter_module(m.id);
+            for item in m.ast.items.iter().filter(|i| !matches!(i.kind, ast::ItemKind::Trait(_))) {
                 self.collect_item(m.id, item, false);
             }
         }
@@ -210,7 +217,8 @@ impl<'p> Checker<'p> {
                     continue;
                 }
                 Some(tr) => {
-                    self.add_trait_impl(module, def, tr, self_ty);
+                    let trait_args = self.impl_trait_args(imp, tr);
+                    self.add_trait_impl(module, def, tr, self_ty, trait_args);
                     Some(tr)
                 }
                 None => {

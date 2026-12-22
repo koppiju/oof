@@ -15,6 +15,7 @@ mod control_flow;
 mod enums;
 mod exts;
 mod errors;
+mod generic_traits;
 mod generics;
 mod growable;
 mod implicit_inits;

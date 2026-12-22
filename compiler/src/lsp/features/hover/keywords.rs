@@ -205,8 +205,9 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "for",
         "for [&|&mut] x in e { .. }",
-        "Runs the body once for every element of a range, array, slice or growable array; the binder says whether \
-         `x` holds the element or links to it.",
+        "Runs the body once for every element of a range, array, slice or growable array, or for every value of an \
+         iterator (`Iterator`, `Iterable` for `&c`, `IterableMut` for `&mut c`, `IntoIterator` for `c`); the binder \
+         says whether `x` holds the element or links to it.",
         "for &p in points { total += p.x }",
         "language-reference/src/expr/control-flow.md#for",
         "",

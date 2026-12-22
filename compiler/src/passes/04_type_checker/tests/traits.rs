@@ -59,7 +59,6 @@ fn override_of_provided_functions() {
 fn trait_declaration_rules() {
     err("trait T { u0 .f(); u0 .f(); }\nu8 main() { 0 }", "trait members cannot be overloaded");
     err("trait T { pub u0 .f(); }\nu8 main() { 0 }", "`pub` is not allowed here");
-    err("trait T[X] { }\nu8 main() { 0 }", "generic traits are not supported yet");
     err("trait T { }\nu0 f(T x) { }\nu8 main() { 0 }", "cannot be used as a type");
 }
 

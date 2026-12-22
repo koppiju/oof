@@ -33,7 +33,7 @@ impl Builder<'_, '_> {
 
     /// Opens a block scope for a pattern condition `pat = expr`, tests the pattern and binds its variables.
     /// Returns the depth of the scope and the block reached when the pattern does not match.
-    fn enter_pattern(&mut self, pat: PatId, expr: ExprId) -> (usize, BlockId) {
+    pub(super) fn enter_pattern(&mut self, pat: PatId, expr: ExprId) -> (usize, BlockId) {
         let depth = self.push_scope(ScopeKind::Block);
         let p = self.scrutinee(expr);
         let fail = self.new_block();
@@ -45,7 +45,7 @@ impl Builder<'_, '_> {
 
     /// Continues in the `fail` block of [`Self::enter_pattern`]: exits and closes the pattern's scope. The views of
     /// the in-place bindings were entered where the pattern matched: there is none to release here.
-    fn leave_failed_pattern(&mut self, depth: usize, fail: BlockId) {
+    pub(super) fn leave_failed_pattern(&mut self, depth: usize, fail: BlockId) {
         self.cur = fail;
         self.scopes[depth].views.retain(|view| !view.arm);
         self.cleanup(depth);

@@ -1,0 +1,252 @@
+//! Generic traits (D225, the part of D162 that iterators need;
+//! `docs/language-reference/src/items/traits.md#generic-traits`).
+//!
+//! A trait may have type parameters, `trait Iterator[T] { ?T mut.next() }`, and a member may name a trait as its
+//! return type, `trait Iterable[T] { Iterator[T] .iter() }`: each impl chooses a type implementing it (an *opaque*
+//! return type). Inside the trait, the members' type parameters are `Self`, the declared parameters, and one hidden
+//! parameter per opaque return type ([`TraitSig`]). An impl names the arguments in its header, `impl Iterator[u32]
+//! for Counter`; the hidden ones are the return types of its functions.
+//!
+//! A type implements a trait at most once, whatever the arguments (the conflict rule of non-generic traits), so the
+//! arguments are a function of the implementing type, as associated types would be: a call of a member on a known
+//! type takes them from the impl ([`Checker::trait_member_args`]). Several impls of one trait for a type with
+//! different arguments and bounds naming a generic trait (`T: Iterator[u32]`) are planned (D162).
+
+use super::Checker;
+use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::generics::{GenericParam, Generics};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::Binding;
+
+impl<'p> Checker<'p> {
+    /// The type parameters of the members of the trait `def` (declared as `t` in `module`): `Self` bounded by the
+    /// trait, the declared parameters, then a hidden parameter, bounded by the named trait, for every member whose
+    /// return type is a trait. All of them are inherited by the members.
+    pub(super) fn trait_generics(&mut self, module: ModuleId, def: DefId, t: &ast::TraitItem) -> Generics {
+        let mut params = vec![GenericParam { name: "Self".into(), bounds: vec![def] }];
+        for p in &t.generics {
+            if p.name.name == "Self" || params.iter().any(|q| q.name == p.name.name) {
+                self.error_hint(
+                    p.name.span,
+                    format!("the type parameter `{}` is declared more than once", p.name.name),
+                    "rename the type parameter (`Self` names the implementing type)",
+                );
+            }
+            if let Some(b) = p.bounds.first() {
+                self.error_because(
+                    b.span,
+                    "the type parameters of a trait cannot have bounds yet",
+                    "the arguments of a generic trait are given by each impl, which states their requirements",
+                    "remove the bounds; write them on the impls' type parameters instead",
+                );
+            }
+            params.push(GenericParam { name: p.name.name.clone(), bounds: vec![] });
+        }
+        for member in &t.items {
+            let ast::ItemKind::Fn(f) = &member.kind else { continue };
+            if let Some(tr) = self.opaque_trait(module, &f.sig.ret) {
+                params.push(GenericParam { name: self.source_text(f.sig.ret.span), bounds: vec![tr] });
+            }
+        }
+        let n = params.len();
+        Generics { params, inherited: n }
+    }
+
+    /// The trait named by the type `ty` (written in `module`) if it is the return type of a trait member: an opaque
+    /// return type.
+    pub(super) fn opaque_trait(&self, module: ModuleId, ty: &ast::Type) -> Option<DefId> {
+        let ast::TypeKind::Path { path, .. } = &ty.kind else { return None };
+        match self.program.resolve_path(module, path) {
+            Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Trait => Some(d),
+            _ => None,
+        }
+    }
+
+    /// The hidden type parameter that is the return type of the trait member `member`, if it returns an opaque type
+    /// (in the generics of the member, which must be in scope).
+    pub(super) fn opaque_ret_param(&mut self, member: DefId) -> Option<TyId> {
+        let tr = self.member_trait(member)?;
+        let index = self.traits.get(&tr)?.opaque.iter().find(|o| o.member == member)?.index;
+        Some(self.param_ty(index))
+    }
+
+    /// Whether the trait `tr` has type parameters (declared or hidden).
+    pub(super) fn is_generic_trait(&self, tr: DefId) -> bool {
+        self.traits.get(&tr).is_some_and(|t| t.arity() > 0)
+    }
+
+    /// Lowers the arguments of the opaque return types (`Iterator[T]` of `Iterator[T] .iter()`) in terms of the
+    /// trait's parameters, once all signatures are known.
+    pub(super) fn lower_opaque_rets(&mut self) {
+        let mut traits: Vec<DefId> = self.traits.keys().copied().collect();
+        traits.sort();
+        for tr in traits {
+            for k in 0..self.traits[&tr].opaque.len() {
+                let (member, named) = (self.traits[&tr].opaque[k].member, self.traits[&tr].opaque[k].trait_);
+                let ret = self.opaque_rets[&member];
+                self.enter_generic_item(self.program.def(member).module, member);
+                let ast::TypeKind::Path { args, .. } = &ret.kind else { continue };
+                let lowered: Vec<TyId> = args.iter().map(|a| self.lower_ty(a)).collect();
+                self.check_trait_arity(named, lowered.len(), ret.span);
+                self.traits.get_mut(&tr).expect("a trait").opaque[k].args = lowered;
+            }
+        }
+    }
+
+    /// Reports `count` type arguments (written at `span`) for the trait `tr`, which declares a different number.
+    /// Returns whether the count is right.
+    fn check_trait_arity(&mut self, tr: DefId, count: usize, span: Span) -> bool {
+        let declared = self.traits.get(&tr).map_or(0, |t| t.params);
+        if declared == count {
+            return true;
+        }
+        let name = self.program.def(tr).name.clone();
+        let label = self.def_label(tr, format!("`{name}` is declared here with {declared} type parameter(s)"));
+        let d = self
+            .err(span, format!("the trait `{}` takes {} type argument(s), but {} are given", name, declared, count))
+            .with_label(label)
+            .note("an impl of a generic trait names its arguments after the trait: `impl Iterator[u32] for Counter`");
+        let d = match declared {
+            0 => d.hint(format!("remove the type arguments: `{name}`")),
+            _ => d.hint(format!("give `{name}` exactly {declared} type argument(s)")),
+        };
+        self.emit(d);
+        false
+    }
+
+    /// The arguments of the trait in the header of the impl `imp` of `tr`, lowered in the impl's scope; the hidden
+    /// parameters are filled in by [`Self::bind_opaque_args`] (error types until then).
+    pub(super) fn impl_trait_args(&mut self, imp: &ast::ImplItem, tr: DefId) -> Vec<TyId> {
+        let span = imp.trait_.as_ref().map_or(imp.self_ty.span, |p| p.span);
+        let mut args: Vec<TyId> = imp.trait_args.iter().map(|a| self.lower_ty(a)).collect();
+        let arity = self.traits.get(&tr).map_or(0, |t| t.arity());
+        if !self.check_trait_arity(tr, args.len(), span) {
+            args.clear();
+        }
+        args.resize(arity, self.common.error);
+        args
+    }
+
+    /// Sets the hidden arguments of the impl `i` (with the impl functions `fns`): the return types of the functions
+    /// implementing the members with an opaque return type.
+    pub(super) fn bind_opaque_args(&mut self, i: usize, fns: &[DefId]) {
+        let tr = self.trait_impls[i].trait_;
+        let Some(sig) = self.traits.get(&tr) else { return };
+        let opaque: Vec<(DefId, usize)> = sig.opaque.iter().map(|o| (o.member, o.index)).collect();
+        for (member, index) in opaque {
+            let name = &self.program.def(member).name;
+            let Some(f) = fns.iter().find(|f| self.program.def(**f).name == *name) else { continue };
+            let Some(ret) = self.fns.get(f).map(|s| s.ret) else { continue };
+            // the hidden parameter `index` (after `Self`) is the trait argument `index - 1`
+            self.trait_impls[i].trait_args[index - 1] = ret;
+        }
+    }
+
+    /// Checks that the type an impl chose for each opaque return type implements the named trait with the named
+    /// arguments (`MapIter[K, V]`, returned by `iter` of `impl Iterable[(&K, &V)] for Map[K, V]`, implements
+    /// `Iterator[(&K, &V)]`).
+    pub(super) fn check_opaque_impls(&mut self) {
+        for i in 0..self.trait_impls.len() {
+            let (def, module, tr, self_ty) = {
+                let imp = &self.trait_impls[i];
+                (imp.def, imp.module, imp.trait_, imp.self_ty)
+            };
+            let Some(sig) = self.traits.get(&tr) else { continue };
+            if sig.opaque.is_empty() {
+                continue;
+            }
+            let opaque = sig.opaque.clone();
+            self.enter_generic_item(module, def);
+            let mut all = vec![self_ty];
+            all.extend(self.trait_impls[i].trait_args.iter().copied());
+            for o in opaque {
+                let chosen = all[o.index];
+                if matches!(self.kind_of(chosen), TyKind::Error) {
+                    continue;
+                }
+                let want: Vec<TyId> = o.args.iter().map(|a| self.types.subst(*a, &all)).collect();
+                if self.trait_args_of(chosen, o.trait_).is_some_and(|got| self.same_args(&got, &want)) {
+                    continue;
+                }
+                self.report_opaque_mismatch(def, o.member, chosen, o.trait_, &want);
+            }
+        }
+    }
+
+    /// Whether the arguments `got` of an impl are `want` (the hidden arguments of `got` are not compared).
+    fn same_args(&mut self, got: &[TyId], want: &[TyId]) -> bool {
+        want.iter().zip(got).all(|(w, g)| self.eq_infer(*w, *g, false).is_some())
+    }
+
+    /// Reports that `chosen`, the return type of the function implementing `member` in the impl `def`, does not
+    /// implement `tr[want]`.
+    fn report_opaque_mismatch(&mut self, def: DefId, member: DefId, chosen: TyId, tr: DefId, want: &[TyId]) {
+        let name = self.program.def(member).name.clone();
+        let (cs, tn) = (self.ty_str(chosen), self.program.def(tr).name.clone());
+        let args: Vec<String> = want.iter().map(|a| self.ty_str(*a)).collect();
+        let wanted = if args.is_empty() { tn.clone() } else { format!("{}[{}]", tn, args.join(", ")) };
+        let f = self.program.impls.iter().find(|x| x.def == def).and_then(|x| {
+            x.fns.iter().copied().find(|f| self.program.def(*f).name == name)
+        });
+        let span = f.map_or(self.program.def(def).span, |f| self.program.def(f).span);
+        let label = self.def_label(member, format!("the trait declares `{name}` to return some `{wanted}`"));
+        let d = self
+            .err(span, format!("`{}` returns `{}`, which does not implement `{}`", name, cs, wanted))
+            .with_label(label)
+            .note("the return type of this member is chosen by each impl, but it must implement the named trait")
+            .hint(format!("implement it: `impl {wanted} for {cs} {{ .. }}`, or return a type that does"));
+        self.emit(d);
+    }
+
+    /// The arguments of the trait `tr` as implemented by the type `ty` (declared, then hidden ones), from the impl
+    /// that covers `ty`; `None` if `ty` does not implement `tr` through an impl. Empty for a non-generic trait.
+    pub(super) fn trait_args_of(&mut self, ty: TyId, tr: DefId) -> Option<Vec<TyId>> {
+        let (i, impl_args) = self.find_impl(ty, tr)?;
+        let args = self.trait_impls[i].trait_args.clone();
+        Some(args.into_iter().map(|a| self.types.subst(a, &impl_args)).collect())
+    }
+
+    /// The known type arguments of a call of the trait member `member` with the `Self` type `self_ty`: `Self`, then
+    /// the trait's arguments if the impl covering `self_ty` gives them.
+    pub(super) fn trait_member_args(&mut self, member: DefId, self_ty: TyId) -> Vec<TyId> {
+        let mut known = vec![self_ty];
+        if let Some(tr) = self.member_trait(member).filter(|tr| self.is_generic_trait(*tr)) {
+            let ty = self.resolve(self_ty);
+            if !matches!(self.kind_of(ty), TyKind::Param { .. })
+                && let Some(args) = self.trait_args_of(ty, tr)
+            {
+                known.extend(args);
+            }
+        }
+        known
+    }
+
+    /// For a call (at `span`) of a member `def` of a generic trait with the type arguments `ty_args`: checks that the
+    /// trait's arguments are the ones of the impl for the `Self` type (a call through a type parameter is not
+    /// supported yet).
+    pub(super) fn check_trait_call_args(&mut self, def: DefId, ty_args: &[TyId], span: Span) {
+        let Some(tr) = self.member_trait(def).filter(|tr| self.is_generic_trait(*tr)) else { return };
+        let Some(&self_ty) = ty_args.first() else { return };
+        let self_ty = self.resolve(self_ty);
+        let tn = self.program.def(tr).name.clone();
+        match self.kind_of(self_ty) {
+            TyKind::Error => {}
+            TyKind::Param { .. } => {
+                self.unsupported(span, &format!("calls of the generic trait `{tn}` through a type parameter are"))
+            }
+            _ => {
+                let Some(args) = self.trait_args_of(self_ty, tr) else { return };
+                if !self.same_args(&args, &ty_args[1..]) {
+                    let ts = self.ty_str(self_ty);
+                    let d = self
+                        .err(span, format!("cannot tell the arguments of `{}` for `{}` here", tn, ts))
+                        .note(format!("the arguments of the generic trait `{tn}` are given by the impl for `{ts}`"))
+                        .hint("call the function as a method of a value: `x.f(..)`");
+                    self.emit(d);
+                }
+            }
+        }
+    }
+}

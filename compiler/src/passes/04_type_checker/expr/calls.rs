@@ -571,6 +571,7 @@ impl<'p> Checker<'p> {
         if !ty_args.is_empty() {
             let g = self.generics_of(def);
             self.require_bounds(def, &g, &ty_args, span);
+            self.check_trait_call_args(def, &ty_args, span);
         }
         let result = self.fns[&def].result;
         let result = self.types.subst(result, &ty_args);
@@ -593,7 +594,7 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let name = self.program.def(member).name.clone();
-        let known: Vec<TyId> = known_self.into_iter().collect();
+        let known = known_self.map_or_else(Vec::new, |t| self.trait_member_args(member, t));
         let cand = self.cand_of(member, true, &known, ex);
         let Some(resolved) = self.resolve_overload(&name, &[cand], args, span) else {
             return self.error_expr(span, origin);

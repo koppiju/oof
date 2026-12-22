@@ -51,12 +51,44 @@ impl Generics {
 }
 
 /// A trait declaration.
+///
+/// A generic trait (`trait Iterator[T]`) has type parameters after `Self` (D225): the members' generics are `Self`,
+/// the declared parameters, then one *hidden* parameter per member whose return type names a trait
+/// (`Iterator[T] .iter()`): each impl chooses that type, which must implement the named trait (an opaque return
+/// type, see [`OpaqueRet`]). An impl gives the declared parameters in its header (`impl Iterator[u32] for Counter`)
+/// and the hidden ones by the return types of its functions. A type implements a trait at most once, so the
+/// arguments are a function of the implementing type, like associated types.
 #[derive(Debug, Clone)]
 pub struct TraitSig {
     /// the member functions in declaration order
     pub members: Vec<DefId>,
     /// the members with a body (provided functions)
     pub provided: HashSet<DefId>,
+    /// the number of declared type parameters (without `Self` and the hidden parameters)
+    pub params: usize,
+    /// the hidden parameters, one per member with a trait as its return type
+    pub opaque: Vec<OpaqueRet>,
+}
+
+impl TraitSig {
+    /// The number of trait arguments of an impl: the declared and the hidden parameters.
+    pub fn arity(&self) -> usize {
+        self.params + self.opaque.len()
+    }
+}
+
+/// The return type `Tr[args] .m()` of a trait member: some type implementing `Tr[args]` that each impl chooses, a
+/// hidden type parameter of the trait.
+#[derive(Debug, Clone)]
+pub struct OpaqueRet {
+    /// the member
+    pub member: DefId,
+    /// the index of the hidden parameter among the member's generics (`Self` is 0)
+    pub index: usize,
+    /// the trait the chosen type implements
+    pub trait_: DefId,
+    /// its arguments, in terms of the trait's parameters (lowered with the signatures)
+    pub args: Vec<TyId>,
 }
 
 /// An `impl Trait for T` block.
@@ -70,6 +102,9 @@ pub struct TraitImpl {
     pub generics: Generics,
     /// the implementing type, in terms of the impl's type parameters
     pub self_ty: TyId,
+    /// the arguments of a generic trait (declared, then hidden parameters; see [`TraitSig`]), in terms of the impl's
+    /// type parameters
+    pub trait_args: Vec<TyId>,
     /// trait member → the function of this impl implementing it; provided members that are not overridden are
     /// absent
     pub members: HashMap<DefId, DefId>,
@@ -118,6 +153,26 @@ pub struct LangItems {
     pub text_finish: Option<DefId>,
     /// the numeric marker traits of `cix.num`
     pub num: NumMarkers,
+    /// the iterator traits of `std.prelude`, which `for` loops use (D225)
+    pub iter: IterItems,
+}
+
+/// The iterator traits of `std.prelude` and their members, which a `for` loop over a type that is not a range or a
+/// built-in sequence calls (D225).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct IterItems {
+    /// `Iterator[T]` and its `?T mut.next()`
+    pub iterator: Option<DefId>,
+    pub next: Option<DefId>,
+    /// `Iterable[T]` and its `Iterator[T] .iter()`
+    pub iterable: Option<DefId>,
+    pub iter: Option<DefId>,
+    /// `IterableMut[T]` and its `Iterator[T] mut.iter_mut()`
+    pub iterable_mut: Option<DefId>,
+    pub iter_mut: Option<DefId>,
+    /// `IntoIterator[T]` and its `Iterator[T] into_iter(Self c)`
+    pub into_iterator: Option<DefId>,
+    pub into_iter: Option<DefId>,
 }
 
 impl LangItems {

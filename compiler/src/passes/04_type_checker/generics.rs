@@ -58,9 +58,22 @@ impl<'p> Checker<'p> {
         out
     }
 
-    /// The trait named by a bound.
+    /// The trait named by a bound. A generic trait cannot be a bound yet: its arguments cannot be written there.
     fn lower_bound(&mut self, path: &ast::Path) -> Option<DefId> {
-        self.resolve_trait(path, path.span)
+        let tr = self.resolve_trait(path, path.span)?;
+        if self.is_generic_trait(tr) {
+            let name = self.program.def(tr).name.clone();
+            let label = self.def_label(tr, format!("`{name}` is declared here with type parameters"));
+            let d = self
+                .err(path.span, format!("the generic trait `{}` cannot be a bound yet", name))
+                .with_label(label)
+                .note("bounds with the arguments of a generic trait (`T: Iterator[u32]`) are planned for a later \
+                       version")
+                .hint("take a concrete type, or a type that is not generic in this respect");
+            self.emit(d);
+            return None;
+        }
+        Some(tr)
     }
 
     /// The type parameters of `def` (empty for non-generic items).

@@ -659,7 +659,7 @@ impl Parser {
         let outer = self.header_bounds.replace(Vec::new());
         let header = self.impl_header();
         let header_bounds = std::mem::replace(&mut self.header_bounds, outer).unwrap_or_default();
-        let (trait_, self_ty) = header?;
+        let (trait_, trait_args, self_ty) = header?;
         let generics = match legacy {
             Some((span, params)) => {
                 self.report_impl_param_list(span, &params, &self_ty);
@@ -668,7 +668,7 @@ impl Parser {
             None => vec![],
         };
         let items = self.members()?.into_iter().map(|item| self.associated_constant(item)).collect();
-        Ok(ImplItem { provided: false, generics, header_bounds, trait_, self_ty, items })
+        Ok(ImplItem { provided: false, generics, header_bounds, trait_, trait_args, self_ty, items })
     }
 
     /// An impl member `T NAME = value` as an associated constant (D201): a function without parameters returning
@@ -729,26 +729,17 @@ impl Parser {
         false
     }
 
-    /// `[Trait for] Type` of an impl header.
-    fn impl_header(&mut self) -> PResult<(Option<Path>, Type)> {
+    /// `[Trait[args] for] Type` of an impl header.
+    fn impl_header(&mut self) -> PResult<(Option<Path>, Vec<Type>, Type)> {
         let first = self.ty()?;
         if !self.eat_kw(Keyword::For) {
             // a type parameter as the whole self type, with its bounds: `impl T: int` (D202)
             self.element_bound(&first)?;
-            return Ok((None, first));
+            return Ok((None, vec![], first));
         }
         let self_ty = self.ty()?;
         match first.kind {
-            TypeKind::Path { path, args } => {
-                if !args.is_empty() {
-                    self.error_hint(
-                        "type arguments of traits are not supported in `impl`",
-                        first.span,
-                        "remove the type arguments; generic traits are planned for a later version",
-                    );
-                }
-                Ok((Some(path), self_ty))
-            }
+            TypeKind::Path { path, args } => Ok((Some(path), args, self_ty)),
             _ => {
                 self.error_hint(
                     "expected a trait name before `for`",

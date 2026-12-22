@@ -3,6 +3,8 @@
 // compiler, and so are the memory predicates `unlinked`, `owns`, `unviewed` and `unlocked`
 // (`docs/language-reference/src/hbc/assume.md`).
 //
+// The iterator traits (`Iterator`, `Iterable`, `IterableMut`, `IntoIterator`) are declared here: `for` loops call
+// them (D225).
 // The `pub use` items re-export the traits the compiler knows (`Eq`, `Ord`, `Fmt`, ..) and the byte stream traits
 // `Read` and `Write` (so that `f.read_to_end(&mut out)` needs no `use`, Q97); nothing in the prelude names them.
 // The modules of the compiler's traits are loaded into every program, the others (here and below) only into
@@ -41,6 +43,36 @@ pub trait Affine {}
 pub trait Clone {
     /// A deep copy of the value: the copy owns duplicates of everything the original owns. `this` is only borrowed.
     Self .clone()
+}
+
+/// A source of values that a `for` loop takes one by one: `for x in it` calls `it.next()` until it returns `none`
+/// (D225). Implement it for a type of your own to make its values iterable; an iterator over the elements of a
+/// container usually holds a link to the container and a position.
+pub trait Iterator[T] {
+    /// The next value, `none` once there are no more (later calls may return `none` again or start over).
+    ?T mut.next()
+}
+
+/// A container whose elements a `for` loop links to: `for x in &c` (also `for &x in c`) iterates over `c.iter()`,
+/// an iterator of links (`&T` elements, or entries like `(&K, &V)` of a map). The container stays usable.
+pub trait Iterable[T] {
+    /// An iterator over links to the elements; it links to `this`.
+    Iterator[T] .iter()
+}
+
+/// A container whose elements a `for` loop links to mutably: `for x in &mut c` (also `for &mut x in c`) iterates
+/// over `c.iter_mut()`, an iterator of mutable links (`&mut T`, or entries like `(&K, &mut V)` of a map).
+pub trait IterableMut[T] {
+    /// An iterator over mutable links to the elements; it links to `this`.
+    Iterator[T] mut.iter_mut()
+}
+
+/// A container that a `for` loop consumes: `for x in c` moves `c` into `C::into_iter(c)` (also written
+/// `c->into_iter()`), an iterator that owns the elements and hands them out one by one. Leaving the loop early
+/// destroys the iterator with the elements not reached.
+pub trait IntoIterator[T] {
+    /// An iterator that owns the elements of `c`.
+    Iterator[T] into_iter(Self c)
 }
 
 /// `v.swap_remove(i)` of a growable array: removes the element at `i` and puts the last element in its place (the

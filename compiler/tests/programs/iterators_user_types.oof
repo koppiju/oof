@@ -1,0 +1,141 @@
+//@ run
+// User types iterated by `for` loops through the iterator traits of the prelude (D225): a counter (an iterator),
+// a container of numbers (`Iterable`, `IterableMut`, `IntoIterator`), and a binary tree visited in order by an
+// iterator that keeps a stack of links.
+use std.io
+
+/// Counts from `n + 1` up to `max`.
+struct Counter(u32 n, u32 max)
+
+impl Iterator[u32] for Counter {
+    ?u32 mut.next() {
+        if this.n >= this.max { return none }
+        this.n += 1
+        this.n
+    }
+}
+
+struct Bag([u32] items)
+
+struct BagIter(&Bag bag, usize i)
+
+impl Iterator[&u32] for BagIter {
+    ?&u32 mut.next() {
+        []u32 s = this.bag.items[..]
+        i := this.i
+        if i >= s.len { return none }
+        this.i = i + 1
+        &s[i]
+    }
+}
+
+struct BagIterMut(&mut Bag bag, usize i)
+
+impl Iterator[&mut u32] for BagIterMut {
+    ?&mut u32 mut.next() {
+        []mut u32 s = this.bag.items[..]
+        i := this.i
+        if i >= s.len { return none }
+        this.i = i + 1
+        &mut s[i]
+    }
+}
+
+/// Takes the numbers out of a bag, last first.
+struct BagDrain([u32] items)
+
+impl Iterator[u32] for BagDrain {
+    ?u32 mut.next() { this.items.pop() }
+}
+
+impl Iterable[&u32] for Bag {
+    BagIter .iter() { BagIter(this, 0) }
+}
+
+impl IterableMut[&mut u32] for Bag {
+    BagIterMut mut.iter_mut() { BagIterMut(this, 0) }
+}
+
+impl IntoIterator[u32] for Bag {
+    BagDrain into_iter(Self b) { BagDrain(b.items) }
+}
+
+struct Node(i32 value, ?*mut Node left, ?*mut Node right)
+
+struct Tree(?*mut Node root)
+
+impl Tree {
+    u0 mut.insert(i32 v) { insert_at(&mut this.root, v) }
+}
+
+u0 insert_at(&mut ?*mut Node slot, i32 v) {
+    if some(n) = slot {
+        if v < n.value { insert_at(&mut n.left, v) } else { insert_at(&mut n.right, v) }
+        return
+    }
+    *slot = some(new Node(v, none, none))
+}
+
+/// Visits the values of a tree in order: the stack holds the nodes whose left subtree is being visited.
+struct InOrder([&Node] stack)
+
+impl InOrder {
+    u0 mut.descend(&?*mut Node from) {
+        mut ?&Node at = none
+        if some(n) = from { at = some(n) }
+        while some(n) = at {
+            this.stack.push(n)
+            at = none
+            if some(l) = &n.left { at = some(l) }
+        }
+    }
+}
+
+impl Iterator[&i32] for InOrder {
+    ?&i32 mut.next() {
+        n := this.stack.pop() else return none
+        this.descend(&n.right)
+        &n.value
+    }
+}
+
+impl Iterable[&i32] for Tree {
+    InOrder .iter() {
+        mut it := InOrder(new [&Node])
+        it.descend(&this.root)
+        it
+    }
+}
+
+u8 main() {
+    mut u32 total = 0
+    for x in Counter(0, 5) { total += x }
+    io::println(f"counter: {total}")
+
+    mut c := Counter(0, 10)
+    for x in &mut c {
+        if x == 3 { break }
+    }
+    rest := for x in c { x }
+    io::println(f"after 3: {rest}")
+
+    mut b := Bag([1, 2, 3])
+    for &mut x in b { *x *= 10 }
+    for x in &mut b { *x += 1 }
+    sum := for x in &b { *x }
+    io::println(f"bag: {sum}")
+    for &x in b { total += *x }
+    io::println(f"total: {total}")
+    squares := for x in Counter(0, 4) { x * x }
+    io::println(f"squares: {squares}")
+    drained := for x in b { x }
+    io::println(f"drained: {drained}")
+
+    mut t := Tree(none)
+    for v in [5, 3, 8, 1, 4, 7, 9] { t.insert(v) }
+    ordered := for v in &t { *v }
+    io::println(f"in order: {ordered}")
+    evens := for v in &t { if *v % 2 == 0 { *v } }
+    io::println(f"even: {evens}")
+    0
+}

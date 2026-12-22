@@ -7,7 +7,7 @@ impl).
 ## `impl` blocks
 
 ```text
-impl_decl   = "impl" [ path "for" ] type "{" { impl_member } "}" ;   // parameters: see Generic impls
+impl_decl   = "impl" [ path [ type_args ] "for" ] type "{" { impl_member } "}" ;   // parameters: see Generic impls
 impl_member = { attribute } [ "pub" ] [ "override" ] [ "unsafe" ] type fn_name [ generic_params ]
               "(" [ params ] ")" [ error_clause ] block ;
 fn_name     = identifier                       // associated function
@@ -182,8 +182,8 @@ pub trait Shape {
 4. A trait cannot be used as a type. There are no trait objects. Traits are used through their implementations
    and as bounds of [generic](../types/generics.md) parameters; all calls of trait functions are resolved at
    compile time (static dispatch).
-5. Traits cannot have type parameters, and trait members cannot have type parameters of their own (both are not
-   implemented yet).
+5. Trait members cannot have type parameters of their own (not implemented yet). *Since 0.0.9-preview* a trait may
+   have type parameters (see [Generic traits](#generic-traits)).
 
 ### Trait impls
 
@@ -216,6 +216,37 @@ impl Shape for Square {
 }
 ```
 
+### Generic traits
+
+*Since 0.0.9-preview (D225; a first part of D162).* A trait may declare type parameters, and a member may name a
+trait as its return type:
+
+```oof
+pub trait Iterator[T] {
+    ?T mut.next()
+}
+
+pub trait Iterable[T] {
+    Iterator[T] .iter()          // some type implementing `Iterator[T]`, chosen by each impl
+}
+```
+
+1. An impl names the arguments after the trait: `impl Iterator[u32] for Counter`, `impl Iterable[(&K, &V)] for
+   Map[K, V]`. The arguments may use the impl's type parameters; their number must match the trait's parameters.
+2. A member whose return type is a trait `Tr[args]` returns an *opaque* type: each impl declares the function with
+   a type of its choice, which must implement `Tr` with these arguments (`MapIter[K, V] .iter() { .. }`). Callers
+   on a known type see that type (`m.iter()` has type `MapIter[K, V]`), so no trait objects are involved.
+3. A type implements a trait at most once, whatever the arguments (as for other traits). The arguments therefore
+   follow from the implementing type, like the associated types of other languages: a call of a member on a value
+   takes them from the impl, so `c.next()` on a `Counter` has type `?u32`. This is why the iterator traits are
+   generic traits rather than traits with associated types, which oof does not have.
+4. Not yet supported (planned with the rest of D162 for 0.0.10): bounds on the trait's parameters, a generic trait as
+   the bound of a type parameter (`T: Iterator[u32]`), calling a member of a generic trait through a type parameter,
+   and several impls of one trait for one type with different arguments.
+
+The iterator traits of the prelude are generic traits; `for` loops use them (see
+[Iterators](../expr/control-flow.md#iterators)).
+
 ### `override`
 
 `override` marks a member of a trait impl that intentionally redefines a provided function of the trait. Redefining
@@ -236,8 +267,9 @@ impl Shape for Square {
 
 A trait impl is usable in a module if the trait and the type can both be named there. Calling a trait method with
 method syntax `e.m()` additionally requires the trait to be *in scope*: declared in the current module, bound by
-`use` (explicitly or by wildcard), or part of the prelude (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`, and *since 0.0.9*
-the stream traits `Read` and `Write` of `std.io`).
+`use` (explicitly or by wildcard), or part of the prelude (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`, *since 0.0.9*
+the stream traits `Read` and `Write` of `std.io`, and *since 0.0.9-preview* the iterator traits `Iterator`,
+`Iterable`, `IterableMut` and `IntoIterator`).
 
 When a call finds no method only because the trait is not in scope, the error names the trait and offers the `use`
 item that imports it. This includes the traits of library modules the program does not use yet, if that module

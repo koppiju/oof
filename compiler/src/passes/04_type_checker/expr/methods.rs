@@ -387,7 +387,8 @@ impl<'p> Checker<'p> {
                 .hint("remove the type arguments");
             self.emit(d);
         }
-        let cand = self.cand_of(member, false, &[recv.ty], ex);
+        let known = self.trait_member_args(member, recv.ty);
+        let cand = self.cand_of(member, false, &known, ex);
         self.finish_method_call(&[cand], recv, m, args, span, origin)
     }
 

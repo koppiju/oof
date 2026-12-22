@@ -10,7 +10,8 @@
 //! - `for x in s` over a slice (or a link to an array or growable array) copies copy elements; move elements can
 //!   only be linked.
 //!
-//! A body with a value makes the loop collect the values (D65, `collect.rs`).
+//! A body with a value makes the loop collect the values (D65, `collect.rs`). Other types are iterated through the
+//! iterator traits (D225, `iterators.rs`).
 //!
 //! `for (a, b) in ..` unpacks each element, a tuple, as `a, b := elem` would (D153); `for &(a, b) in ..` binds links
 //! to the elements of each element (D145).
@@ -62,9 +63,9 @@ impl<'p> Checker<'p> {
             }
             ast::ExprKind::Link { mutable, operand } => {
                 self.reject_link_binder(f.binder, "the iterand `&a` already links to the elements");
-                self.check_link_iter(*mutable, operand, f.iter.span)
+                self.check_link_iter(*mutable, operand, f.iter.span, origin)
             }
-            _ => self.check_value_iter(&f, annot.map(|a| a.0)),
+            _ => self.check_value_iter(&f, annot.map(|a| a.0), origin),
         };
         if let (Some((t, tspan)), false) = (annot, matches!(it, ForIter::Range { .. }))
             && self.eq_infer(t, elem, true).is_none()
@@ -99,6 +100,7 @@ impl<'p> Checker<'p> {
                 (l, self.unpack_value(targets, v, *tspan))
             }
         };
+        self.bind_next_pattern(&it, l);
         let body_ex = self.for_body_expect(into);
         let body_id = self.check_block(f.body, body_ex);
         self.prepend_stmts(body_id, unpacking);
@@ -180,11 +182,23 @@ impl<'p> Checker<'p> {
         (ForIter::Range { lo: l, hi: h, inclusive }, t)
     }
 
-    /// `&a` / `&mut a` of an array or growable array: the loop variable links to the elements.
-    fn check_link_iter(&mut self, mutable: bool, operand: &ast::Expr, span: Span) -> (ForIter, TyId) {
+    /// `&a` / `&mut a` of an array or growable array: the loop variable links to the elements; of a container or
+    /// an iterator: see `iterators.rs`.
+    fn check_link_iter(
+        &mut self,
+        mutable: bool,
+        operand: &ast::Expr,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> (ForIter, TyId) {
         let p = self.check_expr(operand, Expect::None);
         let p = self.autoderef(p, |k| matches!(k, TyKind::Array { .. } | TyKind::Buffer(_)));
         let pt = self.ety(p);
+        if !matches!(self.kind_of(pt), TyKind::Array { .. } | TyKind::Buffer(_) | TyKind::Error)
+            && let Some(r) = self.linked_user_iter(p, mutable, span, origin)
+        {
+            return r;
+        }
         match self.kind_of(pt) {
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
                 if mutable {
@@ -199,17 +213,18 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(span, format!("cannot iterate over a link to a value of type `{}`", ts))
                     .local_label(operand.span, format!("this has type `{ts}`"))
-                    .note("a `for` loop iterates by link over the elements of an array or a growable array")
-                    .hint("link to an array, a growable array or a slice");
+                    .note("a `for` loop iterates by link over the elements of an array, a growable array, or a type \
+                           implementing `Iterable` (`IterableMut` for `&mut`)")
+                    .hint("link to an array, a growable array or a slice, or implement `Iterable` for the type");
                 self.emit(d);
                 (ForIter::Consume { seq: p }, self.common.error)
             }
         }
     }
 
-    /// An iterand that is not a range or `&a`: an owning container (or an owner of one), a slice, or a link to an
-    /// array or growable array.
-    fn check_value_iter(&mut self, f: &ForParts, annot: Option<TyId>) -> (ForIter, TyId) {
+    /// An iterand that is not a range or `&a`: an owning container (or an owner of one), a slice, a link to an
+    /// array or growable array, or an iterator or a container implementing the iterator traits (`iterators.rs`).
+    fn check_value_iter(&mut self, f: &ForParts, annot: Option<TyId>, origin: ast::NodeId) -> (ForIter, TyId) {
         let v = self.check_expr(f.iter, Expect::None);
         let vt = self.ety_default(v);
         let kind = self.kind_of(vt);
@@ -227,15 +242,22 @@ impl<'p> Checker<'p> {
             }
             TyKind::Error => (ForIter::Consume { seq: v }, self.common.error),
             _ => {
+                if let Some(r) = self.value_user_iter(f, v, origin) {
+                    return r;
+                }
                 let ts = self.ty_str(vt);
                 let note = match kind {
-                    TyKind::Link { .. } => "a link is iterated only if it links to an array or a growable array",
-                    _ => "a `for` loop iterates over a range, an array, a growable array or a slice",
+                    TyKind::Link { .. } => {
+                        "a link is iterated only if it links to an array, a growable array or a type implementing \
+                         `Iterable`"
+                    }
+                    _ => "a `for` loop iterates over a range, an array, a growable array, a slice, an `Iterator`, or a \
+                          type implementing `Iterable` (`for x in &c`) or `IntoIterator` (`for x in c`)",
                 };
                 let d = self
                     .err(f.iter.span, format!("cannot iterate over a value of type `{}`", ts))
                     .note(note)
-                    .hint("iterate over a range `a..b`, an array, a growable array or a slice");
+                    .hint("iterate over a range `a..b`, an array or a slice, or implement `Iterator` for the type");
                 self.emit(d);
                 (ForIter::Consume { seq: v }, self.common.error)
             }
