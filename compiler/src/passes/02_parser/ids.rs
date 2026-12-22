@@ -321,11 +321,11 @@ impl Renumber {
             ExprKind::Context(body) => self.block(body),
             ExprKind::Return(e) => self.opt_expr(e),
             ExprKind::Break { value, .. } => self.opt_expr(value),
-            ExprKind::Oof { error, .. } => {
-                if let OofTarget::Value(e) = error {
-                    self.expr(e);
-                }
-            }
+            ExprKind::Oof { error, .. } => match error {
+                OofTarget::Value(e) => self.expr(e),
+                OofTarget::Construct { args, .. } => self.args(args),
+                OofTarget::Id(_) => {}
+            },
             ExprKind::Lambda { params, body } => {
                 for p in params {
                     p.id = self.id();

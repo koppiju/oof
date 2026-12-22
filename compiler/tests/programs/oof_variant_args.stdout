@@ -1,0 +1,4 @@
+a
+End
+Unexpected(c: ?, at: Pos(line: 1, col: 2))
+ParseErr::Unexpected(c: !, at: Pos(line: 2, col: 0))

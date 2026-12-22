@@ -1,0 +1,27 @@
+//@ run
+// `oof::V(args)` raises a variant with a payload of the error type (D228), named bare or through its enum, with
+// positional or named arguments; `oof::V` raises a variant without payload of an enum that has payloads.
+use std.io
+
+@copy
+@impl(Fmt)
+struct Pos(u32 line, u32 col)
+
+@impl(Fmt)
+enum ParseErr(Unexpected(char c, Pos at), End)
+
+char next([]char s, u32 i) !ParseErr {
+    if i >= s.len { oof::End }
+    c := s[i]
+    if c == '?' { oof::Unexpected(c, Pos(1, i + 1)) }
+    if c == '!' { oof::ParseErr::Unexpected(c: c, at: Pos(2, i)) }
+    c
+}
+
+u8 main() {
+    io::println(f"{next("a", 0)!!}")
+    _ := next("a", 1) catch e { io::println(f"{e}"); 0 as char }
+    _ := next("x?", 1) catch e { io::println(f"{e}"); 0 as char }
+    _ := next("!", 0) catch e { io::println(f"{e:#}"); 0 as char }
+    0
+}

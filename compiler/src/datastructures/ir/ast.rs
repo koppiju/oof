@@ -696,6 +696,8 @@ pub enum OofTarget {
     Id(Path),
     /// `oof e` — rethrow an error value
     Value(Box<Expr>),
+    /// `oof::V(args)` — a variant with a payload of the function's error type (D228)
+    Construct { path: Path, args: Vec<Arg> },
 }
 
 /// The condition of `if` and `while`: an expression or a pattern condition `pat = expr`.

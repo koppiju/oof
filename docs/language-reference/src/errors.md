@@ -66,7 +66,9 @@ check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the 
 1. Error sets, enums without payloads and enum sets are compared as sets: a function may forward or raise the
    errors of a subset of its error type. For every other error type, the error types must be the same.
 2. `oof e` converts `e` to the function's error type like a value is converted where that type is expected (a
-   string literal to `[char]`, an `@implicit` constructor). `oof::V` needs an enum as error type.
+   string literal to `[char]`, an `@implicit` constructor). `oof::V` needs an enum as error type: for an enum
+   with payloads, `oof::V(args)` constructs a variant like `E::V(args)` (positional or named arguments) and
+   `oof::V` raises a variant without payload; `oof::E::V(args)` names the variant through its enum.
 3. `catch e { .. }` binds the error as an owned value of the error type; `catch { .. }` destroys it, which a linear
    error type does not allow (bind and consume it). `!!` names an error that is no variant by its type in the
    panic message and, if the type implements `Fmt`, writes its value after it: "unhandled error of type `[char]`
@@ -81,7 +83,7 @@ check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the 
 ## Throwing errors
 
 ```text
-oof_expr  = "oof" "::" path [ "!!" ]          // path: an error id, `E` or `Set::E`
+oof_expr  = "oof" "::" path [ "(" arguments ")" ] [ "!!" ]   // path: an error id or variant, `E` or `Set::E`
           | "oof" expression [ "!!" ] ;
 ```
 
