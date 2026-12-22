@@ -3,7 +3,7 @@
 //! "Context blocks"; design notes `concurrency-design.md` §3, "contexts as calls"). The block itself is replaced by
 //! [`ExprKind::Spawn`], which MIR construction lowers to the start of a thread running the lifted function.
 //!
-//! - **Captures** ([`captures`]): each used local is passed as a copy, moved, or by link (`&x` for reads, `&mut x`
+//! - **Captures** ([`super::captures`]): each used local is passed as a copy, moved, or by link (`&x` for reads, `&mut x`
 //!   for writes, `&sync x` for shared-mutable variables). In the lifted body, the uses of a local captured by link
 //!   are uses of the target of its parameter (`x` becomes `*x`).
 //! - **Structured contexts** ([`structured`]): a future whose context uses locals by link must be joined in the
@@ -18,16 +18,15 @@
 //! **Order:** outermost contexts first; a nested context is lifted out of the function its enclosing context
 //! became. Runs after monomorphization (bodies are concrete).
 
-mod captures;
 mod storage;
 mod structured;
 
 use std::collections::VecDeque;
 
-use crate::datastructures::ir::hir::{self, Capture, CaptureMode, ExprId, ExprKind, LocalKind};
+use super::captures::{self, capture_parameter};
+use crate::datastructures::ir::hir::{Capture, ExprId, ExprKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{ParamSig, Typed};
-use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
@@ -121,7 +120,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     // (the lifted body names only the locals of the block: it keeps only those, renumbered)
     let mut lifted_body = body.extract_function(inner, captured.iter().map(|c| c.local).collect());
     let params: Vec<ParamSig> = (lifted_body.params.clone().into_iter().zip(&captured))
-        .map(|(local, c)| make_parameter(&mut lifted_body, local, c.mode, typed))
+        .map(|(local, c)| capture_parameter(&mut lifted_body, local, c.mode, typed))
         .collect();
     let ret = lifted_body.expr(lifted_body.value).ty;
     let ret = if ret == typed.common.never { typed.common.unit } else { ret };
@@ -136,48 +135,4 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     let captures = captured.iter().map(|c| Capture { local: c.local, mode: c.mode }).collect();
     body.exprs[ctx.0 as usize].kind = ExprKind::Spawn { func: lifted, captures, executor };
     Ok(lifted)
-}
-
-/// Turns the parameter `local` of the lifted body, captured with `mode`, into a parameter of the type it is passed
-/// with (a link for captures by link, whose uses then go through the link); returns its signature.
-fn make_parameter(body: &mut hir::Body, local: hir::LocalId, mode: CaptureMode, typed: &mut Typed) -> ParamSig {
-    let decl = &body.locals[local.0 as usize];
-    let ty = match mode {
-        CaptureMode::Copy | CaptureMode::Move => decl.ty,
-        CaptureMode::Read | CaptureMode::Write => typed.types.link(mode == CaptureMode::Write, decl.ty),
-        CaptureMode::Sync => {
-            let sync = typed.types.intern(TyKind::Sync { writable: decl.mutable, inner: decl.ty });
-            typed.types.link(false, sync)
-        }
-    };
-    // a moved value is owned by the context (and as mutable as declared); a link parameter is not reassigned
-    let mutable = decl.mutable && mode == CaptureMode::Move;
-    if mode.by_link() {
-        deref_uses(body, local, ty, typed);
-    }
-    let decl = &mut body.locals[local.0 as usize];
-    decl.ty = ty;
-    decl.mutable = mutable;
-    decl.kind = LocalKind::Param;
-    decl.sync = false;
-    ParamSig { name: decl.name.clone(), ty, mutable, cond: None }
-}
-
-/// In the lifted body, every use of the local `l`, now a parameter of the link type `link_ty`, becomes a use of the
-/// link's target: `Local(l)` is replaced by `Deref(Local(l))`.
-fn deref_uses(body: &mut hir::Body, l: hir::LocalId, link_ty: TyId, typed: &Typed) {
-    let target = match typed.types.kind(link_ty) {
-        TyKind::Link { target, .. } => *target,
-        _ => return,
-    };
-    let uses: Vec<usize> =
-        (0..body.exprs.len()).filter(|i| matches!(body.exprs[*i].kind, ExprKind::Local(x) if x == l)).collect();
-    for i in uses {
-        let mut link = body.exprs[i].clone();
-        link.ty = link_ty;
-        let id = ExprId(body.exprs.len() as u32);
-        body.exprs.push(link);
-        body.exprs[i].kind = ExprKind::Deref(id);
-        body.exprs[i].ty = target;
-    }
 }

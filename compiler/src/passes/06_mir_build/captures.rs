@@ -1,4 +1,5 @@
-//! How a `context` block uses the locals of the enclosing body (`docs/language-reference/src/concurrency.md`, "What a context may
+//! How a `context` block uses the locals of the enclosing body, and how the function lifted from it receives them
+//! ([`capture_parameter`]) (`docs/language-reference/src/concurrency.md`, "What a context may
 //! use"), decided from the uses in its HIR:
 //!
 //! | uses inside the block | capture |
@@ -26,10 +27,11 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::datastructures::ir::hir::{
-    BindingMode, Body, CaptureMode, Claim, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, LoopMeasure, PatId,
-    PatKind,
+    self, BindingMode, Body, CaptureMode, Claim, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic,
+    LocalId, LocalKind, LoopMeasure, PatId, PatKind,
 };
 use crate::datastructures::span::Span;
+use crate::datastructures::types::sigs::{ParamSig, Typed};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
 
@@ -409,5 +411,50 @@ fn rank(m: CaptureMode) -> u8 {
         CaptureMode::Write => 2,
         CaptureMode::Move => 3,
         CaptureMode::Sync => 4,
+    }
+}
+
+/// Turns the parameter `local` of a lifted body (a context block), captured with `mode`, into a parameter
+/// of the type it is passed with (a link for captures by link, whose uses then go through the link); returns its
+/// signature.
+pub(crate) fn capture_parameter(body: &mut hir::Body, local: LocalId, mode: CaptureMode, typed: &mut Typed) -> ParamSig {
+    let decl = &body.locals[local.0 as usize];
+    let ty = match mode {
+        CaptureMode::Copy | CaptureMode::Move => decl.ty,
+        CaptureMode::Read | CaptureMode::Write => typed.types.link(mode == CaptureMode::Write, decl.ty),
+        CaptureMode::Sync => {
+            let sync = typed.types.intern(TyKind::Sync { writable: decl.mutable, inner: decl.ty });
+            typed.types.link(false, sync)
+        }
+    };
+    // a moved value is owned by the lifted function (and as mutable as declared); a link parameter is not reassigned
+    let mutable = decl.mutable && mode == CaptureMode::Move;
+    if mode.by_link() {
+        deref_uses(body, local, ty, typed);
+    }
+    let decl = &mut body.locals[local.0 as usize];
+    decl.ty = ty;
+    decl.mutable = mutable;
+    decl.kind = LocalKind::Param;
+    decl.sync = false;
+    ParamSig { name: decl.name.clone(), ty, mutable, cond: None }
+}
+
+/// In the lifted body, every use of the local `l`, now a parameter of the link type `link_ty`, becomes a use of the
+/// link's target: `Local(l)` is replaced by `Deref(Local(l))`.
+fn deref_uses(body: &mut hir::Body, l: LocalId, link_ty: TyId, typed: &Typed) {
+    let target = match typed.types.kind(link_ty) {
+        TyKind::Link { target, .. } => *target,
+        _ => return,
+    };
+    let uses: Vec<usize> =
+        (0..body.exprs.len()).filter(|i| matches!(body.exprs[*i].kind, ExprKind::Local(x) if x == l)).collect();
+    for i in uses {
+        let mut link = body.exprs[i].clone();
+        link.ty = link_ty;
+        let id = ExprId(body.exprs.len() as u32);
+        body.exprs.push(link);
+        body.exprs[i].kind = ExprKind::Deref(id);
+        body.exprs[i].ty = target;
     }
 }

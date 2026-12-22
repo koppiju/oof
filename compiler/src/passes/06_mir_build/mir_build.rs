@@ -35,10 +35,10 @@
 //!
 //! **Files:**
 //! - `lambdas.rs`: lambda lifting,
+//! - `captures.rs`: how a `context` block uses the locals of the enclosing body,
 //! - `init_order.rs`: the initialization order of the globals with run-time initializers (D103),
-//! - `contexts.rs`: context lifting, with the sub-modules in `contexts/`: `captures` (how a context uses the locals
-//!   of the enclosing body), `structured` (structured contexts) and `storage` (links and futures in shared-mutable
-//!   storage and globals),
+//! - `contexts.rs`: context lifting, with the sub-modules in `contexts/`: `structured` (structured contexts) and
+//!   `storage` (links and futures in shared-mutable storage and globals),
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
 //!   descriptions), shared with `hbc` and code generation,
 //! - `freers.rs`: the functions that free an owning raw pointer (for hints, and completion in the language server),
@@ -54,6 +54,7 @@
 //! - `cfg.rs`: control-flow graph helpers (successors, reachability),
 //! - `pretty.rs`: the textual form of MIR (debugging, snapshot tests, `OOFC_DUMP_MIR`).
 
+mod captures;
 mod cfg;
 mod contexts;
 mod elaborate;
