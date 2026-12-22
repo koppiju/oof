@@ -14,7 +14,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 
 # the second tier of the conditions (D216): links the system libz3 unless `bundled-z3` is on; the WebAssembly build
-# (the website's playground) has no solver
+# (the website's playground) asks its host for z3 instead (src/passes/07_hbc/conditions/solver/host_backend.rs)
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 z3 = "=0.25.0"
 
@@ -24,6 +24,8 @@ pkg-config = "=0.3.32"
 [features]
 # build z3 from source and link it statically (self-contained releases; needs cmake and a C++ compiler, and takes a
 # while): `cargo build --features bundled-z3`
+# (z3-src 504.1.0: z3 5.4.1, not the z3 of the WebAssembly build, solver/z3-version.txt; verdicts near the resource
+# limit may differ between the two)
 bundled-z3 = ["z3/vendored"]
 
 # The compiler is the root package; `fuzz/` holds the soundness fuzzer for hybrid borrow checking and `../tools/poof`

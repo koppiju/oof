@@ -10,3 +10,4 @@
 - [Editor support](editors.md)
 - [Debugging](debugging.md)
 - [The build tool `poof`](poof.md)
+- [The WebAssembly build](webassembly.md)

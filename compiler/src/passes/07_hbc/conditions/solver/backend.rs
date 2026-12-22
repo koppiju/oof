@@ -2,6 +2,8 @@
 //!
 //! A fresh context makes the answer a function of the query's text and the limit alone: z3's internal state (the
 //! numbering of its terms, learned clauses) never carries over from an earlier query.
+//!
+//! The WebAssembly build runs the same calls through its host (`host_backend.rs`, `z3wrap.c`): keep the three in step.
 
 use z3::ast::{Bool, Int};
 use z3::{Config, Params, SatResult, Solver, with_z3_config};

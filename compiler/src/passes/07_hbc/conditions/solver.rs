@@ -21,24 +21,12 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod backend;
-/// The WebAssembly build (the website's playground) has no z3: every query stays undecided, exactly as with
-/// `--solver=none`.
+/// The WebAssembly build (the website's playground) asks its host for z3; a host without the solver leaves every
+/// query undecided, exactly as with `--solver=none`. (Compiled natively for its tests.)
+#[cfg(any(target_family = "wasm", test))]
+mod host_backend;
 #[cfg(target_family = "wasm")]
-mod backend {
-    use super::super::entail::Truth;
-
-    pub(super) fn decide(_text: &str, _rlimit: u32) -> Truth {
-        Truth::Unknown
-    }
-
-    pub(super) fn refuting_model(_text: &str, _rlimit: u32, _names: &[String]) -> Option<Vec<i128>> {
-        None
-    }
-
-    pub(super) fn unsatisfiable(_text: &str, _rlimit: u32, _assertions: &[String], _goal: Option<bool>) -> bool {
-        false
-    }
-}
+use host_backend as backend;
 mod smt;
 mod translate;
 

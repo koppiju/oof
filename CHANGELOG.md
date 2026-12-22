@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The solver in the playground (0.2.8 preview): the WebAssembly build of the compiler asks its host for z3 through
+  three imports of the module `oof_host` (compiler reference, "The WebAssembly build"); the website answers them with
+  z3 4.16.0 compiled to WebAssembly, loaded when a program first needs it, with the same verdicts as the native
+  compiler. A host without a solver answers "no answer", as `--solver=none`.
 - `oofc check` assumes frame sizes (0.2.8 preview): a check builds nothing, so it reports the stack checks of a build
   with the default toolchain (GCC 10 or later), also where `$CC` is clang or there is no C compiler (the playground,
   the language server): a recursion with a bounded depth has no stack check `P` there. The summary (and the JSON field
