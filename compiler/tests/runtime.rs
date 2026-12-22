@@ -1,6 +1,7 @@
 //! Compiles and runs the C unit tests of the runtime library (skipped if no C compiler is found).
 
-use std::process::Command;
+mod common;
+
 
 /// Builds the runtime tests with the given additional compiler flags and runs them. A build with a sanitizer that
 /// the C compiler does not support (`sanitizer`: its name in reports) skips the tests; its reports fail them.
@@ -10,7 +11,7 @@ fn run_c_tests(name: &str, flags: &[&str], sanitizer: Option<&str>) {
     std::fs::create_dir_all(&out_dir).unwrap();
     let exe = out_dir.join("oofrt_test");
 
-    let compiled = Command::new(&cc)
+    let compiled = common::command(&cc)
         .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread"])
         .args(flags)
         .arg("-o")
@@ -27,8 +28,7 @@ fn run_c_tests(name: &str, flags: &[&str], sanitizer: Option<&str>) {
     }
     assert!(status.success(), "compiling the runtime tests failed");
 
-    oof::utils::core_dumps::disable_core_dumps();
-    let output = Command::new(&exe).output().expect("failed to run the runtime tests");
+    let output = common::command(&exe).output().expect("failed to run the runtime tests");
     assert!(output.status.success(), "runtime tests failed: {:?}", output);
     if let Some(sanitizer) = sanitizer {
         let stderr = String::from_utf8_lossy(&output.stderr);

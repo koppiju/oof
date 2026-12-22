@@ -20,6 +20,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::test_plans::TestMode;
 use crate::passes::resolver::Program;
+use crate::utils::core_dumps::no_core_dump;
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// The time the cases of one test may take together unless `--budget` says otherwise.
@@ -259,7 +260,8 @@ fn describe(outcome: &Outcome) -> String {
 /// with what the process wrote if it failed.
 fn run_case(exe: &Path, index: usize, case: Option<&[i128]>) -> Result<(), String> {
     let mut cmd = Command::new(exe);
-    cmd.env("OOF_TEST", index.to_string());
+    // a failing test panics, which aborts: no core dump for it
+    no_core_dump(&mut cmd).env("OOF_TEST", index.to_string());
     if let Some(case) = case {
         // the bit pattern of each value as a 64-bit word, as the runner passes it
         let words: Vec<String> = case.iter().map(|v| (*v as u64).to_string()).collect();

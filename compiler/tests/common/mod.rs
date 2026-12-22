@@ -6,8 +6,17 @@
 use std::fs;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Child;
+use std::ffi::OsStr;
+use std::process::{Child, Command};
 use std::sync::OnceLock;
+
+/// A command that runs `program` without letting it write a core dump or start the system's dump handler: many test
+/// programs are expected to panic, which aborts them. Every process a test starts is created through this.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    oof::utils::core_dumps::no_core_dump(&mut cmd);
+    cmd
+}
 
 /// Writes `input` to the piped standard input of `child` and closes it.
 ///

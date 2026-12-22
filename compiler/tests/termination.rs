@@ -1,11 +1,13 @@
 //! The termination inference (D-2026-12-13b): what it proves and, as important, what it must not prove; the
 //! declarations `@halts` and `@diverges`, the advice and the errors, and the setting `--halts`.
 
+mod common;
+
 use std::process::Output;
 
 /// Runs `oofc check tests/termination/<program>` with the plain diagnostics and `flags`.
 fn check(program: &str, flags: &[&str]) -> Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
+    common::command(env!("CARGO_BIN_EXE_oofc"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args(["check", &format!("tests/termination/{program}"), "--color=never", "--diagnostics=plain"])
         .args(flags)
@@ -30,7 +32,7 @@ fn errors(program: &str, flags: &[&str]) -> String {
 
 /// The advice on a program, as the terminal shows it with `--report=termination`.
 fn advice(program: &str, flags: &[&str]) -> String {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let out = common::command(env!("CARGO_BIN_EXE_oofc"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args(["check", &format!("tests/termination/{program}"), "--color=never", "--report=termination"])
         .args(flags)

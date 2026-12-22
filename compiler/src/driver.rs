@@ -31,6 +31,7 @@ use crate::datastructures::symbols::SymbolTable;
 use crate::passes::type_checker::{check_program_with, collect_symbols, lint_program};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
+use crate::utils::core_dumps::no_core_dump;
 use crate::utils::items::item_path;
 use crate::testing;
 use crate::utils::timing;
@@ -878,7 +879,9 @@ pub fn main_run(args: &[String]) -> i32 {
     if built != 0 {
         return built;
     }
-    let status = std::process::Command::new(&exe).args(&argv[1..]).status();
+    // a panic aborts the program; its message and trace are on stderr already, a core dump would add nothing
+    let mut program = std::process::Command::new(&exe);
+    let status = no_core_dump(&mut program).args(&argv[1..]).status();
     let _ = std::fs::remove_file(&exe);
     match status {
         Ok(status) => exit_status(status),

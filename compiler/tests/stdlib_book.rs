@@ -10,11 +10,10 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use oof::driver::{Options, compile};
 use oof::passes::resolver::Library;
-use oof::utils::core_dumps::disable_core_dumps;
 
 /// The standard input of every example: two lines, for the examples that read input.
 const EXAMPLE_STDIN: &str = "Ada\nAlan\n";
@@ -82,7 +81,6 @@ fn examples(markdown: &str) -> Vec<Example> {
 
 #[test]
 fn the_examples_compile_and_print_what_the_book_shows() {
-    disable_core_dumps();
     let root = common::target_tmp().join("stdlib-book");
     let mut failures = Vec::new();
     let mut count = 0;
@@ -107,7 +105,7 @@ fn the_examples_compile_and_print_what_the_book_shows() {
                 }
                 Ok(_) => {}
             }
-            let mut child = Command::new(&exe)
+            let mut child = common::command(&exe)
                 .current_dir(&dir)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())

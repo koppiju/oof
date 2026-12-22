@@ -5,7 +5,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// The directory of the executables built by these tests.
 fn out_dir() -> PathBuf {
@@ -17,7 +16,7 @@ fn out_dir() -> PathBuf {
 /// Builds `src` (a path relative to the crate, as the trace prints it) into `exe` with `flags`, runs it and returns
 /// its standard error, after checking that it panicked.
 fn panic_output(src: &Path, exe: &Path, flags: &[&str]) -> String {
-    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let built = common::command(env!("CARGO_BIN_EXE_oofc"))
         .arg("build")
         .arg(src)
         .arg("-o")
@@ -26,8 +25,7 @@ fn panic_output(src: &Path, exe: &Path, flags: &[&str]) -> String {
         .output()
         .expect("failed to run the compiler");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    oof::utils::core_dumps::disable_core_dumps();
-    let run = Command::new(exe).output().expect("failed to run the program");
+    let run = common::command(exe).output().expect("failed to run the program");
     assert!(!run.status.success(), "the program panics");
     String::from_utf8_lossy(&run.stderr).into_owned()
 }
@@ -121,13 +119,13 @@ u8 main() {
 #[test]
 fn a_caught_error_reads_its_trace() {
     let exe = out_dir().join("errors_trace_caught");
-    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let built = common::command(env!("CARGO_BIN_EXE_oofc"))
         .args(["build", "tests/programs/errors_trace_caught.oof", "-o"])
         .arg(&exe)
         .output()
         .expect("failed to run the compiler");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let run = Command::new(&exe).output().expect("failed to run the program");
+    let run = common::command(&exe).output().expect("failed to run the program");
     let expected = "\
 BAD_CHAR:
 raised at tests/programs/errors_trace_caught.oof:9:29 in digit
@@ -145,13 +143,13 @@ raised at tests/programs/errors_trace_caught.oof:9:29 in digit
 #[test]
 fn a_caught_value_error_reads_its_trace() {
     let exe = out_dir().join("errors_trace_values");
-    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let built = common::command(env!("CARGO_BIN_EXE_oofc"))
         .args(["build", "tests/programs/errors_trace_values.oof", "-o"])
         .arg(&exe)
         .output()
         .expect("failed to run the compiler");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let run = Command::new(&exe).output().expect("failed to run the program");
+    let run = common::command(&exe).output().expect("failed to run the program");
     let trace = "\
 raised at tests/programs/errors_trace_values.oof:13:29 in digit
 forwarded at tests/programs/errors_trace_values.oof:19:42 in number

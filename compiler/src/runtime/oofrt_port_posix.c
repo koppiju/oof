@@ -18,6 +18,7 @@
 
 #if defined(__linux__)
 #include <linux/futex.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 /* declared here as well: <unistd.h> declares it only with _DEFAULT_SOURCE, which a header included before the
  * runtime (with `-include`) may have prevented */
@@ -74,7 +75,17 @@ void oofport_panic_write(const char *bytes, size_t len) {
     }
 }
 
-_Noreturn void oofport_abort(void) { abort(); }
+/* With `OOF_NO_CORE_DUMP` set (the test harnesses and `oofc test` set it for programs that may panic), the process
+ * is made non-dumpable before it aborts: the kernel then neither writes a core file nor starts the system's dump
+ * handler, even where the inherited core size limit cannot be set to the 1 byte that skips the handler. */
+_Noreturn void oofport_abort(void) {
+#if defined(__linux__)
+    if (getenv("OOF_NO_CORE_DUMP") != NULL) {
+        prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+#endif
+    abort();
+}
 
 /* ---- threads ----------------------------------------------------------------------------------------------- */
 

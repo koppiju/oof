@@ -5,7 +5,7 @@ mod common;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use oof::passes::codegen::{build_executable, build_executable_with, emit_c};
 use oof::datastructures::instrumentation::OwnershipRepr;
@@ -265,12 +265,10 @@ fn println(w: &mut World, b: &mut B, template: &str, values: Vec<Operand>) {
 
 fn have_cc() -> bool {
     let cc = std::env::var("CC").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "cc".into());
-    Command::new(cc).arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+    common::command(cc).arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
 }
 
 fn out_path(name: &str) -> PathBuf {
-    // the executables are run, and expected panics abort: no core dumps for them
-    oof::utils::core_dumps::disable_core_dumps();
     let dir = common::target_tmp().join("codegen");
     std::fs::create_dir_all(&dir).unwrap();
     dir.join(name)
@@ -287,7 +285,7 @@ fn run(world: &World, name: &str) -> Option<Output> {
     if let Err(e) = build_executable(&c, &exe) {
         panic!("{e}\n--- C source ---\n{c}");
     }
-    Some(Command::new(&exe).output().unwrap())
+    Some(common::command(&exe).output().unwrap())
 }
 
 /// Options of AddressSanitizer: leak detection, except on macOS, which has no LeakSanitizer (the option is a fatal
@@ -309,7 +307,7 @@ fn run_asan(world: &World, name: &str) -> Option<Output> {
             panic!("{e}\n--- C source ---\n{c}");
         }
     }
-    let output = Command::new(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();
+    let output = common::command(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();
     Some(output)
 }
 
@@ -593,7 +591,7 @@ fn missing_drop_is_detected_by_asan() {
     if build_executable_with(&w.c(), &exe, &["-fsanitize=address"]).is_err() {
         return;
     }
-    let o = Command::new(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();
+    let o = common::command(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();
     if stderr(&o).contains("LeakSanitizer does not work") {
         return;
     }

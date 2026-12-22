@@ -5,7 +5,7 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -63,7 +63,7 @@ impl Client {
 
     /// Starts the server and completes the `initialize` handshake, giving the settings `options`.
     fn start_with(options: Value) -> Client {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let mut child = common::command(env!("CARGO_BIN_EXE_oofc"))
             .arg("lsp")
             // the server writes the copies of the library sources there, not into the user's cache
             .env("XDG_CACHE_HOME", Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp-cache"))

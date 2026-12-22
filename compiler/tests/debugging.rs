@@ -9,7 +9,6 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 /// The directory of the test programs.
@@ -24,7 +23,7 @@ fn out_dir() -> PathBuf {
 
 /// Runs `oofc` with `args`: its exit code, stdout and stderr.
 fn oofc(args: &[&str]) -> (Option<i32>, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_oofc")).args(args).output().expect("failed to run the compiler");
+    let out = common::command(env!("CARGO_BIN_EXE_oofc")).args(args).output().expect("failed to run the compiler");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     (out.status.code(), text(&out.stdout), text(&out.stderr))
 }
@@ -45,7 +44,7 @@ fn debug_build(name: &str) -> PathBuf {
 /// Whether `program --version` runs (a debugger linked against a missing library does not); prints why a test is
 /// skipped otherwise.
 fn available(program: &str) -> bool {
-    let ok = Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success());
+    let ok = common::command(program).arg("--version").output().is_ok_and(|o| o.status.success());
     if !ok {
         eprintln!("note: `{program}` is missing or does not start; skipping");
     }
@@ -55,7 +54,7 @@ fn available(program: &str) -> bool {
 /// `llvm-dwarfdump` of the clang the LLVM backend uses (an older one may not read its DWARF 5), if there is one.
 fn dwarfdump() -> Option<PathBuf> {
     let clang = std::env::var("OOFC_CLANG").unwrap_or_else(|_| "clang".to_string());
-    let path = Command::new("sh").arg("-c").arg(format!("command -v {clang}")).output().ok()?;
+    let path = common::command("sh").arg("-c").arg(format!("command -v {clang}")).output().ok()?;
     let clang = PathBuf::from(String::from_utf8_lossy(&path.stdout).trim());
     let dump = clang.canonicalize().ok()?.parent()?.join("llvm-dwarfdump");
     if available(dump.to_str()?) { Some(dump) } else { None }
@@ -63,7 +62,7 @@ fn dwarfdump() -> Option<PathBuf> {
 
 /// The (file name, line) rows of the line tables of `exe`.
 fn line_rows(dump: &Path, exe: &Path) -> BTreeSet<(String, u32)> {
-    let out = Command::new(dump).arg("--debug-line").arg(exe).output().unwrap();
+    let out = common::command(dump).arg("--debug-line").arg(exe).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     let mut rows = BTreeSet::new();
     let (mut files, mut index): (Vec<(String, String)>, String) = (Vec::new(), String::new());
@@ -102,7 +101,7 @@ fn the_line_table_maps_the_code_to_the_oof_lines() {
 fn the_variables_have_their_names_and_oof_types() {
     let Some(dump) = dwarfdump() else { return };
     let exe = debug_build("locals");
-    let out = Command::new(&dump).args(["--debug-info", "--name=name", "--name=nums", "--name=maybe", "--name=p"])
+    let out = common::command(&dump).args(["--debug-info", "--name=name", "--name=nums", "--name=maybe", "--name=p"])
         .args(["--name=s", "--name=xs", "--name=total"])
         .arg(&exe)
         .output()
@@ -117,7 +116,7 @@ fn the_variables_have_their_names_and_oof_types() {
         });
         assert!(declared, "`{variable}` of type `{ty}` is not described:\n{text}");
     }
-    let types = Command::new(&dump).args(["--debug-info", "--name=Shape", "-c"]).arg(&exe).output().unwrap();
+    let types = common::command(&dump).args(["--debug-info", "--name=Shape", "-c"]).arg(&exe).output().unwrap();
     let shape = String::from_utf8_lossy(&types.stdout);
     for part in ["\"tag\"", "\"u\""] {
         assert!(shape.contains(part), "the enum lacks {part}:\n{shape}");
@@ -135,7 +134,7 @@ fn debug_information_changes_neither_the_program_nor_the_report() {
             args.extend(flags);
             let (code, report, stderr) = oofc(&args);
             assert_eq!(code, Some(0), "{program} {flags:?}: {stderr}");
-            let out = Command::new(&exe).output().unwrap();
+            let out = common::command(&exe).output().unwrap();
             (without_stack_bytes(&report), out.status.code(), out.stdout)
         };
         let plain = run(&["--backend=llvm"], "llvm");
@@ -188,7 +187,7 @@ fn the_formatters_show_oof_values() {
     if !available("python3") {
         return;
     }
-    let out = Command::new("python3")
+    let out = common::command("python3")
         .args(["-B", "-m", "unittest", "-q", "test_oof_core"])
         .current_dir("src/runtime/debug")
         .output()
@@ -203,7 +202,7 @@ fn support_dir() -> String {
 
 /// Runs lldb in batch mode on `exe` with the oof support and the commands `commands`; its output.
 fn lldb(exe: &Path, commands: &[&str]) -> String {
-    let mut cmd = Command::new("lldb");
+    let mut cmd = common::command("lldb");
     cmd.arg("-b").arg("-o").arg(format!("command script import \"{}/oof_lldb.py\"", support_dir()));
     for c in commands {
         cmd.arg("-o").arg(c);
@@ -238,7 +237,7 @@ fn lldb_stops_at_the_oof_line_of_a_failed_check() {
 
 /// Runs gdb in batch mode on `exe` with the oof support and the commands `commands`; its output.
 fn gdb(exe: &Path, commands: &[&str]) -> String {
-    let mut cmd = Command::new("gdb");
+    let mut cmd = common::command("gdb");
     cmd.args(["-batch", "-nx", "-ex"]).arg(format!("source {}/oof_gdb.py", support_dir()));
     for c in commands {
         cmd.arg("-ex").arg(c);

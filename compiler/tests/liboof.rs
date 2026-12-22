@@ -12,7 +12,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use oof::datastructures::instrumentation::{
     EntryKind, Report, StaticCategories, StaticCategory, StaticDecl, StaticMode, StaticOrigin,
@@ -29,7 +29,6 @@ use oof::datastructures::library::{LibraryFns, PreludeModules};
 use oof::passes::resolver::{DiskSources, Layer, Library};
 use oof::passes::type_checker::{SymbolDocs, lint_modules};
 use oof::utils::diag::plain;
-use oof::utils::core_dumps::disable_core_dumps;
 
 /// The programs that exercise the library: the module tests and the examples.
 fn library_programs() -> Vec<PathBuf> {
@@ -315,7 +314,6 @@ fn library_bookkeeping_serves_only_the_programs_checks() {
 
 /// Builds the program `source` (named `name`) into the test directory and returns the executable.
 fn build_program(name: &str, source: &str) -> PathBuf {
-    disable_core_dumps();
     let dir = common::target_tmp();
     let src = dir.join(format!("liboof-{name}.oof"));
     std::fs::write(&src, source).unwrap();
@@ -326,7 +324,6 @@ fn build_program(name: &str, source: &str) -> PathBuf {
 
 /// Builds the example `name` of the directory `examples/<group>` into the test directory and returns the executable.
 fn build_example(group: &str, name: &str) -> PathBuf {
-    disable_core_dumps();
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(group).join(format!("{name}.oof"));
     // tests that build the same example run at the same time: each build gets a directory of its own
     static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -341,7 +338,7 @@ fn build_example(group: &str, name: &str) -> PathBuf {
 #[test]
 fn programs_see_their_arguments_and_environment() {
     let exe = build_example("liboof", "env");
-    let out = Command::new(&exe).args(["one", "two words"]).env("HOME", "/somewhere").output().unwrap();
+    let out = common::command(&exe).args(["one", "two words"]).env("HOME", "/somewhere").output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.starts_with("3 arguments\n"), "{stdout}");
@@ -349,20 +346,20 @@ fn programs_see_their_arguments_and_environment() {
     assert!(stdout.contains("HOME = /somewhere\n"), "{stdout}");
     let cwd = std::env::current_dir().unwrap();
     assert!(stdout.contains(&format!("current directory: {}\n", cwd.display())), "{stdout}");
-    let out = Command::new(&exe).env_remove("HOME").output().unwrap();
+    let out = common::command(&exe).env_remove("HOME").output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("HOME is not set\n"));
 }
 
 #[test]
 fn cat_copies_standard_input_and_files() {
     let exe = build_example("liboof", "cat");
-    let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut child = common::command(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     common::write_input(&mut child, b"line one\nline two\n").unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "line one\nline two\n");
     let file = common::target_tmp().join("liboof-cat-input.txt");
     std::fs::write(&file, "from a file\n").unwrap();
-    let out = Command::new(&exe).arg(&file).arg("/no/such/file").output().unwrap();
+    let out = common::command(&exe).arg(&file).arg("/no/such/file").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "from a file\n");
     assert_eq!(String::from_utf8_lossy(&out.stderr), "cat: /no/such/file: NotFound\n");
     assert_eq!(out.status.code(), Some(1));
@@ -387,14 +384,14 @@ fn wc_counts_lines_words_and_bytes() {
     let exe = build_example("liboof", "wc");
     let file = common::target_tmp().join("liboof-wc-input.txt");
     std::fs::write(&file, "one two\nthree\n\nfour five six\n").unwrap();
-    let out = Command::new(&exe).arg(&file).output().unwrap();
+    let out = common::command(&exe).arg(&file).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), format!("      4       6      29 {}\n", file.display()));
 }
 
 #[test]
 fn read_line_reads_one_line_at_a_time() {
     let exe = build_example("liboof", "greet");
-    let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut child = common::command(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     common::write_input(&mut child, b"Ada\r\n\nBob\nlast without newline").unwrap();
     let out = child.wait_with_output().unwrap();
     let expected = "name? hello, Ada!\nname? name? hello, Bob!\nname? hello, last without newline!\nname? \n3 greeted\n";
@@ -410,7 +407,7 @@ fn eprintln_formats_like_println() {
         "use std.io\nu8 main() {\n    n := 6\n    io::print(\"out \")\n    io::eprintln(f\"n = {n * 7:>4}\")\n    \
          io::eprint(true)\n    io::println(\"done\")\n    0\n}\n",
     );
-    let out = Command::new(&exe).output().unwrap();
+    let out = common::command(&exe).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stderr), "n =   42\ntrue");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "out done\n");
 }
@@ -426,6 +423,6 @@ fn programs_contain_only_the_library_functions_they_use() {
     for unused in ["/* io::Reader::read_line */", "/* str::<impl>::split */", "/* console::read */", "/* str::<impl>::parse_u64 */"] {
         assert!(!c.contains(unused), "{unused} is emitted although nothing calls it");
     }
-    let out = Command::new(&exe).output().unwrap();
+    let out = common::command(&exe).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "x");
 }

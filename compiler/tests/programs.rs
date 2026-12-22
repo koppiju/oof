@@ -17,14 +17,12 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
 use oof::datastructures::layout::{Metadata, MirrorTier};
 use oof::driver::{Backend, compile, Options};
 use oof::passes::report;
-use oof::utils::core_dumps::disable_core_dumps;
 
 #[derive(Debug, Default)]
 struct Directives {
@@ -135,7 +133,7 @@ fn run_exe(exe: &Path, stdin: &str) -> Result<std::process::Output, String> {
     use std::process::Stdio;
     let cannot = |e: std::io::Error| format!("cannot run {}: {e}", exe.display());
     let cwd = ScratchDir::for_run(exe);
-    let mut child = Command::new(exe)
+    let mut child = common::command(exe)
         .current_dir(&cwd.0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -148,7 +146,6 @@ fn run_exe(exe: &Path, stdin: &str) -> Result<std::process::Output, String> {
 
 /// Compiles `path` with the given options into `exe` and runs it with the standard input `stdin`.
 fn build_and_run(path: &Path, exe: &Path, options: Options, stdin: &str) -> Result<std::process::Output, String> {
-    disable_core_dumps();
     compile(path, Some(exe), options).map_err(|errs| format!("compilation failed:\n{}", errs.join("\n")))?;
     run_exe(exe, stdin)
 }
@@ -176,8 +173,6 @@ const LLVM_UNSUPPORTED: &str = "not yet supported by the LLVM backend";
 
 fn run_program(path: &Path, lowering: Lowering) -> Result<(), String> {
     let Lowering { repr, metadata, mirrors, backend } = lowering;
-    // expected panics abort: no core dumps for them
-    disable_core_dumps();
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
@@ -356,7 +351,7 @@ const LLVM_SKIPPED: &str = "tests/programs/llvm_skipped.txt";
 /// rewrites the list. Skipped if clang cannot be run.
 #[test]
 fn programs_llvm() {
-    if std::process::Command::new("clang").arg("--version").output().is_err() {
+    if common::command("clang").arg("--version").output().is_err() {
         eprintln!("skipping: clang cannot be run");
         return;
     }
@@ -456,7 +451,6 @@ fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
 /// otherwise than their `//@ panic` / `//@ exit` directives expect or whose stderr mentions `sanitizer`, or `None` if
 /// the C compiler cannot build with the sanitizer.
 fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(&str, &str)]) -> Option<Vec<String>> {
-    disable_core_dumps();
     let out_dir = common::target_tmp().join(format!("programs-{}", sanitizer.to_lowercase()));
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut failures = Vec::new();
@@ -470,7 +464,7 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
         };
         for mode in modes {
             let exe = out_dir.join(format!("{name}.{mode}"));
-            let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            let built = common::command(env!("CARGO_BIN_EXE_oofc"))
                 .env("OOFC_CFLAGS", cflags)
                 .arg("build")
                 .arg(f)
@@ -487,7 +481,7 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
             }
             let cwd = ScratchDir::for_run(&exe);
             let run =
-                Command::new(&exe).current_dir(&cwd.0).envs(env.iter().copied()).output().expect("run the program");
+                common::command(&exe).current_dir(&cwd.0).envs(env.iter().copied()).output().expect("run the program");
             let stderr = String::from_utf8_lossy(&run.stderr);
             // a program that is expected to panic or to exit with a status fails as expected
             let expected = match &d.panic {

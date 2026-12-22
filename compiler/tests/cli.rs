@@ -1,13 +1,12 @@
 mod common;
 
-use std::process::Command;
 
 /// An unknown command, or a command without its file, is a usage error: the synopsis is printed and the exit code
 /// is 2.
 #[test]
 fn unknown_commands_print_the_usage() {
     for args in [&[][..], &["run"], &["program.oof"]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let out = common::command(env!("CARGO_BIN_EXE_oofc"))
             .args(args)
             .output()
             .expect("failed to run the compiler");
@@ -27,7 +26,7 @@ fn run_interprets_or_builds_and_passes_the_arguments() {
                a := env::arg(i) else \"\"\n        io::println(f\"{a}\")\n    }\n    env::arg_count() as u8\n}\n";
     std::fs::write(&file, src).unwrap();
     let run = |interpret: bool| {
-        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let out = common::command(env!("CARGO_BIN_EXE_oofc"))
             .arg("run")
             .arg(&file)
             .args(interpret.then_some("--interpret"))
@@ -46,7 +45,7 @@ fn build_accepts_the_ownership_representations() {
     let out_dir = common::target_tmp().join("cli");
     std::fs::create_dir_all(&out_dir).unwrap();
     let build = |repr: &str| {
-        Command::new(env!("CARGO_BIN_EXE_oofc"))
+        common::command(env!("CARGO_BIN_EXE_oofc"))
             .args(["build", "tests/programs/ownership_parents.oof", "-o"])
             .arg(out_dir.join(format!("ownership_parents_{repr}")))
             .arg(format!("--ownership-repr={repr}"))
@@ -65,7 +64,7 @@ fn build_accepts_the_ownership_representations() {
 #[test]
 fn check_static_applies_static_mode_to_the_whole_program() {
     let check = |file: &str, flag: Option<&str>| {
-        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let out = common::command(env!("CARGO_BIN_EXE_oofc"))
             // (without the object invariants, which prove the lifetime checks of `dlist.oof`)
             .args(["check", &format!("tests/programs/{file}"), "--no-object-invariants"])
             .args(flag)
@@ -89,7 +88,7 @@ fn check_static_applies_static_mode_to_the_whole_program() {
 #[test]
 fn check_strict_forbids_implicit_checks_and_allows_assume() {
     let check = |file: &str, flag: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let out = common::command(env!("CARGO_BIN_EXE_oofc"))
             .args(["check", &format!("tests/programs/{file}"), flag, "--diagnostics=plain", "--no-object-invariants"])
             .output()
             .expect("failed to run the compiler");
@@ -237,7 +236,7 @@ fn linear_errors_label_the_unconsuming_branch() {
 
 /// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.
 fn check_with(file: &std::path::Path, flags: &[&str]) -> (Option<i32>, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let out = common::command(env!("CARGO_BIN_EXE_oofc"))
         .arg("check")
         .arg(file)
         .args(flags)
@@ -336,14 +335,13 @@ fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
     let dir = common::target_tmp().join("no_cycle_checks");
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("header_layout_parent");
-    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let built = common::command(env!("CARGO_BIN_EXE_oofc"))
         .args(["build", "tests/programs/header_layout_parent.oof", "--no-cycle-checks", "-o"])
         .arg(&exe)
         .output()
         .expect("failed to run the compiler");
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    oof::utils::core_dumps::disable_core_dumps();
-    let run = Command::new(&exe).output().expect("failed to run the program");
+    let run = common::command(&exe).output().expect("failed to run the program");
     assert_eq!(String::from_utf8_lossy(&run.stdout), std::fs::read_to_string("tests/programs/header_layout_parent.stdout").unwrap());
 }
 
@@ -367,7 +365,7 @@ fn ownership_counts(repr: &str) -> [u64; 3] {
     )
     .unwrap();
     let exe = out_dir.join(format!("ownership_labels_{repr}"));
-    let build = Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let build = common::command(env!("CARGO_BIN_EXE_oofc"))
         .args(["build", "tests/programs/ownership_labels.oof", "-o"])
         .arg(&exe)
         .arg(format!("--ownership-repr={repr}"))
@@ -375,8 +373,7 @@ fn ownership_counts(repr: &str) -> [u64; 3] {
         .output()
         .expect("failed to run the compiler");
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
-    oof::utils::core_dumps::disable_core_dumps();
-    let run = Command::new(&exe).output().expect("failed to run the program");
+    let run = common::command(&exe).output().expect("failed to run the program");
     let stderr = String::from_utf8_lossy(&run.stderr);
     let line = stderr.lines().find_map(|l| l.strip_prefix("counts ")).expect("the counts are printed");
     let counts: Vec<u64> = line.split(' ').map(|n| n.parse().unwrap()).collect();
@@ -403,7 +400,7 @@ fn the_ownership_measurement_hooks_count_checks_and_bookkeeping() {
 #[test]
 fn the_descent_removes_the_ownership_bookkeeping_from_the_report() {
     let report = |repr: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let out = common::command(env!("CARGO_BIN_EXE_oofc"))
             .args(["check", "tests/programs/ownership_labels.oof", "--report=json"])
             .arg(format!("--ownership-repr={repr}"))
             .output()
@@ -427,7 +424,7 @@ fn build_program(name: &str, flags: &[&str]) -> (Option<i32>, String, String) {
 /// Like [`build_program`], with the C compiler `cc` (`$CC`) if given; the executable is
 /// [`program_executable`]`(name, flags, cc)`.
 fn build_program_with(name: &str, flags: &[&str], cc: Option<&str>) -> (Option<i32>, String, String) {
-    let mut build = Command::new(env!("CARGO_BIN_EXE_oofc"));
+    let mut build = common::command(env!("CARGO_BIN_EXE_oofc"));
     build.args(["build", &format!("tests/programs/{name}.oof"), "-o"]);
     build.arg(program_executable(name, flags, cc)).args(flags);
     if let Some(cc) = cc {
@@ -508,7 +505,7 @@ fn static_stack_forbids_stack_checks() {
 /// keeps the checks of its functions, so that one with large frames panics instead of overflowing the stack.
 #[test]
 fn without_frame_sizes_recursions_keep_their_checks() {
-    if Command::new("clang").arg("--version").output().is_err() {
+    if common::command("clang").arg("--version").output().is_err() {
         return;
     }
     let (name, flags, cc) = ("stack_measure_large_frames", ["--report", "--diagnostics=plain"], Some("clang"));
@@ -517,7 +514,7 @@ fn without_frame_sizes_recursions_keep_their_checks() {
     let entry = "`sum` calls itself; `s.toks.len - s.at` bounds how deep the recursion goes, but the frame sizes are \
                  unknown for this C compiler";
     assert!(report.contains(entry), "{report}");
-    let run = Command::new(program_executable(name, &flags, cc)).output().expect("the program runs");
+    let run = common::command(program_executable(name, &flags, cc)).output().expect("the program runs");
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(stderr.contains("runtime check P0001 in sum failed: the stack is exhausted"), "{:?}: {stderr}", run.status);
 }
@@ -527,7 +524,7 @@ fn without_frame_sizes_recursions_keep_their_checks() {
 /// that rely on that, and a build with clang keeps them.
 #[test]
 fn check_assumes_frame_sizes_where_a_build_with_clang_keeps_the_checks() {
-    if Command::new("clang").arg("--version").output().is_err() {
+    if common::command("clang").arg("--version").output().is_err() {
         return;
     }
     let summary = |out: &std::process::Output| {
@@ -535,7 +532,7 @@ fn check_assumes_frame_sizes_where_a_build_with_clang_keeps_the_checks() {
         report["summary"].clone()
     };
     let program = "tests/programs/stack_bounded_recursion.oof";
-    let check = Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let check = common::command(env!("CARGO_BIN_EXE_oofc"))
         .args(["check", program, "--report=json"])
         .env("CC", "clang")
         .output()
@@ -581,7 +578,7 @@ fn stack_checks_need_no_setup_before_main() {
     let c = std::fs::read_to_string(exe.with_extension("c.d").join("stack_mutual_recursion.c")).unwrap();
     assert!(c.contains("OOFRT_STACK_CHECK("), "the program has a stack check");
     assert!(c.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
-    let run = Command::new(&exe).output().expect("the program runs");
+    let run = common::command(&exe).output().expect("the program runs");
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true true false\n");
 }
 
@@ -594,7 +591,6 @@ fn stack_checks_keep_the_computed_reserve() {
     if !stack_bounds_available() {
         return;
     }
-    oof::utils::core_dumps::disable_core_dumps();
     let dir = common::target_tmp().join("cli-stack-reserve");
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("large_frame.oof");
@@ -606,7 +602,7 @@ fn stack_checks_keep_the_computed_reserve() {
     std::fs::write(&src, program).unwrap();
     for cflags in ["", "-O2"] {
         let exe = dir.join(format!("large_frame{cflags}"));
-        let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let built = common::command(env!("CARGO_BIN_EXE_oofc"))
             .env("OOFC_CFLAGS", cflags)
             .arg("build")
             .arg(&src)
@@ -622,7 +618,7 @@ fn stack_checks_keep_the_computed_reserve() {
             .and_then(|(bytes, _)| bytes.parse().ok())
             .unwrap_or_else(|| panic!("{cflags}: no reserve in {stderr}"));
         assert!(reserve > 64 * 1024, "{cflags}: the frame of `leaf` is smaller than the default reserve: {reserve}");
-        let run = Command::new(&exe).output().expect("the program runs");
+        let run = common::command(&exe).output().expect("the program runs");
         assert_eq!(String::from_utf8_lossy(&run.stdout), "100\n", "{cflags}");
         let stderr = String::from_utf8_lossy(&run.stderr);
         let stopped = stderr.contains("check P0001 in down failed: the stack is exhausted");
@@ -638,7 +634,7 @@ fn test_runs_each_test_function() {
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("tests.oof");
     std::fs::write(&src, "@test\nu0 passes() {}\n@test\nu0 panics() { oof::STOP!! }\n@test\nu0 passes_too() {}\n").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_oofc")).args(["test"]).arg(&src).output().expect("failed to run the compiler");
+    let out = common::command(env!("CARGO_BIN_EXE_oofc")).args(["test"]).arg(&src).output().expect("failed to run the compiler");
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.starts_with("running 3 tests\ntest passes ... ok\ntest panics ... FAILED\ntest passes_too ... ok\n"), "{text}");
@@ -702,7 +698,7 @@ fn test_parameterized(dir: &str, args: &[&str]) -> (Option<i32>, String) {
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("tests.oof");
     std::fs::write(&src, PARAMETERIZED).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_oofc")).arg("test").arg(&src).args(args).output().unwrap();
+    let out = common::command(env!("CARGO_BIN_EXE_oofc")).arg("test").arg(&src).args(args).output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("error"), "{stderr}");
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
@@ -782,7 +778,7 @@ fn sut_program(dir: &str, main: &str, args: &[&str]) -> (Option<i32>, String, St
     let src = dir.join("main.oof");
     std::fs::write(&src, main).unwrap();
     let args: Vec<String> = args.iter().map(|a| a.replace("{main}", &src.to_string_lossy())).collect();
-    let out = Command::new(env!("CARGO_BIN_EXE_oofc")).args(&args).output().unwrap();
+    let out = common::command(env!("CARGO_BIN_EXE_oofc")).args(&args).output().unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     (out.status.code(), text(&out.stdout), text(&out.stderr))
 }
@@ -843,7 +839,7 @@ fn warnings_fail_the_build_only_with_warnings_error() {
     let src = dir.join("unused.oof");
     std::fs::write(&src, "u8 main() {\n    x := 1\n    0\n}\n").unwrap();
     let check = |flag: Option<&str>| {
-        let out = Command::new(env!("CARGO_BIN_EXE_oofc")).arg("check").arg(&src).args(flag).arg("--diagnostics=plain").output().unwrap();
+        let out = common::command(env!("CARGO_BIN_EXE_oofc")).arg("check").arg(&src).args(flag).arg("--diagnostics=plain").output().unwrap();
         (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (code, stderr) = check(None);
@@ -857,7 +853,7 @@ fn warnings_fail_the_build_only_with_warnings_error() {
 /// Builds the test program `name` into `out` with the runtime cache setting `cache` (the value of `OOFC_RT_CACHE`)
 /// and the extra C flags `cflags`; returns the stderr of the compiler, after checking that the build succeeded.
 fn build_with_cache(name: &str, out: &std::path::Path, cache: &str, cflags: &str) -> String {
-    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let built = common::command(env!("CARGO_BIN_EXE_oofc"))
         .args(["build", &format!("tests/programs/{name}.oof"), "-o"])
         .arg(out)
         .env("OOFC_RT_CACHE", cache)
@@ -901,7 +897,7 @@ fn the_runtime_is_compiled_once_into_the_cache() {
     let second = build_with_cache("stack_bounded_recursion", &dir.join("b"), cache_var, "");
     assert_eq!(cache_entries(&cache), entries, "a hit compiles nothing");
     assert_eq!(stack(&second), stack(&first));
-    let run = Command::new(dir.join("b")).output().expect("run the program");
+    let run = common::command(dir.join("b")).output().expect("run the program");
     assert!(run.status.success());
 
     build_with_cache("stack_bounded_recursion", &dir.join("c"), cache_var, "-DOOF_CACHE_TEST");
@@ -920,7 +916,7 @@ fn the_generated_c_is_the_same_in_every_build() {
     let dir = common::target_tmp().join("cli-deterministic-c");
     let _ = std::fs::remove_dir_all(&dir);
     let c_of = |name: &str| {
-        let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let built = common::command(env!("CARGO_BIN_EXE_oofc"))
             .args(["build", "tests/programs/user_json.oof", "-o"])
             .arg(dir.join(name))
             .output()
@@ -944,7 +940,7 @@ fn the_report_and_the_invariant_trace_are_the_same_in_every_run() {
     for name in programs {
         let path = format!("tests/programs/{name}.oof");
         let run = || {
-            let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            let out = common::command(env!("CARGO_BIN_EXE_oofc"))
                 .args(["check", "--report=json", &path])
                 .env("OOFC_TRACE_INVARIANTS", "1")
                 .output()
@@ -971,7 +967,7 @@ fn the_c_code_may_be_split_into_units() {
     let _ = std::fs::remove_dir_all(&dir);
     let exe = dir.join("tls");
     let build = |units: &str| {
-        let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        let built = common::command(env!("CARGO_BIN_EXE_oofc"))
             .args(["build", "tests/programs/concurrency_tls_globals.oof", "-o"])
             .arg(&exe)
             .env("OOFC_C_UNITS", units)
@@ -979,7 +975,7 @@ fn the_c_code_may_be_split_into_units() {
             .expect("failed to run the compiler");
         let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
         assert!(built.status.success(), "{stderr}");
-        let run = Command::new(&exe).output().expect("the program runs");
+        let run = common::command(&exe).output().expect("the program runs");
         assert!(run.status.success());
         (String::from_utf8_lossy(&run.stdout).into_owned(), stderr)
     };
@@ -1014,10 +1010,10 @@ fn dependencies_are_given_with_dep() {
     std::fs::write(dir.join("greet/src/words.oof"), "pub [char] HELLO = \"Hello\"\n").unwrap();
     let main = "use dep.greet\n\n@test\nu0 greets() { greet::hello() }\n\nu8 main() {\n    greet::hello()\n    0\n}\n";
     std::fs::write(dir.join("app/main.oof"), main).unwrap();
-    let oofc = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_oofc")).args(args).current_dir(&dir).output().unwrap();
+    let oofc = |args: &[&str]| common::command(env!("CARGO_BIN_EXE_oofc")).args(args).current_dir(&dir).output().unwrap();
     let out = oofc(&["build", "app/main.oof", "-o", "app/main", "--dep", "greet=greet"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let run = Command::new(dir.join("app/main")).output().unwrap();
+    let run = common::command(dir.join("app/main")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout), "Hello!\n");
     let out = oofc(&["test", "app/main.oof", "--dep=greet=greet"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -1041,11 +1037,11 @@ fn native_libraries_are_given_with_link_lib() {
     let main = "use std.io\n\nextern \"C\" {\n    @noescape u64 crc32(u64 crc, #u8 buf, u32 len)\n}\n\n\
                 u8 main() {\n    text := \"hello\"\n    io::println(f\"{unsafe crc32(0, (text as #char) as #u8, 5)}\")\n    0\n}\n";
     std::fs::write(dir.join("main.oof"), main).unwrap();
-    let oofc = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_oofc")).args(args).current_dir(&dir).output().unwrap();
+    let oofc = |args: &[&str]| common::command(env!("CARGO_BIN_EXE_oofc")).args(args).current_dir(&dir).output().unwrap();
     for backend in ["--backend=c", "--backend=llvm"] {
         let out = oofc(&["build", "main.oof", "-o", "crc", backend, "--link-lib", "z", "--link-search=/usr/lib"]);
         assert!(out.status.success(), "{backend}: {}", String::from_utf8_lossy(&out.stderr));
-        let run = Command::new(dir.join("crc")).output().unwrap();
+        let run = common::command(dir.join("crc")).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&run.stdout), "907060870\n", "{backend}");
     }
     let out = oofc(&["build", "main.oof", "-o", "crc", "--link-lib=z", "--link-lib", "oof_no_such_library"]);

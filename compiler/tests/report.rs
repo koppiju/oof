@@ -83,7 +83,7 @@ fn check_output(program: &str, args: &[&str]) -> (String, String) {
 
 /// [`check_output`] with the environment variables `env` set.
 fn check_output_with(program: &str, args: &[&str], env: &[(&str, &str)]) -> (String, String) {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_oofc"))
+    let out = common::command(env!("CARGO_BIN_EXE_oofc"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args(["check", &format!("tests/programs/{program}"), "--color=never", "--no-object-invariants"])
         .args(args)

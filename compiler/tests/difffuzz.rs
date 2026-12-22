@@ -3,7 +3,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn tool_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/fuzz")
@@ -11,7 +11,7 @@ fn tool_dir() -> PathBuf {
 
 /// Runs `python3` with `args` in the tool's directory, or returns `None` if there is no `python3`.
 fn python(args: &[&str]) -> Option<Output> {
-    match Command::new("python3").args(args).current_dir(tool_dir()).env("PYTHONDONTWRITEBYTECODE", "1").output() {
+    match common::command("python3").args(args).current_dir(tool_dir()).env("PYTHONDONTWRITEBYTECODE", "1").output() {
         Ok(out) => Some(out),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             eprintln!("python3 not found: the fuzzer's tests are skipped");

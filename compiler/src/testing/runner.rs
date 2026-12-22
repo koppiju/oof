@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::passes::codegen;
+use crate::utils::core_dumps::no_core_dump;
 
 /// How long the runner may overrun its budget before it is killed (the last run is stopped by its own timer).
 const GRACE: Duration = Duration::from_millis(500);
@@ -63,6 +64,8 @@ impl Executable {
     pub fn run(&self, probe: usize, inputs: &[Vec<i128>], timeout: Duration, budget: Duration) -> Vec<Outcome> {
         let Some(arity) = inputs.first().map(Vec::len) else { return Vec::new() };
         let mut cmd = Command::new(&self.exe);
+        // an input may make the function panic, which aborts: no core dump for it
+        no_core_dump(&mut cmd);
         if self.tests {
             cmd.env(CASES_VAR, "1");
         }
