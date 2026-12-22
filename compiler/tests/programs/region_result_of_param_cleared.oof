@@ -15,8 +15,7 @@ impl Queue {
     u0 mut.push(*mut Task task) { this.head = task }
 
     ?*mut Task mut.pop() {
-        if this.head == none { return none }
-        first := this.head?!
+        first := this.head else return none
         this.head = first.next
         first
     }
@@ -27,7 +26,7 @@ struct Scheduler(Queue ready, ?&mut Task last)
 impl Scheduler {
     // runs the first task for one time slice; false if there is none
     u1 mut.step() {
-        task := this.ready.pop()?!
+        task := this.ready.pop() else return false
         task.remaining -= 1
         if task.remaining <= 0 {
             this.last = none
@@ -50,8 +49,6 @@ i64 drain() {
 u8 main() {
     mut s := Scheduler(Queue(new Task(1, 2, none)), none)
     for _ in 0..2 { discard s.step() }
-    mut i64 last = 0
-    if some(t) = s.last { last = t.id }
-    io::println(f"last {last}, drained {drain()}")
+    io::println(f"last {s.last?.id else 0}, drained {drain()}")
     0
 }
