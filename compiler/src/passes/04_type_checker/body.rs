@@ -344,8 +344,8 @@ impl<'p> Checker<'p> {
                 let ret = self.resolve_inner(f.ret, default);
                 TyKind::Fn(FnTy { params, ret, ..f })
             }
-            TyKind::Fallible { value, errset } => {
-                TyKind::Fallible { value: self.resolve_inner(value, default), errset }
+            TyKind::Result { ok, err } => {
+                TyKind::Result { ok: self.resolve_inner(ok, default), err }
             }
             TyKind::Struct { def, args } => {
                 TyKind::Struct { def, args: args.iter().map(|a| self.resolve_inner(*a, default)).collect() }

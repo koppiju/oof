@@ -206,7 +206,7 @@ impl<'p> Checker<'p> {
                 _ => {}
             },
             // the success value of a fallible call
-            (TyKind::Fallible { value: p, .. }, _) => self.match_ty(p, actual, subst),
+            (TyKind::Result { ok: p, .. }, _) => self.match_ty(p, actual, subst),
             // `T` → `?T`
             (TyKind::Optional(p), _) => self.match_ty(p, actual, subst),
             _ => {}

@@ -362,7 +362,7 @@ pub enum ExprKind {
     Break { value: Option<ExprId> },
     Continue,
     /// a call of a fallible function handled at the call site (`docs/language-reference/src/errors.md`). `call` evaluates to the
-    /// call's outcome (type `Fallible { value, errset }`): a `Call` or `CallIndirect`, or the block that evaluates
+    /// call's outcome (type `Result { ok, err }`): a `Call` or `CallIndirect`, or the block that evaluates
     /// named arguments before it. On success, the value of the expression is `ok`: [`ExprKind::CallValue`],
     /// possibly converted to the type of the expression. On failure, `handler` runs.
     Handle { call: ExprId, ok: ExprId, handler: Handler },

@@ -160,7 +160,7 @@ impl Cx<'_> {
                 let cty = self.cty(dty);
                 match self.place_ty(&pc).map(|t| self.kind(t).clone()) {
                     Some(TyKind::Enum { .. }) => format!("{dst} = ({cty})({}).tag;", pc.expr),
-                    Some(TyKind::Fallible { .. }) => format!("{dst} = ({cty})({}).err;", pc.expr),
+                    Some(TyKind::Result { .. }) => format!("{dst} = ({cty})({}).err;", pc.expr),
                     Some(TyKind::Optional(_)) => {
                         let t = self.place_ty(&pc).unwrap();
                         let e = self.is_some_expr(t, &pc.expr);

@@ -211,11 +211,10 @@ impl<'p> Checker<'p> {
         self.enter_fn(def);
         let sig = &f.sig;
         let params = self.param_sigs(sig, is_extern);
-        let ret = match self.opaque_ret_param(def) {
-            Some(param) => param,
-            None => self.lower_ty(&sig.ret),
+        let (ret, errset) = match self.opaque_ret_param(def) {
+            Some(param) => (param, self.lower_error_type(sig.errset.as_ref())),
+            None => self.lower_return(&sig.ret, sig.errset.as_ref()),
         };
-        let errset = self.lower_error_type(sig.errset.as_ref());
         if is_extern {
             if errset.is_some() {
                 let d = self

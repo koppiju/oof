@@ -28,7 +28,7 @@ use crate::passes::mir_build::successors;
 /// The fallible functions of the program that cannot fail (see the module documentation).
 pub(crate) fn failure_free(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
     let defs = sorted_defs(bodies);
-    let fallible = |d: &DefId| matches!(rel.tcx.kind(bodies[d].local(RETURN_PLACE).ty), TyKind::Fallible { .. });
+    let fallible = |d: &DefId| matches!(rel.tcx.kind(bodies[d].local(RETURN_PLACE).ty), TyKind::Result { .. });
     let mut free: HashSet<DefId> = defs.iter().copied().filter(fallible).collect();
     loop {
         let failing: Vec<DefId> = defs

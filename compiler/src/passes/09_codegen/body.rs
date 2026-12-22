@@ -144,7 +144,7 @@ impl Cx<'_> {
             let _ = writeln!(out, "    OOFRT_STACK_CHECK(&{site});");
         }
         // the result of a fallible function is a success until a failure is assigned (see `mir::RETURN_PLACE`)
-        if let TyKind::Fallible { .. } = self.kind(body.local(RETURN_PLACE).ty) {
+        if let TyKind::Result { .. } = self.kind(body.local(RETURN_PLACE).ty) {
             let _ = writeln!(out, "    {}.err = 0;", local_expr(&f, RETURN_PLACE));
         }
         for k in 0..body.pinned.len() {

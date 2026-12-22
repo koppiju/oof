@@ -1,7 +1,7 @@
 //! Error handling (book: `errors.md`): handled calls of fallible functions, throwing errors (`oof`) and panicking
 //! with them.
 //!
-//! A fallible function returns a `Fallible` result: its return place holds a success until a `Failure` is assigned
+//! A fallible function returns a `Result` result: its return place holds a success until a `Failure` is assigned
 //! to it. Failing (`oof`, forwarding with `!`) assigns the failure and then leaves the function exactly like
 //! `return`: all scopes are exited, so live locals are destroyed by the usual destruction groups (drop elaboration
 //! and hybrid borrow checking see these exits as ordinary control flow).
@@ -31,7 +31,7 @@ impl Builder<'_, '_> {
     pub(super) fn handle_into(&mut self, dest: &Place, call: ExprId, ok: ExprId, handler: &Handler) {
         let result_ty = self.ty(call);
         let error_ty = match self.kind(result_ty) {
-            TyKind::Fallible { errset, .. } => *errset,
+            TyKind::Result { err, .. } => *err,
             _ => self.tcx.typed.common.u32,
         };
         let result = self.temp_unscoped(result_ty);

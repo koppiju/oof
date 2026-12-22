@@ -3,7 +3,7 @@
 //! # Links into local variables (header-free roots)
 //!
 //! A *holder* is a local variable (or temporary) whose type is a link, a slice, or an optional of those (or the
-//! `Fallible` result of a call returning one; its value is moved out of the `Payload` on success). The
+//! `Result` result of a call returning one; its value is moved out of the `Payload` on success). The
 //! [`LinkFlow`] analysis ([`link_flow`]) computes, flow-sensitively, which link values each holder may contain, as a set of
 //! targets: `Local(x)` (a link into the storage of local `x` of this function), `Param(i)` (derived from link
 //! parameter `i`) or `Other` (anything else: links loaded from heap objects, struct fields, call results).

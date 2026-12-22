@@ -1,6 +1,6 @@
 //! Calls of functions, function pointers, constructors and trait functions (`docs/language-reference/src/expr/calls.md`); method
 //! calls are in `methods.rs`, the overload resolution is in `overloads.rs`. A call of a fallible function has the
-//! type `Fallible` and must be handled (`errors.rs`).
+//! type `Result` and must be handled (`errors.rs`).
 //!
 //! A call of a generic function or constructor infers its type arguments (`generics.rs`) unless they are given
 //! explicitly (`f[T](..)`, `Pair[A, B](..)`; for an associated function of a generic type, the explicit list

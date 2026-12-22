@@ -154,7 +154,7 @@ impl<'r> Flow<'r> {
                     todo.extend(variants.flat_map(|v| v.fields.iter().copied()));
                 }
                 TyKind::Ext { args, .. } => todo.extend(args.iter().copied()),
-                TyKind::Fallible { value, .. } => todo.push(*value),
+                TyKind::Result { ok, .. } => todo.push(*ok),
                 TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { elem, .. } => todo.push(*elem),
                 TyKind::Optional(t) | TyKind::Promise(t) | TyKind::Smu(t) => todo.push(*t),
                 TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Raw { target, .. } => {
@@ -170,7 +170,7 @@ impl<'r> Flow<'r> {
     fn fn_key(&self, t: TyId) -> Option<FnKey> {
         match self.rel.kind(t) {
             TyKind::Fn(f) => Some(key_of(f)),
-            TyKind::Optional(inner) | TyKind::Fallible { value: inner, .. } => self.fn_key(*inner),
+            TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => self.fn_key(*inner),
             _ => None,
         }
     }

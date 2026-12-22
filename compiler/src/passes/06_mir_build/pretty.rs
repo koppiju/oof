@@ -39,7 +39,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
             let sets: Vec<String> = sets.iter().map(|d| format!("#{}", d.0)).collect();
             format!("errset({})", sets.join(" | "))
         }
-        TyKind::Fallible { value, errset } => format!("fallible({} !{})", n(*value), n(*errset)),
+        TyKind::Result { ok, err } => format!("fallible({} !{})", n(*ok), n(*err)),
         TyKind::Array { elem, len } => format!("[{}; {len}]", n(*elem)),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| n(*e)).collect::<Vec<_>>().join(", ")),
         TyKind::Optional(i) => format!("?{}", n(*i)),

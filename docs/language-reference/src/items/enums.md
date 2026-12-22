@@ -230,14 +230,14 @@ enum (or an optional of it). The type arguments of a generic enum come from the 
 variants of the matched enum are named this way too (see [Patterns](../expr/match.md#patterns)).
 
 ```oof
-enum Result[T, E](OK(T v), ERR(E e))
+enum Checked[T, E](OK(T v), ERR(E e))
 
-Result[u32, u8] check(u32 x) {
-    if x > 10 { OK(x) } else { ERR(0) }      // Result::OK, Result::ERR
+Checked[u32, u8] check(u32 x) {
+    if x > 10 { OK(x) } else { ERR(0) }      // Checked::OK, Checked::ERR
 }
 
-Result[u32, u8] r = OK(5)
-take(ERR(1))                                 // u0 take(Result[u32, u8] r)
+Checked[u32, u8] r = OK(5)
+take(ERR(1))                                 // u0 take(Checked[u32, u8] r)
 x := OK(5)                                   // error: cannot tell which enum `OK` belongs to
 ```
 

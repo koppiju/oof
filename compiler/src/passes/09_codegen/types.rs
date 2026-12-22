@@ -87,9 +87,9 @@ impl<'a> Cx<'a> {
             TyKind::IntVar(_) => "int64_t".to_string(),
             TyKind::FloatVar(_) => "double".to_string(),
             TyKind::EnumSet(_) => "uint32_t".to_string(),
-            TyKind::Fallible { value, .. } => {
-                let value = *value;
-                self.fallible_cty(value, define)
+            TyKind::Result { ok, .. } => {
+                let ok = *ok;
+                self.fallible_cty(ok, define)
             }
             TyKind::Param { .. } | TyKind::Error => "int64_t".to_string(),
             TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),

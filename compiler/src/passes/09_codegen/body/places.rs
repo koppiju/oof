@@ -138,8 +138,8 @@ impl Cx<'_> {
                         PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(inner), ..pc }
                     }
                 },
-                TyKind::Fallible { value, .. } => {
-                    PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(value), ..pc }
+                TyKind::Result { ok, .. } => {
+                    PlaceC { expr: format!("{}.val", pc.expr), ty: PlaceTy::Ty(ok), ..pc }
                 }
                 _ => unsupported(pc, "payload of a non-optional type"),
             },
