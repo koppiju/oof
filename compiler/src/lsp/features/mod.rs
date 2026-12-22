@@ -11,6 +11,7 @@
 //! - [`code_actions`]: the mechanical fixes of the diagnostics
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 //! - [`error_releases`]: the values given up by error-path destructors at error exits (inlay hints and hover)
+//! - [`implicit_calls`]: the calls of `@implicit` constructors (inlay hints and hover)
 
 mod code_actions;
 mod completion;
@@ -18,6 +19,7 @@ mod constants;
 mod context;
 mod error_releases;
 mod hover;
+mod implicit_calls;
 mod navigation;
 mod rename;
 mod semantic_tokens;
@@ -25,7 +27,7 @@ mod signature_help;
 
 pub use semantic_tokens::legend as semantic_tokens_legend;
 
-use lsp_types::{Position, Range};
+use lsp_types::{InlayHint, Position, Range};
 
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{SymbolId, SymbolTable};
@@ -86,6 +88,15 @@ impl<'a> FileView<'a> {
     /// no symbols).
     fn symbol_docs(&self) -> Option<SymbolDocs<'a>> {
         Some(SymbolDocs::new(&self.analysis.program, self.analysis.typed.as_ref()?, self.table()))
+    }
+
+    /// The inlay hints of this file in `range`: the implicit constructor calls and the values given up at error
+    /// exits, in source order.
+    pub fn inlay_hints(&self, range: Range) -> Vec<InlayHint> {
+        let mut hints = self.implicit_call_hints(range);
+        hints.extend(self.error_release_hints(range));
+        hints.sort_by_key(|h| (h.position.line, h.position.character));
+        hints
     }
 
     /// The symbol named at `position`, with the span of the name.

@@ -17,7 +17,7 @@ use super::FileView;
 impl FileView<'_> {
     /// The declaration of the symbol named at `position` (the type, signature or inferred type and the doc comment)
     /// or what the keyword, attribute or sigil there means, the runtime operations that remain at the position and
-    /// what an error exit there gives up.
+    /// what an error exit there gives up, and the implicit constructor call of a converted value there.
     pub fn hover(&self, position: Position) -> Option<Hover> {
         let offset = self.offset(position)?;
         let symbol = self.table().at(self.module, offset).filter(|(_, name)| !self.operator_after(*name, offset));
@@ -25,16 +25,19 @@ impl FileView<'_> {
         let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
         let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span));
         let release = self.error_release_at(offset);
+        let implicit = self.implicit_call_at(offset);
         let mut sections: Vec<String> = syntax.iter().map(|(text, _)| text.clone()).collect();
         sections.extend(symbol.iter().map(|(id, span)| self.symbol_text(*id, *span)));
         sections.extend(element.iter().map(|(text, _)| text.clone()));
         sections.extend(residual.iter().map(|d| residual_text(d)));
         sections.extend(release.iter().map(|(text, _)| text.clone()));
+        sections.extend(implicit.iter().map(|(text, _)| text.clone()));
         if sections.is_empty() {
             return None;
         }
         let span = syntax.map(|(_, span)| span).or(symbol.map(|(_, span)| span)).or(element.map(|(_, span)| span));
-        let span = span.or_else(|| residual.first().map(|d| d.span)).or(release.map(|(_, span)| span))?;
+        let span = span.or_else(|| residual.first().map(|d| d.span)).or(release.map(|(_, span)| span));
+        let span = span.or(implicit.map(|(_, span)| span))?;
         let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };
         Some(Hover { contents: HoverContents::Markup(contents), range: self.range(span) })
     }

@@ -253,6 +253,30 @@ fn error_exits_show_what_their_error_path_destructors_give_up() {
     client.shutdown();
 }
 
+/// A value converted by an `@implicit` constructor gets inlay hints that spell out the hidden call around it
+/// (`Celsius(` and `)`) and a hover section naming the constructor (D224).
+#[test]
+fn implicit_constructor_calls_show_as_inlay_hints_and_on_hover() {
+    let main = uri(&workspace("implicit_init").join("main.oof"));
+    let mut client = Client::start();
+    let text = "@copy struct Celsius(f64 deg)\nimpl Celsius {\n    @implicit pub Self init(f64 d) { Self(d) }\n}\n\
+                u8 main() {\n    Celsius _c = 21.5\n    _x := 2.0\n    0\n}\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 9, "character": 0 } });
+    let hints = client.request("textDocument/inlayHint", json!({ "textDocument": { "uri": main }, "range": range }));
+    let hints = hints.as_array().expect("inlay hints");
+    assert_eq!(hints.len(), 2, "only the converted value: {hints:#?}");
+    assert_eq!(hints[0]["position"], json!({ "line": 5, "character": 17 }), "before `21.5`");
+    assert_eq!(hints[0]["label"], json!("Celsius("));
+    assert_eq!(hints[1]["position"], json!({ "line": 5, "character": 21 }), "after `21.5`");
+    assert_eq!(hints[1]["label"], json!(")"));
+    assert!(hints[0]["tooltip"].as_str().unwrap().contains("calls `Celsius(f64 d)`"), "{hints:#?}");
+    let hover = client.hover(&main, text, "21.5", 0).unwrap();
+    assert!(hover.contains("**implicit conversion**") && hover.contains("`@implicit init`"), "{hover}");
+    client.shutdown();
+}
+
 /// A check at the end of a scope is reported at its closing brace (not the whole block), with the declaration of
 /// the destroyed variable and the creation of the counted link as related locations; places in temporaries are
 /// named by where their values go. (`head` is destroyed before `tail`, whose successor links back to it.)
