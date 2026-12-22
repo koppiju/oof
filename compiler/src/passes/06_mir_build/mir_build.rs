@@ -40,6 +40,7 @@
 //!   storage and globals),
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
 //!   descriptions), shared with `hbc` and code generation,
+//! - `freers.rs`: the functions that free an owning raw pointer (for hints, and completion in the language server),
 //! - `last_use.rs`: links held in local variables end at their last use (liveness),
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
 //!   `instrumentation`, `expr`, `statements`, `control_flow`, `loops`, `patterns`, `calls`, `errors` (handled
@@ -53,6 +54,7 @@
 mod cfg;
 mod contexts;
 mod elaborate;
+mod freers;
 mod init_order;
 mod lambdas;
 mod last_use;

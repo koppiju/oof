@@ -1674,6 +1674,124 @@ impl Client {
     }
 }
 
+const POSTFIX_PROGRAM: &str = "use sal.heap\npub struct Vector[T](#own T buf, usize cap, usize len)\nimpl Vector[T] {\n    \
+    @implicit\n    pub u0 drop(Self self) {\n        buf, .. := self\n        buf->\n    }\n}\nu8 main() { 0 }\n";
+
+/// The text `text` after applying the edits of the completion item `item` (ASCII text, edits that do not overlap).
+fn apply_item(text: &str, item: &Value) -> String {
+    let mut edits: Vec<&Value> = item["additionalTextEdits"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    edits.push(&item["textEdit"]);
+    let offset = |p: &Value| {
+        let line = p["line"].as_u64().unwrap() as usize;
+        let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
+        start + p["character"].as_u64().unwrap() as usize
+    };
+    let mut spans: Vec<(usize, usize, &str)> = edits
+        .iter()
+        .map(|e| (offset(&e["range"]["start"]), offset(&e["range"]["end"]), e["newText"].as_str().unwrap()))
+        .collect();
+    spans.sort_by_key(|s| std::cmp::Reverse(s.0));
+    let mut out = text.to_string();
+    for (lo, hi, new) in spans {
+        out.replace_range(lo..hi, new);
+    }
+    out
+}
+
+/// Postfix completion: after `p->` for an owning raw pointer, `ignore` and the visible freeing functions (with
+/// `unsafe` and the conversion they need) are offered; accepting one rewrites the receiver into the call.
+#[test]
+fn completion_offers_postfix_calls_that_consume_an_owning_raw_pointer() {
+    let main = uri(&workspace("completion_postfix_raw").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, POSTFIX_PROGRAM);
+    let items = client.completions_after(&main, POSTFIX_PROGRAM, "buf->", 0);
+    let labels: Vec<&str> = items.iter().map(|i| i.split(": ").next().unwrap()).collect();
+    assert_eq!(labels, ["ignore", "heap::free"], "{items:#?}");
+    let line = "        buf->\n";
+    let free = client.completion_item(&main, POSTFIX_PROGRAM, "buf->", "heap::free");
+    assert_eq!((free["filterText"].clone(), free["sortText"].clone()), (json!("free"), json!("2heap::free")));
+    let freed = apply_item(POSTFIX_PROGRAM, &free);
+    assert_eq!(freed, POSTFIX_PROGRAM.replace(line, "        unsafe heap::free(buf as #own u8)\n"));
+    let ignore = client.completion_item(&main, POSTFIX_PROGRAM, "buf->", "ignore");
+    assert_eq!(ignore["labelDetails"]["description"], json!("ignore(buf)"));
+    let ignored = apply_item(POSTFIX_PROGRAM, &ignore);
+    assert_eq!(ignored, POSTFIX_PROGRAM.replace(line, "        ignore(buf)\n"));
+    // the rewritten programs are valid
+    for (version, text) in [(2, &freed), (3, &ignored)] {
+        client.change(&main, version, text);
+        let errors: Vec<Value> = client.diagnostics(&main).into_iter().filter(|d| d["severity"] == json!(1)).collect();
+        assert!(errors.is_empty(), "{text}: {errors:#?}");
+    }
+    client.shutdown();
+}
+
+const POSTFIX_FNS_PROGRAM: &str = "struct Pt(u32 x)\nimpl Pt {\n    u32 .get() { this.x }\n    u0 drop(Self self) {}\n}\n\
+    u0 show(&Pt p) {}\nu0 bump(&mut Pt p) {}\nu0 sink(Pt p) {}\nu32 twice(u32 n) { n * 2 }\n\
+    u8 main() {\n    mut p := Pt(1)\n    l := &p\n";
+
+/// Postfix completion of the functions in scope: after `x->` those taking `x` by value (after the functions of its
+/// type), after `x.` those taking a link to it (after its members); a link is passed as it is.
+#[test]
+fn completion_offers_postfix_calls_of_the_functions_in_scope() {
+    let main = uri(&workspace("completion_postfix_fns").join("main.oof"));
+    let mut client = Client::start();
+    let text = format!("{POSTFIX_FNS_PROGRAM}    p->\n    0\n}}\n");
+    client.open(&main, &text);
+    let items = client.completions_after(&main, &text, "p->", 0);
+    assert_eq!(items, ["drop: u0 drop(Pt self)", "sink: u0 sink(Pt p)"]);
+    let sink = client.completion_item(&main, &text, "p->", "sink");
+    assert_eq!(apply_item(&text, &sink), format!("{POSTFIX_FNS_PROGRAM}    sink(p)\n    0\n}}\n"));
+    let text = format!("{POSTFIX_FNS_PROGRAM}    p.\n    0\n}}\n");
+    client.change(&main, 2, &text);
+    let items = client.completions_after(&main, &text, "    p.", 0);
+    let expected = ["x: u32 x", "get: u32 .get()", "->drop: u0 drop(Pt self)", "bump: u0 bump(&mut Pt p)", "show: u0 show(&Pt p)"];
+    assert_eq!(items, expected);
+    let bump = client.completion_item(&main, &text, "    p.", "bump");
+    assert_eq!(apply_item(&text, &bump), format!("{POSTFIX_FNS_PROGRAM}    bump(&mut p)\n    0\n}}\n"));
+    // a shared link is passed as it is, and only to the functions taking a shared link
+    let text = format!("{POSTFIX_FNS_PROGRAM}    l.\n    0\n}}\n");
+    client.change(&main, 3, &text);
+    let show = client.completion_item(&main, &text, "    l.", "show");
+    assert_eq!(show["labelDetails"]["description"], json!("show(l)"));
+    let items = client.completions_after(&main, &text, "    l.", 0);
+    assert!(!items.iter().any(|i| i.starts_with("bump")), "{items:#?}");
+    // a value of a primitive type
+    let text = format!("{POSTFIX_FNS_PROGRAM}    n := 3u32\n    n->\n    0\n}}\n");
+    client.change(&main, 4, &text);
+    assert_eq!(client.completions_after(&main, &text, "n->", 0), ["twice: u32 twice(u32 n)"]);
+    client.shutdown();
+}
+
+/// After the `.` of a module (`heap.`), its items are offered as after `heap::`, labelled `::alloc`; accepting one
+/// replaces the `.` by `::`.
+#[test]
+fn completion_after_the_dot_of_a_module_offers_its_items() {
+    let main = uri(&workspace("completion_module_dot").join("main.oof"));
+    let mut client = Client::start();
+    let text = "use sal.heap\nu8 main() {\n    p := heap.\n    0\n}\n";
+    client.open(&main, text);
+    let items = client.completions_after(&main, text, "heap.", 0);
+    let labels: Vec<&str> = items.iter().map(|i| i.split(": ").next().unwrap()).collect();
+    for item in ["::alloc", "::free", "::realloc", "::MAX_ALIGN"] {
+        assert!(labels.contains(&item), "{item}: {items:#?}");
+    }
+    let alloc = client.completion_item(&main, text, "heap.", "::alloc");
+    assert_eq!((alloc["filterText"].clone(), alloc["insertText"].clone()), (json!("alloc"), json!("alloc")));
+    let edit = &alloc["additionalTextEdits"][0];
+    let mut accepted = text.to_string();
+    let dot = text.find("heap.").unwrap() + 4;
+    assert_eq!(edit["range"]["start"]["character"], json!(dot - text.find("    p").unwrap()));
+    accepted.replace_range(dot..dot + 1, edit["newText"].as_str().unwrap());
+    accepted.insert_str(dot + 2, "alloc");
+    assert!(accepted.contains("p := heap::alloc\n"), "{accepted}");
+    // a local of the same name is no module
+    let text = "use sal.heap\nstruct S(u32 n)\nu8 main() {\n    heap := S(1)\n    k := heap.\n    0\n}\n";
+    client.change(&main, 2, text);
+    assert_eq!(client.completions_after(&main, text, "heap.", 0), ["n: u32 n"]);
+    client.shutdown();
+}
+
 #[test]
 fn move_calls_have_signature_help_and_method_tokens() {
     let main = uri(&workspace("move_calls").join("main.oof"));

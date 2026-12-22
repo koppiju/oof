@@ -90,6 +90,11 @@ fn path_before(source: &str, mut end: usize) -> Vec<&str> {
 
 /// The chain of names `a.b.c` that ends at `end`, if the text there is one.
 pub(super) fn name_chain(source: &str, end: usize) -> Vec<&str> {
+    name_spans(source, end).into_iter().map(|s| &source[s.lo..s.hi]).collect()
+}
+
+/// The spans of the names of the chain `a.b.c` that ends at `end`, if the text there is one.
+fn name_spans(source: &str, end: usize) -> Vec<Span> {
     let mut names = Vec::new();
     let mut end = end;
     loop {
@@ -97,7 +102,7 @@ pub(super) fn name_chain(source: &str, end: usize) -> Vec<&str> {
         if start == end {
             return Vec::new();
         }
-        names.push(&source[start..end]);
+        names.push(Span::new(start, end));
         match trimmed(source, start).strip_suffix('.') {
             Some(rest) if !rest.ends_with('.') => end = rest.trim_end().len(),
             _ => break,
@@ -316,6 +321,16 @@ impl<'a> FileView<'a> {
             ty = self.field_type(ty, field)?;
         }
         Some(ty)
+    }
+
+    /// Where the receiver that ends at `end` (before a `.` or `->`) starts, in `body`: at the expression there, or at
+    /// the chain of names there.
+    pub(super) fn receiver_start(&self, body: &BodyAt, end: usize) -> Option<usize> {
+        if let Some(e) = body.expr_ending_at(end) {
+            return Some(body.body.expr(e).span.lo);
+        }
+        let source = &self.analysis.program.module(self.module).source;
+        name_spans(source, end).first().map(|s| s.lo)
     }
 
     /// The receiver that ends at `end` (before a `.`), in `body`: typed (see [`Self::receiver_type`]) or a literal.

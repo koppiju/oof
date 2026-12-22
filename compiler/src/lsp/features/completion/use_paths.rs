@@ -82,7 +82,7 @@ impl FileView<'_> {
 
     /// The `items` offered after the wrong separator at `separator`: labelled with the right one (`::Point`,
     /// `.io`), which accepting an item writes in place of the wrong one.
-    fn with_separator(&self, items: Vec<CompletionItem>, separator: Span, right: &str) -> Vec<CompletionItem> {
+    pub(super) fn with_separator(&self, items: Vec<CompletionItem>, separator: Span, right: &str) -> Vec<CompletionItem> {
         let Some(range) = self.range(separator) else { return Vec::new() };
         let edit = TextEdit { range, new_text: right.to_string() };
         let corrected = |item: CompletionItem| CompletionItem {
