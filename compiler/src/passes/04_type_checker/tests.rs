@@ -17,6 +17,7 @@ mod exts;
 mod errors;
 mod generics;
 mod growable;
+mod implicit_inits;
 mod intrinsics;
 mod items;
 mod lambdas;

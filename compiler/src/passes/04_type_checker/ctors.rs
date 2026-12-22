@@ -68,8 +68,8 @@ impl<'p> Checker<'p> {
     }
 
     /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct, as an
-    /// associated function returning `Self`, without `@implicit` (implicit conversions by constructors are not
-    /// supported yet) and without `@implicit_discardable`.
+    /// associated function returning `Self`, without `@implicit_discardable`; an `@implicit` one is checked and
+    /// registered as an implicit conversion (`implicit_inits.rs`).
     pub(super) fn check_ctor_sig(&mut self, def: DefId) {
         let info = &self.fn_items[&def];
         let (item, sig) = (info.item, &info.f.sig);
@@ -90,8 +90,12 @@ impl<'p> Checker<'p> {
             ),
             None => {}
         }
-        if let Some(a) = item.attrs.iter().find(|a| a.name.name == "implicit") {
-            self.unsupported(a.span, "`@implicit` constructors are");
+        let problem = self.ctor_problem(def);
+        if let Some(a) = item.attrs.iter().find(|a| a.name.name == "implicit")
+            && problem.is_none()
+        {
+            let self_def = self.fn_items[&def].self_def.expect("inherent impl");
+            self.check_implicit_init(def, self_def, a);
         }
         if let Some(a) = item.attrs.iter().find(|a| a.name.name == "implicit_discardable") {
             let d = self

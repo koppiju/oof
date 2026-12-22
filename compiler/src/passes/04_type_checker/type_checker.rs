@@ -65,6 +65,7 @@ mod exts;
 mod generics;
 mod growable;
 mod impl_headers;
+mod implicit_inits;
 mod impl_instances;
 mod infer;
 mod init_order;
@@ -191,6 +192,8 @@ pub(super) struct Checker<'p> {
     structs: HashMap<DefId, StructSig>,
     enums: HashMap<DefId, EnumSig>,
     fns: HashMap<DefId, FnSig>,
+    /// the `@implicit` constructors of each struct (D224, `implicit_inits.rs`)
+    implicit_inits: HashMap<DefId, Vec<DefId>>,
     errors: ErrorIds,
     static_tys: HashMap<DefId, TyId>,
     statics: HashMap<DefId, (TyId, hir::Body)>,
@@ -287,6 +290,7 @@ impl<'p> Checker<'p> {
             structs: HashMap::new(),
             enums: HashMap::new(),
             fns: HashMap::new(),
+            implicit_inits: HashMap::new(),
             errors: ErrorIds::default(),
             static_tys: HashMap::new(),
             statics: HashMap::new(),

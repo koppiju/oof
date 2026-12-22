@@ -1,9 +1,10 @@
-//! Collection literals and generic types declared without type arguments (`expr/collections.rs`).
+//! List literals for implicit constructors and generic types declared without type arguments
+//! (`expr/collections.rs`).
 
 use super::*;
 
-/// A minimal collection with a `from_elements`, independent of liboof.
-const BAG: &str = "struct Bag[T]([T] items)\nimpl Bag[T] {\n    pub Self from_elements([T] items) { Self(items) }\n}\n";
+/// A minimal collection with an implicit constructor taking a growable array, independent of liboof.
+const BAG: &str = "struct Bag[T]([T] items)\nimpl Bag[T] {\n    @implicit pub Self init([T] items) { Self(items) }\n}\n";
 
 /// The type arguments of the local `name` of `main`, a generic struct.
 fn local_args(t: &Typed, name: &str) -> Vec<String> {
@@ -18,7 +19,7 @@ fn local_args(t: &Typed, name: &str) -> Vec<String> {
 fn literals_initialize_collections_where_one_is_expected() {
     let src = format!("{BAG}usize n(Bag[u8] b) {{ b.items.len }}\nu8 main() {{ Bag[u8] b = [1, 2]\nk := n([3]); 0 }}");
     let t = ok(&src);
-    assert!(has_coercion(&t, Coercion::CollectionLiteral));
+    assert!(has_coercion(&t, Coercion::ImplicitInit));
     assert_eq!(local_args(&t, "b"), ["u8"]);
 }
 

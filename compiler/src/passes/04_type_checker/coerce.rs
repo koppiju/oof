@@ -23,6 +23,9 @@ pub(super) const RANK_WIDEN: u8 = 2;
 pub(super) const RANK_WRAP: u8 = 3;
 /// `[T; N]`, `&[T; N]` → `[T]`: allocates and copies, so every other conversion is preferred
 pub(super) const RANK_ALLOC: u8 = 4;
+/// a call of an `@implicit` constructor (`implicit_inits.rs`): runs code of its own, so every built-in conversion is
+/// preferred
+pub(super) const RANK_IMPLICIT: u8 = 5;
 
 /// Whether a conversion may allocate a new growable array (`growable.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,8 +281,27 @@ impl<'p> Checker<'p> {
     }
 
     /// Tries to convert `e` to type `to`. With `commit`, inference variables are bound and `Coerce` nodes are
-    /// created; otherwise only the rank of the conversion is computed.
+    /// created; otherwise only the rank of the conversion is computed. Where the target type is given by the context
+    /// (`Allocating::Allowed`), an `@implicit` constructor of `to` may convert the value (`implicit_inits.rs`).
     pub(super) fn coerce_impl(
+        &mut self,
+        e: ExprId,
+        to: TyId,
+        commit: bool,
+        allocating: Allocating,
+    ) -> Option<(ExprId, u8)> {
+        if allocating == Allocating::Allowed {
+            let fitting = self.fitting_implicit_inits(e, to);
+            if !fitting.is_empty() {
+                return self.coerce_by_implicit_init(e, to, fitting, commit);
+            }
+        }
+        self.builtin_coercion(e, to, commit, allocating)
+    }
+
+    /// The built-in conversion of `e` to `to` (see [`Self::coerce_impl`]): every implicit conversion but those by
+    /// `@implicit` constructors.
+    pub(super) fn builtin_coercion(
         &mut self,
         e: ExprId,
         to: TyId,
@@ -434,7 +456,7 @@ impl<'p> Checker<'p> {
         if self.implicit_ext_repr(repr).is_some() {
             return None;
         }
-        let (value, rank) = self.coerce_impl(e, repr, commit, allocating)?;
+        let (value, rank) = self.builtin_coercion(e, repr, commit, allocating)?;
         let id = match commit {
             true => self.add_derived_expr(ExprKind::Coerce { kind: Coercion::Reinterpret, expr: value }, to, e),
             false => e,
@@ -583,8 +605,18 @@ impl<'p> Checker<'p> {
             },
         };
         let d = Diag::error(self.module, span, msg).local_label(span, format!("this has type `{fs}`"));
-        let mut d = match self.ext_mismatch(d, e, from, to) {
+        let d = match self.ext_mismatch(d, e, from, to) {
             Ok(d) => return self.diags.push(d),
+            Err(d) => d,
+        };
+        let mut d = match self.implicit_init_mismatch(d, e, to) {
+            Ok(d) => {
+                let d = match self.expectation_source(span) {
+                    Some(l) => d.with_label(l),
+                    None => d,
+                };
+                return self.diags.push(d);
+            }
             Err(d) => d,
         };
         if let Some(f) = self.conversion_function(e, to) {

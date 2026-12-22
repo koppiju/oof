@@ -386,22 +386,22 @@ b := new Account(1, -1) catch { Account(0, 0)!! }   // handles the call, then al
 
 ### Implicit constructors
 
-*Planned.* A constructor with exactly one parameter will be markable `@implicit`. It then also defines an implicit
-conversion from the parameter type to the struct type (see [Conversions](../types/conversions.md)):
+*Since 0.0.9* (D224). A constructor with exactly one parameter can be marked `@implicit`. It then also defines an
+implicit conversion from the parameter type to the struct type where the target type is known (see [Implicit
+constructors](../types/conversions.md#implicit-constructors) for the rules):
 
 ```oof
 @copy
-struct Celsius(f32 degrees)
+struct Celsius(f64 degrees)
 impl Celsius {
-    @implicit
-    Self init(f64 c) { Self(f32(c)) }
+    @implicit pub Self init(f64 c) { Self(c) }
 }
 
 Celsius t = 36.6      // calls init(f64)
+t2 := Celsius(37.0)   // the explicit call works as well
 ```
 
-`@implicit` conversions are applied at most once per expression and are never chained. The compiler reports
-`@implicit` on a constructor as not supported yet.
+Conversions are never chained, and several fitting implicit constructors are an error, not a choice.
 
 ## Attributes
 

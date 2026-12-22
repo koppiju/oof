@@ -1,0 +1,12 @@
+//@ compile-fail: ambiguous implicit conversion from `{float}` to `Big`
+// Two implicit constructors take a float literal: the conversion must be unique, so it is an error (write `Big(1.5)`).
+@copy struct Big(f64 v)
+impl Big {
+    @implicit pub Self init(f64 v) { Self(v) }
+    @implicit pub Self init(f32 v) { Self(v) }
+}
+
+u8 main() {
+    Big b = 1.5
+    0
+}

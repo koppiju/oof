@@ -1,0 +1,10 @@
+//@ compile-fail: mismatched types: expected `Set[u32]`, found `[u32; 3]`
+// A fixed array value would need two conversions to become a set (to `[u32]`, then by the implicit constructor):
+// conversions are not chained, the fix is the explicit call `Set[u32](a)`.
+use std.collections::{ Set }
+
+u8 main() {
+    [u32; 3] a = [1, 2, 3]
+    Set[u32] s = a
+    s.len() as u8
+}

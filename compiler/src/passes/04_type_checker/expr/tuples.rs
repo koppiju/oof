@@ -22,6 +22,14 @@ impl<'p> Checker<'p> {
         for (i, e) in elems.iter().enumerate() {
             let elem_ex = expected.as_ref().map_or(Expect::None, |tys| ex.with(tys[i]));
             let v = self.check_expr(e, elem_ex);
+            // an untyped number takes the hinted type right away, before later elements use it: in
+            // `for i in 0..n { (i, f"{i}") }` collected into `[(usize, [char])]`, the f-string would fix `i` as `i32`
+            if let (Expect::Hint(_), Some(tys)) = (ex, &expected) {
+                let t = self.ety(v);
+                if self.is_literal_var(t) && self.eq_infer(t, tys[i], false).is_some() {
+                    self.eq_infer(t, tys[i], true);
+                }
+            }
             // a converted element has the expected type (a failed conversion is reported for the element alone)
             let t = match (&expected, ex) {
                 (Some(tys), Expect::Coerce(_)) => tys[i],

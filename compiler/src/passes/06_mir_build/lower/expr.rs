@@ -55,9 +55,8 @@ impl Builder<'_, '_> {
                 self.emit_call(dest, Callee::Indirect(c), ops);
             }
             ExprKind::Intrinsic { kind, args } => self.intrinsic_into(dest, *kind, args),
-            ExprKind::Coerce { kind: Coercion::ImplicitCtor(def), expr } => self.call_into(dest, *def, &[*expr]),
-            // the collecting loop that fills the new growable array, the call that builds the collection
-            ExprKind::Coerce { kind: Coercion::ToGrowable | Coercion::CollectionLiteral, expr } => {
+            // the collecting loop that fills the new growable array, the call of an implicit constructor
+            ExprKind::Coerce { kind: Coercion::ToGrowable | Coercion::ImplicitInit, expr } => {
                 self.expr_into(dest, *expr)
             }
             ExprKind::New(x) if matches!(self.kind(hir.expr(e).ty), TyKind::Buffer(_)) => {

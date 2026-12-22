@@ -33,7 +33,7 @@ exist; they are never chained.
 | `?*T`, `?*mut T` | `?&T` (`?&mut T` from a `?*mut T` that is not frozen) | optional link to the owner's target |
 | `T` | `?T` | wraps in `some`; a `*mut T` may freeze on the way (`?*T x = new T(..)`) |
 | `none` | `?T` | |
-| `S` | `T` | where `T` has an `@implicit` constructor taking an `S` (planned, not supported yet) |
+| `P`, or a literal or collecting `for` that takes the type `P` | `T` | where `T` has a visible `@implicit` constructor `init(P p)`: calls it (*since 0.0.9*, see [Implicit constructors](#implicit-constructors)) |
 | `N` | `S`, and `S` → `N` | `N` an `@implicit` [`ext`](../items/ext.md) type of `S` (*since 0.0.7*); the bits are unchanged |
 
 Owner mutability converts only at the top of a type. Inside other types the owner types must match exactly
@@ -106,6 +106,88 @@ Error: mismatched types: expected `f32`, found `u32`
    │ Help: convert explicitly with `as f32` (rounds to the nearest value), or use `f64`, which represents every value exactly
    │ Note 1: `u32` does not convert implicitly to `f32`: `f32` represents every integer exactly only up to 2^24 = 16777216, …
 ```
+
+## Implicit constructors
+
+*Since 0.0.9* (D224). A struct defines an implicit conversion into itself by marking a constructor with one
+parameter `@implicit`: where a `T` is expected, a value of the parameter type `P` becomes `T(value)`.
+
+```oof
+@copy struct Celsius(f64 degrees)
+impl Celsius {
+    @implicit pub Self init(f64 d) { Self(d) }
+}
+
+Celsius room = 21.5               // Celsius(21.5)
+u0 heat(Celsius to) { .. }
+heat(22.0)                        // heat(Celsius(22.0))
+Celsius normal() { 36.6 }         // the returned value converts
+Set[u8] s = [1, 2, 3]             // Set[u8]([1, 2, 3]): liboof's `@implicit init([T] elements)`
+Map[usize, [char]] m = for i in 0..10 { (i, f"{i}") }
+```
+
+Where the conversion applies:
+
+| Context | Converts | Example |
+|---|---|---|
+| declaration with a type, assignment | yes | `Celsius c = 21.5`, `c = 18.0` |
+| argument (also of a constructor: a field) | yes | `heat(22.0)`, `Reading(at: 18.0)` |
+| returned value | yes | `Celsius normal() { 36.6 }` |
+| element of a list literal with a known element type | yes | `[Celsius; 2] two = [1.0, 2.0]` |
+| branch of an `if`/`match`/block whose type is given | yes, branch by branch | `Celsius c = if hot { 30.0 } else { 18.0 }` |
+| `x := e` | no: `x` takes the type of `e` | `x := 21.5` is an `f64` |
+| operand of an operator | no: the operands' types are not given by the context | `c == 21.5` is an error, write `c == Celsius(21.5)` |
+| inference of type arguments | no | `take[T](Wrapper[T] w)`: `take(1.5)` cannot infer `T` |
+
+Rules:
+
+1. An implicit constructor is declared `@implicit Self init(P p)` in an inherent impl of a struct. It takes exactly
+   one parameter that is not `Self`, has no type parameters of its own (the target type gives the impl's type
+   arguments, which determine `P`), cannot fail (no error set: there is no written call to handle errors at), is not
+   `unsafe` and has no precondition (the hidden call could not establish one). A trait member named `init` is an
+   ordinary function and cannot be `@implicit`.
+2. It converts only where the target type is known (the table above), like the [conversion to growable
+   arrays](#growable-arrays): never in `x := e`, never for the operands of an operator, never to infer the type
+   arguments of a generic call. (A local declaration that names a generic type without its type arguments,
+   `Set s = [1, 2]`, takes them from the elements of the literal, as `x := e` takes a whole type; see
+   [Type arguments](generics.md#type-arguments). The target type is still written, only its arguments come from the
+   initializer.)
+3. Conversions are not chained: the value must have the type `P` already; an `f32` does not widen to `f64` on the
+   way to a `Celsius`, a `Celsius` with an implicit constructor into `Kelvin` does not let an `f64` become a
+   `Kelvin`. The exceptions are values without a fixed type of their own, which take `P` directly: a number
+   literal, a string literal, a list literal `[..]` (its elements are checked against the element type of `P`, so
+   `[(0, "ju")]` becomes a `[(u32, [char])]`) and a collecting `for` expression (it collects into `P`; a body
+   without a value for an element, `if c { x }`, skips it as usual). So `Set[u8] s = [1, 2, 3]` is one conversion.
+   A list literal or `for` checked against the constructor taking a sequence (`[E]`, also `[E; N]` or `[]E` for a
+   literal) needs that constructor to be the only such one of the type.
+4. The constructor must be visible where the conversion happens, as for `@implicit` destructors: a private one
+   converts only in its own module, a `pub` one everywhere.
+5. The conversion must be unique. Several fitting implicit constructors (`init(f64)` and `init(f32)` for `1.5`), or
+   an implicit constructor competing with a built-in conversion (from an `@implicit ext` type of the struct), are
+   an error that names every candidate and proposes the explicit form `T(x)`.
+6. The value is passed as the argument of a written call would be: moved, or copied if it is a copy value. In
+   overload resolution an implicit constructor ranks after every built-in conversion
+   ([Overload resolution](../expr/calls.md#overload-resolution)).
+7. The explicit call `T(x)` keeps working and is the way to convert where the rules above do not apply.
+
+A type mismatch with a type that has implicit constructors lists the types it converts from and, if a constructor
+accepts the value as the argument of an explicit call (with the conversions of a call), offers `T(x)` as the fix:
+
+```text
+Error: mismatched types: expected `Set[u32]`, found `[u32; 3]`
+   │ Help: call the constructor explicitly: `Set[u32](a)`
+   │ Note: `Set[u32]` converts implicitly only from `[u32]` (by its `@implicit` constructors), and only a value of that type or a literal converts: conversions are not chained
+```
+
+The built-in conversions stay built in where they convert into types that cannot declare a constructor or where
+they keep the representation: a string literal to `[char]`, `[]char` or `&[]char`, an f-string to text, arrays to
+growable arrays and slices, and the conversions between an `@implicit` [`ext`](../items/ext.md) type such as
+`Path` (`@implicit ext []char as Path`) and its representation, which reinterpret the value without a call.
+
+Rationale: an implicit conversion is a language feature that any type can offer, instead of the compiler calling
+library functions by name (the former `from_elements` protocol of collection literals). It is visible at the
+declaration (`@implicit`) and in the editor, and the rules keep it predictable: one conversion, only where the target
+type is known, and an error instead of a choice when there are several.
 
 ## Unifying branches
 

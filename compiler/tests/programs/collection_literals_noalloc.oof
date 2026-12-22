@@ -1,4 +1,4 @@
-//@ compile-fail: the collection literal allocates a new `Set[u8]` and a growable array with its elements
+//@ compile-fail: the list literal allocates a growable array with its elements for the implicit constructor of `Set[u8]`
 // A collection literal allocates, which a `@noalloc` function must not do.
 use std.collections::{ Set }
 

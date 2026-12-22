@@ -94,7 +94,7 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@impl(Trait, ...)` | struct, enum (*since 0.0.7*) | the compiler implements the traits (`Clone`, `Fmt`, `Eq`) | [Traits](traits.md#compiler-implemented-traits) |
 | `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
 | `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |
-| `@implicit` | `init` constructor (planned), `ext` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`ext`](ext.md) |
+| `@implicit` | constructor `init` (*since 0.0.9*), `ext` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`ext`](ext.md) |
 | `@explicit` | `ext` entry | explicit conversions | [`ext`](ext.md) |
 | `@entry_hook` | function of a `sal` module | runs before `main` in programs that use the module (*since 0.0.8*) | [liboof](../stdlib/index.md#entry-hooks) |
 | `@noescape` | function of an `extern` block | uses its pointer arguments only during the call (*since 0.0.8*) | [`extern`](extern.md#noescape) |

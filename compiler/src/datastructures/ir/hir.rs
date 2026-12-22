@@ -228,10 +228,11 @@ pub enum Coercion {
     /// the collecting `for` loop that moves or copies them into it, of type `[T]` too; the node marks its
     /// allocations as those of an implicit conversion (for the capability check and its reports)
     ToGrowable,
-    /// an array literal where a library collection is expected (`Set[u8] s = [1, 2]`): the operand is the call of
-    /// the collection's `from_elements` with the elements in a new growable array; the node marks its allocations
-    /// as those of a collection literal (for the capability check and its reports)
-    CollectionLiteral,
+    /// a value converted by an `@implicit init` of the target type (D224, `Celsius c = 21.5`, `Set[u8] s = [1, 2]`):
+    /// the operand is the call of the constructor with the value. The node marks the call as implicit (inlay hints,
+    /// diagnostics) and, for a list literal passed as a new growable array, its allocations as those of the literal
+    /// (for the capability check and its reports)
+    ImplicitInit,
     /// `T` → `?T`
     WrapSome,
     /// `none` to a specific optional type, `never` to any type
@@ -245,8 +246,6 @@ pub enum Coercion {
     /// a pointer to a function to a pointer type with fewer capabilities (D170: `@nowait fn u0 ()` to `fn u0 ()`;
     /// the other conversions of function pointers may apply as well); the representation is unchanged
     DropCapabilities,
-    /// calls an `@implicit` constructor
-    ImplicitCtor(DefId),
     /// a value or place of an `ext` type as one of its representation or back (D150): the bits are unchanged
     Reinterpret,
     /// an owning raw pointer place `#own T` → `#mut T` / `#T` (D128): a copy of the address; the owning pointer is

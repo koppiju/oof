@@ -1,0 +1,23 @@
+//@ run
+// Collections convert from list literals, collecting `for` expressions and growable arrays by their `@implicit
+// init([T] elements)` (D224): the literal or `for` takes the parameter type directly, one conversion.
+use std.collections::{ Map, Set }
+use std.io
+
+usize distinct(Set[u32] s) { s.len() }
+[u32] data() { [1, 2, 3, 2, 1] }
+Set[u32] evens(u32 n) { for i in 0..n { if i % 2 == 0 { i } } }
+
+u8 main() {
+    Map[usize, [char]] names = for i in 0..10 { (i, f"#{i}") }
+    Set[u32] squares = for x in data() { x * x }
+    // a body without a value for an element skips it
+    Set[u32] big = for x in data() { if x > 1 { x * 10 } }
+    // a growable array value is the constructor's argument
+    [u32] xs = data()
+    Set[u32] once = xs
+    if some(name) = names.get(&7) { io::println(name) }
+    io::println(f"{names.len()} {squares.len()} {squares.contains(&9)}")
+    io::println(f"{big.len()} {big.contains(&10)} {once.len()} {distinct(data())} {evens(7).len()}")
+    0
+}
