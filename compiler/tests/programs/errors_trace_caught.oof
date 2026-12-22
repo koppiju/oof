@@ -1,0 +1,29 @@
+// D227: a caught error's trace is read in the `catch` block with `e.trace()` or `{e:trace}`. `e.trace()` is a
+// copy, which later errors do not change; `{e:trace}` reads the trace when it is written, after `digit('?')` raised
+// the same error anew. `tests/error_traces.rs` checks the output, which names this file.
+use std.io
+
+errset LexErr ( BAD_CHAR, EOF )
+
+u32 digit(char c) !LexErr {
+    if c < '0' || c > '9' { oof::BAD_CHAR }
+    (c as u8 - '0' as u8) as u32
+}
+
+u32 number([]char text) !LexErr {
+    mut u32 n = 0
+    for c in text { n = n * 10 + digit(c)! }
+    n
+}
+
+u8 main() {
+    u32 n = number("4x2") catch e {
+        t := e.trace()
+        _ := digit('?') catch { 0 }
+        io::println(f"{e}:\n{t}")
+        io::println(f"again:\n{e:trace}")
+        0
+    }
+    io::println(f"{n}")
+    0
+}

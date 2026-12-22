@@ -41,3 +41,29 @@ Formatter text_formatter[C]() { Formatter(unsafe oofrt_text_new(), false) }
     unsafe oofrt_text_free(f.sink)
     s
 }
+
+// ---- error traces (D227) ----
+
+extern "C" {
+    @nowait @nopanic @noalloc @noescape u32 oofrt_trace_copy(u32 error, #mut u32 sites, u32 cap, #mut u8 state)
+    @noescape u0 oofrt_trace_fmt(#mut u8 sink, #u32 sites, u32 len, u8 state)
+}
+
+/// The error trace of a caught error (D227), returned by `e.trace()` and written by `{e:trace}`: where the error was
+/// raised and every function that forwarded or rethrew it, oldest first, one site per line (`raised at
+/// parser.oof:42:13 in parse_operator`). A copy taken when `trace` is called, so later errors do not change it. In a
+/// build without error traces (`--no-error-traces`, `poof --release`) it says that there is none.
+pub struct ErrorTrace(u32 len, u8 state, [u32; 32] sites)
+
+/// The error trace of the running thread if it is one of the error id `error` (the number of an error id). Called by
+/// the compiler for `e.trace()`.
+ErrorTrace error_trace(u32 error) {
+    mut [u32; 32] sites = [0; 32]
+    mut u8 state = 0
+    len := unsafe oofrt_trace_copy(error, &mut sites as #mut u32, 32, &mut state as #mut u8)
+    ErrorTrace(len, state, sites)
+}
+
+impl Fmt for ErrorTrace {
+    u0 .fmt(&mut Formatter out) { unsafe oofrt_trace_fmt(out.sink, &this.sites as #u32, this.len, this.state) }
+}

@@ -1,5 +1,6 @@
-//! Error traces (D227, book: `errors.md#error-traces`): the exact output of `oofc build` programs whose errors end
-//! in panics, with error traces (the default of `oofc`) and without them (`--no-error-traces`).
+//! Error traces (D227, book: `errors.md#error-traces`): the exact output of `oofc build` programs that read the trace
+//! of a caught error or whose errors end in panics, with error traces (the default of `oofc`) and without them
+//! (`--no-error-traces`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -110,4 +111,27 @@ u8 main() {
     let stderr = panic_output(&src, &out_dir().join("context_rethrow"), &[]);
     assert!(stderr.starts_with("panic: error E::A\n"), "{stderr}");
     assert!(!stderr.contains("error trace"), "{stderr}");
+}
+
+/// In a `catch` block, `e.trace()` copies the trace of the caught error and `{e:trace}` writes the trace of the
+/// thread as it is then: here after the same error was raised anew elsewhere.
+#[test]
+fn a_caught_error_reads_its_trace() {
+    let exe = out_dir().join("errors_trace_caught");
+    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .args(["build", "tests/programs/errors_trace_caught.oof", "-o"])
+        .arg(&exe)
+        .output()
+        .expect("failed to run the compiler");
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = Command::new(&exe).output().expect("failed to run the program");
+    let expected = "\
+BAD_CHAR:
+raised at tests/programs/errors_trace_caught.oof:9:29 in digit
+forwarded at tests/programs/errors_trace_caught.oof:15:42 in number
+again:
+raised at tests/programs/errors_trace_caught.oof:9:29 in digit
+0
+";
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
 }

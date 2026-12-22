@@ -135,6 +135,7 @@ impl<'p> Checker<'p> {
             formatter: find("std.fmt", "Formatter"),
             text_formatter: find("std.fmt", "text_formatter"),
             text_finish: find("std.fmt", "text_finish"),
+            error_trace: find("std.fmt", "error_trace"),
             num: NumMarkers {
                 num: find(NUM_MODULE, "num"),
                 int: find(NUM_MODULE, "int"),

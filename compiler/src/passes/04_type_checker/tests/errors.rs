@@ -366,6 +366,21 @@ fn format_specifications_of_error_ids() {
     err(&with_sets(src), "`#` writes an error id with its error set");
 }
 
+/// D227: `e.trace()` and `{e:trace}` give the error trace of a caught error, a `std.fmt::ErrorTrace` implementing
+/// `Fmt`; `trace` takes no arguments and the specification applies to error ids only.
+#[test]
+fn error_traces_of_caught_errors() {
+    let src = "use std.io\nu8 main() {\n\
+               x := div(1, 0) catch e { t := e.trace(); io::println(f\"{t}\\n{e:trace}\"); [char] s = t.to_str(); 0 }\n\
+               0\n}";
+    let t = ok(&with_sets(src));
+    assert_eq!(local_ty(&t, "t"), "struct");
+    let src = "u8 main() {\n x := div(1, 0) catch e { _ := e.trace(1); 0 }\n 0\n}";
+    err(&with_sets(src), "`trace` takes no arguments");
+    let src = "use std.io\nu8 main() {\n io::println(f\"{3:trace}\")\n 0\n}";
+    err(src, "the format specification `trace` does not apply to a value of type");
+}
+
 /// `@impl(Fmt)` on an error set is redundant: a warning whose fix removes the attribute. The compiler implements
 /// no other trait for error sets.
 #[test]

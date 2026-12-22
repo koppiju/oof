@@ -29,7 +29,7 @@ pub enum Radix {
     Binary,
 }
 
-/// `[[fill]align][#][0][width][.precision][x|X|o|b]`
+/// `[[fill]align][#][0][width][.precision][x|X|o|b]`, or `trace`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatSpec {
     pub fill: u8,
@@ -44,11 +44,14 @@ pub struct FormatSpec {
     /// digits after the point of a floating point number, or the maximum length of a string
     pub precision: Option<u32>,
     pub radix: Radix,
+    /// `trace` (D227): the error trace of an error id instead of the id; the type checker replaces the value by
+    /// its trace, so the specification never reaches code generation
+    pub trace: bool,
 }
 
 impl Default for FormatSpec {
     fn default() -> Self {
-        FormatSpec { fill: b' ', align: Align::Auto, alternate: false, zero: false, width: 0, precision: None, radix: Radix::Decimal }
+        FormatSpec { fill: b' ', align: Align::Auto, alternate: false, zero: false, width: 0, precision: None, radix: Radix::Decimal, trace: false }
     }
 }
 
@@ -58,6 +61,9 @@ pub const MAX_WIDTH: u32 = 1 << 16;
 impl FormatSpec {
     /// Parses the text after the `:` of a hole. The error tells what is wrong.
     pub fn parse(text: &str) -> Result<FormatSpec, String> {
+        if text == "trace" {
+            return Ok(FormatSpec { trace: true, ..FormatSpec::default() });
+        }
         let b = text.as_bytes();
         let mut spec = FormatSpec::default();
         let mut i = 0;
@@ -124,6 +130,9 @@ impl FormatSpec {
 
     /// The specification as written after the `:` of a hole (empty for the default one).
     pub fn text(&self) -> String {
+        if self.trace {
+            return "trace".into();
+        }
         let mut s = String::new();
         let align = match self.align {
             Align::Auto => None,

@@ -9,6 +9,7 @@ mod collect;
 mod collections;
 mod concurrency;
 mod control_flow;
+mod error_traces;
 mod errors;
 mod exhaustiveness;
 pub(super) mod for_loops;

@@ -366,7 +366,23 @@ impl<'p> Checker<'p> {
         {
             v = self.reinterpret(v, repr);
         }
-        let t = self.ety_default(v);
+        let mut t = self.ety_default(v);
+        let mut spec = spec;
+        if spec.trace {
+            // `{e:trace}` (D227): the hole holds the error trace of `e`
+            if !matches!(self.kind_of(t), TyKind::Errset(_) | TyKind::Error) {
+                let ts = self.ty_str(t);
+                let d = self
+                    .err(e.span, format!("the format specification `trace` does not apply to a value of type `{ts}`"))
+                    .note("`{e:trace}` writes the error trace of an error id: where it was raised and forwarded")
+                    .hint("format an error id caught with `catch e { .. }`, or remove `:trace`");
+                self.emit(d);
+                return;
+            }
+            v = self.error_trace_of(v, e.span, origin);
+            t = self.ety(v);
+            spec = FormatSpec::default();
+        }
         let Some(kind) = self.hole_kind(t, e.span) else { return };
         self.check_spec(&kind, t, spec, e.span);
         match kind {

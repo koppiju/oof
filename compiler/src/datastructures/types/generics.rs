@@ -151,6 +151,8 @@ pub struct LangItems {
     /// `std.fmt::text_formatter` and `std.fmt::text_finish`, which `.to_str()` of an f-string calls
     pub text_formatter: Option<DefId>,
     pub text_finish: Option<DefId>,
+    /// `std.fmt::error_trace`, which `e.trace()` and `{e:trace}` of an error id call (D227)
+    pub error_trace: Option<DefId>,
     /// the numeric marker traits of `cix.num`
     pub num: NumMarkers,
     /// the iterator traits of `std.prelude`, which `for` loops use (D225)
@@ -188,6 +190,7 @@ impl LangItems {
             self.slice_order,
             self.text_formatter,
             self.text_finish,
+            self.error_trace,
         ];
         fns.into_iter().flatten()
     }
