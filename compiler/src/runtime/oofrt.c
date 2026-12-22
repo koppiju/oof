@@ -1148,9 +1148,7 @@ static void *oofrt_realloc(void *payload, size_t size, size_t align, unsigned he
     }
     oofrt_header *root = oofrt_check_oom(oofport_realloc(payload, size));
     oofrt_root_enter(root, size);
-    for (; count > 0; count--) {
-        oofrt_count_up(root);
-    }
+    oofrt_count_set(root, count);
     if (views) {
         *oofrt_views_of(root) = views;
     }
