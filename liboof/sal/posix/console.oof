@@ -8,28 +8,29 @@ use .codes
 use .sys
 
 /// Why console input or output failed. `std.io` re-exports it as `io::ConsoleErr`.
-pub errset ConsoleErr (
+@copy
+pub enum ConsoleErr(
     /// The other end of the stream is closed (a pipe whose reader has exited).
-    BROKEN_PIPE,
+    BrokenPipe,
     /// A signal interrupted the operation before anything was transferred.
-    INTERRUPTED,
+    Interrupted,
     /// The device or file behind the stream is full.
-    NO_SPACE,
+    NoSpace,
     /// The stream is not open or does not allow the operation.
-    INVALID,
+    Invalid,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// The console error of the helper error code `code`.
 /// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
-/// helper returns, an unknown code (the `OTHER` error) instead of a panic.
+/// helper returns, an unknown code (the `Other` error) instead of a panic.
 ConsoleErr error(i64 code) {
-    if code == codes::BROKEN_PIPE { return ConsoleErr::BROKEN_PIPE }
-    if code == codes::INTERRUPTED { return ConsoleErr::INTERRUPTED }
-    if code == codes::NO_SPACE { return ConsoleErr::NO_SPACE }
-    if code == codes::INVALID { return ConsoleErr::INVALID }
-    ConsoleErr::OTHER
+    if code == codes::BROKEN_PIPE { return ConsoleErr::BrokenPipe }
+    if code == codes::INTERRUPTED { return ConsoleErr::Interrupted }
+    if code == codes::NO_SPACE { return ConsoleErr::NoSpace }
+    if code == codes::INVALID { return ConsoleErr::Invalid }
+    ConsoleErr::Other
 }
 
 // Text (`[]char`) and binary data (`[]u8`) are both bytes to the console: the functions taking or filling a buffer

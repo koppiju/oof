@@ -7,7 +7,7 @@
 // forwarded it with `!`, oldest first.
 use std.io
 
-errset MathErr ( DIV_ZERO, OVERFLOW )
+errset MathErr ( DIV_ZERO, Overflow )
 
 u32 div(u32 a, u32 b) !MathErr {
     if b == 0 { oof::DIV_ZERO }

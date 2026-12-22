@@ -5,5 +5,5 @@ ready: 1, stream readable true, listener 0
 received hello
 no pending error: true
 nodelay 1, read timeout 2000000000 ns
-a negative value: INVALID
+a negative value: Invalid
 resolved: family 4, address 0x7f000001, port 7

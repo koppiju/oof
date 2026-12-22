@@ -1,4 +1,4 @@
 too large: true
-overflow: OUT_OF_MEMORY
+overflow: OutOfMemory
 kept: 7
-alloc overflow: OUT_OF_MEMORY
+alloc overflow: OutOfMemory

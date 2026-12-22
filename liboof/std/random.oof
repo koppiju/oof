@@ -15,10 +15,10 @@ pub u0 fill([]mut u8 buf) { try_fill(buf)!! }
 /// instead).
 pub u64 u64_value() { try_u64_value()!! }
 
-/// Like `fill`: fills all of `buf` with random bytes of the operating system. Errors: `UNSUPPORTED`, `OTHER`.
+/// Like `fill`: fills all of `buf` with random bytes of the operating system. Errors: `Unsupported`, `Other`.
 pub u0 try_fill([]mut u8 buf) !RandomErr { random::fill(buf)! }
 
-/// Like `u64_value`: a random number of the operating system. Errors: `UNSUPPORTED`, `OTHER`.
+/// Like `u64_value`: a random number of the operating system. Errors: `Unsupported`, `Other`.
 pub u64 try_u64_value() !RandomErr {
     mut [u8; 8] b = [0; 8]
     random::fill(&mut b)!

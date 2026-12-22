@@ -1,9 +1,9 @@
-//@ compile-fail: `IoErr::NOT_FOUND` is not an error id of `ParseErr`, the error set of this function
-errset IoErr ( NOT_FOUND )
+//@ compile-fail: `IoErr::NotFound` is not an error id of `ParseErr`, the error set of this function
+errset IoErr ( NotFound )
 errset ParseErr ( BAD )
 
 u32 parse(u1 ok) !ParseErr {
-    if !ok { oof::IoErr::NOT_FOUND }
+    if !ok { oof::IoErr::NotFound }
     1
 }
 

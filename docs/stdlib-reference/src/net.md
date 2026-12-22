@@ -30,25 +30,25 @@ u0 fetch() !NetErr {
 
   | Id | Meaning |
   |---|---|
-  | `REFUSED` | nobody listens at the address (or a datagram found no receiver) |
-  | `RESET`, `ABORTED` | the peer or the network dropped the connection |
-  | `TIMED_OUT` | a connect, read or write timeout expired, or no name server answered |
-  | `ADDR_IN_USE` | another socket is bound to the address (or a Unix socket path exists) |
-  | `ADDR_NOT_AVAILABLE` | the address is not one of this machine |
-  | `UNREACHABLE` | no route to the host or network |
-  | `NOT_CONNECTED` | the socket has no peer |
-  | `BROKEN_PIPE` | writing after the peer closed; the process never receives SIGPIPE |
-  | `WOULD_BLOCK` | a non-blocking socket has nothing to do now |
-  | `INTERRUPTED` | a signal ended a blocking call (`PollSet::wait` continues instead) |
-  | `NOT_FOUND` | a host name does not resolve, or a Unix socket path does not exist |
-  | `DENIED` | not permitted (a port below 1024, a broadcast without `set_broadcast(true)`) |
-  | `TOO_MANY` | too many open descriptors |
-  | `INVALID` | text that is not an address, a zero timeout, a datagram that is too large, … |
-  | `UNSUPPORTED`, `OTHER` | an address family or option the system lacks; anything else |
+  | `Refused` | nobody listens at the address (or a datagram found no receiver) |
+  | `Reset`, `Aborted` | the peer or the network dropped the connection |
+  | `TimedOut` | a connect, read or write timeout expired, or no name server answered |
+  | `AddrInUse` | another socket is bound to the address (or a Unix socket path exists) |
+  | `AddrNotAvailable` | the address is not one of this machine |
+  | `Unreachable` | no route to the host or network |
+  | `NotConnected` | the socket has no peer |
+  | `BrokenPipe` | writing after the peer closed; the process never receives SIGPIPE |
+  | `WouldBlock` | a non-blocking socket has nothing to do now |
+  | `Interrupted` | a signal ended a blocking call (`PollSet::wait` continues instead) |
+  | `NotFound` | a host name does not resolve, or a Unix socket path does not exist |
+  | `Denied` | not permitted (a port below 1024, a broadcast without `set_broadcast(true)`) |
+  | `TooMany` | too many open descriptors |
+  | `Invalid` | text that is not an address, a zero timeout, a datagram that is too large, … |
+  | `Unsupported`, `Other` | an address family or option the system lacks; anything else |
 
 - **Blocking.** Sockets block unless `set_nonblocking(true)` is called. `accept`, `connect`, reads, writes,
   `PollSet::wait` and `resolve` may wait; none of them is `@nowait`. With a read or write timeout, a call that waits
-  too long fails with `TIMED_OUT`; on a non-blocking socket, a call that would wait fails with `WOULD_BLOCK`.
+  too long fails with `TimedOut`; on a non-blocking socket, a call that would wait fails with `WouldBlock`.
 - **Threads.** A socket stores no links, so it is isolated and can be moved into a `context` block:
 
   ```oof
@@ -57,7 +57,7 @@ u0 fetch() !NetErr {
 
 ## Addresses
 
-All address types are copy types and implement `Eq`, `Hash` and `Fmt`. `parse` fails with `NetErr::INVALID`.
+All address types are copy types and implement `Eq`, `Hash` and `Fmt`. `parse` fails with `NetErr::Invalid`.
 
 ### `Ipv4Addr`
 
@@ -109,7 +109,7 @@ Formats as `127.0.0.1:80`, `[::1]:80`, `[fe80::1%3]:80`.
 
 `[SocketAddr] resolve([]char host, u16 port) !NetErr` returns the addresses of a host name (or a numeric address)
 with the port, in the order the system prefers them, through `getaddrinfo`. It blocks while name servers are asked;
-`NOT_FOUND` if the name does not resolve.
+`NotFound` if the name does not resolve.
 
 ## TCP
 
@@ -120,7 +120,7 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 | `bind(SocketAddr)`, `bind(SocketAddr, u32 backlog)` | listens at the address (default backlog 128); sets `SO_REUSEADDR`, so a server can restart at once |
 | `.accept()` | `(TcpStream, SocketAddr)`: the connection, always blocking, and the peer: `s, peer := l.accept()!` |
 | `.local_addr()` | the address, with the port the system picked for port 0 |
-| `.set_nonblocking(u1)` | `accept` fails with `WOULD_BLOCK` instead of waiting |
+| `.set_nonblocking(u1)` | `accept` fails with `WouldBlock` instead of waiting |
 | `.take_error()` | the pending error (`?NetErr`), cleared |
 | `->close()`, `->try_close()` | connections not accepted yet are refused |
 
@@ -128,20 +128,20 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 
 | Member | |
 |---|---|
-| `connect(SocketAddr)` | waits until connected: `REFUSED`, `TIMED_OUT`, `UNREACHABLE`, … |
+| `connect(SocketAddr)` | waits until connected: `Refused`, `TimedOut`, `Unreachable`, … |
 | `connect([]char host, u16 port)` | resolves `host` and tries its addresses in turn; the last error if none accepts |
-| `connect_timeout(SocketAddr, Duration)` | waits at most that long (`TIMED_OUT`) |
+| `connect_timeout(SocketAddr, Duration)` | waits at most that long (`TimedOut`) |
 | `connect_nonblocking(SocketAddr)` | starts connecting and returns a non-blocking stream; it becomes writable when the attempt ends, and `take_error()` tells whether it failed |
 | `.read([]mut u8)`, `.read([]mut char)` | bytes read, at least 1 for a non-empty buffer; 0 once the peer closed its side |
 | `.peek([]mut u8)` | like `read`, the data stays queued |
 | `.write([]u8)`, `.write([]char)` | bytes written, possibly fewer than given |
-| `.write_all([]u8)`, `.write_all([]char)` | writes everything (on a non-blocking stream: `WOULD_BLOCK` after an unknown part) |
+| `.write_all([]u8)`, `.write_all([]char)` | writes everything (on a non-blocking stream: `WouldBlock` after an unknown part) |
 | `std.io::Read`, `Write` | *since 0.0.8*: `.read_exact`, `.read_to_end`, `.read_text_to_end`, `.write_text`, `.write_line`, and generic code over streams (errors `IoErr`, see [std.io](io.md#streams-read-and-write)) |
 | `.shutdown(Shutdown)` | `Read`, `Write` (the peer reads the end of the stream) or `Both` |
 | `.peer_addr()`, `.local_addr()` | |
 | `.set_nodelay(u1)`, `.nodelay()` | Nagle's algorithm off (`true`) |
 | `.set_keepalive(u1)`, `.keepalive()` | keepalive probes on idle connections |
-| `.set_read_timeout(?Duration)`, `.read_timeout()`, `.set_write_timeout(?Duration)`, `.write_timeout()` | `none`: no timeout; a zero duration is `INVALID` |
+| `.set_read_timeout(?Duration)`, `.read_timeout()`, `.set_write_timeout(?Duration)`, `.write_timeout()` | `none`: no timeout; a zero duration is `Invalid` |
 | `.set_nonblocking(u1)` | |
 | `.set_ttl(u32)`, `.ttl()` | IPv4 time to live / IPv6 hop limit |
 | `.take_error()` | the pending error, cleared |
@@ -152,7 +152,7 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 | Member | |
 |---|---|
 | `bind(SocketAddr)` | a socket bound to the address (port 0: any free port) |
-| `.send_to([]u8, SocketAddr)` | one datagram; `INVALID` if too large, `DENIED` for a broadcast without permission |
+| `.send_to([]u8, SocketAddr)` | one datagram; `Invalid` if too large, `Denied` for a broadcast without permission |
 | `.recv_from([]mut u8)`, `.peek_from([]mut u8)` | `(usize, SocketAddr)`: the length and the sender; what does not fit in the buffer is lost |
 | `.connect(SocketAddr)` | fixes the peer (sends nothing); then `.send([]u8)`, `.recv([]mut u8)`, `.peek([]mut u8)` |
 | `.local_addr()`, `.peer_addr()` | |
@@ -166,13 +166,13 @@ with the port, in the order the system prefers them, through `getaddrinfo`. It b
 ## Unix domain sockets
 
 `UnixStream` and `UnixListener` are stream sockets named by a path in the file system (at most about 100 bytes:
-`INVALID` otherwise), for processes on the same machine.
+`Invalid` otherwise), for processes on the same machine.
 
 | Member | |
 |---|---|
-| `UnixListener::bind([]char path)` | creates the socket file; `ADDR_IN_USE` if the path exists (remove a stale file with `std.fs::remove`) |
+| `UnixListener::bind([]char path)` | creates the socket file; `AddrInUse` if the path exists (remove a stale file with `std.fs::remove`) |
 | `listener.accept()` | the connection's `UnixStream` |
-| `UnixStream::connect([]char path)` | `NOT_FOUND` without a socket there, `REFUSED` if nobody listens |
+| `UnixStream::connect([]char path)` | `NotFound` without a socket there, `Refused` if nobody listens |
 | `.read`, `.write`, `.write_all`, `Read` and `Write`, `.shutdown`, timeouts, `.set_nonblocking` | as for `TcpStream` |
 | `->close()`, `->try_close()` | closing a listener does not remove its file |
 
@@ -197,7 +197,7 @@ if set.readiness(li).readable { s, peer := listener.accept()! ... }
 | `.set_interest(usize, Interest)` | `Interest::Read`, `Write` or `ReadWrite` |
 | `.remove(usize)` | stops watching the entry; the indices of the others stay |
 | `.clear()`, `.len()` | |
-| `.wait(?Duration)` | the number of ready entries (`none`: no limit); a wait that a signal interrupts continues with the rest of the timeout (measured on the monotonic clock; no limit stays no limit), so it never fails with `INTERRUPTED` (*since 0.0.9*) |
+| `.wait(?Duration)` | the number of ready entries (`none`: no limit); a wait that a signal interrupts continues with the rest of the timeout (measured on the monotonic clock; no limit stays no limit), so it never fails with `Interrupted` (*since 0.0.9*) |
 | `.readiness(usize)` | `Readiness(readable, writable, hangup, error)` of the last `wait` |
 
 `readable` means that a read or accept will not wait (it may return 0 at the end of the stream); `writable` that a

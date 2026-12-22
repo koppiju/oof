@@ -4,12 +4,12 @@
 // errors come from a combined set.
 use std.io
 
-errset ParseErr ( EMPTY, BAD_DIGIT )
+errset ParseErr ( Empty, BAD_DIGIT )
 errset RangeErr ( TOO_BIG )
 errset NumErr = ParseErr | RangeErr
 
 u32 parse([]char s, u32 max) !NumErr {
-    if s.len == 0 { oof::EMPTY }
+    if s.len == 0 { oof::Empty }
     mut u32 v = 0
     for i in 0..s.len {
         u8 c = s[i] as u8

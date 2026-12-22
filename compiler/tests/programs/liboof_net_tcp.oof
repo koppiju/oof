@@ -22,7 +22,7 @@ usize echo_one(&mut TcpListener l) !NetErr {
     mut s, peer := l.accept()!
     if !peer.ip().is_loopback() {
         s->drop()
-        oof::OTHER
+        oof::Other
     }
     n := echo(&mut s) catch e {
         s->drop()
@@ -63,8 +63,8 @@ u0 talk(&mut TcpStream s) !NetErr {
     io::println(f"client: echoed {got}")
 }
 
-// A connection whose server side sends nothing: a read with a timeout ends with `TIMED_OUT`; after the server side
-// closed, writing fails (`BROKEN_PIPE` or `RESET`) and the process lives on.
+// A connection whose server side sends nothing: a read with a timeout ends with `TimedOut`; after the server side
+// closed, writing fails (`BrokenPipe` or `Reset`) and the process lives on.
 u0 quiet_peer(&mut TcpListener l) !NetErr {
     mut c := TcpStream::connect(l.local_addr()!)!
     s, _ := l.accept() catch e {
@@ -99,7 +99,7 @@ u0 write_after_close(&mut TcpStream c) {
             break
         }
     }
-    io::println(f"write after the peer closed fails: {last == NetErr::BROKEN_PIPE || last == NetErr::RESET}")
+    io::println(f"write after the peer closed fails: {last == NetErr::BrokenPipe || last == NetErr::Reset}")
 }
 
 u8 main() {

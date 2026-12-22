@@ -64,7 +64,7 @@ u0 run(Path dir) !IoErr {
     io::println(f"head {head[0]} {head[4]}, rest {rest.len} bytes")
     // at the end: read_exact reports the early end
     mut [u8; 1] one = [0]
-    h.read_exact(&mut one) catch e { io::println(f"read_exact at the end: {e} {e == EndErr::UNEXPECTED_END}") }
+    h.read_exact(&mut one) catch e { io::println(f"read_exact at the end: {e} {e == EndErr::UnexpectedEnd}") }
     h->try_close()!
 
     // copy the file to standard output through the generic pump

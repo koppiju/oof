@@ -8,26 +8,26 @@ clone moved the position to 1
 size 5, kind File
 permissions by path: true
 real path absolute: true
-hard link twice: EXISTS
+hard link twice: Exists
 hard link: size 5, kind File
 copied inside: true
 copied inside in append mode: true
-create_new on an existing file: EXISTS
-create twice: EXISTS
+create_new on an existing file: Exists
+create twice: Exists
 empty directory has an entry: false
-remove twice: NOT_FOUND
-open_dir_handle of a link: NOT_DIR
+remove twice: NotFound
+open_dir_handle of a link: NotDir
 entries 2, listed again 2
-open_subdir file: NOT_DIR
-open_subdir ..: INVALID
-open_subdir sub/x: INVALID
-open_subdir : INVALID
-remove_file of a directory: IS_DIR
-open_subdir sub: NOT_DIR
-remove_dir of a link: NOT_DIR
+open_subdir file: NotDir
+open_subdir ..: Invalid
+open_subdir sub/x: Invalid
+open_subdir : Invalid
+remove_file of a directory: IsDir
+open_subdir sub: NotDir
+remove_dir of a link: NotDir
 outside kept: File, entries left 0
-missing: NOT_FOUND
-open missing: NOT_FOUND
+missing: NotFound
+open missing: NotFound
 monotonic clock advanced: true
 wall clock after 2020: true
 random bytes: true

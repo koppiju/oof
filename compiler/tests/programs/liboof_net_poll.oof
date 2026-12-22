@@ -18,7 +18,7 @@ Readiness ready(&mut net::PollSet set, usize i) !NetErr {
         r := set.readiness(i)
         if r.readable || r.writable || r.hangup || r.error { return r }
     }
-    oof::TIMED_OUT
+    oof::TimedOut
 }
 
 u0 event_loop(&mut TcpListener l) !NetErr {

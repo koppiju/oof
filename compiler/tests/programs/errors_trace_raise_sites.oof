@@ -3,7 +3,7 @@
 //@ stderr: errors_trace_raise_sites.oof:24:22 in parse
 // D227: the trace tells two sites that raise the same error apart (`oof::INVALID_OPERATOR` in `prefix` and in
 // `operator`). `prefix` raises it first, and it is caught; the trace starts anew where `operator` raises it again.
-errset ParseErr ( INVALID_OPERATOR, EMPTY )
+errset ParseErr ( INVALID_OPERATOR, Empty )
 
 u8 prefix(char c) !ParseErr {
     if c != '-' {
@@ -19,7 +19,7 @@ u8 operator(char c) !ParseErr {
 }
 
 u8 parse([]char text) !ParseErr {
-    if text.len == 0 { oof::EMPTY }
+    if text.len == 0 { oof::Empty }
     _ := prefix(text[0]) catch { 0 }
     operator(text[0])!
 }

@@ -12,7 +12,7 @@ u8 main() {
     mut [u8; 8] buf = [0; 8]
     n := f.read(&mut buf)!!
     io::println(f"read {n} bytes")
-    written := f.write("x") catch e { io::println(f"writing fails: {e != FsErr::NOT_FOUND}"); 0 }
+    written := f.write("x") catch e { io::println(f"writing fails: {e != FsErr::NotFound}"); 0 }
     io::println(f"written {written}")
     f->close()
     p.remove_file()!!

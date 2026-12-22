@@ -1,15 +1,15 @@
 nothing ready yet: true
 client writable: true, connected without error: true
 listener readable: true
-read with nothing there: WOULD_BLOCK
+read with nothing there: WouldBlock
 readable true, read 2 bytes
 after the peer's shutdown: read 0 bytes
 the same descriptor again: true
 localhost resolves: true, to loopback addresses with the port: true
 numeric: 127.0.0.1:5
-empty host name: INVALID
+empty host name: Invalid
 connected by name to the loopback: true
-connect to a missing socket: NOT_FOUND
+connect to a missing socket: NotFound
 unix stream: ov + a unix socket
-bind an existing path: ADDR_IN_USE
+bind an existing path: AddrInUse
 socket file removed: true

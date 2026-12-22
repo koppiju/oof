@@ -2,34 +2,35 @@
 // declare exactly these public items with these signatures.
 
 /// Why a file system operation failed. `std.fs` and `std.process` re-export it.
-pub errset FsErr (
+@copy
+pub enum FsErr(
     /// The path, or a directory on it, does not exist.
-    NOT_FOUND,
+    NotFound,
     /// Permission denied, or the file system is read-only.
-    DENIED,
+    Denied,
     /// The path exists already (`create_new`, `create_dir`).
-    EXISTS,
+    Exists,
     /// The path names a directory where a file is needed.
-    IS_DIR,
+    IsDir,
     /// A component of the path is not a directory, or the path is not one where a directory is needed.
-    NOT_DIR,
+    NotDir,
     /// The directory to remove is not empty.
-    NOT_EMPTY,
+    NotEmpty,
     /// The device is full, or the quota is exhausted.
-    NO_SPACE,
+    NoSpace,
     /// The file or directory is in use by the system.
-    BUSY,
+    Busy,
     /// Too many files are open in the process or the system.
-    TOO_MANY,
+    TooMany,
     /// A signal interrupted the operation.
-    INTERRUPTED,
+    Interrupted,
     /// An invalid argument: a path longer than 4095 bytes or containing a zero byte, a closed handle, a name buffer
     /// that is too small.
-    INVALID,
+    Invalid,
     /// The file system or the system does not support the operation.
-    UNSUPPORTED,
+    Unsupported,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// How `open` opens a file. `File::open`, `File::create` and `File::append` of `std.fs` choose the usual
@@ -42,7 +43,7 @@ pub struct OpenFlags(
     pub u1 write,
     /// Create the file if it is missing.
     pub u1 create,
-    /// Create the file, `EXISTS` if it exists already; checking and creating are one step.
+    /// Create the file, `Exists` if it exists already; checking and creating are one step.
     pub u1 create_new,
     /// Empty an existing file.
     pub u1 truncate,
@@ -146,8 +147,8 @@ pub struct File
 /// Opens the file `path` as `flags` say. The path is a byte string passed to the system unchanged. The caller owns the
 /// returned file and must close it.
 ///
-/// Errors: `NOT_FOUND`, `DENIED`, `EXISTS` (with `create_new`), `IS_DIR` (a directory opened for writing), `NOT_DIR`,
-/// `TOO_MANY`, `NO_SPACE`, `INVALID` (path too long or containing a zero byte), `OTHER`.
+/// Errors: `NotFound`, `Denied`, `Exists` (with `create_new`), `IsDir` (a directory opened for writing), `NotDir`,
+/// `TooMany`, `NoSpace`, `Invalid` (path too long or containing a zero byte), `Other`.
 pub File open([]char path, OpenFlags flags) !FsErr
 
 impl File {
@@ -171,7 +172,7 @@ impl File {
 
     /// Reads into the start of `buf` from the byte `offset` of the file, without moving the position for `read` and
     /// `write`. Returns the number of bytes read, 0 at or after the end of the file; it may be fewer than `buf.len`
-    /// even before the end. Pipes have no offsets (`OTHER` or `INVALID`); `INVALID` for an offset beyond `i64::MAX`.
+    /// even before the end. Pipes have no offsets (`Other` or `Invalid`); `Invalid` for an offset beyond `i64::MAX`.
     pub usize .read_at([]mut u8 buf, u64 offset) !FsErr
     /// Reads text into the start of `buf` from the byte `offset`, like `read_at([]mut u8, u64)`. The bytes are not
     /// checked to be UTF-8.
@@ -179,20 +180,20 @@ impl File {
 
     /// Writes `bytes` at the byte `offset` of the file, without moving the position for `read` and `write`; a gap
     /// after the end reads as zeros. Returns the number of bytes written, which may be smaller than `bytes.len`. In
-    /// append mode, Linux writes at the end instead. Pipes have no offsets (`OTHER` or `INVALID`).
+    /// append mode, Linux writes at the end instead. Pipes have no offsets (`Other` or `Invalid`).
     pub usize mut.write_at([]u8 bytes, u64 offset) !FsErr
     /// Writes `text` at the byte `offset`, like `write_at([]u8, u64)`.
     pub usize mut.write_at([]char text, u64 offset) !FsErr
 
-    /// Moves the position for the next read or write. Returns the new position, counted from the start. `INVALID` for a
-    /// position before the start; pipes cannot seek (`OTHER` or `INVALID`).
+    /// Moves the position for the next read or write. Returns the new position, counted from the start. `Invalid` for a
+    /// position before the start; pipes cannot seek (`Other` or `Invalid`).
     pub u64 mut.seek(Seek to) !FsErr
 
-    /// The position for the next read or write, counted from the start. Pipes have none (`OTHER` or `INVALID`).
+    /// The position for the next read or write, counted from the start. Pipes have none (`Other` or `Invalid`).
     pub u64 .position() !FsErr
 
     /// Truncates the file to `len` bytes, or extends it with zeros. The position does not change, also when it lies
-    /// beyond the new end. Errors: `INVALID` (not open for writing, or `len` beyond `i64::MAX`), `NO_SPACE`, `OTHER`.
+    /// beyond the new end. Errors: `Invalid` (not open for writing, or `len` beyond `i64::MAX`), `NoSpace`, `Other`.
     pub u0 mut.set_len(u64 len) !FsErr
 
     /// Writes the file's data and metadata through to the storage device and waits until it is there, also out of the
@@ -204,10 +205,10 @@ impl File {
     /// the two (Linux; macOS does not).
     pub u0 mut.sync_data() !FsErr
 
-    /// The size, kind, permissions and modification time of the open file. Errors: `OTHER`.
+    /// The size, kind, permissions and modification time of the open file. Errors: `Other`.
     pub Metadata .metadata() !FsErr
 
-    /// Sets the permissions of the open file to `p`. Errors: `DENIED` (not the owner), `OTHER`.
+    /// Sets the permissions of the open file to `p`. Errors: `Denied` (not the owner), `Other`.
     pub u0 mut.set_permissions(Permissions p) !FsErr
 
     /// Copies at most `max` bytes from the position of this file to the position of `to` inside the system, without
@@ -215,15 +216,15 @@ impl File {
     /// files instead of copying it (reflinks on Btrfs and XFS). Returns the number of bytes copied, 0 at the end of
     /// this file, but also for files whose size the system does not know (those of `/proc` on Linux): a caller that
     /// copies a whole file finishes the copy through a buffer after a 0, which then ends at once at a real end.
-    /// `UNSUPPORTED` where the system cannot copy between these files this way (every system but Linux; on Linux
+    /// `Unsupported` where the system cannot copy between these files this way (every system but Linux; on Linux
     /// special files, a destination in append mode, different file systems before Linux 5.19): copy through a
-    /// buffer instead, from the positions where this stopped. Errors besides: `NO_SPACE`, `IS_DIR`, `INVALID`,
-    /// `OTHER`.
+    /// buffer instead, from the positions where this stopped. Errors besides: `NoSpace`, `IsDir`, `Invalid`,
+    /// `Other`.
     pub usize mut.copy_range_to(&mut File to, usize max) !FsErr
 
     /// A second handle to the same open file, which the caller owns and must close: both share the position, so a
     /// read or seek through one moves it for the other, and the open flags (append mode). The file stays open until
-    /// both are closed. The new descriptor is not inherited by started programs. Errors: `TOO_MANY`, `OTHER`.
+    /// both are closed. The new descriptor is not inherited by started programs. Errors: `TooMany`, `Other`.
     pub File .try_clone() !FsErr
 
     /// Closes the file: `f->try_close()`. Consumes the handle, which is released also when closing fails; an error
@@ -238,52 +239,52 @@ impl File {
 
 /// Waits until `a` or `b` can be read without blocking (data is there, the end of the file, or an error to report).
 /// Returns a bit set: bit 0 for `a`, bit 1 for `b`. For reading two pipes at once without one of them filling up while
-/// the reader waits on the other; `INTERRUPTED` if a signal ends the wait.
+/// the reader waits on the other; `Interrupted` if a signal ends the wait.
 pub u8 wait_readable(&File a, &File b) !FsErr
 
-/// The metadata of `path`, following symbolic links. Errors: `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+/// The metadata of `path`, following symbolic links. Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
 pub Metadata metadata([]char path) !FsErr
 
 /// The metadata of `path` itself: for a symbolic link, the link (`kind` is `Symlink`), not its target.
 pub Metadata symlink_metadata([]char path) !FsErr
 
-/// Sets the permissions of `path`, following symbolic links, to `p`. Errors: `NOT_FOUND`, `DENIED` (not the owner),
-/// `NOT_DIR`, `INVALID`, `OTHER`.
+/// Sets the permissions of `path`, following symbolic links, to `p`. Errors: `NotFound`, `Denied` (not the owner),
+/// `NotDir`, `Invalid`, `Other`.
 pub u0 set_permissions([]char path, Permissions p) !FsErr
 
 /// Writes the absolute form of `path` without symbolic links, `.` and `..` components to the start of `buf` and
-/// returns its length; `INVALID` if it does not fit (4096 bytes always suffice). The path must exist. Errors:
-/// `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+/// returns its length; `Invalid` if it does not fit (4096 bytes always suffice). The path must exist. Errors:
+/// `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
 pub usize real_path([]char path, []mut char buf) !FsErr
 
 /// Creates the symbolic link `link` pointing to `target`. The target is stored as given: a relative target is
-/// resolved from the directory of the link when the link is followed, and it need not exist. Errors: `EXISTS`,
-/// `NOT_FOUND` (missing directory of `link`), `DENIED`, `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`, `OTHER`.
+/// resolved from the directory of the link when the link is followed, and it need not exist. Errors: `Exists`,
+/// `NotFound` (missing directory of `link`), `Denied`, `NotDir`, `NoSpace`, `Invalid`, `Unsupported`, `Other`.
 pub u0 symlink([]char target, []char link) !FsErr
 
 /// Creates the hard link `link` to the existing file `target`: a second name for the same file, which stays until
 /// every name is removed. A symbolic link `target` is linked itself, not followed; a directory cannot be linked.
-/// Errors: `EXISTS`, `NOT_FOUND`, `DENIED` (also for a directory), `NOT_DIR`, `NO_SPACE`, `INVALID`, `UNSUPPORTED`
-/// (the file system has no hard links), `OTHER` (`target` on another file system, or with the most links the file
+/// Errors: `Exists`, `NotFound`, `Denied` (also for a directory), `NotDir`, `NoSpace`, `Invalid`, `Unsupported`
+/// (the file system has no hard links), `Other` (`target` on another file system, or with the most links the file
 /// system allows).
 pub u0 hard_link([]char target, []char link) !FsErr
 
 /// Writes the target of the symbolic link `path`, as it was stored, to the start of `buf` and returns its length;
-/// `INVALID` if `path` is no symbolic link or the target does not fit (4096 bytes always suffice). Errors:
-/// `NOT_FOUND`, `DENIED`, `NOT_DIR`, `INVALID`, `OTHER`.
+/// `Invalid` if `path` is no symbolic link or the target does not fit (4096 bytes always suffice). Errors:
+/// `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
 pub usize read_link([]char path, []mut char buf) !FsErr
 
-/// Removes the file `path`. `IS_DIR` (or `DENIED` on some systems) for a directory: use `remove_dir`.
+/// Removes the file `path`. `IsDir` (or `Denied` on some systems) for a directory: use `remove_dir`.
 pub u0 remove_file([]char path) !FsErr
 
-/// Removes the empty directory `path`. `NOT_EMPTY` if it has entries, `NOT_DIR` if it is no directory.
+/// Removes the empty directory `path`. `NotEmpty` if it has entries, `NotDir` if it is no directory.
 pub u0 remove_dir([]char path) !FsErr
 
-/// Renames `from` to `to`, replacing a file `to` if it exists. Both must be on the same file system (`OTHER`
+/// Renames `from` to `to`, replacing a file `to` if it exists. Both must be on the same file system (`Other`
 /// otherwise).
 pub u0 rename([]char from, []char to) !FsErr
 
-/// Creates the directory `path`; its parent must exist (`NOT_FOUND` otherwise). `EXISTS` if `path` exists already.
+/// Creates the directory `path`; its parent must exist (`NotFound` otherwise). `Exists` if `path` exists already.
 pub u0 create_dir([]char path) !FsErr
 
 /// An open directory, read entry by entry with `next`. Linear: it must be closed with `d->try_close()`.
@@ -297,12 +298,12 @@ pub struct Dir
 pub struct DirEntry(pub usize name_len, pub ?FileKind kind)
 
 /// Opens the directory `path` for reading its entries. The caller owns the returned handle and must close it. Errors:
-/// `NOT_FOUND`, `DENIED`, `NOT_DIR`, `TOO_MANY`, `INVALID`, `OTHER`.
+/// `NotFound`, `Denied`, `NotDir`, `TooMany`, `Invalid`, `Other`.
 pub Dir open_dir([]char path) !FsErr
 
 impl Dir {
     /// The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name`
-    /// (the entry says how long it is); `INVALID` if it does not fit. 256 bytes always suffice.
+    /// (the entry says how long it is); `Invalid` if it does not fit. 256 bytes always suffice.
     pub ?DirEntry mut.next([]mut char name) !FsErr
 
     /// Closes the directory: `d->try_close()`. Consumes the handle, which is released also when closing fails.
@@ -315,35 +316,35 @@ impl Dir {
 
 /// An open directory by which its entries are listed, opened and removed: names given to its methods are resolved in
 /// this directory, whatever happens to the path it was opened by. A name is a single entry: not empty, not `.` or `..`,
-/// without `/` (`INVALID` otherwise), so a handle never reaches outside its directory, and symbolic links are never
+/// without `/` (`Invalid` otherwise), so a handle never reaches outside its directory, and symbolic links are never
 /// followed. For walking a tree that another process may change at the same time (`Path::remove_dir_all`). Linear: it
 /// must be closed with `h->try_close()`.
 @linear
 pub struct DirHandle
 
 /// Opens the directory `path` as a handle, not through a symbolic link at its last component (links on the way to it
-/// are followed). The caller owns the returned handle and must close it. Errors: `NOT_DIR` (also for a symbolic link),
-/// `NOT_FOUND`, `DENIED`, `TOO_MANY`, `INVALID`, `OTHER`.
+/// are followed). The caller owns the returned handle and must close it. Errors: `NotDir` (also for a symbolic link),
+/// `NotFound`, `Denied`, `TooMany`, `Invalid`, `Other`.
 pub DirHandle open_dir_handle([]char path) !FsErr
 
 impl DirHandle {
-    /// Opens the subdirectory `name` of this directory as a handle, not following a symbolic link: `NOT_DIR` if the
-    /// entry is no directory, also when it is a link to one. The caller owns the returned handle. Errors: `NOT_DIR`,
-    /// `NOT_FOUND`, `DENIED`, `TOO_MANY`, `INVALID` (no single entry name), `OTHER`.
+    /// Opens the subdirectory `name` of this directory as a handle, not following a symbolic link: `NotDir` if the
+    /// entry is no directory, also when it is a link to one. The caller owns the returned handle. Errors: `NotDir`,
+    /// `NotFound`, `Denied`, `TooMany`, `Invalid` (no single entry name), `Other`.
     pub DirHandle .open_subdir([]char name) !FsErr
 
     /// A stream over the entries of this directory, from the first one, which the caller owns and must close. It reads
     /// through a duplicate of the handle's descriptor, so the handle stays usable while and after it is read. Errors:
-    /// `TOO_MANY`, `OTHER`.
+    /// `TooMany`, `Other`.
     pub Dir .entries() !FsErr
 
     /// Removes the entry `name` of this directory that is no directory: a file, or a symbolic link itself, never its
-    /// target. Errors: `IS_DIR` for a directory, `NOT_FOUND`, `DENIED`, `BUSY`, `INVALID` (no single entry name),
-    /// `OTHER`.
+    /// target. Errors: `IsDir` for a directory, `NotFound`, `Denied`, `Busy`, `Invalid` (no single entry name),
+    /// `Other`.
     pub u0 mut.remove_file([]char name) !FsErr
 
-    /// Removes the empty subdirectory `name` of this directory. Errors: `NOT_EMPTY`, `NOT_DIR` (also for a symbolic
-    /// link), `NOT_FOUND`, `DENIED`, `BUSY`, `INVALID` (no single entry name), `OTHER`.
+    /// Removes the empty subdirectory `name` of this directory. Errors: `NotEmpty`, `NotDir` (also for a symbolic
+    /// link), `NotFound`, `Denied`, `Busy`, `Invalid` (no single entry name), `Other`.
     pub u0 mut.remove_dir([]char name) !FsErr
 
     /// Closes the handle: `h->try_close()`. Consumes it, which is released also when closing fails.

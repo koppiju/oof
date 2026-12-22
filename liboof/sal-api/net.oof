@@ -6,18 +6,19 @@
 
 /// Why a network operation failed.
 ///
-/// `REFUSED`: nobody listens at the address; `RESET`/`ABORTED`: the peer or the network dropped the connection;
-/// `TIMED_OUT`: a timeout expired (connecting, reading or writing with a timeout, or a name server did not answer);
-/// `ADDR_IN_USE`: another socket is bound to the address; `ADDR_NOT_AVAILABLE`: the address is not one of this
-/// machine; `UNREACHABLE`: no route to the host or network; `NOT_CONNECTED`: the socket is not connected;
-/// `BROKEN_PIPE`: writing after the peer closed (never a SIGPIPE); `WOULD_BLOCK`: a non-blocking socket has nothing
-/// to do now; `INTERRUPTED`: a signal ended the wait; `NOT_FOUND`: a host name does not resolve, or a Unix socket
-/// path does not exist; `DENIED`: not permitted (a port below 1024, a broadcast without the option); `TOO_MANY`: the
-/// process or system has too many open descriptors; `INVALID`: an argument the system rejects (a malformed address,
-/// a datagram that is too large); `UNSUPPORTED`: an address family or option the system lacks; `OTHER`: anything else.
-pub errset NetErr (
-    REFUSED, RESET, ABORTED, TIMED_OUT, ADDR_IN_USE, ADDR_NOT_AVAILABLE, UNREACHABLE, NOT_CONNECTED, BROKEN_PIPE,
-    WOULD_BLOCK, INTERRUPTED, NOT_FOUND, DENIED, TOO_MANY, INVALID, UNSUPPORTED, OTHER,
+/// `Refused`: nobody listens at the address; `Reset`/`Aborted`: the peer or the network dropped the connection;
+/// `TimedOut`: a timeout expired (connecting, reading or writing with a timeout, or a name server did not answer);
+/// `AddrInUse`: another socket is bound to the address; `AddrNotAvailable`: the address is not one of this
+/// machine; `Unreachable`: no route to the host or network; `NotConnected`: the socket is not connected;
+/// `BrokenPipe`: writing after the peer closed (never a SIGPIPE); `WouldBlock`: a non-blocking socket has nothing
+/// to do now; `Interrupted`: a signal ended the wait; `NotFound`: a host name does not resolve, or a Unix socket
+/// path does not exist; `Denied`: not permitted (a port below 1024, a broadcast without the option); `TooMany`: the
+/// process or system has too many open descriptors; `Invalid`: an argument the system rejects (a malformed address,
+/// a datagram that is too large); `Unsupported`: an address family or option the system lacks; `Other`: anything else.
+@copy
+pub enum NetErr(
+    Refused, Reset, Aborted, TimedOut, AddrInUse, AddrNotAvailable, Unreachable, NotConnected, BrokenPipe,
+    WouldBlock, Interrupted, NotFound, Denied, TooMany, Invalid, Unsupported, Other,
 )
 
 /// The address family of a new socket: IPv4, IPv6 or a Unix domain socket (a path in the file system).
@@ -53,7 +54,7 @@ pub enum Opt(
 pub struct Socket
 
 /// A new socket of the family `domain` and the type `kind`; non-blocking if `nonblocking`. It is not inherited by
-/// started programs, and writing to it after the peer closed fails with `BROKEN_PIPE` instead of raising SIGPIPE.
+/// started programs, and writing to it after the peer closed fails with `BrokenPipe` instead of raising SIGPIPE.
 @nowait @nopanic @noalloc
 pub Socket open(Domain domain, Kind kind, u1 nonblocking) !NetErr
 
@@ -76,7 +77,7 @@ impl Socket {
     @nowait @nopanic @noalloc
     pub u0 mut.bind(SockAddr a) !NetErr
 
-    /// Binds a Unix domain socket to the path `path`, which it creates (`ADDR_IN_USE` if it exists).
+    /// Binds a Unix domain socket to the path `path`, which it creates (`AddrInUse` if it exists).
     @nopanic @noalloc
     pub u0 mut.bind_unix([]char path) !NetErr
 
@@ -84,12 +85,12 @@ impl Socket {
     @nowait @nopanic @noalloc
     pub u0 mut.listen(u32 backlog) !NetErr
 
-    /// Waits for a connection (unless the socket is non-blocking: `WOULD_BLOCK`) and returns its new socket, which
+    /// Waits for a connection (unless the socket is non-blocking: `WouldBlock`) and returns its new socket, which
     /// is blocking, and the peer's address.
     @nopanic @noalloc
     pub (Socket, SockAddr) mut.accept() !NetErr
 
-    /// Connects to `to`. With `timeout_ns >= 0` it waits at most that long (`TIMED_OUT`). With a negative timeout
+    /// Connects to `to`. With `timeout_ns >= 0` it waits at most that long (`TimedOut`). With a negative timeout
     /// a blocking socket waits until the connection is made or fails, and a non-blocking socket returns `false`
     /// while it is still being made (it is writable once done; `take_error` then tells how it went). `true` once
     /// connected.
@@ -133,7 +134,7 @@ impl Socket {
     @nowait @nopanic @noalloc
     pub SockAddr .local_addr() !NetErr
 
-    /// The address of the connected peer (`NOT_CONNECTED` if there is none).
+    /// The address of the connected peer (`NotConnected` if there is none).
     @nowait @nopanic @noalloc
     pub SockAddr .peer_addr() !NetErr
 
@@ -176,7 +177,7 @@ pub u8 ERROR = 8
 
 /// Waits until one of the descriptors `fds` is ready for what `interest` asks (`READABLE`, `WRITABLE`), at most
 /// `timeout_ns` (negative: no limit). Writes the readiness bits of each descriptor to `ready` and returns how many
-/// are ready, 0 after the timeout. The three slices must have the same length (`INVALID` otherwise); a negative
+/// are ready, 0 after the timeout. The three slices must have the same length (`Invalid` otherwise); a negative
 /// descriptor is skipped.
 @nopanic
 pub usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns) !NetErr

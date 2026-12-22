@@ -7,62 +7,63 @@ use .codes
 use .sys
 
 /// Why a network operation failed.
-pub errset NetErr (
+@copy
+pub enum NetErr(
     /// Nobody listens at the address.
-    REFUSED,
+    Refused,
     /// The peer dropped the connection.
-    RESET,
+    Reset,
     /// The network or this machine dropped the connection.
-    ABORTED,
+    Aborted,
     /// A timeout expired: connecting, reading or writing with a timeout, or a name server did not answer.
-    TIMED_OUT,
+    TimedOut,
     /// Another socket is bound to the address.
-    ADDR_IN_USE,
+    AddrInUse,
     /// The address is not one of this machine.
-    ADDR_NOT_AVAILABLE,
+    AddrNotAvailable,
     /// No route to the host or network.
-    UNREACHABLE,
+    Unreachable,
     /// The socket is not connected.
-    NOT_CONNECTED,
+    NotConnected,
     /// Writing after the peer closed the connection (never a SIGPIPE).
-    BROKEN_PIPE,
+    BrokenPipe,
     /// A non-blocking socket has nothing to do now; try again when a `poll` reports it ready.
-    WOULD_BLOCK,
+    WouldBlock,
     /// A signal ended the wait.
-    INTERRUPTED,
+    Interrupted,
     /// A host name does not resolve, or a Unix socket path does not exist.
-    NOT_FOUND,
+    NotFound,
     /// Not permitted: a port below 1024, a broadcast without the option.
-    DENIED,
+    Denied,
     /// The process or the system has too many open descriptors.
-    TOO_MANY,
+    TooMany,
     /// An argument the system rejects: a malformed address, a datagram that is too large.
-    INVALID,
+    Invalid,
     /// An address family or option the system lacks.
-    UNSUPPORTED,
+    Unsupported,
     /// Any other failure.
-    OTHER,
+    Other,
 )
 
 // The network error of the helper error code `code` (`0 -% n` for a helper result `n < 0`, as in `sal.fs`).
 NetErr error(i64 code) {
-    if code == codes::REFUSED { return NetErr::REFUSED }
-    if code == codes::RESET { return NetErr::RESET }
-    if code == codes::ABORTED { return NetErr::ABORTED }
-    if code == codes::TIMED_OUT { return NetErr::TIMED_OUT }
-    if code == codes::ADDR_IN_USE { return NetErr::ADDR_IN_USE }
-    if code == codes::ADDR_NOT_AVAILABLE { return NetErr::ADDR_NOT_AVAILABLE }
-    if code == codes::UNREACHABLE { return NetErr::UNREACHABLE }
-    if code == codes::NOT_CONNECTED { return NetErr::NOT_CONNECTED }
-    if code == codes::BROKEN_PIPE { return NetErr::BROKEN_PIPE }
-    if code == codes::WOULD_BLOCK { return NetErr::WOULD_BLOCK }
-    if code == codes::INTERRUPTED { return NetErr::INTERRUPTED }
-    if code == codes::NOT_FOUND { return NetErr::NOT_FOUND }
-    if code == codes::DENIED { return NetErr::DENIED }
-    if code == codes::TOO_MANY { return NetErr::TOO_MANY }
-    if code == codes::INVALID { return NetErr::INVALID }
-    if code == codes::UNSUPPORTED { return NetErr::UNSUPPORTED }
-    NetErr::OTHER
+    if code == codes::REFUSED { return NetErr::Refused }
+    if code == codes::RESET { return NetErr::Reset }
+    if code == codes::ABORTED { return NetErr::Aborted }
+    if code == codes::TIMED_OUT { return NetErr::TimedOut }
+    if code == codes::ADDR_IN_USE { return NetErr::AddrInUse }
+    if code == codes::ADDR_NOT_AVAILABLE { return NetErr::AddrNotAvailable }
+    if code == codes::UNREACHABLE { return NetErr::Unreachable }
+    if code == codes::NOT_CONNECTED { return NetErr::NotConnected }
+    if code == codes::BROKEN_PIPE { return NetErr::BrokenPipe }
+    if code == codes::WOULD_BLOCK { return NetErr::WouldBlock }
+    if code == codes::INTERRUPTED { return NetErr::Interrupted }
+    if code == codes::NOT_FOUND { return NetErr::NotFound }
+    if code == codes::DENIED { return NetErr::Denied }
+    if code == codes::TOO_MANY { return NetErr::TooMany }
+    if code == codes::INVALID { return NetErr::Invalid }
+    if code == codes::UNSUPPORTED { return NetErr::Unsupported }
+    NetErr::Other
 }
 
 // The result of a helper call that returns a count or `-code`.
@@ -143,7 +144,7 @@ pub enum Opt(
     ReuseAddr,
     /// `SO_BROADCAST`: allow sending datagrams to broadcast addresses (0 or 1).
     Broadcast,
-    /// Fail with `WOULD_BLOCK` instead of waiting (0 or 1).
+    /// Fail with `WouldBlock` instead of waiting (0 or 1).
     NonBlocking,
     /// The longest wait of a read in nanoseconds; 0 for none.
     ReadTimeout,
@@ -187,7 +188,7 @@ u8 opt_code(Opt o) {
 pub struct Socket(i32 fd)
 
 /// A new socket of the family `domain` and the type `kind`; non-blocking if `nonblocking`. It is not inherited by
-/// started programs, and writing to it after the peer closed fails with `BROKEN_PIPE` instead of raising SIGPIPE.
+/// started programs, and writing to it after the peer closed fails with `BrokenPipe` instead of raising SIGPIPE.
 @nowait @nopanic @noalloc
 pub Socket open(Domain domain, Kind kind, u1 nonblocking) !NetErr {
     u8 d = match domain {
@@ -227,7 +228,7 @@ impl Socket {
         discard checked(unsafe sys::oofsal_net_bind(this.fd, &r as #u64))!
     }
 
-    /// Binds a Unix domain socket to the path `path`, which it creates (`ADDR_IN_USE` if it exists).
+    /// Binds a Unix domain socket to the path `path`, which it creates (`AddrInUse` if it exists).
     @nopanic @noalloc
     pub u0 mut.bind_unix([]char path) !NetErr {
         discard checked(unsafe sys::oofsal_net_bind_unix(this.fd, path as #char, path.len))!
@@ -239,7 +240,7 @@ impl Socket {
         discard checked(unsafe sys::oofsal_net_listen(this.fd, backlog))!
     }
 
-    /// Waits for a connection (unless the socket is non-blocking: `WOULD_BLOCK`) and returns its new socket, which
+    /// Waits for a connection (unless the socket is non-blocking: `WouldBlock`) and returns its new socket, which
     /// is blocking, and the peer's address.
     @nopanic @noalloc
     pub (Socket, SockAddr) mut.accept() !NetErr {
@@ -248,7 +249,7 @@ impl Socket {
         (Socket(fd as i32), cooked(peer))
     }
 
-    /// Connects to `to`. With `timeout_ns >= 0` it waits at most that long (`TIMED_OUT`). With a negative timeout
+    /// Connects to `to`. With `timeout_ns >= 0` it waits at most that long (`TimedOut`). With a negative timeout
     /// a blocking socket waits until the connection is made or fails, and a non-blocking socket returns `false`
     /// while it is still being made (it is writable once done; `take_error` then tells how it went). `true` once
     /// connected.
@@ -318,7 +319,7 @@ impl Socket {
     @nowait @nopanic @noalloc
     pub SockAddr .local_addr() !NetErr { name(this.fd, 0)! }
 
-    /// The address of the connected peer (`NOT_CONNECTED` if there is none).
+    /// The address of the connected peer (`NotConnected` if there is none).
     @nowait @nopanic @noalloc
     pub SockAddr .peer_addr() !NetErr { name(this.fd, 1)! }
 
@@ -386,11 +387,11 @@ pub u8 ERROR = 8
 
 /// Waits until one of the descriptors `fds` is ready for what `interest` asks (`READABLE`, `WRITABLE`), at most
 /// `timeout_ns` (negative: no limit). Writes the readiness bits of each descriptor to `ready` and returns how many
-/// are ready, 0 after the timeout. The three slices must have the same length (`INVALID` otherwise); a negative
+/// are ready, 0 after the timeout. The three slices must have the same length (`Invalid` otherwise); a negative
 /// descriptor is skipped.
 @nopanic
 pub usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns) !NetErr {
-    if interest.len != fds.len || ready.len != fds.len { oof::INVALID }
+    if interest.len != fds.len || ready.len != fds.len { oof::Invalid }
     n := checked(unsafe sys::oofsal_net_poll(fds as #i32, interest as #u8, ready as #mut u8, fds.len, timeout_ns))!
     n as usize
 }

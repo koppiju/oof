@@ -62,7 +62,7 @@ path = ( identifier | "Self" ) { "::" identifier } ;
 | `io::println` | item `println` of the module bound as `io` |
 | `Point::origin` | associated function `origin` of type `Point` |
 | `Color::Red` | variant `Red` of enum `Color` |
-| `IoErr::NOT_FOUND` | error `NOT_FOUND` of error set `IoErr` |
+| `IoErr::NotFound` | error `NotFound` of error set `IoErr` |
 | `geo::Point::origin` | combinations of the above |
 
 Modules are never named by a `.`-separated path outside of `use` and `ext` declarations.

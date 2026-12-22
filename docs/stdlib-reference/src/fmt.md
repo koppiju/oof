@@ -31,7 +31,7 @@ pub trait Fmt {
 | `[char] .to_str()` | The formatted value as a new string, owned by the caller: `Point(1, 2).to_str()`. |
 
 **Who implements `Fmt`.** The numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`; every error
-set (written as the error id, `NOT_FOUND`; with `{e:#}` as `IoErr::NOT_FOUND`); every enum without payloads
+set (written as the error id, `NotFound`; with `{e:#}` as `IoErr::NotFound`); every enum without payloads
 that is not generic (written as the variant, `Red`; with `{c:#}` as `Color::Red`; *since 0.0.9-preview*); every optional `?T` and owner `*T`
 whose `T` implements it (`none` / `some(..)`; an owner as its target); arrays, slices and growable arrays of
 elements that implement it (`[1, 2, 3]`, nested sequences nested; `#` reaches the elements, *since 0.0.8*); a struct or enum declared `@impl(Fmt)`

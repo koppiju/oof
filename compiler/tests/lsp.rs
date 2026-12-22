@@ -694,7 +694,7 @@ fn hover_shows_the_doc_comments_of_library_items() {
     let main = uri(&workspace("hover_library").join("main.oof"));
     let text = "use std.io\nuse std.str\nuse std.num\n\nu8 main() {\n    mut line := new [char]\n    discard io::stdin().read_line(&mut line)\n    \
                 io::println(line.trim())\n    io::println(1u8.checked_add(2) else 0)\n    io::println(u8::MAX)\n    \
-                n := u8::parse(\"x\") catch e {\n        if e == num::ParseErr::EMPTY { 1 } else { 2 }\n    }\n    n\n}\n";
+                n := u8::parse(\"x\") catch e {\n        if e == num::ParseErr::Empty { 1 } else { 2 }\n    }\n    n\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     client.diagnostics(&main);
@@ -710,7 +710,7 @@ fn hover_shows_the_doc_comments_of_library_items() {
     assert!(max.contains("The largest value of the type"), "{max}");
     let parse = client.hover(&main, text, "parse", 0).unwrap();
     assert!(parse.contains("The decimal number written in `text`"), "{parse}");
-    let empty = client.hover(&main, text, "EMPTY", 0).unwrap();
+    let empty = client.hover(&main, text, "Empty", 0).unwrap();
     assert!(empty.contains("The text has no digit"), "{empty}");
     client.shutdown();
 }

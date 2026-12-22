@@ -5,31 +5,32 @@ use .codes
 use .sys
 
 /// Why starting or waiting for a program failed. `std.process` re-exports it.
-pub errset ProcessErr (
+@copy
+pub enum ProcessErr(
     /// The program was not found (in `PATH`, or at the given path).
-    NOT_FOUND,
+    NotFound,
     /// The program is not executable, or permission was denied.
-    DENIED,
+    Denied,
     /// A signal interrupted the operation.
-    INTERRUPTED,
+    Interrupted,
     /// An invalid argument, for example an argument list that is not zero-terminated.
-    INVALID,
+    Invalid,
     /// Too many processes or open files.
-    TOO_MANY,
+    TooMany,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// The process error of the helper error code `code`.
 /// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
-/// helper returns, an unknown code (the `OTHER` error) instead of a panic.
+/// helper returns, an unknown code (the `Other` error) instead of a panic.
 ProcessErr error(i64 code) {
-    if code == codes::NOT_FOUND { return ProcessErr::NOT_FOUND }
-    if code == codes::DENIED { return ProcessErr::DENIED }
-    if code == codes::INTERRUPTED { return ProcessErr::INTERRUPTED }
-    if code == codes::INVALID { return ProcessErr::INVALID }
-    if code == codes::TOO_MANY { return ProcessErr::TOO_MANY }
-    ProcessErr::OTHER
+    if code == codes::NOT_FOUND { return ProcessErr::NotFound }
+    if code == codes::DENIED { return ProcessErr::Denied }
+    if code == codes::INTERRUPTED { return ProcessErr::Interrupted }
+    if code == codes::INVALID { return ProcessErr::Invalid }
+    if code == codes::TOO_MANY { return ProcessErr::TooMany }
+    ProcessErr::Other
 }
 
 /// The id of the running process.
@@ -74,7 +75,7 @@ pub struct Pipes(pub u1 stdin, pub u1 stdout, pub u1 stderr)
 /// followed by a zero byte (`"ls\0-l\0"`, `argc` 2); `argv[0]` is also the program's name for itself. Standard output
 /// is flushed first. The pipes `pipes` asks for are created.
 ///
-/// Errors: `NOT_FOUND`, `DENIED`, `TOO_MANY`, `INVALID`, `OTHER`.
+/// Errors: `NotFound`, `Denied`, `TooMany`, `Invalid`, `Other`.
 pub Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr {
     mut u8 bits = 0
     if pipes.stdin { bits += 1 }

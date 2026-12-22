@@ -6,29 +6,30 @@ use cix.arith
 use .sys
 
 /// Why the heap could not hand out a block.
-pub errset HeapErr (
+@copy
+pub enum HeapErr(
     /// No memory is left, or the size of the block (`count * sizeof(T)`) does not fit into a `usize`.
-    OUT_OF_MEMORY,
+    OutOfMemory,
 )
 
 /// A new uninitialized block for `count` values of type `T`, aligned for `T`. The caller owns the block (`#own T`,
 /// linear): it must give it back with `dealloc` (or hand it on), the compiler rejects a block that is forgotten. A
 /// block for no bytes (`count` 0, or a zero-sized `T`) is a real block too and is given back the same way.
-/// `OUT_OF_MEMORY` if no memory is left or `count * sizeof(T)` overflows.
+/// `OutOfMemory` if no memory is left or `count * sizeof(T)` overflows.
 pub unsafe #own T alloc[T](usize count) !HeapErr {
     p := unsafe sys::oofport_alloc(byte_size[T](count)!)
-    if p == 0usize as #mut u8 { oof::OUT_OF_MEMORY }
+    if p == 0usize as #mut u8 { oof::OutOfMemory }
     // the C library hands out a block nothing else owns, aligned for every type of oof (16 bytes), so for `T`
     unsafe p as #own T
 }
 
 /// Resizes the block `p` (from `alloc`) in place to hold `count` values of type `T`, keeping its contents up to the
-/// smaller size; the block may move, `p` then owns the moved one. `OUT_OF_MEMORY` if no memory is left or
+/// smaller size; the block may move, `p` then owns the moved one. `OutOfMemory` if no memory is left or
 /// `count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block.
 pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr {
     q := unsafe sys::oofport_realloc(*p as #mut u8, byte_size[T](count)!)
     // on failure the C library leaves the block as it was: `p` still owns it
-    if q == 0usize as #mut u8 { oof::OUT_OF_MEMORY }
+    if q == 0usize as #mut u8 { oof::OutOfMemory }
     // the C library has moved or resized the block: `q` owns it now, and the old address in `p` is given up
     ignore(replace(p, unsafe q as #own T))
 }
@@ -41,9 +42,9 @@ pub unsafe u0 dealloc[T](#own T p) {
     ignore(p)
 }
 
-/// The size in bytes of `count` values of type `T`; `OUT_OF_MEMORY` if it does not fit into a `usize`.
+/// The size in bytes of `count` values of type `T`; `OutOfMemory` if it does not fit into a `usize`.
 usize byte_size[T](usize count) !HeapErr {
     size := arith::mul_overflow(count, sizeof(T))
-    if size.overflowed { oof::OUT_OF_MEMORY }
+    if size.overflowed { oof::OutOfMemory }
     size.value
 }

@@ -39,20 +39,20 @@ f32 3.5e38: 7f800000 inf
 f32 1.000000059604644775390625: 3f800000 1
 f32 1.0000000596046447753906250001: 3f800001 1.0000001
 f32 inf: 7f800000 inf
-f64 : EMPTY
-f64 -: EMPTY
-f64 .: EMPTY
-f64 +.e1: INVALID_DIGIT
-f64 e5: INVALID_DIGIT
-f64 1e: INVALID_DIGIT
-f64 1e+: INVALID_DIGIT
-f64  1: INVALID_DIGIT
-f64 1 : INVALID_DIGIT
-f64 1_000: INVALID_DIGIT
-f64 0x1p3: INVALID_DIGIT
-f64 1.2.3: INVALID_DIGIT
-f64 --1: INVALID_DIGIT
-f64 1e5.5: INVALID_DIGIT
-f64 in: INVALID_DIGIT
-f64 nanx: INVALID_DIGIT
-f32 infinit: INVALID_DIGIT
+f64 : Empty
+f64 -: Empty
+f64 .: Empty
+f64 +.e1: InvalidDigit
+f64 e5: InvalidDigit
+f64 1e: InvalidDigit
+f64 1e+: InvalidDigit
+f64  1: InvalidDigit
+f64 1 : InvalidDigit
+f64 1_000: InvalidDigit
+f64 0x1p3: InvalidDigit
+f64 1.2.3: InvalidDigit
+f64 --1: InvalidDigit
+f64 1e5.5: InvalidDigit
+f64 in: InvalidDigit
+f64 nanx: InvalidDigit
+f32 infinit: InvalidDigit

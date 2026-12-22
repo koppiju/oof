@@ -47,13 +47,14 @@ whether the exact result was out of range.
 ## Parsing
 
 ```oof
-pub errset ParseErr ( EMPTY, INVALID_DIGIT, OVERFLOW, INVALID_RADIX )
+@copy
+pub enum ParseErr( Empty, InvalidDigit, Overflow, InvalidRadix )
 ```
 
-`ParseErr`: why `parse` rejected its text. `EMPTY`: no digit (`""`, `"-"`; for a float also `"."`);
-`INVALID_DIGIT`: a character that is not a digit of the base, or a sign the type cannot have (`-` for an unsigned
+`ParseErr`: why `parse` rejected its text. `Empty`: no digit (`""`, `"-"`; for a float also `"."`);
+`InvalidDigit`: a character that is not a digit of the base, or a sign the type cannot have (`-` for an unsigned
 type); for a float also a character out of place (a second `.`, an `e` before any digit) or an exponent without
-digits (`"1e"`); `OVERFLOW`: the integer is out of the range of the type; `INVALID_RADIX`: a base outside 2 to 36.
+digits (`"1e"`); `Overflow`: the integer is out of the range of the type; `InvalidRadix`: a base outside 2 to 36.
 
 | Function | Description |
 |---|---|
@@ -61,7 +62,7 @@ digits (`"1e"`); `OVERFLOW`: the integer is out of the range of the type; `INVAL
 | `pub T MAX = max_value[T]()` | The largest value of the type: `u8::MAX` is 255. |
 | `pub u32 BITS = bits[T]()` | The width of the type in bits: `u16::BITS` is 16. |
 | `pub u1 SIGNED = is_signed[T]()` | Whether the type has negative values: `i32::SIGNED` is `true`, `u32::SIGNED` is `false`. |
-| `pub T parse_radix([]char text, u32 radix) !ParseErr` | The number written in `text` in base `radix` (2 to 36): an optional sign (`+`, or `-` for signed types) and at least one digit, nothing else (no spaces, no prefix like `0x`). The letters `a`-`z` and `A`-`Z` are the digits from 10. Errors: `EMPTY`, `INVALID_DIGIT`, `OVERFLOW`, `INVALID_RADIX`. `parse_radix[u32]("ff", 16)` is 255. |
+| `pub T parse_radix([]char text, u32 radix) !ParseErr` | The number written in `text` in base `radix` (2 to 36): an optional sign (`+`, or `-` for signed types) and at least one digit, nothing else (no spaces, no prefix like `0x`). The letters `a`-`z` and `A`-`Z` are the digits from 10. Errors: `Empty`, `InvalidDigit`, `Overflow`, `InvalidRadix`. `parse_radix[u32]("ff", 16)` is 255. |
 | `pub T parse([]char text) !ParseErr` | The decimal number written in `text`: `num::parse[i32]("-42")!`. See `parse_radix` for the syntax and the errors. |
 
 ### Parsing floating point numbers
@@ -70,7 +71,7 @@ digits (`"1e"`); `OVERFLOW`: the integer is out of the range of the type; `INVAL
 
 | Function | Description |
 |---|---|
-| `pub T parse([]char text) !ParseErr` | The number written in `text`, rounded to the nearest `T` (ties to even): `f64::parse("-2.5e-3")!`, `f32::parse("0.1")!`. Errors: `EMPTY` (no digit), `INVALID_DIGIT` (any other text that is not a number). |
+| `pub T parse([]char text) !ParseErr` | The number written in `text`, rounded to the nearest `T` (ties to even): `f64::parse("-2.5e-3")!`, `f32::parse("0.1")!`. Errors: `Empty` (no digit), `InvalidDigit` (any other text that is not a number). |
 
 The syntax is an optional sign (`+` or `-`), decimal digits with at most one `.` and at least one digit (`"1"`,
 `"1.5"`, `".5"`, `"5."`), and an optional exponent: `e` or `E`, an optional sign and at least one digit
@@ -160,9 +161,9 @@ u8 main() {
 255 44 -128 1000
 16 true 15 8
 255
-error: OVERFLOW
+error: Overflow
 0
 6.02e+23 0.1 -inf
-error: INVALID_DIGIT
+error: InvalidDigit
 0
 ```

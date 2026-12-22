@@ -20,17 +20,18 @@ use sal.net::{ NetErr }
 // `ConsoleErr`: why console input or output failed.
 pub use sal.console::{ ConsoleErr }
 
-/// Why a stream ended too early: `UNEXPECTED_END` when `read_exact` reaches the end of the stream before its buffer
+/// Why a stream ended too early: `UnexpectedEnd` when `read_exact` reaches the end of the stream before its buffer
 /// is full.
-pub errset EndErr (
+@copy
+pub enum EndErr(
     /// The stream ended before the requested number of bytes was read.
-    UNEXPECTED_END,
+    UnexpectedEnd,
 )
 
 /// Why a stream operation failed: an id of `FsErr` (files), `NetErr` (sockets), `ConsoleErr` (the console) or
-/// `EndErr`. Ids with the same name in several sets (`INTERRUPTED`, `INVALID`, `OTHER`, ...) are written through
-/// their own set: `FsErr::INTERRUPTED`.
-pub errset IoErr = FsErr | NetErr | ConsoleErr | EndErr
+/// `EndErr`. Ids with the same name in several sets (`Interrupted`, `Invalid`, `Other`, ...) are written through
+/// their own set: `FsErr::Interrupted`.
+pub use FsErr | NetErr | ConsoleErr | EndErr as IoErr
 
 /// A source of bytes: a file, standard input, a socket. An implementation defines `read`; the other methods are built
 /// on it.
@@ -39,13 +40,13 @@ pub trait Read {
     /// empty `buf`), and possibly fewer than `buf.len` before the end. Waits until data arrives on a blocking stream.
     usize mut.read([]mut u8 buf) !IoErr
 
-    /// Fills all of `buf`, repeating partial reads. `UNEXPECTED_END` if the stream ends first; `buf` then holds the
+    /// Fills all of `buf`, repeating partial reads. `UnexpectedEnd` if the stream ends first; `buf` then holds the
     /// bytes read so far at its start.
     u0 mut.read_exact([]mut u8 buf) !IoErr {
         mut usize done = 0
         while done < buf.len {
             n := this.read(buf[done..])!
-            if n == 0 { oof EndErr::UNEXPECTED_END }
+            if n == 0 { oof EndErr::UnexpectedEnd }
             // a read returns at most the bytes it was given, so `done` stays within the buffer
             done +|= n
         }
@@ -153,7 +154,7 @@ impl Writer {
     /// fails (`try_flush` returns the error instead).
     pub u0 .flush() { this.try_flush()!! }
 
-    /// Like `write`: writes all of `text`. Errors: `ConsoleErr` (for example `BROKEN_PIPE` when the reader has
+    /// Like `write`: writes all of `text`. Errors: `ConsoleErr` (for example `BrokenPipe` when the reader has
     /// gone).
     pub u0 .try_write([]char text) !ConsoleErr {
         mut usize done = 0

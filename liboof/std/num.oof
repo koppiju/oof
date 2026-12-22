@@ -9,16 +9,17 @@ use cix.num::{bits, min_value, max_value, is_signed}
 pub use cix.arith::{Overflowing}
 
 /// Why `parse` or `parse_radix` rejected its text. `std.str` re-exports it.
-pub errset ParseErr (
+@copy
+pub enum ParseErr(
     /// The text has no digit (`""`, `"-"`; for a float also `"."`).
-    EMPTY,
+    Empty,
     /// A character is not a digit of the base, or a sign the type cannot have (`-` for an unsigned type); for a float
     /// also a character out of place (a second `.`, `e` before any digit) or an exponent without digits (`"1e"`).
-    INVALID_DIGIT,
+    InvalidDigit,
     /// The number is out of the range of the type.
-    OVERFLOW,
+    Overflow,
     /// The base is outside 2 to 36.
-    INVALID_RADIX,
+    InvalidRadix,
 )
 use cix.arith
 use cix.math
@@ -151,7 +152,7 @@ impl T: int {
     /// least one digit, nothing else (no spaces, no prefix like `0x`). The letters `a`-`z` and `A`-`Z` are the digits
     /// from 10.
     ///
-    /// Errors: `EMPTY`, `INVALID_DIGIT`, `OVERFLOW`, `INVALID_RADIX`. `u32::parse_radix("ff", 16)` is 255.
+    /// Errors: `Empty`, `InvalidDigit`, `Overflow`, `InvalidRadix`. `u32::parse_radix("ff", 16)` is 255.
     @nowait @nopanic @noalloc
     pub T parse_radix([]char text, u32 radix) !ParseErr { parse_radix[T](text, radix)! }
 
@@ -172,7 +173,7 @@ impl T: float {
     /// `T` is infinite (`"1e400"` is `f64::INFINITY`) and a value too small for it is zero with its sign, not an
     /// error; subnormal values are rounded exactly.
     ///
-    /// Errors: `EMPTY` (no digit), `INVALID_DIGIT` (any other text that is not a number).
+    /// Errors: `Empty` (no digit), `InvalidDigit` (any other text that is not a number).
     @nowait @nopanic @noalloc
     pub T parse([]char text) !ParseErr { parse_float[T](text)! }
 }
@@ -404,10 +405,10 @@ i8 signum[T: int](T a) { if negative(a) { -1 } else if a == 0 { 0 } else { 1 } }
 /// The number written in `text` in base `radix` (2 to 36): an optional sign (`+`, or `-` for signed types) and at least
 /// one digit, nothing else (no spaces, no prefix like `0x`). The letters `a`-`z` and `A`-`Z` are the digits from 10.
 ///
-/// Errors: `EMPTY`, `INVALID_DIGIT`, `OVERFLOW`, `INVALID_RADIX`. `u32::parse_radix("ff", 16)` is 255.
+/// Errors: `Empty`, `InvalidDigit`, `Overflow`, `InvalidRadix`. `u32::parse_radix("ff", 16)` is 255.
 @nowait @nopanic @noalloc
 T parse_radix[T: int]([]char text, u32 radix) !ParseErr {
-    if radix < 2 || radix > 36 { oof::INVALID_RADIX }
+    if radix < 2 || radix > 36 { oof::InvalidRadix }
     r := radix as T
     mut T value = 0
     mut u1 first = true
@@ -424,17 +425,17 @@ T parse_radix[T: int]([]char text, u32 radix) !ParseErr {
         }
         digit := match digit_value(c, radix) {
             some(d) => d,
-            none => oof::INVALID_DIGIT,
+            none => oof::InvalidDigit,
         }
         // negative numbers are accumulated downwards, so that the minimum of a signed type is reached
         m := arith::mul_overflow(value, r)
         d := digit as T
         s := if minus { arith::sub_overflow(m.value, d) } else { arith::add_overflow(m.value, d) }
-        if m.overflowed || s.overflowed { oof::OVERFLOW }
+        if m.overflowed || s.overflowed { oof::Overflow }
         value = s.value
         any_digit = true
     }
-    if !any_digit { oof::EMPTY }
+    if !any_digit { oof::Empty }
     value
 }
 
@@ -453,7 +454,7 @@ extern "C" {
 /// the syntax, the range and the errors.
 @nowait @nopanic @noalloc
 T parse_float[T: float]([]char text) !ParseErr {
-    if text.len == 0 { oof::EMPTY }
+    if text.len == 0 { oof::Empty }
     minus := text[0] == '-'
     body := if minus || text[0] == '+' { text[1..] } else { text }
     if is_word(body, "inf") || is_word(body, "infinity") {
@@ -475,7 +476,7 @@ T parse_float[T: float]([]char text) !ParseErr {
 /// Checks that `text` is a decimal number without a sign: digits with at most one `.` and at least one digit, then
 /// an optional exponent (`e` or `E`, an optional sign and at least one digit).
 ///
-/// Errors: `EMPTY` if there is no digit before the exponent (`""`, `"."`), `INVALID_DIGIT` for a character out of
+/// Errors: `Empty` if there is no digit before the exponent (`""`, `"."`), `InvalidDigit` for a character out of
 /// place or an exponent without digits.
 @nowait @nopanic @noalloc
 u0 check_decimal([]char text) !ParseErr {
@@ -495,11 +496,11 @@ u0 check_decimal([]char text) !ParseErr {
             exponent = true
             after_e = true
         } else if !(sign_allowed && (c == '+' || c == '-')) {
-            oof::INVALID_DIGIT
+            oof::InvalidDigit
         }
     }
-    if !digit { oof::EMPTY }
-    if exponent && !exponent_digit { oof::INVALID_DIGIT }
+    if !digit { oof::Empty }
+    if exponent && !exponent_digit { oof::InvalidDigit }
 }
 
 /// Whether `text` is `word` (written in lowercase) in any mix of cases: `"NaN"` is `"nan"`.

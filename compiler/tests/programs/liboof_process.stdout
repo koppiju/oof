@@ -5,7 +5,7 @@ sh: Exited(code: 3)
 killed: Signaled(signal: 9)
 output: 9 bytes, 0 on stderr, Exited(code: 0)
 both: 80000 and 80000 bytes, Exited(code: 4)
-missing: NOT_FOUND
+missing: NotFound
 missing status Exited(code: 127)
 through two pipes
 cat: Exited(code: 0), pid was positive: true

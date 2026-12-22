@@ -64,20 +64,20 @@ true 2 2
 -2.5 1.5811388 -3 -2
 true -2 -4
 -32768
-error OVERFLOW
+error Overflow
 255
-error INVALID_DIGIT
-error EMPTY
-error EMPTY
-error INVALID_DIGIT
+error InvalidDigit
+error Empty
+error Empty
+error InvalidDigit
 255
 -35
-error INVALID_RADIX
+error InvalidRadix
 -1500
 0.1
 -inf
-error EMPTY
-error INVALID_DIGIT
+error Empty
+error InvalidDigit
 7 15 true
 3.141592653589793 2.718281828459045 6.283185307179586 1.4142135623730951 0.6931471805599453 2.302585092994046
 3 5 false 2

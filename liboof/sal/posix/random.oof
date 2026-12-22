@@ -4,16 +4,17 @@ use .codes
 use .sys
 
 /// Why no random bytes could be obtained. `std.random` re-exports it.
-pub errset RandomErr (
+@copy
+pub enum RandomErr(
     /// The system has no source of randomness.
-    UNSUPPORTED,
+    Unsupported,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// Fills all of `buf` with random bytes of the operating system (`getentropy` on POSIX), suitable for keys and seeds.
 pub u0 fill([]mut u8 buf) !RandomErr {
     r := unsafe sys::oofsal_random(buf as #mut u8, buf.len)
-    if r == -codes::UNSUPPORTED { oof::UNSUPPORTED }
-    if r < 0 { oof::OTHER }
+    if r == -codes::UNSUPPORTED { oof::Unsupported }
+    if r < 0 { oof::Other }
 }

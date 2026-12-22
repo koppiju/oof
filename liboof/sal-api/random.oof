@@ -2,11 +2,12 @@
 // declare exactly these public items with these signatures.
 
 /// Why no random bytes could be obtained. `std.random` re-exports it.
-pub errset RandomErr (
+@copy
+pub enum RandomErr(
     /// The system has no source of randomness.
-    UNSUPPORTED,
+    Unsupported,
     /// Any other failure of the system.
-    OTHER,
+    Other,
 )
 
 /// Fills all of `buf` with random bytes of the operating system (`getentropy` on POSIX), suitable for keys and seeds.
