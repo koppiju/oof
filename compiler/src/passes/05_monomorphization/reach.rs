@@ -130,8 +130,8 @@ fn named_items(typed: &Typed, program: &Program, body: &Body) -> Vec<DefId> {
     let named = body.exprs.iter().filter_map(|e| match &e.kind {
         ExprKind::Call { callee, .. } => Some(*callee),
         ExprKind::FnRef { def, .. } | ExprKind::Static(def) => Some(*def),
-        ExprKind::StructInit { def, .. } => typed.on_error_destructor(*def),
-        ExprKind::VariantInit { variant, .. } => typed.on_error_destructor(program.def(*variant).parent?),
+        ExprKind::StructInit { def, .. } => typed.on_error_release(*def),
+        ExprKind::VariantInit { variant, .. } => typed.on_error_release(program.def(*variant).parent?),
         _ => None,
     });
     named.collect()

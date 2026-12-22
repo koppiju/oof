@@ -34,10 +34,11 @@ pub struct Destructor {
     /// otherwise the destructor is only called explicitly (`T::drop(x)`), so values of the type must always be
     /// consumed explicitly
     pub implicit: bool,
-    /// `@implicit(on_error)` (book: `errors.md`, "Error-path destructors"): an explicit destructor of a linear type
-    /// that also runs where an error exit (`!`, `oof`) gives up a value, where the destructor is visible; normal
-    /// paths stay linear. Never set together with `implicit`.
-    pub on_error: bool,
+    /// the error-path destructor of the linear type (book: `errors.md`, "Error-path destructors"): its method
+    /// `u0 name(Self self)` marked `@implicit(on_error)` (the destructor itself, or another consuming method like
+    /// `abort`), which also runs where an error exit (`!`, `oof`) gives up a value, where the method is visible;
+    /// normal paths stay linear. Never set together with `implicit`.
+    pub on_error: Option<DefId>,
     /// provided by the compiler: the explicit, private, field-wise destructor of a struct or enum declared `@linear`
     /// without a written destructor
     pub provided: bool,
@@ -266,9 +267,14 @@ impl Typed {
         self.destructor(def).filter(|d| d.implicit).map(|d| d.def)
     }
 
-    /// The error-path destructor of the struct or enum `def`: its `@implicit(on_error)` destructor.
-    pub fn on_error_destructor(&self, def: DefId) -> Option<DefId> {
-        self.destructor(def).filter(|d| d.on_error).map(|d| d.def)
+    /// The error-path destructor of the struct or enum `def`: its method marked `@implicit(on_error)`.
+    pub fn on_error_release(&self, def: DefId) -> Option<DefId> {
+        self.destructor(def)?.on_error
+    }
+
+    /// The struct or enum whose error-path destructor (`@implicit(on_error)`) is the function `f`.
+    pub fn on_error_owner(&self, f: DefId) -> Option<DefId> {
+        self.destructors().find(|(_, d)| d.on_error == Some(f)).map(|(owner, _)| owner)
     }
 
     /// The structs and enums with a destructor.

@@ -649,7 +649,8 @@ pub struct Report {
     pub error_releases: Vec<ReportErrorRelease>,
 }
 
-/// A value given up by its error-path destructor (`@implicit(on_error)`) at an error exit, in the JSON report.
+/// A value given up by the error-path destructor of its type (`@implicit(on_error)`) at an error exit, in the JSON
+/// report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReportErrorRelease {
     /// item path of the function the exit is in
@@ -658,8 +659,10 @@ pub struct ReportErrorRelease {
     pub location: String,
     /// the value given up, e.g. `` `f` ``
     pub value: String,
-    /// the destructor that gives it up, e.g. `File::drop`
+    /// the method that gives it up, e.g. `File::drop` or `Tx::abort`
     pub destructor: String,
+    /// the call the exit makes, e.g. `f->drop()`
+    pub call: String,
 }
 
 /// A check erased because an earlier check that dominates it passed, and nothing since could have made it fail: its

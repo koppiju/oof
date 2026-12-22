@@ -306,7 +306,8 @@ fn implicit_init_problem(sig: &ast::FnSig, attr: &ast::Attribute) -> Option<Init
         return problem(
             arg.span,
             "`@implicit` on a constructor takes no argument",
-            "`@implicit(on_error)` is a form for destructors; a constructor is either implicit or not",
+            "`@implicit(on_error)` marks a method that gives a value up on error exits; a constructor is either implicit or \
+             not",
             "write `@implicit`",
         );
     }

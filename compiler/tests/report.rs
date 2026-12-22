@@ -88,6 +88,7 @@ fn json_lists_the_values_given_up_at_error_exits() {
             "location": "error_destructor_runs_on_error_exits.oof:39:5",
             "value": "`t.0`",
             "destructor": "Res::drop",
+            "call": "t.0->drop()",
         })
     );
     assert!(releases.iter().any(|r| r["item"] == "rethrow" && r["value"] == "`r`"), "{releases:#?}");
@@ -95,6 +96,21 @@ fn json_lists_the_values_given_up_at_error_exits() {
     assert!(releases.iter().any(|r| r["item"] == "Pair::drop" && r["value"] == "`self.a`"), "{releases:#?}");
     let (text, _) = check_output("error_destructor_runs_on_error_exits.oof", &["--report"]);
     assert!(!text.contains("Res::drop"), "{text}");
+}
+
+/// D226: an entry names the method that gives the value up, also when it is not the destructor.
+#[test]
+fn json_error_releases_name_the_release_method() {
+    let (stdout, _) = check_output("error_release_any_method.oof", &["--report=json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout[stdout.find('{').expect("JSON")..]).expect("JSON");
+    let releases = json["error_releases"].as_array().expect("a list of error releases");
+    let entry = |value: &str| releases.iter().find(|r| r["item"] == "work" && r["value"] == value);
+    let t = entry("`t`").unwrap_or_else(|| panic!("{releases:#?}"));
+    assert_eq!((&t["destructor"], &t["call"]), (&serde_json::json!("Tx::abort"), &serde_json::json!("t->abort()")));
+    let b = entry("`b`").unwrap_or_else(|| panic!("{releases:#?}"));
+    assert_eq!(b["call"], "b->rollback()", "{releases:#?}");
+    // the empty release of `Batch` gives up its field by `Tx::abort`
+    assert!(releases.iter().any(|r| r["item"] == "Batch::rollback" && r["call"] == "self.tx->abort()"), "{releases:#?}");
 }
 
 /// D157: an `assume` is written by the program, so neither its check nor the link counts only its test reads are

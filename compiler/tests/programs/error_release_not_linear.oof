@@ -1,0 +1,9 @@
+//@ compile-fail: `Tx::abort` is marked `@implicit(on_error)`, but `Tx` is not linear
+// D226: only a linear type, whose values are otherwise consumed explicitly, has an error-path destructor.
+struct Tx(i32 id)
+
+impl Tx {
+    @implicit(on_error) u0 abort(Self self) { _, .. := self }
+}
+
+u8 main() { 0 }

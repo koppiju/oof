@@ -11,8 +11,8 @@ use crate::datastructures::span::Span;
 use super::FileView;
 
 impl FileView<'_> {
-    /// The inlay hints of the error exits of this file that lie in `range`: `on error: drops f, s` after the exit,
-    /// with the destructors as the tooltip.
+    /// The inlay hints of the error exits of this file that lie in `range`: the calls the exit makes after it,
+    /// `on error: f->drop(), s->abort()`, with the methods as the tooltip.
     pub(super) fn error_release_hints(&self, range: Range) -> Vec<InlayHint> {
         self.exits()
             .into_iter()
@@ -20,7 +20,7 @@ impl FileView<'_> {
                 let at = self.range(span)?.end;
                 (range.start <= at && at <= range.end).then(|| InlayHint {
                     position: at,
-                    label: InlayHintLabel::String(format!("on error: drops {}", values(&releases))),
+                    label: InlayHintLabel::String(format!("on error: {}", calls(&releases))),
                     kind: None::<InlayHintKind>,
                     text_edits: None,
                     tooltip: Some(InlayHintTooltip::String(explanation(&releases))),
@@ -52,16 +52,17 @@ impl FileView<'_> {
     }
 }
 
-/// `f, s`: the values given up, without the quotes of the messages.
-fn values(releases: &[&ErrorRelease]) -> String {
-    releases.iter().map(|r| r.value.trim_matches('`')).collect::<Vec<_>>().join(", ")
+/// `f->drop(), s->abort()`: the calls that give the values up.
+fn calls(releases: &[&ErrorRelease]) -> String {
+    releases.iter().map(|r| r.call()).collect::<Vec<_>>().join(", ")
 }
 
 /// What the exit does if it is taken, one line per value.
 fn explanation(releases: &[&ErrorRelease]) -> String {
-    let lines: Vec<String> = releases.iter().map(|r| format!("- {} by `{}`", r.value, r.destructor)).collect();
+    let lines: Vec<String> =
+        releases.iter().map(|r| format!("- {} by `{}` (`{}`)", r.value, r.call(), r.destructor)).collect();
     format!(
-        "**error exit**: if the function fails here, its error-path destructors give up\n{}",
+        "**error exit**: if the function fails here, the error-path destructors (`@implicit(on_error)`) give up\n{}",
         lines.join("\n")
     )
 }

@@ -254,10 +254,30 @@ fn error_exits_show_what_their_error_path_destructors_give_up() {
     let hints = hints.as_array().expect("inlay hints");
     assert_eq!(hints.len(), 1, "{hints:#?}");
     assert_eq!(hints[0]["position"], json!({ "line": 10, "character": 15 }), "after `may_fail()!`");
-    assert_eq!(hints[0]["label"], json!("on error: drops r"));
-    assert!(hints[0]["tooltip"].as_str().unwrap().contains("- `r` by `Res::drop`"), "{hints:#?}");
+    assert_eq!(hints[0]["label"], json!("on error: r->drop()"));
+    assert!(hints[0]["tooltip"].as_str().unwrap().contains("- `r` by `r->drop()` (`Res::drop`)"), "{hints:#?}");
     let hover = client.hover(&main, text, "may_fail()!", 0).unwrap();
     assert!(hover.contains("**error exit**") && hover.contains("`Res::drop`"), "{hover}");
+    client.shutdown();
+}
+
+/// D226: the hint names the method that gives the value up, also when it is not the destructor.
+#[test]
+fn error_exit_hints_name_the_release_method() {
+    let main = uri(&workspace("error_release_methods").join("main.oof"));
+    let mut client = Client::start();
+    let text = "errset E(BAD)\n@linear\nstruct Tx(i32 id)\nimpl Tx {\n    u0 commit(Self t) !E { _, .. := t }\n    \
+                @implicit(on_error) u0 abort(Self self) { _, .. := self }\n}\nu0 may_fail() !E { oof::BAD }\n\
+                u0 work() !E {\n    stream := Tx(1)\n    may_fail()!\n    stream->commit()!\n}\n\
+                u8 main() { work() catch {}; 0 }\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let hints = client.inlay_hints(&main, 14);
+    assert_eq!(hints.len(), 1, "{hints:#?}");
+    assert_eq!(hints[0]["label"], json!("on error: stream->abort()"));
+    assert!(hints[0]["tooltip"].as_str().unwrap().contains("`Tx::abort`"), "{hints:#?}");
+    let hover = client.hover(&main, text, "may_fail()!", 0).unwrap();
+    assert!(hover.contains("- `stream` by `stream->abort()` (`Tx::abort`)"), "{hover}");
     client.shutdown();
 }
 

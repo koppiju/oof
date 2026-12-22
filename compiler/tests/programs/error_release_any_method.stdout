@@ -1,0 +1,8 @@
+commit 1
+commit 2
+commit 3
+abort 3
+abort 2
+abort 1
+failed
+abort 4
