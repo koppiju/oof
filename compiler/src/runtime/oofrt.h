@@ -90,10 +90,11 @@ typedef struct oofrt_site {
 } oofrt_site;
 
 _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column);
-/* panics with an error id (`Set::ID`): "error <error>" for `oof e!!`, or "unhandled error <error> from call to <callee>"
- * for a failed call handled by `!!` (callee not NULL) */
-_Noreturn void oofrt_panic_error(const char *error, const char *callee, const char *file, uint32_t line,
-                                 uint32_t column);
+/* panics with an error id named `name` (`Set::ID`): "error <name>" for `oof e!!`, or "unhandled error <name> from call
+ * to <callee>" for a failed call handled by `!!` (callee not NULL); then prints the error trace of the running thread
+ * if it is one of the error id `traced` (0: the error is a new one, `oof::E!!`, and has no trace) */
+_Noreturn void oofrt_panic_error(uint32_t traced, const char *name, const char *callee, const char *file,
+                                 uint32_t line, uint32_t column);
 /* panics naming the failed check, or, for the site of a test, clears its result and returns */
 void oofrt_fail(const oofrt_site *site, const char *msg);
 
@@ -102,6 +103,92 @@ void *oofrt_check_oom(void *block);
 
 /* the SAL port: what the runtime needs of the environment (oofrt_port_<port>.h / .c) */
 #include "oofrt_port_posix.h"
+
+/* --------------------------------------------------------------------------------------------- */
+/* error traces                                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+
+/* Error traces (D227, book: errors.md#error-traces). In a build with error traces, every site where an error leaves a
+ * function records its number in the trace of the running thread: `oof::E` starts a new trace, `oof e` and `f()!`
+ * extend the trace of their error. The generated code numbers the sites and defines their table `oofrt_traces`; a
+ * build without traces records nothing and defines no table. Recording neither allocates nor blocks nor fails. */
+
+/* how an error leaves a function at a site */
+enum { OOFRT_TRACE_RAISE, OOFRT_TRACE_RETHROW, OOFRT_TRACE_FORWARD };
+
+/* a site of the table */
+typedef struct oofrt_trace_site {
+    const char *file;
+    const char *item; /* the function, e.g. "parser::parse_operator" */
+    uint32_t line;
+    uint32_t column;
+    uint32_t kind; /* OOFRT_TRACE_* */
+} oofrt_trace_site;
+
+typedef struct oofrt_trace_table {
+    const oofrt_trace_site *sites;
+    uint32_t len;
+} oofrt_trace_table;
+
+/* the table of the sites (NULL in a build without error traces); not `const`, so that the compiler cannot fold the
+ * weak default of the runtime */
+extern const oofrt_trace_table *oofrt_traces;
+
+/* the number of sites a trace keeps: the first one and a ring of the latest ones */
+#define OOFRT_TRACE_CAP 32
+
+/* what a copied trace holds (`oofrt_trace_copy`) */
+enum {
+    OOFRT_TRACE_OFF,      /* the build records no traces */
+    OOFRT_TRACE_COMPLETE, /* from the site that raised the error on */
+    OOFRT_TRACE_PARTIAL,  /* another error replaced the start of the trace meanwhile */
+    OOFRT_TRACE_OTHER,    /* the trace of the running thread belongs to another error */
+};
+
+/* the error trace of a thread */
+typedef struct oofrt_trace {
+    uint32_t error; /* the error id (0: no error yet) */
+    uint32_t len;   /* the number of sites recorded, which may exceed OOFRT_TRACE_CAP */
+    bool partial;   /* the trace does not start where the error was raised */
+    /* the site numbers: sites[0] is the first site, the others a ring of the latest ones */
+    uint32_t sites[OOFRT_TRACE_CAP];
+} oofrt_trace;
+
+extern OOFPORT_TLS oofrt_trace oofrt_trace_now;
+
+static inline void oofrt_trace_record(oofrt_trace *t, uint32_t site) {
+    uint32_t n = t->len++;
+    t->sites[n < OOFRT_TRACE_CAP ? n : 1 + (n - 1) % (OOFRT_TRACE_CAP - 1)] = site;
+}
+
+/* `oof::E` at `site`: the error starts a new trace */
+static inline void oofrt_trace_raise(uint32_t error, uint32_t site) {
+    oofrt_trace *t = &oofrt_trace_now;
+    t->error = error;
+    t->len = 0;
+    t->partial = false;
+    oofrt_trace_record(t, site);
+}
+
+/* `f()!` or `oof e` at `site`: the error passes the site. If the trace is of another error (one raised and handled
+ * meanwhile, e.g. by a destructor on the error path, or a rethrown value), a partial trace starts here. */
+static inline void oofrt_trace_pass(uint32_t error, uint32_t site) {
+    oofrt_trace *t = &oofrt_trace_now;
+    if (t->error != error || t->len == 0) {
+        t->error = error;
+        t->len = 0;
+        t->partial = true;
+    }
+    oofrt_trace_record(t, site);
+}
+
+/* Copies the trace of the running thread into `sites` (OOFRT_TRACE_CAP numbers, oldest first) if it is one of the
+ * error id `error`; returns the number of sites recorded (the omitted ones included) and stores into `state` what the
+ * copy holds (OOFRT_TRACE_*). Used by `std.fmt` (`e.trace()`). */
+uint32_t oofrt_trace_copy(uint32_t error, uint32_t *sites, uint32_t cap, uint8_t *state);
+/* Writes a copied trace to `sink`, one site per line ("raised at file:line:col in item"), without a final line break.
+ */
+void oofrt_trace_fmt(void *sink, const uint32_t *sites, uint32_t len, uint8_t state);
 
 /* --------------------------------------------------------------------------------------------- */
 /* metadata of roots                                                                             */

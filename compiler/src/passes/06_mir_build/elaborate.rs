@@ -49,7 +49,7 @@ use crate::utils::diag::Diag;
 /// Whether the statement makes the function fail: it assigns a failure to the return place, and the scope exits
 /// that follow leave the function with the error.
 fn assigns_failure(st: &StatementKind) -> bool {
-    matches!(st, StatementKind::Assign(p, Rvalue::Failure(_)) if p.whole_local() == Some(RETURN_PLACE))
+    matches!(st, StatementKind::Assign(p, Rvalue::Failure(..)) if p.whole_local() == Some(RETURN_PLACE))
 }
 
 /// What drop elaboration found in a body besides the elaborated drops.

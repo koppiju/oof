@@ -1,0 +1,26 @@
+//@ panic: unhandled error JobErr::FAILED from call to step
+//@ stderr: errors_trace_context.oof:11:16 in fail_at
+//@ stderr: errors_trace_context.oof:16:15 in step
+// D227: every thread has a trace of its own. Main raises and catches an error, then a context raises another
+// one, which panics there: the trace printed is the context's.
+use std.io
+
+errset JobErr ( FAILED, SKIPPED )
+
+u32 fail_at(u32 n) !JobErr {
+    if n > 2 { oof::FAILED }
+    n
+}
+
+u32 step(u32 n) !JobErr {
+    fail_at(n)! + 1
+}
+
+u32 skip() !JobErr { oof::SKIPPED }
+
+u8 main() {
+    io::println(f"{skip() catch { 0 }}")
+    promise := context { step(5)!! }
+    io::println(f"{promise->join()}")
+    0
+}

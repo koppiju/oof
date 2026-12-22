@@ -55,6 +55,9 @@ pub struct Options {
     /// `--no-thread-locals`: do not follow the storage of `@tls` globals as regions of their threads
     /// (`hbc::lifetime::thread_locals`); for measuring what that proves
     pub no_thread_locals: bool,
+    /// `--no-error-traces`: record no error traces (D227); `oofc` records them by default, `poof` in its `dev` mode.
+    /// Without them, no code is generated for them.
+    pub no_error_traces: bool,
     /// `--no-untaken-counts`: keep the lifetime and relocation checks whose link counts no remaining operation
     /// takes (`hbc::lifetime::verdicts`); for measuring what that rule proves
     pub no_untaken_counts: bool,
@@ -333,7 +336,8 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
     report.error_releases = report::error_releases(program, &mir.error_releases);
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
-        let c = codegen::emit_c_with_stack_checks(program, typed, &mir.bodies, ownership, headers, mirrors, &hbc.stack);
+        let diagnostics = codegen::Diagnostics { stack: &hbc.stack, error_traces: !options.no_error_traces };
+        let c = codegen::emit_c_with(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
@@ -383,10 +387,10 @@ fn dump_mir(checked: &Checked) {
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
                      [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-thread-locals] [--no-untaken-counts] [--mirror-tier=off|walk] \
-                     [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
+                     [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-thread-locals] [--no-untaken-counts] [--mirror-tier=off|walk] \
-                     [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
+                     [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
                      oofc lsp";
@@ -473,6 +477,8 @@ impl Job {
             "--no-pins" => self.options.no_pins = true,
             "--no-thread-locals" => self.options.no_thread_locals = true,
             "--no-untaken-counts" => self.options.no_untaken_counts = true,
+            "--error-traces" => self.options.no_error_traces = false,
+            "--no-error-traces" => self.options.no_error_traces = true,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")

@@ -58,6 +58,21 @@ fn build_and_run_in_the_default_and_the_release_mode() {
     assert!(dir.join("target/release/hello").is_file());
 }
 
+/// D227: the `dev` mode records error traces, the `release` mode only with `--error-traces` (or `error-traces = true`).
+#[test]
+fn error_traces_are_recorded_in_dev_builds() {
+    let src = "errset E ( A )\nu0 inner() !E { oof::A }\nu0 outer() !E { inner()! }\nu8 main() {\n    outer()!!\n    0\n}\n";
+    let dir = project("traces", "[package]\nname = \"traces\"\n", src);
+    let raised = "raised at main.oof:2:17 in inner";
+    let out = poof(&dir, &["run"]);
+    assert!(stderr(&out).contains(raised), "{}", stderr(&out));
+    assert!(stderr(&out).contains("forwarded at main.oof:3:24 in outer"), "{}", stderr(&out));
+    let out = poof(&dir, &["run", "--release"]);
+    assert!(stderr(&out).contains("(no error trace: this build records none"), "{}", stderr(&out));
+    let out = poof(&dir, &["run", "--release", "--error-traces"]);
+    assert!(stderr(&out).contains(raised), "{}", stderr(&out));
+}
+
 #[test]
 fn run_passes_the_exit_code_and_works_from_subdirectories() {
     let dir = project("exit", "[package]\nname = \"exit\"\n", "u8 main() { 3 }\n");

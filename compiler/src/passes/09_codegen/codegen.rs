@@ -57,6 +57,7 @@
 //! - `globals.rs`: global variables, their initialization and destruction, the C `main`,
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
+//! - `traces.rs`: the sites of error traces and their table,
 //! - `stack_usage.rs`: the stack bounds of the generated code (frame sizes and calls reported by the C compiler),
 //! - `c_compiler.rs`: compiling the C code and the runtime into an executable, with the stack bounds linked in.
 
@@ -74,6 +75,7 @@ mod mirrors;
 mod ownership;
 pub mod stack_usage;
 mod symbols;
+mod traces;
 mod types;
 mod work_list;
 
@@ -104,23 +106,34 @@ pub fn emit_c(
     headers: &RootHeaders,
     mirrors: &MirrorPlan,
 ) -> String {
-    emit_c_with_stack_checks(program, typed, bodies, ownership, headers, mirrors, &StackPlan::default())
+    let diagnostics = Diagnostics { stack: &StackPlan::default(), error_traces: false };
+    emit_c_with(program, typed, bodies, ownership, headers, mirrors, diagnostics)
 }
 
-/// Like [`emit_c`]; the functions `stack` names check the stack when they are entered.
-pub fn emit_c_with_stack_checks(
+/// What the generated code adds to the program for diagnosing failures at run time.
+#[derive(Debug, Clone, Copy)]
+pub struct Diagnostics<'s> {
+    /// the functions that check the stack when they are entered (`hbc::stack`)
+    pub stack: &'s StackPlan,
+    /// whether the sites where errors leave functions are recorded in error traces (D227, `traces.rs`)
+    pub error_traces: bool,
+}
+
+/// Like [`emit_c`], with the stack checks and the error traces `diagnostics` asks for.
+pub fn emit_c_with(
     program: &Program,
     typed: &Typed,
     bodies: &HashMap<DefId, mir::Body>,
     ownership: &OwnershipPlan,
     headers: &RootHeaders,
     mirrors: &MirrorPlan,
-    stack: &StackPlan,
+    diagnostics: Diagnostics,
 ) -> String {
     let link_repr = link_repr::decide(&mut Cx::new(program, typed, bodies, ownership, headers, mirrors));
     let mut cx = Cx::new(program, typed, bodies, ownership, headers, mirrors);
     cx.link_repr = link_repr;
-    cx.stack_checks = stack.checks.iter().map(|c| (c.func, c.span)).collect();
+    cx.stack_checks = diagnostics.stack.checks.iter().map(|c| (c.func, c.span)).collect();
+    cx.traces.enabled = diagnostics.error_traces;
     cx.run()
 }
 
@@ -157,6 +170,8 @@ pub(crate) struct Cx<'a> {
     uses_mklink: bool,
     /// the functions that check the stack when they are entered, with where the check is reported (`hbc::stack`)
     pub(crate) stack_checks: HashMap<DefId, Span>,
+    /// the sites of error traces (`traces.rs`)
+    pub(crate) traces: traces::TraceSites,
 
     /// forward declarations of struct tags
     fwd: String,
@@ -246,6 +261,7 @@ impl<'a> Cx<'a> {
             exposes: bodies.values().any(exposes),
             uses_mklink: false,
             stack_checks: HashMap::new(),
+            traces: traces::TraceSites::default(),
             fwd: String::new(),
             fwd_done: HashSet::new(),
             defs: String::new(),
@@ -364,6 +380,7 @@ impl<'a> Cx<'a> {
         out.push('\n');
         out.push_str(&functions);
         out.push_str(&main);
+        out.push_str(&self.trace_table());
         out
     }
 

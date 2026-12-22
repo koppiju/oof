@@ -6,14 +6,19 @@
 //! `return`: all scopes are exited, so live locals are destroyed by the usual destruction groups (drop elaboration
 //! and hybrid borrow checking see these exits as ordinary control flow).
 //!
+//! Every failure records how the error leaves the function ([`ErrorExit`]); with error traces (D227), code
+//! generation records the site of each exit in the trace of the running thread.
+//!
 //! A handled call stores the result into an unscoped temporary and switches on its error id. The temporary is never
 //! destroyed: on success its value is moved out, on failure it holds no value. Its storage ends on both paths
 //! (`StorageDead`), which tells the analyses that it holds nothing afterwards.
 
 use super::Builder;
 use super::scopes::ScopeKind;
-use crate::datastructures::ir::hir::{ExprId, Handler};
-use crate::datastructures::ir::mir::{Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::ir::hir::{ExprId, ExprKind, Handler};
+use crate::datastructures::ir::mir::{
+    ErrorExit, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyKind;
 use crate::utils::items;
@@ -62,39 +67,67 @@ impl Builder<'_, '_> {
                 self.pop_scope();
                 self.goto(join);
             }
-            Handler::Forward => self.fail_with(error),
+            // the trace and the panic report the location of the operator, which ends the expression
+            Handler::Forward => {
+                self.at_operator(1, |b| b.push_failure(error, ErrorExit::Forward));
+                self.leave_failed();
+            }
             Handler::Abort => {
                 let callee = match self.hir.called_fn(call) {
                     Some(f) => items::item_path(self.tcx.program, f),
                     None => "a function pointer".to_string(),
                 };
-                // the panic reports the location of the `!!`, which ends the expression
-                let span = self.origin.span;
-                let saved = self.origin;
-                self.origin.span = Span::new(span.hi.saturating_sub(2).max(span.lo), span.hi);
-                self.terminate(TerminatorKind::PanicError { error, call: Some(callee) });
-                self.origin = saved;
+                let panic = TerminatorKind::PanicError { error, call: Some(callee), traced: true };
+                self.at_operator(2, |b| b.terminate(panic));
             }
         }
         self.cur = join;
     }
 
-    /// `oof e`: the current function fails with the error id `error`.
+    /// `oof::E` / `oof e`: the current function fails with the error id `error` — a new error (`oof::E`) or one held
+    /// by a value.
     pub(super) fn throw(&mut self, error: ExprId) {
+        let exit = if self.names_error_id(error) { ErrorExit::Raise } else { ErrorExit::Rethrow };
         let op = self.operand(error);
-        self.fail_with(op);
+        self.fail_with(op, exit);
     }
 
-    /// `oof e!!`: a panic naming the error id `error`.
+    /// `oof e!!`: a panic naming the error id `error`. The trace of a held error is printed with it; `oof::E!!`
+    /// panics with a new error, which has none.
     pub(super) fn panic_with_error(&mut self, error: ExprId) {
+        let traced = !self.names_error_id(error);
         let op = self.operand(error);
-        self.terminate(TerminatorKind::PanicError { error: op, call: None });
+        self.terminate(TerminatorKind::PanicError { error: op, call: None, traced });
     }
 
-    /// The current function fails with the error id `error`: the return place becomes a failure, then all scopes are
-    /// exited as on `return`.
-    fn fail_with(&mut self, error: Operand) {
-        self.push(StatementKind::Assign(Place::local(RETURN_PLACE), Rvalue::Failure(error)));
+    /// Whether the error expression `error` names an error id (`oof::E`) rather than reading a value.
+    fn names_error_id(&self, error: ExprId) -> bool {
+        matches!(self.hir.expr(error).kind, ExprKind::Const(_))
+    }
+
+    /// Runs `emit` with the origin narrowed to the postfix operator of `len` bytes that ends the current expression
+    /// (`!`, `!!`), where forwarding and panicking report their location.
+    fn at_operator(&mut self, len: usize, emit: impl FnOnce(&mut Self)) {
+        let saved = self.origin;
+        let span = saved.span;
+        self.origin.span = Span::new(span.hi.saturating_sub(len).max(span.lo), span.hi);
+        emit(self);
+        self.origin = saved;
+    }
+
+    /// The current function fails with the error id `error`, which leaves it by `exit`.
+    fn fail_with(&mut self, error: Operand, exit: ErrorExit) {
+        self.push_failure(error, exit);
+        self.leave_failed();
+    }
+
+    /// The return place becomes a failure with the error id `error`, which leaves the function by `exit`.
+    fn push_failure(&mut self, error: Operand, exit: ErrorExit) {
+        self.push(StatementKind::Assign(Place::local(RETURN_PLACE), Rvalue::Failure(error, exit)));
+    }
+
+    /// Leaves the function after a failure was assigned: all scopes are exited as on `return`.
+    fn leave_failed(&mut self) {
         self.cleanup(0);
         self.terminate(TerminatorKind::Return);
     }

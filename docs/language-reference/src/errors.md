@@ -322,6 +322,45 @@ u0 save(File f) !FsErr {
 }
 ```
 
+## Error traces
+
+*Preview (D227).* An error id says *what* failed, not *where*: two `oof::INVALID_OPERATOR` in a parser fail with the
+same id. An *error trace* records where the error came from. In a build with error traces, every site where an error
+leaves a function records itself in the trace of the running thread:
+
+| Site | Recorded as | Effect on the trace |
+|---|---|---|
+| `oof::E` | `raised at` | starts a new trace |
+| `oof e` | `rethrown at` | extends the trace of the error `e` (usually a caught one) |
+| `f()!`, also with `else` and `?!` | `forwarded at` | extends the trace |
+
+A panic with an error (`call!!`, `oof e!!`) prints the trace after its message, oldest site first, each with its
+function:
+
+```text
+panic: unhandled error MathErr::DIV_ZERO from call to compute
+  at main.oof:28:24
+  error trace (oldest first):
+    raised at main.oof:13:17 in div
+    forwarded at main.oof:18:14 in half_of_ratio
+    forwarded at main.oof:22:29 in compute
+```
+
+1. A forward is located at its `!`, a raise at `oof`. `oof::E!!` panics with a new error and prints no trace.
+2. A trace keeps 32 sites: the first one and the 31 latest; a longer one shows how many were left out in between
+   (`... 12 more ...`).
+3. Every thread has a trace of its own, so contexts do not mix their errors. A `catch` leaves the trace as it is, so
+   that it can be rethrown with `oof e`; the next `oof::E` on the thread starts a new trace. If an error passes a
+   site while the thread's trace belongs to another one (an error raised and handled meanwhile, e.g. by an
+   error-path destructor), the trace restarts there and says that its start is unknown.
+4. Recording an exit is a few stores into a fixed buffer of the thread, only on the error path: it allocates
+   nothing, waits for nothing and cannot fail, so it is allowed in `@noalloc`, `@nowait` and `@nopanic` functions.
+   Successful calls cost nothing.
+5. `oofc` records error traces by default, and so does `poof` in its `dev` mode. `--no-error-traces` (and `poof`'s
+   `release` mode) turns them off: then no code is generated for them, and a panic with an error notes that the
+   build records no trace. `--error-traces` turns them on again, e.g. for a release build
+   ([compiler options](../../compiler-reference/book/options.html)).
+
 ## Panics
 
 A *panic* stops the program. There is no unwinding: when a panic occurs, the runtime

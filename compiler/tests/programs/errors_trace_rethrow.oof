@@ -1,0 +1,29 @@
+//@ panic: error IoErr::DENIED
+//@ stderr: errors_trace_rethrow.oof:12:5 in open
+//@ stderr: errors_trace_rethrow.oof:16:13 in load
+//@ stderr: errors_trace_rethrow.oof:20:24 in load_or_retry
+// D227: a caught error that is thrown again (`oof e`) keeps its trace, which `oof e!!` prints. `oof::E!!` panics
+// with a new error and prints none (`errors_abort.oof`).
+use std.io
+
+errset IoErr ( NOT_FOUND, DENIED )
+
+u32 open(u32 id) !IoErr {
+    oof::DENIED
+}
+
+u32 load(u32 id) !IoErr {
+    open(id)!
+}
+
+u32 load_or_retry(u32 id) !IoErr {
+    load(id) catch e { oof e }
+}
+
+u8 main() {
+    u32 _v = load_or_retry(3) catch e {
+        io::println(f"failed: {e}")
+        oof e!!
+    }
+    0
+}

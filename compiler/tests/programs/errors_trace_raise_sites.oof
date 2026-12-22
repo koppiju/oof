@@ -1,0 +1,30 @@
+//@ panic: unhandled error ParseErr::INVALID_OPERATOR from call to parse
+//@ stderr: errors_trace_raise_sites.oof:18:5 in operator
+//@ stderr: errors_trace_raise_sites.oof:24:22 in parse
+// D227: the trace tells two sites that raise the same error apart (`oof::INVALID_OPERATOR` in `prefix` and in
+// `operator`). `prefix` raises it first, and it is caught; the trace starts anew where `operator` raises it again.
+errset ParseErr ( INVALID_OPERATOR, EMPTY )
+
+u8 prefix(char c) !ParseErr {
+    if c != '-' {
+        oof::INVALID_OPERATOR
+    }
+    1
+}
+
+u8 operator(char c) !ParseErr {
+    if c == '+' { return 2 }
+    if c == '*' { return 3 }
+    oof::INVALID_OPERATOR
+}
+
+u8 parse([]char text) !ParseErr {
+    if text.len == 0 { oof::EMPTY }
+    _ := prefix(text[0]) catch { 0 }
+    operator(text[0])!
+}
+
+u8 main() {
+    _ := parse("/")!!
+    0
+}

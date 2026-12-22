@@ -56,12 +56,15 @@ impl Cx<'_> {
                 s
             }
             TerminatorKind::Panic(msg) => format!("{};", self.panic_call(f, msg, origin)),
-            TerminatorKind::PanicError { error, call } => {
+            TerminatorKind::PanicError { error, call, traced } => {
                 let names = self.error_names(true);
                 let e = self.operand(f, error, None);
                 let callee = call.as_ref().map(|c| c_str(c.as_bytes())).unwrap_or_else(|| "NULL".into());
                 let (file, line, col) = self.location(f.module, origin.span.lo);
-                format!("oofrt_panic_error({names}[{e}], {callee}, {}, {line}, {col});", c_str(file.as_bytes()))
+                // the runtime prints the trace of the error unless it is a new one (id 0: none)
+                let traced_id = if *traced { e.clone() } else { "0".to_string() };
+                let file = c_str(file.as_bytes());
+                format!("oofrt_panic_error({traced_id}, {names}[{e}], {callee}, {file}, {line}, {col});")
             }
             TerminatorKind::Unreachable => "__builtin_unreachable();".to_string(),
         };

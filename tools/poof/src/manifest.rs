@@ -23,12 +23,13 @@ pub const DEFAULT_ROOT: &str = "main.oof";
 /// The mode of commands without `--mode`.
 pub const DEFAULT_MODE: &str = "dev";
 
-/// The modes every project has, with their settings: `dev` builds with debug information for the C debugger,
-/// `release` optimizes the generated C code. A `[mode.dev]` or `[mode.release]` table overrides keys of them.
+/// The modes every project has, with their settings: `dev` builds with debug information for the C debugger (and,
+/// like `oofc`, records error traces, D227), `release` optimizes the generated C code and records no error traces. A `[mode.dev]` or
+/// `[mode.release]` table overrides keys of them.
 pub fn builtin_mode(name: &str) -> Option<Settings> {
     match name {
         "dev" => Some(Settings { debug_info: Some(true), ..Settings::default() }),
-        "release" => Some(Settings { opt_level: Some(2), ..Settings::default() }),
+        "release" => Some(Settings { opt_level: Some(2), error_traces: Some(false), ..Settings::default() }),
         _ => None,
     }
 }
@@ -290,6 +291,15 @@ mod tests {
         let dev = m.mode("dev").unwrap();
         assert_eq!((dev.opt_level, dev.debug_info), (Some(1), Some(true)));
         assert_eq!(m.mode("release").unwrap().opt_level, Some(3));
+    }
+
+    #[test]
+    fn only_release_builds_drop_error_traces() {
+        let m = Manifest::parse("[package]\nname = \"p\"\n").unwrap();
+        assert_eq!(m.mode("dev").unwrap().error_traces, None, "the compiler's default: on");
+        assert_eq!(m.mode("release").unwrap().error_traces, Some(false));
+        let kept = Manifest::parse("[package]\nname = \"p\"\n[mode.release]\nerror-traces = true\n").unwrap();
+        assert_eq!(kept.mode("release").unwrap().error_traces, Some(true));
     }
 
     #[test]

@@ -29,6 +29,8 @@ struct Directives {
     run: bool,
     exit: Option<i32>,
     panic: Option<String>,
+    /// substrings of the standard error stream (`//@ stderr: TEXT`), e.g. the lines of an error trace
+    stderr: Vec<String>,
     compile_fail: Option<String>,
     /// substrings of the text report
     report: Vec<String>,
@@ -62,6 +64,7 @@ fn directives(src: &str) -> Directives {
             "run" => d.run = true,
             "exit" => d.exit = Some(val.parse().expect("exit status")),
             "panic" => d.panic = Some(val),
+            "stderr" => d.stderr.push(val),
             "compile-fail" => d.compile_fail = Some(val),
             "report" => d.report.push(val),
             "report-header" => d.report_header.push(val),
@@ -216,6 +219,9 @@ fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata, mirrors: Mi
             }
     }
 
+    if let Some(text) = d.stderr.iter().find(|t| !stderr.contains(t.as_str())) {
+        return Err(format!("expected stderr to contain `{text}`, stderr was:\n{stderr}"));
+    }
     if let Some(text) = &d.panic {
         if output.status.success() {
             return Err(format!("expected a panic containing `{text}`, but the program exited successfully"));

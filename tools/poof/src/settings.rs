@@ -37,6 +37,8 @@ pub struct Settings {
     pub ownership_repr: Option<OwnershipRepr>,
     pub metadata: Option<Metadata>,
     pub cycle_checks: Option<bool>,
+    /// whether errors record their traces (D227; `false`: like `oofc --no-error-traces`)
+    pub error_traces: Option<bool>,
     pub diagnostics: Option<DiagStyle>,
     pub color: Option<ColorChoice>,
     /// the optimization level of the C compiler (`-O<n>`)
@@ -54,13 +56,14 @@ struct Key {
 }
 
 /// The keys of a settings table.
-const KEYS: [Key; 11] = [
+const KEYS: [Key; 12] = [
     Key { name: "report", about: "which instrumentation report is printed (like `oofc --report`)" },
     Key { name: "hbc", about: "how much instrumentation hybrid borrow checking removes (like `oofc --hbc`)" },
     Key { name: "static", about: "which remaining runtime checks are errors (like `oofc --strict` / `--static`)" },
     Key { name: "ownership-repr", about: "the runtime representation of the ownership forest" },
     Key { name: "metadata", about: "where the metadata of memory-safety checks lives (like `oofc --metadata`)" },
     Key { name: "cycle-checks", about: "whether ownership cycle checks are kept (`false`: like `--no-cycle-checks`)" },
+    Key { name: "error-traces", about: "whether errors record where they come from (like `oofc --error-traces`)" },
     Key { name: "diagnostics", about: "how diagnostics are printed (like `oofc --diagnostics`)" },
     Key { name: "color", about: "whether output is coloured (like `oofc --color`)" },
     Key { name: "opt-level", about: "the optimization level of the C compiler (`-O<n>`)" },
@@ -112,6 +115,7 @@ impl Settings {
                 self.metadata = Some(v.choice(&names)?);
             }
             "cycle-checks" => self.cycle_checks = Some(v.boolean()?),
+            "error-traces" => self.error_traces = Some(v.boolean()?),
             "diagnostics" => {
                 self.diagnostics = Some(v.choice(&[("pretty", DiagStyle::Pretty), ("plain", DiagStyle::Plain)])?);
             }
@@ -141,6 +145,7 @@ impl Settings {
         pick(&mut self.ownership_repr, &over.ownership_repr);
         pick(&mut self.metadata, &over.metadata);
         pick(&mut self.cycle_checks, &over.cycle_checks);
+        pick(&mut self.error_traces, &over.error_traces);
         pick(&mut self.diagnostics, &over.diagnostics);
         pick(&mut self.color, &over.color);
         pick(&mut self.opt_level, &over.opt_level);
@@ -168,6 +173,9 @@ impl Settings {
         if let Some(on) = self.cycle_checks {
             options.no_cycle_checks = !on;
         }
+        if let Some(on) = self.error_traces {
+            options.no_error_traces = !on;
+        }
         job.style = self.diagnostics.unwrap_or(job.style);
         job.color = self.color.unwrap_or(job.color);
         job.cflags.extend(self.opt_level.map(|n| format!("-O{n}")));
@@ -178,7 +186,8 @@ impl Settings {
 
 /// The error of the key `key` at `span`, which is no setting.
 fn unknown_key(key: &str, span: Range<usize>, table_name: &str) -> Diag {
-    let hint = match key.strip_prefix("no-").filter(|rest| *rest == "cycle-checks" || *rest == "debug-info") {
+    let negatable = ["cycle-checks", "debug-info", "error-traces"];
+    let hint = match key.strip_prefix("no-").filter(|rest| negatable.contains(rest)) {
         Some(positive) => format!("write `{positive} = false`"),
         None => match closest(key, key_names()) {
             Some(similar) => format!("did you mean `{similar}`?"),
@@ -292,7 +301,7 @@ mod tests {
     #[test]
     fn parses_every_key() {
         let src = "report = \"json\"\nhbc = \"full\"\nstatic = \"bounds\"\nownership-repr = \"label\"\nmetadata = \"header\"\n\
-                   cycle-checks = false\ndiagnostics = \"plain\"\ncolor = \"never\"\nopt-level = 2\n\
+                   cycle-checks = false\nerror-traces = false\ndiagnostics = \"plain\"\ncolor = \"never\"\nopt-level = 2\n\
                    debug-info = true\ncflags = [\"-march=native\"]\n";
         let s = parse(src).unwrap();
         assert_eq!(s.report, Some(ReportSetting::Json));
@@ -301,6 +310,7 @@ mod tests {
         assert_eq!(s.ownership_repr, Some(OwnershipRepr::Label));
         assert_eq!(s.metadata, Some(Metadata::Header));
         assert_eq!(s.cycle_checks, Some(false));
+        assert_eq!(s.error_traces, Some(false));
         assert_eq!(s.diagnostics, Some(DiagStyle::Plain));
         assert_eq!(s.color, Some(ColorChoice::Never));
         assert_eq!(s.opt_level, Some(2));
@@ -356,6 +366,7 @@ mod tests {
             .apply(&mut job);
         assert_eq!(job.report, Some(report::Format::Text));
         assert!(job.options.no_cycle_checks);
+        assert!(!job.options.no_error_traces, "error traces stay on unless a layer turns them off");
         assert_eq!(job.cflags, ["-O2", "-g", "-x"]);
     }
 }
