@@ -230,7 +230,7 @@ impl FileView<'_> {
         let program = &self.analysis.program;
         let visible = |set: DefId| program.lookup(self.module, &program.def(set).name) == Some(Binding::Def(set));
         let in_visible_set = |id: &DefId| program.def(*id).parent.is_some_and(visible);
-        let is_error_id = |id: &DefId| program.def(*id).kind == DefKind::ErrorId;
+        let is_error_id = |id: &DefId| program.is_error_id(*id);
         typed.variant_ids.ids.iter().copied().filter(is_error_id).filter(in_visible_set).collect()
     }
 
@@ -618,8 +618,8 @@ fn def_kind(kind: DefKind) -> Option<(CompletionItemKind, &'static str)> {
         DefKind::Struct | DefKind::Extension => (CompletionItemKind::STRUCT, "struct"),
         DefKind::Primitive => (CompletionItemKind::STRUCT, "primitive type"),
         DefKind::TypeAlias => (CompletionItemKind::TYPE_PARAMETER, "type alias"),
-        DefKind::Enum | DefKind::Errset => (CompletionItemKind::ENUM, "enum"),
-        DefKind::Variant | DefKind::ErrorId => (CompletionItemKind::ENUM_MEMBER, "variant"),
+        DefKind::Enum => (CompletionItemKind::ENUM, "enum"),
+        DefKind::Variant => (CompletionItemKind::ENUM_MEMBER, "variant"),
         DefKind::Field => (CompletionItemKind::FIELD, "field"),
         DefKind::Fn | DefKind::AssocFn => (CompletionItemKind::FUNCTION, "function (implemented by the compiler)"),
         DefKind::Static => (CompletionItemKind::VARIABLE, "global variable"),
