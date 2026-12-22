@@ -204,8 +204,8 @@ pub struct FnSig {
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
-    /// `!E` or `!E1 | E2`
-    pub errset: Vec<Path>,
+    /// the error type after `!` (`!E`, `!E1 | E2`)
+    pub errset: Option<Type>,
     pub span: Span,
 }
 
@@ -317,10 +317,30 @@ pub enum TypeKind {
         is_unsafe: bool,
         ret: Box<Type>,
         params: Vec<FnTypeParam>,
-        errset: Vec<Path>,
+        errset: Option<Box<Type>>,
     },
     /// `(A, B, ..)` with at least two elements (D153); `(T)` is `T` itself
     Tuple(Vec<Type>),
+    /// `A | B`, `A & B`: the union or intersection of enum set types (D228)
+    SetOp { op: SetOp, lhs: Box<Type>, rhs: Box<Type> },
+}
+
+/// The operator of an enum set type (D228).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetOp {
+    /// `A | B`: the variants of both
+    Union,
+    /// `A & B`: the variants common to both
+    Intersection,
+}
+
+impl SetOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            SetOp::Union => "|",
+            SetOp::Intersection => "&",
+        }
+    }
 }
 
 /// A parameter of a function type: its type, optionally a name and, for a named parameter, a precondition (D86).

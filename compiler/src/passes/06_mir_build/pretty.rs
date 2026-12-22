@@ -8,7 +8,7 @@ use std::fmt::{self, Display, Formatter, Write as _};
 
 use crate::datastructures::ir::mir::*;
 use crate::datastructures::types::sigs::Typed;
-use crate::datastructures::types::ty::{ErrsetTy, FloatTy, TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, FloatTy, TyId, TyKind};
 
 impl Display for Body {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -34,8 +34,8 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Struct { def, .. } => format!("struct#{}", def.0),
         TyKind::Enum { def, .. } => format!("enum#{}", def.0),
         TyKind::Ext { def, .. } => format!("ext#{}", def.0),
-        TyKind::Errset(ErrsetTy::All) => "errset(all)".into(),
-        TyKind::Errset(ErrsetTy::Union(sets)) => {
+        TyKind::EnumSet(EnumSetTy::All) => "errset(all)".into(),
+        TyKind::EnumSet(EnumSetTy::Union(sets)) => {
             let sets: Vec<String> = sets.iter().map(|d| format!("#{}", d.0)).collect();
             format!("errset({})", sets.join(" | "))
         }
@@ -124,6 +124,7 @@ fn constant(c: &Const, ty: &dyn Fn(TyId) -> String) -> String {
         Const::Str { bytes: b, .. } => format!("{:?}", String::from_utf8_lossy(b)),
         Const::Fn(d) => format!("fn#{}", d.0),
         Const::Def(d) => format!("def#{}", d.0),
+        Const::VariantId(d) => format!("id(def#{})", d.0),
         Const::None { .. } => "none".into(),
     }
 }

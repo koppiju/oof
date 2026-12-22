@@ -25,6 +25,7 @@ impl Cx<'_> {
                     TyKind::Optional(_) => Some(*ty),
                     _ => None,
                 },
+                Const::VariantId(_) => Some(self.typed.common.u32),
                 Const::Fn(_) | Const::Def(_) => None,
             },
         }
@@ -90,6 +91,7 @@ impl Cx<'_> {
                 }
             }
             Const::Fn(d) => self.fn_name(*d),
+            Const::VariantId(d) => format!("((uint32_t){})", self.typed.variant_ids.code(*d)),
             Const::Def(d) => {
                 if (d.0 as usize) >= self.program.defs.len() {
                     return format!("((uint32_t){})", d.0);
@@ -108,7 +110,6 @@ impl Cx<'_> {
                         };
                         format!("(({cty}){{ .tag = ({repr})INT64_C({disc}) }})")
                     }
-                    DefKind::ErrorId => format!("((uint32_t){})", self.typed.variant_ids.code(*d)),
                     _ => format!("((uint32_t){})", d.0),
                 }
             }

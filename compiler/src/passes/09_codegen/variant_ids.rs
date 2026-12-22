@@ -12,6 +12,7 @@ impl Cx<'_> {
     pub(crate) fn variant_id_of(&mut self, def: DefId, v: &str) -> String {
         let pairs = self.ids_and_discriminants(def);
         match consecutive(&pairs) {
+            Some((id0, 0)) => format!("((uint32_t)({v}).tag + {id0}u)"),
             Some((id0, d0)) => format!("((uint32_t)(({v}).tag - INT64_C({d0}) + {id0}))"),
             None => {
                 let tag = format!("(int64_t)({v}).tag");
@@ -19,6 +20,22 @@ impl Cx<'_> {
                 format!("((uint32_t)({chain}0u))")
             }
         }
+    }
+
+    /// The C expression of the value of the plain enum `def` whose variant id is `id` (a `uint32_t` that is the id
+    /// of one of its variants).
+    pub(crate) fn variant_of_id(&mut self, def: DefId, id: &str) -> String {
+        let cty = self.adt_cty(def);
+        let repr = self.typed.enums.get(&def).map(|e| self.cty(e.repr)).unwrap_or_else(|| "uint8_t".into());
+        let pairs = self.ids_and_discriminants(def);
+        let tag = match consecutive(&pairs) {
+            Some((id0, d0)) => format!("({repr})((int64_t)({id}) - {id0} + INT64_C({d0}))"),
+            None => {
+                let chain: String = pairs.iter().map(|(i, d)| format!("({id}) == {i}u ? INT64_C({d}) : ")).collect();
+                format!("({repr})({chain}0)")
+            }
+        };
+        format!("(({cty}){{ .tag = {tag} }})")
     }
 
     /// The variant id and discriminant of every variant of the plain enum `def`, in declaration order.

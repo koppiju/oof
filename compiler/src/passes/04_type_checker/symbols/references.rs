@@ -212,7 +212,7 @@ impl<'a> Walker<'a, '_> {
             self.ty(&p.ty);
             p.cond.iter().for_each(|c| self.expr(c));
         }
-        f.sig.errset.iter().for_each(|p| self.item_path(p));
+        f.sig.errset.iter().for_each(|t| self.ty(t));
         // a library function that the program does not reach has no checked body: its names are not recorded
         let def = self.def_of(item.id);
         let checked = def.is_some_and(|d| self.bodies.contains_key(&d));
@@ -260,7 +260,11 @@ impl<'a> Walker<'a, '_> {
                     self.ty(&p.ty);
                     p.cond.iter().for_each(|c| self.expr(c));
                 }
-                errset.iter().for_each(|p| self.item_path(p));
+                errset.iter().for_each(|t| self.ty(t));
+            }
+            ast::TypeKind::SetOp { lhs, rhs, .. } => {
+                self.ty(lhs);
+                self.ty(rhs);
             }
         }
     }

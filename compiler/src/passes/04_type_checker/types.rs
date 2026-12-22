@@ -143,10 +143,11 @@ impl<'p> Checker<'p> {
                 let target = self.lower_ty(target);
                 self.types.intern(TyKind::Raw { mutable: *mutable || *own, own: *own, target })
             }
+            K::SetOp { op, lhs, rhs } => self.lower_set_op(*op, lhs, rhs, t.span),
             K::Fn { caps, is_unsafe, ret, params, errset } => {
                 let ret = self.lower_ty(ret);
                 let tys: Vec<TyId> = params.iter().map(|p| self.lower_ty(&p.ty)).collect();
-                let errset = self.lower_errset_clause(errset);
+                let errset = self.lower_error_type(errset.as_deref());
                 let (conds, names) = self.fn_type_conds(params, &tys);
                 // the parser accepts only the names of capabilities
                 let caps = caps.iter().filter_map(|c| Capability::from_name(&c.name)).collect();
@@ -300,7 +301,7 @@ impl<'p> Checker<'p> {
         match self.types.kind(ty).clone() {
             TyKind::Unit => false,
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
-            TyKind::Errset(_) => true,
+            TyKind::EnumSet(_) => true,
             // a copy type (its type arguments are bounded by `Copy`)
             TyKind::Enum { def, .. } => self.enums.get(&def).is_none_or(|e| e.is_copy),
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
@@ -424,7 +425,7 @@ impl<'p> Checker<'p> {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never => true,
             TyKind::Enum { def, .. } => !self.is_sum_type(def),
-            TyKind::Errset(_) | TyKind::Raw { .. } | TyKind::Fn(_) => true,
+            TyKind::EnumSet(_) | TyKind::Raw { .. } | TyKind::Fn(_) => true,
             TyKind::Optional(inner) => {
                 let inner = self.resolve(inner);
                 inner == self.common.never || self.supports_eq(inner)

@@ -1,0 +1,37 @@
+//@ panic: unhandled error RangeErr::TooBig from call to parse
+//@ stderr: errors_trace_enum_sets.oof:21:16 in check
+//@ stderr: errors_trace_enum_sets.oof:26:21 in parse
+// D227 with D228: an error of an enum without payloads leaves its traces like an error id. `oof::RangeErr::TooBig`
+// raises it in `check` (error type `RangeErr`), `parse` forwards it into the set `NumErr`, and the panic of `!!`
+// prints both sites. A caught error of the single enum `ParseErr` reads its trace with `e.trace()`.
+use std.io
+
+@copy
+enum ParseErr(Empty, BadDigit)
+
+@copy
+enum RangeErr(TooBig)
+
+use ParseErr | RangeErr as NumErr
+
+u32 digit(char c) !ParseErr { if c < '0' || c > '9' { oof::BadDigit }
+    (c as u8 - '0' as u8) as u32 }
+
+u32 check(u32 v) !RangeErr {
+    if v > 5 { oof::RangeErr::TooBig }
+    v
+}
+
+u32 parse(char c) !NumErr {
+    check(digit(c)!)!
+}
+
+u8 main() {
+    _ := digit('x') catch e {
+        t := e.trace()
+        io::println(f"{e} {t}")
+        0
+    }
+    _ := parse('7')!!
+    0
+}

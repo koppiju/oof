@@ -143,7 +143,7 @@ impl Renumber {
             TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => self.ty(target),
             TypeKind::Slice { elem, .. } => self.ty(elem),
             TypeKind::Tuple(elems) => self.types(elems),
-            TypeKind::Fn { ret, params, .. } => {
+            TypeKind::Fn { ret, params, errset, .. } => {
                 self.ty(ret);
                 for p in params {
                     self.ty(&mut p.ty);
@@ -151,6 +151,13 @@ impl Renumber {
                         self.expr(c);
                     }
                 }
+                if let Some(e) = errset {
+                    self.ty(e);
+                }
+            }
+            TypeKind::SetOp { lhs, rhs, .. } => {
+                self.ty(lhs);
+                self.ty(rhs);
             }
         }
     }

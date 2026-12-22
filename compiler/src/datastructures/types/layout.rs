@@ -18,7 +18,7 @@ impl Types {
             TyKind::Int(it) => u64::from(it.bits() / 8),
             TyKind::Float(FloatTy::F32) => 4,
             TyKind::Float(FloatTy::F64) => 8,
-            TyKind::Errset(_) => 4,
+            TyKind::EnumSet(_) => 4,
             TyKind::Raw { .. } | TyKind::Fn(_) => 8,
             TyKind::Smu(inner) => self.fixed_size(*inner)?,
             TyKind::Array { elem, len } => match self.fixed_size(*elem)? {

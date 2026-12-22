@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::datastructures::ir::hir::Handler;
-use crate::datastructures::types::ty::ErrsetTy;
+use crate::datastructures::types::ty::EnumSetTy;
 
 /// Error sets used by several tests.
 const SETS: &str = "errset MathErr ( DIV_ZERO, OVERFLOW )\n\
@@ -72,9 +72,9 @@ fn errset_declaration_rules() {
 #[test]
 fn error_ids_are_copy_values_of_their_set() {
     let t = ok(&with_sets("u8 main() {\n e := IoErr::DENIED\n f := e\n g := e\n u1 same = f == g\n 0\n}"));
-    assert!(matches!(t.types.kind(main_body(&t).locals[0].ty), TyKind::Errset(ErrsetTy::Union(s)) if s.len() == 1));
+    assert!(matches!(t.types.kind(main_body(&t).locals[0].ty), TyKind::EnumSet(EnumSetTy::Union(s)) if s.len() == 1));
     let t = ok(&with_sets("u8 main() {\n IoErr e = IoErr::DENIED\n AppErr a = e\n all x = a\n u1 b = a == e\n 0\n}"));
-    assert!(has_coercion(&t, Coercion::ErrsetSubset));
+    assert!(has_coercion(&t, Coercion::SetWiden));
     // ids of unrelated sets can be compared too
     ok(&with_sets("u8 main() {\n u1 b = IoErr::DENIED == MathErr::OVERFLOW\n 0\n}"));
     err(&with_sets("u8 main() {\n u1 b = IoErr::DENIED < IoErr::NOT_FOUND\n 0\n}"), "cannot be applied");
@@ -174,7 +174,7 @@ fn catch_is_typed_like_if_else() {
         ok(&with_sets("u8 main() {\n x := div(1, 2) catch e { if e == MathErr::OVERFLOW { 1 } else { 2 } }\n 0\n}"));
     assert_eq!(local_ty(&t, "x"), "u32");
     let e = main_body(&t).locals.iter().find(|l| l.name == "e").unwrap();
-    assert!(matches!(t.types.kind(e.ty), TyKind::Errset(ErrsetTy::Union(s)) if s.len() == 1));
+    assert!(matches!(t.types.kind(e.ty), TyKind::EnumSet(EnumSetTy::Union(s)) if s.len() == 1));
     let t = ok(&with_sets("u8 main() { ?u32 t = div(1, 2) catch { none }\n 0 }"));
     assert!(has_coercion(&t, Coercion::WrapSome));
     ok(&with_sets("u32 f() { div(1, 0) catch { return 1 } }\nu8 main() { 0 }"));
@@ -285,7 +285,7 @@ fn function_pointers_with_error_sets() {
     let t = ok(&with_sets(
         "u8 main() {\n fn u32 (u32, u32) !MathErr | IoErr op = div\n fn u32 (u32, u32) !all op2 = div\n 0\n}",
     ));
-    assert!(has_coercion(&t, Coercion::ErrsetSubset));
+    assert!(has_coercion(&t, Coercion::SetWiden));
     err(&with_sets("u8 main() { fn u32 (u32, u32) !IoErr op = div\n 0 }"), "mismatched types");
     err(
         &with_sets("u8 main() { fn u32 (u32, u32) op = div\n 0 }"),

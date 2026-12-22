@@ -237,9 +237,13 @@ pub enum Coercion {
     WrapSome,
     /// `none` to a specific optional type, `never` to any type
     Unify,
-    /// an error set value to a superset (`S` → `T` with `S ⊆ T`), or a pointer to a fallible function to a pointer
-    /// type with a superset of its errors (`docs/language-reference/src/items/errsets.md`); the representation is unchanged
-    ErrsetSubset,
+    /// a value of an enum set type to a superset (`S` → `T` with `S ⊆ T`, D228), or a pointer to a fallible function
+    /// to a pointer type with a superset of its errors (`docs/language-reference/src/items/enums.md#enum-sets`); the
+    /// representation (variant ids) is unchanged
+    SetWiden,
+    /// a value of an enum without payloads to an enum set type containing it (`A` → `A | B`, D228): its
+    /// discriminant becomes its variant id
+    EnumToSet,
     /// a pointer to a function to a pointer type that requires more (D86): every conjunct of the preconditions of the
     /// source type is one of the target type's (and the error sets may widen); the representation is unchanged
     Precondition,

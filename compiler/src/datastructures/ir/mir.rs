@@ -372,8 +372,11 @@ pub enum Const {
     /// a string literal in static storage: a link `&[char; N]` to it, or the slice `[]char` of it (`ty`, D136)
     Str { bytes: Vec<u8>, ty: TyId },
     Fn(DefId),
-    /// payload-free enum variant or error id
+    /// a value of a payload-free enum: one of its variants
     Def(DefId),
+    /// the variant id (a `u32`, D228) of an error id or of a variant of an enum without payloads: a value of an enum
+    /// set type, or the error of a failed call
+    VariantId(DefId),
     None { ty: TyId },
 }
 

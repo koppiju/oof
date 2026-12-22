@@ -370,7 +370,7 @@ impl<'p> Checker<'p> {
         let mut spec = spec;
         if spec.trace {
             // `{e:trace}` (D227): the hole holds the error trace of `e`
-            if !matches!(self.kind_of(t), TyKind::Errset(_) | TyKind::Error) {
+            if !self.has_error_trace(t) && !matches!(self.kind_of(t), TyKind::Error) {
                 let ts = self.ty_str(t);
                 let d = self
                     .err(e.span, format!("the format specification `trace` does not apply to a value of type `{ts}`"))

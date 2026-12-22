@@ -1,0 +1,9 @@
+parsed: 7
+failed: Empty (ParseErr::Empty) empty
+failed: BadDigit (ParseErr::BadDigit) bad digit
+failed: TooBig (RangeErr::TooBig) too big
+failed: TooSmall (RangeErr::TooSmall) too small
+BadDigit 1 true
+TooSmall TooBig false true [  TooSmall]
+TooSmall
+7

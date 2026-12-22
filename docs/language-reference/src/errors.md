@@ -11,7 +11,10 @@ oof distinguishes two kinds of failure:
 
 ## Fallible functions
 
-A function with an error set clause `!E` is *fallible*:
+A function with an error set clause `!E` is *fallible*. *Since 0.0.9-preview (D228)*, `E` is a type: an error set,
+a C-like enum that is not generic, or an [enum set](items/enums.md#enum-sets) such as `!ParseErr | RangeErr`
+(error sets and enums can be mixed). An enum's variants are its errors, and everything below that says "error id"
+holds for them as well. A caught error of an error type that is a single enum is a value of that enum.
 
 ```oof
 errset MathErr ( DIV_ZERO, OVERFLOW )
@@ -441,7 +444,8 @@ panic:
 ## Function pointers
 
 The type of a pointer to a fallible function includes its error set: `fn u32 (u32, u32) !MathErr`. A function with
-error set `S` converts to a function pointer type with error set `T` if `S ⊆ T`. A function without an error set
+error set `S` converts to a function pointer type with error set `T` if `S ⊆ T` (also for enum and enum set types,
+*since 0.0.9-preview*: `fn u32 (char) !ParseErr` converts to `fn u32 (char) !ParseErr | RangeErr`). A function without an error set
 converts to any fallible pointer type with otherwise equal signature. Calls through a fallible function pointer must
 be handled like direct calls. `!all` is the error set of a pointer that may refer to functions with arbitrary error
 sets.

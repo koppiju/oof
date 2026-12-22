@@ -4,7 +4,7 @@ use super::{PResult, ParseError, Parser, Snapshot};
 
 /// The error for `char[]`.
 const TRAILING_BRACKETS: &str = "`[]` after a type: array types are written with the brackets first";
-use crate::datastructures::ir::ast::{FnTypeParam, GenericParam, Ident, Path, Type, TypeKind};
+use crate::datastructures::ir::ast::{FnTypeParam, GenericParam, Ident, Path, SetOp, Type, TypeKind};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::span::Span;
@@ -33,7 +33,40 @@ impl Parser {
         }
     }
 
+    /// A type, including the enum set operators `A | B` and `A & B` (D228; `&` binds tighter). The operands are
+    /// unary types: `?A | B` is `(?A) | B`.
     pub(super) fn ty(&mut self) -> PResult<Type> {
+        let lo = self.span().lo;
+        let mut ty = self.intersection_ty()?;
+        while self.at_set_operator(Punct::Or) {
+            self.bump();
+            let rhs = self.intersection_ty()?;
+            ty = set_op(SetOp::Union, ty, rhs, self.span_from(lo));
+        }
+        Ok(ty)
+    }
+
+    /// `A { & A }`
+    fn intersection_ty(&mut self) -> PResult<Type> {
+        let lo = self.span().lo;
+        let mut ty = self.unary_ty()?;
+        while self.at_set_operator(Punct::And) {
+            self.bump();
+            let rhs = self.unary_ty()?;
+            ty = set_op(SetOp::Intersection, ty, rhs, self.span_from(lo));
+        }
+        Ok(ty)
+    }
+
+    /// Whether the set operator `op` follows a type: the operator and then the start of a type.
+    fn at_set_operator(&self, op: Punct) -> bool {
+        self.at(op) && matches!(self.peek_at(1), TokenKind::Ident(_) | TokenKind::Punct(Punct::LParen))
+    }
+
+    /// A type without set operators at its top level: the operand of a set operator, the target of a prefix
+    /// (`?T`, `*T`, `&T`, `#T`) and the type after `as` (`x as u8 | y` is an arithmetic expression; a set type is
+    /// written in parentheses there, `x as (A | B)`).
+    pub(super) fn unary_ty(&mut self) -> PResult<Type> {
         self.type_nesting += 1;
         let ty = self.nested(|p| p.ty_inner());
         self.type_nesting -= 1;
@@ -49,12 +82,12 @@ impl Parser {
         let kind = match self.peek().clone() {
             TokenKind::Punct(Punct::Question) => {
                 self.bump();
-                TypeKind::Optional(Box::new(self.ty()?))
+                TypeKind::Optional(Box::new(self.unary_ty()?))
             }
             TokenKind::Punct(Punct::Star) => {
                 self.bump();
                 let mutable = self.eat_kw(Keyword::Mut);
-                let target = self.ty()?;
+                let target = self.unary_ty()?;
                 if let TypeKind::Buffer(_) = target.kind {
                     let span = self.span_from(lo);
                     self.error_hint(
@@ -79,7 +112,7 @@ impl Parser {
             }
             TokenKind::Ident(name) if name == "smu" && self.at_smu_qualifier() => {
                 self.bump();
-                TypeKind::Smu(Box::new(self.ty()?))
+                TypeKind::Smu(Box::new(self.unary_ty()?))
             }
             TokenKind::Punct(Punct::Hash) => {
                 self.bump();
@@ -96,7 +129,7 @@ impl Parser {
                         "remove `mut`; the addresses derived from `#own T` are `#mut T`",
                     );
                 }
-                TypeKind::Raw { mutable, own, target: Box::new(self.ty()?) }
+                TypeKind::Raw { mutable, own, target: Box::new(self.unary_ty()?) }
             }
             TokenKind::Punct(Punct::LBracket) => self.bracketed()?,
             TokenKind::Punct(Punct::LParen) => match self.delimited(false, |p| p.parenthesized())? {
@@ -173,7 +206,7 @@ impl Parser {
     /// After `&`: `[mut] T`.
     fn link_type(&mut self) -> PResult<TypeKind> {
         let mutable = self.eat_kw(Keyword::Mut);
-        Ok(TypeKind::Link { mutable, target: Box::new(self.ty()?) })
+        Ok(TypeKind::Link { mutable, target: Box::new(self.unary_ty()?) })
     }
 
     /// The types written with brackets: a slice `[]T` / `[]mut T`, a growable array `[T]`, an array `[T; N]`.
@@ -271,7 +304,7 @@ impl Parser {
         let omitted = self.at(Punct::LParen) && !self.nth_is(self.closing_paren_offset() + 1, Punct::LParen);
         let ret = if omitted { implicit_u0(fn_span.hi) } else { self.ty()? };
         let params = self.delimited(false, |p| p.fn_type_params())?;
-        let errset = if self.eat(Punct::Bang) { self.errset_paths()? } else { vec![] };
+        let errset = if self.eat(Punct::Bang) { Some(Box::new(self.error_type()?)) } else { None };
         Ok(TypeKind::Fn { caps, is_unsafe, ret: Box::new(ret), params, errset })
     }
 
@@ -376,7 +409,13 @@ impl Parser {
         Ok(Path { segments, span: self.span_from(lo) })
     }
 
-    /// Error set references after `!`: `E {| E}` (`all` and `empty` are ordinary names).
+    /// The error type after `!` of a function or function type: a type, usually an error set or an enum set type
+    /// (`!E`, `!A | B`; `all` and `empty` are ordinary names).
+    pub(super) fn error_type(&mut self) -> PResult<Type> {
+        if self.at_type_start() { self.ty() } else { Err(self.unexpected("error type")) }
+    }
+
+    /// Error set references of an error set union, `E {| E}`.
     pub(super) fn errset_paths(&mut self) -> PResult<Vec<Path>> {
         let mut paths = vec![self.errset_path()?];
         while self.eat(Punct::Or) {
@@ -424,7 +463,13 @@ pub(super) fn looks_like_type(ty: &Type) -> bool {
         TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => looks_like_type(target),
         TypeKind::Slice { elem, .. } => looks_like_type(elem),
         TypeKind::Tuple(elems) => elems.iter().all(looks_like_type),
+        TypeKind::SetOp { lhs, rhs, .. } => looks_like_type(lhs) && looks_like_type(rhs),
     }
+}
+
+/// The set type `lhs op rhs` spanning `span`.
+fn set_op(op: SetOp, lhs: Type, rhs: Type, span: Span) -> Type {
+    Type { kind: TypeKind::SetOp { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }, span }
 }
 
 /// A type in parentheses: one type, or the elements of a tuple type.
@@ -459,5 +504,6 @@ fn type_text(ty: &Type) -> String {
         TypeKind::Smu(t) => format!("smu {}", type_text(t)),
         TypeKind::Tuple(elems) => format!("({})", elems.iter().map(type_text).collect::<Vec<_>>().join(", ")),
         TypeKind::Fn { .. } => "fn ..".into(),
+        TypeKind::SetOp { op, lhs, rhs } => format!("{} {} {}", type_text(lhs), op.symbol(), type_text(rhs)),
     }
 }

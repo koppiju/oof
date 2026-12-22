@@ -28,8 +28,14 @@ impl Builder<'_, '_> {
             ExprKind::Lit(l) => Some(self.lit_const(*l, ex.ty)),
             ExprKind::Str(s) => Some(Const::Str { bytes: s.clone(), ty: ex.ty }),
             ExprKind::FnRef { def, .. } => Some(Const::Fn(*def)),
+            ExprKind::Const(d) if matches!(self.kind(ex.ty), TyKind::EnumSet(_)) => Some(Const::VariantId(*d)),
             ExprKind::Const(d) => Some(Const::Def(*d)),
             ExprKind::None => Some(Const::None { ty: ex.ty }),
+            // a variant of an enum converted to a set type is its variant id
+            ExprKind::Coerce { kind: Coercion::EnumToSet, expr } => match self.hir.expr(*expr).kind {
+                ExprKind::Const(d) => Some(Const::VariantId(d)),
+                _ => None,
+            },
             ExprKind::Coerce { kind: Coercion::NumericWiden | Coercion::Unify, expr } => {
                 let inner = self.hir.expr(*expr);
                 match &inner.kind {

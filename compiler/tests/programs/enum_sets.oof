@@ -1,0 +1,65 @@
+//@ run
+// Enum set types (D228): `A | B` over enums without payloads, named with `use .. as`; a function fails with the
+// variants of its error type, values widen implicitly to supersets (`A` → `A | B`, also through function
+// pointers), `match` on a set names variants through their enums or the alias, and a caught error of a single enum
+// is a value of that enum.
+use std.io
+
+@copy
+enum ParseErr(Empty, BadDigit)
+
+@copy
+enum RangeErr(TooBig = 3, TooSmall)
+
+use ParseErr | RangeErr as NumErr
+
+u32 digit(char c) !ParseErr {
+    if c < '0' || c > '9' { oof::BadDigit }
+    (c as u8 - '0' as u8) as u32
+}
+
+u32 parse([]char s, u32 max) !NumErr {
+    if s.len == 0 { oof::Empty }
+    mut u32 v = 0
+    for i in 0..s.len {
+        v = v * 10 + digit(s[i])!
+    }
+    RangeErr r = RangeErr::TooBig
+    if v > max { oof r }
+    if v == 0 { oof::RangeErr::TooSmall }
+    v
+}
+
+[]char describe(NumErr e) {
+    match e {
+        ParseErr::Empty => "empty",
+        ParseErr::BadDigit => "bad digit",
+        NumErr::TooBig => "too big",
+        RangeErr::TooSmall => "too small",
+    }
+}
+
+u8 main() {
+    [[]char; 5] inputs = ["7", "", "x1", "500", "0"]
+    for i in 0..5 {
+        u32 v = parse(inputs[i], 100) catch e {
+            io::println(f"failed: {e} ({e:#}) {describe(e)}")
+            continue
+        }
+        io::println(f"parsed: {v}")
+    }
+    u32 d = digit('x') catch e {
+        ParseErr p = e
+        io::println(f"{p} {p as u8} {p == ParseErr::BadDigit}")
+        0
+    }
+    NumErr n = RangeErr::TooSmall
+    RangeErr r = RangeErr::TooBig
+    NumErr m = r
+    io::println(f"{n} {m} {n == m} {m == RangeErr::TooBig} [{n:>10}]")
+    NumErr & RangeErr x = RangeErr::TooSmall
+    io::println(f"{x}")
+    fn u32 (char) !NumErr g = digit
+    io::println(f"{g('7')!! + d}")
+    0
+}

@@ -171,7 +171,7 @@ impl Parser {
                     ExprKind::In { negated, elem: Box::new(lhs), seq: Box::new(seq) }
                 }
                 Infix::Cast => {
-                    let ty = self.ty()?;
+                    let ty = self.unary_ty()?;
                     ExprKind::Cast { expr: Box::new(lhs), ty }
                 }
                 Infix::Range { inclusive } => {

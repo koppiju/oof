@@ -480,7 +480,7 @@ impl<'a> TypeRel<'a> {
                     | TyKind::Char
                     | TyKind::Int(_)
                     | TyKind::Float(_)
-                    | TyKind::Errset(_)
+                    | TyKind::EnumSet(_)
                     | TyKind::Fn(_)
                     | TyKind::Never
                     | TyKind::Struct { .. }

@@ -1,0 +1,236 @@
+//! Enum set types (D228, `docs/language-reference/src/items/enums.md#enum-sets`): `A | B` and `A & B` over enums
+//! without payloads and error sets, their contents and subset relation, and the error types of fallible functions.
+//!
+//! A set type is a set of *atoms* (`EnumSetTy::Union`): enums without payloads that are not generic, and error sets.
+//! Its values are the variants (and error ids) of its atoms, each represented by its variant id, so widening a set
+//! to a superset changes nothing at run time. A set of a single enum is that enum: `A | A` is `A`, whose values keep
+//! the enum's own representation (its discriminant); it converts to a set containing it by its variant id.
+
+use std::collections::BTreeSet;
+
+use super::Checker;
+use super::types::primitive;
+use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
+use crate::passes::resolver::Binding;
+
+impl<'p> Checker<'p> {
+    // --------------------------------------------------------------------------------------------
+    // set types
+    // --------------------------------------------------------------------------------------------
+
+    /// The type `lhs op rhs` (written at `span`): the union or intersection of two enum set types.
+    pub(super) fn lower_set_op(&mut self, op: ast::SetOp, lhs: &ast::Type, rhs: &ast::Type, span: Span) -> TyId {
+        let (l, r) = (self.lower_ty(lhs), self.lower_ty(rhs));
+        let (Some(a), Some(b)) = (self.set_operand(l, lhs, op), self.set_operand(r, rhs, op)) else {
+            return self.common.error;
+        };
+        let atoms = match op {
+            ast::SetOp::Union => a.into_iter().chain(b).collect(),
+            ast::SetOp::Intersection => {
+                let common = self.atom_members(&a).intersection(&self.atom_members(&b)).copied().collect();
+                let atoms = self.owners_of(&common);
+                if atoms.is_empty() {
+                    let (ls, rs) = (self.ty_str(l), self.ty_str(r));
+                    let d = self
+                        .err(span, format!("`{ls} & {rs}` has no values: the sets have no variant in common"))
+                        .local_label(lhs.span, format!("the variants of `{ls}`"))
+                        .local_label(rhs.span, format!("the variants of `{rs}`"))
+                        .note("`A & B` contains the variants that are in both `A` and `B`; a variant belongs to one enum")
+                        .hint("intersect sets that share an enum, e.g. `(A | B) & (B | C)` is `B`");
+                    self.emit(d);
+                    return self.common.error;
+                }
+                atoms
+            }
+        };
+        self.set_of_atoms(atoms)
+    }
+
+    /// The atoms of an operand of type `ty` (written as `written`) of the set operator `op`; `None` after reporting
+    /// that it is no enum set type.
+    fn set_operand(&mut self, ty: TyId, written: &ast::Type, op: ast::SetOp) -> Option<Vec<DefId>> {
+        let sym = op.symbol();
+        let ts = self.ty_str(ty);
+        let (msg, why, hint) = match self.kind_of(ty) {
+            TyKind::EnumSet(EnumSetTy::Union(atoms)) if !atoms.is_empty() => return Some(atoms),
+            TyKind::Enum { def, .. } if self.has_variant_ids(def) => return Some(vec![def]),
+            TyKind::Error => return None,
+            TyKind::EnumSet(_) => (
+                format!("`{ts}` cannot be an operand of `{sym}`"),
+                "`all` absorbs every other set, and `empty` has no variants".to_string(),
+                "remove the operand (or use `all` on its own)".to_string(),
+            ),
+            TyKind::Enum { def, .. } if self.is_sum_type(def) => (
+                format!("the enum `{ts}` cannot be an operand of `{sym}` yet: its variants carry payloads"),
+                "enum set types are implemented for enums without payloads so far".to_string(),
+                "wrap the payloads in a struct and name it in an enum without payloads, or match the values".to_string(),
+            ),
+            TyKind::Enum { .. } => (
+                format!("the generic enum `{ts}` cannot be an operand of `{sym}`"),
+                "the variants of a generic enum have no fixed numbering in the program".to_string(),
+                "declare an enum without type parameters".to_string(),
+            ),
+            _ => (
+                format!("`{sym}` combines enums, found `{ts}`"),
+                format!("`A {sym} B` is a set of the variants of enums without payloads (and of error sets)"),
+                "name an enum without payloads, or wrap the value in a variant of one".to_string(),
+            ),
+        };
+        let d = self.err(written.span, msg).note(why).hint(hint);
+        self.emit(d);
+        None
+    }
+
+    /// The set type of the `atoms` (in any order, possibly repeated): a single enum is the enum type itself.
+    pub(super) fn set_of_atoms(&mut self, mut atoms: Vec<DefId>) -> TyId {
+        atoms.sort();
+        atoms.dedup();
+        match atoms.as_slice() {
+            [def] if self.program.def(*def).kind == DefKind::Enum => {
+                self.types.intern(TyKind::Enum { def: *def, args: vec![] })
+            }
+            _ => self.types.intern(TyKind::EnumSet(EnumSetTy::Union(atoms))),
+        }
+    }
+
+    /// The variants and error ids of the `atoms`.
+    fn atom_members(&self, atoms: &[DefId]) -> BTreeSet<DefId> {
+        atoms.iter().flat_map(|a| self.members_of_atom(*a)).collect()
+    }
+
+    /// The variants of an enum atom, the error ids of an error set atom.
+    fn members_of_atom(&self, atom: DefId) -> BTreeSet<DefId> {
+        match self.program.def(atom).kind {
+            DefKind::Enum => self.program.children(atom).iter().copied().collect(),
+            _ => self.variant_ids.sets.get(&atom).cloned().unwrap_or_default(),
+        }
+    }
+
+    /// The atoms that declare the `members`: their enums and enumerations (a union of whole atoms has these as its
+    /// atoms).
+    fn owners_of(&self, members: &BTreeSet<DefId>) -> Vec<DefId> {
+        members.iter().filter_map(|m| self.program.def(*m).parent).collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Whether values of type `ty` are variants with variant ids: an enum set type, or an enum without payloads
+    /// that is not generic.
+    pub(super) fn is_set_like(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::EnumSet(_) => true,
+            TyKind::Enum { def, .. } => self.has_variant_ids(def),
+            _ => false,
+        }
+    }
+
+    /// The variant with a variant id that `path` names (`Enum::Variant`).
+    pub(super) fn numbered_variant(&mut self, path: &ast::Path) -> Option<DefId> {
+        match self.lookup_path(path)? {
+            Binding::Def(d) if self.variant_ids.ids.binary_search(&d).is_ok() => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Whether the variants of the enum `def` have variant ids (D228).
+    pub(super) fn has_variant_ids(&self, def: DefId) -> bool {
+        let first = self.program.children(def).first();
+        first.is_some_and(|v| self.variant_ids.ids.binary_search(v).is_ok())
+    }
+
+    /// Whether a value of type `ty` is written by the name of its error id or variant (`NOT_FOUND`; `{e:#}`:
+    /// `IoErr::NOT_FOUND`) and padded like a string: a value of an enum set type, or of an enum without payloads
+    /// with the `Fmt` the compiler provides (D228).
+    pub(super) fn writes_variant_name(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::EnumSet(_) => true,
+            TyKind::Enum { def, .. } => self.derived_fmt.contains(&def) && self.has_variant_ids(def),
+            _ => false,
+        }
+    }
+
+    /// The variants of a set-like type (an enum set type or an enum with variant ids); `None` for `all` and for
+    /// other types.
+    pub(super) fn errset_ids(&mut self, ty: TyId) -> Option<BTreeSet<DefId>> {
+        match self.kind_of(ty) {
+            TyKind::EnumSet(EnumSetTy::Union(atoms)) => Some(self.atom_members(&atoms)),
+            TyKind::Enum { def, .. } if self.has_variant_ids(def) => Some(self.members_of_atom(def)),
+            _ => None,
+        }
+    }
+
+    /// Whether every variant of the set-like type `a` is one of `b` (`docs/language-reference/src/items/errsets.md#set-semantics`).
+    pub(super) fn errset_subset(&mut self, a: TyId, b: TyId) -> bool {
+        if matches!(self.kind_of(b), TyKind::EnumSet(EnumSetTy::All)) {
+            return self.is_set_like(a);
+        }
+        match (self.errset_ids(a), self.errset_ids(b)) {
+            (Some(x), Some(y)) => x.is_subset(&y),
+            _ => false,
+        }
+    }
+
+    /// The type of the values of an error id (its enumeration) or of a variant (its enum).
+    pub(super) fn error_id_ty(&mut self, id: DefId) -> TyId {
+        let owner = self.program.def(id).parent.expect("an error id or variant belongs to an enumeration or enum");
+        self.set_of_atoms(vec![owner])
+    }
+
+    /// `Set::ID` of an error id, `Enum::Variant` of a variant.
+    pub(super) fn error_id_str(&self, id: DefId) -> String {
+        let d = self.program.def(id);
+        let set = d.parent.map(|p| self.program.def(p).name.as_str()).unwrap_or("?");
+        format!("{}::{}", set, d.name)
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // error types of fallible functions
+    // --------------------------------------------------------------------------------------------
+
+    /// The error type of a function after `!` (`docs/language-reference/src/items/functions.md#error-set-clause`):
+    /// an enum set type or an enum without payloads. `None` if the clause is absent or denotes `empty` (the function
+    /// cannot fail), or after an error.
+    pub(super) fn lower_error_type(&mut self, clause: Option<&ast::Type>) -> Option<TyId> {
+        let t = clause?;
+        if let ast::TypeKind::Path { path, .. } = &t.kind
+            && self.unknown_error_type(path)
+        {
+            return None;
+        }
+        let ty = self.lower_ty(t);
+        match self.kind_of(ty) {
+            TyKind::EnumSet(EnumSetTy::Union(atoms)) if atoms.is_empty() => None,
+            TyKind::Error => None,
+            _ if self.is_set_like(ty) => Some(ty),
+            _ => {
+                let ts = self.ty_str(ty);
+                let d = self
+                    .err(t.span, format!("`{ts}` cannot be the error type of a function"))
+                    .note("a function fails with an error id or a variant of an enum without payloads")
+                    .hint("declare an error set or an enum without payloads and name it after `!`");
+                self.emit(d);
+                None
+            }
+        }
+    }
+
+    /// Reports a clause `!Name` whose name is not declared (as an unknown error set); whether it did.
+    fn unknown_error_type(&mut self, path: &ast::Path) -> bool {
+        let is_type = |name: &str| primitive(name).is_some() || name == "Self" || name == "all" || name == "empty";
+        let declared = self.lookup_path(path).is_some()
+            || matches!(path.segments.as_slice(), [n] if is_type(&n.name) || self.lookup_param(&n.name).is_some());
+        if !declared {
+            self.errset_ref(path);
+        }
+        !declared
+    }
+
+    /// The type of the outcome of a call that returns `value` and can fail with `errset`: `Fallible` if it can fail.
+    pub(super) fn fallible_ty(&mut self, value: TyId, errset: Option<TyId>) -> TyId {
+        match errset {
+            Some(errset) => self.types.intern(TyKind::Fallible { value, errset }),
+            None => value,
+        }
+    }
+}

@@ -114,6 +114,10 @@ fn header_names<'t>(ty: &'t ast::Type, nested: bool, out: &mut Vec<&'t ast::Iden
             header_names(ret, nested, out);
             params.iter().for_each(|p| header_names(&p.ty, nested, out));
         }
+        K::SetOp { lhs, rhs, .. } => {
+            header_names(lhs, nested, out);
+            header_names(rhs, nested, out);
+        }
         K::SelfType => {}
     }
 }

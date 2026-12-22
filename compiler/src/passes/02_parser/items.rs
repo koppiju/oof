@@ -232,7 +232,7 @@ impl Parser {
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
         let params = self.params()?;
-        let errset = if self.eat(Punct::Bang) { self.errset_paths()? } else { vec![] };
+        let errset = if self.eat(Punct::Bang) { Some(self.error_type()?) } else { None };
         let span = self.span_from(lo);
         let sig = FnSig { is_override, is_unsafe, ret, receiver, name, generics, params, errset, span };
         // a function without body ends with `;` or at the end of the line
@@ -691,7 +691,7 @@ impl Parser {
             name: s.name,
             generics: vec![],
             params: vec![],
-            errset: vec![],
+            errset: None,
             span,
         };
         let body = Block { id: DUMMY_ID, stmts: vec![], span: s.value.span, tail: Some(Box::new(s.value)) };
@@ -943,6 +943,7 @@ fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
         TypeKind::Fn { ret, params, .. } => {
             std::iter::once(&**ret).chain(params.iter().map(|p| &p.ty)).find_map(|t| first_occurrence_in(t, name))
         }
+        TypeKind::SetOp { lhs, rhs, .. } => first_occurrence_in(lhs, name).or_else(|| first_occurrence_in(rhs, name)),
         TypeKind::SelfType => None,
     }
 }

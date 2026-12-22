@@ -20,7 +20,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{FnSig, Typed};
-use crate::datastructures::types::ty::{ErrsetTy, PRIMITIVE_TYPE_NAMES, TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, PRIMITIVE_TYPE_NAMES, TyId, TyKind};
 use crate::passes::resolver::{Binding, ImplInfo};
 use crate::passes::type_checker::{QueryReceiver, QueryScope, primitive_assoc_fns, receiver_methods};
 
@@ -197,7 +197,7 @@ impl FileView<'_> {
                 let variants = self.analysis.program.children(*def).iter().copied();
                 self.def_items(variants.filter(|v| self.accessible(*v)), Rank::Local)
             }
-            TyKind::Errset(_) => self.error_id_items(ty),
+            TyKind::EnumSet(_) => self.error_id_items(ty),
             _ => Vec::new(),
         }
     }
@@ -230,18 +230,25 @@ impl FileView<'_> {
         let program = &self.analysis.program;
         let visible = |set: DefId| program.lookup(self.module, &program.def(set).name) == Some(Binding::Def(set));
         let in_visible_set = |id: &DefId| program.def(*id).parent.is_some_and(visible);
-        typed.variant_ids.ids.iter().copied().filter(in_visible_set).collect()
+        let is_error_id = |id: &DefId| program.def(*id).kind == DefKind::ErrorId;
+        typed.variant_ids.ids.iter().copied().filter(is_error_id).filter(in_visible_set).collect()
     }
 
-    /// The error ids of the error set type `ty` (see [`Self::ids_items`]).
+    /// The error ids and variants of the error type `ty`, an enum set type or an enum (see [`Self::ids_items`]).
     fn error_id_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let program = &self.analysis.program;
+        // the error ids of an error set, the variants of an enum
+        let members = |atom: &DefId| match typed.variant_ids.sets.get(atom) {
+            Some(ids) => ids.iter().copied().collect::<Vec<_>>(),
+            None => program.children(*atom).to_vec(),
+        };
         let ids: Vec<DefId> = match typed.types.kind(ty) {
-            TyKind::Errset(ErrsetTy::All) => typed.variant_ids.ids.clone(),
-            TyKind::Errset(ErrsetTy::Union(sets)) => {
-                let ids = sets.iter().filter_map(|s| typed.variant_ids.sets.get(s)).flatten().copied();
-                ids.collect::<BTreeSet<DefId>>().into_iter().collect()
+            TyKind::EnumSet(EnumSetTy::All) => typed.variant_ids.ids.clone(),
+            TyKind::EnumSet(EnumSetTy::Union(atoms)) => {
+                atoms.iter().flat_map(members).collect::<BTreeSet<DefId>>().into_iter().collect()
             }
+            TyKind::Enum { def, .. } => members(def),
             _ => Vec::new(),
         };
         self.ids_items(ids)

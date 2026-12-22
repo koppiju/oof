@@ -24,6 +24,9 @@ impl Cx<'_> {
         let Some(from) = from else { return format!("(({cty})({v}))") };
         match (self.kind(from).clone(), self.kind(to).clone()) {
             (TyKind::Float(_), TyKind::Int(i)) => format!("oof_sat_{}((double)({v}))", i.name()),
+            // between an enum and an enum set type: the variant id (D228)
+            (TyKind::Enum { def, .. }, TyKind::EnumSet(_)) => self.variant_id_of(def, v),
+            (TyKind::EnumSet(_), TyKind::Enum { def, .. }) => self.variant_of_id(def, v),
             (TyKind::Enum { .. }, _) => format!("(({cty})({v}).tag)"),
             (TyKind::Link { .. }, _) => format!("(({cty}){})", self.link_address(from, v)),
             // a slice converts to a raw pointer to its first element

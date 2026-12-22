@@ -93,6 +93,9 @@ is named through a union) or by binding a caught error
 - The representation is an unsigned integer of implementation-defined width, and the program assigns a unique
   non-zero value to each error id. Error set types cannot be converted with `as`.
 - `u0` and `empty` are different types, and no value of type `empty` exists.
+- *Since 0.0.9-preview (D228)*, error sets are [enum set types](enums.md#enum-sets): they combine with each other
+  and with C-like enums by `|` and `&` in any type (`!IoErr | ParseErr`, `IoErr & AppErr`), and an error id
+  converts to a set containing it like an enum variant.
 - *Since 0.0.7 (D154)*, every error set type implements [`Fmt`](../../../stdlib-reference/book/fmt.html), combined
   sets and `all` included: `{e}` writes the id (`DENIED`), `{e:#}` the id qualified by the set that declares it
   (`IoErr::DENIED`, also for a value of type `AppErr`). `@impl(Fmt)` on an error set is redundant (a warning whose fix
