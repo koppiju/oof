@@ -67,6 +67,17 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   every member implements `Fmt`. A bare type parameter next to other members is an error (hint: wrap it), and
   such unions are error types only. A set of variant ids now converts to a set that holds values, and a lambda
   without an expected type fails with the union of what it raises (before: an error for several types).
+- Closures (D169, *since 0.0.14, preview*): a lambda may use the variables, parameters and `this` of the enclosing
+  function. It captures what it reads by link, what it writes by mutable link (also counters and other copy values),
+  moved values by move, and copies immutable numbers, links and function pointers; the captures are taken anew at
+  every call, so the closure sees the variables themselves. A closure can be called, bound to an immutable variable
+  and passed to a parameter of function type that the function only calls or passes on (inferred, no annotation);
+  returning, storing, linking or assigning it, passing it to a function pointer or using it in another
+  `thread::spawn` block is an error that labels the closure, its capture, the escape and the calls that passed it
+  there. Closures cost nothing at run
+  time: their calls are direct calls with the captures as arguments, and a function a closure is passed to gets an
+  instance for it (`each[main::lambda#1]` in the report) — no environment object, no allocation, no runtime check of
+  their own.
 - `lock` through links to shared storage (D-2026-12-22b, 0.2.8 preview): a lock target that is a link to
   `sync` storage (`&sync T`, `&mut sync T`, in a parameter, a `mut` variable or a field) locks the storage it points
   to, `lock l` = `lock *l`, also in multi-locks and for the lock order. Before, `lock l` took a held view of the

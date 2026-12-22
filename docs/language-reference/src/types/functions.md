@@ -25,7 +25,8 @@ A function that can fail has its error type in its type: `fn R (A) !E`; calling 
 the usual [error handling](../errors.md) rules. A function marked `unsafe` has the type `unsafe fn R (...)`; calling
 through such a pointer requires an `unsafe` context.
 
-A lambda captures nothing and the compiler sees the whole program, so it computes for every call through a pointer
+A function pointer carries no captures (a [closure](../expr/lambdas.md#captures) is never a pointer: its calls are
+direct calls) and the compiler sees the whole program, so it computes for every call through a pointer
 the functions whose address can reach the place the pointer is read from (its *targets*). Where they are known
 and few, hybrid borrow checking treats the call as a choice between direct calls of the targets, and their
 summaries apply. A variable, parameter or field whose address is taken (`&mut hook`, `&route.before`) can be
