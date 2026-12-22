@@ -2,6 +2,7 @@
 //! for. A function may write either form; both are the same signature, also in function types and trait impls.
 
 use super::*;
+use crate::datastructures::ir::hir::Handler;
 
 const ENUMS: &str = "@copy enum ParseErr(Empty, BadDigit)\n@copy enum RangeErr(TooBig)\n";
 
@@ -151,4 +152,19 @@ fn oof_constructs_variants_with_payloads() {
     err(&format!("{src}u8 f(u8 x) !PErr {{ oof::Nope(1) }}\nu8 main() {{ 0 }}"), "`Nope` is no variant of `PErr`");
     err(&format!("{src}u8 f(u8 x) !PErr {{ oof::At(5) }}\nu8 main() {{ 0 }}"), "mismatched types");
     err("u8 f(u8 x) ![char] { oof::At(5) }\nu8 main() { 0 }", "`oof::At` needs an enum as error type");
+}
+
+#[test]
+fn forwarding_converts_errors_by_implicit_constructors() {
+    let src = "@copy enum FsErr(NotFound)\nstruct AppError([char] what)\n\
+               impl AppError { @implicit pub Self init(FsErr e) { Self(\"fs\".to_str()) } }\n\
+               u32 open() !FsErr { oof::NotFound }\n";
+    let t = ok(&format!("{src}u32 load() !AppError {{ open()! }}\nu8 main() {{ 0 }}"));
+    let forwards_converted = t.bodies.values().any(|b| {
+        b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Handle { handler: Handler::ForwardConverted { .. }, .. }))
+    });
+    assert!(forwards_converted);
+    // without a conversion, the error types must fit
+    err("@copy enum FsErr(NotFound)\nstruct Other([char] w)\nu32 open() !FsErr { oof::NotFound }\n\
+         u32 load() !Other { open()! }\nu8 main() { 0 }", "cannot forward errors of `FsErr`");
 }

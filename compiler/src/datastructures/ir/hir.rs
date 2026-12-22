@@ -495,7 +495,7 @@ impl ExprKind {
                 e(ok);
                 match handler {
                     Handler::Catch { block, .. } => e(block),
-                    Handler::AbortWithText { text, .. } => e(text),
+                    Handler::AbortWithText { text: x, .. } | Handler::ForwardConverted { error: x, .. } => e(x),
                     Handler::Forward | Handler::Abort => {}
                 }
             }
@@ -519,7 +519,9 @@ impl ExprKind {
             ExprKind::Lock { targets, .. } => targets.iter().map(|t| t.binding).collect(),
             ExprKind::Lambda { params, .. } => params.clone(),
             ExprKind::Handle { handler: Handler::Catch { binding: Some(b), .. }, .. } => vec![*b],
-            ExprKind::Handle { handler: Handler::AbortWithText { binding, .. }, .. } => vec![*binding],
+            ExprKind::Handle {
+                handler: Handler::AbortWithText { binding, .. } | Handler::ForwardConverted { binding, .. }, ..
+            } => vec![*binding],
             ExprKind::Block(b) => b
                 .stmts
                 .iter()
@@ -578,6 +580,9 @@ pub enum Handler {
     /// `call!!` failing with an error held as a value whose type implements `Fmt` (D228): the error is moved into
     /// `binding`, and the panic prints `text` (its formatted value, of type `[char]`) with its type and the callee
     AbortWithText { binding: LocalId, text: ExprId },
+    /// `call!` whose error converts to the function's error type by an `@implicit` constructor (D228): the error is
+    /// moved into `binding`, and the function fails with `error` (the conversion of `binding`)
+    ForwardConverted { binding: LocalId, error: ExprId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
