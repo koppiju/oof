@@ -185,7 +185,11 @@ impl Rewrite<'_> {
         match t {
             TerminatorKind::If { cond: o, then: _, else_: _ }
             | TerminatorKind::Switch { value: o, targets: _, otherwise: _ }
-            | TerminatorKind::PanicError { error: o, .. } => self.operand(o),
+            | TerminatorKind::PanicError { error: o, text: None, .. } => self.operand(o),
+            TerminatorKind::PanicError { error, text: Some(text), .. } => {
+                self.operand(error);
+                self.operand(text);
+            }
             TerminatorKind::Call { callee, args, destination, target: _, lent } => {
                 match callee {
                     Callee::Indirect(o) => self.operand(o),

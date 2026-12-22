@@ -69,7 +69,8 @@ check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the 
    string literal to `[char]`, an `@implicit` constructor). `oof::V` needs an enum as error type.
 3. `catch e { .. }` binds the error as an owned value of the error type; `catch { .. }` destroys it, which a linear
    error type does not allow (bind and consume it). `!!` names an error that is no variant by its type in the
-   panic message: "unhandled error of type `[char]`".
+   panic message and, if the type implements `Fmt`, writes its value after it: "unhandled error of type `[char]`
+   from call to check: zero".
 4. Error types must not be `u0`, have type parameters, or (for now) hold links or slices: an error leaves the
    function that raised it.
 5. A failed call holds an error of an enum set or enum without payloads as its variant id in one word, as before;

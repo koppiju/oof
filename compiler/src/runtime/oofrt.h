@@ -95,6 +95,10 @@ _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uin
  * if it is one of the error id `traced` (0: the error is a new one, `oof::E!!`, and has no trace) */
 _Noreturn void oofrt_panic_error(uint32_t traced, const char *name, const char *callee, const char *file,
                                  uint32_t line, uint32_t column);
+/* like `oofrt_panic_error`, for an error held as a value (D228): `name` describes it ("of type `T`"), and its text
+ * (`text`, `len` bytes, its `Fmt`) follows the message: "unhandled error of type `T` from call to f: <text>" */
+_Noreturn void oofrt_panic_error_text(uint32_t traced, const char *name, const uint8_t *text, uint64_t len,
+                                      const char *callee, const char *file, uint32_t line, uint32_t column);
 /* panics naming the failed check, or, for the site of a test, clears its result and returns */
 void oofrt_fail(const oofrt_site *site, const char *msg);
 

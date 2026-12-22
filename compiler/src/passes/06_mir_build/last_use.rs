@@ -230,7 +230,11 @@ pub(crate) fn mentions_of_terminator(term: &Terminator) -> Vec<Local> {
     match &term.kind {
         TerminatorKind::If { cond: op, .. }
         | TerminatorKind::Switch { value: op, .. }
-        | TerminatorKind::PanicError { error: op, .. } => operand_locals(op, &mut used),
+        | TerminatorKind::PanicError { error: op, text: None, .. } => operand_locals(op, &mut used),
+        TerminatorKind::PanicError { error, text: Some(text), .. } => {
+            operand_locals(error, &mut used);
+            operand_locals(text, &mut used);
+        }
         TerminatorKind::Call { callee, args, destination, .. } => {
             if let Callee::Indirect(f) = callee {
                 operand_locals(f, &mut used);

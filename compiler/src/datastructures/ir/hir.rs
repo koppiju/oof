@@ -493,8 +493,10 @@ impl ExprKind {
             ExprKind::Handle { call, ok, handler } => {
                 e(call);
                 e(ok);
-                if let Handler::Catch { block, .. } = handler {
-                    e(block)
+                match handler {
+                    Handler::Catch { block, .. } => e(block),
+                    Handler::AbortWithText { text, .. } => e(text),
+                    Handler::Forward | Handler::Abort => {}
                 }
             }
         }
@@ -517,6 +519,7 @@ impl ExprKind {
             ExprKind::Lock { targets, .. } => targets.iter().map(|t| t.binding).collect(),
             ExprKind::Lambda { params, .. } => params.clone(),
             ExprKind::Handle { handler: Handler::Catch { binding: Some(b), .. }, .. } => vec![*b],
+            ExprKind::Handle { handler: Handler::AbortWithText { binding, .. }, .. } => vec![*binding],
             ExprKind::Block(b) => b
                 .stmts
                 .iter()
@@ -572,6 +575,9 @@ pub enum Handler {
     Forward,
     /// `call!!`: a panic naming the error id and the callee
     Abort,
+    /// `call!!` failing with an error held as a value whose type implements `Fmt` (D228): the error is moved into
+    /// `binding`, and the panic prints `text` (its formatted value, of type `[char]`) with its type and the callee
+    AbortWithText { binding: LocalId, text: ExprId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

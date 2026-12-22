@@ -156,11 +156,21 @@ void oofrt_trace_fmt(void *sink, const uint32_t *sites, uint32_t len, uint8_t st
 
 _Noreturn void oofrt_panic_error(uint32_t traced, const char *name, const char *callee, const char *file,
                                  uint32_t line, uint32_t column) {
+    oofrt_panic_error_text(traced, name, NULL, 0, callee, file, line, column);
+}
+
+_Noreturn void oofrt_panic_error_text(uint32_t traced, const char *name, const uint8_t *text, uint64_t len,
+                                      const char *callee, const char *file, uint32_t line, uint32_t column) {
     fflush(stdout);
-    char msg[512];
-    int n = callee ? snprintf(msg, sizeof msg, "panic: unhandled error %s from call to %s\n  at %s:%u:%u\n", name,
-                              callee, file, line, column)
-                   : snprintf(msg, sizeof msg, "panic: error %s\n  at %s:%u:%u\n", name, file, line, column);
+    /* the text of an error held as a value follows the description, shortened to fit */
+    const char *sep = text ? ": " : "";
+    int shown = (int)(len < 256 ? len : 256);
+    const char *value = text ? (const char *)text : "";
+    char msg[768];
+    int n = callee ? snprintf(msg, sizeof msg, "panic: unhandled error %s from call to %s%s%.*s\n  at %s:%u:%u\n",
+                              name, callee, sep, shown, value, file, line, column)
+                   : snprintf(msg, sizeof msg, "panic: error %s%s%.*s\n  at %s:%u:%u\n", name, sep, shown, value, file,
+                              line, column);
     if (n > 0) {
         oofport_panic_write(msg, (size_t)n < sizeof msg ? (size_t)n : sizeof msg - 1);
     }

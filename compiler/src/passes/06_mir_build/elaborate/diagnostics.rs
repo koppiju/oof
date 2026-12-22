@@ -71,7 +71,8 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         let mut ops: Vec<&Operand> = Vec::new();
         match &t.kind {
             TerminatorKind::If { cond, .. } => ops.push(cond),
-            TerminatorKind::Switch { value, .. } | TerminatorKind::PanicError { error: value, .. } => ops.push(value),
+            TerminatorKind::Switch { value, .. } => ops.push(value),
+            TerminatorKind::PanicError { error, text, .. } => ops.extend(std::iter::once(error).chain(text)),
             TerminatorKind::Call { callee, args, .. } => {
                 if let Callee::Indirect(o) = callee {
                     ops.push(o);
