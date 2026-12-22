@@ -93,7 +93,7 @@ impl Lints<'_> {
         let moved_out = self.typed.moved_out.get(&def).map(Vec::as_slice).unwrap_or_default();
         for (i, decl) in body.locals.iter().enumerate() {
             let (l, idx) = (LocalId(i as u32), i);
-            if !is_written_name(&decl.name) || decl.kind == LocalKind::This {
+            if !decl.has_source_name() || decl.kind == LocalKind::This {
                 continue;
             }
             let moved_from = moved_out.iter().find(|(b, _)| *b == l).map(|(_, place)| *place);
@@ -178,11 +178,6 @@ impl Lints<'_> {
             .hint(format!("match a mutable link to change the value in place: `&mut {text}`"))
             .note(Lint::UnusedVariable.allow_note())
     }
-}
-
-/// Whether the local is named in the source (the compiler's own locals have names like `<arg>`).
-fn is_written_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
 }
 
 /// The span of the keyword `mut` declaring the variable whose name is at `name`: the last `mut` before the name on

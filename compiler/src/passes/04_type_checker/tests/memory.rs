@@ -37,6 +37,41 @@ fn cast_after_coalesce_converts_the_whole_expression() {
     ok_main("?f64 a = none\nu32 n = 3\nf64 x = a else n as f64 / 2.0");
 }
 
+/// D222: optional chains are `none` if an operand of `?.` is, flatten optional results, and are statements if the
+/// value has type `u0`.
+#[test]
+fn optional_chains() {
+    let bag = "struct Bag([u32] items, ?u32 best, ?*Bag next)\nimpl Bag {\n pub usize .count() { this.items.len }\n \
+               pub ?u32 .first() { none }\n pub u0 mut.add(u32 v) { this.items.push(v) }\n}\n";
+    let t = ok(&format!(
+        "{bag}u8 main() {{\n mut ?Bag b = none\n n := b?.count()\n f := b?.first()\n best := b?.best\n \
+         deep := b?.next?.first()\n len := b?.items.len\n e := b?.items[0]\n b?.add(1)\n b?.best = some(3)\n 0\n}}"
+    ));
+    assert_eq!(local_ty(&t, "n"), "?usize");
+    // `?U` results are not wrapped again
+    assert_eq!(local_ty(&t, "f"), "?u32");
+    assert_eq!(local_ty(&t, "best"), "?u32");
+    assert_eq!(local_ty(&t, "deep"), "?u32");
+    assert_eq!(local_ty(&t, "len"), "?usize");
+    assert_eq!(local_ty(&t, "e"), "?u32");
+    // the hidden payloads are named like the source writes them, which is no variable name
+    assert!(main_body(&t).locals.iter().any(|l| l.name == "b?" && !l.has_source_name()));
+    err(&format!("{bag}u8 main() {{\n Bag p = Bag(new [u32], none, none)\n x := p?.count()\n 0\n}}"), "`?.` can only follow an optional, found `Bag`");
+    assert_eq!(
+        fixed(&format!("{bag}u8 main() {{\n Bag p = Bag(new [u32], none, none)\n x := p?.count()\n 0\n}}"), "can only follow"),
+        format!("{bag}u8 main() {{\n Bag p = Bag(new [u32], none, none)\n x := p.count()\n 0\n}}")
+    );
+    err_labeled(
+        &format!("{bag}u8 main() {{\n ?Bag b = none\n b?.add(1)\n 0\n}}"),
+        "cannot call the mutating method `add` through `?.` on this place",
+        &["`b` is declared here without `mut`"],
+    );
+    err(&format!("{bag}u0 f(&?Bag b) {{ b?.add(1) }}\nu8 main() {{ 0 }}"), "through `?.` on a read-only link");
+    err(&format!("{bag}u0 f(&?Bag b) {{ b?.best = none }}\nu8 main() {{ 0 }}"), "cannot assign to it through `?.`");
+    // a reading chain on a place links it only for reading: a shared link next to it is fine
+    ok(&format!("{bag}u8 main() {{\n mut ?Bag b = none\n r := &b\n n := b?.count()\n m := r?.count()\n 0\n}}"));
+}
+
 #[test]
 fn optional_pattern_conditions() {
     ok(

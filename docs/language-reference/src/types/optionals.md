@@ -20,12 +20,15 @@ if some(x) = b {             // binds x if b is some(..)
 u32 v = b else 0             // b's payload if b is some, otherwise the right operand
 u32 n = b else return none   // in a function returning an optional: give none back to the caller
 u32 w = b?!                  // b's payload; panics if b is none
+?u32 d = p?.x                // p's field x, or none if p is none (optional chaining)
 ```
 
 The binding form `some(x) = e` may appear as the condition of `if` and `while` and as a pattern in `match`
 (see [Pattern matching](../expr/match.md)). The binding `x` is a copy of the payload for copy types; for move types,
 binding moves the payload out of `e` and leaves `e` as `none` (see below).
 
+`e?.f`, `e?.m(..)` and `e?->f(..)` go on with the payload of `e`, or skip the rest of the chain and are `none`
+(*since 0.0.9*, see [Optional chaining](../expr/operators.md#optional-chaining)).
 `e?!` unwraps the optional and panics with a message naming the source location if it is `none` (*since 0.0.2*;
 0.0.1 wrote `e!!`, which now only [aborts on errors](../errors.md#aborting-on-errors)).
 `a else b` evaluates `b` only if `a` is `none` (*since 0.0.9*; before, `a ?? b`, see [`else`](../expr/operators.md#else)).

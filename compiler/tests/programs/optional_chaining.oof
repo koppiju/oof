@@ -1,0 +1,77 @@
+//@ run
+// Optional chaining (D222): `e?.m` and `e?->m(..)` go on with the payload of `e`, or skip the rest of the postfix
+// chain (its arguments included) and are `none`. Results flatten (`?U` gives `?U`), a chain without a value is a
+// statement, and the chain composes with `!`, `!!`, `?!` and `else`. Every `Bag` is dropped exactly once, also
+// the temporaries whose chain is skipped or consumed (compared with full instrumentation by the test harness).
+use std.io
+use std.num
+
+struct Bag([u32] items, [char] name, ?*mut Bag inner)
+
+impl Bag {
+    pub Bag make([]char name, u32 n) { Bag(new [n, n + 1], name.copy(), none) }
+    pub usize .count() { this.items.len }
+    pub ?u32 .first() { if this.items.len > 0 { some(this.items[0]) } else { none } }
+    pub u0 mut.add(u32 v) { this.items.push(v) }
+    pub u32 .at(usize i) !num::ParseErr {
+        if i >= this.items.len { oof::INVALID_DIGIT }
+        this.items[i]
+    }
+    pub [char] into_name(Self self) {
+        _, n, .. := self
+        n
+    }
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.name}") }
+}
+
+u32 noisy(u32 v) {
+    io::println(f"evaluated {v}")
+    v
+}
+
+?Bag maybe(u1 yes, []char name) { if yes { some(Bag::make(name, 10)) } else { none } }
+
+?Bag fallible(u1 fail, []char name) !num::ParseErr {
+    if fail { oof::INVALID_DIGIT }
+    maybe(true, name)
+}
+
+?u32 first_inner(&?Bag b) { (b?.inner?.first() else return none) + 100 }
+
+/// An optional link: the payload is a link, which `.` dereferences.
+usize count_through(?&Bag r) { r?.count() else 0 }
+
+/// `!` forwards the error of the call, `?.` goes on with the payload, `else return none` gives `none` of the whole
+/// chain back.
+?usize count_of(u1 fail, u1 present) !num::ParseErr {
+    c := fallible(fail, "g")!?.first() else return none
+    if present { some(c as usize) } else { none }
+}
+
+u8 main() {
+    mut ?Bag b = some(Bag::make("b", 1))
+    mut ?Bag n = none
+    // fields, methods, indexing; the flattened `?u32` of `first`
+    io::println(f"{b?.count() else 0} {b?.items.len else 0} {b?.items[1] else 0} {b?.first() else 0}")
+    io::println(f"{n?.count() else 0} {n?.items[7] else 0} {n?.first() else 0}")
+    // a chain without a value; the arguments are evaluated only if the chain goes on
+    b?.add(noisy(3))
+    n?.add(noisy(4))
+    io::println(f"{b?.count() else 0} {n == none}")
+    // through further optionals and links
+    b?.inner = some(new Bag::make("inner", 5))
+    io::println(f"{first_inner(&b) else 0} {first_inner(&n) else 0}")
+    if some(bag) = &b { io::println(f"{count_through(some(&bag))} {count_through(none)}") }
+    // temporaries: the payload is dropped after the chain, a skipped chain has nothing to drop
+    io::println(f"{maybe(true, "t1")?.count() else 0} {maybe(false, "t2")?.count() else 0}")
+    // composition with the error operators
+    io::println(f"{fallible(false, "f1")!!?.count() else 0} {fallible(true, "f2") catch { none }?.count() else 0}")
+    io::println(f"{b?.at(1)!! else 0} {b?.at(9) catch { 77 } else 0}")
+    io::println(f"{count_of(false, true)!! else 0} {count_of(true, true) catch { none } else 0}")
+    u32 forced = b?.first()?!
+    io::println(f"{forced}")
+    // consuming: the payload moves out of `b`, which becomes `none`
+    name := b?->into_name() else "gone".copy()
+    io::println(f"{name} {b == none} {(b?->into_name() else "gone".copy())}")
+    0
+}

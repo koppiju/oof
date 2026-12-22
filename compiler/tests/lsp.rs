@@ -433,6 +433,29 @@ fn hover_explains_keywords_attributes_and_sigils() {
     client.shutdown();
 }
 
+/// D222: hover explains the operators on optionals: the fallback `else` and the chaining `?.`, `?->`.
+#[test]
+fn hover_explains_the_operators_on_optionals() {
+    let main = uri(&workspace("hover_optionals").join("main.oof"));
+    let text = "struct Bag([u32] items)\nimpl Bag {\n    pub usize .count() { this.items.len }\n    \
+                pub [u32] into_items(Self self) { self.items }\n}\npub ?usize f(?usize k) {\n    ?Bag b = none\n    \
+                n := b?.count() else k else return none\n    m := b?->into_items() else new [u32]\n    some(n + m.len)\n}\n\
+                u8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert!(client.diagnostics(&main).is_empty());
+    let hover = |client: &mut Client, needle: &str| client.hover(&main, text, needle, 0).unwrap_or_default();
+    let chain = hover(&mut client, "?.");
+    assert!(chain.starts_with("**`e?.m`** · *since 0.0.9*") && chain.contains("operators.md#optional-chaining"), "{chain}");
+    let consume = hover(&mut client, "?->");
+    assert!(consume.starts_with("**`e?->f(..)`**") && consume.contains("moved out"), "{consume}");
+    let fallback = hover(&mut client, "else");
+    assert!(fallback.starts_with("**`e else f`**"), "{fallback}");
+    let optional = hover(&mut client, "?usize");
+    assert!(optional.starts_with("**`?T`**"), "{optional}");
+    client.shutdown();
+}
+
 /// A typed declaration written with `:=` (`T x := e`) is the same as `T x = e`: no diagnostic, and hover shows the
 /// declared type.
 #[test]
@@ -832,6 +855,18 @@ fn completion_works_in_the_holes_of_f_strings() {
                 io::println(f\"at {p.}\")\n    0\n}\n";
     client.open(&main, text);
     let items = client.completions_after(&main, text, "{p.", 0);
+    assert!(items.iter().any(|i| i.starts_with("x")) && items.iter().any(|i| i.starts_with("y")), "{items:#?}");
+    client.shutdown();
+}
+
+/// D222: after `?.` completion offers the members of the payload.
+#[test]
+fn completion_after_optional_chaining() {
+    let main = uri(&workspace("completion_optional_chain").join("main.oof"));
+    let mut client = Client::start();
+    let text = "@copy struct Point(i32 x, i32 y)\nu8 main() {\n    ?Point o = some(Point(1, 2))\n    n := o?.\n    0\n}\n";
+    client.open(&main, text);
+    let items = client.completions_after(&main, text, "o?.", 0);
     assert!(items.iter().any(|i| i.starts_with("x")) && items.iter().any(|i| i.starts_with("y")), "{items:#?}");
     client.shutdown();
 }

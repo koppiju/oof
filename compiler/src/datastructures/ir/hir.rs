@@ -187,6 +187,20 @@ pub struct LocalDecl {
     pub span: Span,
 }
 
+impl LocalDecl {
+    /// Whether the local has a name written in the source. The compiler's own locals have names that are no
+    /// identifiers: `<arg>`, or the source text of what they hold (`b?` for the payload in an optional chain).
+    pub fn has_source_name(&self) -> bool {
+        is_source_name(&self.name)
+    }
+}
+
+/// Whether `name` can be the name of a local written in the source (an identifier), see [`LocalDecl::has_source_name`].
+pub fn is_source_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 #[derive(Debug, Clone)]
 pub struct Expr {
     pub kind: ExprKind,

@@ -430,8 +430,8 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Binary { op, lhs: l, rhs: r }, lt, span, origin)
     }
 
-    /// `a else b` (`docs/language-reference/src/expr/operators.md#else`): the payload of the optional `a`, or `b`. If `b` is
-    /// itself optional (and not a payload), the result is optional.
+    /// `a else b` (`docs/language-reference/src/expr/operators.md#else`): the payload of the optional `a`, or `b`. If
+    /// `b` is itself optional (and not a payload), the result is optional.
     fn check_coalesce(&mut self, lhs: &ast::Expr, rhs: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let op = BinOp::Coalesce;
         let l = self.check_expr(lhs, Expect::None);
@@ -481,6 +481,9 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        if let ast::ExprKind::OptChain(inner) = &super::unparen(place).kind {
+            return self.check_chain_assign(op, inner, value, span, origin);
+        }
         let p = self.check_expr(place, Expect::None);
         let pt = self.resolve(self.ety(p));
         self.check_assign_target(p, pt, place.span, op.is_none());

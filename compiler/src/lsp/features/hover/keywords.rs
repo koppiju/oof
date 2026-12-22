@@ -555,6 +555,25 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     // operators
     doc(
+        "?.",
+        "e?.m",
+        "Optional chaining: if the optional `e` is `none`, the rest of the postfix chain (fields, method calls, \
+         indexing and their arguments) is skipped and the result is `none`; otherwise it goes on with the payload. \
+         Results flatten (a `?U` member gives `?U`); a chain without a value is a statement.",
+        "len := user?.address?.city.len else 0",
+        "language-reference/src/expr/operators.md#optional-chaining",
+        "since 0.0.9",
+    ),
+    doc(
+        "?->",
+        "e?->f(..)",
+        "Optional chaining of a move call: if the optional `e` is `none`, the call is skipped and the result is \
+         `none`; otherwise the payload is moved out of `e`, which becomes `none`, into `f`.",
+        "name := entry?->into_name() else \"\".copy()",
+        "language-reference/src/expr/operators.md#optional-chaining",
+        "since 0.0.9",
+    ),
+    doc(
         "?!",
         "e?!",
         "Unwraps an optional: its payload, or a panic naming the location if it is `none`. Moving out of it leaves \

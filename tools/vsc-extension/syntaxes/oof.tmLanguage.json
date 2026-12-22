@@ -804,6 +804,10 @@
     "operators": {
       "patterns": [
         {
+          "name": "keyword.operator.optional.chain.oof",
+          "match": "\\?\\.(?!\\.)|\\?->"
+        },
+        {
           "name": "keyword.operator.move.oof",
           "match": "->"
         },
