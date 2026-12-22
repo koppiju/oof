@@ -175,23 +175,28 @@ impl<'p> Checker<'p> {
     }
 
     /// The fallible function `try_name` next to `f`: a member of the same type for an associated function or
-    /// method, else a function of the same module.
+    /// method, else a function of the same module. Among overloads, the one with as many parameters as `f` is
+    /// preferred (`try_readln(prompt)` for `readln(prompt)`).
     fn try_sibling(&mut self, f: DefId, try_name: &str) -> Option<DefId> {
-        let fallible = |c: &Self, d: DefId| c.fns.get(&d).is_some_and(|sig| sig.errset.is_some());
         let self_ty = self.fns.get(&f).and_then(|sig| sig.self_ty);
-        if let Some(ty) = self_ty {
+        let candidates = if let Some(ty) = self_ty {
             let owner = match self.kind_of(ty) {
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } => def,
                 _ => return None,
             };
-            return self.program.assoc_fns(owner, try_name).into_iter().find(|d| fallible(self, *d));
-        }
-        let module = self.program.def(f).module;
-        match self.program.module(module).names.get(try_name) {
-            Some(Binding::Def(d)) if fallible(self, *d) => Some(*d),
-            Some(Binding::Fns(fs)) => fs.iter().copied().find(|d| fallible(self, *d)),
-            _ => None,
-        }
+            self.program.assoc_fns(owner, try_name)
+        } else {
+            let module = self.program.def(f).module;
+            match self.program.module(module).names.get(try_name) {
+                Some(Binding::Def(d)) => vec![*d],
+                Some(Binding::Fns(fs)) => fs.clone(),
+                _ => return None,
+            }
+        };
+        let arity = |d: &DefId| self.fns.get(d).map(|sig| sig.params.len());
+        let fallible: Vec<DefId> =
+            candidates.into_iter().filter(|d| self.fns.get(d).is_some_and(|sig| sig.errset.is_some())).collect();
+        fallible.iter().copied().find(|d| arity(d) == arity(&f)).or_else(|| fallible.first().copied())
     }
 
     /// The function being checked may fail with the errors of the error set type `errset` (`verb`: "forward" with

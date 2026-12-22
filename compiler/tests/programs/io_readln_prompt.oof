@@ -1,0 +1,27 @@
+//@ run
+//@ stdin: 42\nAda\n\nlast
+// `io::readln(prompt)`: shows the prompt on standard output without a line break, flushed before reading, then
+// reads one line like `io::readln()`; an f-string prompt is converted to text. The `try_` form returns `none` at
+// the end of the input, the plain form empty text.
+use std.io
+use std.io::{ IoErr }
+
+u0 rest() !IoErr {
+    io::println(f"[{io::try_readln("empty > ")! else "none"}]")
+    io::println(f"[{io::try_readln("last > ")! else "none"}]")
+    io::println(f"[{io::try_readln("end > ")! else "none"}]")
+}
+
+u8 main() {
+    k := usize::parse(io::readln("num > "))!!
+    io::println(f"twice: {k * 2}")
+    player := 1
+    name := io::readln(f"name of player {player} > ")
+    io::println(f"hello, {name}!")
+    rest() catch e {
+        io::println(f"failed: {e}")
+        return 1
+    }
+    io::println(f"[{io::readln("after the end > ")}]")
+    0
+}

@@ -103,14 +103,26 @@ name := io::readln()    // one line: waits for Enter
 text := io::read()      // everything: waits for Ctrl+D at a terminal, or the end of `prog < notes.txt`
 ```
 
+*Since 0.0.9.* `io::readln(prompt)` asks first: it writes `prompt` to standard output without a line break and
+flushes standard output, so that the prompt is shown before the program waits, then reads the line like
+`io::readln()`. A string literal or an f-string picks this form (an f-string is converted to text where text is
+expected):
+
+```oof
+k := usize::parse(io::readln("num > "))!!
+name := io::readln(f"name of player {i} > ")
+```
+
 | Function | Description |
 |---|---|
 | `pub [char] readln()` | The next line of standard input without its line break (`\n` or `\r\n`); a last line without a line break is read too; empty at the end of the input (like an empty line). Panics if reading fails. |
 | `pub [char] read()` | All of the rest of standard input, as text: reads until the end of the input (EOF), not one line; at a terminal until the user presses Ctrl+D, with piped input until the pipe or file ends. Empty if the input has ended already. For one line use `readln`. Panics if reading fails. |
+| `pub [char] readln([]char prompt)` | Writes `prompt` to standard output (no line break) and flushes it, then reads the next line like `readln()`. Empty at the end of the input. Panics if writing or reading fails. |
 | `pub ?[char] try_readln() !IoErr` | Like `readln`, but `none` at the end of the input (an empty line is `some("")`), and failing with the error of the console instead of panicking. |
+| `pub ?[char] try_readln([]char prompt) !IoErr` | Like `readln(prompt)` (shows the prompt, then reads a line), but `none` at the end of the input, and failing with the error of the console, from writing the prompt or reading, instead of panicking. |
 | `pub [char] try_read() !IoErr` | Like `read` (all of the input until its end, Ctrl+D at a terminal), failing with the error of the console instead of panicking. |
 
-The four share one buffer: standard input is read in chunks of `BUFFER_SIZE` bytes, so many lines cost few system
+The functions share one buffer: standard input is read in chunks of `BUFFER_SIZE` bytes, so many lines cost few system
 calls. The buffer is per thread (a thread-local fixed array, so the functions need no lock and no runtime check): a
 program reads standard input from one thread. The methods of `stdin()` read past that buffer: a program uses either
 these functions or a `Reader`, not both. The bytes are taken as text (not checked to be UTF-8).
@@ -120,11 +132,14 @@ use std.io
 
 // Asks for a name and greets it.
 u8 main() {
-    io::print("your name: ")
-    name := io::readln()
+    name := io::readln("your name: ")
     io::println(f"hello, {name}!")
     0
 }
+```
+
+```text
+your name: hello, Ada!
 ```
 
 To read every line, up to the end of the input, loop over `try_readln` (`!!` panics if reading fails, like
