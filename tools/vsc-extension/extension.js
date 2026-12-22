@@ -1,6 +1,7 @@
 "use strict";
 
 // Thin client of the oof language server: starts `oofc lsp` (setting `oof.server.path`) and shows its diagnostics.
+// The `oof` settings go to the server as its initialization options and again whenever they change.
 // Syntax colouring comes from the TextMate grammar and works without the server.
 
 const vscode = require("vscode");
@@ -10,7 +11,8 @@ const { LanguageClient } = require("vscode-languageclient/node");
 let client;
 
 function activate(context) {
-  const path = vscode.workspace.getConfiguration("oof").get("server.path", "oofc");
+  const settings = vscode.workspace.getConfiguration("oof");
+  const path = settings.get("server.path", "oofc");
   if (!path) {
     return;
   }
@@ -19,7 +21,11 @@ function activate(context) {
     "oof",
     "oof language server",
     { run: server, debug: server },
-    { documentSelector: [{ scheme: "file", language: "oof" }] },
+    {
+      documentSelector: [{ scheme: "file", language: "oof" }],
+      initializationOptions: { inlayHints: { implicitConversions: settings.get("inlayHints.implicitConversions", false) } },
+      synchronize: { configurationSection: "oof" },
+    },
   );
   client.start().catch((error) => {
     vscode.window.showWarningMessage(

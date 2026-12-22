@@ -11,7 +11,7 @@
 //! - [`code_actions`]: the mechanical fixes of the diagnostics
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 //! - [`error_releases`]: the values given up by error-path destructors at error exits (inlay hints and hover)
-//! - [`implicit_calls`]: the calls of `@implicit` constructors (inlay hints and hover)
+//! - [`implicit_calls`]: the calls of `@implicit` constructors (hover, and inlay hints if enabled)
 
 mod code_actions;
 mod completion;
@@ -39,6 +39,7 @@ use crate::passes::type_checker::SymbolDocs;
 
 use super::analysis::ProgramAnalysis;
 use super::convert::ProgramFiles;
+use super::settings::Settings;
 
 /// A file of an analysed program, as the subject of requests.
 pub struct FileView<'a> {
@@ -90,11 +91,13 @@ impl<'a> FileView<'a> {
         Some(SymbolDocs::new(&self.analysis.program, self.analysis.typed.as_ref()?, self.table()))
     }
 
-    /// The inlay hints of this file in `range`: the implicit constructor calls and the values given up at error
-    /// exits, in source order.
-    pub fn inlay_hints(&self, range: Range) -> Vec<InlayHint> {
-        let mut hints = self.implicit_call_hints(range);
-        hints.extend(self.error_release_hints(range));
+    /// The inlay hints of this file in `range`, in source order: the values given up at error exits and, if the
+    /// `settings` ask for them, the implicit constructor calls.
+    pub fn inlay_hints(&self, range: Range, settings: Settings) -> Vec<InlayHint> {
+        let mut hints = self.error_release_hints(range);
+        if settings.implicit_conversion_hints {
+            hints.extend(self.implicit_call_hints(range));
+        }
         hints.sort_by_key(|h| (h.position.line, h.position.character));
         hints
     }

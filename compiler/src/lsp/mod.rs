@@ -14,6 +14,7 @@
 //! - [`features`]: the answers to the document requests
 //! - [`convert`]: compiler diagnostics and byte offsets to LSP diagnostics and positions
 //! - [`library`]: read-only copies of the embedded library sources, so that navigation can open them
+//! - [`settings`]: the settings the client gives (e.g. which inlay hints to show)
 
 mod analysis;
 mod convert;
@@ -21,6 +22,7 @@ mod features;
 mod library;
 mod requests;
 mod server;
+mod settings;
 mod transport;
 
 use std::io;

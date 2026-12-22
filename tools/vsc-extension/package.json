@@ -86,6 +86,11 @@
           "type": "string",
           "default": "oofc",
           "description": "Path of the oof compiler, started as `oofc lsp` for diagnostics (including the runtime checks that hybrid borrow checking could not remove). Empty: no language server."
+        },
+        "oof.inlayHints.implicitConversions": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show the calls of `@implicit` constructors as inlay hints around the converted value (`Celsius(` … `)`). Off: hovering the value names the conversion."
         }
       }
     }

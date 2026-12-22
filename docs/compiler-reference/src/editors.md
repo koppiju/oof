@@ -71,6 +71,12 @@ functions and of their instances refer to the generic definitions.
   Types are shown under the names of the type aliases of the module (`Text t` for `use [char] as Text`); the hover of
   an alias shows its declaration and, if the declaration names another alias, the expanded type
   (`use Text as Name // = [char]`).
+  At a value converted by an `@implicit` constructor, or the name or `=` of the declaration it initializes, the
+  hover names the conversion and links to the constructor ("converted to `Map[usize, [char]]` by
+  `@implicit init([(K, V)])` of `Map`").
+- **Inlay hints** show after an error exit the values its error-path destructors give up (`on error: drops f, s`)
+  and, if the client enables them (setting `inlayHints.implicitConversions`, see below), the calls of `@implicit`
+  constructors around the converted value (`Celsius(` … `)`).
 - **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or
   to the file of a module (`util::` or `use .util`).
 - **Find references** lists the uses of the name in all modules of the program (with the declaration if the editor
@@ -102,7 +108,7 @@ Modules of the program outside the workspace are files on disk and are opened di
 
 ## Editing
 
-*(since 0.0.6)*
+*(since 0.0.4)*
 
 - **Completion** offers, at a name being written, the locals and parameters visible at the cursor (a local of a
   block that has ended or declared further down is not), the items of the module, its imports and the prelude, the
@@ -173,6 +179,11 @@ relative to its own directory, which may report missing modules that the complet
 
 The extension in `tools/vsc-extension` colours `.oof` files and starts the language server. The setting
 `oof.server.path` (default `oofc`) names the compiler executable; leave it empty to use only the colouring.
+`oof.inlayHints.implicitConversions` (default off) shows the implicit constructor calls as inlay hints.
+
+The server takes its settings from the `initializationOptions` of `initialize` and from the `oof` section of
+`workspace/didChangeConfiguration`, in the form `{ "inlayHints": { "implicitConversions": true } }`; other clients
+pass them the same way.
 
 ## Vim and Neovim
 
@@ -186,5 +197,5 @@ them, sets the comment string and indents by the nesting of brackets. It starts 
 
 ## Planned
 
-Not yet supported: workspace symbols, formatting, inlay hints (e.g. inferred types), a check of the new name of a
+Not yet supported: workspace symbols, formatting, inlay hints of inferred types, a check of the new name of a
 rename against the names in scope, and completion of the methods of a type parameter's trait bounds.
