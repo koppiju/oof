@@ -1,0 +1,74 @@
+// Terminals: whether the program runs in one, its size, raw mode, and waiting for input with a timeout, the building
+// blocks of full-screen programs such as those of `estd.tui` (D233). Built on `sal.console`.
+//
+// Raw mode is restored by the runtime whenever it ends: when its `RawMode` is dropped, when the program exits, before
+// a panic message is written (so that the message is readable) and when a terminating signal (SIGHUP, SIGINT,
+// SIGQUIT, SIGTERM) ends the program. A crashing full-screen program never leaves the terminal unusable.
+
+use sal.console
+use std.time::{ Duration }
+
+// `ConsoleErr`: why a terminal operation failed (`NotTerminal`, `Busy`, ...).
+pub use sal.console::{ ConsoleErr }
+
+/// The size of a terminal in character cells: `cols` columns and `rows` rows. A copy type.
+@copy
+@impl(Fmt, Eq)
+pub struct Size(pub u16 cols, pub u16 rows)
+
+/// Whether the program runs in a terminal: standard input and standard output are both terminals, not files or
+/// pipes.
+pub u1 is_terminal() { console::is_terminal() }
+
+/// The size of the terminal; `none` if the program does not run in one.
+pub ?Size size() {
+    cols, rows := console::size() catch { return none }
+    some(Size(cols, rows))
+}
+
+/// Raw mode of the terminal, for as long as the value lives: keys arrive one by one as they are typed (also Ctrl-C,
+/// as the byte 3), without echo and line editing, and output is written as it is (a line break `\n` only moves down,
+/// write `\r\n`). Dropping the value restores the mode before; so do the exit of the program, a panic and a
+/// terminating signal. Only one `RawMode` can exist at a time.
+///
+///     raw := term::RawMode::enter()!
+///     if term::wait_input(Duration::from_secs(5)) { n := io::stdin().read(&mut buf) .. }
+pub struct RawMode()
+
+impl RawMode {
+    /// Switches the terminal to raw mode. Fails with `NotTerminal` if the program does not run in one, and with
+    /// `Busy` if raw mode is already on.
+    pub RawMode enter() !ConsoleErr { RawMode::enter_with("")! }
+
+    /// Switches the terminal to raw mode like `enter`; whenever raw mode ends, `reset` is written first: the escape
+    /// sequence that undoes what the program set up, such as `"\x1b[?1049l"` to leave the alternate screen. Fails with
+    /// `Invalid` if `reset` is longer than `RESET_CAP` bytes.
+    pub RawMode enter_with([]char reset) !ConsoleErr {
+        console::enter_raw(reset)!
+        RawMode()
+    }
+
+    /// Leaves raw mode: writes the buffered output and the reset sequence of `enter_with`, then restores the mode
+    /// the terminal had before.
+    @implicit pub u0 drop(Self self) { console::leave_raw() }
+}
+
+/// The longest reset sequence `RawMode::enter_with` accepts, in bytes.
+pub usize RESET_CAP = console::LEAVE_CAP
+
+/// Waits until standard input has a key (or any input) to read, at most `timeout`, after writing the buffered
+/// output. Returns false after the timeout and when a signal interrupted the wait, such as a change of the terminal's
+/// size in raw mode (`size_changed`). Waiting rarely fails: it panics with the error (`try_wait_input` returns it).
+pub u1 wait_input(Duration timeout) { try_wait_input(timeout)!! }
+
+/// Like `wait_input`, but returns the error if the system cannot wait.
+pub u1 try_wait_input(Duration timeout) !ConsoleErr { console::wait_input(nanos(timeout))! }
+
+/// Whether the size of the terminal changed since the last call while raw mode was on; ask `size` for the new one.
+pub u1 size_changed() { console::take_resized() }
+
+/// The nanoseconds of `d` for `sal.console`, at most `i64::MAX` (which is longer than 292 years).
+i64 nanos(Duration d) {
+    if d.ns > i64::MAX as u64 { return i64::MAX }
+    d.ns as i64
+}

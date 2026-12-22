@@ -1021,6 +1021,7 @@ enum {
     OOFSAL_EUNREACHABLE = 21,
     OOFSAL_ENOT_CONNECTED = 22,
     OOFSAL_EWOULD_BLOCK = 23,
+    OOFSAL_ENOT_TERMINAL = 24,
 };
 
 /* The portable code of the error `e` (an `errno` value). */
@@ -1031,5 +1032,18 @@ int32_t oofrt_error_code(int e);
 int64_t oofrt_console_write(int32_t fd, const uint8_t *bytes, size_t len);
 int64_t oofrt_console_flush(void);
 int64_t oofrt_console_read(uint8_t *buf, size_t len);
+
+/* Terminal control (`sal.console`, D233): whether standard input and output are terminals; the size of the terminal
+ * (columns and rows); raw mode, entered with the bytes `leave` (at most OOFRT_TERM_LEAVE_CAP, e.g. the sequence that
+ * leaves an alternate screen), which the runtime writes and after which it restores the saved mode whenever raw mode
+ * ends: by `oofrt_term_leave_raw`, at exit, before a panic message and on a terminating signal; waiting for input with
+ * a timeout (1 ready, 0 not ready or interrupted by a signal); and the flag set by a change of the terminal's size. */
+#define OOFRT_TERM_LEAVE_CAP 256
+uint8_t oofrt_term_is_terminal(void);
+int64_t oofrt_term_size(uint16_t *cols, uint16_t *rows);
+int64_t oofrt_term_enter_raw(const uint8_t *leave, size_t len);
+int64_t oofrt_term_leave_raw(void);
+int64_t oofrt_term_wait_input(int64_t timeout_ns);
+uint8_t oofrt_term_take_resized(void);
 
 #endif

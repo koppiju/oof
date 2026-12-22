@@ -47,6 +47,12 @@ extern "C" {
     @nopanic @noalloc @noescape pub i64 oofrt_console_write(i32 fd, #u8 bytes, usize len)
     @nopanic @noalloc @noescape pub i64 oofrt_console_flush()
     @nopanic @noalloc @noescape pub i64 oofrt_console_read(#mut u8 buf, usize len)
+    @nowait @nopanic @noalloc pub u8 oofrt_term_is_terminal()
+    @nowait @nopanic @noalloc @noescape pub i64 oofrt_term_size(#mut u16 cols, #mut u16 rows)
+    @nopanic @noalloc @noescape pub i64 oofrt_term_enter_raw(#u8 leave, usize len)
+    @nopanic @noalloc pub i64 oofrt_term_leave_raw()
+    @nopanic @noalloc pub i64 oofrt_term_wait_input(i64 timeout_ns)
+    @nowait @nopanic @noalloc pub u8 oofrt_term_take_resized()
 
     @nowait @nopanic @noalloc pub u0 oofsal_set_args(i32 argc, #mut #mut char argv)
     @nowait @nopanic @noalloc pub usize oofsal_arg_count()
