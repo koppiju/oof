@@ -1,0 +1,5 @@
+//@ compile-fail: mismatched types: expected `u32 | i64`, found `{integer}`
+// An integer literal converts to both integer members (D249): `oof 5 as u32` picks one.
+u32 f(u32 n) !u32 | i64 { oof 5 }
+
+u8 main() { 0 }

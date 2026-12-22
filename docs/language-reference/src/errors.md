@@ -113,6 +113,61 @@ check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the 
    enlarges every result that carries it, on the success path too, so keep errors small and put large details
    behind an owner.
 
+## Error unions
+
+*Since 0.0.20 (preview), D249.* An error type may join any types with `|`: `u32 load(Path p) ![char] | u32 |
+ParseErr` fails with text, with a number or with an error of `ParseErr`. Such an *error union* generalizes the
+[enum sets](items/enums.md#enum-sets): a union of enums alone is an enum set, as before.
+
+```oof
+@copy
+enum ParseErr(Empty, BAD_DIGIT)
+
+u32 load(u32 n, []char s) ![char] | u32 | ParseErr {
+    if n == 1 { oof "one" }                 // a string literal becomes the `[char]` member
+    if n == 2 { oof 42 }                    // an integer literal: `u32` is the only integer member
+    parse(s)!                               // `ParseErr` is a member: forwarded as it is
+}
+
+u0 show(u32 n, []char s) {
+    v := load(n, s) catch e {
+        match e {
+            [char] msg     => io::println(f"text: {msg}"),
+            u32 code       => io::println(f"code {code}"),
+            ParseErr::Empty => io::println("empty input"),
+            ParseErr p     => io::println(f"parse error {p}"),
+        }
+        0
+    }
+    io::println(f"{v}")
+}
+```
+
+1. A union is a set of its members: their order and repetitions do not matter (`!u32 | [char]` is
+   `![char] | u32 | u32`). A member that is itself a set or union contributes its members; an enum member keeps its
+   variants, which `oof::V` and patterns name as for enum sets.
+2. `oof v` converts `v` to the union: a value whose type is a member becomes that member, and a value of another type
+   becomes the one member it converts to (a string literal the `[char]` member). A value that converts to no member or
+   to several (`oof 5` for `!u32 | i64`) is an error whose hint converts it first (`oof 5 as u32`).
+3. `call!` forwards an error whose type is a member, or a union or enum set whose members are all members of the
+   function's union (each enum's variants contained). Forwarding anything else is an error that names the union to
+   declare instead.
+4. A `match` on a union has *type patterns* `T name` (`T _` without a binding, `T mut name`) for its members, next to
+   the variant patterns of its enums. A type pattern on an enum member matches all its variants. The arms must cover
+   every member and every variant, or end with `_`; a missing one is named in the error (`` `u32 _` not covered ``).
+   A type pattern on a value that is no union holding values, or naming a type that is no member, is an error that
+   lists the members.
+5. A union is laid out as a tag plus its largest member, like an enum with one variant per member. Values of move
+   types (`[char]`, structs with destructors) are moved into and out of it and destroyed with it as usual: catching,
+   matching and dropping an error union need no runtime checks.
+6. `{e}` writes the value of the member the union holds by the member's own [`Fmt`](#printing-errors), so a union
+   whose members all implement `Fmt` implements it too.
+7. A bare type parameter cannot be a member next to others: `!T | u32` would be ambiguous once `T` is `u32`. The
+   error suggests wrapping it in a type of its own (`struct Failed[T](T error)`, then `!Failed[T] | u32`). A
+   parameter alone (`!E`) is still an error type.
+8. Unions of types other than enums are error types only, after `!` and as the error type of `Result[T, A | B]`;
+   elsewhere `A | B` combines enums. General union types may come later.
+
 ## `Fallible` and `FromError`
 
 *Since 0.0.9-preview (D228).* The prelude traits connect other types to error handling:
@@ -615,8 +670,8 @@ panic:
 ## Function pointers
 
 The type of a pointer to a fallible function includes its error type: `fn u32 (u32, u32) !MathErr`. A function with
-error type `S` converts to a function pointer type with error type `T` if `S ⊆ T` for enums and enum sets
-(`fn u32 (char) !ParseErr` converts to `fn u32 (char) !ParseErr | RangeErr`), and if they are equal otherwise. A
+error type `S` converts to a function pointer type with error type `T` if `S ⊆ T` for enums, enum sets and error
+unions (`fn u32 (char) !ParseErr` converts to `fn u32 (char) !ParseErr | RangeErr`), and if they are equal otherwise. A
 function without an error clause converts to any fallible pointer type with otherwise equal signature. Calls through
 a fallible function pointer must be handled like direct calls. Code that accepts functions with arbitrary error
 types takes the error type as a type parameter (`u32 retry[E](fn u32 () !E f) !E`).
@@ -638,6 +693,8 @@ declared in the trait.
 |---|---|
 | `@copy enum E(A, B)` | an error type with the errors `E::A`, `E::B` |
 | `enum U = E \| F` | a union enum with the variants of `E` and `F`; `!E \| F` names the set inline |
+| `T f() ![char] \| u32 \| E` | an error union: `f` fails with a value of one of the members (*since 0.0.20, preview*) |
+| `match e { u32 n => .. }` | a type pattern: matches the member `u32` of an error union |
 | `T f() !E { ... }` | `f` returns a `T` or fails with an error of type `E`; the same as `Result[T, E] f()` |
 | `oof::A`, `oof::A(x)` | fail the current function with the variant `A` (with a payload) |
 | `oof e` | fail with the error held by `e` |

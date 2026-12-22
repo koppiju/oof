@@ -39,7 +39,7 @@ pub(super) struct PatCtx {
 
 impl PatCtx {
     /// The context of the sub-patterns of a variant or `some` pattern.
-    fn payload(&self) -> PatCtx {
+    pub(super) fn payload(&self) -> PatCtx {
         PatCtx { in_payload: true, ..self.clone() }
     }
 
@@ -173,6 +173,7 @@ impl<'p> Checker<'p> {
                 self.string_pattern(string_alternatives(alts).unwrap_or_default(), ty, (span, origin))
             }
             ast::PatKind::Or(alts) => self.check_or_pat(alts, ty, cx, span),
+            ast::PatKind::Typed { ty: written, binding } => self.check_type_pat(written, binding, ty, cx, bound, span),
         };
         self.add_pat(pk, ty, span, origin)
     }

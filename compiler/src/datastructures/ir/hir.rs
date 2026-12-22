@@ -357,6 +357,9 @@ pub enum Coercion {
     /// a value of an enum without payloads to an enum set type containing it (`A` → `A | B`, D228): its
     /// discriminant becomes its variant id
     EnumToSet,
+    /// a value of a member of an error union that is no enum to the union (`u32` → `[char] | u32`, D249): wrapped in
+    /// the member's variant of the union's wrapper enum (monomorphization, so later passes never see it)
+    IntoUnion,
     /// a pointer to a function to a pointer type that requires more (D86): every conjunct of the preconditions of the
     /// source type is one of the target type's (and the error types may widen); the representation is unchanged
     Precondition,
@@ -1123,4 +1126,8 @@ pub enum PatKind {
     /// `(p, q, ..)`: the elements of a tuple (D153), matched by field
     Tuple(Vec<PatId>),
     Or(Vec<PatId>),
+    /// a type pattern `T p` (D249): matches the values of the member `member` of an error union, whose value `pat`
+    /// (a binding or `_`) matches. Monomorphization makes it a pattern of the member's variant of the union's
+    /// wrapper enum, so later passes never see it
+    Member { member: TyId, pat: PatId },
 }

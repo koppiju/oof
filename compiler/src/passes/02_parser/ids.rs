@@ -370,6 +370,10 @@ impl Renumber {
                 self.pat(hi);
             }
             PatKind::Some(p) => self.pat(p),
+            PatKind::Typed { ty, binding } => {
+                self.ty(ty);
+                self.pat(binding);
+            }
             PatKind::Variant { fields, .. } | PatKind::Tuple(fields) => {
                 for p in fields {
                     self.pat(p);

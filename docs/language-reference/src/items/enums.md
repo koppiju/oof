@@ -155,8 +155,9 @@ RangeErr r = e                                       // error: ParseErr | RangeE
 11. A set with an enum with payloads among its operands *holds values* (*since 0.0.9-preview*): a value is a value
     of one of its enums, with its payload. `match` binds the payloads (`ParseErr::Unexpected(c, at) => ..`), `{e}`
     writes the held value by its enum's `Fmt` (if every enum of the set implements it), and the set is a copy type
-    if all its enums are. Such a set does not support `==`, and a set of variant ids does not convert to a set that
-    holds values (yet). It is laid out like an enum with one variant per operand enum.
+    if all its enums are. Such a set does not support `==`. A set of variant ids converts to a set that holds values
+    (*since 0.0.20, preview*; before, it did not). It is laid out like an enum with one variant per operand enum.
+    [Error unions](../errors.md#error-unions) (*since 0.0.20, preview*) add members that are no enums.
 
 ```oof
 enum ParseErr(Unexpected(char c, Pos at), End)

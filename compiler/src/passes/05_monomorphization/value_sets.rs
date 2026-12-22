@@ -1,11 +1,15 @@
 //! Enum set types that hold values (D228, `docs/language-reference/src/items/enums.md#enum-sets`): a set with an
-//! enum with payloads among its atoms is replaced by a *wrapper enum* with one variant per atom, whose payload is a
-//! value of that atom. The type checker treats the set's values as the variants of its atoms; here they become
-//! wrapped values:
+//! enum with payloads among its atoms, or an error union with members that are no enums (D249,
+//! `docs/language-reference/src/errors.md#error-unions`), is replaced by a *wrapper enum* with one variant per
+//! member, whose payload is a value of that member: a tag plus the largest member. The type checker treats the set's
+//! values as the variants of its atoms and the values of its other members; here they become wrapped values:
 //!
-//! - an atom's value converted to the set (`Coercion::EnumToSet`) is wrapped in the atom's variant;
-//! - a set widened to a larger set (`Coercion::SetWiden`) is re-wrapped by a `match` over its variants;
-//! - a pattern `A::X(p)` (or `A::X`) matching a set becomes `Wrapper::A(A::X(p))`;
+//! - an atom's value converted to the set (`Coercion::EnumToSet`) is wrapped in the atom's variant, and so is the
+//!   value of another member (`Coercion::IntoUnion`);
+//! - a set widened to a larger set (`Coercion::SetWiden`) is re-wrapped by a `match` over its variants (a set of
+//!   variant ids by one arm per variant);
+//! - a pattern `A::X(p)` (or `A::X`) matching a set becomes `Wrapper::A(A::X(p))`, a type pattern `T p` becomes
+//!   `Wrapper::T(p)`;
 //! - a stored result widened to such a set as its error type (`Coercion::ResultWiden`, `Result[T, A]` →
 //!   `Result[T, A | B]`) is rebuilt by a `match` that wraps its error.
 //!
@@ -17,65 +21,92 @@ use crate::datastructures::ir::hir::{
     Arm, BindingMode, Body, Coercion, Expr, ExprId, ExprKind, LocalDecl, LocalId, LocalKind, Pat, PatId, PatKind,
 };
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{Def, DefId, DefKind};
+use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{EnumSig, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl Mono<'_> {
-    /// Whether the enum set with the atoms `atoms` holds values: an atom is an enum with payloads.
-    pub(super) fn set_holds_values(&self, atoms: &[DefId]) -> bool {
-        atoms.iter().any(|a| self.typed.enums.get(a).is_some_and(EnumSig::is_sum_type))
+    /// Whether the enum set with the atoms `atoms` and the other members `values` holds values: an atom is an enum
+    /// with payloads, or there is another member (an error union, D249).
+    pub(super) fn set_holds_values(&self, atoms: &[DefId], values: &[TyId]) -> bool {
+        !values.is_empty() || atoms.iter().any(|a| self.typed.enums.get(a).is_some_and(EnumSig::is_sum_type))
     }
 
-    /// The wrapper enum of the set of the `atoms` (created on first use): `A | B` with the variants `A(A)`, `B(B)`.
-    pub(super) fn set_wrapper(&mut self, atoms: Vec<DefId>) -> DefId {
-        if let Some(w) = self.set_wrappers.get(&atoms) {
+    /// The wrapper enum of the set of the `atoms` and the other (concrete) members `values` (created on first use):
+    /// `A | B | u32` with the variants `A(A)`, `B(B)`, `u32(u32)`.
+    pub(super) fn set_wrapper(&mut self, atoms: Vec<DefId>, values: Vec<TyId>) -> DefId {
+        let key = (atoms, values);
+        if let Some(w) = self.set_wrappers.get(&key) {
             return *w;
         }
-        let names: Vec<String> = atoms.iter().map(|a| self.program.def(*a).name.clone()).collect();
-        let first = self.program.def(atoms[0]).clone();
-        let def = Def { kind: DefKind::Enum, name: names.join(" | "), parent: None, is_pub: true, ..first };
+        let (atoms, values) = key.clone();
+        let atom_tys = atoms.iter().map(|a| self.typed.types.intern(TyKind::Enum { def: *a, args: vec![] }));
+        let members: Vec<TyId> = atom_tys.chain(values).collect();
+        let names: Vec<String> = members.iter().map(|m| self.ty_display(*m)).collect();
+        // a union of other types belongs to no module: it is attributed to the root module, like a tuple type
+        let template = match atoms.first() {
+            Some(a) => self.program.def(*a).clone(),
+            None => {
+                let (module, span) = (ModuleId(0), Span::new(0, 0));
+                Def { kind: DefKind::Enum, name: String::new(), module, parent: None, is_pub: true, span }
+            }
+        };
+        let def = Def { kind: DefKind::Enum, name: names.join(" | "), parent: None, is_pub: true, ..template };
         let wrapper = self.program.defs.add(def);
         let mut variants = Vec::new();
-        for (i, (atom, name)) in atoms.iter().zip(&names).enumerate() {
-            let atom_def = self.program.def(*atom).clone();
-            let def = Def { kind: DefKind::Variant, name: name.clone(), parent: Some(wrapper), ..atom_def };
+        for (i, (member, name)) in members.iter().zip(&names).enumerate() {
+            let site = match i < atoms.len() {
+                true => self.program.def(atoms[i]).clone(),
+                false => self.program.def(wrapper).clone(),
+            };
+            let def = Def { kind: DefKind::Variant, name: name.clone(), parent: Some(wrapper), ..site };
             let def = self.program.defs.add(def);
-            let field = self.typed.types.intern(TyKind::Enum { def: *atom, args: vec![] });
             let discriminant = i as i128;
-            variants.push(VariantSig { def, name: name.clone(), fields: vec![field], field_names: vec![], discriminant });
+            variants.push(VariantSig { def, name: name.clone(), fields: vec![*member], field_names: vec![], discriminant });
         }
         self.program.children.insert(wrapper, variants.iter().map(|v| v.def).collect());
-        let is_copy = atoms.iter().all(|a| self.typed.enums.get(a).is_some_and(|e| e.is_copy));
+        let is_copy = members.iter().all(|m| self.typed.is_copy(*m));
         let repr = self.typed.common.u8;
         self.typed.enums.insert(wrapper, EnumSig { variants, repr, is_copy, destructor: None });
-        self.set_wrappers.insert(atoms.clone(), wrapper);
-        self.wrapper_atoms.insert(wrapper, atoms);
+        self.set_wrappers.insert(key, wrapper);
+        self.wrapper_members.insert(wrapper, members);
         wrapper
     }
 
-    /// The variant of the wrapper enum `wrapper` that holds the values of the enum `atom`.
-    fn wrapper_variant(&self, wrapper: DefId, atom: DefId) -> Option<DefId> {
-        let i = self.wrapper_atoms.get(&wrapper)?.iter().position(|a| *a == atom)?;
+    /// The variant of the wrapper enum `wrapper` that holds the values of its member `member` (an enum type for an
+    /// atom).
+    fn wrapper_variant(&self, wrapper: DefId, member: TyId) -> Option<DefId> {
+        let i = self.wrapper_members.get(&wrapper)?.iter().position(|m| *m == member)?;
         Some(self.typed.enums[&wrapper].variants[i].def)
     }
 
+    /// The variant of the wrapper enum `wrapper` that holds the values of the enum `atom`.
+    fn atom_variant(&mut self, wrapper: DefId, atom: DefId) -> Option<DefId> {
+        let ty = self.typed.types.intern(TyKind::Enum { def: atom, args: vec![] });
+        self.wrapper_variant(wrapper, ty)
+    }
+
     /// The wrapper enum that the (concrete) type `ty` is, if any.
-    fn wrapper_of(&self, ty: TyId) -> Option<DefId> {
+    pub(super) fn wrapper_of(&self, ty: TyId) -> Option<DefId> {
         match self.typed.types.kind(ty) {
-            TyKind::Enum { def, .. } if self.wrapper_atoms.contains_key(def) => Some(*def),
+            TyKind::Enum { def, .. } if self.wrapper_members.contains_key(def) => Some(*def),
             _ => None,
         }
     }
 
     /// The pattern `pat` of a variant of an atom, matching a value of a wrapper enum: nested into the atom's variant
     /// of the wrapper (`A::X(p)` → `Wrapper::A(A::X(p))`).
-    pub(super) fn wrap_set_pattern(&self, body: &mut Body, pat: PatId) {
+    pub(super) fn wrap_set_pattern(&mut self, body: &mut Body, pat: PatId) {
         let p = &body.pats[pat.0 as usize];
         let Some(wrapper) = self.wrapper_of(p.ty) else { return };
+        if let PatKind::Member { member, pat: inner } = p.kind {
+            let variant = self.wrapper_variant(wrapper, member).expect("a type pattern names a member of the union");
+            body.pats[pat.0 as usize].kind = PatKind::Variant { def: variant, fields: vec![inner] };
+            return;
+        }
         let (PatKind::Const(d) | PatKind::Variant { def: d, .. }) = p.kind else { return };
         let Some(atom) = self.program.def(d).parent.filter(|a| *a != wrapper) else { return };
-        let Some(variant) = self.wrapper_variant(wrapper, atom) else { return };
+        let Some(variant) = self.atom_variant(wrapper, atom) else { return };
         let atom_ty = self.typed.types.find(&TyKind::Enum { def: atom, args: vec![] }).unwrap_or(p.ty);
         let inner = Pat { ty: atom_ty, ..p.clone() };
         let inner_id = PatId(body.pats.len() as u32);
@@ -93,9 +124,15 @@ impl Mono<'_> {
         let from = body.exprs[expr.0 as usize].ty;
         match (kind, self.typed.types.kind(from).clone()) {
             (Coercion::EnumToSet, TyKind::Enum { def, .. }) => {
-                let variant = self.wrapper_variant(wrapper, def)?;
+                let variant = self.atom_variant(wrapper, def)?;
                 Some(ExprKind::VariantInit { variant, fields: vec![expr] })
             }
+            (Coercion::IntoUnion, _) => {
+                let variant = self.wrapper_variant(wrapper, from).expect("the value's type is a member of the union");
+                Some(ExprKind::VariantInit { variant, fields: vec![expr] })
+            }
+            // a set of variant ids: one arm per variant (D249)
+            (Coercion::SetWiden, TyKind::EnumSet(set)) => Some(self.wrap_ids(body, expr, &set.atoms, wrapper)),
             // a union enum and the set of its atoms share the wrapper (D234): nothing to convert
             (Coercion::SetWiden, _) => {
                 let source = self.wrapper_of(from).filter(|s| *s != wrapper)?;
@@ -151,12 +188,12 @@ impl Mono<'_> {
     }
 
     /// `match e { S::A(x) => T::A(x), .. }`: the value `e` of the wrapper `source` as one of the wrapper `target`,
-    /// which has all its atoms.
+    /// which has all its members.
     fn rewrap(&mut self, body: &mut Body, e: ExprId, source: DefId, target: DefId) -> ExprKind {
         let (span, origin) = (body.exprs[e.0 as usize].span, body.exprs[e.0 as usize].origin);
         let target_ty = self.typed.types.intern(TyKind::Enum { def: target, args: vec![] });
         let mut arms = Vec::new();
-        for (i, atom) in self.wrapper_atoms[&source].clone().into_iter().enumerate() {
+        for (i, member) in self.wrapper_members[&source].clone().into_iter().enumerate() {
             let source_variant = self.typed.enums[&source].variants[i].clone();
             let atom_ty = source_variant.fields[0];
             let local = LocalId(body.locals.len() as u32);
@@ -173,9 +210,30 @@ impl Mono<'_> {
             let source_ty = body.exprs[e.0 as usize].ty;
             let pat = push_pat(body, PatKind::Variant { def: source_variant.def, fields: vec![binding] }, source_ty, span, origin);
             let value = push_expr(body, ExprKind::Local(local), atom_ty, span, origin);
-            let variant = self.wrapper_variant(target, atom).expect("the target set has the atoms of the source");
+            let variant = self.wrapper_variant(target, member).expect("the target set has the members of the source");
             let init = push_expr(body, ExprKind::VariantInit { variant, fields: vec![value] }, target_ty, span, origin);
             arms.push(Arm { pat, guard: None, body: init });
+        }
+        ExprKind::Match { scrutinee: e, arms }
+    }
+
+    /// `match e { A::X => T::A(A::X), .. }`: the value `e` of a set of variant ids with the enums `atoms` (without
+    /// payloads) as one of the wrapper `target`, which has all of them as members: one arm per variant, which
+    /// wraps the variant as a value of its enum.
+    fn wrap_ids(&mut self, body: &mut Body, e: ExprId, atoms: &[DefId], target: DefId) -> ExprKind {
+        let (span, origin) = (body.exprs[e.0 as usize].span, body.exprs[e.0 as usize].origin);
+        let source_ty = body.exprs[e.0 as usize].ty;
+        let target_ty = self.typed.types.intern(TyKind::Enum { def: target, args: vec![] });
+        let mut arms = Vec::new();
+        for atom in atoms {
+            let variant = self.atom_variant(target, *atom).expect("the target set has the atoms of the source");
+            let atom_ty = self.typed.types.intern(TyKind::Enum { def: *atom, args: vec![] });
+            for v in self.program.children(*atom).to_vec() {
+                let pat = push_pat(body, PatKind::Const(v), source_ty, span, origin);
+                let value = push_expr(body, ExprKind::Const(v), atom_ty, span, origin);
+                let init = push_expr(body, ExprKind::VariantInit { variant, fields: vec![value] }, target_ty, span, origin);
+                arms.push(Arm { pat, guard: None, body: init });
+            }
         }
         ExprKind::Match { scrutinee: e, arms }
     }

@@ -1,0 +1,60 @@
+//@ run
+// Error unions (D249) with members of move types: a struct with a destructor, a generic struct and enums. A union
+// value is moved into the caller's union (re-wrapped, also from a set of enums) and destroyed once: when a type
+// pattern binds it, when `catch` drops it, and with a stored result.
+use std.io
+
+struct Res([char] name)
+
+impl Res {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.name}") }
+}
+
+@impl(Fmt)
+struct Wrap[T](T value)
+
+@copy
+enum IoErr(NotFound, Denied)
+@copy
+enum NetErr(Down)
+
+u32 open(u32 n) !IoErr | NetErr {
+    if n == 0 { oof::NotFound }
+    if n == 1 { oof::NetErr::Down }
+    n
+}
+
+u32 step(u32 n) !Res | Wrap[u32] | IoErr | NetErr {
+    if n == 1 { oof Res("first") }
+    if n == 2 { oof Wrap(9) }
+    open(n - 3)!
+}
+
+u32 outer(u32 n) !Res | Wrap[u32] | IoErr | NetErr | [char] {
+    if n == 9 { oof "nine" }
+    step(n)!
+}
+
+u8 main() {
+    for n in 1..7 {
+        v := outer(n) catch e {
+            match e {
+                Res r => io::println(f"res {r.name}"),
+                Wrap[u32] w => io::println(f"wrap {w}"),
+                IoErr::NotFound => io::println("not found"),
+                IoErr::Denied => io::println("denied"),
+                NetErr x => io::println(f"net {x}"),
+                [char] t => io::println(t),
+            }
+            100
+        }
+        io::println(f"{n}: {v}")
+    }
+    discard outer(1) catch { io::println("dropped by catch"); 0 }
+    r := outer(1)
+    match r {
+        Ok(v) => io::println(f"ok {v}"),
+        Err(_) => io::println("stored error"),
+    }
+    0
+}

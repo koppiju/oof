@@ -1,0 +1,51 @@
+//@ run
+// Error unions (D249): `!A | B | ..` joins any types. `oof v` converts a value to its member, `!` forwards a union
+// whose members are all members (in any order), `match` tells the members apart by type patterns and the variants
+// of enum members, and `{e}` prints the member's value.
+use std.io
+
+@copy
+enum ParseErr(Empty, BAD_DIGIT)
+
+@impl(Fmt)
+struct Pos(u32 line, u32 col)
+
+u32 parse([]char s) !ParseErr {
+    if s.len == 0 { oof::Empty }
+    if s[0] == 'x' { oof::BAD_DIGIT }
+    7
+}
+
+u32 load(u32 n, []char s) ![char] | u32 | ParseErr | Pos {
+    if n == 1 { oof "one" }
+    if n == 2 { oof 42 }
+    if n == 3 { oof Pos(3, 4) }
+    if n == 4 { oof::Empty }
+    parse(s)!
+}
+
+// the same union, written in another order and with a repeated member
+u32 again(u32 n) !u32 | Pos | ParseErr | [char] | u32 {
+    load(n, "x")!
+}
+
+u0 show(u32 n) {
+    v := again(n) catch e {
+        match e {
+            [char] msg => io::println(f"text {msg}"),
+            u32 code => io::println(f"code {code}"),
+            ParseErr::Empty => io::println("empty"),
+            ParseErr p => io::println(f"parse {p}"),
+            Pos at => io::println(f"at {at}"),
+        }
+        0
+    }
+    io::println(f"value {v}")
+}
+
+u8 main() {
+    for n in 1..6 { show(n) }
+    io::println(f"{load(9, "5") catch 0}")
+    io::println(f"{load(1, "") catch e { io::println(f"printed: {e}"); 0 }}")
+    0
+}

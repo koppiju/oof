@@ -53,6 +53,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   They are read from the capability check, the purity check and the termination inference that the language server
   runs anyway. The signature in hover and signature help shows the postcondition (`ensure c`, `assume c`); the hover
   line on functions that halt only once their inputs arrive is now part of the attributes.
+- Error unions (D249, 0.0.20 preview): an error type may join any types, `u32 load() ![char] | u32 | ParseErr`.
+  The union is a set (order and repetitions do not matter); `oof v` converts a value to its member (a string
+  literal to `[char]`; a value that fits several members is an error with a hint), `!` forwards unions and enum
+  sets whose members are all members, and `match` tells the members apart by type patterns (`[char] msg =>`,
+  `u32 code =>`, `ParseErr p =>`) next to the variants of enum members, exhaustively. A union is a tag plus its
+  largest member; members of move types move and drop normally, without runtime checks, and `{e}` works when
+  every member implements `Fmt`. A bare type parameter next to other members is an error (hint: wrap it), and
+  such unions are error types only. A set of variant ids now converts to a set that holds values, and a lambda
+  without an expected type fails with the union of what it raises (before: an error for several types).
 - `lock` through links to shared storage (D-2026-12-22b, 0.2.8 preview): a lock target that is a link to
   `sync` storage (`&sync T`, `&mut sync T`, in a parameter, a `mut` variable or a field) locks the storage it points
   to, `lock l` = `lock *l`, also in multi-locks and for the lock order. Before, `lock l` took a held view of the

@@ -54,8 +54,9 @@ and to its own parameters and local variables, but not to local variables, param
 function. `break` and `continue` cannot refer to loops outside the lambda. *Since 0.0.9-preview (D228)*, a
 lambda can fail: where a function type `fn T (..) !E` is expected, it fails with `E` (`!` and `oof` inside it as in a
 function declared `!E`); without an expected function type, its error type is inferred: the union of the enum sets
-and enums without payloads it forwards and raises, or the one other error type they all are (several different ones
-are an error that asks for an expected type). Where the expected function type cannot fail, errors inside the lambda
+and enums without payloads it forwards and raises, or the one other error type they all are. *Since 0.0.20
+(preview)*, it is the [error union](../errors.md#error-unions) of everything it forwards and raises (before,
+several different types other than enums were an error that asked for an expected type). Where the expected function type cannot fail, errors inside the lambda
 must be handled there (`catch`, `!!`).
 
 ```oof

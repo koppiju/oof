@@ -58,9 +58,11 @@ impl Parser {
         Ok(ty)
     }
 
-    /// Whether the set operator `op` follows a type: the operator and then the start of a type.
+    /// Whether the set operator `op` follows a type: the operator and then the start of a type (a name, a type in
+    /// parentheses, or a growable array or array type `[T]` as a member of an error union, D249).
     fn at_set_operator(&self, op: Punct) -> bool {
-        self.at(op) && matches!(self.peek_at(1), TokenKind::Ident(_) | TokenKind::Punct(Punct::LParen))
+        self.at(op)
+            && matches!(self.peek_at(1), TokenKind::Ident(_) | TokenKind::Punct(Punct::LParen | Punct::LBracket))
     }
 
     /// A type without set operators at its top level: the operand of a set operator, the target of a prefix

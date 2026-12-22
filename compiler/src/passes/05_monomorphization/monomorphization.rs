@@ -91,10 +91,11 @@ struct Mono<'a> {
     tuple_structs: HashMap<Vec<TyId>, DefId>,
     /// the struct of a tuple type → its element types
     tuple_origin: HashMap<DefId, Vec<TyId>>,
-    /// the atoms of an enum set type that holds values → its wrapper enum (D228, [`value_sets`])
-    set_wrappers: HashMap<Vec<DefId>, DefId>,
-    /// a wrapper enum → the atoms of its set
-    wrapper_atoms: HashMap<DefId, Vec<DefId>>,
+    /// the atoms and the other members of an enum set type that holds values → its wrapper enum (D228, D249,
+    /// [`value_sets`])
+    set_wrappers: HashMap<(Vec<DefId>, Vec<TyId>), DefId>,
+    /// a wrapper enum → the types of its members, in the order of its variants (an enum type for an atom)
+    wrapper_members: HashMap<DefId, Vec<TyId>>,
     /// `(generic function, type arguments)` → instance (functions synthesized for intrinsic impls included)
     fn_instances: HashMap<(DefId, Vec<TyId>), DefId>,
     queue: VecDeque<Job>,
@@ -124,7 +125,7 @@ impl<'a> Mono<'a> {
             generic_enums,
             adt_instances: HashMap::new(),
             set_wrappers: HashMap::new(),
-            wrapper_atoms: HashMap::new(),
+            wrapper_members: HashMap::new(),
             adt_origin: HashMap::new(),
             tuple_structs: HashMap::new(),
             tuple_origin: HashMap::new(),

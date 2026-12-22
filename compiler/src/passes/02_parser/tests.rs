@@ -321,6 +321,7 @@ fn pat_str(p: &Pat) -> String {
         }
         PatKind::Tuple(elems) => format!("({})", elems.iter().map(pat_str).collect::<Vec<_>>().join(", ")),
         PatKind::Or(alts) => alts.iter().map(pat_str).collect::<Vec<_>>().join(" | "),
+        PatKind::Typed { ty, binding } => format!("<{}> {}", ty_str(ty), pat_str(binding)),
     }
 }
 
@@ -1074,6 +1075,19 @@ fn match_expressions_and_patterns() {
     // a variant named without its enum (D116)
     assert_eq!(e("match v { Some(x) => x, None => 0 }"), "(match v (Some(x) => x) (None => 0))");
     assert_eq!(e("match v { _ => return, }"), "(match v (_ => (return _)))");
+}
+
+/// D249: type patterns `T name` match the members of error unions; a union type may have `[T]` members.
+#[test]
+fn type_patterns_and_union_members() {
+    assert_eq!(
+        e("match e { [char] msg => 1, u32 _ => 2, io::Err mut x => 3, Box[u8] b | u8 c => 4 }"),
+        "(match e (<[char]> msg => 1) (<u32> _ => 2) (<io::Err> mut x => 3) (<Box[u8]> b | <u8> c => 4))"
+    );
+    // a name alone stays a binding, a path alone a variant
+    assert_eq!(e("match e { x => 1, E::V => 2 }"), "(match e (x => 1) (E::V => 2))");
+    assert_eq!(t("[char] | u32 | E"), "[char] | u32 | E");
+    assert_eq!(t("u32 | [u8; 4]"), "u32 | [u8; 4]");
 }
 
 #[test]

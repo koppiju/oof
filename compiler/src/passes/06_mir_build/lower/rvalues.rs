@@ -123,7 +123,11 @@ impl Builder<'_, '_> {
                 let base = self.place(x);
                 Rvalue::Link { mutable, place: self.sequence_place(base) }
             }
-            Coercion::ToGrowable | Coercion::ImplicitInit | Coercion::StoreResult | Coercion::ResultWiden => {
+            Coercion::ToGrowable
+            | Coercion::ImplicitInit
+            | Coercion::StoreResult
+            | Coercion::ResultWiden
+            | Coercion::IntoUnion => {
                 unreachable!("handled by the expression it marks")
             }
         }

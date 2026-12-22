@@ -279,6 +279,7 @@ impl<'p> Checker<'p> {
                 self.emit(d);
             }
             Some(own) if !self.error_fits(error_ty, own) => {
+                let joined = self.error_union_of(&[own, error_ty]).map(|u| self.ty_str(u)).unwrap_or_default();
                 let own = self.ty_str(own);
                 let msg = format!("{}: `{}` is not a subset of `{}`, the error type of this function", action, set, own);
                 let clause = self.error_clause_label();
@@ -286,8 +287,7 @@ impl<'p> Checker<'p> {
                     .err(span, msg)
                     .with_label_opt(clause)
                     .note(format!("the function may only fail with the errors of `{own}`"))
-                    .hint(format!("add the errors of `{set}` to the clause (`!{own} | {set}`), or handle them with \
-                                   `catch`"));
+                    .hint(format!("add the errors of `{set}` to the clause (`!{joined}`), or handle them with `catch`"));
                 self.emit(d);
             }
             Some(_) => {}
@@ -630,6 +630,11 @@ impl<'p> Checker<'p> {
         let v = match &unparen(e).kind {
             ast::ExprKind::Lit(ast::Lit::Str(_)) if abort => {
                 let text = self.types.intern(TyKind::Slice { mutable: false, elem: self.common.char });
+                self.check_coerce(e, text)
+            }
+            // where the error type is inferred, a message is raised as owned text (D249)
+            ast::ExprKind::Lit(ast::Lit::Str(_)) if self.infers_error_type() => {
+                let text = self.types.intern(TyKind::Buffer(self.common.char));
                 self.check_coerce(e, text)
             }
             _ => self.check_expr(e, Expect::None),

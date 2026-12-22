@@ -327,6 +327,9 @@ impl<'p> Checker<'p> {
         if let Some(r) = self.coerce_empty_list(e, to, commit) {
             return Some(r);
         }
+        if let Some(r) = self.coerce_into_union(e, from, to, commit, allocating) {
+            return Some(r);
+        }
         let (fk, tk) = (self.types.kind(from).clone(), self.types.kind(to).clone());
         // the conversion node (only when committing)
         let mk = |this: &mut Self, kind: Coercion, expr: ExprId| -> ExprId {
@@ -366,10 +369,8 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::Freeze, e), RANK_LINK));
             }
-            // a set of variant ids into a set that holds values is not supported yet (D228)
-            (TyKind::EnumSet(_), TyKind::EnumSet(_))
-                if self.set_subset(from, to) && (self.set_holds_values(from) || !self.set_holds_values(to)) =>
-            {
+            // a set of variant ids into a set that holds values is re-wrapped by monomorphization (D249)
+            (TyKind::EnumSet(_), TyKind::EnumSet(_)) if self.set_subset(from, to) => {
                 return Some((mk(self, Coercion::SetWiden, e), RANK_WIDEN));
             }
             (TyKind::Enum { .. }, TyKind::EnumSet(_)) if self.set_subset(from, to) => {
@@ -668,7 +669,10 @@ impl<'p> Checker<'p> {
         };
         let notes = match note {
             Some(n) => vec![n.to_string()],
-            None => match self.raw_mismatch_notes(e, &fk, &tk).or_else(|| self.growable_mismatch_notes(from, to)) {
+            None => match (self.raw_mismatch_notes(e, &fk, &tk))
+                .or_else(|| self.growable_mismatch_notes(from, to))
+                .or_else(|| self.union_mismatch_notes(from, to))
+            {
                 Some(notes) => notes,
                 None => numeric_mismatch_notes(&fk, &tk),
             },

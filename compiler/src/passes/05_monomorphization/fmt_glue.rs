@@ -57,7 +57,7 @@ impl Mono<'_> {
                 w.pieces.push(Piece::Text(b")".to_vec()));
             }
             // a set holding values (D228): the value of the atom it holds
-            TyKind::Enum { def, .. } if self.wrapper_atoms.contains_key(&def) => {
+            TyKind::Enum { def, .. } if self.wrapper_members.contains_key(&def) => {
                 let arms = self.fmt_wrapped(b, recv, self_ty);
                 w.stmts.push(Stmt::Expr(arms));
             }

@@ -1,0 +1,5 @@
+//@ compile-fail: `|` combines enums here, found `[char]`
+// Unions of types other than enums are error types only (D249).
+u0 show([char] | u32 v) {}
+
+u8 main() { 0 }

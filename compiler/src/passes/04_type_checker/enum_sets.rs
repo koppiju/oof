@@ -24,9 +24,9 @@ impl<'p> Checker<'p> {
     /// The type `lhs op rhs` (written at `span`): the union or intersection of two enum set types.
     pub(super) fn lower_set_op(&mut self, op: ast::SetOp, lhs: &ast::Type, rhs: &ast::Type, span: Span) -> TyId {
         let (l, r) = (self.lower_ty(lhs), self.lower_ty(rhs));
-        let (Some(a), Some(b)) = (self.set_operand(l, lhs, op), self.set_operand(r, rhs, op)) else {
-            return self.common.error;
-        };
+        // one error for the operator: the second operand is checked once the first is fine
+        let Some(a) = self.set_operand(l, lhs, op) else { return self.common.error };
+        let Some(b) = self.set_operand(r, rhs, op) else { return self.common.error };
         let atoms = match op {
             ast::SetOp::Union => a.into_iter().chain(b).collect(),
             ast::SetOp::Intersection => {
@@ -69,6 +69,13 @@ impl<'p> Checker<'p> {
                 format!("the generic enum `{ts}` cannot be an operand of `{sym}` yet"),
                 "the variants of a generic enum have no fixed numbering in the program".to_string(),
                 "declare an enum without type parameters".to_string(),
+            ),
+            _ if op == ast::SetOp::Union => (
+                format!("`|` combines enums here, found `{ts}`"),
+                "`A | B` is a set of the variants of enums; unions of other types are error types only (D249)"
+                    .to_string(),
+                format!("use the union as an error type (`!{ts} | ..`, `Result[T, {ts} | ..]`), or wrap the value in \
+                         a variant of an enum"),
             ),
             _ => (
                 format!("`{sym}` combines enums, found `{ts}`"),
@@ -131,11 +138,14 @@ impl<'p> Checker<'p> {
         first.is_some_and(|v| self.variant_ids.ids.binary_search(v).is_ok())
     }
 
-    /// Whether `ty` is an enum set type with an enum with payloads among its atoms: its values are held as values of
-    /// their enums (monomorphization makes the set an enum with one variant per atom), not as variant ids (D228).
+    /// Whether `ty` is an enum set type with an enum with payloads among its atoms, or an error union with members
+    /// that are no enums (D249): its values are held as values of their members (monomorphization makes the set an
+    /// enum with one variant per member), not as variant ids (D228).
     pub(in crate::passes::type_checker) fn set_holds_values(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::EnumSet(EnumSetTy { atoms, .. }) => atoms.iter().any(|a| self.is_sum_type(*a)),
+            TyKind::EnumSet(EnumSetTy { atoms, values, .. }) => {
+                !values.is_empty() || atoms.iter().any(|a| self.is_sum_type(*a))
+            }
             _ => false,
         }
     }
@@ -165,13 +175,17 @@ impl<'p> Checker<'p> {
             return a;
         }
         let mut atoms = Vec::new();
+        let mut values = Vec::new();
         for ty in [a, b] {
             match self.kind_of(ty) {
                 TyKind::Enum { def, .. } => atoms.push(def),
-                _ => atoms.extend(self.set_atoms(ty)),
+                _ => {
+                    atoms.extend(self.set_atoms(ty));
+                    values.extend(self.set_values(ty));
+                }
             }
         }
-        self.set_of_atoms(atoms)
+        self.union_of(atoms, values)
     }
 
     /// Whether a value of type `ty` is written by the name of its variant (`NotFound`; `{e:#}`:
@@ -200,9 +214,15 @@ impl<'p> Checker<'p> {
     /// Whether a value of the set-like type `a` converts into `b`
     /// (`docs/language-reference/src/items/enums.md#enum-sets`): every variant of `a` is one of `b`, and if `a` is a
     /// union enum, `b` is not one of its members (D234).
+    /// For error unions (D249), the members of `a` that are no enums must be members of `b` too.
     pub(super) fn set_subset(&mut self, a: TyId, b: TyId) -> bool {
         match (self.set_variants(a), self.set_variants(b)) {
-            (Some(x), Some(y)) => x.is_subset(&y) && self.union_converts(a, b),
+            (Some(x), Some(y)) => {
+                let values_of_b = self.set_values(b);
+                x.is_subset(&y)
+                    && self.set_values(a).iter().all(|v| values_of_b.contains(v))
+                    && self.union_converts(a, b)
+            }
             _ => false,
         }
     }
@@ -237,7 +257,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// The error type of a function after `!` (`docs/language-reference/src/items/functions.md#error-clause`):
-    /// any type (D228) that stores no links (not yet supported). `None` if the clause is absent or denotes a set
+    /// any type (D228) that stores no links (not yet supported), or an error union of such types (D249). `None` if the clause is absent or denotes a set
     /// without variants (the function cannot fail), or after an error.
     pub(super) fn lower_error_type(&mut self, clause: Option<&ast::Type>) -> Option<TyId> {
         let t = clause?;
@@ -246,9 +266,12 @@ impl<'p> Checker<'p> {
         {
             return None;
         }
-        let ty = self.lower_ty(t);
+        let ty = match &t.kind {
+            ast::TypeKind::SetOp { op: ast::SetOp::Union, .. } => self.lower_error_union(t),
+            _ => self.lower_ty(t),
+        };
         match self.kind_of(ty) {
-            TyKind::EnumSet(EnumSetTy { atoms, .. }) if atoms.is_empty() => None,
+            TyKind::EnumSet(EnumSetTy { atoms, values, .. }) if atoms.is_empty() && values.is_empty() => None,
             TyKind::Error => None,
             _ if self.is_set_like(ty) => Some(ty),
             _ => self.check_error_value_type(ty, t.span).then_some(ty),
@@ -257,7 +280,7 @@ impl<'p> Checker<'p> {
 
     /// Whether `ty` can be an error type held as a value (D228): not `u0` or `never`, and (for now) without links or
     /// slices, so that an error never outlives what it links. Reports why not.
-    fn check_error_value_type(&mut self, ty: TyId, span: Span) -> bool {
+    pub(super) fn check_error_value_type(&mut self, ty: TyId, span: Span) -> bool {
         let ts = self.ty_str(ty);
         let (why, hint) = if matches!(self.kind_of(ty), TyKind::Unit | TyKind::Never) {
             ("an error must be a value that tells what went wrong", "name an enum, a struct or text, e.g. `![char]`")

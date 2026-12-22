@@ -1,0 +1,15 @@
+res first
+drop first
+1: 100
+wrap Wrap(value: 9)
+2: 100
+not found
+3: 100
+net Down
+4: 100
+5: 2
+6: 3
+dropped by catch
+drop first
+stored error
+drop first

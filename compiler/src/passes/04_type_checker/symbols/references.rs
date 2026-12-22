@@ -611,6 +611,10 @@ impl<'a> Walker<'a, '_> {
                 self.pat(hi);
             }
             ast::PatKind::Some(p) => self.pat(p),
+            ast::PatKind::Typed { ty, binding } => {
+                self.ty(ty);
+                self.pat(binding);
+            }
             ast::PatKind::Path(path) => self.pattern_path(pat.id, path),
             ast::PatKind::Variant { path, fields } => {
                 self.pattern_path(pat.id, path);

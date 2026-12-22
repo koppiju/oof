@@ -19,6 +19,7 @@ mod enum_sets;
 mod enums;
 mod exts;
 mod field_conds;
+mod error_unions;
 mod errors;
 mod generic_traits;
 mod generics;

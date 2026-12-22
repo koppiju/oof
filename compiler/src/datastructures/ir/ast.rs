@@ -819,4 +819,7 @@ pub enum PatKind {
     Tuple(Vec<Pat>),
     /// `p | q`
     Or(Vec<Pat>),
+    /// `T name`, `T mut name`, `T _`: a type pattern, matching the values of the member `T` of an error union
+    /// (D249); `binding` is a binding or `_`
+    Typed { ty: Type, binding: Box<Pat> },
 }

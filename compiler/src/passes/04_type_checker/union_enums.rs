@@ -39,7 +39,7 @@ impl<'p> Checker<'p> {
         atoms.sort();
         atoms.dedup();
         self.union_members.insert(def, members);
-        self.types.intern(TyKind::EnumSet(EnumSetTy { atoms, nominal: Some(def) }))
+        self.types.intern(TyKind::EnumSet(EnumSetTy { atoms, nominal: Some(def), values: Vec::new() }))
     }
 
     /// Warns about every alias of a union of enums (`use A | B as U`, deprecated by D234), with the fix that declares

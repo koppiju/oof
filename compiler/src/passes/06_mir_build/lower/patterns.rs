@@ -122,6 +122,7 @@ impl Builder<'_, '_> {
                     binds.extend(self.test_pat(*e, place.project(Projection::Field(i as u32)), fail));
                 }
             }
+            PatKind::Member { .. } => unreachable!("monomorphization makes type patterns variant patterns"),
             PatKind::Or(alts) => {
                 let ok = self.new_block();
                 for (k, alt) in alts.iter().enumerate() {

@@ -37,6 +37,7 @@ mod results;
 mod sequence_cmp;
 mod string_patterns;
 mod tuples;
+mod type_patterns;
 mod unpacking;
 
 use super::infer::{InferTable, beyond_float_range};

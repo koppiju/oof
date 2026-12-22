@@ -1,0 +1,13 @@
+text one
+value 0
+code 42
+value 0
+at Pos(line: 3, col: 4)
+value 0
+empty
+value 0
+parse BAD_DIGIT
+value 0
+7
+printed: one
+0

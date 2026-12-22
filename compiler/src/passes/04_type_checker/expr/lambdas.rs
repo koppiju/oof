@@ -14,7 +14,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, LocalId, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::ParamNames;
-use crate::datastructures::types::ty::{EnumSetTy, FnTy, TyId, TyKind};
+use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::body::{LambdaCx, LoopCx};
 use crate::passes::type_checker::plural;
@@ -54,7 +54,7 @@ impl<'p> Checker<'p> {
             .collect();
         let value = self.check_lambda_body(body);
         self.b.pop_scope();
-        let (ret, error_ty) = self.leave_lambda(enclosing, value, span);
+        let (ret, error_ty) = self.leave_lambda(enclosing, value);
         let params_tys = locals.iter().map(|l| self.b.local(*l).ty).collect();
         let mut fn_ty = FnTy::plain(false, params_tys, ret, error_ty);
         fn_ty.caps = caps;
@@ -158,14 +158,15 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Ends checking a lambda (at `span`) whose body is `value`: restores the state of the enclosing code and returns
+    /// Ends checking a lambda whose body is `value`: restores the state of the enclosing code and returns
     /// the lambda's return type (a body that never completes and has no `return` with a value returns `u0`) and its
-    /// error type (the expected one, or the one inferred from its errors, D228).
-    fn leave_lambda(&mut self, enclosing: Enclosing, value: ExprId, span: Span) -> (TyId, Option<TyId>) {
+    /// error type (the expected one, or the one inferred from its errors: their union, D228, D249).
+    fn leave_lambda(&mut self, enclosing: Enclosing, value: ExprId) -> (TyId, Option<TyId>) {
         let cx = std::mem::replace(&mut self.b.lambda, enclosing.lambda).expect("inside a lambda");
         let errors = std::mem::replace(&mut self.b.lambda_errors, enclosing.lambda_errors);
         let error_ty = match cx.infers_errors {
-            true => self.inferred_error_type(&errors, span),
+            // the union of the errors it forwards and raises (D249)
+            true => self.error_union_of(&errors),
             false => self.b.error_ty,
         };
         self.b.loops = enclosing.loops;
@@ -180,37 +181,16 @@ impl<'p> Checker<'p> {
         (ret, error_ty)
     }
 
-    /// The error type of a lambda that forwards and raises errors of the types `errors` (D228, without an expected
-    /// function type): the union of enum set types and enums without payloads, or the one other type they all are.
-    fn inferred_error_type(&mut self, errors: &[TyId], span: Span) -> Option<TyId> {
-        let first = *errors.first()?;
-        if errors.iter().all(|e| self.is_set_like(*e) && !self.set_holds_values(*e)) {
-            let mut atoms = Vec::new();
-            for e in errors {
-                match self.kind_of(*e) {
-                    TyKind::EnumSet(EnumSetTy { atoms: a, .. }) => atoms.extend(a),
-                    TyKind::Enum { def, .. } => atoms.push(def),
-                    _ => {}
-                }
-            }
-            return Some(self.set_of_atoms(atoms));
-        }
-        if errors.iter().all(|e| self.resolve(*e) == self.resolve(first)) {
-            return Some(first);
-        }
-        let names: Vec<String> = errors.iter().map(|e| format!("`{}`", self.ty_str(*e))).collect();
-        let d = self
-            .err(span, format!("cannot infer the error type of this lambda: it fails with {}", names.join(", ")))
-            .note("a lambda fails with the union of the enum sets it forwards and raises, or with the one other error type")
-            .hint("use the lambda where a function type with an error type is expected: `fn T (..) !E`");
-        self.emit(d);
-        None
+    /// Whether the errors raised here make the error type of the code being checked: a lambda without an expected
+    /// function type (D228), outside of spawned blocks.
+    pub(super) fn infers_error_type(&self) -> bool {
+        self.b.lambda.is_some_and(|cx| cx.infers_errors) && self.b.context_depth == 0
     }
 
     /// Records that the lambda being checked fails with errors of type `error` if it infers its error type (D228);
     /// whether it does.
     pub(super) fn record_lambda_error(&mut self, error: TyId) -> bool {
-        let infers = self.b.lambda.is_some_and(|cx| cx.infers_errors) && self.b.context_depth == 0;
+        let infers = self.infers_error_type();
         if infers {
             self.b.lambda_errors.push(error);
         }

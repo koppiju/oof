@@ -491,13 +491,13 @@ impl<'p> Checker<'p> {
         let Some(fmt) = self.lang.fmt else { return false };
         match self.kind_of(ty) {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
-            // a set holding values is written by the `Fmt` of its enums (D228)
+            // a set holding values is written by the `Fmt` of its members (D228, D249)
             TyKind::EnumSet(_) if self.set_holds_values(ty) => {
                 let atoms = self.set_atoms(ty);
-                atoms.into_iter().all(|a| {
-                    let t = self.types.intern(TyKind::Enum { def: a, args: vec![] });
-                    self.implements(t, fmt)
-                })
+                let mut members: Vec<TyId> =
+                    atoms.into_iter().map(|a| self.types.intern(TyKind::Enum { def: a, args: vec![] })).collect();
+                members.extend(self.set_values(ty));
+                members.into_iter().all(|m| self.implements(m, fmt))
             }
             TyKind::EnumSet(_) => true,
             // its address, `0x7ffc..`: formatting never reads through a raw pointer

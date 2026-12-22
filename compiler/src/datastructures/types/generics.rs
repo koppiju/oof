@@ -355,6 +355,12 @@ impl Types {
                 return self.const_expr(op, lhs, rhs).unwrap_or_else(|_| self.intern(TyKind::ConstExpr { op, lhs, rhs }));
             }
             TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|e| m(self, *e)).collect()),
+            TyKind::EnumSet(set) if !set.values.is_empty() => {
+                let mut values: Vec<TyId> = set.values.iter().map(|v| m(self, *v)).collect();
+                values.sort();
+                values.dedup();
+                TyKind::EnumSet(super::ty::EnumSetTy { values, ..set })
+            }
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
             TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: m(self, target) },
             TyKind::Buffer(t) => TyKind::Buffer(m(self, t)),
@@ -479,7 +485,8 @@ impl Types {
             TyKind::Struct { args, .. }
             | TyKind::Enum { args, .. }
             | TyKind::Ext { args, .. }
-            | TyKind::Tuple(args) => args.iter().for_each(|a| self.visit_ty(*a, f)),
+            | TyKind::Tuple(args)
+            | TyKind::EnumSet(super::ty::EnumSetTy { values: args, .. }) => args.iter().for_each(|a| self.visit_ty(*a, f)),
             TyKind::Result { ok: a, err: b } | TyKind::ConstExpr { lhs: a, rhs: b, .. } => {
                 self.visit_ty(*a, f);
                 self.visit_ty(*b, f);

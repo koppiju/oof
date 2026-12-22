@@ -70,6 +70,7 @@ mod ctors;
 mod derived;
 mod empty_list;
 mod enum_sets;
+mod error_unions;
 mod variant_ids;
 mod expr;
 mod exts;

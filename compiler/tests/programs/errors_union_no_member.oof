@@ -1,0 +1,13 @@
+//@ compile-fail: `u8` is not a member of `u32 | [char]`
+// A type pattern names a member of the error union it matches (D249).
+u32 load(u32 n) ![char] | u32 { n }
+
+u8 main() {
+    discard load(1) catch e {
+        match e {
+            u8 small => 1,
+            _ => 2,
+        }
+    }
+    0
+}

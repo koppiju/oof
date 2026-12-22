@@ -1,0 +1,5 @@
+//@ compile-fail: the type parameter `T` cannot be a member of an error union
+// A bare type parameter next to other members (D249) would be ambiguous once it is one of them.
+u32 retry[T](T t) !T | u32 { 1 }
+
+u8 main() { 0 }

@@ -138,7 +138,7 @@ fn error_types_widen_through_function_pointers_and_trait_impls() {
 }
 
 /// Sets with an enum with payloads hold values (D228): variants are matched with their payloads, widening to a
-/// larger set works between such sets, not from a set of variant ids.
+/// larger set works between such sets and from a set of variant ids (D249).
 #[test]
 fn sets_of_enums_with_payloads_hold_values() {
     let src = format!("{ENUMS}@copy enum P(At(u32 n), End)\n@copy enum Q(Closed)\nenum PQ = P | Q\n");
@@ -147,5 +147,6 @@ fn sets_of_enums_with_payloads_hold_values() {
                  u8 main() {{ PQ a = P::At(3)\n PQ | RangeErr b = a\n 0 }}"));
     err(&format!("{src}u8 f(PQ e) {{ match e {{ P::At(n) => 1, Q::Closed => 3 }} }}\nu8 main() {{ 0 }}"), "`P::End` not covered");
     err(&format!("{src}u8 f(PQ e) {{ match e {{ RangeErr::TooBig => 1, _ => 2 }} }}\nu8 main() {{ 0 }}"), "is not a variant of `PQ`");
-    err(&format!("{src}u8 main() {{ NumErr n = RangeErr::TooBig\n NumErr | P w = n\n 0 }}"), "mismatched types");
+    // a set of variant ids widens into one that holds values too (D249: re-wrapped variant by variant)
+    ok(&format!("{src}u8 main() {{ NumErr n = RangeErr::TooBig\n NumErr | P w = n\n 0 }}"));
 }

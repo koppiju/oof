@@ -6,7 +6,7 @@
 //! arms; a `match` is exhaustive if the wildcard is not useful with respect to all unguarded arms. The algorithm
 //! also produces a *witness*, a value that no arm matches, for the diagnostic.
 //!
-//! Values are classified by *constructors* ([`Ctor`]): `true`/`false`, the variants of an enum or enum set, `none`/`some`, the single constructor of a tuple type, and intervals of integers and characters. The intervals of a column are split at the
+//! Values are classified by *constructors* ([`Ctor`]): `true`/`false`, the variants of an enum or enum set, `none`/`some`, the single constructor of a tuple type, intervals of integers and characters, and the members of an error union that are no enums (D249). The intervals of a column are split at the
 //! bounds of all literal and range patterns in it, so that every piece is either inside or outside of each
 //! pattern. Types whose values patterns cannot distinguish (structs, floating point numbers, links, ...) have no
 //! finite set of constructors: only wildcards and bindings cover them.
@@ -28,6 +28,11 @@ enum Ctor {
     Tuple,
     /// the integers (or characters) `lo..=hi`
     Range(i128, i128),
+    /// the values of a member of an error union that is no enum (D249)
+    Member(TyId),
+    /// a type pattern on an enum member of an error union (D249): covers the variants of the enum; only a head of a
+    /// pattern, never a constructor of [`Checker::all_ctors`]
+    Atom(DefId),
 }
 
 impl Ctor {
@@ -99,12 +104,21 @@ impl<'p> Checker<'p> {
                 let ranges: Vec<(i128, i128)> = heads.iter().filter_map(range_of).collect();
                 split_range(&ranges, lo, hi).into_iter().find_map(|c| self.useful_ctor(&rows, c, &[], rest, ty, tys))
             }
+            // a type pattern on an enum member: useful if it is for one of the enum's variants
+            Some(atom @ Ctor::Atom(_)) => {
+                let all = self.all_ctors(ty, &heads).unwrap_or_default();
+                let covered: Vec<Ctor> = all.into_iter().filter(|c| self.ctor_covers(atom, *c)).collect();
+                covered.into_iter().find_map(|c| {
+                    let wild = vec![None; self.ctor_tys(c, ty).len()];
+                    self.useful_ctor(&rows, c, &wild, rest, ty, tys)
+                })
+            }
             Some(c) => {
                 let subs = self.sub_cells(head);
                 self.useful_ctor(&rows, c, &subs, rest, ty, tys)
             }
             None => match self.all_ctors(ty, &heads) {
-                Some(all) if all.iter().all(|c| heads.iter().any(|h| h.covers(*c))) => {
+                Some(all) if all.iter().all(|c| heads.iter().any(|h| self.ctor_covers(*h, *c))) => {
                     all.into_iter().find_map(|c| {
                         let wild = vec![None; self.ctor_tys(c, ty).len()];
                         self.useful_ctor(&rows, c, &wild, rest, ty, tys)
@@ -114,7 +128,8 @@ impl<'p> Checker<'p> {
                     let default: Vec<Row> =
                         rows.iter().filter(|r| self.head_ctor(r[0]).is_none()).map(|r| r[1..].to_vec()).collect();
                     let mut w = self.useful(default, rest.to_vec(), &tys[1..])?;
-                    let missing = all.and_then(|all| all.into_iter().find(|c| !heads.iter().any(|h| h.covers(*c))));
+                    let missing =
+                        all.and_then(|all| all.into_iter().find(|c| !heads.iter().any(|h| self.ctor_covers(*h, *c))));
                     let first = match missing {
                         Some(c) => {
                             let wild = vec!["_".to_string(); self.ctor_tys(c, ty).len()];
@@ -168,6 +183,8 @@ impl<'p> Checker<'p> {
     fn specialize(&self, row: &Row, c: Ctor, arity: usize) -> Option<Row> {
         let mut out = match self.head_ctor(row[0]) {
             None => vec![None; arity],
+            // a type pattern binds the whole value: its fields are not matched
+            Some(h @ (Ctor::Atom(_) | Ctor::Member(_))) if self.ctor_covers(h, c) => vec![None; arity],
             Some(h) if h.covers(c) => self.sub_cells(row[0]),
             Some(_) => return None,
         };
@@ -201,6 +218,22 @@ impl<'p> Checker<'p> {
             PatKind::Some(_) => Some(Ctor::Some),
             PatKind::Tuple(_) => Some(Ctor::Tuple),
             PatKind::Const(d) | PatKind::Variant { def: d, .. } => Some(Ctor::Def(*d)),
+            PatKind::Member { member, .. } => match self.types.kind(*member) {
+                TyKind::Enum { def, args } if args.is_empty() => Some(Ctor::Atom(*def)),
+                _ => Some(Ctor::Member(*member)),
+            },
+        }
+    }
+
+    /// Whether the pattern constructor `h` covers the constructor `c`: a type pattern on an enum member covers its
+    /// variants, and the member itself where the enum is a member that is no atom of the union (D249).
+    fn ctor_covers(&self, h: Ctor, c: Ctor) -> bool {
+        match (h, c) {
+            (Ctor::Atom(a), Ctor::Def(v)) => self.program.def(v).parent == Some(a),
+            (Ctor::Atom(a), Ctor::Member(t)) => {
+                matches!(self.types.kind(t), TyKind::Enum { def, args } if *def == a && args.is_empty())
+            }
+            _ => h.covers(c),
         }
     }
 
@@ -223,7 +256,10 @@ impl<'p> Checker<'p> {
             TyKind::Enum { def, .. } => {
                 Some(self.enums.get(&def)?.variants.iter().map(|v| Ctor::Def(v.def)).collect())
             }
-            TyKind::EnumSet(_) => Some(self.set_variants(ty)?.into_iter().map(Ctor::Def).collect()),
+            TyKind::EnumSet(_) => {
+                let variants = self.set_variants(ty)?.into_iter().map(Ctor::Def);
+                Some(variants.chain(self.set_values(ty).into_iter().map(Ctor::Member)).collect())
+            }
             TyKind::Optional(_) => Some(vec![Ctor::None, Ctor::Some]),
             TyKind::Tuple(_) => Some(vec![Ctor::Tuple]),
             TyKind::Int(it) => {
@@ -267,6 +303,8 @@ impl<'p> Checker<'p> {
                 if fields.is_empty() { name } else { format!("{}({})", name, fields.join(", ")) }
             }
             Ctor::Def(d) => self.variant_str(d),
+            Ctor::Member(t) => format!("{} _", self.ty_str(t)),
+            Ctor::Atom(a) => format!("{} _", self.program.def(a).name),
         }
     }
 }

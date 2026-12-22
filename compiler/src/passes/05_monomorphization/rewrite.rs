@@ -27,6 +27,7 @@ impl Mono<'_> {
             body.pats[i].ty = ty;
             match &mut body.pats[i].kind {
                 PatKind::Const(d) | PatKind::Variant { def: d, .. } => *d = self.instance_variant(*d, ty),
+                PatKind::Member { member, .. } => *member = self.concrete(*member, args),
                 _ => {}
             }
             self.wrap_set_pattern(body, PatId(i as u32));

@@ -192,17 +192,28 @@ impl FnTy {
 /// A *union enum* (`enum X = A | B`, D234) is the nominal form: the same atoms and the same representation, but a
 /// type of its own (`nominal` is its declaration), so it is distinct from the structural set `A | B` and from every
 /// other union enum with the same members.
+///
+/// An *error union* (D249, `docs/language-reference/src/errors.md#error-unions`) also has members that are no enums,
+/// its `values` (`![char] | u32 | ParseErr`): a value of such a set is a value of one of its members, held like a
+/// set that holds the values of enums with payloads (monomorphization makes it an enum with one variant per member).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EnumSetTy {
     pub atoms: Vec<DefId>,
     /// the declaration of a union enum; `None` for a structural set type
     pub nominal: Option<DefId>,
+    /// the members that are no enums (sorted, without duplicates; empty unless the set is an error union)
+    pub values: Vec<TyId>,
 }
 
 impl EnumSetTy {
     /// The structural set type of the `atoms` (sorted, without duplicates).
     pub fn of(atoms: Vec<DefId>) -> Self {
-        EnumSetTy { atoms, nominal: None }
+        EnumSetTy { atoms, nominal: None, values: Vec::new() }
+    }
+
+    /// The error union of the enums `atoms` and the other types `values` (each sorted, without duplicates).
+    pub fn union(atoms: Vec<DefId>, values: Vec<TyId>) -> Self {
+        EnumSetTy { atoms, nominal: None, values }
     }
 }
 

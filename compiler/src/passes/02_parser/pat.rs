@@ -28,6 +28,9 @@ impl Parser {
 
     fn alternative(&mut self) -> PResult<Pat> {
         let lo = self.span().lo;
+        if self.at_type_pattern() {
+            return self.type_pattern();
+        }
         match self.peek().clone() {
             TokenKind::Ident(name) if name == "_" => {
                 let span = self.bump();
@@ -50,6 +53,11 @@ impl Parser {
                 if self.at(Punct::LParen) {
                     let fields = self.variant_sub_patterns()?;
                     Ok(mk(PatKind::Variant { path, fields }, self.span_from(lo)))
+                } else if self.at_ident() || self.at_kw(Keyword::Mut) {
+                    // `io::IoErr e`: a type pattern naming the type by a path
+                    let ty = ast::Type { span: path.span, kind: ast::TypeKind::Path { path, args: vec![] } };
+                    let binding = Box::new(self.type_pattern_binding()?);
+                    Ok(mk(PatKind::Typed { ty, binding }, self.span_from(lo)))
                 } else {
                     Ok(mk(PatKind::Path(path), self.span_from(lo)))
                 }
@@ -101,6 +109,38 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// Whether a type pattern (`T name`, D249) starts here: a type in brackets (`[char] msg`), or a name followed
+    /// by a name, `mut`, `_` or type arguments (`u32 n`, `Box[T] b`), which no other pattern starts with.
+    fn at_type_pattern(&self) -> bool {
+        match self.peek() {
+            TokenKind::Punct(Punct::LBracket) => true,
+            TokenKind::Ident(name) if name != "_" => {
+                matches!(self.peek_at(1), TokenKind::Ident(_) | TokenKind::Keyword(Keyword::Mut))
+                    || self.nth_is(1, Punct::LBracket)
+            }
+            _ => false,
+        }
+    }
+
+    /// `type binding`: a type pattern (D249).
+    fn type_pattern(&mut self) -> PResult<Pat> {
+        let lo = self.span().lo;
+        let ty = self.unary_ty()?;
+        let binding = Box::new(self.type_pattern_binding()?);
+        Ok(mk(PatKind::Typed { ty, binding }, self.span_from(lo)))
+    }
+
+    /// The binding of a type pattern: `name`, `mut name` or `_`.
+    fn type_pattern_binding(&mut self) -> PResult<Pat> {
+        let lo = self.span().lo;
+        let is_mut = self.eat_kw(Keyword::Mut);
+        let name = self.expect_ident()?;
+        if name.name == "_" && !is_mut {
+            return Ok(mk(PatKind::Wild, name.span));
+        }
+        Ok(mk(PatKind::Binding { is_mut, name }, self.span_from(lo)))
     }
 
     /// The sub-patterns of a variant or tuple pattern: `( p, q, .. )`.

@@ -1,0 +1,15 @@
+//@ compile-fail: non-exhaustive match: `u32 _` not covered
+// A `match` on an error union (D249) must cover every member and every variant of its enum members.
+u32 load(u32 n) ![char] | u32 {
+    if n == 1 { oof "one" }
+    n
+}
+
+u8 main() {
+    discard load(1) catch e {
+        match e {
+            [char] msg => 1,
+        }
+    }
+    0
+}
