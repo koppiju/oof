@@ -12,11 +12,12 @@
 //! **Files:** `places` (addresses of places), `operands` (reading and writing values, constants, links, slices,
 //! optionals), `rvalues` (assignments), `arith` (operators and casts), `calls` (calls, returns, the entry), `drops`
 //! (destruction), `intrinsics` (printing, growable arrays, `replace`, `swap`), `format` (the runtime's formatting of
-//! numbers), `checks` (runtime operations and check failures).
+//! numbers), `cix` (the `cix` intrinsics), `checks` (runtime operations and check failures).
 
 mod arith;
 mod calls;
 mod checks;
+mod cix;
 mod drops;
 mod format;
 mod intrinsics;

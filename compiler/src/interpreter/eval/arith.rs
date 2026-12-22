@@ -83,7 +83,7 @@ impl<'a> Machine<'a> {
     }
 
     /// `a op b` on integers of type `ty` (`bty`: the type of a shift amount), checked if `span` is given.
-    fn int_op(&self, op: BinOp, a: u64, b: u64, ty: ScalarTy, bty: ScalarTy, span: Option<Span>) -> Run<Option<u64>> {
+    pub(super) fn int_op(&self, op: BinOp, a: u64, b: u64, ty: ScalarTy, bty: ScalarTy, span: Option<Span>) -> Run<Option<u64>> {
         let (x, y) = (int_value(a, ty), int_value(b, ty));
         let wrap = |v: i128| truncate(v as u64, ty);
         let fail = |m: &Self, msg: &str| match span {
@@ -310,7 +310,7 @@ impl<'a> Machine<'a> {
 }
 
 /// The exact result of `x op y` (`Add`, `Sub` or `Mul`), if it fits into an `i128`.
-fn exact(op: BinOp, x: i128, y: i128) -> Option<i128> {
+pub(super) fn exact(op: BinOp, x: i128, y: i128) -> Option<i128> {
     match op {
         BinOp::Add => x.checked_add(y),
         BinOp::Sub => x.checked_sub(y),

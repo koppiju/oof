@@ -39,6 +39,11 @@ impl ScalarTy {
     pub fn is_float(self) -> bool {
         self.class == Class::Float
     }
+
+    /// The number of value bits (1 for `u1`).
+    pub fn bits(self) -> u32 {
+        if self.class == Class::Bool { 1 } else { self.size as u32 * 8 }
+    }
 }
 
 /// A part of an aggregate whose offset is cached.

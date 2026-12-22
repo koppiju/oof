@@ -47,7 +47,7 @@ impl<'a> Machine<'a> {
             // MIR construction lowers them to tests of checks (runtime operations); `ignore` to a leak
             Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked | Intrinsic::Ignore => Ok(()),
             Intrinsic::Join | Intrinsic::Cancel => Err(self.unsupported("waiting for a task (`join`, `cancel`)")),
-            Intrinsic::Cix(call) => Err(self.unsupported(&format!("the `cix` intrinsic `{}`", call.op.spec().name))),
+            Intrinsic::Cix(call) => self.cix(call, args, dest),
         }
     }
 
