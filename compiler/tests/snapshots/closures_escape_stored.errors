@@ -1,0 +1,20 @@
+Error: a closure cannot be stored: it could be called after the variables it captures are gone
+    ╭─[ tests/programs/closures_escape_stored.oof:9:17 ]
+    │
+  9 │     h := Holder(f)
+    │                 ┬  
+    │                 ╰── a closure cannot be stored: it could be called after the variables it captures are gone
+    │ 
+ 15 │     keep(() => n +%= 1)
+    │     ─────────┬─┬───────  
+    │              ╰─────────── the closure is passed to `keep` here
+    │                │         
+    │                ╰───────── it captures `n` here
+    │                │         
+    │                ╰───────── the closure is written here
+    │ 
+    │ Help: pass the captured values as parameters of the lambda instead, then it captures nothing
+    │ 
+    │ Note: a lambda that uses variables of the enclosing function is a closure: it takes them at every call, so it can only be called while they exist — called directly, or passed to a function that only calls it or passes it on (D169)
+────╯
+

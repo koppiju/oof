@@ -1,0 +1,16 @@
+//@ compile-fail: use of moved value `item`
+// A closure that moves a captured value takes it at its call, so a second call uses the moved value (D169).
+use std.io
+
+struct Item(u32 v)
+
+u8 main() {
+    item := new Item(42)
+    show := () => {
+        it := item
+        io::println(f"item {it.v}")
+    }
+    show()
+    show()
+    0
+}

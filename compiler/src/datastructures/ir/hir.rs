@@ -488,6 +488,11 @@ pub enum ExprKind {
     /// of the enclosing body; the expression has a function pointer type. Replaced by [`ExprKind::FnRef`] to a function
     /// of its own before MIR construction (`mir_build::lambdas`).
     Lambda { params: Vec<LocalId>, body: ExprId },
+    /// a capturing lambda after lambda lifting (D169): the lifted function `func` applied to the lambda's arguments
+    /// followed by `captures`, the values of the enclosing body it uses (a link `&x` / `&mut x`, a copy or a moved
+    /// value), which are taken anew at every call. Replaced before MIR construction (`mir_build::closures`): its
+    /// calls become direct calls of `func`, and the functions it is passed to are specialized for it.
+    Closure { func: DefId, captures: Vec<ExprId> },
     /// `sizeof(T)`, of type `usize`
     SizeOf(TyId),
 
@@ -578,6 +583,7 @@ impl ExprKind {
             ExprKind::List(xs)
             | ExprKind::Tuple(xs)
             | ExprKind::Call { args: xs, .. }
+            | ExprKind::Closure { captures: xs, .. }
             | ExprKind::StructInit { fields: xs, .. }
             | ExprKind::VariantInit { fields: xs, .. }
             | ExprKind::Intrinsic { args: xs, .. } => xs.iter_mut().for_each(e),
@@ -730,6 +736,7 @@ impl ExprKind {
             | ExprKind::Coerce { .. }
             | ExprKind::Call { .. }
             | ExprKind::CallIndirect { .. }
+            | ExprKind::Closure { .. }
             | ExprKind::StructInit { .. }
             | ExprKind::Tuple(_)
             | ExprKind::VariantInit { .. }

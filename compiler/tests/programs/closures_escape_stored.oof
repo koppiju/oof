@@ -1,0 +1,17 @@
+//@ compile-fail: a closure cannot be stored: it could be called after the variables it captures are gone
+// A parameter of function type is non-escaping if the function only calls it and passes it on (D169): `keep`
+// stores its parameter in a struct, so a closure cannot be passed to it. The error labels the store, the call that
+// passed the closure, the closure and what it captures.
+@copy
+struct Holder(fn u0 () f)
+
+u0 keep(fn u0 () f) {
+    h := Holder(f)
+    (h.f)()
+}
+
+u8 main() {
+    mut n := 0u32
+    keep(() => n +%= 1)
+    n as u8
+}

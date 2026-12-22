@@ -1,0 +1,16 @@
+//@ run
+//@ report: `v` is a variable of the enclosing code that `main::lambda#1` captures, so it has no precondition
+// A runtime check in a closure that a precondition on a captured variable would remove: captured variables have no
+// signature to write a precondition in, so the advice is to test the condition in the lambda (D169).
+use std.io
+
+u32 first(fn u32 () get) {
+    get()
+}
+
+u8 main() {
+    mut v := new [1u32, 2, 3]
+    v.push(4)
+    io::println(f"{first(() => v[0])}")
+    0
+}

@@ -698,7 +698,7 @@ impl Checker<'_> {
     }
 
     /// The local `name` (written as `e`) that a condition in a body reads, as an argument of the condition: the
-    /// reading expression is checked like a use of the name (a lambda cannot capture it) and added to `reads` once.
+    /// reading expression is checked like a use of the name (a condition in a lambda cannot read a local of the enclosing code) and added to `reads` once.
     /// `None` if no local of that name is visible.
     fn claim_read(
         &mut self,
@@ -708,7 +708,7 @@ impl Checker<'_> {
     ) -> Option<Lowered<(TermBase, Vec<TermStep>, TyId)>> {
         let l = if name == "this" { self.b.this_local } else { self.b.lookup(name) }?;
         if self.b.is_capture(l) {
-            self.capture_error(name, e.span, e.id);
+            self.condition_capture_error(name, e.span, e.id);
             return Some(Err(Reported));
         }
         if let Some(i) = reads.borrow().iter().position(|r| r.local == l) {

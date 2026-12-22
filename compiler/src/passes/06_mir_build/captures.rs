@@ -1,6 +1,9 @@
-//! How a `context` block uses the locals of the enclosing body, and how the function lifted from it receives them
-//! ([`capture_parameter`]) (`docs/language-reference/src/concurrency.md`, "What a context may
-//! use"), decided from the uses in its HIR:
+//! How a `context` block or a capturing lambda uses the locals of the enclosing body, decided from the uses in its
+//! HIR, and how a lifted function receives them ([`capture_parameter`]).
+//!
+//! # Contexts
+//!
+//! (`docs/language-reference/src/concurrency.md`, "What a context may use")
 //!
 //! | uses inside the block | capture |
 //! |---|---|
@@ -23,6 +26,16 @@
 //! targets and the targets of `lock`/`for x in &..` are places. A link value used by the block (also the
 //! one dereferenced by `*l` and `l.f`) is a copy of the link, which is only allowed for links to shared-mutable
 //! storage: a copied link would let the context reach storage of the enclosing code that no view protects.
+//!
+//! # Closures (D169)
+//!
+//! A closure (`docs/language-reference/src/expr/lambdas.md`, "Captures") runs on the thread that calls it, while the
+//! enclosing code waits, and it takes its captures anew at every call. So the rules for contexts that protect
+//! concurrent code do not apply. A closure uses the variables themselves, not copies: every variable it reads or
+//! writes in place is captured by link (`&x`, or `&mut x` if it is written), also a copy value. Only a variable
+//! that cannot change is copied — an immutable variable holding a number, a `bool`, a `char`, a link or a function
+//! pointer — and a moved value is moved. `sync` variables cannot be captured (they are accessed through `lock`
+//! blocks of their own).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -34,6 +47,15 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::sigs::{ParamSig, Typed};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
+
+/// What captures the locals: the rules differ (see the module documentation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Capturer {
+    /// a `context` block, which runs concurrently with the enclosing code
+    Context,
+    /// a capturing lambda, which runs when it is called
+    Closure,
+}
 
 /// How an expression is used by its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +75,8 @@ enum Use {
 pub(crate) struct Captured {
     pub local: LocalId,
     pub mode: CaptureMode,
+    /// the use that decided the mode
+    pub span: Span,
 }
 
 /// A use of a local of the enclosing body that a context cannot make, with the reason and a fix.
@@ -66,12 +90,15 @@ pub(crate) struct BadCapture {
     pub hint: String,
 }
 
-/// The locals of `body` (declared outside of the context block `root`) that the block uses, in the order of the
-/// locals, with their capture modes.
-pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId) -> Result<Vec<Captured>, BadCapture> {
+/// The locals of `body` (declared outside of `root`, a context block or a lambda) that `root` uses, in the order of
+/// the locals, with their capture modes.
+pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId, capturer: Capturer) -> Result<Vec<Captured>, BadCapture> {
     let mut c = Classifier { tcx, body, inner: HashSet::new(), uses: BTreeMap::new(), copy_writes: BTreeMap::new() };
     c.declared_inside(root);
     c.walk(root, Use::Value);
+    if capturer == Capturer::Closure {
+        return closure_captures(tcx, body, c.uses, &c.copy_writes);
+    }
     let mut out = Vec::new();
     for (local, (mut mode, span)) in c.uses {
         if let Some(write) = c.copy_writes.get(&local) {
@@ -103,9 +130,60 @@ pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId) -> Result<Vec<Capt
                 });
             }
         }
-        out.push(Captured { local, mode });
+        out.push(Captured { local, mode, span });
     }
     Ok(out)
+}
+
+/// The captures of a lambda from the strongest use of each local (`uses`) and the writes in place to copy values
+/// (`copy_writes`): a written copy value is captured by `&mut` link, so that the write changes the variable itself.
+fn closure_captures(
+    tcx: &TyCx,
+    body: &Body,
+    uses: BTreeMap<LocalId, (CaptureMode, Span)>,
+    copy_writes: &BTreeMap<LocalId, Span>,
+) -> Result<Vec<Captured>, BadCapture> {
+    let mut out = Vec::new();
+    for (local, (mut mode, span)) in uses {
+        if mode == CaptureMode::Sync {
+            return Err(sync_in_closure(body, local, span));
+        }
+        if copy_writes.contains_key(&local) {
+            mode = CaptureMode::Write;
+        } else if mode == CaptureMode::Copy && !copied_by_closures(tcx, body.local(local)) {
+            mode = CaptureMode::Read;
+        }
+        out.push(Captured { local, mode, span });
+    }
+    Ok(out)
+}
+
+/// Whether a closure that reads the local `decl` copies it: the local cannot change, and its value is a small
+/// scalar, a link or a function pointer (a copy is as good as a link to it, and cheaper).
+fn copied_by_closures(tcx: &TyCx, decl: &hir::LocalDecl) -> bool {
+    let scalar = matches!(
+        tcx.kind(decl.ty),
+        TyKind::Bool
+            | TyKind::Char
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::EnumSet(_)
+            | TyKind::Link { .. }
+            | TyKind::Fn(_)
+    );
+    scalar && !decl.mutable
+}
+
+/// The error for a use at `span` of the shared-mutable variable `local` in a lambda.
+fn sync_in_closure(body: &Body, local: LocalId, span: Span) -> BadCapture {
+    let decl = body.local(local);
+    BadCapture {
+        span,
+        msg: format!("a lambda cannot capture the shared-mutable variable `{}`", decl.name),
+        decl: (decl.span, format!("`{}` is declared `sync` here", decl.name)),
+        why: "a `sync` variable is only accessed in `lock` blocks, and a lambda captures variables as plain links",
+        hint: format!("pass a link to it as a parameter of the lambda: `(&sync T {0}) => ..`", decl.name),
+    }
 }
 
 /// The error for a write at `span` to the copy value `local`, which the context captures by value (D95).
@@ -414,7 +492,7 @@ fn rank(m: CaptureMode) -> u8 {
     }
 }
 
-/// Turns the parameter `local` of a lifted body (a context block), captured with `mode`, into a parameter
+/// Turns the parameter `local` of a lifted body (a context block or a lambda), captured with `mode`, into a parameter
 /// of the type it is passed with (a link for captures by link, whose uses then go through the link); returns its
 /// signature.
 pub(crate) fn capture_parameter(body: &mut hir::Body, local: LocalId, mode: CaptureMode, typed: &mut Typed) -> ParamSig {

@@ -23,7 +23,7 @@ mod structured;
 
 use std::collections::VecDeque;
 
-use super::captures::{self, capture_parameter};
+use super::captures::{self, Capturer, capture_parameter};
 use crate::datastructures::ir::hir::{Capture, ExprId, ExprKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{ParamSig, Typed};
@@ -107,7 +107,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     let module = def_module(program, def);
     let body = &typed.bodies[&def];
     let ExprKind::Context { body: inner, executor } = body.expr(ctx).kind else { unreachable!("not a context block") };
-    let captured = captures::classify(&TyCx::new(program, typed), body, inner)
+    let captured = captures::classify(&TyCx::new(program, typed), body, inner, Capturer::Context)
         .map_err(|b| {
             Diag::error(module, b.span, b.msg)
                 .local_label(b.decl.0, b.decl.1)

@@ -48,8 +48,8 @@ impl LoopCx {
 /// The innermost lambda around the code being checked (`expr/lambdas.rs`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LambdaCx {
-    /// the first local of the lambda: the locals before it belong to the enclosing code, which a lambda cannot
-    /// capture
+    /// the first local of the lambda: the locals before it belong to the enclosing code, whose uses are captures
+    /// (D169)
     pub first_local: usize,
     /// the return type: the one of the expected function type, or else the type of the first `return` operand
     /// (`None`: not known yet)
@@ -221,7 +221,7 @@ impl BodyCx {
         self.scopes.iter().rev().find_map(|s| s.get(name).copied())
     }
 
-    /// Whether `l` is a local of the code around the innermost enclosing lambda, which the lambda cannot use.
+    /// Whether `l` is a local of the code around the innermost enclosing lambda: a use of it is a capture.
     pub(super) fn is_capture(&self, l: LocalId) -> bool {
         self.lambda.is_some_and(|cx| (l.0 as usize) < cx.first_local)
     }
@@ -324,8 +324,8 @@ impl<'p> Checker<'p> {
         self.b.declare(name, local);
     }
 
-    /// The local or parameter named `name` that is visible here (not one of the code around a lambda, which the
-    /// lambda cannot use).
+    /// The local or parameter named `name` that is visible here and belongs to the innermost lambda or function (a
+    /// local of the code around a lambda may be shadowed in the lambda).
     pub(super) fn visible_local(&self, name: &str) -> Option<LocalId> {
         self.b.lookup(name).filter(|l| !self.b.is_capture(*l) && self.b.local(*l).kind != hir::LocalKind::This)
     }

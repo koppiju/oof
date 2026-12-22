@@ -10,8 +10,9 @@
 //!
 //! **Phases** (see [`build`] and `.agent/notes/mir-lowering.md`):
 //! 0. lifting ([`lift`], run by the driver before [`build`], HIR → HIR): every lambda becomes a function of its
-//!    own, referred to by [`hir::ExprKind::FnRef`] ([`lambdas`]), then every `context` block becomes a function of its
-//!    own, started by [`hir::ExprKind::Spawn`] ([`contexts`]);
+//!    own, referred to by [`hir::ExprKind::FnRef`] or, if it captures locals, by [`hir::ExprKind::Closure`]
+//!    ([`lambdas`]); closures are then removed by specializing the functions they are passed to ([`closures`]); then
+//!    every `context` block becomes a function of its own, started by [`hir::ExprKind::Spawn`] ([`contexts`]);
 //! 1. lowering of all bodies ([`lower`]): HIR → control-flow graph. Scope exits are emitted as unelaborated
 //!    `DestroyGroup { check: None }` statements listing every local of the exited scopes (reverse declaration
 //!    order); overwrites of values that need destruction are preceded by a `Drop(place)` marker. Runtime
@@ -35,7 +36,9 @@
 //!
 //! **Files:**
 //! - `lambdas.rs`: lambda lifting,
-//! - `captures.rs`: how a `context` block uses the locals of the enclosing body,
+//! - `captures.rs`: how a `context` block or a capturing lambda uses the locals of the enclosing body,
+//! - `closures.rs`: closure specialization, with the sub-modules in `closures/`: `rewrite` (one body), `instances`
+//!   (specialized functions) and `escapes` (the errors for closures that escape),
 //! - `init_order.rs`: the initialization order of the globals with run-time initializers (D103),
 //! - `contexts.rs`: context lifting, with the sub-modules in `contexts/`: `structured` (structured contexts) and
 //!   `storage` (links and futures in shared-mutable storage and globals),
@@ -56,6 +59,7 @@
 
 mod captures;
 mod cfg;
+mod closures;
 mod contexts;
 mod elaborate;
 mod freers;
@@ -101,12 +105,15 @@ pub struct MirOutput {
     pub error_releases: Vec<mir::ErrorRelease>,
 }
 
-/// Phase 0 (HIR → HIR, before [`build`]): lifts every lambda, then every `context` block, into a function of its
-/// own. Returns the errors of context lifting (see [`contexts::lift`]) and of the initialization order of the
-/// globals ([`init_order`], which needs the lifted bodies).
+/// Phase 0 (HIR → HIR, before [`build`]): lifts every lambda into a function of its own, specializes the functions
+/// closures are passed to, then lifts every `context` block. Returns the errors of lambda lifting (captures a lambda
+/// cannot make), of closure specialization (closures that escape, see [`closures`]), of context lifting (see
+/// [`contexts::lift`]) and of the initialization order of the globals ([`init_order`], which needs the lifted
+/// bodies).
 pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
-    lambdas::lift(program, typed);
-    let mut diags = contexts::lift(program, typed);
+    let mut diags = lambdas::lift(program, typed);
+    diags.extend(closures::specialize(program, typed));
+    diags.extend(contexts::lift(program, typed));
     diags.extend(init_order::check(program, typed));
     // hybrid borrow checking hands a thread-local global down as a link (`hbc::lifetime::thread_locals`): the type
     // of that link exists even if the program never writes it

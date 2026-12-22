@@ -29,6 +29,8 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::successors_mut;
+use crate::datastructures::ir::hir::is_source_name;
+use crate::datastructures::span::Span;
 use crate::utils::items::item_path;
 
 /// What the report says about a residual check where the analysis shows the cause (D87): why it is not proven (the
@@ -241,6 +243,9 @@ pub(crate) fn suggestion(rel: &TypeRel, body: &Body, c: &Candidate, cond: &str, 
     let decl = body.local(c.param);
     let name = decl.name.clone().unwrap_or_default();
     let function = item_path(rel.tcx.program, body.owner);
+    if is_capture(rel.tcx.program.def(body.owner).span, decl, &name) {
+        return capture_suggestion(&name, &function, cond);
+    }
     let ty = rel.name(decl.ty);
     let source = &rel.tcx.program.module(rel.tcx.def_module(body.owner)).source;
     let declared = source.get(decl.span.lo..decl.span.hi) == Some(name.as_str());
@@ -260,6 +265,26 @@ pub(crate) fn suggestion(rel: &TypeRel, body: &Body, c: &Candidate, cond: &str, 
          it where they call `{function}`. {alternative}"
     );
     Remedy { hint: hint.trim_end().to_string(), insertion: declared.then_some(insertion) }
+}
+
+/// Whether the parameter `decl` (named `name`) of the function declared at `item` is no parameter written in its
+/// signature but a variable of the enclosing code that a closure or a task captures (declared before the lambda or
+/// block the function is lifted from), or a capture an instance for a closure takes (named `f.v` after the closure
+/// parameter `f`, D169).
+fn is_capture(item: Span, decl: &LocalDecl, name: &str) -> bool {
+    !is_source_name(name) || decl.span.lo < item.lo
+}
+
+/// The advice for a check that a precondition on the captured variable `name` of `function` would remove: such a
+/// variable has no signature to write the precondition in, so the code that uses it tests the condition.
+fn capture_suggestion(name: &str, function: &str, cond: &str) -> Remedy {
+    let variable = name.rsplit('.').next().unwrap_or(name);
+    let hint = format!(
+        "`{variable}` is a variable of the enclosing code that `{function}` captures, so it has no precondition: test \
+         `{cond}` in the lambda before the operation (`if {cond} {{ .. }}`) and skip it otherwise, or pass the value \
+         as a parameter of the lambda and give that parameter the precondition"
+    );
+    Remedy { hint, insertion: None }
 }
 
 /// The condition written after a parameter name that ends at `at` (`: i < a.len` in `usize i: i < a.len, ..`), with

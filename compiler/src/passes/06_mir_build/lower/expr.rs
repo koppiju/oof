@@ -30,6 +30,10 @@ impl Builder<'_, '_> {
             ExprKind::Lambda { .. } => {
                 self.internal_error("a lambda was not lifted before MIR construction", "run `mir_build::lift` first")
             }
+            ExprKind::Closure { .. } => {
+                let what = "a closure was not specialized before MIR construction";
+                self.internal_error(what, "run `mir_build::lift` first")
+            }
             ExprKind::Spawn { func, captures, executor } => self.spawn_into(dest, *func, captures, *executor),
             ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),
             ExprKind::Loop { body, invariant, measure } => {

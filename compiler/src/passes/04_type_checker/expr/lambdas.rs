@@ -1,9 +1,10 @@
 //! Lambdas `(params) => body` (`docs/language-reference/src/expr/lambdas.md`).
 //!
 //! A lambda is checked as part of the enclosing body: its parameters and locals are locals of that body, and
-//! `mir_build::lambdas` lifts it into a function of its own before MIR construction. A lambda captures nothing:
-//! the locals of the enclosing code (including `this`) are out of reach, and so are its loops, its error type and its
-//! `unsafe` context. Parameter types and the return type come from the expected function type `fn R (A1, ..)` if
+//! `mir_build::lambdas` lifts it into a function of its own before MIR construction. A lambda may use the locals of
+//! the enclosing code (including `this`): it captures them (D169; `mir_build::captures` decides how, and
+//! `mir_build::closures` checks that such a closure does not escape). The loops, the error type and the `unsafe`
+//! context of the enclosing code are out of reach. Parameter types and the return type come from the expected function type `fn R (A1, ..)` if
 //! there is one; otherwise the parameters need types and the return type is inferred from the body and the `return`
 //! operands. A lambda checked against a function type with preconditions has them too (D86): they are facts in its
 //! body.
@@ -193,12 +194,12 @@ impl<'p> Checker<'p> {
         v
     }
 
-    /// Reports the use of `name`, a local of the code around a lambda, inside the lambda.
-    pub(crate) fn capture_error(&mut self, name: &str, span: Span, origin: ast::NodeId) -> ExprId {
+    /// Reports the use of `name`, a local of the code around a lambda, in a condition inside the lambda.
+    pub(crate) fn condition_capture_error(&mut self, name: &str, span: Span, origin: ast::NodeId) -> ExprId {
         let d = self
-            .err(span, format!("a lambda cannot capture `{}` from the enclosing code", name))
-            .note("lambdas capture nothing: they are plain functions without an environment")
-            .hint("pass the value as a parameter of the lambda");
+            .err(span, format!("a condition in a lambda cannot read `{}` of the enclosing code", name))
+            .note("the conditions in a lambda are proven about the lambda's own parameters and variables")
+            .hint(format!("copy the value into a variable of the lambda first: `v := {name}`, then use `v`"));
         self.reject(d, origin)
     }
 }

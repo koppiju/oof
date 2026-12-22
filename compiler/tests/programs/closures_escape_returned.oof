@@ -1,0 +1,10 @@
+//@ compile-fail: a closure cannot be returned: it would outlive the variables it captures
+// A closure links to variables of the function that writes it (D169), so it cannot be returned from it.
+fn u32 () make(u32 k) {
+    (() => k)
+}
+
+u8 main() {
+    f := make(3)
+    f() as u8
+}

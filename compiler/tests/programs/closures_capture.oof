@@ -1,0 +1,156 @@
+//@ run
+//@ report: 0 bookkeeping operations
+// Closures (D169): lambdas that use variables of the enclosing function, called directly and passed to functions
+// that call them or pass them on. Reads capture by link, writes by mutable link (also of copy values), moved values
+// by move; methods capture `this`; recursion, generic functions, closures capturing closures and fallible closures.
+use std.io
+
+@copy
+struct Counter(u32 n)
+
+impl Counter {
+    u0 mut.add_all([]u32 xs) {
+        each(xs, (x) => this.n += x)
+    }
+}
+
+struct Item(u32 v)
+
+u0 each([]u32 xs, fn u0 (u32) f) {
+    for x in xs {
+        f(x)
+    }
+}
+
+u32 count([]u32 xs, fn u1 (u32) keep) {
+    mut n := 0u32
+    for x in xs {
+        if keep(x) {
+            n += 1
+        }
+    }
+    n
+}
+
+u0 twice(fn u0 () f) {
+    f()
+    f()
+}
+
+// passes its closure parameter on, directly and wrapped in a closure of its own
+u0 each_twice([]u32 xs, fn u0 (u32) f) {
+    each(xs, f)
+    each(xs, (x) => f(x * 10))
+}
+
+// recursion with the closure parameter passed on unchanged: one instance
+u0 countdown(u32 k, fn u0 (u32) f) {
+    if k == 0 {
+        return
+    }
+    f(k)
+    countdown(k - 1, f)
+}
+
+T apply[T](T x, fn T (T) f) {
+    f(x)
+}
+
+u32 digit(char c) !u8 {
+    if c < '0' || c > '9' {
+        oof 1u8
+    }
+    (c as u8 - '0' as u8) as u32
+}
+
+u32 sum_digits([]char cs, fn u32 (char) !u8 to_digit) !u8 {
+    mut s := 0u32
+    for c in cs {
+        s +%= to_digit(c)!
+    }
+    s
+}
+
+u8 main() {
+    [u32; 5] xs = [3, 1, 4, 1, 5]
+    limit := 2u32
+    io::println(f"big {count(&xs, (x) => x > limit)}")
+
+    mut sum := 0u32
+    each(&xs, (x) => sum +%= x)
+    io::println(f"sum {sum}")
+
+    mut calls := 0u32
+    inc := () => calls +%= 1
+    inc()
+    twice(inc)
+    io::println(f"calls {calls}")
+
+    mut total := 0u32
+    each_twice(&xs, (x) => total +%= x)
+    io::println(f"total {total}")
+
+    mut c := Counter(0)
+    c.add_all(&xs)
+    io::println(f"counter {c.n}")
+
+    mut seen := 0u32
+    countdown(4, (k) => seen = seen *% 10 +% k)
+    io::println(f"seen {seen}")
+
+    offset := 7u32
+    io::println(f"apply {apply(5u32, (x) => x +% offset)}")
+
+    // a closure capturing a closure
+    mut hits := 0u32
+    hit := () => hits +%= 1
+    both := (u32 x) => {
+        hit()
+        hit()
+        x
+    }
+    each(&xs, (x) => discard(both(x)))
+    io::println(f"hits {hits}")
+    // a closure sees the writes of the closures it calls
+    after := () => {
+        hit()
+        hits
+    }
+    io::println(f"after {after()}")
+
+    // a closure that moves a captured value, called once
+    item := new Item(42)
+    show := () => {
+        it := item
+        io::println(f"item {it.v}")
+    }
+    show()
+
+    // a closure capturing a closure that moves a value, called once
+    other := new Item(7)
+    eat := () => {
+        it := other
+        io::println(f"other {it.v}")
+    }
+    outer := () => eat()
+    outer()
+
+    // a fallible closure
+    mut twos := 0u32
+    [char; 3] ds = ['1', '2', '3']
+    r := sum_digits(&ds, (ch) => {
+        if ch == '2' {
+            twos +%= 1
+        }
+        digit(ch)!
+    }) catch { 99 }
+    io::println(f"digits {r} twos {twos}")
+
+    // the closure sees the variable as it is at each call
+    mut level := 1u32
+    show_level := () => io::println(f"level {level}")
+    show_level()
+    level = 2
+    show_level()
+    0
+}

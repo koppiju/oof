@@ -1,0 +1,19 @@
+//@ compile-fail: use of moved value `item`
+// A closure that captures a closure moving a value takes the value at its own call (D169): calling it once is fine
+// (see closures_capture.oof), calling it twice uses the moved value.
+use std.io
+
+struct Item(u32 v)
+
+u0 eat(*mut Item it) {
+    io::println(f"eat {it.v}")
+}
+
+u8 main() {
+    item := new Item(42)
+    show := () => eat(item)
+    outer := () => show()
+    outer()
+    outer()
+    0
+}

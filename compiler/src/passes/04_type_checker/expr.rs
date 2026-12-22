@@ -133,7 +133,6 @@ impl<'p> Checker<'p> {
             K::Lit(lit) => self.check_lit(lit, false, span, origin),
             K::Path { path, type_args } => self.check_path_expr(path, type_args, ex, span, origin),
             K::This => match self.b.this_local {
-                Some(l) if self.b.is_capture(l) => self.capture_error("this", span, origin),
                 Some(l) => self.local_expr(l, span, origin),
                 None => {
                     let d = self
@@ -354,9 +353,6 @@ impl<'p> Checker<'p> {
         let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
         if let [segment] = path.segments.as_slice() {
             if let Some(l) = self.b.lookup(&segment.name) {
-                if self.b.is_capture(l) {
-                    return self.capture_error(&segment.name, span, origin);
-                }
                 return self.local_expr(l, span, origin);
             }
             if let Some(value) = self.const_param_value(&segment.name, span, origin) {

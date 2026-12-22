@@ -46,8 +46,8 @@ fn ensure_conditions_are_in_the_fragment() {
     err("u32 f[T](T x) { 1 }\nu8 main() {\n ensure f(2u32) > 0\n 0\n}", "`f` is not `@pure`, so a condition cannot call it");
     ok("u32 f() { 1 }\nu8 main() {\n ensure f() > 0\n 0\n}");
     err_main("n := 3u32\nensure n", "this condition is a value of type `u32`, not a `u1`");
-    // a lambda captures nothing, also not in a condition
-    err_main("n := 3u32\nf := (u32 a) => { ensure n > 0\n a }", "a lambda cannot capture `n`");
+    // a condition in a lambda reads only the lambda's own variables, not its captures
+    err_main("n := 3u32\nf := (u32 a) => { ensure n > 0\n a }", "a condition in a lambda cannot read `n`");
 }
 
 /// A loop invariant reads the variables visible before the loop, and the variable of a `for` loop over a range.

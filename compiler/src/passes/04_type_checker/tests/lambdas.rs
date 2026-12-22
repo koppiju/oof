@@ -44,14 +44,14 @@ fn lambda_errors() {
     err_main("f := (u32 a, u32 a) => a", "`a` is already declared in this scope");
 }
 
+/// A lambda may use the locals, parameters and `this` of the enclosing code (D169): whether such a closure escapes
+/// is checked when the lambdas are lifted (`mir_build::closures`).
 #[test]
-fn lambdas_capture_nothing() {
-    err_main("u32 base = 10\nf := (u32 x) => x + base", "a lambda cannot capture `base` from the enclosing code");
-    err_main("f := (u32 x) => (u32 y) => x + y", "a lambda cannot capture `x` from the enclosing code");
-    err(
-        "@copy struct C(u32 n)\nimpl C { u0 .run() { f := () => this.n } }\nu8 main() { 0 }",
-        "a lambda cannot capture `this` from the enclosing code",
-    );
+fn lambdas_capture_enclosing_locals() {
+    ok_main("u32 base = 10\nf := (u32 x) => x + base\nu32 y = f(1)");
+    ok_main("mut n := 0u32\ninc := () => n += 1\ninc()");
+    ok_main("f := (u32 x) => (u32 y) => x + y");
+    ok("@copy struct C(u32 n)\nimpl C { u32 .run() { f := () => this.n\n f() } }\nu8 main() { 0 }");
     // items, own parameters and own locals are fine
     ok("u32 twice(u32 x) { 2 * x }\nu8 main() { f := (u32 x) => { y := twice(x); y + 1 }; 0 }");
 }
