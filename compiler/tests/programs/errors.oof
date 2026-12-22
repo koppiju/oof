@@ -83,7 +83,7 @@ u8 main() {
     io::println(f"sum: {sum_valid(["1", "a", "20", ""])}")
 
     fn u32 ([]char) !ParseErr p = parse
-    fn u32 ([]char) !all q = parse
+    fn u32 ([]char) !NumErr q = parse
     io::println(f"pointers: {p("5")!!} {q("6") catch { 0 }}")
 
     s := Store([10, 20, 30])

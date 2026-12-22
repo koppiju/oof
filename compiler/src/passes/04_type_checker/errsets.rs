@@ -11,6 +11,7 @@ use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::{EnumSig, VariantSig};
 use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 use crate::passes::resolver::{Binding, Program};
+use crate::utils::diag::{Diag, Edit, Fix};
 
 /// What a name in an error set position (clause, union operand, type) refers to.
 pub(super) enum ErrsetRef {
@@ -85,12 +86,59 @@ impl<'p> Checker<'p> {
         for &def in &defs {
             self.errset_contents(def, &mut Vec::new());
             self.errset_enum_sig(def);
+            self.warn_errset_deprecated(def);
         }
         // a union is a type alias of the set it names
         for def in defs.into_iter().filter(|d| self.program.errset_unions.contains_key(d)) {
             let set = self.types.intern(TyKind::EnumSet(EnumSetTy::Union(vec![def])));
             self.alias_tys.insert(def, set);
         }
+    }
+
+    /// The deprecation warning of the predeclared `all` or `empty` named by `path` (D228: they are removed).
+    fn warn_builtin_set_deprecated(&mut self, path: &ast::Path) {
+        let name = path_str(path);
+        let hint = match name.as_str() {
+            "empty" => "remove the error clause: a function without one cannot fail",
+            _ => "name the error types the function forwards, or let a type parameter stand for them: `!E`",
+        };
+        let d = Diag::warning(self.module, path.span, format!("`{name}` is deprecated and will be removed"))
+            .note("error types are ordinary types now (D228); there is no built-in set of all or of no errors")
+            .hint(hint);
+        self.diags.push(d);
+    }
+
+    /// The deprecation warning of the error set declaration `def` (D228): an enumeration is written as a copy enum,
+    /// a union as a set alias; the fix rewrites the declaration.
+    fn warn_errset_deprecated(&mut self, def: DefId) {
+        let Some(&(module, item, e)) = self.errset_items.get(&def) else { return };
+        let source = &self.program.module(module).source;
+        // the keyword `errset` (and `pub`) before the name
+        let Some(keyword) = source[..e.name.span.lo].rfind("errset") else { return };
+        let keyword = Span::new(keyword, keyword + "errset".len());
+        let name = &e.name.name;
+        let (title, edits) = match &e.body {
+            ast::ErrsetBody::Enumeration(_) => {
+                // `pub errset` becomes `@copy pub enum`
+                let public = item.is_pub.then(|| source[..keyword.lo].rfind("pub")).flatten();
+                let start = public.unwrap_or(keyword.lo);
+                let text = if public.is_some() { "@copy pub enum" } else { "@copy enum" };
+                let edits = vec![Edit { span: Span::new(start, keyword.hi), text: text.into() }];
+                (format!("declare `{name}` as `@copy enum {name}(..)`"), edits)
+            }
+            ast::ErrsetBody::Union(paths) => {
+                let operands: Vec<String> = paths.iter().map(path_str).collect();
+                let end = paths.last().map_or(e.name.span.hi, |p| p.span.hi);
+                let text = format!("use {} as {name}", operands.join(" | "));
+                let edit = Edit { span: Span::new(keyword.lo, end), text };
+                (format!("declare `{name}` as `use .. as {name}`"), vec![edit])
+            }
+        };
+        let msg = format!("`errset` is deprecated: declare `{name}` as an enum or set alias");
+        let d = Diag::warning(module, keyword, msg)
+            .note("errors are ordinary enum values now (D228); a union of error sets is an alias of an enum set type")
+            .fix(Fix { title, edits });
+        self.diags.push(d);
     }
 
     /// The signature of the enum declared by the error set enumeration `def` (nothing for a union): a copy enum
@@ -234,7 +282,11 @@ impl<'p> Checker<'p> {
     /// The error set type named by a type path whose binding is `binding` (`None`: the name is not declared, which
     /// leaves the predeclared `all` and `empty`).
     pub(super) fn errset_type_of(&mut self, path: &ast::Path, binding: Option<&Binding>) -> Option<TyId> {
-        let set = ErrsetRef::of(path, binding, self.program)?.ty();
+        let r = ErrsetRef::of(path, binding, self.program)?;
+        if matches!(r, ErrsetRef::All | ErrsetRef::Empty) {
+            self.warn_builtin_set_deprecated(path);
+        }
+        let set = r.ty();
         Some(self.types.intern(TyKind::EnumSet(set)))
     }
 

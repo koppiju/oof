@@ -244,7 +244,7 @@ fn remaining_runtime_checks_are_reported() {
 fn error_exits_show_what_their_error_path_destructors_give_up() {
     let main = uri(&workspace("error_releases").join("main.oof"));
     let mut client = Client::start();
-    let text = "errset E(BAD)\n@linear\nstruct Res(i32 id)\nimpl Res {\n    u0 close(Self r) !E { _, .. := r }\n    \
+    let text = "@copy enum E(BAD)\n@linear\nstruct Res(i32 id)\nimpl Res {\n    u0 close(Self r) !E { _, .. := r }\n    \
                 @implicit(on_error) u0 drop(Self self) { _, .. := self }\n}\nu0 may_fail() !E { oof::BAD }\n\
                 u0 work() !E {\n    r := Res(1)\n    may_fail()!\n    r->close()!\n}\nu8 main() { work() catch {}; 0 }\n";
     client.open(&main, text);
@@ -266,7 +266,7 @@ fn error_exits_show_what_their_error_path_destructors_give_up() {
 fn error_exit_hints_name_the_release_method() {
     let main = uri(&workspace("error_release_methods").join("main.oof"));
     let mut client = Client::start();
-    let text = "errset E(BAD)\n@linear\nstruct Tx(i32 id)\nimpl Tx {\n    u0 commit(Self t) !E { _, .. := t }\n    \
+    let text = "@copy enum E(BAD)\n@linear\nstruct Tx(i32 id)\nimpl Tx {\n    u0 commit(Self t) !E { _, .. := t }\n    \
                 @implicit(on_error) u0 abort(Self self) { _, .. := self }\n}\nu0 may_fail() !E { oof::BAD }\n\
                 u0 work() !E {\n    stream := Tx(1)\n    may_fail()!\n    stream->commit()!\n}\n\
                 u8 main() { work() catch {}; 0 }\n";
