@@ -169,10 +169,12 @@ conversions to other types (`p as usize`, `p as #u8`) work on a copy of its addr
 A struct or enum with a field of type `#own T` is linear unless it declares a destructor that consumes the field:
 the compiler-provided field-wise destructor cannot free the memory. `extern "C"` functions may take and return
 `#own T` (`#own u8 malloc(usize n)`, `u0 free(#own u8 p)`); it is a plain C pointer there. The heap of the system
-abstraction layer hands out its blocks this way (*since 0.0.9*): `sal.heap`'s `alloc` returns `?#own u8`, `free`
-takes `#own u8`, and `realloc(#own u8 p, usize size)` returns `(#own u8, u1)`, the resized block and `true`, or `p`
-itself and `false` if no memory is left, so the caller owns exactly one block either way. A block that is not
-consumed is an error whose hint names the visible functions that free one (`heap::free(p)`).
+abstraction layer hands out its blocks this way (*since 0.0.9*), typed by their elements: `sal.heap`'s
+`alloc[T](usize count)` returns a block `#own T` for `count` values of `T` (or fails with `OUT_OF_MEMORY`),
+`dealloc[T](#own T p)` gives it back, and `realloc[T](&mut #own T p, usize count)` resizes it in place through a
+link to the owning pointer, so a block in a field is resized without moving it out of its value (on an error `p`
+is unchanged). A block that is not consumed is an error whose hint names the visible functions that free one
+(`unsafe heap::dealloc(p)`).
 
 ```oof
 extern "C" {
@@ -196,6 +198,34 @@ impl Vector[T] {
     u0 drop(Self self) {
         data, _, _ := self                      // unpacking consumes the fields
         unsafe free(data as #own u8)
+    }
+}
+```
+
+With `sal.heap` the vector needs no `extern` declarations, and it grows: `realloc` resizes the buffer in the field
+through `&mut this.buf`.
+
+```oof
+use sal.heap
+
+pub struct Vector[T](#own T buf, usize cap, usize len)
+
+impl Vector[T] {
+    pub Self empty() { Vector(unsafe heap::alloc[T](8)!!, 8, 0) }
+
+    pub u0 mut.push(T elem) {
+        if this.len == this.cap {
+            this.cap = this.cap * 2
+            unsafe heap::realloc(&mut this.buf, this.cap)!!
+        }
+        unsafe *this.buf[this.len] = elem
+        this.len += 1
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        buf, .. := self
+        unsafe heap::dealloc(buf)
     }
 }
 ```

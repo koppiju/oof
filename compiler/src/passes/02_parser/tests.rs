@@ -1060,7 +1060,7 @@ fn typed_walrus_declarations() {
         ("u32 n := 4\nn", "{(local None u32 n 4); tail n}"),
         ("mut u8 y := 42;", "{(local Mut u8 y 42)}"),
         ("smu u32 x := 3;", "{(local Smu u32 x 3)}"),
-        ("?#mut u8 r := unsafe heap::alloc(16, 4);", "{(local None ?#mut u8 r (unsafe (call heap::alloc 16 4)))}"),
+        ("?#mut u8 r := unsafe heap::find(16, 4);", "{(local None ?#mut u8 r (unsafe (call heap::find 16 4)))}"),
         ("?*Node n := none;", "{(local None ?*Node n none)}"),
         ("#own u8 p := q;", "{(local None #own u8 p q)}"),
         ("#u8 p := s as #u8;", "{(local None #u8 p (as s #u8))}"),

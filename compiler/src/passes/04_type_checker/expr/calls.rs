@@ -143,7 +143,10 @@ impl<'p> Checker<'p> {
                     (None, "Self", Some(st)) => self.type_args_of(st),
                     _ => vec![],
                 };
-                self.call_fns(&name, &fs, &known, args, ex, span, origin)
+                let before = self.diags.list.len();
+                let call = self.call_fns(&name, &fs, &known, args, ex, span, origin);
+                self.note_changed_signature(&fs, before);
+                call
             }
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Struct => self.call_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
@@ -191,9 +194,10 @@ impl<'p> Checker<'p> {
                 Ok(None) => {
                     let last = &path.segments[path.segments.len() - 1].name;
                     let d = self.err(callee.span, format!("cannot find function `{}` in this scope", name));
-                    let d = match self.type_member_of_module(path) {
-                        Some(member) => self.type_member_hint(d, path, callee.span, member),
-                        None => self.unknown_name_hint(
+                    let d = match (self.type_member_of_module(path), self.retired_rename(path)) {
+                        (Some(member), _) => self.type_member_hint(d, path, callee.span, member),
+                        (None, Some(rename)) => rename.explain(d, callee.span),
+                        (None, None) => self.unknown_name_hint(
                             d,
                             last,
                             "declare the function, or import its module with `use` and call it as `module::f(..)`",

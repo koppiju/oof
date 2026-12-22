@@ -84,7 +84,9 @@ unsafe *slot = Noisy(1)                 // nothing destroyed: the block is unini
 ```
 
 `sizeof(Noisy)` is the size of the C type emitted for `Noisy`, so the block holds exactly one value (see
-[`sizeof`](expr/operators.md#typeof-and-sizeof)).
+[`sizeof`](expr/operators.md#typeof-and-sizeof)). The typed heap of the library computes the size itself and fails
+instead of handing out a block that is too small (*since 0.0.9*): `unsafe heap::alloc[Noisy](1)!` of `sal.heap` is
+such a block, `unsafe heap::dealloc(slot)` gives it back (see the standard library reference).
 
 Overwriting an initialized value of a type with a destructor without moving it out first leaks the old value (its
 destructor never runs); a warning for this case where the compiler can tell is planned.

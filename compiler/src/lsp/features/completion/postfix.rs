@@ -4,11 +4,12 @@
 //!
 //! - after `x->`, the functions taking `x` by value: `f(x)`. An owning raw pointer `p` (`#own T`, D128) also offers
 //!   `ignore(p)` and the functions freeing it, which the linearity hints suggest too
-//!   (`unsafe heap::free(p as #own u8)`: `unsafe` and the conversion only where the function needs them);
+//!   (`unsafe heap::dealloc(p)`, `unsafe free(p as #own u8)`: `unsafe` and the conversion only where the function
+//!   needs them);
 //! - after `x.`, the functions taking a link to `x`: `f(&x)`, `f(&mut x)` (a link or an owner is passed as it is).
 //!
 //! To keep the noise low only the functions visible here are offered: those bound by name in this module (declared,
-//! imported or from the prelude) and the public functions of the modules imported by name (`heap::free`). A first
+//! imported or from the prelude) and the public functions of the modules imported by name (`heap::dealloc`). A first
 //! parameter of a bare type parameter (`T value`, `&mut T place`) takes everything and is not offered. The items rank
 //! after the members of the receiver.
 
@@ -50,9 +51,9 @@ pub(super) struct Postfix<'s> {
 struct Call {
     /// the function; `None` for `ignore`, which the compiler implements
     def: Option<DefId>,
-    /// the name it is called by here (`show`, `heap::free`)
+    /// the name it is called by here (`show`, `heap::dealloc`)
     name: String,
-    /// the call, the text replacing the receiver (`unsafe heap::free(buf as #own u8)`)
+    /// the call, the text replacing the receiver (`unsafe heap::dealloc(buf)`)
     text: String,
 }
 
@@ -107,7 +108,7 @@ impl FileView<'_> {
 
     /// The free functions visible here with the names they are called by, sorted by name: those bound by name in this
     /// module (with the prelude's) and the public ones of the modules it imports by name, called through the module
-    /// (`heap::free`).
+    /// (`heap::dealloc`).
     fn visible_fns(&self) -> Vec<(DefId, String)> {
         let program = &self.analysis.program;
         let is_fn = |d: &DefId| program.def(*d).kind == DefKind::Fn;
@@ -137,7 +138,7 @@ impl FileView<'_> {
         out
     }
 
-    /// Whether the function `def` is called by `name` (`free`, `heap::free`) here.
+    /// Whether the function `def` is called by `name` (`free`, `heap::dealloc`) here.
     fn calls_by(&self, def: DefId, name: &str) -> bool {
         match self.analysis.program.resolve_path(self.module, &path_of(name.split("::"))) {
             Some(Binding::Def(d)) => d == def,

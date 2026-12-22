@@ -1,0 +1,25 @@
+//@ run
+// The errors of `sal.heap` (D229): a block too large for the memory, a size `count * sizeof(T)` that does not fit
+// into a `usize`, and a failed `realloc`, which leaves the block as it was.
+use sal.heap
+use std.io
+
+// The largest `usize`.
+usize MAX = 0usize -% 1
+
+u8 main() {
+    mut #own u64 p = unsafe heap::alloc[u64](MAX / 8 - 1) catch e {
+        io::println(f"too large: {e == heap::HeapErr::OUT_OF_MEMORY}")
+        unsafe heap::alloc[u64](2)!!
+    }
+    unsafe *p = 7
+    unsafe heap::realloc(&mut p, MAX / 2) catch e { io::println(f"overflow: {e}") }
+    io::println(f"kept: {unsafe *p}")
+    unsafe heap::dealloc(p)
+    q := unsafe heap::alloc[u64](MAX) catch e {
+        io::println(f"alloc overflow: {e}")
+        return 0
+    }
+    unsafe heap::dealloc(q)
+    1
+}

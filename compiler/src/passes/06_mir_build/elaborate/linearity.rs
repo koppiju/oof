@@ -495,7 +495,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             // a struct or enum without a destructor of its own (`BufReader[File]`, `@linear(R)`): consume the whole
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if linear != ty => self.outer_hint(*def, linear, named),
-            _ => self.hint(&rule, named),
+            _ => self.hint(&rule, linear, named),
         };
         let d = self.with_declarations(d, &rule).note(self.why(&rule)).note(hint);
         let d = match named.filter(|_| failing) {
@@ -676,9 +676,9 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         &tcx.program.def(tcx.typed.generic_of.get(&s).copied().unwrap_or(s)).name
     }
 
-    /// How to fix the implicit destruction of a value of the linear type of `rule`; `named`: the variable or place
-    /// holding the value, if it has a name.
-    fn hint(&self, rule: &Rule, named: Option<&str>) -> String {
+    /// How to fix the implicit destruction of a value of the linear type `linear` of `rule`; `named`: the variable or
+    /// place holding the value, if it has a name.
+    fn hint(&self, rule: &Rule, linear: TyId, named: Option<&str>) -> String {
         let s = match rule {
             Rule::Promise => {
                 return "hint: join the promise with `p->join()` or cancel it with `p->cancel()`".into();
@@ -686,7 +686,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::OwnRaw => {
                 let p = named.unwrap_or("p");
                 let freers = self.tcx.raw_freers(self.module);
-                let calls: Vec<String> = freers.iter().map(|f| format!("{}({p})", f.name)).collect();
+                let calls: Vec<String> = freers.iter().map(|f| f.call(self.tcx, p, linear)).collect();
                 let free = alternatives(&calls)
                     .unwrap_or_else(|| format!("the function that frees the memory (e.g. `free({p})`)"));
                 return format!(

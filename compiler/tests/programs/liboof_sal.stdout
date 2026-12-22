@@ -31,7 +31,7 @@ open missing: NOT_FOUND
 monotonic clock advanced: true
 wall clock after 2020: true
 random bytes: true
-heap byte 7, grown true
+heap byte 7
 pid positive: true
 waited: 1
 only the program name: true

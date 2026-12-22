@@ -1,0 +1,21 @@
+//@ run
+// `replace` through a link into a value whose destructor unpacks `self` does not store that link: the destructor
+// may still take the value apart.
+use std.io
+struct Leaf(i32 id)
+struct Res(*Leaf l, i32 k)
+impl Res {
+    @implicit pub u0 drop(Self self) {
+        l, k := self
+        io::println(f"res {k} taken apart, leaf {l.id}")
+    }
+}
+u0 renew(&mut Res r) {
+    old := replace(&mut r.l, new Leaf(3))
+    io::println(f"replaced leaf {old.id}")
+}
+u8 main() {
+    mut r := Res(new Leaf(1), 2)
+    renew(&mut r)
+    0
+}

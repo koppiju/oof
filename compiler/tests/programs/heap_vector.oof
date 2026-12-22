@@ -1,0 +1,40 @@
+//@ run
+// The owner's `Vector` on the typed heap of `sal.heap` (D229): `alloc[T]` for the first buffer, `realloc` resizing
+// the `#own T` field in place through `&mut this.buf` when it is full, and a destructor that unpacks the vector and
+// gives the buffer back with `dealloc`.
+use sal.heap
+use std.io
+
+pub struct Vector[T](#own T buf, usize cap, usize len)
+
+impl Vector[T] {
+    pub Self empty() { Vector(unsafe heap::alloc[T](8)!!, 8, 0) }
+
+    pub u0 mut.push(T elem) {
+        if this.len == this.cap {
+            this.cap = this.cap * 2
+            unsafe heap::realloc(&mut this.buf, this.cap)!!
+        }
+        unsafe *this.buf[this.len] = elem
+        this.len += 1
+    }
+
+    pub T .get(usize i) {
+        assume i < this.len
+        unsafe *this.buf[i]
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        buf, .. := self
+        unsafe heap::dealloc(buf)
+    }
+}
+
+u8 main() {
+    mut v := Vector[u64]::empty()
+    for i in 0..20 { v.push(i * i) }
+    for i in 0..v.len { io::print(f"{v.get(i)} ") }
+    io::println(f"\nlen {v.len}, cap {v.cap}")
+    0
+}
