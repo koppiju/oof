@@ -1,5 +1,5 @@
-//! Hover: the declaration of the symbol at the position (with the input space of a parameterized test and the tests
-//! of a function, `@test(sut = ..)`), or what the keyword, attribute or sigil there means ([`syntax`], from the table
+//! Hover: the declaration of the symbol at the position (with the input space of a parameterized test, the inferred
+//! attributes of a function and its tests, `@test(sut = ..)`), or what the keyword, attribute or sigil there means ([`syntax`], from the table
 //! in [`keywords`]), with the runtime operations that remain there and what an error exit there gives up.
 
 mod keywords;
@@ -107,9 +107,9 @@ impl FileView<'_> {
             text.push_str(&format!("\n\n*test inputs*: {}", space.summary()));
         }
         if let Entity::Def(def) = self.table().entity(id)
-            && let Some(why) = self.analysis.given_input.get(&def)
+            && let Some(attributes) = self.inferred_attributes_text(def)
         {
-            text.push_str(&format!("\n\n*halts*: {why}"));
+            text.push_str(&format!("\n\n{attributes}"));
         }
         if let (Entity::Def(def), Some(typed)) = (self.table().entity(id), &self.analysis.typed)
             && matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::AssocFn)

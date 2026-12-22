@@ -20,6 +20,7 @@ use crate::datastructures::native::{NativeLibs, Origin};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
 use crate::passes::hbc::{self, HbcOutput};
+use crate::passes::hbc::call_summaries::Summary;
 use crate::passes::mir_build::{self, MirOutput};
 use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::passes::monomorphization;
@@ -234,6 +235,8 @@ pub struct BackEnd {
     pub typed: Typed,
     pub mir: MirOutput,
     pub hbc: HbcOutput,
+    /// the functions with side effects, with why (what the purity check found, for the language server)
+    pub(crate) impure: Summary<()>,
     /// the diagnostics of all passes that are not errors (warnings)
     pub warnings: Vec<Diag>,
 }
@@ -249,7 +252,7 @@ pub fn check(path: &Path, deps: &Dependencies, sources: &dyn SourceProvider, opt
         return Err(Box::new(Rejected { program, diags, symbols }));
     };
     match back_end(&mut program, typed, diags, options) {
-        Ok(BackEnd { typed, mir, hbc, warnings }) => Ok(Checked { program, typed, symbols, mir, hbc, warnings }),
+        Ok(BackEnd { typed, mir, hbc, warnings, .. }) => Ok(Checked { program, typed, symbols, mir, hbc, warnings }),
         Err(diags) => Err(Box::new(Rejected { program, diags, symbols })),
     }
 }
@@ -338,6 +341,7 @@ pub fn back_end(
     let purity = report::capabilities::purity::check(program, &typed, &mir.bodies);
     diags.list.extend(purity.diags);
     typed.pure_fns = purity.pure;
+    let impure = purity.impure;
     return_on_errors!(diags);
     let settings = hbc::Settings {
         mode: options.hbc,
@@ -378,7 +382,7 @@ pub fn back_end(
         report::termination::violations(program, &typed, code, options.halts, options.termination_assumptions())
     }));
     return_on_errors!(diags);
-    Ok(BackEnd { typed, mir, hbc, warnings: diags.list })
+    Ok(BackEnd { typed, mir, hbc, impure, warnings: diags.list })
 }
 
 /// The errors of MIR construction in the generic items of `program` that do not depend on their type arguments,

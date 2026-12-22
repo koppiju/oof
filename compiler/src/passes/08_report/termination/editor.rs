@@ -1,14 +1,18 @@
 //! What the language server shows of the termination inference: the advice (as notes in the editor) and, on hover
-//! over a function that halts only once its inputs arrive, why: the wait for input it makes, or the call that leads
-//! to one.
+//! over a function and in its inlay hint, what is proven of it, with the first reason where it is not proven to halt
+//! (or only once its inputs arrive: the wait for input it makes, or the call that leads to one).
+
+use std::collections::BTreeMap;
 
 use super::{Inferred, Kind, Strictness};
+use crate::datastructures::capabilities::Halting;
 use crate::datastructures::ir::mir::Body;
+use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::hbc::call_summaries::Cause;
-use crate::passes::hbc::sorted_defs;
+use crate::passes::report::capabilities::inferred::reason;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
@@ -17,8 +21,8 @@ use crate::utils::fx_hash::FxHashMap;
 pub struct EditorView {
     /// the advice on the functions of the program ([`super::advice`])
     pub advice: Vec<Diag>,
-    /// for each function that halts only once its inputs arrive, why, as hover shows it
-    pub given_input: FxHashMap<DefId, String>,
+    /// what is proven of each function that is not proven to halt (the others halt)
+    pub halting: FxHashMap<DefId, Halting>,
 }
 
 /// Runs the inference once for the editor.
@@ -30,28 +34,34 @@ pub fn editor(
 ) -> EditorView {
     Inferred::with(program, typed, code, assumptions, |inferred| EditorView {
         advice: inferred.advice(),
-        given_input: inferred.given_input(),
+        halting: inferred.halting(),
     })
 }
 
 impl Inferred<'_> {
-    /// Why each function that is proven to halt only once its inputs arrive waits for input: its own call of a
-    /// function declared `@halts(input)`, or the first call of a function that waits for input.
-    fn given_input(&self) -> FxHashMap<DefId, String> {
-        let waits = |f: &DefId| !self.result.proven(*f) && self.result.proven_at(*f, Strictness::GivenInput);
-        let reason = |f: DefId| -> Option<String> {
-            let text = match self.result.unproven.get(&f)?.get(&())? {
-                Cause::Here(span) => {
-                    let site = self.result.own(f).iter().find(|s| s.span == *span && s.kind == Kind::InputWait)?;
-                    let callee = self.name(site.callee?);
-                    format!("it calls `{callee}` here ({}), which is declared `@halts(input)`", self.place(f, *span))
-                }
-                Cause::Calls(span, g) => {
-                    format!("it calls `{}` here ({}), which waits for input", self.name(*g), self.place(f, *span))
-                }
-            };
-            Some(format!("once its inputs arrive: {text}"))
+    /// What is proven of each function that is not proven to halt: that it halts once its inputs arrive, with why
+    /// it waits for input (its own call of a function declared `@halts(input)`, or the first call of a function
+    /// that waits for input), or nothing, with the first site or call that keeps it from being proven.
+    fn halting(&self) -> FxHashMap<DefId, Halting> {
+        let given_input = |f: DefId| self.result.proven_at(f, Strictness::GivenInput);
+        let halting = |(f, why): (&DefId, &BTreeMap<(), Cause>)| {
+            let cause = *why.get(&())?;
+            Some(match given_input(*f) {
+                true => (*f, Halting::GivenInput(self.reason(*f, cause, "waits for input"))),
+                false => (*f, Halting::Unproven(self.reason(*f, cause, "is not proven to halt"))),
+            })
         };
-        sorted_defs(self.bodies).into_iter().filter(waits).filter_map(|f| Some((f, reason(f)?))).collect()
+        self.result.unproven.iter().filter_map(halting).collect()
+    }
+
+    /// The reason `cause` of `f`, in one line: the site (what it is, or that it calls a function declared
+    /// `@halts(input)`), or the call of a function that `which`.
+    fn reason(&self, f: DefId, cause: Cause, which: &str) -> String {
+        let here = |span: Span| match self.result.own(f).iter().find(|s| s.span == span) {
+            Some(site) if site.kind == Kind::InputWait => "a call of a function declared `@halts(input)`".into(),
+            Some(site) => self.words(site).0,
+            None => "this is not proven to end".into(),
+        };
+        reason(self.program, f, cause, &here, which)
     }
 }

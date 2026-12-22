@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- *(preview)* Setting `oof.inlayHints.inferredAttributes` (default on), passed to the language server: shows the
+  attributes the compiler infers for each function that it does not declare (`@pure @nopanic`) as an inlay hint
+  before its return type; the hover of a function names them, and why the others do not hold.
 - *(preview)* The arithmetic checks that remain (an overflow, a division by a divisor that may be 0, a shift amount
   that may be out of range, a negation of the minimum) are shown as entries of the instrumentation report, like the
   other runtime checks (information, source `oof-hbc`), with a hover that explains them and names a way to remove

@@ -12,6 +12,8 @@
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 //! - [`error_releases`]: the values given up by error-path destructors at error exits (inlay hints and hover)
 //! - [`implicit_calls`]: the calls of `@implicit` constructors (hover, and inlay hints if enabled)
+//! - [`inferred_attributes`]: the attributes inferred for functions, such as `@pure` (hover, and inlay hints if
+//!   enabled)
 //! - [`type_hints`]: the inferred types of variables declared without one, and inferred type arguments (inlay hints
 //!   if enabled; [`declarations`]: the variables as written)
 
@@ -23,6 +25,7 @@ mod declarations;
 mod error_releases;
 mod hover;
 mod implicit_calls;
+mod inferred_attributes;
 mod navigation;
 mod rename;
 mod semantic_tokens;
@@ -104,7 +107,8 @@ impl<'a> FileView<'a> {
     }
 
     /// The inlay hints of this file in `range`, in source order: the values given up at error exits and, if the
-    /// `settings` ask for them, the inferred types and the implicit constructor calls.
+    /// `settings` ask for them, the inferred types, the implicit constructor calls and the inferred attributes of
+    /// the functions.
     pub fn inlay_hints(&self, range: Range, settings: Settings) -> Vec<InlayHint> {
         let mut hints = self.error_release_hints(range);
         if settings.type_hints {
@@ -112,6 +116,9 @@ impl<'a> FileView<'a> {
         }
         if settings.implicit_conversion_hints {
             hints.extend(self.implicit_call_hints(range));
+        }
+        if settings.attribute_hints {
+            hints.extend(self.inferred_attribute_hints(range));
         }
         hints.sort_by_key(|h| (h.position.line, h.position.character));
         hints

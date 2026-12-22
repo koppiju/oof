@@ -153,6 +153,11 @@
           "default": false,
           "description": "Show the calls of `@implicit` constructors as inlay hints around the converted value (`Celsius(` … `)`). Off: hovering the value names the conversion."
         },
+        "oof.inlayHints.inferredAttributes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the attributes the compiler infers for each function that it does not declare (`@pure @nopanic @noalloc @nowait @halts`) as an inlay hint before its return type. Hovering a function names its inferred and declared attributes, and why the others do not hold, in any case."
+        },
         "oof.diagnostics.delay": {
           "type": "integer",
           "default": 200,

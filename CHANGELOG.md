@@ -8,6 +8,14 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Inferred attributes in the editor (*since 0.2.8, preview*): hovering a function, at its declaration or a call,
+  names the attributes the compiler infers for it, declared or not (`@pure`, `@nopanic`, `@noalloc`, `@nowait`,
+  `@halts` or `@halts(input)`), and for each one that does not hold the first reason in one line ("not `@nopanic`:
+  `a / b`: a division by zero (or an overflow) is not excluded (line 2)"). The same attributes, without the declared
+  ones, show as an inlay hint before the return type (setting `oof.inlayHints.inferredAttributes`, on by default).
+  They are read from the capability check, the purity check and the termination inference that the language server
+  runs anyway. The signature in hover and signature help shows the postcondition (`ensure c`, `assume c`); the hover
+  line on functions that halt only once their inputs arrive is now part of the attributes.
 - `lock` through links to shared storage (D-2026-12-22b, 0.2.8 preview): a lock target that is a link to
   `sync` storage (`&sync T`, `&mut sync T`, in a parameter, a `mut` variable or a field) locks the storage it points
   to, `lock l` = `lock *l`, also in multi-locks and for the lock order. Before, `lock l` took a held view of the

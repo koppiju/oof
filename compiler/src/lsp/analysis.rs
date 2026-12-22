@@ -8,8 +8,9 @@
 //!    navigation and editing requests are answered from it;
 //! 2. a [`BackEndJob`] runs the passes after the front end, through hybrid borrow checking, on a copy of each
 //!    program the front end accepted; the runtime operations that remain become `oof-hbc` diagnostics, and the
-//!    values given up at error exits by error-path destructors become inlay hints. The server
-//!    runs the job in the background and publishes the diagnostics when it is done.
+//!    values given up at error exits by error-path destructors become inlay hints, and so do the capabilities the
+//!    checks infer for each function (also on hover). The server runs the job in the background and publishes the
+//!    diagnostics when it is done.
 //!
 //! Every open document is checked as the root of a program unless a program checked before already contains it. A
 //! program whose root declares `main` is a complete program: its diagnostics replace those of a document checked on
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::{Diagnostic, Url};
 
+use crate::datastructures::capabilities::Inferred;
 use crate::datastructures::dependencies::Dependencies;
 use crate::datastructures::ir::mir::ErrorRelease;
 use crate::datastructures::library::{LibraryFns, PreludeModules};
@@ -28,7 +30,8 @@ use crate::datastructures::symbols::SymbolTable;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::driver::{self, BackEnd, FrontEnd, Options};
-use crate::passes::report;
+use crate::passes::report::{self, capabilities};
+use crate::passes::report::capabilities::inferred::Checked;
 use crate::passes::resolver::{Binding, Overlay, Program};
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
@@ -56,8 +59,9 @@ pub struct ProgramAnalysis {
     pub residual: Vec<Diag>,
     /// the values given up by error-path destructors at error exits (none until the back end ran)
     pub error_releases: Vec<ErrorRelease>,
-    /// why each function that halts only once its inputs arrive waits for input (none until the back end ran)
-    pub given_input: FxHashMap<DefId, String>,
+    /// the capabilities inferred for each function, declared or not (none until the back end ran; generic
+    /// functions have none: their instances are checked)
+    pub inferred: FxHashMap<DefId, Inferred>,
     /// the front end accepted the program and its back end has not been started yet
     back_end_pending: bool,
 }
@@ -66,8 +70,8 @@ impl ProgramAnalysis {
     fn new(front: FrontEnd) -> Self {
         let back_end_pending = !front.has_errors() && front.typed.is_some();
         let FrontEnd { program, typed, symbols, diags } = front;
-        let (residual, error_releases, given_input) = (Vec::new(), Vec::new(), FxHashMap::default());
-        ProgramAnalysis { program, typed, symbols, diags, residual, error_releases, given_input, back_end_pending }
+        let (residual, error_releases, inferred) = (Vec::new(), Vec::new(), FxHashMap::default());
+        ProgramAnalysis { program, typed, symbols, diags, residual, error_releases, inferred, back_end_pending }
     }
 
     /// The module of the program whose file is `path` (for a library module: its copy, see [`document_path`]).
@@ -162,7 +166,7 @@ impl Analysis {
             program.diags = result.diags;
             program.residual = result.residual;
             program.error_releases = result.error_releases;
-            program.given_input = result.given_input;
+            program.inferred = result.inferred;
         }
     }
 
@@ -226,8 +230,8 @@ struct BackEndResult {
     residual: Vec<Diag>,
     /// the values given up by error-path destructors at error exits
     error_releases: Vec<ErrorRelease>,
-    /// see [`ProgramAnalysis::given_input`]
-    given_input: FxHashMap<DefId, String>,
+    /// see [`ProgramAnalysis::inferred`]
+    inferred: FxHashMap<DefId, Inferred>,
 }
 
 /// The results of a [`BackEndJob`], for [`Analysis::apply`].
@@ -247,7 +251,7 @@ impl BackEndInput {
     fn run(self) -> BackEndResult {
         let BackEndInput { index, mut program, typed, diags } = self;
         match driver::back_end(&mut program, typed, diags, Options::default()) {
-            Ok(BackEnd { typed, mir, hbc, warnings }) => {
+            Ok(BackEnd { typed, mir, hbc, impure, warnings }) => {
                 // the arithmetic checks are entries of the report like the others (D-2026-12-17d)
                 let contents = report::Contents { explicit: false, arithmetic: true };
                 let report = report::build(&program, &typed, &hbc, &mir.bodies, contents);
@@ -257,11 +261,14 @@ impl BackEndInput {
                 let assumptions = Options::default().termination_assumptions();
                 let termination = report::termination::editor(&program, &typed, (&mir.bodies, &hbc.stack), assumptions);
                 residual.extend(termination.advice);
-                let (error_releases, given_input) = (mir.error_releases, termination.given_input);
-                BackEndResult { index, diags: warnings, residual, error_releases, given_input }
+                let (bodies, impure) = (&mir.bodies, &impure);
+                let checked = Checked { program: &program, typed: &typed, bodies, hbc: &hbc, impure };
+                let inferred = capabilities::inferred::infer(&checked, &termination.halting);
+                BackEndResult { index, diags: warnings, residual, error_releases: mir.error_releases, inferred }
             }
             Err(diags) => {
-                BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new(), given_input: FxHashMap::default() }
+                let (residual, error_releases, inferred) = (Vec::new(), Vec::new(), FxHashMap::default());
+                BackEndResult { index, diags, residual, error_releases, inferred }
             }
         }
     }

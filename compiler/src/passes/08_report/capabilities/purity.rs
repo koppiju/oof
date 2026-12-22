@@ -53,7 +53,8 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{PureUse, Typed};
 use crate::datastructures::types::ty::TyKind;
-use crate::passes::hbc::call_summaries::{self, Summary, Wording, known_calls};
+use super::inferred;
+use crate::passes::hbc::call_summaries::{self, Cause, Summary, Wording, known_calls};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::TypeRel;
@@ -84,6 +85,9 @@ pub struct Purity {
     /// the functions without side effects that take no mutable link, declared `@pure` or not: what
     /// [`Typed::pure_fns`] holds for hybrid borrow checking
     pub pure: FxHashSet<DefId>,
+    /// the functions with side effects (themselves or through a call), with why: for the language server
+    /// ([`reasons`])
+    pub(crate) impure: Summary<()>,
 }
 
 /// Checks the `@pure` functions and the calls in conditions of the program's `bodies`.
@@ -107,7 +111,34 @@ pub fn check(program: &Program, typed: &Typed, bodies: &FxHashMap<DefId, Body>) 
     let inferred = bodies.iter().filter(|(f, b)| check.is_pure(**f) && mutable_link_params(&rel, b).is_empty());
     let declared = typed.fns.iter().filter(|(_, s)| s.caps.caps.contains(Capability::Pure));
     let pure = inferred.map(|(f, _)| *f).chain(declared.map(|(f, _)| *f)).collect();
-    Purity { diags, pure }
+    Purity { diags, pure, impure: check.summary }
+}
+
+/// Why each function with a body that is not pure ([`Typed::pure_fns`]) is not, in one line
+/// (`inferred::reason`): its first side effect, the call through which it has one (`impure`: [`Purity::impure`]) or
+/// its first parameter that holds a mutable link.
+pub(crate) fn reasons(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, Body>,
+    impure: &Summary<()>,
+) -> FxHashMap<DefId, String> {
+    let tcx = TyCx::new(program, typed);
+    let rel = TypeRel::new(&tcx);
+    let reason = |f: DefId, body: &Body| match impure.get(&f).and_then(|m| m.get(&())) {
+        Some(cause) => {
+            let sites = impurities(&rel, bodies, body);
+            let site = |span: Span| sites.iter().find(|s| s.span == span);
+            let here = |span: Span| site(span).map_or("has side effects".into(), |s| s.what.clone());
+            Some(inferred::reason(program, f, *cause, &here, "has side effects"))
+        }
+        None => {
+            let param = mutable_link_params(&rel, body).into_iter().next()?;
+            Some(inferred::reason(program, f, Cause::Here(param.span), &|_| param.what.clone(), "has side effects"))
+        }
+    };
+    let impure_fns = bodies.iter().filter(|(f, _)| !typed.pure_fns.contains(f));
+    impure_fns.filter_map(|(f, body)| Some((*f, reason(*f, body)?))).collect()
 }
 
 /// Whether the function declares `@pure`: by the attribute, by implementing a `@pure` trait member, or as a lambda

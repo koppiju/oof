@@ -26,6 +26,9 @@ pub struct Settings {
     /// whether the calls of `@implicit` constructors are shown as inlay hints around the converted value
     /// (`Celsius(` … `)`; `oof.inlayHints.implicitConversions`, off by default: the hover names the conversion)
     pub implicit_conversion_hints: bool,
+    /// whether the functions show the attributes inferred for them that they do not declare (`@pure @nopanic`) as
+    /// an inlay hint before their return type (`oof.inlayHints.inferredAttributes`, on by default)
+    pub attribute_hints: bool,
     /// how long the documents must stay unchanged after an edit before the program is checked for its diagnostics
     /// (`oof.diagnostics.delay` in milliseconds, 200 by default), so that a burst of keystrokes is checked once;
     /// requests do not wait for it
@@ -38,6 +41,7 @@ impl Default for Settings {
             type_hints: true,
             obvious_type_hints: false,
             implicit_conversion_hints: false,
+            attribute_hints: true,
             diagnostics_delay: DEFAULT_DIAGNOSTICS_DELAY,
         }
     }
@@ -59,6 +63,9 @@ impl Settings {
         }
         if let Some(on) = flag("/inlayHints/implicitConversions") {
             self.implicit_conversion_hints = on;
+        }
+        if let Some(on) = flag("/inlayHints/inferredAttributes") {
+            self.attribute_hints = on;
         }
         if let Some(ms) = options.pointer("/diagnostics/delay").and_then(Value::as_u64) {
             self.diagnostics_delay = Duration::from_millis(ms).min(MAX_DIAGNOSTICS_DELAY);
@@ -107,6 +114,16 @@ mod tests {
         settings.update(&json!({ "inlayHints": { "types": true } }));
         assert!(settings.type_hints, "the short form");
         assert!(settings.obvious_type_hints, "not mentioned: unchanged");
+    }
+
+    #[test]
+    fn attribute_hints_are_on_until_switched_off() {
+        let mut settings = Settings::default();
+        assert!(settings.attribute_hints, "on by default");
+        settings.update(&json!({ "inlayHints": { "inferredAttributes": false } }));
+        assert!(!settings.attribute_hints);
+        settings.update(&json!({ "inlayHints": { "types": true } }));
+        assert!(!settings.attribute_hints, "not mentioned: unchanged");
     }
 
     #[test]

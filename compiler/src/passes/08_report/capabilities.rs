@@ -18,6 +18,7 @@
 //! its sites; editors show its parts instead ([`Diag::parts`]): one error at every site and at every call that
 //! breaks the capability, so that each of them is marked where it is.
 
+pub mod inferred;
 pub mod purity;
 mod remedies;
 pub(crate) mod sites;
@@ -55,26 +56,48 @@ pub fn violations(
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
 ) -> Vec<Diag> {
-    let declares = |f: DefId, c: Capability| typed.fns.get(&f).is_some_and(|s| s.caps.caps.contains(c));
-    if !bodies.keys().any(|f| Capability::EFFECTS.into_iter().any(|c| declares(*f, c))) {
+    if !bodies.keys().any(|f| Capability::EFFECTS.into_iter().any(|c| declares(typed, *f, c))) {
         return Vec::new();
     }
+    with_checks(program, typed, bodies, hbc, |checks| {
+        let mut diags = Vec::new();
+        for check in checks {
+            let broken = |f: &DefId| declares(typed, *f, check.cap) && check.summary.contains_key(f);
+            diags.extend(sorted_defs(bodies).into_iter().filter(broken).map(|f| check.violation(f)));
+        }
+        diags
+    })
+}
+
+/// Whether the function `f` declares the capability `c`.
+fn declares(typed: &Typed, f: DefId, c: Capability) -> bool {
+    typed.fns.get(&f).is_some_and(|s| s.caps.caps.contains(c))
+}
+
+/// Finds the sites of every body and hands one [`Check`] per effect capability ([`Capability::EFFECTS`], in that
+/// order) to `read`, each with the functions that break the capability.
+fn with_checks<R>(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, Body>,
+    hbc: &HbcOutput,
+    read: impl FnOnce(&[Check]) -> R,
+) -> R {
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
     let finder = Sites::new(&rel, hbc, bodies);
     let sites: HashMap<DefId, Vec<Site>> = bodies.iter().map(|(f, b)| (*f, finder.of(b))).collect();
-    let mut diags = Vec::new();
-    for cap in Capability::EFFECTS {
-        let summary = Summary::default();
-        let check = Check { program, typed, rel: &rel, bodies, finder: &finder, sites: &sites, cap, summary };
-        let own = |b: &Body| check.own(b.owner).map(|s| ((), s.span)).collect();
-        let summary = call_summaries::summarize(&rel, bodies, &own, &|g| declares(g, cap));
-        let check = Check { summary, ..check };
-        for f in sorted_defs(bodies).into_iter().filter(|f| declares(*f, cap) && check.summary.contains_key(f)) {
-            diags.push(check.violation(f));
-        }
-    }
-    diags
+    let checks: Vec<Check> = Capability::EFFECTS
+        .into_iter()
+        .map(|cap| {
+            let summary = Summary::default();
+            let check = Check { program, typed, rel: &rel, bodies, finder: &finder, sites: &sites, cap, summary };
+            let own = |b: &Body| check.own(b.owner).map(|s| ((), s.span)).collect();
+            let summary = call_summaries::summarize(&rel, bodies, &own, &|g| declares(typed, g, cap));
+            Check { summary, ..check }
+        })
+        .collect();
+    read(&checks)
 }
 
 /// The sites of the program that break `cap`, one line each, by function: `file:line:col: in `f`: what`
@@ -249,7 +272,7 @@ impl Check<'_> {
     /// Whether a call of `g` breaks the capability in the caller: `g` breaks it and does not declare it (a function
     /// that declares it is checked where it is declared).
     fn breaks(&self, g: DefId) -> bool {
-        self.summary.contains_key(&g) && !self.typed.fns.get(&g).is_some_and(|s| s.caps.caps.contains(self.cap))
+        self.summary.contains_key(&g) && !declares(self.typed, g, self.cap)
     }
 
     /// How to remove `site`, a site of a function of `module`.

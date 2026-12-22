@@ -136,10 +136,23 @@ functions and of their instances refer to the generic definitions.
   At a value converted by an `@implicit` constructor, or the name or `=` of the declaration it initializes, the
   hover names the conversion and links to the constructor ("converted to `Map[usize, [char]]` by
   `@implicit init([(K, V)])` of `Map`").
+  *(since 0.2.8, preview)* The signature of a function shows its postcondition (`u32 max(u32 a, u32 b) ensure
+  max >= a`, `.. assume c` for one checked at run time). At a function, its declaration or a call, the hover names
+  the attributes the compiler infers for it, whether it declares them or not: `@pure`, `@nopanic`, `@noalloc`,
+  `@nowait`, and `@halts` or `@halts(input)` (*inferred*: `@pure` `@noalloc` `@nowait` `@halts` · *declared*:
+  `@nopanic`). For each one that does not hold it gives the first reason in one line, the site or the call that
+  passes it on: "not `@nopanic`: `a / b`: a division by zero (or an overflow) is not excluded (line 2)", "not
+  `@pure`: calls `greet` (line 18), which has side effects". The attributes come from the checks the server runs
+  anyway after an edit (the capability check, the purity check, the termination inference), so they show once the
+  diagnostics are published and only for programs without errors; generic functions show none (their instances are
+  checked).
 - **Inlay hints** show after an error exit the calls by which its error-path destructors (`@implicit(on_error)`)
   give values up (`on error: c->drop(), tx->abort()`)
   and, if the client enables them (setting `inlayHints.implicitConversions`, see below), the calls of `@implicit`
-  constructors around the converted value (`Celsius(` … `)`).
+  constructors around the converted value (`Celsius(` … `)`). *(since 0.2.8, preview)* Before the return type of
+  every function they show the attributes inferred for it that it does not declare (`@pure @nopanic @noalloc
+  @nowait @halts f32 div(f32 a, f32 b)`), with the hover text as the tooltip; setting
+  `inlayHints.inferredAttributes`, on by default.
 - **Type hints** (inlay hints, setting `inlayHints.types.enabled`, on by default) show the types the type checker infers
   where they would be written, so `x := 32` reads `i32 x := 32`; clicking a hint writes the type there (an
   inlay hint text edit). A variable declared without a type gets its type before the name: `x := e`, `mut x := e`,
@@ -274,11 +287,12 @@ The settings of the language server:
 | `oof.inlayHints.types.enabled` | on | the type hints |
 | `oof.inlayHints.types.whenObvious` | off | type hints also where the initializer names the type: `cmd := Command(program)`, `s := Shape::Circle(1.0)`, `start := Instant::now()` (pattern bindings, `catch e` and `lock .. as v` get none either way) |
 | `oof.inlayHints.implicitConversions` | off | the implicit constructor calls as inlay hints |
+| `oof.inlayHints.inferredAttributes` | on | *since 0.2.8 (preview)*: the attributes inferred for each function (`@pure @nopanic`) as inlay hints before its return type |
 | `oof.diagnostics.delay` | 200 | *since 0.0.12 (preview)*: how many milliseconds the files must stay unchanged after an edit before they are checked for diagnostics (at most 10000; requests never wait for it) |
 
 The server takes its settings from the `initializationOptions` of `initialize` and from the `oof` section of
 `workspace/didChangeConfiguration`, in the form
-`{ "inlayHints": { "types": { "enabled": true, "whenObvious": false }, "implicitConversions": false }, "diagnostics": { "delay": 200 } }`; other
+`{ "inlayHints": { "types": { "enabled": true, "whenObvious": false }, "implicitConversions": false, "inferredAttributes": true }, "diagnostics": { "delay": 200 } }`; other
 clients pass them the same way (`"types": true` is short for `"types": { "enabled": true }`).
 
 ## Vim and Neovim

@@ -5,7 +5,7 @@ use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::{render_ty, render_ty_aliased};
-use crate::datastructures::types::sigs::{Destructor, FieldSig, Typed, VariantSig};
+use crate::datastructures::types::sigs::{Destructor, FieldSig, FnSig, Typed, VariantSig};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::passes::type_checker::path_str;
@@ -83,7 +83,7 @@ impl<'a> Signatures<'a> {
         format!("{}{} {}{}", if f.is_pub { "pub " } else { "" }, self.ty(f.ty), f.name, cond(f.cond.as_ref()))
     }
 
-    /// `unsafe u32 mut.get[T: Ord](T a, mut u32 n) !IoErr`.
+    /// `unsafe u32 mut.get[T: Ord](T a, mut u32 n) !IoErr`, `u32 max(u32 a, u32 b) ensure max >= a`.
     pub fn function(&self, def: DefId, f: &ast::FnSig) -> String {
         let generics = generics(&f.generics);
         let Some(sig) = self.typed.fns.get(&def).or_else(|| self.typed.generic.fns.get(&def)) else {
@@ -98,7 +98,8 @@ impl<'a> Signatures<'a> {
         };
         let error_ty = sig.error_ty.map(|e| format!(" !{}", self.ty(e))).unwrap_or_default();
         let unsafe_ = if sig.is_unsafe { "unsafe " } else { "" };
-        format!("{unsafe_}{} {receiver}{}{generics}({}){error_ty}", self.ty(sig.ret), f.name.name, params.join(", "))
+        let ensure = postcondition(sig);
+        format!("{unsafe_}{} {receiver}{}{generics}({}){error_ty}{ensure}", self.ty(sig.ret), f.name.name, params.join(", "))
     }
 
     /// `T MAX = max_value[T]()`: the associated constant `def` named `name` with its value `value` (D201).
@@ -119,6 +120,13 @@ impl<'a> Signatures<'a> {
         let modifier = if l.sync { "sync " } else if l.mutable { "mut " } else { "" };
         format!("{modifier}{} {}{}", self.ty(l.ty), l.name, cond(l.cond.as_ref()))
     }
+}
+
+/// ` ensure cond` for a function with a postcondition (D214), ` assume cond` if it is checked at run time
+/// (D-2026-12-21j).
+fn postcondition(sig: &FnSig) -> String {
+    let keyword = if sig.postcondition_checked { "assume" } else { "ensure" };
+    sig.postcondition.as_ref().map(|c| format!(" {keyword} {}", c.text)).unwrap_or_default()
 }
 
 /// `: cond` for a parameter, variable or field with a condition (D86, D148, D240), as written.

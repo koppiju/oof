@@ -33,6 +33,7 @@ function activate(context) {
             whenObvious: settings.get("inlayHints.types.whenObvious", false),
           },
           implicitConversions: settings.get("inlayHints.implicitConversions", false),
+          inferredAttributes: settings.get("inlayHints.inferredAttributes", true),
         },
         diagnostics: { delay: settings.get("diagnostics.delay", 200) },
       },

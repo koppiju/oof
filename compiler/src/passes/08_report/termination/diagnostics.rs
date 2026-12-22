@@ -232,7 +232,7 @@ impl Inferred<'_> {
     }
 
     /// The words of a site: what it is, why it is not proven, how to prove it.
-    fn words(&self, site: &Site) -> (String, &'static str, &'static str) {
+    pub(super) fn words(&self, site: &Site) -> (String, &'static str, &'static str) {
         let callee = site.callee.map(|g| self.name(g));
         wording::of(site.kind, callee.as_deref())
     }

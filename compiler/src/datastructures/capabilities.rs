@@ -196,6 +196,30 @@ impl HaltsMode {
     }
 }
 
+/// What the compiler infers about the capabilities of one function, whether it declares them or not: what the
+/// language server shows on hover and as inlay hints (book: compiler reference, `editors.md`). Read from the checks
+/// that run anyway: the capability check (`passes::report::capabilities::inferred`), the purity check and the
+/// termination inference.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inferred {
+    /// the effect capabilities and `@pure` that the function lacks, each with the first reason found, in one line,
+    /// in the order of [`Capability::ALL`] (it keeps the others; [`Capability::Halts`] is never here: see `halting`)
+    pub lacks: Vec<(Capability, String)>,
+    /// what the termination inference proves of it
+    pub halting: Halting,
+}
+
+/// What the termination inference proves of a function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Halting {
+    /// it halts: `@halts`
+    Proven,
+    /// it halts once its inputs arrive (`@halts(input)`), with why it may wait for input (one line)
+    GivenInput(String),
+    /// it is not proven to halt, with the first reason (one line)
+    Unproven(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

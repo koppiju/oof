@@ -419,7 +419,7 @@ fn unproven_loops_get_the_termination_advice() {
 #[test]
 fn error_exits_show_what_their_error_path_destructors_give_up() {
     let main = uri(&workspace("error_releases").join("main.oof"));
-    let mut client = Client::start();
+    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
     let text = "@copy enum E(BAD)\n@linear\nstruct Res(i32 id)\nimpl Res {\n    u0 close(Self r) !E { _, .. := r }\n    \
                 @implicit(on_error) u0 drop(Self self) { _, .. := self }\n}\nu0 may_fail() !E { oof::BAD }\n\
                 u0 work() !E {\n    r := Res(1)\n    may_fail()!\n    r->close()!\n}\nu8 main() { work() catch {}; 0 }\n";
@@ -441,7 +441,7 @@ fn error_exits_show_what_their_error_path_destructors_give_up() {
 #[test]
 fn error_exit_hints_name_the_release_method() {
     let main = uri(&workspace("error_release_methods").join("main.oof"));
-    let mut client = Client::start();
+    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
     let text = "@copy enum E(BAD)\n@linear\nstruct Tx(i32 id)\nimpl Tx {\n    u0 commit(Self t) !E { _, .. := t }\n    \
                 @implicit(on_error) u0 abort(Self self) { _, .. := self }\n}\nu0 may_fail() !E { oof::BAD }\n\
                 u0 work() !E {\n    stream := Tx(1)\n    may_fail()!\n    stream->commit()!\n}\n\
@@ -475,7 +475,7 @@ const CELSIUS: &str = "@copy struct Celsius(f64 deg)\nimpl Celsius {\n    @impli
 #[test]
 fn implicit_constructor_calls_show_on_hover() {
     let main = uri(&workspace("implicit_init").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "types": false } }));
+    let mut client = Client::start_with(json!({ "inlayHints": { "types": false, "inferredAttributes": false } }));
     client.open(&main, CELSIUS);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     assert_eq!(client.inlay_hints(&main, 9), Vec::<Value>::new(), "no conversion hints by default");
@@ -509,7 +509,8 @@ fn hover_shows_type_arguments_inferred_from_a_for() {
 #[test]
 fn implicit_constructor_calls_show_as_inlay_hints_if_enabled() {
     let main = uri(&workspace("implicit_init_hints").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "implicitConversions": true, "types": false } }));
+    let options = json!({ "inlayHints": { "implicitConversions": true, "types": false, "inferredAttributes": false } });
+    let mut client = Client::start_with(options);
     client.open(&main, CELSIUS);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     let hints = client.inlay_hints(&main, 9);
@@ -543,7 +544,7 @@ fn type_hint(hint: &Value) -> (String, (u64, u64), Option<String>) {
 #[test]
 fn inferred_types_show_before_the_names() {
     let main = uri(&workspace("type_hints").join("main.oof"));
-    let mut client = Client::start();
+    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
     let text = "struct Point(i32 x, i32 y)\nu8 main() {\n    x := 32\n    mut y := 2.5\n    p := Point(1, 2)\n    \
                 a, b := (1u8, true)\n    for i in 0..3 { if i > 1 { y += 1.0 } }\n    \
                 fn i32 (i32) twice = (n) => n *% 2\n    \
@@ -572,7 +573,7 @@ fn inferred_types_show_before_the_names() {
 #[test]
 fn inferred_type_arguments_show_after_the_type() {
     let main = uri(&workspace("type_argument_hints").join("main.oof"));
-    let mut client = Client::start();
+    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
     let text = "use std.collections::{Map, Set}\nu8 main() {\n    Map m = for i in 0..10usize { (i, f\"{i}\") }\n    \
                 Set s = [1, 2]\n    Map deep = for i in 0..2usize { (f\"{i}\", [[i]]) }\n    \
                 (m.len() +% s.len() +% deep.len()) as u8\n}\n";
@@ -598,7 +599,7 @@ fn inferred_type_arguments_show_after_the_type() {
 #[test]
 fn long_type_hints_are_cut_off() {
     let main = uri(&workspace("type_hints_long").join("main.oof"));
-    let mut client = Client::start();
+    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
     let text = "u8 main() {\n    rows := [(1u64, [true], 'c', 2.5f32, -1i16)]\n    rows.len as u8\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -616,7 +617,7 @@ fn long_type_hints_are_cut_off() {
 #[test]
 fn link_loop_variables_show_the_linked_type() {
     let main = uri(&workspace("type_hints_for_link").join("main.oof"));
-    let mut client = Client::start();
+    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
     let text = "u8 main() {\n    mut n := 0u8\n    for &e in [1u8, 2] { n +%= *e }\n    n\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -632,7 +633,7 @@ fn link_loop_variables_show_the_linked_type() {
 #[test]
 fn type_hints_can_be_switched_off() {
     let main = uri(&workspace("type_hints_off").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "types": false } }));
+    let mut client = Client::start_with(json!({ "inlayHints": { "types": false, "inferredAttributes": false } }));
     let text = "u8 main() {\n    x := 32u8\n    x\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -649,7 +650,7 @@ fn type_hints_can_be_switched_off() {
 #[test]
 fn obvious_type_hints_follow_their_setting() {
     let main = uri(&workspace("type_hints_obvious").join("main.oof"));
-    let mut client = Client::start();
+    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
     let text = "use std.num\nuse std.process::Command\nuse std.time::Instant\n\nu8 main() {\n    \
                 cmd := Command(\"ls\")\n    start := Instant::now()\n    \
                 if some(x) = 1u8.try_add(2) { discard x }\n    \
@@ -939,11 +940,69 @@ fn hover_tells_why_a_function_halts_only_given_input() {
     client.open(&main, text);
     client.diagnostics(&main);
     let header = client.hover(&main, text, "header", 0).unwrap();
-    assert!(header.contains("*halts*: once its inputs arrive: it calls `next_byte` here (main.oof:4:16), which is declared `@halts(input)`"), "{header}");
+    let why = "`@halts(input)`, not `@halts`: `next_byte()`: a call of a function declared `@halts(input)` (line 4)";
+    assert!(header.contains(why), "{header}");
     let frame = client.hover(&main, text, "frame", 0).unwrap();
-    assert!(frame.contains("*halts*: once its inputs arrive: it calls `header` here (main.oof:6:15), which waits for input"), "{frame}");
+    assert!(frame.contains("`@halts(input)`, not `@halts`: calls `header` (line 6), which waits for input"), "{frame}");
     let next = client.hover(&main, text, "next_byte", 0).unwrap();
-    assert!(!next.contains("*halts*"), "{next}");
+    assert!(next.contains("*inferred*: `@pure` `@nopanic` `@noalloc` `@nowait` `@halts`"), "{next}");
+    assert!(next.contains("*declared*: `@halts(input)`") && !next.contains("not `@halts`"), "{next}");
+    client.shutdown();
+}
+
+/// The attributes the compiler infers for a function, at its declaration and its calls: a pure division of
+/// floats keeps every capability, a division of integers may panic, and a function that writes text has side effects.
+const ATTRIBUTES: &str = "use std.io\n\nf32 div(f32 a, f32 b) {\n    a / b\n}\n\nu32 idiv(u32 a, u32 b) {\n    a / b\n}\n\n\
+                          @nopanic\nu32 one() { 1 }\n\nu0 greet() { io::println(\"hi\") }\n\n\
+                          u8 main() {\n    assume div(6.0, 3.0) == 2.0\n    greet()\n    (idiv(6, 3) + one()) as u8\n}\n";
+
+#[test]
+fn hover_shows_the_inferred_attributes_of_functions() {
+    let main = uri(&workspace("hover_attributes").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, ATTRIBUTES);
+    client.diagnostics(&main);
+    let all = "*inferred*: `@pure` `@nopanic` `@noalloc` `@nowait` `@halts`";
+    let declaration = client.hover(&main, ATTRIBUTES, "div", 0).unwrap();
+    assert!(declaration.contains(all) && !declaration.contains("not `"), "{declaration}");
+    let call = client.hover(&main, ATTRIBUTES, "div(6.0", 0).unwrap();
+    assert!(call.contains(all), "{call}");
+    let one = client.hover(&main, ATTRIBUTES, "one", 0).unwrap();
+    assert!(one.contains("*inferred*: `@pure` `@noalloc` `@nowait` `@halts` · *declared*: `@nopanic`"), "{one}");
+    let idiv = client.hover(&main, ATTRIBUTES, "idiv", 0).unwrap();
+    let why = "not `@nopanic`: `a / b`: a division by zero (or an overflow) is not excluded (line 8)";
+    assert!(idiv.contains(why), "{idiv}");
+    let greet = client.hover(&main, ATTRIBUTES, "greet", 0).unwrap();
+    assert!(greet.contains("not `@pure`: `io::println(\"hi\")`: writes text (I/O) (line 14)"), "{greet}");
+    let caller = client.hover(&main, ATTRIBUTES, "main", 0).unwrap();
+    assert!(caller.contains("not `@pure`: calls `greet` (line 18), which has side effects"), "{caller}");
+    assert!(caller.contains("not `@nopanic`: the runtime condition check S0001 may fail"), "{caller}");
+    client.shutdown();
+}
+
+/// The labels of the inlay hints of `uri` in its first `lines` lines, with their lines.
+fn hint_labels(client: &mut Client, uri: &str, lines: u32) -> Vec<(String, u64)> {
+    let hints = client.inlay_hints(uri, lines);
+    hints.iter().map(|h| (h["label"].as_str().unwrap().to_string(), h["position"]["line"].as_u64().unwrap())).collect()
+}
+
+/// The inferred attributes a function does not declare show before its return type (`oof.inlayHints.inferredAttributes`,
+/// on by default), with the hover section as the tooltip.
+#[test]
+fn inferred_attributes_show_as_inlay_hints_unless_switched_off() {
+    let main = uri(&workspace("attribute_hints").join("main.oof"));
+    let mut client = Client::start_with(json!({ "inlayHints": { "types": false } }));
+    client.open(&main, ATTRIBUTES);
+    client.diagnostics(&main);
+    let hints = client.inlay_hints(&main, 21);
+    let div = hints.iter().find(|h| h["position"] == json!({ "line": 2, "character": 0 })).expect("a hint at `div`");
+    assert_eq!(div["label"], json!("@pure @nopanic @noalloc @nowait @halts"));
+    assert!(div["tooltip"].as_str().unwrap().contains("*inferred*"), "{div}");
+    let labels = hint_labels(&mut client, &main, 21);
+    assert!(labels.contains(&("@pure @noalloc @nowait @halts".to_string(), 11)), "`one` declares `@nopanic`: {labels:?}");
+    let off = json!({ "settings": { "oof": { "inlayHints": { "inferredAttributes": false } } } });
+    client.notify("workspace/didChangeConfiguration", off);
+    assert_eq!(client.inlay_hints(&main, 21), Vec::<Value>::new(), "switched off");
     client.shutdown();
 }
 
@@ -2514,6 +2573,14 @@ fn hover_and_signature_help_show_conditions() {
     assert!(limit.contains("u32 LIMIT: LIMIT > 1"), "{limit}");
     let x = client.hover(&main, &text, "x:", 0).unwrap();
     assert!(x.contains("u32 x: x > 2"), "{x}");
+    let post = "u32 big(u32 a) ensure big >= a { a }\nu32 near(u32 a) assume near >= a { a }\nu8 main() { 0 }\n";
+    let post_uri = uri(&workspace("postconditions").join("main.oof"));
+    client.open(&post_uri, post);
+    client.diagnostics(&post_uri);
+    let big = client.hover(&post_uri, post, "big", 0).unwrap();
+    assert!(big.contains("u32 big(u32 a) ensure big >= a"), "{big}");
+    let near = client.hover(&post_uri, post, "near", 0).unwrap();
+    assert!(near.contains("u32 near(u32 a) assume near >= a"), "{near}");
     let call = format!("{program}    y := div(1.0, ");
     let expected = Some(("f32 div(f32 a, f32 b: b != 0)".to_string(), "f32 b: b != 0".to_string()));
     assert_eq!(client.signature_at_end(&main, 2, &call), expected);
