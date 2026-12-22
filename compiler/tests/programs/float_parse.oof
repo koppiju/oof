@@ -1,0 +1,111 @@
+//@ run
+// `f64::parse` and `f32::parse` (`std.num`): the bits of correctly rounded results for hard inputs (halfway cases,
+// subnormals, the borders of the range, significands longer than any precision), the special values and the errors
+// of malformed text.
+use std.io
+
+u64 bits64(f64 x) {
+    p := &x as #f64
+    unsafe *(p as #u64)
+}
+
+u32 bits32(f32 x) {
+    p := &x as #f32
+    unsafe *(p as #u32)
+}
+
+u0 show64([]char text) { show64_as(text, text) }
+
+/// Parses `text`, printed as `label`.
+u0 show64_as([]char label, []char text) {
+    x := f64::parse(text) catch e {
+        io::println(f"f64 {label}: {e}")
+        return
+    }
+    io::println(f"f64 {label}: {bits64(x):x} {x}")
+}
+
+u0 show32([]char text) {
+    x := f32::parse(text) catch e {
+        io::println(f"f32 {text}: {e}")
+        return
+    }
+    io::println(f"f32 {text}: {bits32(x):x} {x}")
+}
+
+/// `head`, then `zeros` zeros, then `tail`: a significand longer than any the C library is given.
+[char] long_number([]char head, u32 zeros, []char tail) {
+    mut [char] s = new [char]
+    for c in head { s.push(c) }
+    for _ in 0..zeros { s.push('0') }
+    for c in tail { s.push(c) }
+    s
+}
+
+u8 main() {
+    show64("0.1")
+    show64("-2.5e-3")
+    show64("+1.")
+    show64(".5")
+    show64("1E3")
+    show64("123456789012345678901234567890e-10")
+    show64("1e23")
+    // the largest subnormal and the smallest normal value, with the classic hard case between them
+    show64("2.2250738585072011e-308")
+    show64("2.2250738585072012e-308")
+    // just below and just above half the smallest subnormal
+    show64("2.4703282292062327e-324")
+    show64("2.4703282292062328e-324")
+    show64("4.9e-324")
+    show64("1.7976931348623157e308")
+    show64("1.7976931348623159e308")
+    show64("1e400")
+    show64("-1e400")
+    show64("1e-400")
+    show64("-1e-400")
+    show64("-0")
+    show64("0.000e99999999999999999999")
+    show64("1e-99999999999999999999")
+    // 2^53 + 1 is halfway between two doubles: ties to even, unless a far digit breaks the tie
+    show64("9007199254740993")
+    show64_as("9007199254740993.0..01 (1000 zeros)", long_number("9007199254740993.", 1000, "1"))
+    show64_as("90071992547409930..0e-1000 (1000 zeros)", long_number("9007199254740993", 1000, "e-1000"))
+    show64_as("0.0..01e401 (400 zeros)", long_number("0.", 400, "1e401"))
+    show64("Infinity")
+    show64("-INF")
+    io::println(f"{(f64::parse("nan") catch { 0.0 }).is_nan()} {(f64::parse("-NaN") catch { 0.0 }).is_nan()}")
+
+    show32("0.1")
+    show32("16777217")
+    show32("1e-45")
+    show32("7e-46")
+    show32("7.1e-46")
+    show32("-1.5e-40")
+    show32("1.1754942e-38")
+    show32("1.17549435e-38")
+    show32("3.4028235e38")
+    show32("3.5e38")
+    // halfway between 1 and the next float; rounding to f64 first would lose the last digit
+    show32("1.000000059604644775390625")
+    show32("1.0000000596046447753906250001")
+    show32("inf")
+
+    show64("")
+    show64("-")
+    show64(".")
+    show64("+.e1")
+    show64("e5")
+    show64("1e")
+    show64("1e+")
+    show64(" 1")
+    show64("1 ")
+    show64("1_000")
+    show64("0x1p3")
+    show64("1.2.3")
+    show64("--1")
+    show64("1e5.5")
+    show64("in")
+    show64("nanx")
+    show32("infinit")
+    0
+}

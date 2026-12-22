@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Const, InstrId, Operand, Origin};
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::codegen::{Cx, c_str};
 use crate::utils::format_spec::{Align, FormatSpec, Piece, Radix, pieces};
 
@@ -177,7 +177,8 @@ impl Cx<'_> {
             }
             Some(TyKind::Int(i)) if i.is_signed() => format!("oofrt_fmt_i64({sink}, (int64_t)({v}), {spec_c}); "),
             Some(TyKind::Int(_)) => format!("oofrt_fmt_u64({sink}, (uint64_t)({v}), {spec_c}); "),
-            Some(TyKind::Float(_)) => format!("oofrt_fmt_f64({sink}, (double)({v}), {spec_c}); "),
+            Some(TyKind::Float(FloatTy::F32)) => format!("oofrt_fmt_f32({sink}, {v}, {spec_c}); "),
+            Some(TyKind::Float(FloatTy::F64)) => format!("oofrt_fmt_f64({sink}, {v}, {spec_c}); "),
             Some(TyKind::Bool) => format!("oofrt_fmt_bool({sink}, {v}, {spec_c}); "),
             Some(TyKind::Char) => format!("oofrt_fmt_char({sink}, {v}, {spec_c}); "),
             Some(TyKind::Slice { elem, .. }) if matches!(self.kind(elem), TyKind::Char) => {

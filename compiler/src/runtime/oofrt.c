@@ -1308,13 +1308,39 @@ void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec) {
     oofrt_out_padded(sink, p, (size_t)(buf + sizeof buf - p), spec, true);
 }
 
-void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec) {
+/* Writes the shortest `%g` form of `v` with at least 6 significant digits that reads back as exactly `v` (as a
+ * float if `single`) into `buf`: `0.1`, `0.30000000000000004`, `1e+15`, `inf`. 17 significant digits always suffice
+ * for a double and 9 for a float. Returns what snprintf returns. Leaves `errno` as it was (strtod sets it for
+ * subnormal values). */
+static int oofrt_format_shortest(char *buf, size_t cap, double v, bool single) {
+    if (!isfinite(v)) {
+        return snprintf(buf, cap, "%g", v);
+    }
+    int saved = errno;
+    int max = single ? 9 : 17;
+    int n = 0;
+    for (int digits = 6; digits <= max; digits++) {
+        n = snprintf(buf, cap, "%.*g", digits, v);
+        if (single ? strtof(buf, NULL) == (float)v : strtod(buf, NULL) == v) {
+            break;
+        }
+    }
+    errno = saved;
+    return n;
+}
+
+/* Writes the floating point number `v` (a float if `single`): with a precision, that many digits after the point;
+ * otherwise in its shortest form that reads back as the same value (`oofrt_format_shortest`). */
+static void oofrt_fmt_float(void *sink, double v, bool single, const oofrt_spec *spec) {
     char buf[512];
     int n = spec && spec->precision >= 0 ? snprintf(buf, sizeof buf, "%.*f", (int)spec->precision, v)
-                                         : snprintf(buf, sizeof buf, "%g", v);
+                                         : oofrt_format_shortest(buf, sizeof buf, v, single);
     size_t len = n < 0 ? 0 : (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1;
     oofrt_out_padded(sink, buf, len, spec, true);
 }
+
+void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec) { oofrt_fmt_float(sink, v, false, spec); }
+void oofrt_fmt_f32(void *sink, float v, const oofrt_spec *spec) { oofrt_fmt_float(sink, v, true, spec); }
 
 void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec) {
     oofrt_out_padded(sink, v ? "true" : "false", v ? 4 : 5, spec, false);
@@ -1334,6 +1360,110 @@ void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spe
 
 void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec) {
     oofrt_fmt_str(sink, (const uint8_t *)s, strlen(s), spec);
+}
+
+/* ---- parsing floating point numbers (`f64::parse`, `f32::parse` of `std.num`) ----------------------------- */
+
+/* The most significant digits passed on to strtod. Every point halfway between two adjacent doubles (or floats) has
+ * at most 767 significant digits, so the first 800 digits followed by one nonzero digit standing for all dropped
+ * nonzero digits round exactly like the whole significand. */
+#define OOFRT_PARSE_DIGITS 800
+/* the decimal exponent passed on is clamped to +-OOFRT_PARSE_EXP: beyond it every value overflows or underflows */
+#define OOFRT_PARSE_EXP 99999
+/* "-0." + digits + sticky digit + "e-99999" + NUL */
+#define OOFRT_PARSE_BUF (OOFRT_PARSE_DIGITS + 16)
+
+/* Rewrites the decimal number `text[0..len)` as `[-]0.<digits>e<exponent>` in `out` (OOFRT_PARSE_BUF bytes), with at
+ * most OOFRT_PARSE_DIGITS significant digits and a sticky digit, so that strtod reads it from a NUL-terminated buffer
+ * of bounded size whatever the length of the text. The caller (`std.num`) has validated the syntax: an optional
+ * sign, digits with at most one `.` and at least one digit, and an optional exponent `e`/`E` with an optional sign
+ * and at least one digit. Returns false if the number is zero, with its sign in `*negative`. */
+static bool oofrt_decimal_normalize(const char *text, size_t len, char *out, bool *negative) {
+    size_t i = 0;
+    *negative = len > 0 && text[0] == '-';
+    if (len > 0 && (text[0] == '-' || text[0] == '+')) {
+        i++;
+    }
+    char *p = out;
+    if (*negative) {
+        *p++ = '-';
+    }
+    *p++ = '0';
+    *p++ = '.';
+    size_t kept = 0;
+    bool dropped_nonzero = false, seen_point = false, seen_nonzero = false;
+    int64_t point = 0; /* the value is 0.<digits> times 10^(point + exponent) */
+    for (; i < len && text[i] != 'e' && text[i] != 'E'; i++) {
+        char c = text[i];
+        if (c == '.') {
+            seen_point = true;
+        } else if (!seen_nonzero && c == '0') {
+            point -= seen_point; /* a leading zero after the point */
+        } else {
+            seen_nonzero = true;
+            point += !seen_point;
+            if (kept < OOFRT_PARSE_DIGITS) {
+                *p++ = c;
+                kept++;
+            } else if (c != '0') {
+                dropped_nonzero = true;
+            }
+        }
+    }
+    if (!seen_nonzero) {
+        return false;
+    }
+    if (dropped_nonzero) {
+        *p++ = '1';
+    }
+    int64_t exponent = 0;
+    bool exponent_negative = false;
+    if (i < len) {
+        i++; /* the `e` */
+        if (i < len && (text[i] == '-' || text[i] == '+')) {
+            exponent_negative = text[i] == '-';
+            i++;
+        }
+        for (; i < len; i++) {
+            if (exponent < 1000000000) {
+                exponent = exponent * 10 + (text[i] - '0');
+            }
+        }
+    }
+    int64_t e = point + (exponent_negative ? -exponent : exponent);
+    e = e > OOFRT_PARSE_EXP ? OOFRT_PARSE_EXP : e < -OOFRT_PARSE_EXP ? -OOFRT_PARSE_EXP : e;
+    snprintf(p, (size_t)(out + OOFRT_PARSE_BUF - p), "e%d", (int)e);
+    return true;
+}
+
+/* The double nearest to the decimal number `text[0..len)` (validated as for `oofrt_decimal_normalize`), ties to even:
+ * strtod rounds correctly on glibc and macOS. Values beyond the range are infinite, values below half the smallest
+ * subnormal zero. The decimal point is `.` because the runtime never calls setlocale, so the "C" locale applies.
+ * Leaves `errno` as it was. */
+double oofrt_parse_f64(const char *text, size_t len) {
+    char buf[OOFRT_PARSE_BUF];
+    bool negative;
+    if (!oofrt_decimal_normalize(text, len, buf, &negative)) {
+        return negative ? -0.0 : 0.0;
+    }
+    int saved = errno;
+    double v = strtod(buf, NULL);
+    errno = saved;
+    return v;
+}
+
+/* The float nearest to the decimal number `text[0..len)`, like `oofrt_parse_f64`; strtof rounds once, directly to
+ * float. */
+float oofrt_parse_f32(const char *text, size_t len) {
+    char buf[OOFRT_PARSE_BUF];
+    bool negative;
+    if (!oofrt_decimal_normalize(text, len, buf, &negative)) {
+        return negative ? -0.0f : 0.0f;
+    }
+    int saved = errno;
+    float v = strtof(buf, NULL);
+    errno = saved;
+    return v;
 }
 
 /* ---- SAL port `posix`: error codes and the console ------------------------------------------- */

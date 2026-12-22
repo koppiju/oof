@@ -979,7 +979,7 @@ fn completion_offers_every_method_of_every_receiver() {
                    u8 main() {\n    x := 5u32\n    f := 1.5f32\n    ch := 'c'\n    [u32; 2] arr = [1, 2]\n    \
                    []char sl = \"ab\"\n    []u32 nums = &arr\n    [char] text = \"ab\"\n    [u32] grow = arr\n    \
                    Path p = \"a\"\n    d := Duration::from_millis(5)\n    pp := P(1)\n    e := E::A\n";
-    let cases: [(&str, &[&str]); 21] = [
+    let cases: [(&str, &[&str]); 22] = [
         ("    \"yo\".", &["to_str", "trim", "len", "starts_with", "clone"]),
         ("    q := \"yo\".", &["to_str", "split"]),
         // an argument of a call that is not closed yet: the parser skipped the statement
@@ -1001,7 +1001,8 @@ fn completion_offers_every_method_of_every_receiver() {
         ("    q := pp.", &["n", "get", "name", "clone"]),
         ("    q := e.", &["is_a", "to_str", "eq", "clone"]),
         ("    q := u32::", &["parse", "MAX", "MIN", "BITS", "parse_radix"]),
-        ("    q := f32::", &["MAX", "EPSILON", "NAN"]),
+        ("    q := f32::", &["MAX", "EPSILON", "NAN", "parse"]),
+        ("    q := f64::", &["parse", "INFINITY"]),
     ];
     for (version, (line, expected)) in cases.into_iter().enumerate() {
         let text = format!("{program}{line}\n    0\n}}\n");

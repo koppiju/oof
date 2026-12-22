@@ -1,7 +1,8 @@
 # std.num
 
-Numbers: the limits of each integer type, parsing, and arithmetic that reports overflow instead of panicking, as
-constants, associated functions and methods of the integer types themselves.
+Numbers: the limits of each integer type, parsing integers and floating point numbers, and arithmetic that
+reports overflow instead of panicking, as constants, associated functions and methods of the number types
+themselves.
 
 ```oof
 use std.num
@@ -14,7 +15,9 @@ With the module in the program, every integer type (`u8` .. `u64`, `usize`, `i8`
 constants `T::MIN`, `T::MAX`, `T::BITS` and `T::SIGNED`, the functions `T::parse` and `T::parse_radix`, and the
 arithmetic methods below: `u32::MAX`, `u32::parse("42")`, `x.checked_add(1)`, `n.isqrt()`. They are declared once
 for all integer types, by an impl for every type of the bound `int` (`impl T: int`); in generic code with
-`T: int` they are available on `T` too (`T::MAX`, `a.wrapping_add(b)`).
+`T: int` they are available on `T` too (`T::MAX`, `a.wrapping_add(b)`). The floating point types `f32` and `f64`
+have `T::parse` (`impl T: float`, [below](#parsing-floating-point-numbers)); their constants and mathematics are
+in [`std.math`](math.md).
 
 Nothing here panics or needs a runtime check: overflow is part of every result. The plain operators `+`, `-` and
 `*` stay checked (and are reported where the compiler cannot prove them safe); these methods are the explicit
@@ -47,9 +50,10 @@ whether the exact result was out of range.
 pub errset ParseErr ( EMPTY, INVALID_DIGIT, OVERFLOW, INVALID_RADIX )
 ```
 
-`ParseErr`: why `parse` rejected its text. `EMPTY`: no digit (`""`, `"-"`); `INVALID_DIGIT`: a character that is
-not a digit of the base, or a sign the type cannot have (`-` for an unsigned type); `OVERFLOW`: the number is out of
-the range of the type; `INVALID_RADIX`: a base outside 2 to 36.
+`ParseErr`: why `parse` rejected its text. `EMPTY`: no digit (`""`, `"-"`; for a float also `"."`);
+`INVALID_DIGIT`: a character that is not a digit of the base, or a sign the type cannot have (`-` for an unsigned
+type); for a float also a character out of place (a second `.`, an `e` before any digit) or an exponent without
+digits (`"1e"`); `OVERFLOW`: the integer is out of the range of the type; `INVALID_RADIX`: a base outside 2 to 36.
 
 | Function | Description |
 |---|---|
@@ -59,6 +63,33 @@ the range of the type; `INVALID_RADIX`: a base outside 2 to 36.
 | `pub u1 SIGNED = is_signed[T]()` | Whether the type has negative values: `i32::SIGNED` is `true`, `u32::SIGNED` is `false`. |
 | `pub T parse_radix([]char text, u32 radix) !ParseErr` | The number written in `text` in base `radix` (2 to 36): an optional sign (`+`, or `-` for signed types) and at least one digit, nothing else (no spaces, no prefix like `0x`). The letters `a`-`z` and `A`-`Z` are the digits from 10. Errors: `EMPTY`, `INVALID_DIGIT`, `OVERFLOW`, `INVALID_RADIX`. `parse_radix[u32]("ff", 16)` is 255. |
 | `pub T parse([]char text) !ParseErr` | The decimal number written in `text`: `num::parse[i32]("-42")!`. See `parse_radix` for the syntax and the errors. |
+
+### Parsing floating point numbers
+
+*Since 0.0.9.* Declared for `f32` and `f64` by `impl T: float`:
+
+| Function | Description |
+|---|---|
+| `pub T parse([]char text) !ParseErr` | The number written in `text`, rounded to the nearest `T` (ties to even): `f64::parse("-2.5e-3")!`, `f32::parse("0.1")!`. Errors: `EMPTY` (no digit), `INVALID_DIGIT` (any other text that is not a number). |
+
+The syntax is an optional sign (`+` or `-`), decimal digits with at most one `.` and at least one digit (`"1"`,
+`"1.5"`, `".5"`, `"5."`), and an optional exponent: `e` or `E`, an optional sign and at least one digit
+(`"6.02e23"`, `"1E-7"`). `inf`, `infinity` and `nan` in any mix of cases, after an optional sign, are the special
+values. Nothing else is accepted: no spaces around the number, no `_` between digits, no hexadecimal floats.
+
+The result is correctly rounded for every input, however many digits it has: it is the value the literal with the
+same text has, `f32::parse("0.1")!` is the `f32` nearest to 0.1 (not the `f64` nearest to it, rounded again), and
+subnormal values are rounded exactly. As in Rust, a number beyond the range of the type is not an error but
+infinite (`f64::parse("1e400")!` is `f64::INFINITY`, `"-1e400"` gives `-inf`), and a number too small for the type
+is zero with its sign (`"1e-400"` gives `0`, `"-1e-400"` gives `-0`). Formatting is the counterpart:
+[`{x}`](../../language-reference/book/expr/format.html) writes as many digits as needed for the text to read back
+as the same value, so `f64::parse(x.to_str())!` is `x` for every finite `x`.
+
+The function checks the syntax itself and leaves the conversion to the C library's `strtod` and `strtof` (through
+the language runtime), which round correctly on Linux (glibc) and macOS. The text is passed on with at most 800
+significant digits and a digit standing for the rest, which rounds the same, so no input allocates or needs an
+unbounded buffer. The C library reads `.` as the decimal point because the runtime never changes the locale from
+the "C" locale every C program starts in.
 
 ## Arithmetic methods
 
@@ -117,6 +148,9 @@ u8 main() {
         0
     }
     io::println(bad)
+    avogadro := f64::parse("6.02e23") catch { 0.0 }
+    io::println(f"{avogadro} {f32::parse("0.1") catch { 0.0 }} {f64::parse("-1e400") catch { 0.0 }}")
+    io::println(f64::parse("1.5.2") catch e { io::println(f"error: {e}"); 0.0 })
     0
 }
 ```
@@ -127,5 +161,8 @@ u8 main() {
 16 true 15 8
 255
 error: OVERFLOW
+0
+6.02e+23 0.1 -inf
+error: INVALID_DIGIT
 0
 ```
