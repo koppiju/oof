@@ -1,12 +1,13 @@
 //! Verdicts of lifetime checks (`L`), relocation checks (`R`) and link counts (`l`), from the results of the
 //! analyses of this module.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::explain::{self, moved_from_variable};
 use super::header_free::LocalLinks;
 use super::link_counts::{
-    Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, unlinked_test_roots,
+    Retains, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, retain_roots,
+    unlinked_test_roots,
 };
 use super::linkable::{LinkCreations, heap_reasons, owned_link_fields};
 use super::refutation::{Holder, Refutation};
@@ -24,7 +25,7 @@ use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
 use crate::passes::hbc::{Hbc, sorted_defs};
 use crate::passes::mir_build::{MirOutput, pretty};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::{Diag, Fix};
 use crate::utils::items::def_module;
 
@@ -36,6 +37,19 @@ enum CheckSite<'b> {
     /// the relocation check of a growable array (`CheckBufferUnlinked`, or the check of `push` or `pop`; `None`: the
     /// buffer is not known)
     Relocation(Option<&'b Place>),
+}
+
+impl CheckSite<'_> {
+    /// The root types whose link counts the check reads.
+    fn inspected(&self, rel: &TypeRel, body: &Body) -> TySet {
+        match self {
+            CheckSite::Lifetime { places: [place], predicate: true, .. } => {
+                unlinked_test_roots(rel, body, place, &|l| !body.uncounted_roots.contains(&l))
+            }
+            CheckSite::Lifetime { places, .. } => group_inspected(rel, body, places),
+            CheckSite::Relocation(buf) => buffer_roots(rel, body, *buf),
+        }
+    }
 }
 
 /// The lifetime and relocation checks of a body with the blocks they are in, in block and statement order.
@@ -549,16 +563,7 @@ impl Hbc<'_, '_> {
         let mut inspected: Vec<(InstrId, TySet)> = Vec::new();
         for d in sorted_defs(&mir.bodies) {
             let body = &mir.bodies[&d];
-            for (id, _, site) in check_sites(body) {
-                let roots = match site {
-                    CheckSite::Lifetime { places: [place], predicate: true, .. } => {
-                        unlinked_test_roots(rel, body, place, &|l| !body.uncounted_roots.contains(&l))
-                    }
-                    CheckSite::Lifetime { places, .. } => group_inspected(rel, body, places),
-                    CheckSite::Relocation(buf) => buffer_roots(rel, body, buf),
-                };
-                inspected.push((id, roots));
-            }
+            inspected.extend(check_sites(body).into_iter().map(|(id, _, site)| (id, site.inspected(rel, body))));
             inspected.extend(isolation_checks(rel, body));
         }
         for id in &retains.uncounted {
@@ -586,6 +591,66 @@ impl Hbc<'_, '_> {
             }
         }
     }
+}
+
+impl Hbc<'_, '_> {
+    /// Proves the remaining lifetime and relocation checks (not tests) whose link counts nothing takes any more:
+    /// no link-count update left in the program (after the erasure of link counts and count fusion) may add to the
+    /// count of a root the check reads. `links`: the local links of the bodies, for the targets of the retains.
+    /// Returns whether a check was proven.
+    ///
+    /// *Soundness.* The program as it is now behaves like the fully instrumented one: at a check that stays, the
+    /// count of every root it reads is the count of the full program, which is not negative. Counts are added to
+    /// only by the operations [`counting_roots`] lists, so the count of a root of a type none of them may target
+    /// is the negated number of releases executed on it, which is not positive. Both together: it is zero, and
+    /// the check passes whenever it runs. (Releases whose retains were removed do leave counts below zero where
+    /// no check reads them; only where one does, the two bounds meet.)
+    pub(in crate::passes::hbc) fn checks_of_untaken_counts(
+        &mut self,
+        mir: &MirOutput,
+        links: &HashMap<DefId, LocalLinks>,
+    ) -> bool {
+        let rel = self.rel;
+        let mut taken = TySet::default();
+        for d in sorted_defs(&mir.bodies) {
+            taken.extend(&counting_roots(rel, &mir.bodies[&d], &links[&d]));
+        }
+        let mut proven = false;
+        for d in sorted_defs(&mir.bodies) {
+            let body = &mir.bodies[&d];
+            for (id, _, site) in check_sites(body) {
+                let test = matches!(site, CheckSite::Lifetime { test: true, .. });
+                let residual = matches!(self.verdicts.get(&id), Some(Verdict::Residual(_)));
+                if !test && residual && !site.inspected(rel, body).intersects(&taken) {
+                    self.verdicts.insert(id, Verdict::Proven);
+                    self.observers.remove(&id);
+                    proven = true;
+                }
+            }
+        }
+        proven
+    }
+}
+
+/// The root types to whose link counts the operations left in a body may add: its retains, the stores that replace
+/// a link by a link, and the exposures of links to raw pointers (the links made from the pointer again count
+/// against the recorded target).
+fn counting_roots(rel: &TypeRel, body: &Body, links: &LocalLinks) -> TySet {
+    let mut out = TySet::default();
+    for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+        let StatementKind::Rt(op) = &st.kind else { continue };
+        match &op.kind {
+            RtOpKind::Retain { link } => {
+                let targets = links.retains.get(&op.id).cloned().flatten();
+                out.extend(&retain_roots(rel, body, link, targets.as_ref()));
+            }
+            RtOpKind::Replace { new: link, .. } | RtOpKind::Expose { link, .. } => {
+                out.extend(&retain_roots(rel, body, link, None));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The remaining isolation checks of a body with the root types whose link counts they read.

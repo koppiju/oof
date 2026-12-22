@@ -468,3 +468,23 @@ fn removals_that_stored_links_may_reach_are_invariants() {
     assert!(refill.contains(&ReasonKind::MaybeSome) && !refill.contains(&ReasonKind::Removal), "{refill:?}");
     assert!(!o.reasons("main", RtKind::LifetimeCheck).contains(&ReasonKind::Removal), "the end of the structure");
 }
+
+/// A check that stays although nothing counts the links it reads any more — its analysis does not see that the
+/// stored link was cleared, but the store and the clearing were fused away — is proven afterwards.
+#[test]
+fn checks_of_counts_nothing_takes_are_proven() {
+    let src = |stored: &str| {
+        format!(
+            "struct N(i32 v)\nstruct Box(*mut N p)\nstruct Keep(?&N l)\n\
+             u8 main() {{ mut x := Box(new N(1))\n mut k := new Keep(none)\n k.l = some(&*x.p)\n {stored}\n \
+             x.p = new N(3)\n 0 }}"
+        )
+    };
+    let all = crate::passes::hbc::Settings::from(HbcMode::Optimized);
+    let cleared = src("k.l = none");
+    assert!(!run(&cleared).all_proven("main", RtKind::LifetimeCheck), "the region analysis keeps the check");
+    assert!(run_with(&cleared, all).all_proven("main", RtKind::LifetimeCheck), "no link count is taken any more");
+    // a link that is still stored is counted: the check stays (and fails)
+    let kept = src("i32 a = x.p.v");
+    assert!(!run_with(&kept, all).all_proven("main", RtKind::LifetimeCheck));
+}

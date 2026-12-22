@@ -1,0 +1,21 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+// A link is stored in a field and cleared again before the object it points into is replaced. The lifetime check of
+// the replacement does not see that the field was cleared, but count fusion removes the counting of the stored link,
+// and no other link into an `N` is counted: the count the check would read is zero whenever it runs, so the check
+// is proven as well.
+use std.io
+struct N(i32 v)
+struct Keep(?&N l)
+u0 hold(&mut Keep k, &N n) {
+    k.l = some(n)
+    k.l = none
+}
+u8 main() {
+    mut x := new N(1)
+    k := new Keep(none)
+    hold(&mut *k, &*x)
+    x = new N(3)
+    io::println(f"{x.v}")
+    0
+}

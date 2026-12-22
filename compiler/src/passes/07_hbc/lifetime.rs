@@ -79,7 +79,13 @@
 //! the counted heap root types are fixed before the checks are classified and no fixpoint is needed. Erasing link
 //! counts afterwards (Observation 2) removes only counted retains whose root types no remaining check inspects;
 //! since a remaining check on `T` exists only because some counted retain may target `T`, that retain is
-//! inspected and stays, so recomputing the filter after the erasure would prove nothing more.
+//! inspected and stays, so recomputing the filter after the erasure would prove nothing more. Count fusion, which
+//! runs afterwards, is different: it removes retains whose root types remaining checks still inspect. A check left
+//! with no retain, replacing store (`Replace`) or exposure that may add to a root type it inspects reads a count
+//! that is zero whenever it runs (`Hbc::checks_of_untaken_counts`): after erasure and fusion, the count it reads
+//! equals that of the fully instrumented program (the fusion lemma), which is at least zero, and only releases can
+//! change it any more, starting from zero when the root is created (or from the count of the root a relocation
+//! replaces), so it is at most zero.
 //!
 //! *Handles of growable arrays.* The root type `[E]` names both a local holding a buffer handle and the element
 //! buffer. A link to a handle (`&mut [E]`, e.g. a buffer passed to a function that pushes onto it) points into
