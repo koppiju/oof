@@ -14,3 +14,7 @@ library*, the layer `estd`:
 - They follow the rules of the whole library: no runtime checks in the instrumentation report, no operations that
   may panic, no warnings, a doc comment on every public item and a page in this book.
 - Their interface may still change faster than that of `std` while they are in preview.
+
+| Module | Contents |
+|---|---|
+| [`estd.tui`](estd-tui.md) | terminal user interfaces: frames drawn as a diff, styles and colours, key events, the terminal restored on exit and panic |

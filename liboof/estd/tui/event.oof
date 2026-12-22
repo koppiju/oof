@@ -1,0 +1,203 @@
+// Input events: keys with their modifiers and changes of the terminal's size, and the parser that turns the bytes a
+// terminal sends in raw mode into them. A key arrives as one byte (`q`, Ctrl-Q is the byte 17), as UTF-8, or as an
+// escape sequence (`ESC [ A` for the up arrow, `ESC [ 1 ; 5 A` for Ctrl+Up, `ESC [ 3 ~` for Delete, `ESC O P` for
+// F1). A lone `ESC` is the Escape key; `ESC` before another key is that key with Alt.
+//
+// Mouse events, bracketed paste and the keyboard protocols that report key releases are not supported yet.
+
+use .unicode
+
+/// A key. Letters, digits and other ASCII characters are `Char` (`Char('q')`, also with Ctrl or Alt: `Char('c')` with
+/// `CTRL` for Ctrl-C), all other characters `Unicode` with their code point.
+@copy
+@impl(Eq, Fmt)
+pub enum Key(
+    /// An ASCII character (as typed: `'Q'` with Shift).
+    Char(char c),
+    /// A character beyond ASCII, by its code point (`ä` is `Unicode(0xe4)`).
+    Unicode(u32 c),
+    /// The Enter (Return) key.
+    Enter,
+    /// The Escape key.
+    Esc,
+    /// The Backspace key.
+    Backspace,
+    /// The Tab key.
+    Tab,
+    /// Shift+Tab.
+    BackTab,
+    /// The up arrow.
+    Up,
+    /// The down arrow.
+    Down,
+    /// The left arrow.
+    Left,
+    /// The right arrow.
+    Right,
+    /// The Home key.
+    Home,
+    /// The End key.
+    End,
+    /// The Page Up key.
+    PageUp,
+    /// The Page Down key.
+    PageDown,
+    /// The Insert key.
+    Insert,
+    /// The Delete key.
+    Delete,
+    /// A function key: `F(1)` to `F(12)`.
+    F(u8 n),
+)
+
+/// The modifier bits of a key event: combine them with `|`. Shift is reported for keys that do not change with it
+/// (arrows, function keys); a shifted letter is simply the capital letter.
+pub u8 SHIFT = 1
+/// The Alt (Meta, Option) modifier.
+pub u8 ALT = 2
+/// The Control modifier.
+pub u8 CTRL = 4
+
+/// An input event.
+@copy
+@impl(Eq, Fmt)
+pub enum Event(
+    /// A key was pressed, with the modifiers `mods` (bits `SHIFT`, `ALT`, `CTRL`).
+    Key(Key key, u8 mods),
+    /// The terminal now has `cols` columns and `rows` rows.
+    Resize(u16 cols, u16 rows),
+)
+
+impl Event {
+    /// Whether the event is the key `k` without modifiers: `e.is(Key::Char('q'))`.
+    pub u1 .is(Key k) { *this == Event::Key(k, 0) }
+
+    /// Whether the event is the key `k` with exactly the modifiers `mods`: `e.is_with(Key::Char('c'), event::CTRL)`.
+    pub u1 .is_with(Key k, u8 mods) { *this == Event::Key(k, mods) }
+}
+
+/// The event at the start of the bytes `input` that a terminal sent, and the number of bytes it takes (at least 1
+/// unless `input` is empty). The event is `none` for a sequence that stands for nothing `Key` describes (it is
+/// skipped) and for an empty `input`.
+pub (?Event, usize) parse([]char input) {
+    if input.len == 0 { return (none, 0) }
+    if input[0] != '\x1b' { return key_of_text(input) }
+    if input.len == 1 { return (some(Event::Key(Key::Esc, 0)), 1) }
+    next := input[1]
+    if next == '[' { return csi(input) }
+    if next == 'O' && input.len > 2 { return ss3(input[2]) }
+    if next == '\x1b' { return (some(Event::Key(Key::Esc, 0)), 1) }
+    // Alt with the key after the escape
+    ev, n := key_of_text(input[1..])
+    match ev {
+        some(Key(k, mods)) => (some(Event::Key(k, mods | ALT)), n +| 1),
+        _ => (none, n +| 1),
+    }
+}
+
+/// The key of the plain bytes at the start of `input` (no escape sequence): a control byte, an ASCII character or
+/// a UTF-8 encoded one.
+(?Event, usize) key_of_text([]char input) {
+    if input.len == 0 { return (none, 0) }
+    c := input[0]
+    if c as u8 >= 0x80 {
+        code, n := unicode::decode(input, 0)
+        return (some(Event::Key(Key::Unicode(code), 0)), n)
+    }
+    (some(control_or_char(c)), 1)
+}
+
+/// The key event of the ASCII character `c`: the control characters as their keys or as Ctrl with a character
+/// (the byte 3 is Ctrl-C).
+Event control_or_char(char c) {
+    match c {
+        '\r' | '\n' => Event::Key(Key::Enter, 0),
+        '\t' => Event::Key(Key::Tab, 0),
+        '\x7f' | '\x08' => Event::Key(Key::Backspace, 0),
+        '\0' => Event::Key(Key::Char(' '), CTRL),
+        '\x01'..='\x1a' => Event::Key(Key::Char((c as u8 +% 0x60) as char), CTRL),
+        '\x1b'..='\x1f' => Event::Key(Key::Char((c as u8 +% 0x40) as char), CTRL),
+        _ => Event::Key(Key::Char(c), 0),
+    }
+}
+
+/// The key of the sequence `ESC O <final>` (cursor keys in application mode, F1 to F4).
+(?Event, usize) ss3(char final) {
+    k := match final {
+        'A' => Key::Up,
+        'B' => Key::Down,
+        'C' => Key::Right,
+        'D' => Key::Left,
+        'H' => Key::Home,
+        'F' => Key::End,
+        'P' => Key::F(1),
+        'Q' => Key::F(2),
+        'R' => Key::F(3),
+        'S' => Key::F(4),
+        _ => return (none, 3),
+    }
+    (some(Event::Key(k, 0)), 3)
+}
+
+/// The key of the control sequence `ESC [ <parameters> <final>` at the start of `input`: up to two numeric
+/// parameters separated by `;` (the second one the modifiers plus 1) and a final byte. An incomplete sequence is
+/// taken whole, without an event.
+(?Event, usize) csi([]char input) {
+    mut u32 first = 0
+    mut u32 second = 0
+    mut usize field = 0
+    mut usize i = 2
+    while i < input.len {
+        c := input[i]
+        i += 1
+        if c >= '0' && c <= '9' {
+            digit := (c as u8 -% '0' as u8) as u32
+            if field == 0 { first = first.saturating_mul(10) +| digit } else { second = second.saturating_mul(10) +| digit }
+        } else if c == ';' {
+            field +|= 1
+        } else if c >= '@' && c <= '~' {
+            mods := if second > 1 { ((second -% 1) & 7) as u8 } else { 0u8 }
+            k := csi_key(c, first) else return (none, i)
+            return (some(Event::Key(k, mods)), i)
+        } else if c < ' ' || c > '~' {
+            // not part of a control sequence: the sequence ended without its final byte
+            return (none, i -| 1)
+        }
+    }
+    (none, input.len)
+}
+
+/// The key of a control sequence with the final byte `final` and the first parameter `n`.
+?Key csi_key(char final, u32 n) {
+    match final {
+        'A' => some(Key::Up),
+        'B' => some(Key::Down),
+        'C' => some(Key::Right),
+        'D' => some(Key::Left),
+        'H' => some(Key::Home),
+        'F' => some(Key::End),
+        'Z' => some(Key::BackTab),
+        'P' => some(Key::F(1)),
+        'Q' => some(Key::F(2)),
+        'R' => some(Key::F(3)),
+        'S' => some(Key::F(4)),
+        '~' => tilde_key(n),
+        _ => none,
+    }
+}
+
+/// The key of the sequence `ESC [ n ~`: the keys above the arrows and the function keys from F5 on.
+?Key tilde_key(u32 n) {
+    match n {
+        1 | 7 => some(Key::Home),
+        2 => some(Key::Insert),
+        3 => some(Key::Delete),
+        4 | 8 => some(Key::End),
+        5 => some(Key::PageUp),
+        6 => some(Key::PageDown),
+        11..=15 => some(Key::F((n -% 10) as u8)),
+        17..=21 => some(Key::F((n -% 11) as u8)),
+        23 | 24 => some(Key::F((n -% 12) as u8)),
+        _ => none,
+    }
+}
