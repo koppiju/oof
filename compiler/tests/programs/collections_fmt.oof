@@ -1,0 +1,30 @@
+//@ run
+// The collections of std implement `Fmt` when their elements do: a map as `{k: v, ..}`, a set as `{a, ..}`, a
+// deque and a heap as `[a, ..]` (the owner's example: a map collected by a `for` loop, printed).
+use std.collections::{ Deque, Heap, Map, Set }
+use std.io
+
+u8 main() {
+    Map m := for i in 0 .. 1usize { (i, f"v{i}") }
+    io::println(m)
+    Map[u8, [char]] one = [(7, "seven")]
+    io::println(f"in a hole: {one}")
+    Map[u8, u8] empty = []
+    io::println(empty)
+
+    Set[u32] s = [5]
+    io::println(s)
+    Set[u32] no_ids = []
+    io::println(f"{no_ids}")
+
+    mut Deque[i32] d = [2]
+    d.push_front(1)
+    d.push_back(3)
+    io::println(d)
+
+    Heap[u32] h = [4]
+    io::println(h)
+    Map[u8, [u32]] nested = [(1, [1, 2])]
+    io::println(nested)
+    0
+}
