@@ -7,6 +7,8 @@ use crate::datastructures::instrumentation::{HbcMode, SolverSettings};
 use crate::passes::hbc::Settings;
 
 const UNPROVEN: &str = "is not known to hold";
+/// (refuted for an input the solver found)
+const REFUTED: &str = "does not hold";
 const AREA: &str = "u32 area(u32 w, u32 h: w * h <= 10000) { w * h }\n";
 
 fn program(decls: &str, f: &str) -> String {
@@ -38,7 +40,7 @@ fn computed_products_are_exact() {
     let src = program(at_least, "u32 f(u32 a, u32 b) { if a > 0 { p := a * b\n cover(p, b) } else { 0 } }");
     assert_eq!(solver_proofs(&src), ["the precondition `p >= b` of `cover`"]);
     // a zero factor makes the product zero
-    rejected(&program(at_least, "u32 f(u32 a, u32 b) { p := a * b\n cover(p, b) }"), UNPROVEN);
+    rejected(&program(at_least, "u32 f(u32 a, u32 b) { p := a * b\n cover(p, b) }"), REFUTED);
 }
 
 /// A condition that holds for the mathematical integers but whose arithmetic overflows at the type's width is not
@@ -46,11 +48,11 @@ fn computed_products_are_exact() {
 #[test]
 fn arithmetic_is_checked_at_the_width_of_its_type() {
     let double = "u8 twice(u8 x: x * 2 >= x) { x }\n";
-    rejected(&program(double, "u8 f(u8 y) { twice(y) }"), UNPROVEN);
+    rejected(&program(double, "u8 f(u8 y) { twice(y) }"), REFUTED);
     assert_eq!(solver_proofs(&program(double, "u8 f(u8 y) { if y < 128 { twice(y) } else { 0 } }")).len(), 1);
     rejected(&program(double, "u8 f(u8 y) { if y < 129 { twice(y) } else { 0 } }"), UNPROVEN);
     let square = "i8 sq(i8 x: x * x >= 0) { x }\n";
-    rejected(&program(square, "i8 f(i8 y) { sq(y) }"), UNPROVEN);
+    rejected(&program(square, "i8 f(i8 y) { sq(y) }"), REFUTED);
     let bounded = program(square, "i8 f(i8 y) { if y >= -11 && y <= 11 { sq(y) } else { 0 } }");
     assert_eq!(solver_proofs(&bounded).len(), 1);
     rejected(&program(square, "i8 f(i8 y) { if y >= -12 && y <= 11 { sq(y) } else { 0 } }"), UNPROVEN);

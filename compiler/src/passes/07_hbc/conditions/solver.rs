@@ -30,6 +30,14 @@ mod backend {
     pub(super) fn decide(_text: &str, _rlimit: u32) -> Truth {
         Truth::Unknown
     }
+
+    pub(super) fn refuting_model(_text: &str, _rlimit: u32, _names: &[String]) -> Option<Vec<i128>> {
+        None
+    }
+
+    pub(super) fn unsatisfiable(_text: &str, _rlimit: u32, _assertions: &[String], _goal: Option<bool>) -> bool {
+        false
+    }
 }
 mod smt;
 mod translate;
@@ -56,6 +64,72 @@ pub(super) fn decide(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Plac
         return Truth::Unknown;
     }
     run(translate::query(cx, s, facts, cond, false), settings)
+}
+
+/// Inputs for which an obligation fails ([`counterexample`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Counterexample {
+    /// the inputs (by name) with the values the solver chose; only those the obligation depends on
+    pub inputs: Vec<(String, i128)>,
+    /// other values (by name) that these inputs determine at the obligation: the result, the variables it reads
+    pub determined: Vec<(String, i128)>,
+}
+
+/// Inputs for which the obligation `cond` fails wherever its point is reached with them, under `facts` (those of
+/// the state `s`), as z3 finds them within the resource limit of `settings`: a model of the facts in which the
+/// obligation is false gives values of the `inputs` (named terms: the function's parameters), and the facts with
+/// those values must refute the obligation, so that the model is no accident of what the facts leave open. The
+/// values of the terms `shown` that the inputs determine come with them. `None` without such inputs.
+pub(super) fn counterexample(
+    cx: &Facts,
+    s: &State,
+    facts: &[Fact],
+    cond: &CondExpr<Place>,
+    settings: SolverSettings,
+    inputs: &[(String, Term<Place>)],
+    shown: &[(String, Term<Place>)],
+) -> Option<Counterexample> {
+    if !settings.enabled {
+        return None;
+    }
+    let terms: Vec<Term<Place>> = inputs.iter().chain(shown).map(|(_, t)| t.clone()).collect();
+    let (text, values) = translate::query_showing(cx, s, facts, cond, &terms)?;
+    let consts: Vec<String> = values.iter().filter_map(|v| match v {
+        Some(translate::Shown::Name(n)) => Some(n.clone()),
+        _ => None,
+    }).collect();
+    let model = backend::refuting_model(&text, settings.rlimit, &consts)?;
+    let value = |v: &Option<translate::Shown>| match v {
+        Some(translate::Shown::Const(c)) => Some((None, *c)),
+        Some(translate::Shown::Name(n)) => consts.iter().position(|c| c == n).map(|i| (Some(n.clone()), model[i])),
+        None => None,
+    };
+    let equal = |n: &str, v: i128| format!("(= {n} {})", smt::literal(v));
+    let mut chosen = Vec::new();
+    let mut fixed = Vec::new();
+    for ((name, _), v) in inputs.iter().zip(&values) {
+        // (an input the obligation does not depend on is not part of the query)
+        if let Some((Some(c), v)) = value(v) {
+            fixed.push(equal(&c, v));
+            chosen.push((name.clone(), v));
+        }
+    }
+    if !backend::unsatisfiable(&text, settings.rlimit, &fixed, Some(true)) {
+        return None;
+    }
+    let mut determined = Vec::new();
+    for ((name, _), v) in shown.iter().zip(&values[inputs.len()..]) {
+        let known = match value(v) {
+            Some((None, v)) => Some(v),
+            Some((Some(c), v)) => {
+                let other = [fixed.clone(), vec![format!("(not {})", equal(&c, v))]].concat();
+                backend::unsatisfiable(&text, settings.rlimit, &other, None).then_some(v)
+            }
+            None => None,
+        };
+        determined.extend(known.map(|v| (name.clone(), v)));
+    }
+    Some(Counterexample { inputs: chosen, determined })
 }
 
 /// What a runtime check needs ([`proves_check`]).

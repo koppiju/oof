@@ -317,11 +317,30 @@ the call).
 it does not is an error:
 
 ```text
-error: the postcondition `max >= a && max >= b` of `max` is not known to hold at this return
-  --> the return, and the postcondition's declaration
+error: the postcondition `max >= a && max >= b` of `max` is not known to hold
+  --> the postcondition, and the return ("returns `a` here")
 hint: compute the result into a variable first, establish the condition on it (a test `if ..` or `assume ..`, with
       the variable in place of `max`) and then return it
 ```
+
+The error is at the postcondition; the return that does not establish it is a label. Where the solver finds
+inputs for which it fails (see [the solver](#the-solver)), the error says so and shows them:
+
+```oof
+u8 add(u8 a: a > 10 && a < 20, u8 b: b > 10 && b < 20) ensure add > 22 {
+    a + b
+}
+```
+
+```text
+error: the postcondition `add > 22` of `add` does not hold
+  --> `add > 22`, and the return ("returns `a + b` here")
+note: for a = 11, b = 11 (allowed by the preconditions) the result is 22
+hint: weaken the postcondition, or strengthen the preconditions so that every input they admit gives a result
+      that satisfies it
+```
+
+`assume` is not offered there: it would only fail at run time.
 
 A function that runs destructors (of its own variables or parameters) runs them after the return was checked; they
 may change what links reach, so its postcondition is proven without the facts about such values.
@@ -377,7 +396,7 @@ A failed obligation is an error that names the invariant, says which path fails 
 
 ```text
 error: the loop invariant `parts > 0` never holds at this `continue`, where the next iteration starts
-  --> the `continue`, and the invariant's declaration
+  --> the invariant, and the `continue` ("this `continue` starts the next iteration")
 note: the compiler assumes the invariant at the head of the loop and proves it again where an iteration ends ..
 hint: restore the invariant before the `continue`, or weaken it
 ```
@@ -584,7 +603,7 @@ type is not proven:
 u8 twice(u8 x: x * 2 >= x) { x }
 
 u8 f(u8 y) {
-    twice(y)                                  // error: not known to hold (200 * 2 does not fit into u8)
+    twice(y)                                  // error: does not hold (it fails for y = 128: 256 does not fit into u8)
 }
 u8 g(u8 y) {
     if y < 128 { return twice(y) }            // proven: y * 2 fits
@@ -612,8 +631,17 @@ u8 top([u8; 8] a, W w) {
 ```
 
 **Verdicts.** An obligation is proven if the facts and the negated condition cannot hold together, and refuted
-(an error: the condition never holds there) if the facts and the condition cannot. Everything else is *not known to
-hold*: the solver found a counterexample, or it ran out of its resource limit. Floats are never sent to the solver;
+(an error: the condition never holds there) if the facts and the condition cannot. Otherwise the solver looks for
+inputs for which it fails (*since 0.2.4, preview*): a model of the facts without the condition gives values of the
+function's parameters, and these are kept only if the facts with these values alone refute the condition — a value
+the facts leave open (the result of a call they know nothing about) could have been chosen by the model and is no
+proof. The parameters must keep their values (no `mut` parameters), the preconditions of the function must be
+described by the facts exactly (no calls, no arithmetic in them), and the obligation must lie on every path through
+the function, so that the inputs really reach it; it is then an error that *does not hold*, with the inputs and the
+values they determine (*for a = 11, b = 11 (allowed by the preconditions) the result is 22*, *it fails for x = 0*),
+and hints to change the code or the condition rather than to `assume` it. Everything else is *not known to hold*:
+the solver found no such inputs (an obligation on one of several paths, a value the inputs do not determine), or it
+ran out of its resource limit. Floats are never sent to the solver;
 a comparison of floats is an unknown proposition there.
 
 **Determinism.** The limit is z3's resource limit (`rlimit`), counted in the solver's own steps, not a time limit:

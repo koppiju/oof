@@ -107,8 +107,10 @@ are static obligations too, checked in every mode:
 
 | Error | Meaning |
 |---|---|
-| ``` the precondition `b != 0` of `div` is not known to hold here ``` | no test, fact or `assume` before the call shows the condition (written with the arguments); labels the condition's declaration; fixes: *insert `assume b != 0`* and *guard the call with `if b != 0`* (in static mode only the test); for arithmetic (`n * n <= a.len`) a note says where a computed term is known |
+| ``` the precondition `b != 0` of `div` is not known to hold here ``` | no test, fact or `assume` before the call shows the condition (written with the arguments); labels the condition's declaration; fixes: *insert `assume b != 0`* and *guard the call with `if b != 0`* (in static mode only the test); for arithmetic (`n * n <= a.len`) a note says where a computed term is known; a one-line note points to the language reference's conditions chapter for what the compiler proves conditions from |
 | ``` the precondition `0 != 0` of `div` never holds here ``` | the facts at the call contradict the condition |
+| ``` the precondition `x != 0` of `div` does not hold here ``` | *since 0.2.4 (preview)*: the solver found inputs of the calling function for which the condition fails; a note shows them (*it fails for x = 0*), and the hints change the call or the preconditions instead of offering `assume` |
+| ``` the postcondition `add > 22` of `add` does not hold ``` (or *is not known to hold*, *never holds*) | *since 0.2.4 (preview)*: at the postcondition, labelling the return that does not establish it; a refuted one shows the inputs (*for a = 11, b = 11 (allowed by the preconditions) the result is 22*). A loop invariant is likewise the error's location, with the loop's start, the end of an iteration or the `continue` as the label |
 | ``` the condition `y > 3` of `y` is not known to hold after this assignment ``` (or *never holds*) | a write to a variable with a condition (also its initialization) does not establish it |
 | ``` this takes a mutable link to `y`, which has a condition ``` | a write through the link could not be checked; labels the condition |
 | ``` the condition `a < 5` is stronger than the precondition of the trait's `f` ``` | an implementation may only weaken a trait member's precondition |

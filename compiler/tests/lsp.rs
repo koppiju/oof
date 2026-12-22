@@ -721,6 +721,23 @@ fn lock_diagnostics_point_at_the_header() {
     client.shutdown();
 }
 
+/// A postcondition that does not hold is underlined itself; the return that breaks it is the related information.
+#[test]
+fn postcondition_errors_underline_the_postcondition() {
+    let main = uri(&workspace("postcondition").join("main.oof"));
+    let text = "u8 add(u8 a: a > 10 && a < 20, u8 b: b > 10 && b < 20) ensure add > 22 {\n    a + b\n}\nu8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    let error = diagnostics.iter().find(|d| d["severity"] == json!(1)).expect("the postcondition error");
+    assert_eq!(error["range"], range_of(text, "add > 22", 0), "{error}");
+    assert!(error["message"].as_str().unwrap().starts_with("the postcondition `add > 22` of `add` does not hold"), "{error}");
+    let related = &error["relatedInformation"][0];
+    assert_eq!(related["location"]["range"], range_of(text, "a + b", 0), "{error}");
+    assert_eq!(related["message"], json!("returns `a + b` here"));
+    client.shutdown();
+}
+
 /// The errors among the diagnostics of `uri`, as (start position, message), checked to point at the `@`-attribute
 /// `attr` (the first line of `text`) as their related information.
 fn capability_errors(client: &mut Client, uri: &str, text: &str, attr: &str) -> Vec<(Value, String)> {

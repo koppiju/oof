@@ -1,0 +1,370 @@
+//! The errors of the condition obligations that are not proven (D87). The primary place is the condition where it
+//! is the subject — a postcondition, a loop invariant — and otherwise the code that must establish it (a call, a
+//! construction, an assignment, `ensure`); the other one is a label. The verdict decides the words and the hints:
+//!
+//! - *refuted* ([`Truth::Fails`]: the facts contradict the condition; or a [`Example`]: inputs for which it fails):
+//!   "does not hold" (or "never holds"), with the inputs, and hints that change the code or the condition — not
+//!   `assume`, which would only panic;
+//! - *unknown*: "is not known to hold", with the hints that establish it (a test, `assume`) or check it at run time.
+
+use super::Failed;
+use super::entail::Truth;
+use crate::datastructures::instrumentation::StaticMode;
+use crate::datastructures::ir::mir::{CondObligation, InvariantSite, ObligationReason};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::passes::hbc::types::TypeRel;
+use crate::passes::resolver::Program;
+use crate::utils::diag::{Diag, Edit, Fix};
+use crate::utils::items::def_module;
+
+/// Where to read how the compiler proves a condition, for the errors of the conditions it does not prove.
+const HOW_PROVEN: &str = "what the compiler proves conditions from: the language reference, `conditions.md` \
+                          (\"Preconditions\"); conditions are never checked implicitly at run time";
+
+/// Inputs for which a condition fails, as an error shows them: the names with the values written as in the source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Example {
+    /// the parameters the condition depends on, with the values the solver chose
+    pub inputs: Vec<(String, String)>,
+    /// the values these inputs determine at the obligation: the result ([`Example::RESULT`]), variables it reads
+    pub determined: Vec<(String, String)>,
+    /// the function has preconditions, which admit the inputs
+    pub preconditions: bool,
+}
+
+impl Example {
+    /// The name of the result among [`Example::determined`].
+    pub const RESULT: &'static str = "<result>";
+
+    /// The note that shows the example: `for a = 11, b = 11 (allowed by the preconditions) the result is 22`, `it
+    /// fails for x = 0`.
+    fn note(&self) -> Option<String> {
+        let list = |values: &[&(String, String)]| values.iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>().join(", ");
+        let inputs: Vec<&(String, String)> = self.inputs.iter().collect();
+        let allowed = if self.preconditions && !inputs.is_empty() { " (allowed by the preconditions)" } else { "" };
+        let result = self.determined.iter().find(|(n, _)| n == Self::RESULT).map(|(_, v)| v);
+        let others: Vec<&(String, String)> = self.determined.iter().filter(|(n, _)| n != Self::RESULT).collect();
+        match result {
+            Some(r) if inputs.is_empty() => Some(format!("the result is {r} here")),
+            Some(r) => Some(format!("for {}{allowed} the result is {r}", list(&inputs))),
+            None => {
+                let all: Vec<&(String, String)> = inputs.iter().chain(&others).copied().collect();
+                (!all.is_empty()).then(|| format!("it fails for {}{allowed}", list(&all)))
+            }
+        }
+    }
+}
+
+/// The error of the obligation `failed` of the body of `owner`; `destructors`: the body runs user destructors.
+pub(super) fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, failed: &Failed, destructors: bool) -> Diag {
+    let Failed { span, o, truth, example } = failed;
+    let (span, truth) = (*span, *truth);
+    let module = def_module(program, owner);
+    let source = &program.module(module).source;
+    let (subject, declared, declared_label) = subject(o);
+    let verdict = match (truth, example) {
+        (Truth::Fails, _) => "never holds",
+        (_, Some(_)) => "does not hold",
+        _ => "is not known to hold",
+    };
+    let at = site_words(&o.reason);
+    let msg = if at.is_empty() { format!("{subject} {verdict}") } else { format!("{subject} {verdict} {at}") };
+    // a postcondition or an invariant is the subject: the error is there, the code that breaks it is a label
+    let site = match &o.reason {
+        ObligationReason::Return { .. } => Some(returns_label(source, span)),
+        ObligationReason::Invariant { site, .. } => Some(invariant_label(*site).to_string()),
+        _ => None,
+    };
+    let mut d = match (&site, declared) {
+        (Some(site), Some((m, at))) => Diag::error(m, at, msg).label(module, span, site.clone()),
+        (_, Some((m, at))) => Diag::error(module, span, msg).label(m, at, declared_label),
+        (_, None) => Diag::error(module, span, msg),
+    };
+    if declared.is_none() && matches!(o.reason, ObligationReason::Call { .. }) {
+        d = d.note("the condition is part of the type of the function pointer");
+    }
+    if truth == Truth::Fails {
+        d = d.note(match site.is_some() {
+            true => "the facts the compiler knows there contradict the condition: it fails whenever that code runs",
+            false => "the facts the compiler knows at this point contradict the condition: it fails whenever this code runs",
+        });
+    }
+    if let Some(note) = example.as_ref().and_then(Example::note) {
+        d = d.note(note);
+    }
+    if truth == Truth::Fails || example.is_some() {
+        return d.hint(refuted_hint(&o.reason, owner_name(program, owner), example.as_ref()));
+    }
+    let d = d.note(HOW_PROVEN);
+    let d = match o.cond.has_arithmetic() {
+        true => d.note(
+            "a computed term such as `n * n` is known where the same value was computed before on every path (by a \
+             test or an `assume` of the condition), or as a constant offset of a known value (`i + 1`); its result \
+             must also be shown to fit into its type, since the function computes it without checks",
+        ),
+        false => d,
+    };
+    unknown_hints(rel, program, owner, failed, d, destructors)
+}
+
+/// The name of the function `owner`, for hints.
+fn owner_name(program: &Program, owner: DefId) -> String {
+    program.def(owner).name.clone()
+}
+
+/// Where the condition must hold, at the end of the message ("" where a label shows it: a return).
+fn site_words(reason: &ObligationReason) -> &'static str {
+    match reason {
+        ObligationReason::Call { .. } | ObligationReason::Ensure | ObligationReason::Assumed { .. } => "here",
+        ObligationReason::Field { construction: true, .. } => "here",
+        ObligationReason::Write { .. } | ObligationReason::Field { .. } => "after this assignment",
+        ObligationReason::Return { .. } => "",
+        ObligationReason::Invariant { site, .. } => invariant_site(*site).0,
+    }
+}
+
+/// The label of the return at `span`: `returns `a + b` here` (the returned expression, if it is short).
+fn returns_label(source: &str, span: Span) -> String {
+    let text = source.get(span.lo..span.hi).unwrap_or("").trim();
+    let text = text.strip_prefix("return").map_or(text, str::trim);
+    match !text.is_empty() && text.len() <= 40 && !text.contains('\n') {
+        true => format!("returns `{text}` here"),
+        false => "the function returns here".to_string(),
+    }
+}
+
+/// The label of the place where a loop invariant must hold.
+fn invariant_label(site: InvariantSite) -> &'static str {
+    match site {
+        InvariantSite::Entry => "the loop starts here",
+        InvariantSite::Iteration { by_continue: true } => "this `continue` starts the next iteration",
+        InvariantSite::Iteration { by_continue: false } => "an iteration ends here",
+        InvariantSite::Head => unreachable!("the invariant at the loop's head is assumed, never decided"),
+    }
+}
+
+/// The hint of a refuted condition: change the code or the condition (`assume` would only fail at run time).
+fn refuted_hint(reason: &ObligationReason, owner: String, example: Option<&Example>) -> String {
+    let inputs = example.is_some_and(|e| !e.inputs.is_empty());
+    match reason {
+        ObligationReason::Call { .. } if inputs => {
+            format!("pass values that satisfy the condition, or add it to the preconditions of `{owner}`")
+        }
+        ObligationReason::Call { .. } => "pass values that satisfy the condition".into(),
+        ObligationReason::Field { construction: true, .. } if inputs => {
+            format!("construct it from values that satisfy the condition, or add it to the preconditions of `{owner}`")
+        }
+        ObligationReason::Field { construction: true, .. } => "construct it from values that satisfy the condition".into(),
+        ObligationReason::Write { .. } | ObligationReason::Field { .. } => "assign a value that satisfies the condition".into(),
+        ObligationReason::Return { .. } => "weaken the postcondition, or strengthen the preconditions so that every input \
+                                            they admit gives a result that satisfies it"
+            .into(),
+        ObligationReason::Ensure | ObligationReason::Assumed { .. } => "correct the code before it, or the condition".into(),
+        ObligationReason::Invariant { site, .. } => invariant_site(*site).1.into(),
+    }
+}
+
+/// The hints of a condition that is not known to hold: establish it (a test, `assume`) or check it at run time.
+fn unknown_hints(rel: &TypeRel, program: &Program, owner: DefId, failed: &Failed, d: Diag, destructors: bool) -> Diag {
+    let Failed { span, o, .. } = failed;
+    let (span, text) = (*span, &o.text);
+    let module = def_module(program, owner);
+    let source = &program.module(module).source;
+    let static_mode = rel.tcx.typed.fns.get(&owner).is_some_and(|s| s.static_mode.mode >= StaticMode::Checks);
+    // a postcondition or a loop invariant can be checked at run time instead (D-2026-12-21j)
+    let clause_fix = |declared: (ModuleId, Span)| {
+        let source = &program.module(declared.0).source;
+        let keyword = source.get(..declared.1.lo)?.trim_end().len().checked_sub("ensure".len())?;
+        let keyword = Span::new(keyword, keyword + "ensure".len());
+        (!static_mode).then(|| assume_instead(source, keyword)).flatten()
+    };
+    let assume = if static_mode { "" } else { " or `assume`" };
+    let with_fix = |d: Diag, fix: Option<Fix>| match fix {
+        Some(f) => d.fix(f),
+        None => d,
+    };
+    match &o.reason {
+        ObligationReason::Ensure => ensure_hints(d, source, span, text, static_mode),
+        ObligationReason::Invariant { site, declared } => with_fix(invariant_hints(d, *site, static_mode), clause_fix(*declared)),
+        ObligationReason::Field { field, construction, .. } => {
+            let mut places = o.places();
+            places.dedup();
+            d.hint(field_hint(field, *construction, places.len() > 1, static_mode))
+        }
+        ObligationReason::Return { func, declared } => {
+            let d = match destructors {
+                true => d.note(
+                    "the function runs destructors, which may change what links reach after this return: the \
+                     postcondition is proven without the facts about such values",
+                ),
+                false => d,
+            };
+            let d = d.hint(format!(
+                "compute the result into a variable first, establish the condition on it (a test `if ..`{assume}, \
+                 with the variable in place of `{func}`) and then return it"
+            ));
+            with_fix(d, clause_fix(*declared))
+        }
+        ObligationReason::Write { var, .. } => d.hint(format!(
+            "compute the new value into a variable without a condition first, establish the condition on it (a test \
+             `if ..`{assume}) and then assign it to `{var}`"
+        )),
+        ObligationReason::Call { .. } | ObligationReason::Assumed { .. } if static_mode => {
+            let d = d.hint(format!("test the condition first: `if {text} {{ .. }}` (static mode forbids `assume`)"));
+            with_fix(d, guard_fix(source, span, text))
+        }
+        ObligationReason::Call { .. } | ObligationReason::Assumed { .. } => {
+            let d = d.hint(format!(
+                "test the condition first (`if {text} {{ .. }}`), or write `assume {text}` before it: a runtime check \
+                 that the report lists"
+            ));
+            with_fix(d.fix(assume_fix(source, span, text)), guard_fix(source, span, text))
+        }
+    }
+}
+
+/// Where a loop invariant must hold (the end of the message, D215), and how to make it hold where it does not.
+fn invariant_site(site: InvariantSite) -> (&'static str, &'static str) {
+    match site {
+        InvariantSite::Entry => ("when the loop starts", "establish the invariant before the loop, or weaken it"),
+        InvariantSite::Iteration { by_continue: true } => (
+            "at this `continue`, where the next iteration starts",
+            "restore the invariant before the `continue`, or weaken it",
+        ),
+        InvariantSite::Iteration { by_continue: false } => (
+            "at the end of an iteration",
+            "restore the invariant before the end of the body, or weaken it",
+        ),
+        InvariantSite::Head => unreachable!("the invariant at the loop's head is assumed, never decided"),
+    }
+}
+
+/// The notes and hints of an unproven `ensure` at `span` with the condition `text` (D215).
+fn ensure_hints(d: Diag, source: &str, span: Span, text: &str, static_mode: bool) -> Diag {
+    let d = d.note("`ensure` is never checked at run time: the compiler must prove its condition where it is written");
+    if static_mode {
+        return d.hint(format!("test the condition first: `if {text} {{ .. }}` (static mode forbids `assume`)"));
+    }
+    let d = d.hint(format!(
+        "test the condition first (`if {text} {{ .. }}`), or check it at run time with `assume {text}`, which the \
+         report lists"
+    ));
+    match assume_instead(source, Span::new(span.lo, span.lo + "ensure".len())) {
+        Some(f) => d.fix(f),
+        None => d,
+    }
+}
+
+/// The fix that replaces the keyword `ensure` at `keyword` by `assume`, which checks the condition at run time
+/// (D104, D-2026-12-21j); `None` if `keyword` is not that keyword.
+fn assume_instead(source: &str, keyword: Span) -> Option<Fix> {
+    (source.get(keyword.lo..keyword.hi) == Some("ensure")).then(|| Fix {
+        title: "check it at run time: replace `ensure` by `assume`".into(),
+        edits: vec![Edit { span: keyword, text: "assume".into() }],
+    })
+}
+
+/// The notes and hints of an unproven loop invariant at `site` (D215).
+fn invariant_hints(d: Diag, site: InvariantSite, static_mode: bool) -> Diag {
+    let d = match site {
+        InvariantSite::Entry => d.note(
+            "an invariant must hold before the first iteration and be kept by every iteration; then it holds at the \
+             head of the loop and after it",
+        ),
+        _ => d.note(
+            "the compiler assumes the invariant at the head of the loop and proves it again where an iteration ends, \
+             from what it knows on that path; a write through a link, a call that may write and a move end what it \
+             knew about the values they may change. In a `for` loop over a range, the loop's variable means the value \
+             of the next iteration there",
+        ),
+    };
+    let establish = match static_mode {
+        true => "a test `if ..`; static mode forbids `assume`",
+        false => "a test `if ..`, or `assume ..`, a runtime check the report lists",
+    };
+    d.hint(format!("{}: e.g. with {establish}", invariant_site(site).1))
+}
+
+/// What the obligation `o` is about (`the precondition `x != 0` of `div``), where its condition is declared (`None`:
+/// in the type of a function pointer) and the label of that declaration.
+pub(super) fn subject(o: &CondObligation) -> (String, Option<(ModuleId, Span)>, String) {
+    let text = &o.text;
+    match &o.reason {
+        ObligationReason::Call { callee, param, declared } => (
+            format!("the precondition `{text}` of `{callee}`"),
+            *declared,
+            format!("the precondition of `{param}` is declared here"),
+        ),
+        ObligationReason::Write { var, declared, .. } => (
+            format!("the condition `{text}` of `{var}`"),
+            Some(*declared),
+            format!("the condition of `{var}` is declared here"),
+        ),
+        ObligationReason::Field { field, declared, .. } => (
+            format!("the condition `{text}` of the field `{field}`"),
+            Some(*declared),
+            format!("the condition of `{field}` is declared here"),
+        ),
+        ObligationReason::Return { func, declared } => (
+            format!("the postcondition `{text}` of `{func}`"),
+            Some(*declared),
+            "the postcondition is declared here".to_string(),
+        ),
+        ObligationReason::Ensure => (format!("the condition `{text}` of `ensure`"), None, String::new()),
+        ObligationReason::Assumed { .. } => (format!("the assumed condition `{text}`"), None, String::new()),
+        ObligationReason::Invariant { declared, .. } => (
+            format!("the loop invariant `{text}`"),
+            Some(*declared),
+            "the invariant is declared here".to_string(),
+        ),
+    }
+}
+
+/// The hint of an unproven obligation of the condition of the field `field` (`Point.x`) at a construction or after
+/// a write; `several`: the condition reads several fields.
+fn field_hint(field: &str, construction: bool, several: bool, static_mode: bool) -> String {
+    let establish = match static_mode {
+        true => "test it first (`if ..`; static mode forbids `assume`)",
+        false => "test it first (`if ..`) or `assume` it: a runtime check that the report lists",
+    };
+    let strukt = field.split('.').next().unwrap_or(field);
+    match (construction, several) {
+        (true, _) => format!("pass values that satisfy the condition: {establish}"),
+        (false, false) => format!("assign a value that satisfies the condition: {establish}"),
+        (false, true) => format!(
+            "the condition relates several fields: write them together, as a whole (`p = {strukt}(..)`) or jointly \
+             (`p.a, p.b = ..`), with values that satisfy it; or {establish}"
+        ),
+    }
+}
+
+/// The fix that inserts `assume <text>` on a line of its own before the line of `span`.
+fn assume_fix(source: &str, span: Span, text: &str) -> Fix {
+    let (start, indent) = line_start(source, span.lo);
+    let edit = Edit { span: Span::new(start, start), text: format!("assume {text}\n{indent}") };
+    Fix { title: format!("insert `assume {text}`"), edits: vec![edit] }
+}
+
+/// The fix that guards the statement on the line of `span` with `if <text> { .. }`, if the statement is all of the
+/// line and declares nothing (a declaration inside the `if` would end with it).
+fn guard_fix(source: &str, span: Span, text: &str) -> Option<Fix> {
+    let (start, _) = line_start(source, span.lo);
+    let end = source[span.lo..].find('\n').map_or(source.len(), |i| span.lo + i);
+    let statement = source[start..end].trim_end();
+    let simple = !statement.contains(":=")
+        && !statement.starts_with("return")
+        && !statement.ends_with('{')
+        && span.hi <= start + statement.len()
+        && !statement.contains("//");
+    let edit = Edit { span: Span::new(start, start + statement.len()), text: format!("if {text} {{ {statement} }}") };
+    simple.then(|| Fix { title: format!("guard the call with `if {text}`"), edits: vec![edit] })
+}
+
+/// The position of the first non-blank character of the line containing `pos`, and the indentation before it.
+fn line_start(source: &str, pos: usize) -> (usize, &str) {
+    let line = source[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let indent = &source[line..pos];
+    let width = indent.len() - indent.trim_start_matches([' ', '\t']).len();
+    (line + width, &source[line..line + width])
+}

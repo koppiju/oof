@@ -33,15 +33,15 @@ fn returns_prove_postconditions() {
     proven(&program("", "u32 f(u32 a) ensure f > a { if a > 9 { return a + 1 }\n 10 }"));
     proven(&program("", "u32 f(u32 a: a < 100) ensure f > a { a + 1 }"));
     proven(&program("", "u32 f(u32 a) ensure f >= 3 { mut r := a\n if r < 3 { r = 3 }\n r }"));
-    rejected(&program("", "u32 f(u32 a) ensure f > 3 { a }"), "the postcondition `f > 3` of `f` is not known to hold at this return");
-    rejected(&program("", "u32 f(u32 a) ensure f > a { a }"), "the postcondition `f > a` of `f` never holds at this return");
+    rejected(&program("", "u32 f(u32 a) ensure f > 3 { a }"), "the postcondition `f > 3` of `f` does not hold");
+    rejected(&program("", "u32 f(u32 a) ensure f > a { a }"), "the postcondition `f > a` of `f` never holds");
     // every path to the end returns through a tail of its own
     rejected(&program("", "u32 f(u32 a) ensure f > 3 { match a { 0 => 4, _ => a } }"), UNPROVEN);
     proven(&program("", "u32 f(u32 a) ensure f > 3 { match a { 0 => 4, 1 => 5, _ => 9 } }"));
     rejected(&program("", "u0 f(&mut u32 c, u1 b) ensure *c == 5 { if b { *c = 5 } }"), UNPROVEN);
     proven(&program("", "u0 f(&mut u32 c, u1 b) ensure *c == 5 { if b { *c = 5 } else { *c = 5 } }"));
-    rejected(&program("", "u32 f(u32 a) ensure f > 5 { if a > 9 { return a }\n 4 }"), "never holds at this return");
-    rejected(&program("", "u32 f(u32 a) ensure f > 5 { if a > 9 { return 3 }\n 6 }"), "never holds at this return");
+    rejected(&program("", "u32 f(u32 a) ensure f > 5 { if a > 9 { return a }\n 4 }"), "`f > 5` of `f` never holds");
+    rejected(&program("", "u32 f(u32 a) ensure f > 5 { if a > 9 { return 3 }\n 6 }"), "`f > 5` of `f` never holds");
 }
 
 /// A return with an error establishes nothing: only the successful returns must show the postcondition.

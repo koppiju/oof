@@ -1,0 +1,7 @@
+//@ compile-fail: for a = 11, b = 11 (allowed by the preconditions) the result is 22
+// The postcondition does not hold: the preconditions admit inputs whose sum is 22, and the error shows one.
+u8 add(u8 a: a > 10 && a < 20, u8 b: b > 10 && b < 20) ensure add > 22 {
+    a + b
+}
+
+u8 main() { add(12, 12) }

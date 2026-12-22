@@ -1,4 +1,4 @@
-//@ compile-fail: the postcondition `clamp_low <= 10` of `clamp_low` never holds at this return
+//@ compile-fail: the postcondition `clamp_low <= 10` of `clamp_low` never holds
 // the early return gives back a value greater than 100
 u32 clamp_low(u32 x) ensure clamp_low <= 10 {
     if x > 100 { return x }

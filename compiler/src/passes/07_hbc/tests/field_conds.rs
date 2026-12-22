@@ -27,7 +27,7 @@ fn constructions_establish_the_conditions() {
     proven(&format!("{SPAN}u8 main() {{ s := Span(1, 5)\n 0 }}"));
     proven(&format!("{SPAN}Span f(u32 a) {{ if a < 9 {{ Span(a, 9) }} else {{ Span(0, 1) }} }}\nu8 main() {{ 0 }}"));
     rejected(&format!("{SPAN}u8 main() {{ s := Span(5, 5)\n 0 }}"), "never holds here");
-    rejected(&format!("{SPAN}Span f(u32 a) {{ Span(a, 9) }}\nu8 main() {{ 0 }}"), "is not known to hold here");
+    rejected(&format!("{SPAN}Span f(u32 a) {{ Span(a, 9) }}\nu8 main() {{ 0 }}"), "does not hold here");
 }
 
 #[test]

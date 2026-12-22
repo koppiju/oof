@@ -96,8 +96,8 @@ fn facts_outlive_the_conditions_of_later_statements() {
 #[test]
 fn callers_use_their_own_preconditions_and_arithmetic() {
     proven(&format!("{DIV}i32 f(i32 x: x > 2) {{ div(1, x) + div(1, x - 2) }}\nu8 main() {{ 0 }}"));
-    rejected(&format!("{DIV}i32 f(i32 x: x > 2) {{ div(1, x - 3) }}\nu8 main() {{ 0 }}"), "is not known to hold");
-    rejected(&format!("{DIV}i32 f(i32 x: x > 2) {{ div(1, x - 5 + 2) }}\nu8 main() {{ 0 }}"), "is not known to hold");
+    rejected(&format!("{DIV}i32 f(i32 x: x > 2) {{ div(1, x - 3) }}\nu8 main() {{ 0 }}"), "does not hold");
+    rejected(&format!("{DIV}i32 f(i32 x: x > 2) {{ div(1, x - 5 + 2) }}\nu8 main() {{ 0 }}"), "does not hold");
 }
 
 #[test]

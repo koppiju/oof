@@ -36,7 +36,7 @@ fn assumed_postconditions_are_checked_and_known_to_callers() {
     assert!(checks(&out, "day"));
     // with `ensure` the same postcondition is an error
     let out = run(&program("u32 day(u32 n) ensure day >= 1 { n }"));
-    assert!(errors(&out).iter().any(|e| e.contains("the postcondition `day >= 1` of `day` is not known to hold")));
+    assert!(errors(&out).iter().any(|e| e.contains("the postcondition `day >= 1` of `day` does not hold")));
 }
 
 /// Every normal return is checked: `return` as well as the end of the body.
@@ -84,17 +84,18 @@ fn provable_assumes_suggest_ensure() {
     assert!(!checks(&out, "f"));
 }
 
-/// An unproven `ensure` offers `assume` (a runtime check) as the fix in every position.
+/// An unproven `ensure` offers `assume` (a runtime check) as the fix in every position. (The values come from `id`,
+/// whose result the facts do not know: a condition on the inputs alone would be refuted for some of them.)
 #[test]
 fn unproven_ensures_offer_assume() {
     let hint = |src: &str| {
-        let out = run(&program(src));
+        let out = run(&program(&format!("u32 id(u32 x) {{ x }}\n{src}")));
         let d = out.hbc.diags.iter().find(|d| d.severity == Severity::Error).expect("an error");
         d.fixes.iter().map(|f| f.title.clone()).chain(d.notes.clone()).collect::<Vec<_>>().join("\n")
     };
-    assert!(hint("u32 f(u32 n) { ensure n > 0\n n }").contains("replace `ensure` by `assume`"));
-    assert!(hint("u32 f(u32 n) ensure f > 0 { n }").contains("replace `ensure` by `assume`"));
-    assert!(hint("u32 f(u32 n, u32 d) { for i in 0..n ensure d > 0 { }\n d }").contains("replace `ensure` by `assume`"));
+    assert!(hint("u32 f(u32 x) { n := id(x)\n ensure n > 0\n n }").contains("replace `ensure` by `assume`"));
+    assert!(hint("u32 f(u32 n) ensure f > 0 { id(n) }").contains("replace `ensure` by `assume`"));
+    assert!(hint("u32 f(u32 n, u32 x) { d := id(x)\n for i in 0..n ensure d > 0 { }\n d }").contains("replace `ensure` by `assume`"));
 }
 
 /// Each return is decided on its own: a return that proves the postcondition needs no check, the others keep theirs,

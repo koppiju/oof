@@ -48,6 +48,39 @@ pub(super) fn query(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Place
     t.assemble(facts, goal, needs_facts)
 }
 
+/// A value of a query that a counterexample shows: a constant, or the integer constant of the query that holds it.
+pub(super) enum Shown {
+    Const(i128),
+    Name(String),
+}
+
+/// The query of the obligation `cond` (as [`query`], also without facts: the types' ranges may refute it) together with the values of the terms
+/// `shown` in it, which the facts relate to the obligation like its own values (`None` for a term without an
+/// integer value of its own).
+pub(super) fn query_showing(
+    cx: &Facts,
+    s: &State,
+    facts: &[Fact],
+    cond: &CondExpr<Place>,
+    shown: &[Term<Place>],
+) -> Option<(String, Vec<Option<Shown>>)> {
+    let mut t = Translation::new(cx, s);
+    let goal = t.cond(cond);
+    if t.translated == 0 {
+        return None;
+    }
+    let values = shown
+        .iter()
+        .map(|term| match t.term(term)? {
+            Int::Const(c) => Some(Shown::Const(c)),
+            // (only a constant of its own: an application of a function has no value of its own in a model)
+            Int::Term(name, _) => name.starts_with('v').then_some(Shown::Name(name)),
+        })
+        .collect();
+    let relevant = relevant_facts(facts, &t.mentioned);
+    Some((t.assemble_with(&relevant, goal), values))
+}
+
 /// The query whether the arithmetic of the term `term` is defined (none of its checked operations panics) under the
 /// facts `facts` at the point with the state `s`; `None` if it cannot be translated or no fact relates to its values.
 pub(super) fn definedness_query(cx: &Facts, s: &State, facts: &[Fact], term: &Term<Place>) -> Option<String> {
@@ -185,15 +218,21 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// The query of the goal `goal` (with the definedness of the arithmetic translated so far) under the facts among
     /// `facts` that relate to the values translated; `None` if there are none and the goal has no arithmetic, or
     /// `needs_facts`.
-    fn assemble(mut self, facts: &[Fact], goal: String, needs_facts: bool) -> Option<String> {
-        let defined = std::mem::take(&mut self.defined);
-        let goal = if defined.is_empty() { goal } else { format!("(and {} {goal})", defined.join(" ")) };
+    fn assemble(self, facts: &[Fact], goal: String, needs_facts: bool) -> Option<String> {
         let relevant = relevant_facts(facts, &self.mentioned);
         if relevant.is_empty() && (needs_facts || !self.arithmetic) {
             return None;
         }
-        let assertions: Vec<String> = relevant.into_iter().filter_map(|f| self.fact(f)).collect();
-        Some(self.finish(&assertions, &goal))
+        Some(self.assemble_with(&relevant, goal))
+    }
+
+    /// The query of the goal `goal` (with the definedness of the arithmetic translated so far) under the facts
+    /// `relevant`.
+    fn assemble_with(mut self, relevant: &[&Fact], goal: String) -> String {
+        let defined = std::mem::take(&mut self.defined);
+        let goal = if defined.is_empty() { goal } else { format!("(and {} {goal})", defined.join(" ")) };
+        let assertions: Vec<String> = relevant.iter().filter_map(|f| self.fact(f)).collect();
+        self.finish(&assertions, &goal)
     }
 
     /// The text of the query: declarations, facts and the definition of the goal.

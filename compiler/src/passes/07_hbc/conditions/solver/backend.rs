@@ -3,7 +3,7 @@
 //! A fresh context makes the answer a function of the query's text and the limit alone: z3's internal state (the
 //! numbering of its terms, learned clauses) never carries over from an earlier query.
 
-use z3::ast::Bool;
+use z3::ast::{Bool, Int};
 use z3::{Config, Params, SatResult, Solver, with_z3_config};
 
 use super::super::entail::Truth;
@@ -15,12 +15,7 @@ pub(super) fn decide(text: &str, rlimit: u32) -> Truth {
     let mut config = Config::new();
     config.set_model_generation(false);
     with_z3_config(&config, || {
-        let solver = Solver::new();
-        let mut params = Params::new();
-        params.set_u32("rlimit", rlimit);
-        if solver.set_params(&params).is_err() || solver.load_smtlib2(text).is_err() {
-            return Truth::Unknown;
-        }
+        let Some(solver) = loaded(text, rlimit) else { return Truth::Unknown };
         let goal = Bool::new_const(GOAL);
         match solver.check_assumptions(&[goal.not()]) {
             SatResult::Unsat => Truth::Holds,
@@ -31,6 +26,44 @@ pub(super) fn decide(text: &str, rlimit: u32) -> Truth {
             },
         }
     })
+}
+
+/// A model of the facts of the query `text` in which its goal is false, as the values of the integer constants
+/// `names`; `None` if there is none within `rlimit` steps (or a constant has no integer value in it).
+pub(super) fn refuting_model(text: &str, rlimit: u32, names: &[String]) -> Option<Vec<i128>> {
+    let mut config = Config::new();
+    config.set_model_generation(true);
+    with_z3_config(&config, || {
+        let solver = loaded(text, rlimit)?;
+        let goal = Bool::new_const(GOAL);
+        if solver.check_assumptions(&[goal.not()]) != SatResult::Sat {
+            return None;
+        }
+        let model = solver.get_model()?;
+        names.iter().map(|n| model.eval(&Int::new_const(n.as_str()), true)?.as_i128()).collect()
+    })
+}
+
+/// Whether the query `text` with the extra assertions `assertions` is unsatisfiable within `rlimit` steps: with its
+/// goal assumed false (`goal` is `Some(false)`), true (`Some(true)`), or nothing assumed about it (`None`).
+pub(super) fn unsatisfiable(text: &str, rlimit: u32, assertions: &[String], goal: Option<bool>) -> bool {
+    let mut config = Config::new();
+    config.set_model_generation(false);
+    let extra: String = assertions.iter().map(|a| format!("(assert {a})\n")).collect();
+    let text = format!("{text}{extra}");
+    with_z3_config(&config, || {
+        let Some(solver) = loaded(&text, rlimit) else { return false };
+        let assumptions: Vec<Bool> = goal.map(|g| if g { Bool::new_const(GOAL) } else { Bool::new_const(GOAL).not() }).into_iter().collect();
+        solver.check_assumptions(&assumptions) == SatResult::Unsat
+    })
+}
+
+/// A solver with the resource limit `rlimit` and the query `text` loaded.
+fn loaded(text: &str, rlimit: u32) -> Option<Solver> {
+    let solver = Solver::new();
+    let mut params = Params::new();
+    params.set_u32("rlimit", rlimit);
+    (solver.set_params(&params).is_ok() && solver.load_smtlib2(text).is_ok()).then_some(solver)
 }
 
 #[cfg(test)]

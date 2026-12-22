@@ -8,6 +8,14 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Errors of conditions (follow-up to postconditions, *since 0.2.4, preview*): the error of a postcondition or a
+  loop invariant is at the condition, with the return (`returns `a + b` here`) or the end of the iteration as a
+  label. Where the solver finds inputs of the function for which a condition fails — a postcondition, a
+  precondition at a call, a field's condition — the error says it *does not hold* and shows them (*for a = 11,
+  b = 11 (allowed by the preconditions) the result is 22*, *it fails for x = 0*); the inputs must refute the
+  condition with the facts alone and reach it on every path. Such errors hint at changing the condition or the
+  preconditions instead of offering `assume`. The long explanation of what conditions are proven from is replaced by
+  a one-line note pointing to the language reference.
 - Termination follow-ups (D-2026-12-13b, *since 0.2.8, preview*): `@halts` on a trait member makes every
   implementation `@halts` (an implementation that is not proven is an error that names the member; one declared
   `@diverges` or `@halts(input)` is an error), and calls through a bound `T: Trait` rely on it, so a generic `@halts` function that
