@@ -213,6 +213,7 @@ pub(super) fn renumber(body: &mut Body, map: &dyn Fn(Local) -> Local) {
                 | Projection::ConstIndex(_)
                 | Projection::Deref
                 | Projection::Payload
+                | Projection::ErrorValue
                 | Projection::Downcast(_) => {}
             }
         }

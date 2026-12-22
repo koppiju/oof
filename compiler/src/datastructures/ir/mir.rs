@@ -343,6 +343,9 @@ pub enum Projection {
     Payload,
     /// view an enum place as the given variant (by index); followed by `Field` for the payload fields
     Downcast(u32),
+    /// the error value of a failed call's outcome whose error type is neither an enum set nor an enum without payloads
+    /// (D228): its error word is not 0
+    ErrorValue,
 }
 
 #[derive(Debug, Clone, PartialEq)]

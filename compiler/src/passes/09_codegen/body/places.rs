@@ -143,6 +143,10 @@ impl Cx<'_> {
                 }
                 _ => unsupported(pc, "payload of a non-optional type"),
             },
+            (Projection::ErrorValue, PlaceTy::Ty(ty)) => match self.kind(*ty).clone() {
+                TyKind::Result { err, .. } => PlaceC { expr: format!("{}.e", pc.expr), ty: PlaceTy::Ty(err), ..pc },
+                _ => unsupported(pc, "error of a non-result type"),
+            },
             (Projection::Downcast(vi), PlaceTy::Ty(ty)) => match self.kind(*ty) {
                 TyKind::Enum { def, .. } => {
                     let def = *def;

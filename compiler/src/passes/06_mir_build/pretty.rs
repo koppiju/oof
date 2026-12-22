@@ -109,6 +109,7 @@ pub fn place(p: &Place) -> String {
             Projection::Deref => format!("(*{s})"),
             Projection::Payload => format!("({s} as some)"),
             Projection::Downcast(v) => format!("({s} as v{v})"),
+            Projection::ErrorValue => format!("({s} as err)"),
         };
     }
     s

@@ -87,9 +87,9 @@ impl<'a> Cx<'a> {
             TyKind::IntVar(_) => "int64_t".to_string(),
             TyKind::FloatVar(_) => "double".to_string(),
             TyKind::EnumSet(_) => "uint32_t".to_string(),
-            TyKind::Result { ok, .. } => {
-                let ok = *ok;
-                self.fallible_cty(ok, define)
+            TyKind::Result { ok, err } => {
+                let (ok, err) = (*ok, *err);
+                self.fallible_cty(ok, err, define)
             }
             TyKind::Param { .. } | TyKind::Error => "int64_t".to_string(),
             TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),
@@ -203,7 +203,7 @@ impl<'a> Cx<'a> {
                 let name = format!("oof_T_{}", ty.0);
                 if !self.defined.contains(&name) && self.in_progress.insert(name.clone()) {
                     let ret = match fty.errset {
-                        Some(_) => self.fallible_cty(fty.ret, false),
+                        Some(err) => self.fallible_cty(fty.ret, err, false),
                         None if self.is_zst(fty.ret) => "void".to_string(),
                         None => self.cty_ref_value(fty.ret),
                     };
@@ -225,21 +225,49 @@ impl<'a> Cx<'a> {
 
     /// `struct oof_F_<value> { uint32_t err; T val; }`: the result of a fallible function returning `value` (one C type
     /// per value type, whatever the error set). With `define`, the definition is emitted right away.
-    pub(crate) fn fallible_cty(&mut self, value: TyId, define: bool) -> String {
-        let tag = format!("oof_F_{}", value.0);
+    pub(crate) fn fallible_cty(&mut self, value: TyId, error: TyId, define: bool) -> String {
+        // an error carried as its variant id needs no storage of its own: one struct per value type (D228)
+        let carried = self.typed.types.error_word(error).is_none().then_some(error);
+        let tag = match carried {
+            None => format!("oof_F_{}", value.0),
+            Some(e) => format!("oof_R_{}_{}", value.0, e.0),
+        };
         self.fwd_struct(&tag);
         if define {
             self.define(&tag, |cx| {
-                let mut s = "    uint32_t err;\n".to_string();
+                let mut fields = Vec::new();
                 if !cx.is_zst(value) {
-                    let _ = writeln!(s, "    {} val;", cx.cty(value));
+                    fields.push(format!("{} val;", cx.cty(value)));
                 }
-                s
+                if let Some(e) = carried.filter(|e| !cx.is_zst(*e)) {
+                    fields.push(format!("{} e;", cx.cty(e)));
+                }
+                // the value of a success and the error of a failure share their storage
+                match fields.as_slice() {
+                    [a, b] => format!("    uint32_t err;\n    union {{ {a} {b} }};\n"),
+                    _ => fields.iter().fold("    uint32_t err;\n".to_string(), |s, f| format!("{s}    {f}\n")),
+                }
             });
         } else {
-            self.pending_fallible.push(value);
+            self.pending_fallible.push((value, error));
         }
         format!("struct {tag}")
+    }
+
+    /// The error type of the result type `ty` if a failed outcome holds the error as a value next to its word (D228:
+    /// any error type but enum sets and enums without payloads); `None` if the word carries it.
+    pub(crate) fn carried_error_value(&self, ty: TyId) -> Option<TyId> {
+        match self.kind(ty) {
+            TyKind::Result { err, .. } if self.typed.types.error_word(*err).is_none() => Some(*err),
+            _ => None,
+        }
+    }
+
+    /// `ty` as the program writes it, for messages of the generated code.
+    pub(crate) fn ty_text(&self, ty: TyId) -> String {
+        crate::datastructures::types::display::render_ty(ty, &mut |t| self.kind(t).clone(), &|d| {
+            self.program.def(d).name.clone()
+        })
     }
 
     /// C type of a by-value type in a position that does not need its definition yet (function

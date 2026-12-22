@@ -311,7 +311,7 @@ impl<'r> Exec<'_, 'r> {
                     };
                     ty = tcx.project_ty(ty, p);
                 }
-                Projection::Index(_) | Projection::ConstIndex(_) | Projection::Downcast(_) => {
+                Projection::Index(_) | Projection::ConstIndex(_) | Projection::Downcast(_) | Projection::ErrorValue => {
                     loc = Loc::Unmodeled;
                     ty = tcx.project_ty(ty, p);
                 }

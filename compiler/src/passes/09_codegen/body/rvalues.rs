@@ -152,8 +152,19 @@ impl Cx<'_> {
             }
             Rvalue::Failure(error, exit) => {
                 let e = self.operand(f, error, None);
-                let trace = self.trace_exit(*exit, &e, f.body.owner, f.module, origin);
-                format!("{dst}.err = {e};{trace}")
+                match self.carried_error_value(dty) {
+                    // the error word is the variant id
+                    None => {
+                        let trace = self.trace_exit(*exit, &e, f.body.owner, f.module, origin);
+                        format!("{dst}.err = {e};{trace}")
+                    }
+                    // the word is 1, the error value is stored next to it (D228)
+                    Some(error_ty) => {
+                        let trace = self.trace_exit(*exit, "1", f.body.owner, f.module, origin);
+                        let value = if self.is_zst(error_ty) { String::new() } else { format!(" {dst}.e = {e};") };
+                        format!("{dst}.err = 1;{value}{trace}")
+                    }
+                }
             }
             Rvalue::Discriminant(p) => {
                 let pc = self.place(f, p);

@@ -84,8 +84,9 @@ fn enums_and_sets_as_error_types() {
         &with_enums("u32 f() !RangeErr { oof ParseErr::Empty }\nu8 main() { 0 }"),
         "`ParseErr` is not a subset of `RangeErr`",
     );
-    err(&with_enums("@copy struct S(u8 x)\nu32 f() !S { 1 }\nu8 main() { 0 }"), "cannot be the error type of a function");
-    err(&with_enums("@copy enum P(A(u8))\nu32 f() !P { 1 }\nu8 main() { 0 }"), "cannot be the error type");
+    // other error types are held as values (`tests/results.rs`)
+    ok(&with_enums("@copy struct S(u8 x)\nu32 f() !S { 1 }\nu8 main() { 0 }"));
+    ok(&with_enums("@copy enum P(A(u8))\nu32 f() !P { 1 }\nu8 main() { 0 }"));
 }
 
 #[test]

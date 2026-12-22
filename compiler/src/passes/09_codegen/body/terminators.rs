@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::{FnCx, lent_expr, local_expr};
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Callee, Lent, Operand, Origin, Place, RETURN_PLACE, TerminatorKind,
+    BasicBlock, BlockId, Callee, Const, Lent, Operand, Origin, Place, RETURN_PLACE, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::{Cx, c_str};
@@ -56,6 +56,17 @@ impl Cx<'_> {
                 s
             }
             TerminatorKind::Panic(msg) => format!("{};", self.panic_call(f, msg, origin)),
+            // an error that is no variant id is named by its type (D228)
+            TerminatorKind::PanicError { error, call, traced }
+                if let Some(ty) = self.held_error_ty(f, error) =>
+            {
+                let name = c_str(format!("of type `{}`", self.ty_text(ty)).as_bytes());
+                let callee = call.as_ref().map(|c| c_str(c.as_bytes())).unwrap_or_else(|| "NULL".into());
+                let (file, line, col) = self.location(f.module, origin.span.lo);
+                let traced_id = if *traced { "1" } else { "0" };
+                let file = c_str(file.as_bytes());
+                format!("oofrt_panic_error({traced_id}, {name}, {callee}, {file}, {line}, {col});")
+            }
             TerminatorKind::PanicError { error, call, traced } => {
                 let names = self.error_names(true);
                 let e = self.operand(f, error, None);
@@ -136,5 +147,13 @@ impl Cx<'_> {
         vals.extend((0..flags).map(|i| lent_expr(lent.get(i).unwrap_or(&Lent::No))));
         let call = format!("{callee_expr}({})", vals.join(", "));
         if dest_zst { format!("{call};") } else { format!("{} = {call};", d.expr) }
+    }
+
+    /// The type of the error `error` of a panic if it is held as a value (D228), not as a variant id.
+    fn held_error_ty(&mut self, f: &FnCx, error: &Operand) -> Option<TyId> {
+        if let Operand::Const(Const::VariantId(_)) = error {
+            return None;
+        }
+        self.operand_ty(f, error).filter(|t| self.typed.types.error_word(*t).is_none())
     }
 }

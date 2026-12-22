@@ -1,0 +1,55 @@
+//@ run
+// Any type can be an error type (D228): a function fails with text, a struct, or a sum type. `oof e` converts the
+// value to the error type, `catch e` binds it as a value of that type (owned, destroyed when the block ends), `!`
+// forwards it into a function with the same error type, and results store it.
+use std.io
+
+u0 check(u32 n) ![char] {
+    if n > 9 { oof f"{n} is too big".to_str() }
+    if n == 0 { oof "zero" }
+}
+
+u32 twice(u32 n) ![char] {
+    check(n)!
+    n * 2
+}
+
+@impl(Fmt)
+struct Pos(u32 line, u32 col)
+
+@impl(Fmt)
+enum ParseErr(Unexpected(char c, Pos at), End)
+
+char next([]char s, u32 i) !ParseErr {
+    if i >= s.len { oof ParseErr::End }
+    c := s[i]
+    if c == '?' { oof ParseErr::Unexpected(c, Pos(1, i + 1)) }
+    c
+}
+
+@copy
+struct Failed()
+
+u8 parity(u8 x) !Failed {
+    if x % 2 == 1 { oof Failed() }
+    x / 2
+}
+
+u8 main() {
+    check(3) catch e { io::println(f"no: {e}") }
+    check(12) catch e { io::println(f"failed: {e}") }
+    check(0) catch { io::println("zero failed") }
+    io::println(f"{twice(4)!!} {twice(40) catch e { io::println(e); 0 }}")
+    char a = next("ab", 0)!!
+    char b = next("a?", 1) catch e { io::println(f"{e}"); 'x' }
+    char c = next("a", 1) catch e { io::println(f"{e:#}"); 'y' }
+    io::println(f"{a} {b} {c}")
+    r := twice(11)
+    match r {
+        Ok(v) => io::println(f"ok {v}"),
+        Err(text) => io::println(f"err {text}"),
+    }
+    u8 p = parity(3) catch _e { 7 }
+    io::println(f"{p} {parity(4)!!}")
+    0
+}
