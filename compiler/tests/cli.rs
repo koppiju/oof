@@ -497,6 +497,37 @@ fn without_frame_sizes_recursions_keep_their_checks() {
     assert!(stderr.contains("runtime check P0001 in sum failed: the stack is exhausted"), "{:?}: {stderr}", run.status);
 }
 
+/// `oofc check` builds nothing, so it reports what a build with the default toolchain (GCC 10 or later, which reports
+/// frame sizes) would: the depths bound the recursions, also where `$CC` is clang. The summary notes the stack checks
+/// that rely on that, and a build with clang keeps them.
+#[test]
+fn check_assumes_frame_sizes_where_a_build_with_clang_keeps_the_checks() {
+    if Command::new("clang").arg("--version").output().is_err() {
+        return;
+    }
+    let summary = |out: &std::process::Output| {
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("the report is JSON");
+        report["summary"].clone()
+    };
+    let program = "tests/programs/stack_bounded_recursion.oof";
+    let check = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .args(["check", program, "--report=json"])
+        .env("CC", "clang")
+        .output()
+        .expect("failed to run the compiler");
+    let (checked, stderr) = (summary(&check), String::from_utf8_lossy(&check.stderr));
+    assert_eq!(checked["stack_checks"], 0, "{checked}");
+    assert_eq!(checked["stack_checks_assuming_frames"], 2, "{checked}");
+    assert!(stderr.contains("2 stack checks left out by the depth of their recursions, assuming a C compiler that"), "{stderr}");
+
+    let (name, flags, cc) = ("stack_bounded_recursion", ["--report=json"], Some("clang"));
+    let (code, report, stderr) = build_program_with(name, &flags, cc);
+    assert_eq!(code, Some(0), "{stderr}");
+    let built: serde_json::Value = serde_json::from_str(&report).expect("the report is JSON");
+    assert_eq!(built["summary"]["stack_checks"], 2, "{report}");
+    assert!(built["summary"].get("stack_checks_assuming_frames").is_none(), "{report}");
+}
+
 /// The recursion of a destructor that destroys a value of its own type is planned like a call: under
 /// `--static-stack` it is an error that labels the destruction. (That the generated code has no bound for a cycle the
 /// plan misses is tested on the bound computation, `stack_usage` and `report::stack`: no program of the suite has such

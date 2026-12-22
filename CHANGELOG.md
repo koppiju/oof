@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `oofc check` assumes frame sizes (0.2.8 preview): a check builds nothing, so it reports the stack checks of a build
+  with the default toolchain (GCC 10 or later), also where `$CC` is clang or there is no C compiler (the playground,
+  the language server): a recursion with a bounded depth has no stack check `P` there. The summary (and the JSON field
+  `stack_checks_assuming_frames`) notes the checks that this leaves out; `oofc build` with a C compiler that reports
+  no frame sizes keeps them, as before.
 - Errors of conditions (follow-up to postconditions, *since 0.2.4, preview*): the error of a postcondition or a
   loop invariant is at the condition, with the return (`returns `a + b` here`) or the end of the iteration as a
   label. Where the solver finds inputs of the function for which a condition fails — a postcondition, a

@@ -139,6 +139,14 @@ impl StackPlan {
         self.measured.iter().enumerate().flat_map(|(k, m)| m.entries.iter().map(move |e| (k, e)))
     }
 
+    /// The stack checks that the depths of the bounded and measured recursions leave out: the heads of cycles of
+    /// calls that check the stack without a depth bound ([`StackPlan::forget_depths`]) but not with one. Those proofs
+    /// hold only for a build whose C compiler reports frame sizes.
+    pub fn checks_left_out_by_depths(&self) -> usize {
+        let kept: BTreeSet<DefId> = self.checks.iter().map(|c| c.func).collect();
+        self.checks_of_all_cycles.iter().filter(|c| !kept.contains(&c.func)).count()
+    }
+
     /// Drops the depths of the bounded and measured recursions, for a build whose C compiler reports no frame sizes:
     /// a depth bounds the stack of a recursion only together with the sizes of its frames, so every cycle of calls
     /// checks the stack again at its head, like a recursion without a bound. Each such check names the measure.

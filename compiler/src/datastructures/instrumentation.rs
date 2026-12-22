@@ -901,6 +901,11 @@ pub struct ReportSummary {
     /// the runtime checks among `solver_proven` (overflow, division and bounds checks), the rest are conditions
     #[serde(skip_serializing_if = "is_zero")]
     pub solver_proven_checks: usize,
+    /// the stack checks that the depth of a recursion leaves out in a report of `oofc check` (no executable): they
+    /// assume a C compiler that reports frame sizes, as the default one does (GCC 10 or later); a build with
+    /// another keeps them
+    #[serde(skip_serializing_if = "is_zero")]
+    pub stack_checks_assuming_frames: usize,
     /// the checks by category (`lifetime`, `relocation`, `bounds`, `stack`, `arithmetic`, ...), adding up to `checks`
     pub by_category: BTreeMap<String, usize>,
     /// the lowering of the `lock` blocks on shared-mutable storage (only with the operations the program writes

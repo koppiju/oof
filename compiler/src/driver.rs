@@ -138,6 +138,11 @@ pub struct Options {
     /// left in a library function is an error. Internal and off until the library has no such check (some instances
     /// of its generic functions still have; the library's tests count them).
     pub static_library: bool,
+    /// the job produces an executable (`oofc build`, `oofc test`): its stack plan bounds the stack of a recursion by
+    /// its depth only where the C compiler of the build reports frame sizes. Without an executable (`oofc check`, the
+    /// language server, the playground) nothing runs, and the plan is that of a build with the default toolchain,
+    /// whose C compiler reports them (GCC 10 or later); the report notes the proofs that rely on it.
+    pub binary: bool,
 }
 
 impl Options {
@@ -352,7 +357,7 @@ pub fn back_end(
         solver: options.solver,
     };
     let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
-    if !codegen::reports_frame_sizes() {
+    if options.binary && !codegen::reports_frame_sizes() {
         hbc.stack.forget_depths();
     }
     diags.list.append(&mut hbc.diags);
@@ -435,6 +440,7 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 /// Returns the instrumentation report and the warnings; on failure the plain rendered errors ([`plain::render`]) or
 /// the error of the C compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
+    let options = Options { binary: out.is_some(), ..options };
     let checked = check(path, &Dependencies::default(), &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
     let report = emit(&checked, out, &[], &NativeLibs::default(), options).map_err(|e| vec![e])?;
     let warnings = unique(&checked.warnings).into_iter().map(|d| plain::render(&checked.program, d)).collect();
@@ -462,6 +468,10 @@ fn emit(
         let contents = report::Contents { explicit: options.report_explicit, arithmetic: !options.no_arith_report };
         let mut report = report::build(program, typed, hbc, &mir.bodies, contents);
         report.error_releases = report::error_releases(program, &mir.error_releases);
+        // without an executable the stack plan is that of the default toolchain ([`Options::binary`])
+        if !options.binary {
+            report.summary.stack_checks_assuming_frames = hbc.stack.checks_left_out_by_depths();
+        }
         report
     });
     if let Some(out) = out {
@@ -793,7 +803,8 @@ pub fn run(job: &Job) -> i32 {
 
 /// [`run`], whose passes are timed if timing is on ([`Job::time_passes`]).
 fn run_timed(job: &Job) -> i32 {
-    let checked = match check(&job.file, &job.deps, &DiskSources, job.options) {
+    let options = Options { binary: job.out.is_some(), ..job.options };
+    let checked = match check(&job.file, &job.deps, &DiskSources, options) {
         Ok(checked) => checked,
         Err(rejected) => {
             print_diags(&rejected.program, &rejected.diags, job);
@@ -805,7 +816,7 @@ fn run_timed(job: &Job) -> i32 {
         eprintln!("error: the program has warnings, and `--warnings=error` makes them errors");
         return 1;
     }
-    match emit(&checked, job.out.as_deref(), &job.cflags, &job.native, job.options) {
+    match emit(&checked, job.out.as_deref(), &job.cflags, &job.native, options) {
         Ok(report) => {
             if let Some(report::Format::Sites(cap)) = job.report {
                 let findings = test_runs(&checked, cap);
@@ -888,7 +899,7 @@ fn takes_value(option: &str) -> bool {
 /// a summary to stdout. Returns 0 if every test passed, 1 if one failed or the program has errors, 2 if the
 /// selection names no test.
 pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
-    let options = Options { tests: true, ..job.options };
+    let options = Options { tests: true, binary: true, ..job.options };
     let checked = match check(&job.file, &job.deps, &DiskSources, options) {
         Ok(checked) => checked,
         Err(rejected) => {

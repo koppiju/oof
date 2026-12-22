@@ -215,7 +215,13 @@ The error labels every call of the cycle.
 The bounds need a C compiler that reports frame sizes and calls: GCC 10 or later, recognised by the macros it
 predefines. With another compiler (clang, also the default `cc` of macOS) the build compiles without that report, no
 bound is printed, the threads of tasks keep the default size of the system, and the stack checks still run, with a
-default reserve of 64 KiB; recursions with a bounded depth check the stack like any other recursion. `--static=stack` then fails, since nothing can be proven. The limit of a thread comes from the
+default reserve of 64 KiB; recursions with a bounded depth check the stack like any other recursion. `--static=stack` then fails, since nothing can be proven.
+
+*Since 0.2.8, preview:* this concerns builds only. `oofc check`, the language server and the playground build
+nothing, and report what a build with the default toolchain (GCC 10 or later) would: a bounded depth leaves out the
+stack checks of its recursion, whatever `$CC` is. The summary notes such proofs ("1 stack check left out by the depth
+of its recursion, assuming a C compiler that reports frame sizes"), since a build with another C compiler keeps the
+checks. The limit of a thread comes from the
 [SAL port](../stdlib/sal.md#the-port-posix), which knows the stack of a thread on Linux and macOS; elsewhere the
 checks pass and the guard page of the system is the only protection.
 
