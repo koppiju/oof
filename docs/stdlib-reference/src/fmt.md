@@ -31,7 +31,8 @@ pub trait Fmt {
 | `[char] .to_str()` | The formatted value as a new string, owned by the caller: `Point(1, 2).to_str()`. |
 
 **Who implements `Fmt`.** The numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`; every error
-set (written as the error id, `NOT_FOUND`; with `{e:#}` as `IoErr::NOT_FOUND`); every optional `?T` and owner `*T`
+set (written as the error id, `NOT_FOUND`; with `{e:#}` as `IoErr::NOT_FOUND`); every enum without payloads
+that is not generic (written as the variant, `Red`; with `{c:#}` as `Color::Red`; *since 0.0.9-preview*); every optional `?T` and owner `*T`
 whose `T` implements it (`none` / `some(..)`; an owner as its target); arrays, slices and growable arrays of
 elements that implement it (`[1, 2, 3]`, nested sequences nested; `#` reaches the elements, *since 0.0.8*); a struct or enum declared `@impl(Fmt)`
 (written `Point(x: 1, y: -2)`, `Circle(r: 1.5)`; with `{v:#}` the variant is qualified by its enum,
@@ -43,7 +44,7 @@ the [error trace](../../language-reference/book/errors.html#error-traces) of the
 break; `{e:trace}` writes the same. Programs do not create one otherwise.
 
 **Format specifications.** `{x:>8}`, `{x:<8}`, `{x:.2}`, `{x:x}` and the like apply to numbers, `u1`, `char`,
-strings and error ids. A value written by its `fmt` takes only `#`, its alternate form, and formats itself as a
+strings, error ids and the variants of enums without payloads. A value written by its `fmt` takes only `#`, its alternate form, and formats itself as a
 whole. Inside `fmt`, the holes of `out.write(..)` choose their own form (`{x}` plain, `{x:#}` alternate);
 `this.x.fmt(out)` passes the formatter and its form on.
 

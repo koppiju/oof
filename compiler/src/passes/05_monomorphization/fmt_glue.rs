@@ -1,7 +1,8 @@
-//! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char`, string or error id (D154) is written by
-//! the formatting intrinsic `Print`; a struct declared `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their
-//! `fmt`; a tuple as `(value, ..)` (D153); an enum declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143), in the alternate form of the
-//! formatter qualified by the enum, `Option::Some(1)` (D154). The payload is written to the same formatter, so the
+//! `Fmt::fmt` as the language provides it (D115): a number, `u1`, `char`, string, error id (D154) or value of a
+//! plain enum (D228: not generic, no payloads) is written by the formatting intrinsic `Print`; a struct declared
+//! `@impl(Fmt)` as `Name(field: value, ..)`, its fields by their `fmt`; a tuple as `(value, ..)` (D153); another
+//! enum declared `@impl(Fmt)` as its variant, `Some(1)` or `None` (D143), in the alternate form of the formatter
+//! qualified by the enum, `Option::Some(1)` (D154). The payload is written to the same formatter, so the
 //! alternate form reaches nested values: `Option::Some(Color::Red)`. An optional is written as `none` or `some(..)`,
 //! an owner as its target (owned data is part of the value, and ownership is a forest), a link inside a derived
 //! `Fmt` shallowly as `&Name`, so that a back link cannot recurse (D156). An array, slice or growable array of other
@@ -47,7 +48,9 @@ impl Mono<'_> {
                 }
                 w.pieces.push(Piece::Text(b")".to_vec()));
             }
-            TyKind::Enum { def, .. } if self.generic.derived_fmt.contains(&self.generic_def(def)) => {
+            TyKind::Enum { def, .. }
+                if self.generic.derived_fmt.contains(&self.generic_def(def)) && !self.typed.has_variant_ids(def) =>
+            {
                 let arms = self.fmt_variants(b, recv, self_ty);
                 w.stmts.push(Stmt::Expr(arms));
             }
@@ -112,6 +115,12 @@ impl Mono<'_> {
                 return;
             }
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Errset(_) => Some(place),
+            // a plain enum with the provided `Fmt` is written by its name, like an error id (D228)
+            TyKind::Enum { def, .. }
+                if self.generic.derived_fmt.contains(&def) && self.typed.has_variant_ids(def) =>
+            {
+                Some(place)
+            }
             TyKind::Slice { elem, .. } if elem == ch => Some(place),
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) if elem == ch => {
                 let slice = self.typed.types.intern(TyKind::Slice { mutable: false, elem: ch });

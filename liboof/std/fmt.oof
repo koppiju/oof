@@ -9,8 +9,8 @@
 pub struct Formatter(#mut u8 sink, u1 alt)
 
 /// A value that can be written into a hole of an f-string (`{x}`) and printed with `io::println(x)`. The numbers, `u1`,
-/// `char`, strings, error sets and the optionals and owners of `Fmt` types implement it; `@impl(Fmt)` lets the compiler
-/// implement it for a struct (`Point(x: 1, y: 2)`) or enum (`Some(1)`).
+/// `char`, strings, error sets, enums without payloads (`Red`) and the optionals and owners of `Fmt` types implement it;
+/// `@impl(Fmt)` lets the compiler implement it for a struct (`Point(x: 1, y: 2)`) or enum (`Some(1)`).
 pub trait Fmt {
     /// Writes the value to `out`, usually with one `out.write(f"..")`. Check `out.alternate()` to support `{v:#}`;
     /// other format specifications do not apply to values written by `fmt`.

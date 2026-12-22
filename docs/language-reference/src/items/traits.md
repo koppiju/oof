@@ -411,6 +411,10 @@ struct Document([char] title, [[char]] paragraphs)
    io::println(f"{a} {a == a.clone()}")    // Some(value: 5) true
    ```
 
+   *Since 0.0.9-preview (D228)*, a C-like enum that is not generic implements `Fmt` without asking:
+   `@impl(Fmt)` on it is redundant (a warning whose fix removes it), and an `impl Fmt for` it written by hand
+   replaces the provided one ([C-like enums](enums.md#c-like-enums)).
+
 8. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
    it can implement `Clone`, `Fmt`, `Eq` and `Hash`; other traits (`Ord`, ...) in `@impl` are compile errors and are
    implemented with an `impl` block.

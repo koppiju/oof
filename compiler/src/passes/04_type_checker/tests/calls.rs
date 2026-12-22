@@ -135,13 +135,13 @@ fn printing() {
 /// the other specifications do not, and `#` does not apply to numbers.
 #[test]
 fn alternate_form_of_fmt_values() {
-    let src = "use std.io\n@copy @impl(Fmt) enum C(R, G)\n";
+    let src = "use std.io\n@copy @impl(Fmt) enum C(R, G(u8))\n";
     let main = |body: &str| format!("{src}u8 main() {{ {body}; 0 }}");
     ok(&main("c := C::R; io::println(f\"{c} {c:#}\"); [char] s = f\"{c:#}\".to_str()"));
     let user = "@copy struct T(i32 v)\n\
                 impl Fmt for T { u0 .fmt(&mut Formatter out) { u1 a = out.alternate(); out.write(f\"{a}\") } }\n";
     ok(&format!("{src}{user}u8 main() {{ io::println(f\"{{T(1):#}}\"); 0 }}"));
-    let d = error_with(&main("io::println(f\"{C::G:>8}\")"), "does not apply to a value of type `C`");
+    let d = error_with(&main("io::println(f\"{C::R:>8}\")"), "does not apply to a value of type `C`");
     assert!(d.notes.iter().any(|n| n.contains("takes only `#`")), "{:?}", d.notes);
     err(&main("io::println(f\"{1:#}\")"), "does not apply to a value of type `i32`");
 }

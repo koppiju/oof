@@ -8,7 +8,6 @@ use std.io
 struct Node(u32 v, ?*mut Node next, ?&mut Node prev)
 
 @copy
-@impl(Fmt)
 enum Color(Red, Black)
 
 @impl(Fmt)

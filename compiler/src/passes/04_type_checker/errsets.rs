@@ -60,11 +60,16 @@ impl<'p> Checker<'p> {
     // declarations (phase 2)
     // --------------------------------------------------------------------------------------------
 
-    /// Numbers the error ids of the program and computes the ids of every declared error set, reporting the rules
-    /// of `docs/language-reference/src/items/errsets.md#rules`.
+    /// Numbers the error ids and payload-free enum variants of the program (their variant ids, D228) and computes
+    /// the ids of every declared error set, reporting the rules of `docs/language-reference/src/items/errsets.md#rules`.
     pub(super) fn errset_sigs(&mut self) {
-        self.errors.ids =
-            self.program.defs.iter().filter(|(_, d)| d.kind == DefKind::ErrorId).map(|(id, _)| id).collect();
+        let numbered = |c: &Self, d: DefId, kind: DefKind| match kind {
+            DefKind::ErrorId => true,
+            DefKind::Variant => c.program.def(d).parent.is_some_and(|e| c.is_plain_enum_item(e)),
+            _ => false,
+        };
+        self.variant_ids.ids =
+            self.program.defs.iter().filter(|(id, d)| numbered(self, *id, d.kind)).map(|(id, _)| id).collect();
         let defs: Vec<DefId> = self.errset_items.keys().copied().collect();
         for def in defs {
             self.errset_contents(def, &mut Vec::new());
@@ -74,7 +79,7 @@ impl<'p> Checker<'p> {
     /// The error ids of the declared set `def`; `visiting` holds the unions whose contents are being computed (to
     /// detect cycles).
     fn errset_contents(&mut self, def: DefId, visiting: &mut Vec<DefId>) -> BTreeSet<DefId> {
-        if let Some(ids) = self.errors.sets.get(&def) {
+        if let Some(ids) = self.variant_ids.sets.get(&def) {
             return ids.clone();
         }
         let Some(&(module, item, e)) = self.errset_items.get(&def) else { return BTreeSet::new() };
@@ -117,8 +122,16 @@ impl<'p> Checker<'p> {
             }
         };
         visiting.pop();
-        self.errors.sets.insert(def, ids.clone());
+        self.variant_ids.sets.insert(def, ids.clone());
         ids
+    }
+
+    /// Whether the enum declaration `def` is *plain*: not generic and none of its variants has a payload. Its
+    /// variants have variant ids, and it implements `Fmt` without `@impl(Fmt)` (D228).
+    pub(super) fn is_plain_enum_item(&self, def: DefId) -> bool {
+        self.enum_items.get(&def).is_some_and(|(_, _, e)| {
+            e.generics.is_empty() && e.variants.iter().all(|v| matches!(v.kind, ast::VariantKind::Unit { .. }))
+        })
     }
 
     /// The ids declared by an enumeration, which must be at least one and unique.
@@ -229,7 +242,7 @@ impl<'p> Checker<'p> {
     pub(super) fn errset_ids(&mut self, ty: TyId) -> Option<BTreeSet<DefId>> {
         match self.kind_of(ty) {
             TyKind::Errset(ErrsetTy::Union(sets)) => {
-                Some(sets.iter().flat_map(|s| self.errors.sets.get(s).cloned().unwrap_or_default()).collect())
+                Some(sets.iter().flat_map(|s| self.variant_ids.sets.get(s).cloned().unwrap_or_default()).collect())
             }
             _ => None,
         }
@@ -244,6 +257,23 @@ impl<'p> Checker<'p> {
             (Some(x), Some(y)) => x.is_subset(&y),
             _ => false,
         }
+    }
+
+    /// Whether a value of type `ty` is written by the name of its error id or variant (`NOT_FOUND`; `{e:#}`:
+    /// `IoErr::NOT_FOUND`) and padded like a string: a value of an error set type, or of a plain enum with the `Fmt`
+    /// the compiler provides (D228).
+    pub(super) fn writes_variant_name(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::Errset(_) => true,
+            TyKind::Enum { def, .. } => self.derived_fmt.contains(&def) && self.has_variant_ids(def),
+            _ => false,
+        }
+    }
+
+    /// Whether the variants of the enum `def` have variant ids (D228).
+    pub(super) fn has_variant_ids(&self, def: DefId) -> bool {
+        let first = self.program.children(def).first();
+        first.is_some_and(|v| self.variant_ids.ids.binary_search(v).is_ok())
     }
 
     /// `Set::ID` of an error id.
@@ -261,7 +291,7 @@ impl<'p> Checker<'p> {
     pub(super) fn ids_named(&mut self, set: TyId, name: &str) -> Vec<DefId> {
         let candidates: Vec<DefId> = match self.errset_ids(set) {
             Some(ids) => ids.into_iter().collect(),
-            None => self.errors.ids.clone(),
+            None => self.variant_ids.ids.clone(),
         };
         candidates.into_iter().filter(|d| self.program.def(*d).name == name).collect()
     }

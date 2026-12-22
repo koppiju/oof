@@ -1,0 +1,5 @@
+Green Color::Green [  Green] [Color::Green  ]
+<Blue>
+Red 3
+Pixel(x: 3, c: Blue) Pixel(x: 3, c: Color::Blue)
+Large mode
