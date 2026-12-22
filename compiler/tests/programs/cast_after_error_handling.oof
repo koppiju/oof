@@ -3,7 +3,7 @@
 // casts in arithmetic keep their binding.
 use std.io
 
-errset Err ( BAD )
+@copy enum Err( BAD )
 
 u8 half(u1 fail) !Err {
     if fail { oof::BAD }

@@ -3,7 +3,7 @@
 // the same error anew. `tests/error_traces.rs` checks the output, which names this file.
 use std.io
 
-errset LexErr ( BAD_CHAR, EOF )
+@copy enum LexErr( BAD_CHAR, EOF )
 
 u32 digit(char c) !LexErr {
     if c < '0' || c > '9' { oof::BAD_CHAR }

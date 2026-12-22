@@ -1,6 +1,6 @@
 //@ compile-fail: an error-path destructor cannot have an error set clause
 // D226: the release runs while an error leaves the function; nobody could handle a second error.
-errset E(BAD)
+@copy enum E(BAD)
 
 @linear
 struct Tx(i32 id)

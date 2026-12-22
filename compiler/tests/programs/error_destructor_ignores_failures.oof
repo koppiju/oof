@@ -3,7 +3,7 @@
 // function fails with its own error.
 use std.io
 
-errset E(BAD, CLOSE_FAILED)
+@copy enum E(BAD, CLOSE_FAILED)
 
 @linear
 struct Res(i32 id)

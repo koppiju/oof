@@ -1,7 +1,7 @@
 //@ compile-fail: value of linear type `Res` must be consumed: call `Res::close` or `Res::drop`
 // An error-path destructor runs only where an error exit gives a value up: a path that returns normally, also from a
 // `catch` block that handles the error, must still consume the value.
-errset E(BAD)
+@copy enum E(BAD)
 
 @linear
 struct Res(i32 id)

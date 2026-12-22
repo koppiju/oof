@@ -3,7 +3,7 @@
 // it: the lifetime check of its frame storage fails on that path. (The success path clears the link first.)
 use std.io
 
-errset E ( BAD )
+@copy enum E( BAD )
 
 @copy
 struct Node(i32 v)

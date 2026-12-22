@@ -4,9 +4,9 @@
 // errors come from a combined set.
 use std.io
 
-errset ParseErr ( Empty, BAD_DIGIT )
-errset RangeErr ( TOO_BIG )
-errset NumErr = ParseErr | RangeErr
+@copy enum ParseErr( Empty, BAD_DIGIT )
+@copy enum RangeErr( TOO_BIG )
+use ParseErr | RangeErr as NumErr
 
 u32 parse([]char s, u32 max) !NumErr {
     if s.len == 0 { oof::Empty }

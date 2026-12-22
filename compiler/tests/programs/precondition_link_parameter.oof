@@ -4,7 +4,7 @@
 // the call, also after writes through the link and in a recursive call.
 use std.io
 
-errset ParseErr ( UnexpectedEnd )
+@copy enum ParseErr( UnexpectedEnd )
 
 struct Tokens([u32] tokens, usize pointer)
 

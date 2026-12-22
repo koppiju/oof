@@ -1,7 +1,7 @@
 //@ run
 // An implementing function may fail with fewer errors than the trait function (or not at all).
 use std.io
-errset E ( BAD, WORSE )
+@copy enum E( BAD, WORSE )
 trait Parse { i32 .get() !E }
 @copy
 struct A(i32 v)

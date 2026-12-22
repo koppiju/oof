@@ -4,7 +4,7 @@
 // passes its error on with `!`. The protected call borrows `dst`; the borrow ends before the handler runs.
 use std.io
 
-errset Err(FULL, GONE)
+@copy enum Err(FULL, GONE)
 
 @linear
 struct Handle(i32 fd)

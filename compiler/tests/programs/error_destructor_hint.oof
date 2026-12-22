@@ -1,6 +1,6 @@
 //@ compile-fail: or give `Res` an error-path destructor, `@implicit(on_error) u0 drop(Self self) { .. }` (or another method `u0 name(Self self)` marked so)
 // A linear value of the program's own type lost on an error exit: the error suggests an error-path destructor.
-errset E(BAD)
+@copy enum E(BAD)
 
 @linear
 struct Res(i32 id)

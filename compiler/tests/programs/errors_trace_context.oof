@@ -5,7 +5,7 @@
 // one, which panics there: the trace printed is the context's.
 use std.io
 
-errset JobErr ( FAILED, SKIPPED )
+@copy enum JobErr( FAILED, SKIPPED )
 
 u32 fail_at(u32 n) !JobErr {
     if n > 2 { oof::FAILED }

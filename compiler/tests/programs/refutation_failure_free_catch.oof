@@ -4,7 +4,7 @@
 // (fuzzer finding of 2026-11-13; book: hbc/report.md, "Refuted checks"). Its twin
 // `refutation_failing_catch_refuted.oof` calls a function that can fail.
 use std.io
-errset Err ( BAD )
+@copy enum Err( BAD )
 struct Inner(i32 v, [i32] items)
 struct Outer(i32 v, Inner inner)
 

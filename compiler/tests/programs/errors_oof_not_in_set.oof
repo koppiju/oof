@@ -1,6 +1,6 @@
-//@ compile-fail: `IoErr::NotFound` is not an error id of `ParseErr`, the error set of this function
-errset IoErr ( NotFound )
-errset ParseErr ( BAD )
+//@ compile-fail: `IoErr::NotFound` is not a variant of `ParseErr`, the error set of this function
+@copy enum IoErr( NotFound )
+@copy enum ParseErr( BAD )
 
 u32 parse(u1 ok) !ParseErr {
     if !ok { oof::IoErr::NotFound }

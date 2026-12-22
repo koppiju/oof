@@ -4,7 +4,7 @@
 // an optional holding one, and a tuple. On the success path every value is consumed explicitly.
 use std.io
 
-errset E(BAD)
+@copy enum E(BAD)
 
 @linear
 struct Res(i32 id)

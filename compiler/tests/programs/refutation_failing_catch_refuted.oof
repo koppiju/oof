@@ -2,7 +2,7 @@
 // Twin of `refutation_failure_free_catch.oof`: the called function can fail, so the `catch` fallback may run, and
 // the move out of `x.inner` while `r` links into it fails whenever it does.
 use std.io
-errset Err ( BAD )
+@copy enum Err( BAD )
 struct Inner(i32 v, [i32] items)
 struct Outer(i32 v, Inner inner)
 

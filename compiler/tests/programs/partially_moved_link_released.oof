@@ -4,7 +4,7 @@
 // is cleared before the end of the scope, on every path (also when failing), and in loops.
 use std.io
 
-errset E ( BAD )
+@copy enum E( BAD )
 
 @copy
 struct Node(i32 v)
