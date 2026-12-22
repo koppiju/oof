@@ -391,8 +391,8 @@ without locks.
 
 | Type | Gives | Created by |
 |---|---|---|
-| `&sync T` | read locks (`lock *l as v`) | `&x` of shared storage |
-| `&mut sync T` | read and write locks (`lock *l as mut v`) | `&mut x` of shared storage |
+| `&sync T` | read locks (`lock l as v`, also written `lock *l as v`) | `&x` of shared storage |
+| `&mut sync T` | read and write locks (`lock l as mut v`, also written `lock *l as mut v`) | `&mut x` of shared storage |
 | `*sync T` | read locks on the object it owns | `new` where a `*sync T` is expected |
 | `*mut sync T` | read and write locks on the object it owns | `new` where a `*mut sync T` is expected |
 
@@ -535,6 +535,36 @@ view. Inside the block the place is accessed through the binding, which denotes 
   [Targets are distinct](#targets-are-distinct)).
 - On ordinary storage (not `sync`), a lock block is a [held view](hbc/links-views.md#held-views): conflicts are rejected
   statically or panic, they never wait.
+
+**A link to shared storage locks its target** (*since 0.2.8, preview*, D-2026-12-22b). A target whose type is a link to
+`sync` storage (`&sync T`, `&mut sync T`) — a parameter, a variable (also a `mut` one), a field holding such a link —
+locks the storage the link points to: `lock l as v` is `lock *l as v`, and both forms are valid. The link variable
+itself is never locked: it is local to its task, so a held view of it would exclude nothing. This holds in
+multi-locks (`lock a as x, l as mut y`) and for the lock order and the deadlock rules, exactly as for `*l`:
+
+```oof
+use std.io
+use std.thread
+
+sync u1 stdout_lock = false
+
+u8 main() {
+    f := (u32 max, u8 w, &mut sync u1 l) => {
+        for i in 0..max {
+            lock l as mut _sl { io::println(f"num[{w}][{i}]") }  // locks `stdout_lock`: whole lines
+        }
+    }
+    f1 := thread::spawn f(1000, 1, &mut stdout_lock)
+    f2 := thread::spawn f(1000, 2, &mut stdout_lock)
+    f1->join()
+    f2->join()
+    0
+}
+```
+
+A write lock (`as mut`) needs a writable link: through `&sync u1 l` it is an error (*cannot lock this place for
+writing: it is reached through the read-only `&sync u1`*) that labels the parameter and offers the fix
+`&mut sync u1 l`.
 
 A lock acquisition on `sync` storage may wait (code `K`); since the program writes it, the report lists it only with
 `--report=all` (*since 0.0.7*, see [The instrumentation report](hbc/report.md#explicit-operations)).

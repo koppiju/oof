@@ -140,6 +140,7 @@ impl<'p> Checker<'p> {
         self.b.allow_sync = true;
         let p = self.check_expr(&t.place, Expect::None);
         self.b.allow_sync = saved;
+        let p = self.sync_link_target(p);
         let sync = self.is_sync_place(p);
         let inner = if sync { None } else { self.inner_target(p) };
         if let Some(i) = &inner {
@@ -186,6 +187,19 @@ impl<'p> Checker<'p> {
             self.report_inline_payload(t.place.span, "a lock cannot be taken on", hint);
         }
         (p, sync, inner)
+    }
+
+    /// The storage a `lock` target locks (D-2026-12-22b): the target of a link to shared storage (`&sync T`,
+    /// `&mut sync T`, held by a variable or a field) rather than the link itself, so `lock l` is `lock *l`. A link
+    /// variable is local to its task: locking it would exclude nothing.
+    fn sync_link_target(&mut self, p: ExprId) -> ExprId {
+        let t = self.ety(p);
+        match self.kind_of(t) {
+            TyKind::Link { target, .. } if matches!(self.kind_of(target), TyKind::Sync { .. }) => {
+                self.deref_expr(p, target)
+            }
+            _ => p,
+        }
     }
 
     /// Whether the place `e` is (a whole) shared-mutable storage: a `sync` variable or global, or the target of a
@@ -254,7 +268,7 @@ impl<'p> Checker<'p> {
         let mut d = self
             .err(span, format!("{msg}: it is reached through the read-only `{ts}`"))
             .local_label(self.ex(via).span, format!("this has the type `{ts}`, which only reads"))
-            .note("`&sync T` lends shared storage for read locks (`lock *x as v`); writing it needs `&mut sync T`");
+            .note("`&sync T` lends shared storage for read locks (`lock x as v`); writing it needs `&mut sync T`");
         let param = match self.ex(via).kind {
             ExprKind::Local(l) => self.b.info(l).declared_ty.map(|ty| (l, ty)),
             _ => None,

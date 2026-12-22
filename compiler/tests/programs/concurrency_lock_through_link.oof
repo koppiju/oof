@@ -1,0 +1,43 @@
+//@ run
+// A `lock` on a link to shared storage locks the storage it points to (`lock l` is `lock *l`): the tasks below
+// exclude each other although each holds its own link. Each increment reads the value, waits a little and writes
+// the value read plus one, so an increment without the lock would lose others.
+use std.io
+use std.thread
+
+sync i64 total = 0
+
+i64 bump(&mut sync i64 l, i64 n) {
+    for _ in 0..n {
+        lock l as mut t {
+            i64 seen = t
+            mut i64 k = 0
+            for j in 0..200 { k += j as i64 }
+            t = seen + 1
+            if k < 0 { t -= 1 }
+        }
+    }
+    n
+}
+
+u8 main() {
+    f := (u32 max, u8 w, &mut sync i64 l) => {
+        for _ in 0..max {
+            lock l as mut t { t += w as i64 - w as i64 + 1 }
+        }
+    }
+    mut ps := new [Future[i64]]
+    for _ in 0..4 {
+        ps.push(thread::spawn bump(&mut total, 2000))
+    }
+    f1 := thread::spawn f(1000, 1, &mut total)
+    f2 := thread::spawn f(1000, 2, &mut total)
+    mut i64 started = 0
+    while some(p) = ps.pop() {
+        started += Future::join(p)
+    }
+    f1->join()
+    f2->join()
+    lock total as t { io::println(f"{started} increments by bump, total {t}") }
+    0
+}

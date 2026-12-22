@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `lock` through links to shared storage (D-2026-12-22b, 0.2.8 preview): a lock target that is a link to
+  `sync` storage (`&sync T`, `&mut sync T`, in a parameter, a `mut` variable or a field) locks the storage it points
+  to, `lock l` = `lock *l`, also in multi-locks and for the lock order. Before, `lock l` took a held view of the
+  task-local link variable and excluded nothing. A write lock through `&sync T` is one error that labels the
+  parameter (also of a lambda) and offers `&mut sync T`, without follow-on errors.
 - The solver in the playground (0.2.8 preview): the WebAssembly build of the compiler asks its host for z3 through
   three imports of the module `oof_host` (compiler reference, "The WebAssembly build"); the website answers them with
   z3 4.16.0 compiled to WebAssembly, loaded when a program first needs it, with the same verdicts as the native

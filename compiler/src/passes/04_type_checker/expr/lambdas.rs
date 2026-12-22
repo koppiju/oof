@@ -121,6 +121,7 @@ impl<'p> Checker<'p> {
             }
         };
         let l = self.b.add_local(&p.name.name, ty, p.is_mut, LocalKind::Param, p.name.span);
+        self.b.info_mut(l).declared_ty = p.ty.as_ref().map(|t| t.span);
         self.declare_local(&p.name.name, l, p.name.span);
         l
     }

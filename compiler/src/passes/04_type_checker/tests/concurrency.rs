@@ -318,3 +318,36 @@ fn frame_reads_name_the_place_to_lock() {
     let d = error_with(&src, "`w` cannot be used here");
     assert_eq!(d.hints(), vec!["lock what is read here in an inner block: `lock w.players as v { .. }`"]);
 }
+
+/// D-2026-12-22b: a `lock` target that is a link to shared storage locks the storage it points to (`lock l` is
+/// `lock *l`), in parameters, `mut` variables and lambdas, alone or in a multi-lock; never the link variable itself.
+#[test]
+fn links_to_shared_storage_lock_their_target() {
+    let t = ok("u0 add(&mut sync i64 c) {\n lock c as mut v { v += 1 }\n lock *c as mut w { w += 1 }\n}\nu8 main() { 0 }");
+    let add = t.bodies.values().find(|b| b.locals.iter().any(|l| l.name == "v")).expect("the body of `add`");
+    for name in ["v", "w"] {
+        let l = add.locals.iter().find(|l| l.name == name).unwrap();
+        assert_eq!(ty_name(&t, l.ty), "&mut i64", "{name}");
+    }
+    ok_main("sync i64 n = 0\nmut l := &mut n\nlock l as mut v { v = 2 }");
+    ok("sync i64 r = 3\nu0 f(&sync i64 a, &mut sync i64 b) { lock a as x, b as mut y, r as z { y += x + z } }\nu8 main() { 0 }");
+    ok_main("sync u1 s = false\nf := (u8 w, &mut sync u1 l) => { lock l as mut v { v = w > 0 } }\nf(1, &mut s)");
+}
+
+/// The owner's program: a write lock through a read-only `&sync` lambda parameter is exactly one error, which names
+/// the parameter and fixes its type; the binding's type follows the storage, so writing it gives no other error.
+#[test]
+fn write_locks_through_read_only_links_fix_the_parameter() {
+    let src = "u8 main() {\n sync u1 flag = false\n f := (u8 w, &sync u1 l) => {\n  lock l as mut sl { sl = true }\n }\n \
+               f(1, &flag)\n 0\n}";
+    let (_, diags) = check(src);
+    let errors: Vec<&Diag> = diags.errors().collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    let d = errors[0];
+    assert_eq!(d.msg, "cannot lock this place for writing: it is reached through the read-only `&sync u1`");
+    assert_eq!(
+        d.labels_by_line(src),
+        vec!["4: this has the type `&sync u1`, which only reads", "3: the parameter `l` is declared here"]
+    );
+    assert_eq!(d.fixed(src), src.replace("(u8 w, &sync u1 l)", "(u8 w, &mut sync u1 l)"));
+}

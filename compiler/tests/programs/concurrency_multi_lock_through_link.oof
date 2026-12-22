@@ -1,0 +1,18 @@
+//@ run
+// A multi-lock may name links to shared storage directly (`lock l` is `lock *l`, D-2026-12-22b), next to
+// variables and dereferenced links; all its targets are locked together.
+use std.io
+
+sync i64 rate = 3
+sync i64 total = 0
+
+u0 add(&sync i64 r, &mut sync i64 t, i64 n) {
+    lock r as x, t as mut y { y += x * n }
+    lock *r as x, *t as mut y { y += x }
+}
+
+u8 main() {
+    add(&rate, &mut total, 2)
+    lock total as t { io::println(f"{t}") }
+    0
+}

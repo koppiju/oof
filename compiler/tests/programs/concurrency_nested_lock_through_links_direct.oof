@@ -1,0 +1,28 @@
+//@ panic: runtime check D
+//@ report: the lock of `*to` must follow the locks the thread holds
+// As `concurrency_nested_lock_through_links`, with the links locked directly (`lock to` is `lock *to`,
+// D-2026-12-22b). D142: which locks `move_into` nests depends on the links it is given, so the nested lock keeps its lock-order
+// check `D`. `first` comes before `second` (declaration order, nothing nests them by name): the first call is in
+// order, the second one panics instead of risking a deadlock with a thread that moves the other way.
+use std.io
+use std.thread
+
+sync i64 first = 1
+sync i64 second = 2
+
+u0 move_into(&mut sync i64 from, &mut sync i64 to) {
+    lock from as mut f {
+        lock to as mut t {
+            t += f
+            f = 0
+        }
+    }
+}
+
+u8 main() {
+    p := thread::spawn { move_into(&mut first, &mut second) }
+    Future::join(p)
+    lock first as f, second as s { io::println(f"{f} {s}") }
+    move_into(&mut second, &mut first)
+    0
+}
