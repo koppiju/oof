@@ -19,7 +19,18 @@
 //! *Trust.* A proof by the solver relies on z3 and on this translation; the report lists every obligation and every
 //! check proven this way as its own class ([`crate::datastructures::instrumentation::SolverProof`]).
 
+#[cfg(not(target_family = "wasm"))]
 mod backend;
+/// The WebAssembly build (the website's playground) has no z3: every query stays undecided, exactly as with
+/// `--solver=none`.
+#[cfg(target_family = "wasm")]
+mod backend {
+    use super::super::entail::Truth;
+
+    pub(super) fn decide(_text: &str, _rlimit: u32) -> Truth {
+        Truth::Unknown
+    }
+}
 mod smt;
 mod translate;
 

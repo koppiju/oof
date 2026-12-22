@@ -12,7 +12,10 @@ ariadne = "0.6.0"
 lsp-types = "0.95.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-# the second tier of the conditions (D216): links the system libz3 unless `bundled-z3` is on
+
+# the second tier of the conditions (D216): links the system libz3 unless `bundled-z3` is on; the WebAssembly build
+# (the website's playground) has no solver
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 z3 = "=0.25.0"
 
 [build-dependencies]
