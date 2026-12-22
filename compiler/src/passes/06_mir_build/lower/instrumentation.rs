@@ -50,8 +50,8 @@ impl Builder<'_, '_> {
                     child(Projection::Field(i as u32), f);
                 }
             }
-            TyKind::Array { elem, len } if *len <= MAX_LINK_PATH_ELEMS => {
-                for i in 0..*len {
+            TyKind::Array { elem, len } if len.value() <= MAX_LINK_PATH_ELEMS => {
+                for i in 0..len.value() {
                     child(Projection::ConstIndex(i), *elem);
                 }
             }

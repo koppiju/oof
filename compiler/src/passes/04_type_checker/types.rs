@@ -4,6 +4,7 @@ use super::{Checker, path_str};
 use crate::datastructures::ir::ast;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind, Types};
 use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
@@ -82,9 +83,11 @@ impl<'p> Checker<'p> {
             },
             K::Array { elem, len } => {
                 let elem = self.lower_ty(elem);
-                let len = self.const_len(len, "an array length cannot be negative");
+                let len = self.array_len(len, "an array length cannot be negative");
                 self.types.intern(TyKind::Array { elem, len })
             }
+            // a value given for a const parameter (D164)
+            K::Const(e) => self.lower_const_expr(e),
             K::Optional(inner) => {
                 let inner = self.lower_ty(inner);
                 self.types.optional(inner)
@@ -339,6 +342,8 @@ impl<'p> Checker<'p> {
             }
             TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Future(_) | TyKind::Sync { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
+            // const arguments are no types of values
+            TyKind::ConstValue(_) | TyKind::ConstExpr { .. } => false,
         }
     }
 
@@ -381,7 +386,7 @@ impl<'p> Checker<'p> {
     pub(super) fn is_zero_sized_value_ty(&self, ty: TyId) -> bool {
         match self.types.kind(ty) {
             TyKind::Unit => true,
-            TyKind::Array { elem, len } => *len == 0 || self.is_zero_sized_value_ty(*elem),
+            TyKind::Array { elem, len } => *len == ArrayLen::Known(0) || self.is_zero_sized_value_ty(*elem),
             TyKind::Tuple(elems) => elems.iter().all(|e| self.is_zero_sized_value_ty(*e)),
             _ => false,
         }

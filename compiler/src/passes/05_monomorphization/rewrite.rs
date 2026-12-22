@@ -6,6 +6,7 @@
 use super::Mono;
 use crate::datastructures::cix::{AtomicOrdering, CixCall, CixOp, constant_ordering};
 use crate::datastructures::ir::hir::{Body, ExprId, ExprKind, Intrinsic, Lit, PatId, PatKind};
+use crate::datastructures::types::consts::ConstKind;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 
@@ -71,6 +72,12 @@ impl Mono<'_> {
                     }
                 }
                 ExprKind::SizeOf(t) => *t = self.concrete(*t, args),
+                ExprKind::ConstArg(c) => kind = ExprKind::Lit(self.const_arg_lit(*c, args)),
+                ExprKind::Repeat { count, .. } => {
+                    if let TyKind::Array { len, .. } = self.typed.types.kind(ty) {
+                        *count = *len;
+                    }
+                }
                 ExprKind::Coerce { kind: k, expr } => {
                     if let Some(wrapped) = self.wrap_set_value(body, *k, *expr, ty) {
                         kind = wrapped;
@@ -79,6 +86,19 @@ impl Mono<'_> {
                 _ => {}
             }
             body.exprs[i].kind = kind;
+        }
+    }
+
+    /// The literal of the value of the const argument `c` (a const parameter or arithmetic of them, D164) in the
+    /// instance with the arguments `args`.
+    fn const_arg_lit(&mut self, c: TyId, args: &[TyId]) -> Lit {
+        let c = self.typed.types.subst(c, args);
+        let v = self.typed.types.const_of(c).expect("the argument of a const parameter in an instance is a value");
+        match v.kind {
+            // two's complement, as the type checker stores negative literals
+            ConstKind::Int => Lit::Int(v.value as u128),
+            ConstKind::Bool => Lit::Bool(v.value != 0),
+            ConstKind::Char => Lit::Char(v.value as u8),
         }
     }
 

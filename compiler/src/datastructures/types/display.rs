@@ -2,6 +2,7 @@
 //! resolves inference variables on the way) and the later passes.
 
 use super::conditions::TermBase;
+use super::consts::ArrayLen;
 use super::def::DefId;
 use super::ty::{EnumSetTy, FloatTy, TyId, TyKind};
 
@@ -47,7 +48,18 @@ pub fn render_ty_aliased(
         TyKind::EnumSet(EnumSetTy { atoms, .. }) if atoms.is_empty() => "empty".into(),
         TyKind::EnumSet(EnumSetTy { atoms, .. }) => atoms.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
         TyKind::Result { ok, err } => format!("Result[{}, {}]", r(ok), r(err)),
-        TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
+        TyKind::Array { elem, len: ArrayLen::Known(len) } => format!("[{}; {}]", r(elem), len),
+        TyKind::Array { elem, len: ArrayLen::Generic(len) } => format!("[{}; {}]", r(elem), r(len)),
+        TyKind::ConstValue(v) => v.render(),
+        TyKind::ConstExpr { op, lhs, rhs } => {
+            // operands that are expressions themselves are parenthesized
+            let mut operand = |t: TyId| match kind_of(t) {
+                TyKind::ConstExpr { .. } => format!("({})", render_ty_aliased(t, kind_of, name_of, alias_of)),
+                _ => render_ty_aliased(t, kind_of, name_of, alias_of),
+            };
+            let (l, r) = (operand(lhs), operand(rhs));
+            format!("{l} {} {r}", op.binop().symbol())
+        }
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| r(*e)).collect::<Vec<_>>().join(", ")),
         TyKind::Optional(t) => format!("?{}", r(t)),
         TyKind::Owner { mutable, target } => format!("*{}{}", mutability(mutable), r(target)),

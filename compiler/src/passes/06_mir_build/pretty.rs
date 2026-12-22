@@ -39,7 +39,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
             format!("set({})", atoms.join(" | "))
         }
         TyKind::Result { ok, err } => format!("result({} !{})", n(*ok), n(*err)),
-        TyKind::Array { elem, len } => format!("[{}; {len}]", n(*elem)),
+        TyKind::Array { elem, len } => format!("[{}; {}]", n(*elem), len.value()),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| n(*e)).collect::<Vec<_>>().join(", ")),
         TyKind::Optional(i) => format!("?{}", n(*i)),
         TyKind::Owner { target: i, .. } => format!("*{}", n(*i)),
@@ -52,6 +52,8 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Future(i) => format!("Future[{}]", n(*i)),
         TyKind::Sync { writable, inner } => format!("{}sync {}", mut_prefix(*writable), n(*inner)),
         TyKind::Param { name, .. } => name.clone(),
+        TyKind::ConstValue(v) => v.render(),
+        TyKind::ConstExpr { .. } => "{const}".into(),
         TyKind::Never => "never".into(),
         TyKind::IntVar(_) => "{integer}".into(),
         TyKind::FloatVar(_) => "{float}".into(),

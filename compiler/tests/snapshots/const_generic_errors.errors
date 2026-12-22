@@ -1,0 +1,64 @@
+Error: `T` of `Grid` takes a type, but the value `3` is given
+    ╭─[ tests/programs/const_generic_errors.oof:15:10 ]
+    │
+  8 │ struct Grid[T, usize N]([T; N] cells)
+    │             ┬  
+    │             ╰── `T` is declared in `Grid` here
+    │ 
+ 15 │     a := Grid[3, u8]([1, 2, 3])
+    │          ───────────┬──────────  
+    │                     ╰──────────── `T` of `Grid` takes a type, but the value `3` is given
+    │ 
+    │ Help: give a type for `T`, e.g. `u32`
+    │ 
+    │ Note: `T` is a type parameter: its argument is a type
+────╯
+
+Error: `N` of `Grid` takes a value of type `usize`, but the type `u8` is given
+    ╭─[ tests/programs/const_generic_errors.oof:15:10 ]
+    │
+  8 │ struct Grid[T, usize N]([T; N] cells)
+    │                      ┬  
+    │                      ╰── `N` is declared in `Grid` here
+    │ 
+ 15 │     a := Grid[3, u8]([1, 2, 3])
+    │          ───────────┬──────────  
+    │                     ╰──────────── `N` of `Grid` takes a value of type `usize`, but the type `u8` is given
+    │ 
+    │ Help: give a value from 0 to 18446744073709551615, e.g. a literal or a const parameter of type `usize`
+    │ 
+    │ Note: `N` is a const parameter: its argument is a `usize` known at compile time
+────╯
+
+Error: the arguments of `nonempty` do not satisfy its bound `N > 0`
+    ╭─[ tests/programs/const_generic_errors.oof:16:10 ]
+    │
+ 10 │ usize nonempty[usize N: N > 0]() { N }
+    │                         ──┬──  
+    │                           ╰──── `nonempty` requires `N > 0` here
+    │ 
+ 16 │     b := nonempty[0]()
+    │          ──────┬──────  
+    │                ╰──────── the arguments of `nonempty` do not satisfy its bound `N > 0`
+    │ 
+    │ Help: give arguments that satisfy the bound, or relax the bound
+    │ 
+    │ Note: the bound is false with `N = 0`
+────╯
+
+Error: cannot infer the argument `N` of `capacity`
+    ╭─[ tests/programs/const_generic_errors.oof:17:10 ]
+    │
+ 12 │ usize capacity[usize N]() { N }
+    │       ────┬───  
+    │           ╰───── `capacity` is declared here
+    │ 
+ 17 │     c := capacity()
+    │          ─────┬────  
+    │               ╰────── cannot infer the argument `N` of `capacity`
+    │ 
+    │ Help: give the arguments explicitly: `capacity[N]`
+    │ 
+    │ Note: neither the arguments nor the expected type determine the argument: a const parameter is inferred from the length of an array argument (`&[T; N]`)
+────╯
+

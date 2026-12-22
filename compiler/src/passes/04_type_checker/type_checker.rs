@@ -64,6 +64,7 @@ mod numeric_notes;
 mod on_error;
 mod retired;
 mod sources;
+mod const_generics;
 mod consts;
 mod ctors;
 mod derived;

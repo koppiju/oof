@@ -182,7 +182,7 @@ impl<'a> Machine<'a> {
                 work.extend((0..len).map(|i| (data.offset_by(i * size), elem)));
             }
             TyKind::Array { elem, len } => {
-                let (elem, len) = (*elem, *len);
+                let (elem, len) = (*elem, len.value());
                 let size = self.layouts.size(elem);
                 work.extend((0..len).map(|i| (addr.offset_by(i * size), elem)));
             }

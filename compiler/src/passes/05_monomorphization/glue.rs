@@ -271,7 +271,7 @@ impl Mono<'_> {
             TyKind::Optional(owner) => self.clone_optional_owner(b, recv, owner, ret),
             TyKind::Array { elem, len } => {
                 let usize = self.typed.common.usize;
-                let elems = (0..len)
+                let elems = (0..len.value())
                     .map(|i| {
                         let index = b.expr(ExprKind::Lit(Lit::Int(i as u128)), usize);
                         let place = b.expr(ExprKind::Index { base: recv, index }, elem);

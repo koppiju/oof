@@ -15,6 +15,7 @@
 use super::Checker;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericParam, Generics};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -48,13 +49,15 @@ impl<'p> Checker<'p> {
             if out.params.iter().any(|q| q.name == p.name.name) {
                 self.error_hint(
                     p.name.span,
-                    format!("the type parameter `{}` is declared more than once", p.name.name),
-                    "rename one of the type parameters",
+                    format!("the generic parameter `{}` is declared more than once", p.name.name),
+                    "rename one of the parameters",
                 );
             }
             let bounds = p.bounds.iter().filter_map(|b| self.lower_bound(b)).collect();
-            out.params.push(GenericParam { name: p.name.name.clone(), bounds });
+            let kind = p.kind.as_ref().map(|k| self.lower_const_kind(k, &p.name));
+            out.params.push(GenericParam { kind, span: p.name.span, ..GenericParam::ty(p.name.name.clone(), bounds) });
         }
+        self.lower_const_bounds(&mut out, params);
         out
     }
 
@@ -128,7 +131,8 @@ impl<'p> Checker<'p> {
             self.emit(d);
             return vec![self.common.error; g.len()];
         }
-        self.require_bounds(def, &g, &tys, span);
+        let mut tys = tys;
+        self.require_bounds(def, &g, &mut tys, span);
         tys
     }
 
@@ -190,11 +194,14 @@ impl<'p> Checker<'p> {
             | (TyKind::Owner { target: p, .. }, TyKind::Owner { target: a, .. })
             | (TyKind::Buffer(p), TyKind::Buffer(a))
             | (TyKind::Future(p), TyKind::Future(a))
-            | (TyKind::Array { elem: p, .. }, TyKind::Array { elem: a, .. })
             | (TyKind::Link { target: p, .. }, TyKind::Link { target: a, .. } | TyKind::Owner { target: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Slice { elem: a, .. } | TyKind::Array { elem: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Buffer(a))
             | (TyKind::Raw { target: p, .. }, TyKind::Raw { target: a, .. }) => self.match_ty(p, a, subst),
+            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => {
+                self.match_len(lp, la, subst);
+                self.match_ty(p, a, subst);
+            }
             (TyKind::Fn(f), TyKind::Fn(g)) if f.params.len() == g.params.len() => {
                 for (p, a) in f.params.iter().zip(&g.params) {
                     self.match_ty(*p, *a, subst);
@@ -211,6 +218,18 @@ impl<'p> Checker<'p> {
             // `T` → `?T`
             (TyKind::Optional(p), _) => self.match_ty(p, actual, subst),
             _ => {}
+        }
+    }
+
+    /// Matches the array length `pattern` against `actual`: a length that is a const parameter is inferred from the
+    /// length of an argument (`&[T; N]` from `&[i32; 3]`, D164).
+    fn match_len(&mut self, pattern: ArrayLen, actual: ArrayLen, subst: &mut [Option<TyId>]) {
+        let ArrayLen::Generic(p) = pattern else { return };
+        let TyKind::Param { index, .. } = *self.types.kind(p) else { return };
+        if let Some(slot) = subst.get_mut(index as usize)
+            && slot.is_none()
+        {
+            *slot = Some(self.types.array_len_type(actual));
         }
     }
 
@@ -245,13 +264,22 @@ impl<'p> Checker<'p> {
             };
             let all: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
             let s = if unknown.len() == 1 { "" } else { "s" };
-            let msg = format!("cannot infer the type argument{s} `{}` of `{}`", unknown.join("`, `"), name);
+            let unknown_const = subst.iter().zip(&g.params).any(|(s, p)| s.is_none() && p.is_const());
+            let noun = if unknown_const { "argument" } else { "type argument" };
+            let msg = format!("cannot infer the {noun}{s} `{}` of `{}`", unknown.join("`, `"), name);
             let label = self.def_label(def, format!("`{name}` is declared here"));
+            let note = match unknown_const {
+                true => format!(
+                    "neither the arguments nor the expected type determine the argument{s}: a const parameter is \
+                     inferred from the length of an array argument (`&[T; N]`)"
+                ),
+                false => format!("neither the arguments nor the expected type determine the type argument{s}"),
+            };
             let d = self
                 .err(span, msg)
                 .with_label(label)
-                .note(format!("neither the arguments nor the expected type determine the type argument{s}"))
-                .hint(format!("give the type arguments explicitly: `{}[{}]`", name, all.join(", ")));
+                .note(note)
+                .hint(format!("give the arguments explicitly: `{}[{}]`", name, all.join(", ")));
             self.emit(d);
         }
         let error = self.common.error;
@@ -263,8 +291,10 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// Requires that the type arguments `args` of `def` (with generics `g`) satisfy the bounds of its parameters.
-    /// While signatures are lowered, the check is deferred until all impls and types are known.
-    pub(super) fn require_bounds(&mut self, def: DefId, g: &Generics, args: &[TyId], span: Span) {
+    /// While signatures are lowered, the check is deferred until all impls and types are known. An argument of the
+    /// wrong kind (a value for a type parameter or the reverse, D164) is reported and replaced by the error type.
+    pub(super) fn require_bounds(&mut self, def: DefId, g: &Generics, args: &mut [TyId], span: Span) {
+        self.check_const_args(def, g, args, span);
         for (p, ty) in g.params.iter().zip(args) {
             for tr in p.bounds.clone() {
                 let ob = Obligation {

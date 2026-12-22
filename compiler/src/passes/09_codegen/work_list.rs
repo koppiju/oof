@@ -177,6 +177,7 @@ impl<'a> Cx<'a> {
                 }
             }
             TyKind::Array { elem, len } => {
+                let len = len.value();
                 if let Some(item) = self.hooks_item(elem) {
                     let _ = writeln!(
                         b,

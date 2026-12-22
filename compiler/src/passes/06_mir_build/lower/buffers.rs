@@ -60,7 +60,7 @@ impl Builder<'_, '_> {
                     self.emit_push(&Place::local(self.unit_sink), dest.clone(), v, None);
                 }
             }
-            ExprKind::Repeat { elem, count } => self.repeat_into_buffer(dest, *elem, *count),
+            ExprKind::Repeat { elem, count } => self.repeat_into_buffer(dest, *elem, count.value()),
             _ => self.internal_error(
                 "`new` of a growable array without a list or repetition",
                 "the type checker only gives `new [..]` a buffer type",

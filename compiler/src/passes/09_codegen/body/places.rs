@@ -250,7 +250,7 @@ impl Cx<'_> {
             PlaceTy::SliceTarget { fat, .. } => format!("({fat}).len"),
             PlaceTy::BufferTarget { buf, .. } => format!("({buf}).len"),
             PlaceTy::Ty(t) => match self.kind(*t) {
-                TyKind::Array { len, .. } => format!("((uint64_t){len})"),
+                TyKind::Array { len, .. } => format!("((uint64_t){})", len.value()),
                 TyKind::Slice { .. } | TyKind::Buffer(_) => format!("({}).len", pc.expr),
                 _ => "oof_unsupported_len".to_string(),
             },

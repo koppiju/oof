@@ -2,6 +2,7 @@
 
 pub mod aliases;
 pub mod conditions;
+pub mod consts;
 pub mod def;
 pub mod display;
 pub mod generics;

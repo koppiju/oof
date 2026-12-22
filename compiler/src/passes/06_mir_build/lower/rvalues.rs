@@ -27,7 +27,7 @@ impl Builder<'_, '_> {
                     let ops = xs.iter().map(|x| this.operand(*x)).collect();
                     Rvalue::Aggregate(AggregateKind::Array(elem), ops)
                 }
-                ExprKind::Repeat { elem, count } => Rvalue::Repeat(this.operand(*elem), *count),
+                ExprKind::Repeat { elem, count } => Rvalue::Repeat(this.operand(*elem), count.value()),
                 ExprKind::Unary { op, operand } => Rvalue::Unary(*op, this.operand(*operand)),
                 ExprKind::Link { mutable, place } => {
                     let p = this.place(*place);

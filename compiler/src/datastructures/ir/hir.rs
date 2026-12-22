@@ -13,6 +13,7 @@
 
 use crate::datastructures::cix::CixCall;
 use crate::datastructures::types::conditions::{Condition, Measure};
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
@@ -397,7 +398,11 @@ pub enum ExprKind {
     None,
     Some(ExprId),
     List(Vec<ExprId>),
-    Repeat { elem: ExprId, count: u64 },
+    /// `[elem; count]`; the count is generic only in the bodies of items with const parameters (D164)
+    Repeat { elem: ExprId, count: ArrayLen },
+    /// the value of a const parameter, or arithmetic of them (`N`, `N + 1`; D164): a const type. Only the bodies of
+    /// generic items have it; monomorphization replaces it by the instance's value (a literal)
+    ConstArg(TyId),
     Block(Block),
     Unsafe(ExprId),
 
@@ -539,6 +544,7 @@ impl ExprKind {
             | ExprKind::NewBuffer
             | ExprKind::EmptySequence
             | ExprKind::SizeOf(_)
+            | ExprKind::ConstArg(_)
             | ExprKind::Continue
             | ExprKind::CallValue
             | ExprKind::Spawn { executor: None, .. }
@@ -699,6 +705,7 @@ impl ExprKind {
             | ExprKind::FnRef { .. }
             | ExprKind::Static(_)
             | ExprKind::Const(_)
+            | ExprKind::ConstArg(_)
             | ExprKind::None
             | ExprKind::Some(_)
             | ExprKind::List(_)

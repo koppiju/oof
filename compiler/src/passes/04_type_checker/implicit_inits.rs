@@ -216,7 +216,7 @@ impl<'p> Checker<'p> {
 
     /// The new growable array `[elem]` with the elements `ids` (already of type `elem`), a literal at `span`.
     pub(super) fn new_growable_literal(&mut self, ids: Vec<ExprId>, elem: TyId, span: Span, origin: NodeId) -> ExprId {
-        let array = self.types.intern(TyKind::Array { elem, len: ids.len() as u64 });
+        let array = self.types.array(elem, ids.len() as u64);
         let list = self.add_expr(ExprKind::List(ids), array, span, origin);
         let buffer = self.types.intern(TyKind::Buffer(elem));
         self.add_expr(ExprKind::New(list), buffer, span, origin)
@@ -238,8 +238,9 @@ impl<'p> Checker<'p> {
     pub(super) fn implicit_init_call(&mut self, init: &ImplicitInit, arg: ExprId, to: TyId) -> ExprId {
         let g = self.generics_of(init.func);
         let span = self.ex(arg).span;
-        self.require_bounds(init.func, &g, &init.ty_args, span);
-        let call = ExprKind::Call { callee: init.func, ty_args: init.ty_args.clone(), args: vec![arg] };
+        let mut ty_args = init.ty_args.clone();
+        self.require_bounds(init.func, &g, &mut ty_args, span);
+        let call = ExprKind::Call { callee: init.func, ty_args, args: vec![arg] };
         let call = self.add_derived_expr(call, to, arg);
         self.add_derived_expr(ExprKind::Coerce { kind: Coercion::ImplicitInit, expr: call }, to, arg)
     }

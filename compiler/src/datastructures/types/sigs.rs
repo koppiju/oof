@@ -353,6 +353,8 @@ impl Typed {
             | TyKind::Sync { .. } => false,
             TyKind::Param { .. } => copy_params,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
+            // const arguments are not the types of values
+            TyKind::ConstValue(_) | TyKind::ConstExpr { .. } => true,
             TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),
             TyKind::Tuple(elems) => elems.iter().all(|e| is_copy(*e)),
         }

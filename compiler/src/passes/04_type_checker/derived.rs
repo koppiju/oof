@@ -136,8 +136,8 @@ impl<'p> Checker<'p> {
         let num = self.lang.num;
         let mut every: Vec<DefId> = self.traits.keys().copied().filter(|t| num.class_of(*t).is_none()).collect();
         every.sort();
-        let params = self.generics.params.iter().map(|p| GenericParam { name: p.name.clone(), bounds: every.clone() });
-        let permissive = Generics { params: params.collect(), inherited: self.generics.inherited };
+        let params = self.generics.params.iter().map(|p| GenericParam { bounds: every.clone(), ..p.clone() });
+        let permissive = Generics { params: params.collect(), ..self.generics.clone() };
         let env = std::mem::replace(&mut self.generics, permissive);
         let derivable = self.is_derivable_member(ty, tr);
         self.generics = env;

@@ -115,7 +115,7 @@ impl Ll<'_, '_> {
             PlaceTy::BufferTarget { buffer, elem, buf } => Op::Address(self.buffer_slice(f, dty, *buffer, *elem, buf)),
             PlaceTy::Ty(t) => match self.cx.kind(*t).clone() {
                 TyKind::Array { len, .. } => {
-                    let len = Value::int(Scalar::I64, len as i128);
+                    let len = Value::int(Scalar::I64, len.value() as i128);
                     Op::Address(self.slice_value(f, dty, &p.addr, &p.root, &len))
                 }
                 TyKind::Slice { .. } => Op::Address(p.addr.clone()),

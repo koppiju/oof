@@ -55,7 +55,10 @@ impl Mono<'_> {
             TyKind::EnumSet(EnumSetTy { atoms, .. }) if self.set_holds_values(&atoms) => {
                 TyKind::Enum { def: self.set_wrapper(atoms), args: vec![] }
             }
-            TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
+            TyKind::Array { elem, len } => {
+                let len = self.concrete_len(len);
+                TyKind::Array { elem: self.instantiate_types(elem), len }
+            }
             TyKind::Tuple(elems) => {
                 let elems: Vec<TyId> = elems.iter().map(|e| self.instantiate_types(*e)).collect();
                 TyKind::Struct { def: self.tuple_struct(elems), args: vec![] }
@@ -231,6 +234,8 @@ impl Mono<'_> {
         let inst = self.new_def_like(def, kind, name, parent);
         self.adt_instances.insert((def, args.clone()), inst);
         self.adt_origin.insert(inst, (def, args.clone()));
+        self.check_const_bounds(def, &args);
+        let outer = self.current.replace((def, args.clone()));
         if let Some(sig) = self.generic_structs.get(&def).cloned() {
             self.struct_instance(inst, &sig, &args);
         } else if let Some(sig) = self.generic_enums.get(&def).cloned() {
@@ -241,6 +246,7 @@ impl Mono<'_> {
                 (sig.is_copy, sig.destructor) = (true, None);
             }
         }
+        self.current = outer;
         inst
     }
 
@@ -321,7 +327,10 @@ impl Mono<'_> {
             return def;
         }
         let Some(sig) = self.generic.fns.get(&def).cloned() else { return def };
+        self.check_const_bounds(def, args);
+        let outer = self.current.replace((def, args.to_vec()));
         let sig = self.concrete_sig(&sig, args);
+        self.current = outer;
         let inherited = self.generic.generics.get(&def).map(|g| g.inherited).unwrap_or(0);
         let name = self.instance_name(def, sig.self_ty, &args[inherited.min(args.len())..]);
         let inst = self.add_fn(def, name, sig);

@@ -12,6 +12,7 @@ use oof::datastructures::instrumentation::OwnershipRepr;
 use oof::datastructures::layout::{HeaderLayout, MirrorPlan, OwnershipPlan, RootHeaders};
 use oof::datastructures::ir::hir::Intrinsic;
 use oof::datastructures::ir::mir::*;
+use oof::datastructures::types::consts::ArrayLen;
 use oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use oof::passes::resolver::{ModuleData, Program};
 use oof::datastructures::types::sigs::{Destructor, FieldSig, StructSig, Typed};
@@ -734,7 +735,7 @@ fn arrays_bounds_check_and_unit_functions() {
     let main = main_def(&mut w);
     let noop = w.def(DefKind::Fn, "noop", None);
     let c = w.typed.common;
-    let arr = w.ty(TyKind::Array { elem: c.i64, len: 3 });
+    let arr = w.ty(TyKind::Array { elem: c.i64, len: ArrayLen::Known(3) });
 
     let mut b = B::new(noop, c.unit, &[c.unit, c.i64]);
     println(&mut w, &mut b, "noop %", vec![copy(Local(2))]);
@@ -861,7 +862,7 @@ fn slices_of_arrays_with_bounds() {
         let mut w = World::new(src);
         let main = main_def(&mut w);
         let c = w.typed.common;
-        let arr = w.ty(TyKind::Array { elem: c.i32, len: 5 });
+        let arr = w.ty(TyKind::Array { elem: c.i32, len: ArrayLen::Known(5) });
         let slice = w.ty(TyKind::Slice { mutable: false, elem: c.i32 });
         let mut b = B::new(main, c.u8, &[]);
         let a = b.local(arr);

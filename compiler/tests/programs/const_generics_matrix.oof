@@ -1,0 +1,52 @@
+//@ run
+//@ report: 0 checks
+// Const generic parameters (D164): a matrix type whose dimensions are part of its type, functions over arrays of
+// any length (the length is inferred from the argument), an impl whose header introduces the dimensions, a bound
+// on a const parameter, `u1` and `char` parameters, and lengths computed from parameters (`N + 1`). Every instance
+// knows its dimensions as constants, so the loops `for i in 0..N` index without bounds checks.
+use std.io
+
+@impl(Fmt)
+struct Matrix[T, usize R, usize C]([[T; C]; R] cells)
+
+impl Matrix[T, R, C] {
+    pub usize .rows() { R }
+    pub usize .cols() { C }
+}
+
+Matrix[f64, C, R] transposed[usize R, usize C](&Matrix[f64, R, C] m) {
+    mut cells := [[0.0; R]; C]
+    for r in 0..R {
+        for c in 0..C {
+            cells[c][r] = m.cells[r][c]
+        }
+    }
+    Matrix(cells)
+}
+
+f64 total[usize N](&[f64; N] xs) {
+    mut acc := 0.0
+    for i in 0..N { acc = acc + xs[i] }
+    acc
+}
+
+f64 first[usize N: N > 0](&[f64; N] xs) { xs[0] }
+
+[char; N + 1] framed[char B, usize N](&[char; N] text) {
+    mut out := [B; N + 1]
+    for i in 0..N { out[i] = text[i] }
+    out
+}
+
+u8 bit[u1 B]() { if B { 1 } else { 0 } }
+
+u8 main() {
+    m := Matrix[f64, 2, 3]([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    t := transposed(&m)
+    io::println(f"{m.rows()}x{m.cols()} -> {t.rows()}x{t.cols()}")
+    io::println(f"{t}")
+    io::println(f"{total(&m.cells[1])} {total(&[0.5, 0.25])} {first(&t.cells[2])}")
+    io::println(f"{framed['!', 3](&['o', 'o', 'f'])}")
+    io::println(f"{bit[true]()}{bit[false]()}")
+    0
+}

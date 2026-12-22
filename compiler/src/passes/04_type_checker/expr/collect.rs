@@ -6,6 +6,7 @@ use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Collect, ExprId, ExprKind, ForIter};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
@@ -96,7 +97,7 @@ impl<'p> Checker<'p> {
             }
         };
         let ty = match (collect, count) {
-            (Collect::Array, Some(len)) => self.types.intern(TyKind::Array { elem: elems.ty, len }),
+            (Collect::Array, Some(len)) => self.types.array(elems.ty, len),
             _ => self.types.intern(TyKind::Buffer(elems.ty)),
         };
         (body, Some(collect), ty)
@@ -112,7 +113,7 @@ impl<'p> Checker<'p> {
         let t = self.resolve(t);
         match self.kind_of(t) {
             TyKind::Buffer(elem) => Expected::Buffer(elem),
-            TyKind::Array { elem, len } => Expected::Array { ty: t, elem, len },
+            TyKind::Array { elem, len: ArrayLen::Known(len) } => Expected::Array { ty: t, elem, len },
             _ => Expected::Any,
         }
     }
@@ -185,7 +186,7 @@ impl<'p> Checker<'p> {
                 u64::try_from((hi - lo + i128::from(*inclusive)).max(0)).ok()
             }
             ForIter::Elements { seq, .. } | ForIter::Consume { seq } => match self.kind_of(self.ety(*seq)) {
-                TyKind::Array { len, .. } => Some(len),
+                TyKind::Array { len, .. } => len.known(),
                 _ => None,
             },
             ForIter::Next { .. } | ForIter::RangeValue { .. } => None,

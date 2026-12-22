@@ -127,7 +127,7 @@ impl<'a> Machine<'a> {
             PlaceTy::SliceTarget { slice, fat, .. } => self.read(slice, fat),
             PlaceTy::BufferTarget { buffer, buf, .. } => self.buffer_slice(dty, buffer, buf),
             PlaceTy::Ty(t) => match self.layouts.kind(t) {
-                TyKind::Array { len, .. } => Ok(self.slice_value(dty, p.addr, *len)),
+                TyKind::Array { len, .. } => Ok(self.slice_value(dty, p.addr, len.value())),
                 TyKind::Slice { .. } => self.read(t, p.addr),
                 TyKind::Buffer(_) => self.buffer_slice(dty, t, p.addr),
                 _ => Ok(self.slice_value(dty, p.addr, 1)),

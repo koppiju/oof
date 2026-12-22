@@ -1,0 +1,18 @@
+//@ compile-fail: the instance `nonempty[0]` does not satisfy the bound `N > 0` of `nonempty`
+//@ compile-fail: an array length of the instance `shrunk[0]` is negative: `-1`
+// The arguments a generic item computes for a const parameter (`nonempty[N - 1]`) are known only in its instances:
+// monomorphization checks them against the bound, and the lengths computed from them (D164).
+usize nonempty[usize N: N > 0]() { N }
+
+usize predecessor[usize N]() { nonempty[N - 1]() }
+
+usize shrunk[usize N]() {
+    xs := [0u8; N - 1]
+    xs.len
+}
+
+u8 main() {
+    _a := predecessor[1]()
+    _b := shrunk[0]()
+    0
+}

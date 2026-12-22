@@ -666,10 +666,10 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let ty_args = resolved.ty_args;
+        let mut ty_args = resolved.ty_args;
         if !ty_args.is_empty() {
             let g = self.generics_of(def);
-            self.require_bounds(def, &g, &ty_args, span);
+            self.require_bounds(def, &g, &mut ty_args, span);
             self.check_trait_call_args(def, &ty_args, span);
         }
         let result = self.fns[&def].result;
@@ -1014,8 +1014,9 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         let g = self.generics_of(def);
-        self.require_bounds(def, &g, &resolved.ty_args, span);
-        let ty = self.types.intern(TyKind::Struct { def, args: resolved.ty_args });
+        let mut args = resolved.ty_args;
+        self.require_bounds(def, &g, &mut args, span);
+        let ty = self.types.intern(TyKind::Struct { def, args });
         let init = self.add_expr(ExprKind::StructInit { def, fields: resolved.args, clone: false }, ty, span, origin);
         self.wrap_prelude(resolved.prelude, init)
     }
@@ -1056,8 +1057,9 @@ impl<'p> Checker<'p> {
         let Some(resolved) = self.resolve_overload(name, &[cand], args, span) else {
             return self.error_expr(span, origin);
         };
-        self.require_bounds(parent, &g, &resolved.ty_args, span);
-        let ty = self.types.intern(TyKind::Enum { def: parent, args: resolved.ty_args });
+        let mut args = resolved.ty_args;
+        self.require_bounds(parent, &g, &mut args, span);
+        let ty = self.types.intern(TyKind::Enum { def: parent, args });
         let init = self.add_expr(ExprKind::VariantInit { variant: def, fields: resolved.args }, ty, span, origin);
         self.wrap_prelude(resolved.prelude, init)
     }

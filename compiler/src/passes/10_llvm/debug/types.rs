@@ -74,7 +74,7 @@ impl Builder<'_, '_> {
             TyKind::Int(i) => base(&name, bits, if i.is_signed() { "DW_ATE_signed" } else { "DW_ATE_unsigned" }),
             TyKind::Float(FloatTy::F32 | FloatTy::F64) | TyKind::FloatVar(_) => base(&name, bits, "DW_ATE_float"),
             TyKind::EnumSet(_) => base(&name, bits, "DW_ATE_unsigned"),
-            TyKind::IntVar(_) | TyKind::Param { .. } | TyKind::Error => base(&name, bits, "DW_ATE_signed"),
+            TyKind::IntVar(_) | TyKind::Param { .. } | TyKind::ConstValue(_) | TyKind::ConstExpr { .. } | TyKind::Error => base(&name, bits, "DW_ATE_signed"),
             TyKind::Owner { target, .. } | TyKind::Raw { target, .. } => {
                 let target = self.ty(target);
                 self.named_pointer(&name, target)
@@ -124,8 +124,8 @@ impl Builder<'_, '_> {
                 }
                 structure(&name, bits, &members, self.d, md)
             }
-            TyKind::Array { elem, len } => match self.ty(elem) {
-                Some(elem) if len > 0 => {
+            TyKind::Array { elem, len } => match (self.ty(elem), len.value()) {
+                (Some(elem), len) if len > 0 => {
                     let array = self.d.node(format!(
                         "!DICompositeType(tag: DW_TAG_array_type, baseType: {elem}, size: {bits}, \
                          elements: !{{!DISubrange(count: {len})}})"

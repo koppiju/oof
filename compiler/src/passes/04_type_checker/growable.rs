@@ -12,6 +12,7 @@
 
 use super::Checker;
 use crate::datastructures::ir::hir::{self, Coercion, Collect, ElemAccess, ExprId, ExprKind, ForIter, LocalKind};
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// What a conversion to a growable array takes its elements from.
@@ -50,22 +51,22 @@ impl<'p> Checker<'p> {
 
     /// The conversion of `e` from `source` to the growable array type `to` = `[elem]`.
     pub(super) fn convert_to_growable(&mut self, e: ExprId, source: GrowableSource, to: TyId, elem: TyId) -> ExprId {
-        let fill = match self.source_len(e, source) {
-            0 => self.empty_growable(e, to),
-            _ => self.fill_growable(e, source, to, elem),
+        let fill = match self.is_empty_source(e, source) {
+            true => self.empty_growable(e, to),
+            false => self.fill_growable(e, source, to, elem),
         };
         self.add_derived_expr(ExprKind::Coerce { kind: Coercion::ToGrowable, expr: fill }, to, e)
     }
 
-    /// The number of elements of the array that `e` is or links to.
-    fn source_len(&mut self, e: ExprId, source: GrowableSource) -> u64 {
+    /// Whether the array that `e` is or links to has no elements in every instance.
+    fn is_empty_source(&mut self, e: ExprId, source: GrowableSource) -> bool {
         let array = match source {
             GrowableSource::Array => self.ety(e),
             GrowableSource::ArrayLink { target } => target,
         };
         match self.kind_of(array) {
-            TyKind::Array { len, .. } => len,
-            _ => 0,
+            TyKind::Array { len, .. } => len == ArrayLen::Known(0),
+            _ => true,
         }
     }
 

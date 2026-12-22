@@ -28,7 +28,7 @@ impl<'p> Checker<'p> {
     /// trait, the declared parameters, then a hidden parameter, bounded by the named trait, for every member whose
     /// return type is a trait. All of them are inherited by the members.
     pub(super) fn trait_generics(&mut self, module: ModuleId, def: DefId, t: &ast::TraitItem) -> Generics {
-        let mut params = vec![GenericParam { name: "Self".into(), bounds: vec![def] }];
+        let mut params = vec![GenericParam::ty("Self", vec![def])];
         for p in &t.generics {
             if p.name.name == "Self" || params.iter().any(|q| q.name == p.name.name) {
                 self.error_hint(
@@ -45,16 +45,16 @@ impl<'p> Checker<'p> {
                     "remove the bounds; write them on the impls' type parameters instead",
                 );
             }
-            params.push(GenericParam { name: p.name.name.clone(), bounds: vec![] });
+            params.push(GenericParam::ty(p.name.name.clone(), vec![]));
         }
         for member in &t.items {
             let ast::ItemKind::Fn(f) = &member.kind else { continue };
             if let Some(tr) = self.opaque_trait(module, &f.sig.ret) {
-                params.push(GenericParam { name: self.source_text(f.sig.ret.span), bounds: vec![tr] });
+                params.push(GenericParam::ty(self.source_text(f.sig.ret.span), vec![tr]));
             }
         }
         let n = params.len();
-        Generics { params, inherited: n }
+        Generics { params, inherited: n, const_bounds: Vec::new() }
     }
 
     /// The trait named by the type `ty` (written in `module`) if it is the return type of a trait member: an opaque

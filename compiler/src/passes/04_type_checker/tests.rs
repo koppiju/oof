@@ -12,6 +12,7 @@ mod collect;
 mod collections;
 mod conditions;
 mod concurrency;
+mod const_generics;
 mod control_flow;
 mod empty_list;
 mod enum_sets;
@@ -47,6 +48,7 @@ use super::check_program;
 use crate::datastructures::ir::hir::{
     BindingMode, Body, Coercion, ElemAccess, ExprKind, ForIter, Intrinsic, Lit, PatKind,
 };
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
@@ -182,7 +184,9 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Buffer(i) => format!("[{}]", ty_name(t, *i)),
         TyKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *target)),
         TyKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *elem)),
-        TyKind::Array { elem, len } => format!("[{}; {}]", ty_name(t, *elem), len),
+        TyKind::Array { elem, len: ArrayLen::Known(len) } => format!("[{}; {}]", ty_name(t, *elem), len),
+        TyKind::Array { elem, len: ArrayLen::Generic(len) } => format!("[{}; {}]", ty_name(t, *elem), ty_name(t, *len)),
+        TyKind::ConstValue(v) => v.render(),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| ty_name(t, *e)).collect::<Vec<_>>().join(", ")),
         TyKind::Future(i) => format!("Future[{}]", ty_name(t, *i)),
         TyKind::Sync { writable, inner } => format!("{}sync {}", if *writable { "mut " } else { "" }, ty_name(t, *inner)),

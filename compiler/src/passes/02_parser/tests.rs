@@ -1,6 +1,8 @@
 use super::*;
 use crate::datastructures::ir::ast::*;
 
+mod const_generics;
+
 // ------------------------------------------------------------------------------------------------
 // Helpers: compact renderings of types and expressions
 // ------------------------------------------------------------------------------------------------
@@ -17,6 +19,7 @@ fn ty_str(t: &Type) -> String {
         }
         TypeKind::SelfType => "Self".into(),
         TypeKind::Array { elem, len } => format!("[{}; {}]", ty_str(elem), sx(len)),
+        TypeKind::Const(e) => format!("const {}", sx(e)),
         TypeKind::Optional(t) => format!("?{}", ty_str(t)),
         TypeKind::Owner { mutable, target } => format!("*{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Buffer(t) => format!("[{}]", ty_str(t)),
@@ -766,8 +769,10 @@ fn bracket_arguments_of_fields_and_methods() {
 
 #[test]
 fn bracket_arguments_that_are_not_types() {
-    assert_eq!(expr_errors("x.m[1 + 2](3)").len(), 1);
-    assert_eq!(expr_errors("a[1, 2]").len(), 1);
+    // literals and their arithmetic are values given for const parameters (D164), see `tests::const_generics`
+    assert_eq!(expr_errors("x.m[1 + 2](3)").len(), 0);
+    assert_eq!(expr_errors("a[x.y, 2]").len(), 1);
+    assert_eq!(expr_errors("a[1, f(2)]").len(), 1);
     assert_eq!(expr_errors("f()[u8, u1]").len(), 1);
 }
 

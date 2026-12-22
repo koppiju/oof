@@ -304,26 +304,44 @@ impl Parser {
         Ok(params)
     }
 
-    /// `[ T [: Bound {+ Bound}] {, ...} [,] ]`
+    /// `[ param {, param} [,] ]`, a param being a type parameter `T [: Bound {+ Bound}]` or a const parameter
+    /// `type N [: cond]` (D164; two names in a row: `usize N`)
     fn generic_params(&mut self) -> PResult<Vec<GenericParam>> {
         self.expect(Punct::LBracket)?;
         let mut generics = Vec::new();
         while !self.at(Punct::RBracket) {
-            let name = self.expect_ident()?;
-            let mut bounds = Vec::new();
-            if self.eat(Punct::Colon) {
-                bounds.push(self.path()?);
-                while self.eat(Punct::Plus) {
-                    bounds.push(self.path()?);
-                }
-            }
-            generics.push(GenericParam { name, bounds });
+            let param = match self.peek_at(1) {
+                TokenKind::Ident(_) => self.const_param()?,
+                _ => self.type_param()?,
+            };
+            generics.push(param);
             if !self.eat(Punct::Comma) {
                 break;
             }
         }
         self.expect(Punct::RBracket)?;
         Ok(generics)
+    }
+
+    /// `T [: Bound {+ Bound}]`
+    fn type_param(&mut self) -> PResult<GenericParam> {
+        let name = self.expect_ident()?;
+        let mut bounds = Vec::new();
+        if self.eat(Punct::Colon) {
+            bounds.push(self.path()?);
+            while self.eat(Punct::Plus) {
+                bounds.push(self.path()?);
+            }
+        }
+        Ok(GenericParam::ty(name, bounds))
+    }
+
+    /// `type N [: cond]` (D164)
+    fn const_param(&mut self) -> PResult<GenericParam> {
+        let kind = self.ty()?;
+        let name = self.expect_ident()?;
+        let cond = self.condition()?;
+        Ok(GenericParam { name, bounds: vec![], kind: Some(kind), cond })
     }
 
     // --------------------------------------------------------------------------------------------
@@ -1032,7 +1050,7 @@ fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
             std::iter::once(&**ret).chain(params.iter().map(|p| &p.ty)).find_map(|t| first_occurrence_in(t, name))
         }
         TypeKind::SetOp { lhs, rhs, .. } => first_occurrence_in(lhs, name).or_else(|| first_occurrence_in(rhs, name)),
-        TypeKind::SelfType => None,
+        TypeKind::SelfType | TypeKind::Const(_) => None,
     }
 }
 

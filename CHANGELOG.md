@@ -8,6 +8,15 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Const generic parameters (D164, *since 0.0.11, preview*): generic parameters that are compile-time values of an
+  integer type, `u1` or `char`, `struct Matrix[T, usize R, usize C]([[T; C]; R] cells)`, `T sum[usize N](&[T; N] xs)`.
+  The values are given explicitly (`Matrix[f64, 3, 3]`) or inferred from array lengths, may be computed with `+ - * /
+  %` of constants and other const parameters (`[T; N + 1]`), are introduced in impl headers at their positions (`impl
+  Matrix[T, R, C]`), and can be bounded by conditions (`usize N: N > 0`), checked at every instantiation. In bodies a
+  const parameter is a constant; each set of values is an instance of its own (`sum[i32, 3]`), so the analyses know
+  the lengths and `for i in 0..N { xs[i] }` has no bounds check. Arguments of the wrong kind, values that violate a
+  bound and parameters that cannot be inferred are errors that label the parameter's declaration.
+
 - `oofc run` and the MIR interpreter (D238, *since 0.0.17, preview*): `oofc run main.oof [-- args]` builds and runs
   a program; with `--interpret` it runs in the compiler's interpreter instead, without a C compiler (the WebAssembly
   build always interprets, for the playground). The interpreter uses the layouts of a native build and reproduces

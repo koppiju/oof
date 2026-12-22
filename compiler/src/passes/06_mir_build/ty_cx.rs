@@ -120,7 +120,7 @@ impl<'a> TyCx<'a> {
                 .get(def)
                 .map(|e| e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect())
                 .unwrap_or_default(),
-            TyKind::Array { elem, len } if *len > 0 => vec![*elem],
+            TyKind::Array { elem, len } if len.value() > 0 => vec![*elem],
             TyKind::Optional(t) | TyKind::Sync { inner: t, .. } => vec![*t],
             TyKind::Result { ok, err } => vec![*ok, *err],
             TyKind::Owner { target: t, .. } | TyKind::Buffer(t) if through_owners => vec![*t],

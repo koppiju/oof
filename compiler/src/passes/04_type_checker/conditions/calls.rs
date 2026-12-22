@@ -162,7 +162,7 @@ impl Checker<'_> {
                 false => CondArg::Term(self.arg_term(&a.value, scope)?),
             });
         }
-        let Some((f, type_args)) = self.pick_candidate(&callee, &leading, span) else {
+        let Some((f, mut type_args)) = self.pick_candidate(&callee, &leading, span) else {
             let d = self
                 .err(span, format!("the arguments do not match the parameters of `{}`", callee.name))
                 .note("a call in a condition passes its arguments as they are: their types must be the parameter \
@@ -185,7 +185,7 @@ impl Checker<'_> {
             self.check_variable_call_args(&terms, &callee.name, span)?;
         }
         let g = self.generics_of(f);
-        self.require_bounds(f, &g, &type_args, span);
+        self.require_bounds(f, &g, &mut type_args, span);
         let ty = self.types.subst(ret, &type_args);
         Ok(Term::Call { func: f, name: callee.name, method: callee.method, type_args, args: terms, ty })
     }

@@ -227,6 +227,7 @@ impl<'a> Walker<'a, '_> {
 
     fn generic_bounds(&mut self, params: &[ast::GenericParam]) {
         params.iter().flat_map(|p| &p.bounds).for_each(|b| self.item_path(b));
+        params.iter().filter_map(|p| p.kind.as_ref()).for_each(|k| self.ty(k));
     }
 
     fn ty(&mut self, ty: &ast::Type) {
@@ -260,6 +261,7 @@ impl<'a> Walker<'a, '_> {
                 self.ty(lhs);
                 self.ty(rhs);
             }
+            ast::TypeKind::Const(e) => self.expr(e),
         }
     }
 

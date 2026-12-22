@@ -423,7 +423,7 @@ impl Ll<'_, '_> {
             PlaceTy::SliceTarget { slice, fat, .. } => Ok(self.load_member(f, fat, *slice, "len", Scalar::I64)),
             PlaceTy::BufferTarget { buffer, buf, .. } => Ok(self.load_member(f, buf, *buffer, "len", Scalar::I64)),
             PlaceTy::Ty(t) => match self.cx.kind(*t).clone() {
-                TyKind::Array { len, .. } => Ok(Value::int(Scalar::I64, len as i128)),
+                TyKind::Array { len, .. } => Ok(Value::int(Scalar::I64, len.value() as i128)),
                 TyKind::Slice { .. } | TyKind::Buffer(_) => Ok(self.load_member(f, &p.addr, *t, "len", Scalar::I64)),
                 _ => Err("the length of a value that is not a sequence".into()),
             },

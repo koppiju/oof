@@ -713,7 +713,7 @@ impl<'r> Bounds<'r> {
             // (the length of a growable array in a local whose address is taken is volatile: calls and
             // writes through links end the fact)
             Rvalue::Len(p) => match self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t)) {
-                Some(TyKind::Array { len, .. }) => vec![Fact::Const(d, *len as u128)],
+                Some(TyKind::Array { len, .. }) => vec![Fact::Const(d, len.value() as u128)],
                 _ if !place_mentions(p, d) => vec![Fact::LenOf(d, p.clone())],
                 _ => vec![],
             },
@@ -1157,7 +1157,7 @@ impl<'r> Bounds<'r> {
     fn length(&self, s: &State, place: &Place) -> Option<Val> {
         let ty = self.rel.place_ty(&self.body.locals, place);
         if let Some(TyKind::Array { len, .. }) = ty.map(|t| self.rel.kind(t)) {
-            return Some(Val::C(*len as u128));
+            return Some(Val::C(len.value() as u128));
         }
         let target_of = place.projection.split_last().filter(|(last, _)| **last == Projection::Deref).map(|(_, rest)| {
             Place { projection: rest.to_vec(), ..place.clone() }

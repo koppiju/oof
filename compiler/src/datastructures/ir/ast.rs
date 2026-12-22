@@ -110,10 +110,23 @@ pub enum ExtItem {
     Type(NamedType),
 }
 
+/// A generic parameter: a type parameter `T: Bound + Bound`, or a const parameter `usize N: N > 0` (D164) with the
+/// type of its values and an optional condition.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GenericParam {
     pub name: Ident,
     pub bounds: Vec<Path>,
+    /// the type of a const parameter's values; `None` for a type parameter
+    pub kind: Option<Type>,
+    /// the condition of a const parameter (`N > 0`)
+    pub cond: Option<Box<Expr>>,
+}
+
+impl GenericParam {
+    /// A type parameter with the given bounds.
+    pub fn ty(name: Ident, bounds: Vec<Path>) -> Self {
+        GenericParam { name, bounds, kind: None, cond: None }
+    }
 }
 
 /// A `struct` (`docs/language-reference/src/items/structs.md`): a move type, or a copy type if declared `@copy struct`.
@@ -320,6 +333,9 @@ pub enum TypeKind {
     Tuple(Vec<Type>),
     /// `A | B`, `A & B`: the union or intersection of enum set types (D228)
     SetOp { op: SetOp, lhs: Box<Type>, rhs: Box<Type> },
+    /// a value given for a const parameter (D164): a literal or an expression of constants and const parameters
+    /// (`3`, `'a'`, `true`, `N + 1`). A plain name (`N`) is a `Path`; the type checker decides what it denotes.
+    Const(Box<Expr>),
 }
 
 /// The operator of an enum set type (D228).
@@ -454,6 +470,7 @@ impl Expr {
             }
             ExprKind::Tuple(elems) => TypeKind::Tuple(elems.iter().map(Expr::as_type).collect::<Option<_>>()?),
             ExprKind::Paren(inner) => return inner.as_type(),
+            _ if self.is_const_arg() => TypeKind::Const(Box::new(self.clone())),
             _ => return None,
         };
         let kind = match kind {
@@ -464,6 +481,28 @@ impl Expr {
             kind => kind,
         };
         Some(Type { kind, span: self.span })
+    }
+
+    /// Whether the expression can be a value given for a const parameter (D164): a literal of an integer, `u1` or
+    /// `char`, or arithmetic (`+ - * / %`, negation) of such values and names (`N + 1`).
+    pub fn is_const_arg(&self) -> bool {
+        match &self.kind {
+            ExprKind::Lit(Lit::Int { .. } | Lit::Char(_) | Lit::Bool(_)) => true,
+            ExprKind::Unary { op: UnOp::Neg, operand } => operand.is_const_operand(),
+            ExprKind::Binary { op, lhs, rhs } => {
+                matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)
+                    && lhs.is_const_operand()
+                    && rhs.is_const_operand()
+            }
+            ExprKind::Paren(inner) => inner.is_const_arg(),
+            _ => false,
+        }
+    }
+
+    /// An operand of a const argument: a const argument or a plain name.
+    fn is_const_operand(&self) -> bool {
+        matches!(&self.kind, ExprKind::Path { path, type_args } if path.segments.len() == 1 && type_args.is_empty())
+            || self.is_const_arg()
     }
 }
 

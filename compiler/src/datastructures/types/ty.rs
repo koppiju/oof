@@ -3,7 +3,8 @@
 use super::def::DefId;
 use crate::datastructures::capabilities::Caps;
 use crate::utils::fx_hash::FxHashMap;
-use super::conditions::{CondExpr, ParamNames};
+use super::conditions::{ArithOp, CondExpr, ParamNames};
+use super::consts::{ArrayLen, ConstVal};
 
 /// An interned type: an index into [`Types`]; equal types have equal ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -107,7 +108,7 @@ pub enum TyKind {
     /// the calls (HIR) and the results of calls and return places of fallible functions (MIR) have it. A result
     /// stored as a value is the prelude enum (`TyKind::Enum`); `Coercion::StoreResult` converts an outcome into it.
     Result { ok: TyId, err: TyId },
-    Array { elem: TyId, len: u64 },
+    Array { elem: TyId, len: ArrayLen },
     /// `(A, B, ..)` with at least two elements (D153): a structural product type, laid out like a struct of the
     /// elements. Only the type checker sees it: monomorphization replaces it by a struct of its own
     /// ([`super::sigs::StructSig::is_tuple`]).
@@ -136,8 +137,13 @@ pub enum TyKind {
     /// capability lives here, not in the link or owner (which is always read-only, so that the analyses never treat
     /// a link to shared storage as an exclusive `&mut`). Laid out like `T`.
     Sync { writable: bool, inner: TyId },
-    /// a generic type parameter (index into the enclosing item's generics)
+    /// a generic parameter (index into the enclosing item's generics): a type parameter, or a const parameter
+    /// (D164, [`super::consts`]) whose argument is a const type
     Param { index: u32, name: String },
+    /// the value of a const argument (`3` in `Matrix[f64, 3, 3]`, D164)
+    ConstValue(ConstVal),
+    /// `lhs op rhs` of const arguments of which one is a parameter (`N + 1`); substitution folds it into a value
+    ConstExpr { op: ArithOp, lhs: TyId, rhs: TyId },
     /// type of diverging expressions (`return`, `break`, panics); coerces to every type
     Never,
     /// an untyped integer literal not yet fixed by its context
@@ -291,7 +297,7 @@ impl Types {
 
     /// The type of a string literal of `len` characters: a link to an array of `char`.
     pub fn str_literal(&mut self, common: &Common, len: usize) -> TyId {
-        let array = self.intern(TyKind::Array { elem: common.char, len: len as u64 });
+        let array = self.array(common.char, len as u64);
         self.intern(TyKind::Link { mutable: false, target: array })
     }
 
@@ -317,6 +323,11 @@ impl Types {
     /// The link type `&target` (`&mut target` if `mutable`).
     pub fn link(&mut self, mutable: bool, target: TyId) -> TyId {
         self.intern(TyKind::Link { mutable, target })
+    }
+
+    /// The array type `[elem; len]`.
+    pub fn array(&mut self, elem: TyId, len: u64) -> TyId {
+        self.intern(TyKind::Array { elem, len: ArrayLen::Known(len) })
     }
 
     /// The optional type `?inner`.

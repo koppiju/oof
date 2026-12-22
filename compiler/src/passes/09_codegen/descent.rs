@@ -191,7 +191,7 @@ impl<'a> Cx<'a> {
             TyKind::Owner { target, .. } => scope.visits(*target) && !self.is_zst(*target),
             TyKind::Buffer(elem) => scope.visits(ty) && !self.is_zst(*elem),
             TyKind::Optional(inner) => self.descends(scope, *inner, seen),
-            TyKind::Array { elem, len } => *len > 0 && self.descends(scope, *elem, seen),
+            TyKind::Array { elem, len } => len.value() > 0 && self.descends(scope, *elem, seen),
             TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|sig| {
                 let fields: Vec<TyId> = sig.fields.iter().map(|f| f.ty).collect();
                 fields.into_iter().any(|f| self.descends(scope, f, seen))

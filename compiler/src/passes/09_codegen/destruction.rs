@@ -85,7 +85,7 @@ impl<'a> Cx<'a> {
                 }
                 None => false,
             },
-            TyKind::Array { elem, len } => *len > 0 && self.needs_drop(*elem),
+            TyKind::Array { elem, len } => len.value() > 0 && self.needs_drop(*elem),
             TyKind::Optional(inner) => self.needs_drop(*inner),
             _ => false,
         }
@@ -179,8 +179,8 @@ impl<'a> Cx<'a> {
                     self.destructor_then_parts(&mut b, def, &parts);
                 }
             }
-            TyKind::Array { elem, len } if len > 0 && self.needs_drop(elem) => {
-                let g = self.glue(elem);
+            TyKind::Array { elem, len } if len.value() > 0 && self.needs_drop(elem) => {
+                let (g, len) = (self.glue(elem), len.value());
                 let _ = writeln!(b, "    for (uint64_t i = 0; i < {len}; i++) {g}(&p->a[i]);");
             }
             _ => {}

@@ -23,8 +23,8 @@ impl Types {
             TyKind::Sync { inner, .. } => self.fixed_size(*inner)?,
             TyKind::Array { elem, len } => match self.fixed_size(*elem)? {
                 0 => return None,
-                _ if *len == 0 => return None,
-                size => size.checked_mul(*len)?,
+                _ if len.known()? == 0 => return None,
+                size => size.checked_mul(len.known()?)?,
             },
             _ => return None,
         })
@@ -45,7 +45,7 @@ mod tests {
         assert_eq!(t.fixed_size(c.f32), Some(4));
         let raw = t.intern(TyKind::Raw { mutable: false, own: true, target: c.str });
         assert_eq!(t.fixed_size(raw), Some(8));
-        let arr = t.intern(TyKind::Array { elem: c.u32, len: 3 });
+        let arr = t.array(c.u32, 3);
         assert_eq!(t.fixed_size(arr), Some(12));
         let sync = t.intern(TyKind::Sync { writable: true, inner: c.i64 });
         assert_eq!(t.fixed_size(sync), Some(8));
@@ -55,9 +55,9 @@ mod tests {
     fn layout_dependent_types_have_no_fixed_size() {
         let (mut t, c) = Types::new();
         let link = t.intern(TyKind::Link { mutable: false, target: c.u8 });
-        let empty = t.intern(TyKind::Array { elem: c.u8, len: 0 });
-        let units = t.intern(TyKind::Array { elem: c.unit, len: 4 });
-        let links = t.intern(TyKind::Array { elem: link, len: 2 });
+        let empty = t.array(c.u8, 0);
+        let units = t.array(c.unit, 4);
+        let links = t.array(link, 2);
         for ty in [c.str, link, empty, units, links, t.intern(TyKind::Optional(c.u8))] {
             assert_eq!(t.fixed_size(ty), None);
         }

@@ -414,7 +414,7 @@ impl<'r> Facts<'r> {
     /// The length of the sequence at `p` (a constant for arrays).
     pub fn len_val(&self, s: &State, p: &Place) -> Option<Val> {
         if let Some(TyKind::Array { len, .. }) = self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t)) {
-            return Some(Val::Int(*len as i128));
+            return Some(Val::Int(len.value() as i128));
         }
         let p = self.normalize(s, p);
         self.trackable(&p).then_some(Val::Len(p))

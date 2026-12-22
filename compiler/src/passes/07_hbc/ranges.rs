@@ -683,7 +683,7 @@ impl<'r> Ranges<'r> {
             Rvalue::Len(p) => {
                 let ty = self.rel.place_ty(&self.body.locals, p)?;
                 match self.rel.kind(ty) {
-                    TyKind::Array { len, .. } => Some(Interval::point((*len).into())),
+                    TyKind::Array { len, .. } => Some(Interval::point(len.value().into())),
                     _ => bounded_length(self.rel, ty).then_some(Interval { lo: 0, hi: MAX_LEN as i128 }),
                 }
             }

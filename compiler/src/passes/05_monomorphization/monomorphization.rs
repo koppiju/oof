@@ -27,6 +27,7 @@
 //! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`].
 
 mod check_instances;
+mod const_args;
 mod derive_glue;
 mod fmt_glue;
 mod glue;
@@ -104,6 +105,8 @@ struct Mono<'a> {
     /// for check instances ([`check_instances`]): the instances whose bodies are built; the other instances get
     /// signatures only, and trait members called on type parameters stay abstract
     check_only: Option<HashSet<DefId>>,
+    /// the generic item and the arguments of the instance being created or rewritten, for diagnostics
+    current: Option<(DefId, Vec<TyId>)>,
     diags: Vec<Diag>,
 }
 
@@ -130,6 +133,7 @@ impl<'a> Mono<'a> {
             deferred: HashMap::new(),
             deferred_statics: HashMap::new(),
             check_only: None,
+            current: None,
             diags: Vec::new(),
         }
     }
@@ -202,7 +206,9 @@ impl<'a> Mono<'a> {
             let Some(generic_body) = self.generic.bodies.get(&job.generic) else { continue };
             let mut body = generic_body.clone();
             body.owner = job.def;
+            let outer = self.current.replace((job.generic, job.args.clone()));
             self.rewrite_body(&mut body, &job.args);
+            self.current = outer;
             self.typed.bodies.insert(job.def, body);
         }
     }

@@ -311,8 +311,10 @@ impl<'p> Checker<'p> {
             if let Some(bound) = self.implicit_param_bound(def)
                 && let Some(g) = self.item_generics.get_mut(&def)
             {
-                // the parameters of `@linear(R)` stay unbounded: they decide whether an instance is linear
-                for (_, p) in g.params.iter_mut().enumerate().filter(|(i, _)| !conditional.contains(i)) {
+                // the parameters of `@linear(R)` stay unbounded: they decide whether an instance is linear; const
+                // parameters (D164) are values, which traits do not bound
+                let bounded = g.params.iter_mut().enumerate().filter(|(i, p)| !conditional.contains(i) && !p.is_const());
+                for (_, p) in bounded {
                     if !p.bounds.contains(&bound) {
                         p.bounds.push(bound);
                     }
@@ -345,7 +347,7 @@ impl<'p> Checker<'p> {
         }
         let Some(g) = self.item_generics.get_mut(&def) else { return };
         let inherited = g.inherited;
-        for p in &mut g.params[inherited..] {
+        for p in g.params[inherited..].iter_mut().filter(|p| !p.is_const()) {
             for (name, bound) in &implied {
                 if *name == p.name && !p.bounds.contains(bound) {
                     p.bounds.push(*bound);
@@ -385,6 +387,7 @@ impl<'p> Checker<'p> {
             | K::Sync(t)
             | K::Link { target: t, .. }
             | K::Raw { target: t, .. } => self.bounded_args(module, t, out),
+            K::Const(_) => {}
             K::Fn { ret, params, .. } => {
                 for t in params.iter().map(|p| &p.ty).chain([&**ret]) {
                     self.bounded_args(module, t, out);

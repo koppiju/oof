@@ -20,6 +20,7 @@
 use super::Checker;
 use super::coerce::{RANK_EXACT, RANK_LINK};
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind};
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl<'p> Checker<'p> {
@@ -68,10 +69,10 @@ impl<'p> Checker<'p> {
     /// Whether the empty list converts to `ty`.
     fn takes_empty_list(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::Array { len, .. } => len == 0,
+            TyKind::Array { len, .. } => len == ArrayLen::Known(0),
             TyKind::Buffer(_) | TyKind::Slice { .. } => true,
             TyKind::Link { target, .. } => {
-                matches!(self.kind_of(target), TyKind::Buffer(_) | TyKind::Slice { .. } | TyKind::Array { len: 0, .. })
+                matches!(self.kind_of(target), TyKind::Buffer(_) | TyKind::Slice { .. } | TyKind::Array { len: ArrayLen::Known(0), .. })
             }
             _ => false,
         }
@@ -80,7 +81,7 @@ impl<'p> Checker<'p> {
     /// The empty list literal `literal` as a value of the type `ty`, if it converts to it.
     fn empty_list_as(&mut self, ty: TyId, literal: ExprId) -> Option<ExprId> {
         let kind = match self.kind_of(ty) {
-            TyKind::Array { len: 0, .. } => ExprKind::List(Vec::new()),
+            TyKind::Array { len: ArrayLen::Known(0), .. } => ExprKind::List(Vec::new()),
             TyKind::Buffer(_) => ExprKind::NewBuffer,
             TyKind::Slice { .. } => ExprKind::EmptySequence,
             TyKind::Link { mutable: false, target } if matches!(self.kind_of(target), TyKind::Buffer(_)) => {

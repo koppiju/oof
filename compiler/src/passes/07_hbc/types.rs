@@ -215,7 +215,7 @@ impl<'a> TypeRel<'a> {
                             stack.extend(e.variants.iter().flat_map(|v| v.fields.iter().copied()));
                         }
                     }
-                    TyKind::Array { elem, len } if *len > 0 => stack.push(*elem),
+                    TyKind::Array { elem, len } if len.value() > 0 => stack.push(*elem),
                     TyKind::Optional(x) | TyKind::Sync { inner: x, .. } => stack.push(*x),
                     TyKind::Result { ok, err } => stack.extend([*ok, *err]),
                     TyKind::Param { .. } => g = true,

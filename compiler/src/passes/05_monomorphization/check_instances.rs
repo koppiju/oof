@@ -72,9 +72,14 @@ struct Root {
 
 /// The generic functions that get a check instance, in definition order: every generic function with a body (the
 /// destructors of generic structs and enums included), those of the library only if `library` asks for all of it.
+/// Functions with const parameters (D164) get none: the later passes need the lengths of arrays, which depend on
+/// the values, so their errors are found on the instances.
 fn roots(program: &Program, typed: &Typed, library: LibraryFns) -> Vec<Root> {
-    let checked = |d: DefId| library == LibraryFns::All || !program.module(program.def(d).module).is_library();
     let generic = &typed.generic;
+    let has_const_params = |d: DefId| generic.generics.get(&d).is_some_and(|g| g.has_const_params());
+    let checked = |d: DefId| {
+        (library == LibraryFns::All || !program.module(program.def(d).module).is_library()) && !has_const_params(d)
+    };
     let destructors: HashMap<DefId, DefId> = typed
         .destructors()
         .filter(|(adt, _)| generic.generics.contains_key(adt))

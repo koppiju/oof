@@ -50,6 +50,15 @@ fn bounds_checks_name_what_would_prove_them() {
     snapshot("bounds_hints.oof", "bounds_hints.report", HbcMode::Optimized);
 }
 
+/// The errors of const generic parameters (D164) as rendered: each explains why, labels the use and the declaration,
+/// and gives a hint.
+#[test]
+fn const_generic_errors_are_rendered_with_their_declarations() {
+    let (_, errors) = check_output("const_generic_errors.oof", &[]);
+    assert_eq!(errors.matches("Error:").count(), 4, "{errors}");
+    compare("const_generic_errors.errors", &errors);
+}
+
 /// A place behind an optional is printed as written, with `?!` (`tail.prev?!.next`).
 #[test]
 fn report_prints_unwrapped_optionals_as_written() {

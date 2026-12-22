@@ -17,6 +17,7 @@ use crate::datastructures::ir::hir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::generics::range_fields;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::format_spec::{FormatSpec, Piece, template};
@@ -159,7 +160,7 @@ impl Mono<'_> {
                 let kind = crate::datastructures::ir::hir::Coercion::ToSlice;
                 Some(b.expr(ExprKind::Coerce { kind, expr: place }, slice))
             }
-            TyKind::Array { len: 0, .. } => {
+            TyKind::Array { len: ArrayLen::Known(0), .. } => {
                 w.pieces.push(Piece::Text(b"[]".to_vec()));
                 return;
             }

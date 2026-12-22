@@ -264,7 +264,7 @@ impl<'a> Machine<'a> {
             PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_u64(fat, slice, "len"),
             PlaceTy::BufferTarget { buffer, buf, .. } => self.read_member_u64(buf, buffer, "len"),
             PlaceTy::Ty(t) => match self.layouts.kind(t) {
-                TyKind::Array { len, .. } => Ok(*len),
+                TyKind::Array { len, .. } => Ok(len.value()),
                 TyKind::Slice { .. } | TyKind::Buffer(_) => self.read_member_u64(p.addr, t, "len"),
                 _ => Err(self.unsupported("the length of a value that is not a sequence")),
             },

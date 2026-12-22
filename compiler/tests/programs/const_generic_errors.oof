@@ -1,0 +1,19 @@
+//@ compile-fail: `T` of `Grid` takes a type, but the value `3` is given
+//@ compile-fail: `N` of `Grid` takes a value of type `usize`, but the type `u8` is given
+//@ compile-fail: the arguments of `nonempty` do not satisfy its bound `N > 0`
+//@ compile-fail: cannot infer the argument `N` of `capacity`
+// The diagnostics of const generic parameters (D164): an argument of the wrong kind, a value that does not satisfy
+// the bound of its parameter, and a parameter that nothing determines. The rendered errors are snapshot-tested
+// (`tests/report.rs`).
+struct Grid[T, usize N]([T; N] cells)
+
+usize nonempty[usize N: N > 0]() { N }
+
+usize capacity[usize N]() { N }
+
+u8 main() {
+    a := Grid[3, u8]([1, 2, 3])
+    b := nonempty[0]()
+    c := capacity()
+    0
+}

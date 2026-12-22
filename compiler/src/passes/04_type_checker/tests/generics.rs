@@ -68,7 +68,9 @@ fn brackets_after_a_name_depend_on_what_it_denotes() {
     ok(&format!("{generic}u8 main() {{ p := P[u16](1); u16 v = p.v; m := M::Nothing[u32]; 0 }}"));
     err(&format!("{generic}u8 main() {{ p := P[u16](1); u8 v = p.v; 0 }}"), "mismatched types");
     // brackets after a function name must hold a type
-    err("T id[T](T x) { x }\nu8 main() { a := id[1](3); 0 }", "expected a type: the brackets after `id` hold its type arguments");
+    err("T id[T](T x) { x }\nu8 main() { a := id[x.y](3); 0 }", "expected a type: the brackets after `id` hold its type arguments");
+    // a value given for a type parameter (D164)
+    err("T id[T](T x) { x }\nu8 main() { a := id[1](3); 0 }", "`T` of `id` takes a type, but the value `1` is given");
 }
 
 #[test]

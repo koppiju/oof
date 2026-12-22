@@ -586,6 +586,10 @@ impl<'p> Checker<'p> {
     /// Reports that `e` cannot be converted to `to`, with a hint for common mistakes.
     pub(super) fn report_mismatch(&mut self, e: ExprId, to: TyId) {
         let from = self.ety(e);
+        // a value given for a type parameter (or a type for a const parameter) was reported where it was given
+        if self.is_ill_kinded(to) || self.is_ill_kinded(from) {
+            return;
+        }
         let (fs, ts) = (self.ty_str(from), self.ty_str(to));
         let span = self.ex(e).span;
         if let Some(d) = self.whole_list_mismatch(e, to) {

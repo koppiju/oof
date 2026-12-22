@@ -6,6 +6,7 @@ use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic, Lit};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::utils::diag::{Diag, Label};
@@ -320,7 +321,7 @@ impl<'p> Checker<'p> {
                 // a list literal expected to be a `[T]` checks its elements against `T` (as a hint: the
                 // resulting buffer is converted as a whole by the caller)
                 let arr_ex = match ex.ty().map(|t| self.kind_of(t)) {
-                    Some(TyKind::Buffer(elem)) => Expect::Hint(self.types.intern(TyKind::Array { elem, len: 0 })),
+                    Some(TyKind::Buffer(elem)) => Expect::Hint(self.types.array(elem, 0)),
                     _ => Expect::None,
                 };
                 let v = self.check_expr_kind(inner, arr_ex);
@@ -543,6 +544,7 @@ impl<'p> Checker<'p> {
         let elem = match self.kind_of(bt) {
             TyKind::Array { elem, len } => {
                 if let ExprKind::Lit(Lit::Int(v)) = self.ex(i).kind
+                    && let ArrayLen::Known(len) = len
                     && v >= len as u128
                 {
                     let ts = self.ty_str(bt);

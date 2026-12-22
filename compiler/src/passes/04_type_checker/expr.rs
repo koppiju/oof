@@ -358,6 +358,9 @@ impl<'p> Checker<'p> {
                 }
                 return self.local_expr(l, span, origin);
             }
+            if let Some(value) = self.const_param_value(&segment.name, span, origin) {
+                return value;
+            }
             if primitive(&segment.name).is_some() {
                 let n = &segment.name;
                 let d = self
@@ -464,13 +467,13 @@ impl<'p> Checker<'p> {
 
     /// The type arguments of the generic enum `def` for a payload-free variant: explicit (`E::V[T]`) or those
     /// of the expected type.
-    fn payload_free_variant_args(&mut self, def: DefId, explicit: Vec<TyId>, ex: Expect, span: Span) -> Vec<TyId> {
+    fn payload_free_variant_args(&mut self, def: DefId, mut explicit: Vec<TyId>, ex: Expect, span: Span) -> Vec<TyId> {
         let g = self.generics_of(def);
         if g.is_empty() {
             return vec![];
         }
         if explicit.len() == g.len() {
-            self.require_bounds(def, &g, &explicit, span);
+            self.require_bounds(def, &g, &mut explicit, span);
             return explicit;
         }
         let ex = self.enum_expectation(ex);
@@ -551,10 +554,10 @@ impl<'p> Checker<'p> {
         };
         match chosen {
             Some(i) => {
-                let (f, ty, ty_args) = fn_tys.swap_remove(i);
+                let (f, ty, mut ty_args) = fn_tys.swap_remove(i);
                 if !ty_args.is_empty() {
                     let g = self.generics_of(f);
-                    self.require_bounds(f, &g, &ty_args, span);
+                    self.require_bounds(f, &g, &mut ty_args, span);
                 }
                 self.add_expr(ExprKind::FnRef { def: f, ty_args }, ty, span, origin)
             }
@@ -595,7 +598,7 @@ impl<'p> Checker<'p> {
             return id;
         }
         let (ids, elem) = self.check_list_elements(xs, ex, span);
-        let ty = self.types.intern(TyKind::Array { elem, len: xs.len() as u64 });
+        let ty = self.types.array(elem, xs.len() as u64);
         self.add_expr(ExprKind::List(ids), ty, span, origin)
     }
 
@@ -667,7 +670,7 @@ impl<'p> Checker<'p> {
             _ => None,
         });
         let v = self.check_expr(elem, elem_ex);
-        let n = self.const_len(count, "the length of a repetition cannot be negative");
+        let n = self.array_len(count, "the length of a repetition cannot be negative");
         let et = self.ety(v);
         if !self.is_copy(et) {
             let t = self.ty_str(et);

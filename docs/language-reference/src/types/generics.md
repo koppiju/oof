@@ -5,7 +5,8 @@ after the name and may be constrained by traits:
 
 ```text
 generic_params = "[" generic_param { "," generic_param } [ "," ] "]" ;
-generic_param  = identifier [ ":" path { "+" path } ] ;     // type parameter with trait bounds
+generic_param  = identifier [ ":" path { "+" path } ]       // type parameter with trait bounds
+               | type identifier [ ":" expression ] ;       // const parameter with a condition (since 0.0.11)
 ```
 
 An `impl` has no parameter list: its type parameters are the unknown names in its header, `impl Pair[T, T] { ... }`
@@ -195,6 +196,55 @@ B second_of[A, B](Pair[A, B] p) { p.second }   // A and B are bounded by `Copy`
 
 Elsewhere (for example a `Pair[T, T]` built in a function body from a parameter of type `T`), the bound must be
 written: `[T: Copy]`.
+
+## Const parameters
+
+*Since 0.0.11 (preview).* A generic parameter can stand for a compile-time *value* instead of a type: a *const
+parameter*, declared with the type of its values before its name. The values are integers, `u1` or `char`. Inside the
+item, a const parameter is a constant of that type: it is used in expressions (`for i in 0..N`) and as the length of
+array types and repetitions (`[T; N]`, `[0.0; C]`):
+
+```oof
+struct Matrix[T, usize R, usize C]([[T; C]; R] cells)
+
+impl Matrix[T, R, C] {
+    pub usize .rows() { R }
+}
+
+T sum[T: num, usize N](&[T; N] xs, T zero) {
+    mut acc := zero
+    for i in 0..N { acc = acc + xs[i] }       // no bounds check: `N` is the length in every instance
+    acc
+}
+
+m := Matrix[f64, 2, 3]([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+s := sum(&[1, 2, 3], 0)                       // `N` is inferred from the length: `sum[i32, 3]`
+```
+
+**Arguments.** A value is given like a type argument, in the brackets after the name (`Matrix[f64, 2, 3]`,
+`flag[true]()`, `letter['a']()`), or it is inferred from the length of an array argument: `&[i32; 3]` passed for
+`&[T; N]` gives `N = 3`. A const parameter that no argument determines must be given explicitly ("cannot infer the
+argument `N`"). A value given for a const parameter is a literal, a constant (an immutable global, `u16::BITS`), or
+arithmetic `+ - * / %` (and negation) of them and of the const parameters in scope: `[T; N + 1]`,
+`Buffer[u8, N * 2]`. Computing it with function calls is planned with compile-time evaluation (`@const`, 0.0.17).
+Each argument must fit its parameter: a type for a type parameter, and for a const parameter a value of its kind that
+lies in the range of its type (`300` is no value of a `u8 N`).
+
+**Impls.** A name at the position of a const parameter in an impl header is a const parameter of the impl, with the
+type of the struct's parameter: in `impl Matrix[T, R, C]`, `R` and `C` are `usize` values.
+
+**Bounds.** A const parameter can have a condition after a colon, a comparison of const values combined with `&&`,
+`||` and `!`: `usize N: N > 0`. It is checked wherever the arguments are values: at a use with literals (an error at
+the use, labeling the condition) and, for the arguments a generic item computes (`f[N - 1]()` inside `g[usize N]`),
+for each instance that monomorphization creates. An instance whose computed array length is negative (`[T; N - 1]`
+with `N = 0`) is an error too.
+
+**Instances.** Like type parameters, const parameters are compiled by monomorphization: each set of values is an
+instance of its own, named with the values (`sum[i32, 3]`, `Matrix[f64, 2, 3]::rows`). Every instance sees its values
+as constants, so the analyses of hybrid borrow checking and of conditions know the lengths of its arrays: indexing a
+`[T; N]` with `i` from `0..N` needs no bounds check. A [condition](../conditions.md) cannot name a const parameter
+yet; it compares with the length of the array instead (`T get[usize N](&[T; N] xs, usize i: i < xs.len)`). Generic items with const parameters are checked for memory
+safety per instance only (not once at the definition, as described below for type parameters).
 
 ## Monomorphization
 

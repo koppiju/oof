@@ -176,7 +176,7 @@ impl Layouts {
             TyKind::Float(FloatTy::F32) => scalar(Scalar::F32, Ext::None),
             TyKind::Float(FloatTy::F64) | TyKind::FloatVar(_) => scalar(Scalar::F64, Ext::None),
             TyKind::EnumSet(_) => scalar(Scalar::I32, Ext::None),
-            TyKind::IntVar(_) | TyKind::Param { .. } | TyKind::Error => scalar(Scalar::I64, Ext::None),
+            TyKind::IntVar(_) | TyKind::Param { .. } | TyKind::ConstValue(_) | TyKind::ConstExpr { .. } | TyKind::Error => scalar(Scalar::I64, Ext::None),
             TyKind::Owner { .. } | TyKind::Raw { .. } | TyKind::Fn(_) | TyKind::Future(_) => scalar(Scalar::Ptr, Ext::None),
             TyKind::Link { .. } if cx.is_thin_link(ty) => scalar(Scalar::Ptr, Ext::None),
             TyKind::Link { .. } => self.named(&[("ptr", Layout::PTR), ("root", Layout::PTR)]),
@@ -199,7 +199,7 @@ impl Layouts {
                 self.named_owned(&named)
             }
             TyKind::Array { elem, len } => {
-                let elem = self.repr(cx, elem).layout();
+                let (elem, len) = (self.repr(cx, elem).layout(), len.value());
                 if len == 0 || elem.size == 0 {
                     return (Repr::Aggregate(Layout { size: 1, align: 1 }), Members::default());
                 }

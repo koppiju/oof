@@ -648,6 +648,14 @@ impl Checker<'_> {
         let fields = scope.fields.iter().map(|(n, ..)| n);
         let names: Vec<String> = scope.names.iter().map(|(n, ..)| n).chain(fields).map(|n| format!("`{n}`")).collect();
         let Some(d) = global else {
+            if self.lookup_const_param(name).is_some() {
+                let d = self
+                    .err(span, format!("a condition cannot read the const parameter `{name}` yet"))
+                    .note("conditions are proven per instance, but their terms are places and literals so far (D164)")
+                    .hint("compare with the length of the array whose length it is, e.g. `i < xs.len`");
+                self.emit(d);
+                return Err(Reported);
+            }
             let note = match (scope.locals.is_some(), names.is_empty()) {
                 (true, _) => format!("{} can use the variables visible where it is written and globals", scope.what),
                 (false, true) => format!("{} can use literals only", scope.what),

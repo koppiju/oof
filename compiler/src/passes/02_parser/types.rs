@@ -351,7 +351,7 @@ impl Parser {
         self.expect(open)?;
         let mut types = Vec::new();
         while !self.at(close) {
-            let ty = self.ty()?;
+            let ty = if self.at_const_arg() { self.const_arg()? } else { self.ty()? };
             if self.header_bounds.is_some() && self.at(Punct::Colon) {
                 self.header_bound(&ty)?;
             }
@@ -362,6 +362,33 @@ impl Parser {
         }
         self.expect(close)?;
         Ok(types)
+    }
+
+    /// Whether a value given for a const parameter (D164) starts here: a literal, a negation, or a name followed by an
+    /// arithmetic operator (`N + 1`). A plain name is parsed as a type; the type checker decides what it denotes.
+    fn at_const_arg(&self) -> bool {
+        match self.peek() {
+            TokenKind::Int { .. } | TokenKind::Char(_) | TokenKind::Punct(Punct::Minus) => true,
+            TokenKind::Keyword(Keyword::True | Keyword::False) => true,
+            TokenKind::Ident(_) => matches!(
+                self.peek_at(1),
+                TokenKind::Punct(Punct::Plus | Punct::Minus | Punct::Star | Punct::Slash | Punct::Percent)
+            ),
+            _ => false,
+        }
+    }
+
+    /// A value given for a const parameter: an expression, which must have the form of one.
+    fn const_arg(&mut self) -> PResult<Type> {
+        let e = self.expr()?;
+        if !e.is_const_arg() {
+            self.error_hint(
+                "a value given for a const parameter must be a literal or arithmetic of constants and const parameters",
+                e.span,
+                "write a literal (`3`), or an expression like `N + 1`",
+            );
+        }
+        Ok(Type { span: e.span, kind: TypeKind::Const(Box::new(e)) })
     }
 
     /// `: Bound {+ Bound}` after the type argument `ty` in an impl header (D122): the bounds of the type parameter
@@ -375,7 +402,7 @@ impl Parser {
         match &ty.kind {
             TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 => {
                 let name = path.segments[0].clone();
-                self.header_bounds.get_or_insert_default().push(GenericParam { name, bounds });
+                self.header_bounds.get_or_insert_default().push(GenericParam::ty(name, bounds));
             }
             _ => self.error_hint(
                 "bounds can only be written after the name of a type parameter",
@@ -450,6 +477,7 @@ pub fn looks_like_type(ty: &Type) -> bool {
         TypeKind::Slice { elem, .. } => looks_like_type(elem),
         TypeKind::Tuple(elems) => elems.iter().all(looks_like_type),
         TypeKind::SetOp { lhs, rhs, .. } => looks_like_type(lhs) && looks_like_type(rhs),
+        TypeKind::Const(_) => false,
     }
 }
 
@@ -491,5 +519,6 @@ pub(super) fn type_text(ty: &Type) -> String {
         TypeKind::Tuple(elems) => format!("({})", elems.iter().map(type_text).collect::<Vec<_>>().join(", ")),
         TypeKind::Fn { .. } => "fn ..".into(),
         TypeKind::SetOp { op, lhs, rhs } => format!("{} {} {}", type_text(lhs), op.symbol(), type_text(rhs)),
+        TypeKind::Const(_) => "..".into(),
     }
 }

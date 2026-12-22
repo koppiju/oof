@@ -164,6 +164,7 @@ impl Renumber {
                 self.ty(lhs);
                 self.ty(rhs);
             }
+            TypeKind::Const(e) => self.expr(e),
         }
     }
 

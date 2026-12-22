@@ -91,7 +91,7 @@ impl<'a> Cx<'a> {
                 let (ok, err) = (*ok, *err);
                 self.fallible_cty(ok, err, define)
             }
-            TyKind::Param { .. } | TyKind::Error => "int64_t".to_string(),
+            TyKind::Param { .. } | TyKind::ConstValue(_) | TyKind::ConstExpr { .. } | TyKind::Error => "int64_t".to_string(),
             TyKind::Ext { .. } => unreachable!("monomorphization erases `ext` types"),
             TyKind::Tuple(_) => unreachable!("monomorphization replaces tuple types by structs"),
             TyKind::Struct { def, .. } => {
@@ -117,7 +117,7 @@ impl<'a> Cx<'a> {
                 format!("struct {tag}")
             }
             TyKind::Array { elem, len } => {
-                let (elem, len) = (*elem, *len);
+                let (elem, len) = (*elem, len.value());
                 let tag = format!("oof_T_{}", ty.0);
                 self.fwd_struct(&tag);
                 if define {

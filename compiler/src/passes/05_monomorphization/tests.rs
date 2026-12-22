@@ -1,5 +1,7 @@
 //! Tests of monomorphization: the instances created for small programs.
 
+use crate::datastructures::ir::hir::{ExprKind, Lit};
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::{Program, load_source};
@@ -116,4 +118,57 @@ fn runaway_instantiation_is_reported() {
     let (_, errs) = super::run(&mut program, typed, crate::datastructures::library::LibraryFns::Reached);
     let e = errs.iter().find(|e| e.msg.contains("does not terminate")).expect("the error");
     assert_eq!(e.hints().len(), 1, "{e:#?}");
+}
+
+/// Type-checks and monomorphizes `src` (without type errors); the monomorphization errors.
+fn mono_errors(src: &str) -> Vec<crate::utils::diag::Diag> {
+    let mut diags = Diags::default();
+    let mut program = load_source(src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{:#?}", diags.list);
+    super::run(&mut program, typed, crate::datastructures::library::LibraryFns::Reached).1
+}
+
+#[test]
+fn const_arguments_name_instances_and_become_literals() {
+    let (p, t) = mono(
+        "usize count[T, usize N](&[T; N] xs) { N }\n\
+         u8 main() { a := count(&[1u8, 2]); b := count(&[true]); c := count[u8, 2](&[3u8, 4]); 0 }",
+    );
+    assert_eq!(body_names(&p, &t), vec!["count[u1, 1]", "count[u8, 2]", "main"]);
+    let count = t.bodies.iter().find(|(d, _)| p.def(**d).name == "count[u8, 2]").map(|(_, b)| b).expect("instance");
+    assert!(count.exprs.iter().any(|e| matches!(e.kind, ExprKind::Lit(Lit::Int(2)))));
+    assert!(!count.exprs.iter().any(|e| matches!(e.kind, ExprKind::ConstArg(_))));
+    // every array type of the instance has a number as its length
+    for e in &count.exprs {
+        if let TyKind::Array { len, .. } = t.types.kind(e.ty) {
+            assert!(len.known().is_some());
+        }
+    }
+}
+
+#[test]
+fn computed_lengths_and_repetitions_are_folded() {
+    let (p, t) = mono(
+        "[u8; N + 1] padded[usize N]() { [7u8; N + 1] }\n\
+         u8 main() { x := padded[2](); 0 }",
+    );
+    let padded = t.bodies.iter().find(|(d, _)| p.def(**d).name == "padded[2]").map(|(_, b)| b).expect("instance");
+    assert!(padded.exprs.iter().any(|e| matches!(e.kind, ExprKind::Repeat { count: ArrayLen::Known(3), .. })));
+}
+
+#[test]
+fn instances_of_generic_items_are_checked_against_bounds_and_lengths() {
+    let errs = mono_errors(
+        "usize pos[usize N: N > 0]() { N }\n\
+         usize outer[usize M]() { pos[M - 1]() }\n\
+         u8 main() { x := outer[1](); 0 }",
+    );
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].msg, "the instance `pos[0]` does not satisfy the bound `N > 0` of `pos`");
+    assert_eq!(errs[0].labels[0].msg, "the arguments are computed in the instance `outer[1]`");
+
+    let errs = mono_errors("usize shrink[usize N]() { xs := [0u8; N - 1]; xs.len }\nu8 main() { x := shrink[0](); 0 }");
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].msg, "an array length of the instance `shrink[0]` is negative: `-1`");
 }

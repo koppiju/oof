@@ -20,16 +20,16 @@ impl<'p> Checker<'p> {
     /// a list (`impl[T]`, reported by the parser, or synthesized) that do not occur in the header follow.
     pub(super) fn impl_params(&mut self, imp: &ast::ImplItem) -> Vec<ast::GenericParam> {
         let mut names = Vec::new();
-        header_names(&imp.self_ty, false, &mut names);
+        header_names(&imp.self_ty, None, &mut names);
         if let ast::TypeKind::Path { path, args } = &imp.self_ty.kind
             && let [name] = path.segments.as_slice()
             && args.is_empty()
             && imp.header_bounds.iter().any(|b| b.name.name == name.name)
         {
-            names.push(name);
+            names.push(HeaderName { name, at: None });
         }
         let mut params: Vec<ast::GenericParam> = Vec::new();
-        for name in names {
+        for HeaderName { name, at } in names {
             if params.iter().any(|p| p.name.name == name.name) {
                 continue;
             }
@@ -38,8 +38,12 @@ impl<'p> Checker<'p> {
             } else if !self.names_something(&name.name) {
                 let bounds = imp.header_bounds.iter().find(|b| b.name.name == name.name);
                 let bounds = bounds.map(|b| b.bounds.clone()).unwrap_or_default();
-                params.push(ast::GenericParam { name: name.clone(), bounds });
-                self.warn_parameter_like_type(&imp.self_ty, name);
+                // a name given for a const parameter of the type is a const parameter of the impl (D164)
+                let kind = at.and_then(|(path, index)| self.const_param_kind_at(path, index, name.span));
+                if kind.is_none() {
+                    self.warn_parameter_like_type(&imp.self_ty, name);
+                }
+                params.push(ast::GenericParam { name: name.clone(), bounds, kind, cond: None });
             }
         }
         for b in &imp.header_bounds {
@@ -51,6 +55,16 @@ impl<'p> Checker<'p> {
             imp.generics.iter().filter(|g| !params.iter().any(|p| p.name.name == g.name.name)).cloned().collect();
         params.extend(listed_only);
         params
+    }
+
+    /// The type of the const parameter at the position `index` of the generic type `path` names, as a type written
+    /// at `span`; `None` if it is a type parameter (or the path names no generic type).
+    fn const_param_kind_at(&mut self, path: &ast::Path, index: usize, span: Span) -> Option<ast::Type> {
+        let Some(Binding::Def(def)) = self.program.resolve_path(self.module, path) else { return None };
+        let kind = self.generics_of(def).params.get(index)?.kind?;
+        let name = ast::Ident { name: self.ty_str(kind), span };
+        let path = ast::Path { segments: vec![name], span };
+        Some(ast::Type { kind: ast::TypeKind::Path { path, args: vec![] }, span })
     }
 
     /// Whether `name` resolves in the current module (to a type or anything else): then it is not a parameter.
@@ -96,39 +110,55 @@ impl<'p> Checker<'p> {
     }
 }
 
-/// The plain names (single segment, no arguments) in the type arguments of `ty`, in source order; `nested` is
-/// true inside type arguments.
-fn header_names<'t>(ty: &'t ast::Type, nested: bool, out: &mut Vec<&'t ast::Ident>) {
+/// A plain name in a type-argument position of an impl header.
+struct HeaderName<'t> {
+    name: &'t ast::Ident,
+    /// the generic type and the position among its arguments, if the name is an argument of one (`Matrix[T, R, C]`)
+    at: Option<(&'t ast::Path, usize)>,
+}
+
+/// Where a type occurs in an impl header: at the top (`None`) or in a type-argument position, possibly that of a
+/// generic type's argument.
+type Position<'t> = Option<Option<(&'t ast::Path, usize)>>;
+
+/// The plain names (single segment, no arguments) in the type arguments of `ty`, in source order; `at` is `Some`
+/// inside type arguments.
+fn header_names<'t>(ty: &'t ast::Type, at: Position<'t>, out: &mut Vec<HeaderName<'t>>) {
     use ast::TypeKind as K;
     match &ty.kind {
         K::Path { path, args } if args.is_empty() && path.segments.len() == 1 => {
-            if nested {
-                out.push(&path.segments[0]);
+            if let Some(at) = at {
+                out.push(HeaderName { name: &path.segments[0], at });
             }
         }
+        K::Path { path, args } => {
+            args.iter().enumerate().for_each(|(i, a)| header_names(a, Some(Some((path, i))), out));
+        }
         // the elements of a tuple type are like type arguments: `impl Show for (A, B)`
-        K::Path { args, .. } | K::Tuple(args) => args.iter().for_each(|a| header_names(a, true, out)),
+        K::Tuple(args) => args.iter().for_each(|a| header_names(a, Some(None), out)),
         // the element type of a sequence type and the payload of an optional are like type arguments: `impl []T: Eq`,
         // `impl Eq for ?T: Eq`
-        K::Array { elem: t, .. } | K::Buffer(t) | K::Slice { elem: t, .. } | K::Optional(t) => header_names(t, true, out),
+        K::Array { elem: t, .. } | K::Buffer(t) | K::Slice { elem: t, .. } | K::Optional(t) => {
+            header_names(t, Some(None), out)
+        }
         K::Owner { target: t, .. } | K::Link { target: t, .. } | K::Sync(t) | K::Raw { target: t, .. } => {
-            header_names(t, nested, out)
+            header_names(t, at, out)
         }
         K::Fn { ret, params, .. } => {
-            header_names(ret, nested, out);
-            params.iter().for_each(|p| header_names(&p.ty, nested, out));
+            header_names(ret, at, out);
+            params.iter().for_each(|p| header_names(&p.ty, at, out));
         }
         K::SetOp { lhs, rhs, .. } => {
-            header_names(lhs, nested, out);
-            header_names(rhs, nested, out);
+            header_names(lhs, at, out);
+            header_names(rhs, at, out);
         }
-        K::SelfType => {}
+        K::SelfType | K::Const(_) => {}
     }
 }
 
 /// The spans of the plain names `name` in the type arguments of `ty`.
 fn occurrences(ty: &ast::Type, name: &str) -> Vec<Span> {
     let mut names = Vec::new();
-    header_names(ty, false, &mut names);
-    names.into_iter().filter(|n| n.name == name).map(|n| n.span).collect()
+    header_names(ty, None, &mut names);
+    names.into_iter().filter(|n| n.name.name == name).map(|n| n.name.span).collect()
 }

@@ -13,29 +13,56 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::consts::{ArrayLen, ConstBound, ConstVal};
+use crate::datastructures::span::Span;
 use super::def::{DefId, ModuleId};
 use super::numeric::NumMarkers;
 use super::sigs::{ExtSig, FnSig};
 use super::ty::{TyId, TyKind, Types};
 use crate::datastructures::ir::hir;
 
-/// A declared type parameter with its trait bounds.
+/// A declared generic parameter: a type parameter with its trait bounds, or a const parameter (D164) with its type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GenericParam {
     pub name: String,
     /// the traits the type argument must implement
     pub bounds: Vec<DefId>,
+    /// the type of a const parameter's value (an integer type, `u1` or `char`); `None` for a type parameter
+    pub kind: Option<TyId>,
+    /// the name in the declaration (in the module of the declaring item; empty for the parameters the compiler
+    /// synthesizes, like `Self` of a trait)
+    pub span: Span,
 }
 
-/// The type parameters of an item, inherited ones first.
+impl GenericParam {
+    /// A type parameter.
+    pub fn ty(name: impl Into<String>, bounds: Vec<DefId>) -> Self {
+        GenericParam { name: name.into(), bounds, kind: None, span: Span::default() }
+    }
+
+    /// Whether it is a const parameter.
+    pub fn is_const(&self) -> bool {
+        self.kind.is_some()
+    }
+}
+
+/// The generic parameters of an item, inherited ones first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Generics {
     pub params: Vec<GenericParam>,
     /// the number of leading parameters inherited from the enclosing `impl` (or `Self` of a trait)
     pub inherited: usize,
+    /// the conditions on the const parameters (D164): their bounds and the implicit conditions of computed array
+    /// lengths, inherited ones included
+    pub const_bounds: Vec<ConstBound>,
 }
 
 impl Generics {
+    /// Whether any parameter is a const parameter.
+    pub fn has_const_params(&self) -> bool {
+        self.params.iter().any(GenericParam::is_const)
+    }
+
     /// The number of type parameters.
     pub fn len(&self) -> usize {
         self.params.len()
@@ -311,7 +338,22 @@ impl Types {
             TyKind::Enum { def, args } => TyKind::Enum { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Ext { def, args } => TyKind::Ext { def, args: args.iter().map(|a| m(self, *a)).collect() },
             TyKind::Result { ok, err } => TyKind::Result { ok: m(self, ok), err: m(self, err) },
-            TyKind::Array { elem, len } => TyKind::Array { elem: m(self, elem), len },
+            TyKind::Array { elem, len } => {
+                let elem = m(self, elem);
+                let len = match len {
+                    ArrayLen::Generic(l) => {
+                        let l = m(self, l);
+                        self.array_len_of(l).unwrap_or(ArrayLen::Generic(l))
+                    }
+                    known => known,
+                };
+                TyKind::Array { elem, len }
+            }
+            TyKind::ConstExpr { op, lhs, rhs } => {
+                let (lhs, rhs) = (m(self, lhs), m(self, rhs));
+                // an undefined result stays an expression: the conditions of the item report it
+                return self.const_expr(op, lhs, rhs).unwrap_or_else(|_| self.intern(TyKind::ConstExpr { op, lhs, rhs }));
+            }
             TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|e| m(self, *e)).collect()),
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
             TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: m(self, target) },
@@ -374,7 +416,9 @@ impl Types {
             | (TyKind::Ext { def: d1, args: a1 }, TyKind::Ext { def: d2, args: a2 }) => {
                 d1 == d2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(p, a)| m(p, a))
             }
-            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => lp == la && m(p, a),
+            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => {
+                self.match_len(*lp, *la, lenient, args) && self.match_instance(*p, *a, lenient, args)
+            }
             (TyKind::Tuple(ps), TyKind::Tuple(az)) => ps.len() == az.len() && ps.iter().zip(az).all(|(p, a)| m(p, a)),
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Buffer(p), TyKind::Buffer(a))
@@ -398,6 +442,35 @@ impl Types {
         }
     }
 
+    /// Matches the array length `pattern` against `actual`: a length that is a const parameter binds it to the
+    /// actual length as a const value ([`Types::len_type`]); other generic lengths match only themselves.
+    fn match_len(&self, pattern: ArrayLen, actual: ArrayLen, lenient: bool, args: &mut Vec<Option<TyId>>) -> bool {
+        match (pattern, actual) {
+            (ArrayLen::Generic(p), _) if matches!(self.kind(p), TyKind::Param { .. }) => {
+                self.len_type(actual).is_some_and(|a| self.match_instance(p, a, lenient, args))
+            }
+            _ => pattern == actual,
+        }
+    }
+
+    /// The const type of the array length `len`, without interning: `None` for a number that no const argument has
+    /// had yet. (Matching needs no new value then: a pattern with a const parameter as its length comes from a
+    /// signature or impl header, and the type checker interns the lengths it infers, [`Types::array_len_type`].)
+    pub fn len_type(&self, len: ArrayLen) -> Option<TyId> {
+        match len {
+            ArrayLen::Known(n) => self.find(&TyKind::ConstValue(ConstVal::int(n as i128))),
+            ArrayLen::Generic(t) => Some(t),
+        }
+    }
+
+    /// The const type of the array length `len`, interned.
+    pub fn array_len_type(&mut self, len: ArrayLen) -> TyId {
+        match len {
+            ArrayLen::Known(n) => self.const_value(ConstVal::int(n as i128)),
+            ArrayLen::Generic(t) => t,
+        }
+    }
+
     /// Calls `f` on the kind of `ty` and of every type it contains.
     pub fn visit_ty(&self, ty: TyId, f: &mut dyn FnMut(&TyKind)) {
         let kind = self.kind(ty);
@@ -407,12 +480,17 @@ impl Types {
             | TyKind::Enum { args, .. }
             | TyKind::Ext { args, .. }
             | TyKind::Tuple(args) => args.iter().for_each(|a| self.visit_ty(*a, f)),
-            TyKind::Result { ok, err } => {
-                self.visit_ty(*ok, f);
-                self.visit_ty(*err, f);
+            TyKind::Result { ok: a, err: b } | TyKind::ConstExpr { lhs: a, rhs: b, .. } => {
+                self.visit_ty(*a, f);
+                self.visit_ty(*b, f);
             }
-            TyKind::Array { elem: t, .. }
-            | TyKind::Optional(t)
+            TyKind::Array { elem, len } => {
+                self.visit_ty(*elem, f);
+                if let ArrayLen::Generic(l) = len {
+                    self.visit_ty(*l, f);
+                }
+            }
+            TyKind::Optional(t)
             | TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
             | TyKind::Future(t)

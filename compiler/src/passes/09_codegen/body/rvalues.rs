@@ -245,7 +245,7 @@ impl Cx<'_> {
                     PlaceTy::BufferTarget { elem, buf } => self.buffer_slice(&scty, &ecty, *elem, buf),
                     PlaceTy::Ty(t) => match self.kind(*t).clone() {
                         TyKind::Array { len, .. } => {
-                            self.new_slice(&scty, &format!("({ecty} *)&{}", pc.expr), &pc.root, &len.to_string())
+                            self.new_slice(&scty, &format!("({ecty} *)&{}", pc.expr), &pc.root, &len.value().to_string())
                         }
                         TyKind::Slice { .. } => pc.expr.clone(),
                         TyKind::Buffer(elem) => self.buffer_slice(&scty, &ecty, elem, &pc.expr),

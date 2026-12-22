@@ -66,10 +66,11 @@ impl<'a> Cx<'a> {
                 }
                 b.push_str("    default: break;\n    }\n");
             }
-            TyKind::Array { elem, len } if len > 0 => {
+            TyKind::Array { elem, len } if len.value() > 0 => {
                 let mut inner_b = String::new();
                 visit(self, &mut inner_b, Part { ty: elem, ptr: "&p->a[i]", indent: "        " });
                 if !inner_b.is_empty() {
+                    let len = len.value();
                     let _ = write!(b, "    for (uint64_t i = 0; i < {len}; i++) {{\n{inner_b}    }}\n");
                 }
             }
