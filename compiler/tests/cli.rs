@@ -2,7 +2,8 @@ mod common;
 
 use std::process::Command;
 
-/// Anything but `build`, `check` or `lsp` is a usage error: the synopsis is printed and the exit code is 2.
+/// An unknown command, or a command without its file, is a usage error: the synopsis is printed and the exit code
+/// is 2.
 #[test]
 fn unknown_commands_print_the_usage() {
     for args in [&[][..], &["run"], &["program.oof"]] {
@@ -13,6 +14,30 @@ fn unknown_commands_print_the_usage() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(String::from_utf8_lossy(&out.stderr).starts_with("usage: oofc build"), "{args:?}");
     }
+}
+
+/// `oofc run --interpret` runs the program in the interpreter with the arguments after `--` and exits with its
+/// status; `oofc run` without `--interpret` builds and runs it natively, with the same behaviour.
+#[test]
+fn run_interprets_or_builds_and_passes_the_arguments() {
+    let dir = common::target_tmp().join("cli-run");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("args.oof");
+    let src = "use std.io\nuse std.env\n\nu8 main() {\n    for i in 1..env::arg_count() {\n        \
+               a := env::arg(i) else \"\"\n        io::println(f\"{a}\")\n    }\n    env::arg_count() as u8\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let run = |interpret: bool| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .arg("run")
+            .arg(&file)
+            .args(interpret.then_some("--interpret"))
+            .args(["--", "one", "two"])
+            .output()
+            .expect("failed to run the compiler");
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    assert_eq!(run(true), (Some(3), "one\ntwo\n".to_string()));
+    assert_eq!(run(false), run(true));
 }
 
 /// `oofc build` with each ownership representation, and an unknown representation as a usage error.

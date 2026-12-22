@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `oofc run` and the MIR interpreter (D238, *since 0.0.17, preview*): `oofc run main.oof [-- args]` builds and runs
+  a program; with `--interpret` it runs in the compiler's interpreter instead, without a C compiler (the WebAssembly
+  build always interprets, for the playground). The interpreter uses the layouts of a native build and reproduces
+  the output, exit status and panic messages of the native program; it runs single-threaded programs that need no
+  link counting, and anything else stops with "not yet supported by the interpreter" (exit status 125). A step
+  limit stops programs that do not terminate.
 - Bodies with one expression (D-2026-12-22c, 0.0.22 preview): `=> e` stands for the block `{ e }` after the
   head of a function or method (`f32 div(f32 a, f32 b) => a / b`, also after `ensure` and `decreases`), a branch of
   `if` (`if c => x else if d => y else => z`), and the head of `while`, `for` and `loop` (`while c => i += 1`). Pure

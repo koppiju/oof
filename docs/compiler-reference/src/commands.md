@@ -5,6 +5,8 @@ oofc build <file.oof> [options]     compile the program into an executable
 oofc check <file.oof> [options]     check the program without producing an executable
 oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [options]
                                     build the program with its tests and run them (or the one named)
+oofc run <file.oof> [--interpret] [options] [-- <args>]
+                                    run the program, natively or in the interpreter
 oofc lsp                            run the language server on standard input and output
 ```
 
@@ -73,6 +75,34 @@ no code may call them).
 Exit code 2 also means that `<test>` names no test, that no test has the item of `--sut` as its system under test,
 or that `--case` comes without a test.
 
+## `oofc run`
+
+*Since 0.0.17 (preview).* Runs the program with the arguments after `--` (`oofc run main.oof -- input.txt`) and
+exits with the program's exit status. It accepts the options of `check`.
+
+- Without `--interpret`, the program is built like with `oofc build` into a temporary executable, which is run and
+  removed. A program that ends by a signal (a panic aborts) gives the shell's code: 128 plus the signal, 134 for a
+  panic.
+- With `--interpret`, the program runs in the compiler's **MIR interpreter**: no C compiler is needed. The
+  interpreter executes the program after hybrid borrow checking, with the memory layout of a native build, so
+  `sizeof`, the output, the exit status and the panic messages are those of the native program (a panic gives exit
+  status 134, as natively). The WebAssembly build of the compiler (the playground) always interprets.
+
+The interpreter is a preview and runs a part of the language yet. What it cannot run stops the program with a
+message that says so, and exit status 125:
+
+| Message | Meaning |
+|---|---|
+| `error: not yet supported by the interpreter: …` | the program uses something the interpreter lacks yet: link counting (`Retain`, views, ownership parents), locks, tasks (`thread::spawn`, `join`), the error trace of a panic |
+| `` panic: `<name>` is not available when interpreting `` | the program calls a system function of the library the interpreter does not offer (files, time, processes, …); the console and the command-line arguments are available |
+| `panic: foreign code cannot run in the interpreter: …` | the program calls its own `extern "C"` function |
+| `error: undefined behaviour in unsafe code: …` | an access outside of an object or to freed memory (through raw pointers), which a native build would not notice |
+| `error: stopped after 50,000,000 steps: the program may not terminate` | the program ran too long; the stack (64 MiB) and the heap (1 GiB) are limited too |
+
+The checks that only read link counts, views and locks (`L`, `R`, `T`, `A`, `D`) always pass in the interpreter: it
+stops at the first operation that would record them, so until then every count is zero. Bounds, measures,
+assumptions, `unreachable` and the checks of arithmetic run as natively.
+
 ## `oofc lsp`
 
 Runs the language server; see [Editor support](editors.md). It takes no options.
@@ -84,6 +114,9 @@ Runs the language server; see [Editor support](editors.md). It takes no options.
 | 0 | success (the report, if requested, was printed) |
 | 1 | the program has errors (or warnings with `--warnings=error`), the C compiler failed, or a test failed (`oofc test`) |
 | 2 | wrong usage: unknown command or option, missing file; `oofc test` with a test name that names no test |
+
+`oofc run` exits with the exit status of the program instead (134 for a panic); with `--interpret`, 125 means that
+the interpreter could not run the program (see [`oofc run`](#oofc-run)).
 
 ## Output streams
 

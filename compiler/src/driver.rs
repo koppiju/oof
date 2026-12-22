@@ -572,6 +572,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
                      (build, check and test take --dep <name>=<dir> once per dependency; build and test link native libraries\n       \
                      with --link-lib <name> and search them in --link-search <dir>, each repeatable)\n       \
+                     oofc run <file.oof> [--interpret] [check options] [-- <args>]\n       \
                      oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
                      oofc lsp";
 
@@ -849,6 +850,74 @@ fn test_runs(checked: &Checked, cap: Capability) -> Vec<report::probe::Finding> 
     let Checked { program, typed, mir, hbc, .. } = checked;
     let flags = hbc.headers.metadata().cflags();
     timing::time("test runs", || report::probe::findings(program, typed, &mir.bodies, hbc, flags))
+}
+
+/// `oofc run <file> [--interpret] [build options] [-- <args>]`: runs the program with the arguments after `--`;
+/// natively (built into a temporary executable) or, with `--interpret` and always in the WebAssembly build of the
+/// compiler, in the MIR interpreter ([`crate::interpreter`]). Returns the program's exit status, or 1 (2) if the
+/// program (the command line) has errors.
+pub fn main_run(args: &[String]) -> i32 {
+    let (options, program_args) = args.split_at(args.iter().position(|a| a == "--").unwrap_or(args.len()));
+    let interpret = cfg!(target_os = "wasi") || options.iter().any(|a| a == "--interpret");
+    let options: Vec<String> = options.iter().filter(|a| *a != "--interpret").cloned().collect();
+    let mut job = match parse_build_args(&options, true) {
+        Ok(job) => job,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return 2;
+        }
+    };
+    let mut argv = vec![job.file.display().to_string()];
+    argv.extend(program_args.iter().skip(1).cloned());
+    if interpret {
+        return interpret_job(&job, argv);
+    }
+    let exe = std::env::temp_dir().join(format!("oofc-run-{}", std::process::id()));
+    job.out = Some(exe.clone());
+    let built = run(&job);
+    if built != 0 {
+        return built;
+    }
+    let status = std::process::Command::new(&exe).args(&argv[1..]).status();
+    let _ = std::fs::remove_file(&exe);
+    match status {
+        Ok(status) => exit_status(status),
+        Err(e) => {
+            eprintln!("error: cannot run the program: {e}");
+            1
+        }
+    }
+}
+
+/// The exit code of a shell for a process that ended with `status` (128 plus the signal that ended it).
+fn exit_status(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return 128 + signal;
+    }
+    status.code().unwrap_or(1)
+}
+
+/// Checks the program of `job` and runs it in the interpreter with the command-line arguments `args`.
+fn interpret_job(job: &Job, args: Vec<String>) -> i32 {
+    let checked = match check(&job.file, &job.deps, &DiskSources, job.options) {
+        Ok(checked) => checked,
+        Err(rejected) => {
+            print_diags(&rejected.program, &rejected.diags, job);
+            return 1;
+        }
+    };
+    print_diags(&checked.program, &checked.warnings, job);
+    // the playground (the WebAssembly build) must stop a runaway program; on the command line, Ctrl-C does
+    let limits = crate::interpreter::Limits::default();
+    let limits = if cfg!(target_os = "wasi") { limits } else { limits.unlimited_steps() };
+    let config = crate::interpreter::Config { limits, args };
+    let mut console = crate::interpreter::Console::default();
+    let outcome = crate::interpreter::run(&checked, &config, &mut console);
+    if let Err(stop) = &outcome.result {
+        crate::interpreter::Host::write(&mut console, crate::interpreter::Stream::Stderr, stop.message().as_bytes());
+    }
+    outcome.exit_code()
 }
 
 /// `oofc test <file> [-o <out>] ...`: builds the program for testing into `out` (default: the file with the
