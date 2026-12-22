@@ -87,3 +87,28 @@ pub fn render_ty_aliased(
         TyKind::Error => "{error}".into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Renders type `0` of `kinds` (`TyId(i)` has the kind `kinds[i]`; `DefId(0)` is named `Map`).
+    fn render(kinds: &[TyKind]) -> String {
+        render_ty(TyId(0), &mut |t| kinds[t.0 as usize].clone(), &|_| "Map".into())
+    }
+
+    /// Types render as users write them: `[char]` for a growable array, sigils before their target, type arguments
+    /// in brackets.
+    #[test]
+    fn types_render_in_source_syntax() {
+        let param = |name: &str| TyKind::Param { index: 0, name: name.into() };
+        let link = |target| TyKind::Link { mutable: false, target: TyId(target) };
+        assert_eq!(render(&[TyKind::Buffer(TyId(1)), TyKind::Char]), "[char]");
+        assert_eq!(render(&[TyKind::Optional(TyId(1)), link(2), param("T")]), "?&T");
+        let map = TyKind::Struct { def: DefId(0), args: vec![TyId(1), TyId(2)] };
+        assert_eq!(render(&[map, param("K"), param("V")]), "Map[K, V]");
+        let slice = TyKind::Slice { mutable: true, elem: TyId(1) };
+        let owner = TyKind::Owner { mutable: true, target: TyId(3) };
+        assert_eq!(render(&[slice, TyKind::Tuple(vec![TyId(2), TyId(3)]), owner, TyKind::Bool]), "[]mut (*mut u1, u1)");
+    }
+}

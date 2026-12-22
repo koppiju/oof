@@ -87,6 +87,11 @@
           "default": "oofc",
           "description": "Path of the oof compiler, started as `oofc lsp` for diagnostics (including the runtime checks that hybrid borrow checking could not remove). Empty: no language server."
         },
+        "oof.inlayHints.types": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inferred types as inlay hints: before the name of a variable declared without a type (`i32 x := 32`) and the inferred type arguments after a generic type written without them (`Map[usize, [char]] m = ..`). Click a hint to write the type."
+        },
         "oof.inlayHints.implicitConversions": {
           "type": "boolean",
           "default": false,

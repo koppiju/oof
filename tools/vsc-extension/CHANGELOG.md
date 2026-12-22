@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Setting `oof.inlayHints.types` (default on), passed to the language server: shows inferred types as inlay hints
+  (`i32 x := 32`, `Map[usize, [char]] m = ..`); clicking a hint writes the type.
 - Setting `oof.inlayHints.implicitConversions` (default off), passed to the language server: shows the calls of
   `@implicit` constructors as inlay hints around the converted value; without it, the hover names the conversion.
 - String literals with escaped quotes in the holes of f-strings (`f"{u32::parse(\"17\")!!}"`, as accepted by the
