@@ -17,6 +17,8 @@ exist; they are never chained.
 | `u32`/`i32` | `f64` | exact: `f64` holds every integer up to 2^53 |
 | `f32` | `f64` | |
 | `&mut T` | `&T` | |
+| `#own T` | `#mut T`, `#T` (`#T` only through a frozen place) | a copy of the address; the owning pointer is not consumed (*since 0.0.7*, see [Raw pointers](indirection.md#raw-pointers)) |
+| `#mut T` | `#T` | a copy of the address (*since 0.0.9*); raw pointers never become stronger implicitly |
 | `?&mut T` | `?&T` | |
 | `*mut T` | `*T` | freezes the target (*since 0.0.6*; see [Frozen values](indirection.md#frozen-values)) |
 | `?*mut T` | `?*T` | |

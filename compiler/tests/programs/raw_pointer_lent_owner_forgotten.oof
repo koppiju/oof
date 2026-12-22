@@ -1,0 +1,14 @@
+//@ compile-fail: value of linear type `#own u64` must be consumed
+// Lending an owning raw pointer as `#mut T` or `#T` (D231) copies its address and does not consume it: the block is
+// still owned afterwards, so forgetting to give it back is still an error.
+use sal.heap
+
+u0 clear(#mut u64 p) { unsafe { *p = 0 } }
+u0 read(#u64 p) {}
+
+u8 main() {
+    p := unsafe heap::alloc[u64](4)!!
+    clear(p)
+    read(p)
+    0
+}

@@ -142,6 +142,22 @@ A raw pointer `#T` is an address without any guarantee. Raw pointers can be crea
 (`&a as #Point`), but dereferencing them requires an `unsafe` context. They exist for interfacing with C and for
 implementing low-level data structures. See [Unsafe code and FFI](../unsafe.md).
 
+A raw pointer *lends itself as a weaker one* (`#mut T` → `#T` *since 0.0.9*): where a `#T` is expected, a `#mut T` (or `#own T`, see
+below) is accepted, and where a `#mut T` is expected, a `#own T`; in a declaration, an argument, a return value or a
+field initializer, without a cast. The address is copied, nothing else changes: the pointee type stays `T`, and a
+pointer never becomes stronger implicitly (`#T` → `#mut T` and anything → `#own T` are errors that say why; `p as
+#mut T` and, in an `unsafe` context, `p as #own T` convert explicitly).
+
+```oof
+u0 fill(#mut u32 p, usize n) { for i in 0..n { unsafe *p[i] = 7 } }
+u32 first(#u32 p) { unsafe *p }
+
+u0 demo(#mut u32 p) {
+    fill(p, 4)
+    u32 x = first(p)          // `#mut u32` lends itself as `#u32`
+}
+```
+
 ### Owning raw pointers
 
 *Since 0.0.7.* `#own T` is a raw pointer that is responsible for the memory it points to, for example a buffer from
@@ -162,7 +178,8 @@ conversions to other types (`p as usize`, `p as #u8`) work on a copy of its addr
 
 | from | to | how |
 |---|---|---|
-| `#own T` | `#mut T`, `#T` | implicit, safe: a copy of the address |
+| `#own T` | `#mut T`, `#T` | implicit, safe: a copy of the address; the pointer stays owned |
+| `#mut T` | `#T` | implicit, safe: a copy of the address (*since 0.0.9*) |
 | `#own T` | `#own K` | `as`, safe; consumes the pointer |
 | `#T`, `#mut T`, `usize` | `#own K` | `as` in an `unsafe` context: it asserts that nothing else owns the memory |
 
