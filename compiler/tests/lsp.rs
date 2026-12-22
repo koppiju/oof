@@ -1858,6 +1858,22 @@ fn signature_help_shows_the_parameter_of_the_argument_being_written() {
     client.shutdown();
 }
 
+#[test]
+fn signature_help_shows_the_constructors_of_structs_and_enums() {
+    let main = uri(&workspace("signature_help_ctors").join("main.oof"));
+    let program = "@copy struct Point(i32 x, i32 y)\nimpl Point {\n    Self init(i32 v) { Self(v, v) }\n}\n\
+                   @copy enum Level(Low, High(u8 v))\nimpl Level {\n    Self init(u8 v, u1 strict) { Self::High(v) }\n}\n\
+                   u8 main() {\n";
+    let mut client = Client::start();
+    client.open(&main, program);
+    // the first signature that takes the argument at the position: the field-wise constructor
+    let point = format!("{program}    p := Point(1, ");
+    assert_eq!(client.signature_at_end(&main, 2, &point), Some(("@copy struct Point(i32 x, i32 y)".into(), "i32 y".into())));
+    let level = format!("{program}    l := Level(1, ");
+    assert_eq!(client.signature_at_end(&main, 3, &level), Some(("Level init(u8 v, u1 strict)".into(), "u1 strict".into())));
+    client.shutdown();
+}
+
 /// The edits of a workspace edit as `(uri, start position, new text)`, sorted.
 fn edits(edit: &Value) -> Vec<(String, Value, String)> {
     let mut out = Vec::new();

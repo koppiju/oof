@@ -73,7 +73,11 @@ fn constructors_with_the_field_types_replace_the_field_wise_one() {
 fn malformed_constructors_are_reported() {
     err("@copy struct P(i32 x)\nimpl P { u0 mut.init(u8 a) {} }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
     err("@copy struct P(i32 x)\nimpl P { i32 init(u8 a) { 1 } }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
-    err("@copy enum E(A)\nimpl E { Self init(u8 a) { E::A } }\nu8 main() { 0 }", "only structs can declare a constructor");
+    err("@copy enum E(A)\nimpl E { u0 mut.init(u8 a) {} }\nu8 main() { 0 }", "must be declared as `Self init(..)`");
+    err(
+        "@copy struct P(u8 a)\next P as Q\nimpl Q { Self init(u1 b) { Q(P(1)) } }\nu8 main() { 0 }",
+        "only structs and enums can declare a constructor `init` [`T(..)` builds a value of a struct or an enum",
+    );
     err(
         "@copy struct P(i32 x)\nimpl P { override Self init(i32 a) { Self(a) } }\nu8 main() { 0 }",
         "`override` is only allowed in trait impls",

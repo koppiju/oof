@@ -69,17 +69,32 @@ check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the 
    [Implicit constructors](types/conversions.md#implicit-constructors)):
 
    ```oof
-   struct AppError([char] what)
-   impl AppError {
-       @implicit
-       pub Self init(FsErr e) { Self(f"file system: {e}".to_str()) }
+   @copy
+   pub enum AppErr(Fs(FsErr e), Parse(ParseErr e))
+
+   impl AppErr {
+       @implicit pub Self init(FsErr e) { Self::Fs(e) }
+       @implicit pub Self init(ParseErr e) { Self::Parse(e) }
    }
 
-   Config load(Path p) !AppError {
-       text := fs::read_text(p)!        // FsErr → AppError by `AppError::init`
-       ..
+   Config load(Path p) !AppErr {
+       text := fs::read_text(p)!        // FsErr → AppErr::Fs by `AppErr::init(FsErr)`
+       return parse_config(text)!       // ParseErr → AppErr::Parse
+   }
+
+   cfg := load(p) catch e {
+       match e {
+           AppErr::Fs(FsErr::NotFound) => io::println("no configuration, using the defaults"),
+           AppErr::Fs(f) => io::println(f"cannot read the configuration: {f}"),
+           AppErr::Parse(err) => io::println(f"bad configuration: {err}"),
+       }
+       Config::defaults()
    }
    ```
+
+   An enum with one variant per error type keeps the original errors intact for `match` (*preview*: [enum
+   constructors](items/enums.md#constructors)); a struct with an `@implicit` constructor works the same way when the
+   errors should be turned into something else, such as a message.
 2. `oof e` converts `e` to the function's error type like a value is converted where that type is expected (a
    string literal to `[char]`, an `@implicit` constructor). `oof::V` needs an enum as error type: for an enum
    with payloads, `oof::V(args)` constructs a variant like `E::V(args)` (positional or named arguments) and

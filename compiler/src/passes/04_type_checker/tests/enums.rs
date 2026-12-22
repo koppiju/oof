@@ -2,6 +2,7 @@
 //! variant patterns and the exhaustiveness of `match` over them.
 
 use super::*;
+use crate::datastructures::ir::hir::Handler;
 
 const SHAPE: &str = "@copy enum Shape(Circle(f64), Rect(f64 w, f64 h), Empty)\n";
 const ITEM: &str = "struct Res(i32 id)\nenum Item(Single(Res), Boxed(*Res), Nothing)\n";
@@ -238,4 +239,59 @@ fn impl_fmt_on_a_plain_enum_is_redundant() {
     // not on a sum type
     let (_, diags) = check("@copy @impl(Fmt) enum S(P(u8), Q)\nu8 main() { 0 }");
     assert!(!diags.list.iter().any(|d| d.msg.contains("redundant")));
+}
+
+/// Enums declare constructors `Self init(..)` like structs; `E(..)` chooses among them by the arguments, and their
+/// body returns a variant. An enum without one has no constructor to call.
+#[test]
+fn enum_constructors() {
+    let src = "@copy enum Level(Low, High(u8 v))\nimpl Level {\n pub Self init(u8 v) { if v < 10 { Self::Low } else { Level::High(v) } }\n \
+               pub Self init(u1 high) { if high { Self::High(255) } else { Self::Low } }\n}\n";
+    let t = ok(&format!("{src}u8 main() {{ a := Level(3u8); b := Level(true); c := new Level(9u8); 0 }}"));
+    let b = main_body(&t);
+    assert_eq!(b.exprs.iter().filter(|e| matches!(e.kind, ExprKind::Call { .. })).count(), 3, "every call goes to `init`");
+    assert_eq!(local_ty(&t, "a"), "enum");
+    err(&format!("{src}u8 main() {{ a := Level(1u8, 2u8); 0 }}"), "no overload of `Level` takes these arguments");
+    err(&format!("{src}u8 main() {{ a := Level::init(1u8); 0 }}"), "the constructor `Level::init` cannot be named");
+    // variants stay `E::V(..)`; without an `init` there is no `E(..)`
+    ok(&format!("{src}u8 main() {{ a := Level::High(3); 0 }}"));
+    err_labeled(
+        &format!("{SHAPE}u8 main() {{ s := Shape(1.0); 0 }}"),
+        "the enum `Shape` has no constructor [an enum value is built by one of its variants",
+        &["`Shape` is declared here without a constructor `init`"],
+    );
+    warn(
+        "@copy enum E(A)\nimpl E { Self init(u8 v) { Self(v) } }\nu8 main() { 0 }",
+        "`E(..)` calls this constructor itself [the arguments choose the constructor that contains the call",
+    );
+    // generic enums take the type arguments from the arguments or from `Self`
+    let opt = "enum Opt[T](Some(T v), None)\nimpl Opt[T] {\n Self init(T v, u1 wrap) { if wrap { Self::Some(v) } else { Self(v) } }\n \
+               Self init(T v) { Self::Some(v) }\n}\n";
+    let t = ok(&format!("{opt}u8 main() {{ o := Opt(1u32, true); 0 }}"));
+    let o = main_body(&t).locals.iter().find(|l| l.name == "o").expect("local `o`");
+    let TyKind::Enum { args, .. } = t.types.kind(o.ty) else { panic!("`o` is no enum") };
+    assert_eq!(ty_name(&t, args[0]), "u32");
+}
+
+/// `@implicit` constructors of enums convert like those of structs (D224): at a declaration, an argument, and
+/// when forwarding an error with `!` (D228).
+#[test]
+fn implicit_enum_constructors() {
+    let src = "@copy enum FsErr(NotFound)\n@copy enum ParseErr(Bad)\n@copy enum AppErr(Fs(FsErr e), Parse(ParseErr e))\n\
+               impl AppErr {\n @implicit pub Self init(FsErr e) { Self::Fs(e) }\n @implicit pub Self init(ParseErr e) { Self::Parse(e) }\n}\n\
+               u32 open() !FsErr { oof::NotFound }\nu32 parse() !ParseErr { oof::Bad }\n";
+    let t = ok(&format!("{src}u0 take(AppErr e) {{}}\nu8 main() {{ AppErr a = FsErr::NotFound\n take(ParseErr::Bad)\n 0 }}"));
+    assert!(has_coercion(&t, Coercion::ImplicitInit));
+    let t = ok(&format!("{src}u32 load() !AppErr {{ open()! + parse()! }}\nu8 main() {{ 0 }}"));
+    let forwards = t.bodies.values().flat_map(|b| &b.exprs);
+    let converted = forwards.filter(|e| matches!(e.kind, ExprKind::Handle { handler: Handler::ForwardConverted { .. }, .. }));
+    assert_eq!(converted.count(), 2);
+    // a collection literal or a collecting `for`, also inferring the type arguments, and through an `ext` type
+    let bag = "enum Bag[T](Empty, Items([T] xs))\nimpl Bag[T] {\n @implicit Self init([T] xs) { Self::Items(xs) }\n}\n\
+               ext Bag[u8] as Sack\n";
+    ok(&format!("{bag}u8 main() {{ Bag b = [1u8, 2]\n Bag[u32] c = for x in [1u32, 2] {{ x * 2 }}\n s := Sack([4u8])\n 0 }}"));
+    err(
+        &format!("{src}u8 main() {{ AppErr a = 1u8\n 0 }}"),
+        "`AppErr` converts implicitly only from `FsErr`, `ParseErr`",
+    );
 }

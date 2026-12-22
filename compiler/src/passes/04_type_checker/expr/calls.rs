@@ -150,11 +150,24 @@ impl<'p> Checker<'p> {
             }
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Struct => self.call_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
-                // an `ext` type of a struct has the struct's constructors (D150)
+                DefKind::Enum => self.call_enum_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
+                // an `ext` type of a struct or enum has its constructors (D150)
                 DefKind::Extension if let Some(Binding::Def(s)) = self.program.named_target(d)
-                    && self.program.def(s).kind == DefKind::Struct =>
+                    && matches!(self.program.def(s).kind, DefKind::Struct | DefKind::Enum) =>
                 {
-                    let v = self.call_ctor(s, explicit.unwrap_or_default(), args, Expect::None, span, origin);
+                    let known = match explicit {
+                        Some(e) => e,
+                        // `ext Bag[u8] as Sack`: `Sack(..)` builds a `Bag[u8]`
+                        None if self.generics_of(d).is_empty() => {
+                            let repr = self.exts.get(&d).map(|e| e.repr);
+                            repr.map(|r| self.type_args_of(r)).unwrap_or_default()
+                        }
+                        None => vec![],
+                    };
+                    let v = match self.program.def(s).kind {
+                        DefKind::Enum => self.call_enum_ctor(s, known, args, Expect::None, span, origin),
+                        _ => self.call_ctor(s, known, args, Expect::None, span, origin),
+                    };
                     self.as_ext_value(d, v)
                 }
                 DefKind::Variant => match self.ext_prefix(path) {
@@ -674,7 +687,8 @@ impl<'p> Checker<'p> {
 
     /// `Self(..)` in an impl of a struct: a call of the field-wise constructor (never of an `init`, so that
     /// a constructor builds its value without recursion or ambiguity; D71), with the type arguments of `Self` unless
-    /// given explicitly. `None` if `path` is not `Self`.
+    /// given explicitly. In an impl of an enum, which has no field-wise constructor, it calls one of its constructors
+    /// `init`. `None` if `path` is not `Self`.
     // the parameters describe the call
     #[allow(clippy::too_many_arguments)]
     fn check_self_ctor_call(
@@ -689,23 +703,37 @@ impl<'p> Checker<'p> {
         let ([segment], Some(def), Some(self_ty)) = (path.segments.as_slice(), self.self_def, self.self_ty) else {
             return None;
         };
-        if segment.name != "Self" || !self.structs.contains_key(&def) {
+        if segment.name != "Self" {
             return None;
         }
         let known = explicit.map_or_else(|| self.type_args_of(self_ty), <[TyId]>::to_vec);
+        if self.enums.contains_key(&def) {
+            return Some(self.call_enum_ctor(def, known, args, ex, span, origin));
+        }
+        if !self.structs.contains_key(&def) {
+            return None;
+        }
         self.check_explicit_count(def, known.len(), span);
         let cands = [self.field_wise_cand(def, &known, ex)];
         Some(self.resolve_ctor_call(def, &cands, args, span, origin))
     }
 
-    /// `T(..)` (at `span`) inside the constructor it calls: an endless recursion, most likely meant as `Self(..)`.
-    fn warn_recursive_ctor(&mut self, name: &str, span: Span) {
+    /// `T(..)` (at `span`) inside the constructor of `def` it calls: an endless recursion, for a struct most likely
+    /// meant as `Self(..)`.
+    fn warn_recursive_ctor(&mut self, def: DefId, name: &str, span: Span) {
         let msg = format!("`{name}(..)` calls this constructor itself");
-        let d = Diag::warning(self.module, span, msg)
-            .note(format!(
-                "a constructor with the field types replaces the field-wise one, so `{name}(..)` calls it again (D140)"
-            ))
-            .hint("did you mean `Self(..)`? Inside the type's impls it is always the field-wise constructor");
+        let d = Diag::warning(self.module, span, msg);
+        let d = match self.enums.contains_key(&def) {
+            true => d
+                .note("the arguments choose the constructor that contains the call, so it never returns")
+                .hint("return a variant (`Self::V(..)`), or pass arguments that choose another constructor"),
+            false => d
+                .note(format!(
+                    "a constructor with the field types replaces the field-wise one, so `{name}(..)` calls it again \
+                     (D140)"
+                ))
+                .hint("did you mean `Self(..)`? Inside the type's impls it is always the field-wise constructor"),
+        };
         self.emit(d);
     }
 
@@ -715,9 +743,10 @@ impl<'p> Checker<'p> {
         self.struct_items.get(&def).is_some_and(|(_, item, s)| item.is_pub && s.fields.iter().all(|f| f.is_pub))
     }
 
-    /// A constructor call `T(..)` of the struct `def` (D71, `docs/language-reference/src/items/structs.md#constructors`):
-    /// overload resolution among the accessible user-defined constructors `Self init(..)` and the field-wise
-    /// constructor `T(a, b)` / `T(x: a, y: b)` where it is accessible. The type arguments of a generic type are
+    /// A constructor call `T(..)` of the struct or enum `def` (D71,
+    /// `docs/language-reference/src/items/structs.md#constructors`): overload resolution among the accessible
+    /// user-defined constructors `Self init(..)` and, for a struct, the field-wise constructor `T(a, b)` /
+    /// `T(x: a, y: b)` where it is accessible. The type arguments of a generic type are
     /// `known` (explicit, or those of `Self`) or inferred.
     fn call_ctor(
         &mut self,
@@ -752,14 +781,41 @@ impl<'p> Checker<'p> {
             return self.finish_field_wise_ctor(def, resolved, span, origin);
         }
         if self.b.owner == Some(chosen) {
-            self.warn_recursive_ctor(&name, span);
+            self.warn_recursive_ctor(def, &name, span);
         }
         self.check_unsafe_call(chosen, &name, span);
         self.finish_call(chosen, resolved, vec![], span, origin)
     }
 
+    /// A constructor call `E(..)` of the enum `def`: overload resolution among its constructors `Self init(..)`; an
+    /// enum without one has no constructor to call (its values are built by its variants), which is reported.
+    fn call_enum_ctor(
+        &mut self,
+        def: DefId,
+        known: Vec<TyId>,
+        args: &[ast::Arg],
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        if !self.ctors_of(def).is_empty() {
+            return self.call_ctor(def, known, args, ex, span, origin);
+        }
+        let name = self.program.def(def).name.clone();
+        let variant = self.enums.get(&def).and_then(|e| e.variants.first()).map_or("V".to_string(), |v| v.name.clone());
+        let label = self.def_label(def, format!("`{name}` is declared here without a constructor `init`"));
+        let d = self
+            .err(span, format!("the enum `{name}` has no constructor"))
+            .with_label(label)
+            .note("an enum value is built by one of its variants, or by a constructor `Self init(..)` declared in an \
+                   impl of the enum")
+            .hint(format!("construct a variant: `{name}::{variant}(..)`, or declare `impl {name} {{ Self init(..) {{ .. }} }}`"));
+        self.emit(d);
+        self.reject_call(args, span, origin)
+    }
+
     /// The candidates of a constructor call of `def` with `args`: the user-defined constructors visible here, and the
-    /// field-wise constructor if it is accessible here (in the type's module, or if the type and all its fields are
+    /// field-wise constructor of a struct if it is accessible here (in the type's module, or if the type and all its fields are
     /// `pub`; D71, `docs/language-reference/src/items/visibility.md#construction`). If no accessible constructor takes the arguments
     /// (by number and names) but an inaccessible one does, or no constructor is accessible at all, that is reported
     /// and the inaccessible ones are candidates too (to continue checking the call).
@@ -771,8 +827,8 @@ impl<'p> Checker<'p> {
             let cands = if d.is_pub || d.module == self.module { &mut accessible } else { &mut hidden };
             cands.push(self.cand_of(f, false, known, ex));
         }
-        // an `init` with the field types replaces the field-wise constructor (D140)
-        if self.replacing_ctor(def).is_none() {
+        // an `init` with the field types replaces the field-wise constructor (D140); an enum has none
+        if self.structs.contains_key(&def) && self.replacing_ctor(def).is_none() {
             let field_wise = self.field_wise_cand(def, known, ex);
             if self.program.def(def).module == self.module || self.ctor_is_public(def) {
                 accessible.push(field_wise);
@@ -798,8 +854,12 @@ impl<'p> Checker<'p> {
     /// accessible here.
     fn report_private_ctors(&mut self, def: DefId, taking: Option<&[Cand]>, span: Span) {
         let name = self.program.def(def).name.clone();
-        let rule = "the field-wise constructor is public only if the type and all its fields are `pub`; a type with \
-                    private fields is built through its public constructors `pub Self init(..)`";
+        let is_enum = self.enums.contains_key(&def);
+        let rule = match is_enum {
+            true => "a constructor `Self init(..)` of an enum is private to its module unless it is declared `pub`",
+            false => "the field-wise constructor is public only if the type and all its fields are `pub`; a type with \
+                      private fields is built through its public constructors `pub Self init(..)`",
+        };
         let msg = match taking {
             Some([only]) if only.def == def => {
                 format!("the field-wise constructor of `{}` is private to its module", name)
@@ -812,7 +872,10 @@ impl<'p> Checker<'p> {
             .err(span, msg)
             .with_label(label)
             .note(rule)
-            .hint(format!("call a public constructor of `{name}`, or declare `{name}` and its fields `pub`"));
+            .hint(match is_enum {
+                true => format!("construct a variant of `{name}`, or declare its constructor `pub Self init(..)`"),
+                false => format!("call a public constructor of `{name}`, or declare `{name}` and its fields `pub`"),
+            });
         self.emit(d);
     }
 

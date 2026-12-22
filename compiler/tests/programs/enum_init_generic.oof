@@ -1,0 +1,44 @@
+//@ run
+// Constructors of a generic enum (`Self init(..)` in its impl): `Tri(..)` chooses among them by the arguments and
+// infers the type arguments; inside the impl, `Self(..)` calls another constructor. An `@implicit` one converts a
+// value where a `Tri[T]` is expected.
+use std.io
+
+enum Tri[T](Zero, One(T a), Two(T a, T b))
+
+impl Tri[T] {
+    Self init() { Self::Zero }
+
+    @implicit
+    Self init(T a) { Self::One(a) }
+
+    Self init(T a, T b, u1 keep_both) {
+        if keep_both { Self::Two(a, b) } else { Self(a) }
+    }
+
+    u32 .count() {
+        match this {
+            Tri::Zero => 0,
+            Tri::One(_) => 1,
+            Tri::Two(_, _) => 2,
+        }
+    }
+}
+
+u32 total(Tri[u32] t) {
+    match t {
+        Tri::Zero => 0,
+        Tri::One(a) => a,
+        Tri::Two(a, b) => a + b,
+    }
+}
+
+u8 main() {
+    Tri[u32] z = Tri()
+    a := Tri(5u32, 6, true)
+    b := Tri(5u32, 6, false)
+    Tri[u32] c = 7
+    io::println(f"{z.count()} {a.count()} {b.count()} {c.count()}")
+    io::println(f"{total(a)} {total(b)} {total(c)} {total(9)}")
+    0
+}
