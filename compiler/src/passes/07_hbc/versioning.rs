@@ -83,7 +83,7 @@ struct BodyFacts {
     unsigned: Vec<Option<TyId>>,
     /// how many assignments (and calls storing their result) every local has in the body
     assignments: Vec<u32>,
-    /// the locals that may change through a link taken of them ([`TypeRel::writable_through_links`])
+    /// the locals that a `mut` link or raw address is taken of ([`Body::writable_through_links`])
     addressed: Vec<bool>,
     /// the locals holding an array or a slice: their length changes only with an assignment to the local
     sized: Vec<bool>,
@@ -94,7 +94,7 @@ struct BodyFacts {
 
 impl BodyFacts {
     fn new(rel: &TypeRel, body: &Body) -> BodyFacts {
-        let addressed = rel.writable_through_links(body);
+        let addressed = body.writable_through_links();
         let unsigned = |(i, decl): (usize, &LocalDecl)| match rel.kind(decl.ty) {
             TyKind::Int(int) if !int.is_signed() && !decl.smu && !addressed.contains(&Local(i as u32)) => Some(decl.ty),
             _ => None,

@@ -82,11 +82,6 @@
 //! so that exception adds facts at most once per join point and boolean. At a loop head the join infers invariants: the
 //! facts of the loop entry that the body re-establishes. The module [`join`] states why the result is sound and why the
 //! iteration terminates.
-//!
-//! *Pointers without a dereference.* An element of a slice (`s[i]`) is a place in the slice's target, and a slice of
-//! an array stored in a local (`a[..]`) points into the local's own storage: such a slice makes the local addressed
-//! like a link to it, and a place through a slice index counts as reached through a dereference
-//! ([`Lengths::through_pointer`]) wherever the rules above speak of one.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -216,6 +211,12 @@ fn value_places(f: &Fact) -> Vec<&Place> {
         Fact::When(_, f) | Fact::Unless(_, f) => value_places(f),
         _ => Vec::new(),
     }
+}
+
+/// Whether the value at `q` may change through aliases (calls, writes through links or into globals): it is reached
+/// through a dereference or lies in a global.
+fn volatile_value(q: &Place) -> bool {
+    q.has_deref() || q.global.is_some()
 }
 
 /// The facts `d = q` gives for a load of the integer at `q`: `q` holds the value now, and so does every local that
@@ -369,13 +370,6 @@ impl<'r> Bounds<'r> {
         s.retain(|f| !mentions_local(f, l));
     }
 
-    /// Whether the value at `q` may change through aliases (calls, writes through links or into globals): it is
-    /// reached through a pointer (a dereference, an element of a slice: [`Lengths::through_pointer`]) or lies in a
-    /// global.
-    fn volatile_value(&self, q: &Place) -> bool {
-        q.global.is_some() || self.lengths.through_pointer(q)
-    }
-
     /// A write to (or a move out of) the place `p`: it ends the length facts of the sequences it may replace. A
     /// write inside an element (`a[i] = x`, `(*s)[i] = x`) leaves the length of the sequence as it is.
     fn write(&self, s: &mut State, p: &Place) {
@@ -394,12 +388,11 @@ impl<'r> Bounds<'r> {
     /// What a write to `p` ends besides the lengths of the sequences it replaces: the values of the places it may
     /// change, and the facts a write through a link may invalidate.
     fn overwrite_values(&self, s: &mut State, p: &Place) {
-        // a write that may reach a value loaded through a link or from a global: any write through a link or a slice,
-        // into a global or into a local a link or slice may point into
-        let indirect = self.lengths.through_pointer(p);
-        let aliasing = indirect || p.global.is_some() || self.lengths.addressed().contains(&p.local);
-        s.retain(|f| !value_places(f).into_iter().any(|q| replaces(p, q) || aliasing && self.volatile_value(q)));
-        if indirect {
+        // a write that may reach a value loaded through a link or from a global: any write through a link, into a
+        // global or into a local a link may point into
+        let aliasing = p.has_deref() || p.global.is_some() || self.lengths.addressed().contains(&p.local);
+        s.retain(|f| !value_places(f).into_iter().any(|q| replaces(p, q) || aliasing && volatile_value(q)));
+        if p.has_deref() {
             // a value without sequences, links or owners in it cannot change a length elsewhere when it is
             // overwritten (`v[i] = 0` through a link), but it may be a local that a link points to; one with links
             // or owners but no sequence (`heap.items[i] = item`) changes only what stored pointers lead to
@@ -408,13 +401,6 @@ impl<'r> Bounds<'r> {
                 Overwrite::Pointers => self.kill_reached(s, |q| self.lengths.through_stored_pointer(q)),
                 Overwrite::Sequences => self.kill_aliased(s),
             }
-        } else if aliasing {
-            // a direct write to storage that links may point to may replace a sequence a link with an unknown
-            // target reaches (`r := id(&mut v)`, then `v = [7]`: `r.len` is the new length), or a link or owner on
-            // the way to one
-            let w = self.rel.place_ty(&self.body.locals, p);
-            let reached = |q: &Place| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w));
-            s.retain(|f| !len_fact(f).is_some_and(reached));
         }
     }
 
@@ -430,7 +416,7 @@ impl<'r> Bounds<'r> {
                 }
                 None => !addressed.iter().any(|&l| mentions_local(f, l)),
             };
-            kept && !value_places(f).into_iter().any(|q| self.volatile_value(q))
+            kept && !value_places(f).into_iter().any(volatile_value)
         });
     }
 
@@ -443,7 +429,7 @@ impl<'r> Bounds<'r> {
     /// dereferences (or shared), the values of volatile places, and every fact about a local whose address is taken.
     fn kill_aliased(&self, s: &mut State) {
         self.kill_reached(s, |_| true);
-        s.retain(|f| !value_places(f).into_iter().any(|q| self.volatile_value(q)));
+        s.retain(|f| !value_places(f).into_iter().any(volatile_value));
     }
 
     /// Kills the facts that a write through a link may invalidate if it may change the volatile lengths `lost`: the
@@ -761,9 +747,7 @@ impl<'r> Bounds<'r> {
         s.retain(|f| !len_fact(f).is_some_and(|q| self.lengths.resized(resize, q)));
         // an element of the array may be another one afterwards (`pop` then `push`)
         let in_array = |q: &Place| {
-            resize.buffer().is_none_or(|b| replaces(b, q))
-                || resize.is_aliased() && self.volatile_value(q)
-                || resize.is_linked() && self.lengths.through_pointer(q)
+            resize.buffer().is_none_or(|b| replaces(b, q)) || resize.is_aliased() && volatile_value(q)
         };
         s.retain(|f| !value_places(f).into_iter().any(in_array));
         s.extend(grown);

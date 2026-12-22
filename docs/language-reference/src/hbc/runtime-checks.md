@@ -200,9 +200,7 @@ change the length of a growable array or a slice in a variable that no link poin
 the length of a slice is part of the slice, so only a write of the slice changes it); `push` and `pop` change only
 the length of their own array (and, through a link, possibly of another array of the same type reached through a
 link). An unsigned remainder `x % n` is below `n`, so `v[i % v.len]` and `for i in 0..n { .. v[(i * 7 + 3) % n] .. }`
-with `n := v.len` need no check. A slice of a fixed array stored in a variable (`a[..]`) points into the variable
-like a link: once one is taken, writes through slices and calls may change the array's elements (and the lengths
-of growable arrays stored in it).
+with `n := v.len` need no check.
 
 An index that a loop moves keeps the bounds the loop preserves (*preview*). Where an order between two values
 (`j <= i`, `i < a.len`) holds when the loop is entered and every round of the body re-establishes it, the compiler

@@ -10,19 +10,17 @@
 //! | `Points(l, P)` | `l = &P` (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through |
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
-//! reached through a dereference, is a global or is a local that a `mut` link, `mut` slice or raw address is taken of
-//! ([`TypeRel::writable_through_links`]; also a shared link or slice where unsafe code may write through it) — by a
-//! write through a dereference (or into an element of a slice, which names the slice's target without one), a call
-//! (other than printing or `len`), a destruction that runs a user destructor, and the acquisition or release of locks
-//! (other threads; shared-mutable storage changes only while its lock is held). A `u1` local a fact depends on is its
-//! condition and, for an implied fact, also that of the fact it implies (`Implied { c, .., Cmp { q, .. } }` from a
-//! join): writing either ends it. Values reached through index projections are not tracked. Lengths follow the rules
-//! the bounds analysis uses ([`super::super::lengths`]): a write into an element, a write through a link of a value
-//! without sequences or links in it, and a call keep the lengths that cannot change by them; `push` and `pop` end only
-//! the lengths of their array. A slice made from a link to a sequence, and a copy of a link to one, have its length; an
-//! unsigned remainder is below the divisor. A new growable array is empty and a `push` adds one to the length of its
-//! array; assigning a constant to a local restates the constant lengths relative to it, so that a loop pushing once per
-//! round of its counter keeps `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned values lies between them.
+//! reached through a dereference, is a global or is a local that a `mut` link or raw address is taken of
+//! ([`Body::writable_through_links`]; shared links cannot write) — by a write through a
+//! dereference, a call (other than printing or `len`), a destruction that runs a user destructor, and the
+//! acquisition or release of locks (other threads; shared-mutable storage changes only while its lock is held).
+//! Values reached through index projections are not tracked. Lengths follow the rules the bounds analysis uses
+//! ([`super::super::lengths`]): a write into an element, a write through a link of a value without sequences or links
+//! in it, and a call keep the lengths that cannot change by them; `push` and `pop` end only the lengths of their
+//! array. A slice made from a link to a sequence, and a copy of a link to one, have its length; an unsigned remainder
+//! is below the divisor. A new growable array is empty and a `push` adds one to the length of its array; assigning a
+//! constant to a local restates the constant lengths relative to it, so that a loop pushing once per round of its
+//! counter keeps `len = counter`. A midpoint `lo + (hi - lo) / 2` of unsigned values lies between them.
 //!
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
@@ -141,28 +139,6 @@ impl Fact {
             _ => None,
         }
     }
-
-    /// Every `u1` local the fact depends on: its [`Fact::condition`] and those of the facts it implies (a join makes
-    /// `Implied { c, .., Cmp { q, .. } }`: it ends when `q` changes as well as when `c` does).
-    fn conditions(&self) -> impl Iterator<Item = Local> + '_ {
-        let mut next = Some(self);
-        std::iter::from_fn(move || {
-            let f = next?;
-            next = match f {
-                Fact::Implied { fact, .. } => Some(&**fact),
-                _ => None,
-            };
-            Some(f.condition())
-        })
-        .flatten()
-    }
-
-    /// Whether the fact mentions the place `p`: a value read from a place that overlaps it, or a `u1` local that
-    /// is (a part of) it among its [`Fact::conditions`].
-    fn mentions(&self, p: &Place) -> bool {
-        self.vals().iter().any(|v| v.place().is_some_and(|q| q.may_overlap(p)))
-            || self.conditions().any(|c| Place::local(c).may_overlap(p))
-    }
 }
 
 /// The facts known at a point (ordered: see the determinism note of the module).
@@ -218,8 +194,6 @@ pub(crate) struct Facts<'r> {
     pub body: &'r Body,
     /// locals that a `mut` link or raw address is taken of: they may change through links
     addressed: HashSet<Local>,
-    /// locals that any link or raw address is taken of: links may read them
-    linked: HashSet<Local>,
     /// what may change the lengths of the body's sequences (the rules of the bounds analysis)
     lengths: Lengths<'r>,
     /// the midpoints of unsigned values the body computes
@@ -234,8 +208,7 @@ impl<'r> Facts<'r> {
         Facts {
             rel,
             body,
-            addressed: rel.writable_through_links(body),
-            linked: body.addressed_locals(),
+            addressed: body.writable_through_links(),
             lengths: Lengths::new(rel, body),
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
@@ -352,7 +325,7 @@ impl<'r> Facts<'r> {
     /// Whether the value at `p` may change without an assignment naming its place: through links, by callees or
     /// other threads.
     fn volatile(&self, p: &Place) -> bool {
-        p.global.is_some() || self.lengths.through_pointer(p) || self.addressed.contains(&p.local) || self.smu(p)
+        p.global.is_some() || p.has_deref() || self.addressed.contains(&p.local) || self.smu(p)
     }
 
     /// Whether the length of the sequence at `p` may change without an assignment naming its place: the volatile
@@ -362,66 +335,23 @@ impl<'r> Facts<'r> {
         self.lengths.volatile(p) || self.addressed.contains(&p.local) || self.smu(p)
     }
 
-    /// Whether links may point to (a part of) the storage of `p`, which is not reached through a dereference: a
-    /// global, a local that a link (shared or `mut`), a slice of its array or a raw address is taken of, or
-    /// shared-mutable storage.
-    fn linkable(&self, p: &Place) -> bool {
-        p.global.is_some() || self.linked.contains(&p.local) || self.smu(p)
-    }
-
     /// Whether `p` lies in a shared-mutable local.
     fn smu(&self, p: &Place) -> bool {
         p.global.is_none() && self.body.locals.get(p.local.0 as usize).is_some_and(|d| d.smu)
     }
 
     /// A write to (or a move out of) the place `p`. A write into an element leaves the length of the sequence as it
-    /// is; a write through a link of a value without sequences, links or owners in it changes no length. A direct
-    /// write to a global or a local whose address is taken (also by a shared link) also ends the values and lengths
-    /// read through links that it may reach ([`TypeRel::write_may_reach`]): the link may lead to the written place.
+    /// is; a write through a link of a value without sequences, links or owners in it changes no length.
     pub fn write(&self, s: &mut State, p: &Place) {
         let p = self.normalize(s, p);
-        self.kill_written(s, &p, &|_| false);
-    }
-
-    /// Kills the facts that a write to the (normalized) place `p` may invalidate, except those about the values
-    /// `kept` selects (the values the caller restates for the new value itself): the values and lengths at places
-    /// that overlap `p` or that a link with an unknown target may reach it by ([`Facts::overwritten_by`]), and for
-    /// a write through a dereference the facts that code reaching the body's storage through links may invalidate.
-    fn kill_written(&self, s: &mut State, p: &Place, kept: &dyn Fn(&Val) -> bool) {
-        // (a write through a link leaves the links on the way, and the conditions, untouched)
-        let local = (p.global.is_none() && !p.has_deref()).then_some(p.local);
-        let overwritten = self.overwritten_by(p);
-        kill(s, &|v| !kept(v) && overwritten(v), &|l| Some(l) == local);
-        if self.lengths.through_pointer(p) {
-            let aliased = self.aliased_dead(self.lengths.write_may_resize(p));
-            kill(s, &|v| !kept(v) && aliased(v), &|l| self.addressed.contains(&l));
-        }
-    }
-
-    /// Whether a write to the (normalized) place `p` may change the value `v`, which is not read through `p`'s own
-    /// storage but overlaps it, or reaches it: [`Facts::kill_written`] ends the facts about such values; facts that
-    /// describe the new value at `p` by the values before the write must not mention them.
-    fn changed_by_write(&self, p: &Place) -> impl Fn(&Val) -> bool + '_ {
-        let overwritten = self.overwritten_by(p);
-        let aliased = self.lengths.through_pointer(p).then(|| self.aliased_dead(self.lengths.write_may_resize(p)));
-        move |v| overwritten(v) || aliased.as_ref().is_some_and(|dead| dead(v))
-    }
-
-    /// The values a write to the (normalized) place `p` may overwrite directly: those at places that overlap it
-    /// ([`overlaps_storage`]), and — for a direct write to storage that links may point to (a global, a local whose
-    /// address is taken, also by a shared link) — those that a link with an unknown target reads
-    /// ([`TypeRel::write_may_reach`]): `*r` of a link `r` returned by a call may be the written place.
-    fn overwritten_by(&self, p: &Place) -> impl Fn(&Val) -> bool + '_ {
-        let written = (!p.has_deref() && self.linkable(p)).then(|| self.rel.place_ty(&self.body.locals, p));
-        let p = p.clone();
-        move |v: &Val| {
-            let reached = |q: &Place| {
-                written.is_some_and(|w| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w)))
-            };
-            match v {
-                Val::Len(q) => replaces(&p, q) || reached(q),
-                v => v.place().is_some_and(|q| overlaps_storage(q, &p) || reached(q)),
-            }
+        let local = p.global.is_none().then_some(p.local);
+        let overwritten = |v: &Val| match v {
+            Val::Len(q) => replaces(&p, q),
+            v => v.place().is_some_and(|q| q.may_overlap(&p)),
+        };
+        kill(s, &overwritten, &|l| Some(l) == local);
+        if p.has_deref() {
+            self.kill_aliased(s, self.lengths.write_may_resize(&p));
         }
     }
 
@@ -433,16 +363,11 @@ impl<'r> Facts<'r> {
     /// Kills the facts that code reaching the body's storage through links may invalidate: the volatile values and,
     /// if `lengths`, the volatile lengths.
     fn kill_aliased(&self, s: &mut State, lengths: bool) {
-        kill(s, &self.aliased_dead(lengths), &|l| self.addressed.contains(&l));
-    }
-
-    /// The values that code reaching the body's storage through links may change: the volatile values and, if
-    /// `lengths`, the volatile lengths.
-    fn aliased_dead(&self, lengths: bool) -> impl Fn(&Val) -> bool + '_ {
-        move |v: &Val| match v {
+        let dead = |v: &Val| match v {
             Val::Len(q) => lengths && self.volatile_length(q),
             v => v.place().is_some_and(|q| self.volatile(q)),
-        }
+        };
+        kill(s, &dead, &|l| self.addressed.contains(&l));
     }
 
     pub fn statement(&self, s: &mut State, st: &StatementKind) {
@@ -488,22 +413,7 @@ impl<'r> Facts<'r> {
         let mut generated = if reads_old { Vec::new() } else { self.generated(s, dest, rv) };
         generated.extend(self.midpoint_facts(s, dest, rv));
         self.write(s, dest);
-        s.extend(self.about_new_value(&target, generated));
-    }
-
-    /// The facts `generated` about the new value at the (normalized) place `target`, computed from the state before
-    /// the write, without those that also mention a value the write may change (other than the parts of `target`
-    /// itself): they speak of its old value. (`b = *l + 1` where `l` may point to `b`: `*l` is the new `b`, not the
-    /// old one; `Same` facts are renamed to a value that stays where they can, as in [`kill`].)
-    fn about_new_value(&self, target: &Place, generated: Vec<Fact>) -> Vec<Fact> {
-        if generated.is_empty() {
-            return generated;
-        }
-        let changed = self.changed_by_write(target);
-        let dead = |v: &Val| !v.place().is_some_and(|q| q.starts_with(target)) && changed(v);
-        let mut facts: State = generated.into_iter().collect();
-        kill(&mut facts, &dead, &|_| false);
-        facts.into_iter().collect()
+        s.extend(generated);
     }
 
     /// `k` if `rv` is `target + k` or `target - k` (integers; `x += 1`, `p.n = p.n - 2`).
@@ -519,34 +429,27 @@ impl<'r> Facts<'r> {
     }
 
     /// `target = target + k`: the facts about the old value hold for the new one shifted by `k` (orders shift,
-    /// copies become exact differences); differences and comparisons end. Everything else the write may change ends
-    /// first, as for any write ([`Facts::kill_written`]): the values that overlap `target`, those a link with an
-    /// unknown target may read it by, and for a write through a link the values reached through links. A fact
-    /// relating `target` to such a value (`*l == b`, then `b += 1` where `l` may point to `b`) is renamed to
-    /// `target` where the value is the same as it, and ends otherwise; shifted, it would relate the new value to
-    /// the value that changed with it.
+    /// copies become exact differences); differences and comparisons end.
     fn shift(&self, s: &mut State, target: &Place, k: i128) {
         let v = Val::At(target.clone());
-        self.kill_written(s, target, &|x| *x == v);
-        let condition = |f: &Fact| f.conditions().any(|c| Some(c) == target.whole_local());
+        let condition = |f: &Fact| f.condition().is_some_and(|c| Some(c) == target.whole_local());
         let about = take_about(s, &v, &condition);
+        if target.has_deref() {
+            self.kill_volatile(s);
+        }
         s.extend(shifted(about, &v, k));
     }
 
     /// `push` / `pop` (`resize`): the facts about the lengths it may change end ([`Lengths::resized`]), except that a
     /// `push` adds one to the length of its array (`len(v) = i` becomes `len(v) = i + 1`).
-    /// The other lengths it may change end first (renamed to the array's own length where they are the same as
-    /// it), so that no shifted fact relates the new length to a length that changed with it (`len(*r) == len(v)`
-    /// where `r` may point to `v`).
     fn resize(&self, s: &mut State, resize: &Resize, push: bool) {
-        let resized = |v: &Val| matches!(v, Val::Len(q) if self.lengths.resized(resize, q));
-        match resize.buffer().and_then(|b| self.len_val(s, b)) {
-            Some(len) if push => {
-                kill(s, &|v| *v != len && resized(v), &|_| false);
-                let about = take_about(s, &len, &|_| false);
-                s.extend(shifted(about, &len, 1));
-            }
-            _ => kill(s, &resized, &|_| false),
+        let grown = match resize.buffer().and_then(|b| self.len_val(s, b)) {
+            Some(len) if push => Some((take_about(s, &len, &|_| false), len)),
+            _ => None,
+        };
+        kill(s, &|v| matches!(v, Val::Len(q) if self.lengths.resized(resize, q)), &|_| false);
+        if let Some((about, len)) = grown {
+            s.extend(shifted(about, &len, 1));
         }
     }
 
@@ -612,11 +515,11 @@ impl<'r> Facts<'r> {
                         .map(|n| Fact::Cmp { c, op: n, a: a.clone(), b: b.clone(), float: *float }),
                     _ => None,
                 };
-                // (a fact that mentions `c`, as a value or as the condition of an implied fact, speaks of its old
-                // value: after `t := b == true`, `b = !t` would state that `b` holds `b != true`, a contradiction
-                // from which everything follows)
+                // (a fact that mentions `c` speaks of its old value: after `t := b == true`, `b = !t` would state
+                // that `b` holds `b != true`, a contradiction from which everything follows)
+                let about_c = |f: &Fact| f.vals().iter().any(|v| v.place().is_some_and(|p| p.may_overlap(dest)));
                 s.iter()
-                    .filter(|f| !f.mentions(dest))
+                    .filter(|f| !about_c(f))
                     .filter_map(|f| match f {
                         Fact::Implied { c: x, value, fact } if *x == q => {
                             let fact = if fact.condition() == Some(q) { negation(fact)? } else { (**fact).clone() };
@@ -824,16 +727,6 @@ fn axioms(rel: &TypeRel, body: &Body) -> Vec<(Place, CondExpr<Place>)> {
         .collect()
 }
 
-/// Whether a write to `p` overwrites the value at `q` as a place that overlaps it ([`Place::may_overlap`]): `q` lies
-/// in `p`, or contains it in its own storage. A place on the way to `p` that a link leads on from (`l` for `p = *l`,
-/// `s.l` for `p = (*s.l).n`) keeps its value: the link is not written. (A link can point into the storage it lies in
-/// only where a `mut` link or raw address of that storage is taken, which makes the values in it volatile: a write
-/// through a link ends them ([`Facts::kill_written`]).)
-fn overlaps_storage(q: &Place, p: &Place) -> bool {
-    let rest = p.projection.get(q.projection.len()..).unwrap_or_default();
-    q.may_overlap(p) && !rest.contains(&Projection::Deref)
-}
-
 /// Kills the facts about the values that may change (`dead`) and those depending on the locals that may change
 /// (`dead_local`: link targets, conditions). A fact about a value that is the same as one that does not change is
 /// kept as a fact about that one: it held for both before, and the other one keeps its value.
@@ -861,7 +754,7 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
             Fact::Implied { fact, .. } => stale(fact),
             f => stale(f),
         };
-        !points && !f.conditions().any(dead_local) && !f.vals().into_iter().any(dead)
+        !points && !f.condition().is_some_and(dead_local) && !f.vals().into_iter().any(dead)
     };
     *s = s.iter().map(|f| f.map_vals(&renamed)).filter(|f| survives(f) && !matches!(f, Fact::Same(a, b) if a == b)).collect();
 }

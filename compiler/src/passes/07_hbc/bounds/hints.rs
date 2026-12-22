@@ -127,9 +127,8 @@ impl<'b, 'r> Hints<'b, 'r> {
                 ),
                 _ => false,
             };
-            let write = bb.statements.iter().any(|st| match &st.kind {
-                StatementKind::Assign(dest, _) => lengths.through_pointer(dest) && lengths.write_may_resize(dest),
-                _ => false,
+            let write = bb.statements.iter().any(|st| {
+                matches!(&st.kind, StatementKind::Assign(dest, _) if dest.has_deref() && lengths.write_may_resize(dest))
             });
             call || write
         })

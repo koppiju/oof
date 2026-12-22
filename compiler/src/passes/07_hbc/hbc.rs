@@ -29,7 +29,6 @@
 //! | [`midpoint`] | midpoints `lo + (hi - lo) / 2` and `(lo + hi) / 2` of unsigned values (for `bounds`, `conditions`) |
 //! | [`resizes`] | length effect summaries: the array types each function may resize for its callers |
 //! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
-//! | [`shared_writes`] | the functions that may write through shared links (unsafe casts to `#mut`) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`assumptions`] | `S` (the checks of `assume` statements: proven if the condition is known to be true) |
 //! | [`facts`] | `L`, `R`, `A`, `D` proven by an earlier test or check of the same predicate (`assume unlinked(x)`) |
@@ -98,7 +97,6 @@ pub(crate) mod resizes;
 pub(crate) mod ranges;
 pub(crate) mod release_order;
 pub(crate) mod returned_links;
-pub(crate) mod shared_writes;
 pub mod stack;
 pub(crate) mod subsumption;
 pub(crate) mod summaries;
@@ -202,7 +200,6 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let tcx = TyCx { program, typed };
     let rel = TypeRel::new(&tcx);
     rel.set_resizes(resizes::summaries(&rel, &mir.bodies));
-    rel.set_shared_writes(shared_writes::SharedWrites::of_program(&rel, &mir.bodies));
     // static obligations hold in every mode
     let failure_free = feasibility::failure_free(&rel, &mir.bodies);
     let mut diags = emptiness::check(&rel, program, &mir.bodies, &failure_free);

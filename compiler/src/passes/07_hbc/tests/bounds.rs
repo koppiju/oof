@@ -46,20 +46,6 @@ fn bounds_last_element_after_push() {
     assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
 }
 
-/// A `pop` of an array in a local that links point into shortens the array read through a link with an unknown
-/// target (`r := idv(&mut v)`): the index into `*r` keeps its check; the array's own last element stays proven.
-#[test]
-fn bounds_pop_through_the_array_reaches_links_to_it() {
-    let idv = "&mut [u8] idv(&mut [u8] p) { p }\n";
-    let o = run(&format!(
-        "{idv}u8 f() {{ mut v := new [u8]\n v.push(1)\n r := idv(&mut v)\n \
-         if 0 < (*r).len {{ discard v.pop()\n return (*r)[0] }}\n 0 }}\n\
-         u8 g() {{ mut v := new [u8]\n v.push(1)\n r := idv(&mut v)\n v.push(2)\n v[v.len - 1] }}\nu8 main() {{ 0 }}"
-    ));
-    assert_eq!(o.reasons("f", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
-    assert!(o.all_proven("g", RtKind::BoundsCheck));
-}
-
 #[test]
 fn bounds_loop_over_other_sequence_stays() {
     let o = run("i32 f([]i32 a, []i32 b) { mut s := 0\n for i in 0..a.len { s += b[i] }\n s }\nu8 main() { 0 }");
@@ -81,25 +67,6 @@ fn bounds_index_changed_through_a_link_stays() {
     assert!(run(no_write).all_proven("main", RtKind::BoundsCheck));
 }
 
-
-/// A slice of an array stored in a local points into the local's storage like a link: a write through the slice (an
-/// element of a slice is named without a dereference) or a call given the slice changes the array.
-#[test]
-fn bounds_array_changed_through_a_slice_stays() {
-    let write = "u8 main() { mut a := [0usize, 0]\n []mut usize s = a[..]\n v := new [1, 2]\n \
-                 if a[0] < v.len { s[0] = 9\n x := v[a[0]] }\n 0 }";
-    let index = vec![ReasonKind::DynamicIndex];
-    assert_eq!(run(write).reasons("main", RtKind::BoundsCheck), [index.clone(), index.clone()].concat());
-    let call = "u0 zap([]mut usize s) { s[0] = 9 }\n\
-                u8 main() { mut a := [0usize, 0]\n v := new [1, 2]\n \
-                if a[0] < v.len { zap(a[..])\n x := v[a[0]] }\n 0 }";
-    assert_eq!(run(call).reasons("main", RtKind::BoundsCheck), index);
-    // without the slice the array changes only by writes naming it
-    let none = "u0 zap([]mut usize s) { s[0] = 9 }\n\
-                u8 main() { mut a := [0usize, 0]\n v := new [1, 2]\n mut b := [0usize]\n \
-                if a[0] < v.len { zap(b[..])\n x := v[a[0]] }\n 0 }";
-    assert!(run(none).all_proven("main", RtKind::BoundsCheck));
-}
 
 /// The length of a slice is part of its value: a callee given a link to a slice local may overwrite it with a
 /// shorter one, which ends what is known about its length; one that writes no slice keeps it.
@@ -414,103 +381,6 @@ fn length_summaries_of_callees() {
     }
     for g in ends {
         assert_eq!(run(&program(g)).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex], "{g}");
-    }
-}
-
-/// A length read through a link with an unknown target (`r := id(&mut s.m)`), or through a slice of a local's array,
-/// ends at a direct write that replaces something on the way to it: the handle of a growable array it is an element
-/// of (`s = S(..)` for `(*r)[i]`: the inner arrays are not stored inline in the `[[u64]]` that `S` holds), a slice it
-/// is an element of (`s = H(b[..])` for `(*r).sl[i]`), or the element itself where the slice is the first step
-/// away from the local (`a[0] = ..` for `sl[i]`, and for the link `sl[i]` of `(*sl[i])`). A write of a value that
-/// holds none of them (`n = 7`, with a link to `n`) keeps the length.
-#[test]
-fn lengths_behind_links_end_at_writes_replacing_an_array_or_slice_on_the_way() {
-    let idn = "&mut u64 idn(&mut u64 n) { n }\n";
-    let in_struct = "struct S([[u64]] m)\n&mut [[u64]] id(&mut [[u64]] m) { m }\n\
-                     u64 f(usize i, usize j, mut u64 n) { mut s := S(new [new [1u64, 2, 3]])\n r := id(&mut s.m)\n \
-                     k := idn(&mut n)\n if i < r.len { if j < r[i].len { WRITE\n return r[i][j] + *k } }\n 0 }";
-    let in_elements = "struct W([u64] idx)\nstruct S([W] ws)\n&mut [W] id(&mut [W] w) { w }\n\
-                       u64 f(usize i, usize j, mut u64 n) { mut s := S(new [W(new [1u64, 2, 3])])\n \
-                       r := id(&mut s.ws)\n k := idn(&mut n)\n \
-                       if i < r.len { if j < r[i].idx.len { WRITE\n return r[i].idx[j] + *k } }\n 0 }";
-    let in_slice = "struct H([]mut [u64] sl)\n&mut H id(&mut H h) { h }\n\
-                    u64 f(usize i, usize j, mut u64 n) { mut a := [new [1u64, 2, 3]]\n mut b := [new [7u64]]\n \
-                    mut s := H(a[..])\n r := id(&mut s)\n k := idn(&mut n)\n \
-                    if i < r.sl.len { if j < r.sl[i].len { WRITE\n return r.sl[i][j] + *k } }\n 0 }";
-    let of_slice = "u64 f(usize i, usize j, mut u64 n) { mut a := [new [1u64, 2, 3], new [1u64]]\n \
-                    []mut [u64] sl = a[..]\n k := idn(&mut n)\n \
-                    if i < sl.len { if j < sl[i].len { WRITE\n return sl[i][j] + *k } }\n 0 }";
-    let links_of_slice = "u64 f(usize i, usize j, mut u64 n) { mut x := new [1u64, 2, 3]\n mut y := new [7u64]\n \
-                          mut a := [&mut x]\n []mut &mut [u64] sl = a[..]\n k := idn(&mut n)\n \
-                          if i < sl.len { if j < sl[i].len { WRITE\n return sl[i][j] + *k } }\n 0 }";
-    // (the checks that stay after the write: the index into the replaced sequence, and the one into the outer
-    // sequence where the write replaces that as well)
-    let cases = [
-        (in_struct, "s = S(new [new [7u64]])", 2),
-        (in_elements, "s = S(new [W(new [7u64])])", 2),
-        (in_slice, "s = H(b[..])", 2),
-        (of_slice, "a[0] = new [7u64]", 1),
-        (links_of_slice, "a[0] = &mut y", 1),
-    ];
-    for (src, write, checks) in cases {
-        let src = format!("{idn}{src}\nu8 main() {{ 0 }}");
-        assert!(run(&src.replace("WRITE", "n = 7")).all_proven("f", RtKind::BoundsCheck), "{src}");
-        let o = run(&src.replace("WRITE", write));
-        let residual = o.verdicts("f", RtKind::BoundsCheck).into_iter().filter(|v| *v != Verdict::Proven).count();
-        assert_eq!(residual, checks, "{src}");
-    }
-}
-
-/// The type of a place read through a raw pointer says nothing about the storage it lies in (a cast may have
-/// changed the pointer's target type, and the pointer still reaches the value it was taken of): a length read
-/// through one ends at every direct write to storage that links may point to, and at every call that writes
-/// through its links, whatever the types written. A write to a variable no link points to, and a call that writes
-/// nothing of its callers, keep it.
-#[test]
-fn lengths_behind_raw_pointers_end_at_writes_of_any_type() {
-    let types = "struct A([[u64]] m)\nstruct B([[i64]] m)\nu0 reset(&mut A a) { *a = A(new [new [7u64]]) }\n\
-                 u0 keep(&mut A a) { }\n";
-    let direct = "i64 f(usize i, usize j, mut u64 n) { mut s := A(new [new [1u64, 2, 3]])\n \
-                  rp := (&mut s as #mut A) as #mut B\n \
-                  unsafe { if i < (*rp).m.len { if j < (*rp).m[i].len { WRITE\n return (*rp).m[i][j] } } }\n 0 }";
-    let call = "i64 f(#mut B rp, &mut A a, usize i, usize j) { \
-                unsafe { if i < (*rp).m.len { if j < (*rp).m[i].len { WRITE\n return (*rp).m[i][j] } } }\n 0 }";
-    for (src, kept, write) in [(direct, "n = 7", "s = A(new [new [7u64]])"), (call, "keep(a)", "reset(a)")] {
-        let src = format!("{types}{src}\nu8 main() {{ 0 }}");
-        assert!(run(&src.replace("WRITE", kept)).all_proven("f", RtKind::BoundsCheck), "{src}");
-        let o = run(&src.replace("WRITE", write));
-        let residual = o.verdicts("f", RtKind::BoundsCheck).into_iter().filter(|v| *v != Verdict::Proven).count();
-        assert_eq!(residual, 2, "{src}");
-    }
-}
-
-/// A slice of a growable array in a local (`sl := v[..]`) points into the elements that the local names as its own
-/// parts (`v[i]`): a write through the slice, in the function or in a callee given the slice, ends what is known
-/// about the elements, and a write to an element ends what is known about the places read through the slice.
-/// Without the write, each index is proven.
-#[test]
-fn slices_of_growable_arrays_alias_the_elements_of_the_local() {
-    let zap = "u0 zap([]mut [u64] s) { s[0] = new [7u64] }\nu0 look([]mut [u64] s) { }\n";
-    let through_slice = "u64 f(usize i, usize j) { mut v := new [new [1u64, 2, 3], new [1u64]]\n \
-                         []mut [u64] sl = v[..]\n if i < v.len { if j < v[i].len { WRITE\n return v[i][j] } }\n 0 }";
-    let to_element = "u64 f(usize i, usize j) { mut v := new [new [1u64, 2, 3], new [1u64]]\n \
-                      []mut [u64] sl = v[..]\n if i < sl.len { if j < sl[i].len { WRITE\n return sl[i][j] } }\n 0 }";
-    let values = "u64 f(usize i) { mut v := new [3usize, 1]\n w := new [1u64, 2, 3, 4]\n []mut usize sl = v[..]\n \
-                  if i < v.len { if v[i] < w.len { WRITE\n return w[v[i]] } }\n 0 }";
-    let in_callee = "u64 f(usize i, usize j) { mut v := new [new [1u64, 2, 3], new [1u64]]\n \
-                     if i < v.len { if j < v[i].len { WRITE\n return v[i][j] } }\n 0 }";
-    let cases = [
-        (through_slice, "discard sl.len", "sl[0] = new [7u64]"),
-        (through_slice, "look(sl)", "zap(sl)"),
-        (to_element, "discard v.len", "v[0] = new [7u64]"),
-        (values, "discard sl.len", "sl[0] = 100"),
-        (in_callee, "look(v[..])", "zap(v[..])"),
-    ];
-    for (src, kept, write) in cases {
-        let src = format!("{zap}{src}\nu8 main() {{ 0 }}");
-        assert!(run(&src.replace("WRITE", kept)).all_proven("f", RtKind::BoundsCheck), "{src}\n{kept}");
-        let o = run(&src.replace("WRITE", write));
-        assert!(!o.all_proven("f", RtKind::BoundsCheck), "{src}\n{write}");
     }
 }
 

@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::datastructures::ir::mir::{Body, Local, LocalDecl, Place, Projection};
+use crate::datastructures::ir::mir::{Body, LocalDecl, Place, Projection};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
@@ -96,8 +96,6 @@ pub(crate) struct TypeRel<'a> {
     escaping: std::cell::RefCell<Option<HashSet<DefId>>>,
     /// what each function may change of its callers' array lengths (`resizes`); `None` before they are computed
     resizes: std::cell::RefCell<Option<super::resizes::Summaries>>,
-    /// the functions that may write through shared links (`shared_writes`); `None` before they are computed
-    shared_writes: std::cell::RefCell<Option<super::shared_writes::SharedWrites>>,
 }
 
 impl<'a> TypeRel<'a> {
@@ -149,7 +147,6 @@ impl<'a> TypeRel<'a> {
             owned_buffers,
             escaping: Default::default(),
             resizes: Default::default(),
-            shared_writes: Default::default(),
         }
     }
 
@@ -167,38 +164,16 @@ impl<'a> TypeRel<'a> {
         *self.escaping.borrow_mut() = Some(escaping);
     }
 
-    /// Records the functions that may write through shared links ([`super::shared_writes`]).
-    pub fn set_shared_writes(&self, writes: super::shared_writes::SharedWrites) {
-        *self.shared_writes.borrow_mut() = Some(writes);
-    }
-
-    /// The locals of `body` that may change through links without an assignment naming them
-    /// ([`super::shared_writes::SharedWrites::writable`]); before the writers are known, every local a link, slice or
-    /// raw address is taken of.
-    pub fn writable_through_links(&self, body: &Body) -> HashSet<Local> {
-        match &*self.shared_writes.borrow() {
-            Some(writes) => writes.writable(body),
-            None => body.addressed_locals(),
-        }
-    }
-
     /// Records the length effect summaries of the functions ([`super::resizes`]).
     pub fn set_resizes(&self, summaries: super::resizes::Summaries) {
         *self.resizes.borrow_mut() = Some(summaries);
     }
 
-    /// Whether a call of `f` keeps the length of the caller's sequence at `q`, reached through a pointer or not
-    /// (`through_pointer`, [`super::lengths::Lengths::through_pointer`]): `f`'s summary is known and does not change
-    /// it. A place read through a raw pointer is kept only if `f` changes no length of its callers: the summary tells
-    /// the types `f` resizes, and the type of such a place need not be that of its storage
-    /// ([`Self::through_raw_pointer`]).
-    pub fn call_keeps_length(&self, f: DefId, through_pointer: bool, locals: &[LocalDecl], q: &Place) -> bool {
+    /// Whether a call of `f` keeps the length of the caller's sequence at `q` (of type `ty`): `f`'s summary is known
+    /// and does not change it.
+    pub fn call_keeps_length(&self, f: DefId, q: &Place, ty: Option<TyId>) -> bool {
         let summaries = self.resizes.borrow();
-        let keeps = |r: &super::resizes::Resizes| match self.through_raw_pointer(locals, q) {
-            true => r.is_empty(),
-            false => r.keeps(through_pointer, self.place_ty(locals, q)),
-        };
-        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if keeps(r))
+        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if r.keeps(q, ty))
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {
@@ -227,78 +202,14 @@ impl<'a> TypeRel<'a> {
         self.contents(r).0
     }
 
-    /// The type of the storage that a link with target type `u` points to: `T` for `smu T`.
-    ///
-    /// A `smu` variable is a local of type `T`, while a link to it has the target type `smu T` (and so has an object
-    /// owned through `*smu T`, a root of type `smu T`). So a link to a `smu T` is taken as a link to the `T` in it,
-    /// which lies inline in all of these roots.
-    pub fn linked_storage(&self, u: TyId) -> TyId {
-        match self.kind(u) {
-            TyKind::Smu(inner) => self.linked_storage(*inner),
-            _ => u,
-        }
-    }
-
     /// Whether a value of type `u` can be stored inline in a root of type `r`.
     pub fn inline_in(&self, u: TyId, r: TyId) -> bool {
-        let u = self.linked_storage(u);
         let (set, g) = self.contents(r);
         g || set.contains(&u)
     }
 
-    /// Whether a write to a place of type `w` that is not reached through a pointer (a part of a local or a global,
-    /// or of the elements of a growable array stored there) may change what is read at `q` through a pointer whose
-    /// target is not known: the value (or length) at `q`, or what a later step of `q` is found through.
-    ///
-    /// `q` leaves the storage of its base at its first dereference or index into a slice: from there on its parts
-    /// lie in storage that may be the written one. The write changes what `q` reads if it overlaps `q` itself or
-    /// a part of `q` that a later step leaves again: a link, owner or raw pointer it dereferences, a slice it
-    /// indexes, or the handle of a growable array it indexes (the elements are not stored inline in the handle, so
-    /// a write of a struct holding `[[u64]]` replaces the inner arrays without overlapping them: it overlaps the
-    /// handle on the way). A part may lie in the written value (its type is stored inline in `w`, for `[E]` also in
-    /// the elements) or contain it (`w` is stored inline in its type). The parts before the first such step are
-    /// parts of the base (or of the elements of its growable arrays, which only a place of the same base names),
-    /// which the write changes only if it overlaps them as a place (the caller's check). Unknown types may be
-    /// reached, and so may every place read through a raw pointer ([`Self::through_raw_pointer`]): its type says
-    /// nothing about the storage it lies in.
-    pub fn write_may_reach(&self, locals: &[LocalDecl], q: &Place, w: TyId) -> bool {
-        let len = q.projection.len();
-        let part = |k: usize| Place { projection: q.projection[..k].to_vec(), ..q.clone() };
-        let indexes = |k: usize, sequence: &dyn Fn(&TyKind) -> bool| {
-            matches!(q.projection[k], Projection::Index(_) | Projection::ConstIndex(_))
-                && self.place_ty(locals, &part(k)).is_none_or(|t| sequence(self.kind(t)))
-        };
-        let follows_pointer =
-            |k: usize| q.projection[k] == Projection::Deref || indexes(k, &|s| matches!(s, TyKind::Slice { .. }));
-        let leaves_storage = |k: usize| follows_pointer(k) || indexes(k, &|s| matches!(s, TyKind::Buffer(_)));
-        let Some(first) = (0..len).find(|k| follows_pointer(*k)) else { return false };
-        if self.through_raw_pointer(locals, q) {
-            return true;
-        }
-        let overlaps = |t: TyId| {
-            let (inside, generic) = (&self.inline[t.0 as usize], self.generic[t.0 as usize]);
-            self.inline_in(t, w) || generic || inside.contains(&w)
-        };
-        let mut read = (first + 1..=len).filter(|k| *k == len || leaves_storage(*k));
-        read.any(|k| self.place_ty(locals, &part(k)).is_none_or(overlaps))
-    }
-
-    /// Whether the place `p` is reached through a dereference of a raw pointer. The type of such a place need not be
-    /// the type of the value it lies in (a pointer cast reinterprets it, `p as #mut u8`; unsafe code may let the
-    /// pointer reach the value it was taken of, whatever type the cast gives it).
-    pub fn through_raw_pointer(&self, locals: &[LocalDecl], p: &Place) -> bool {
-        p.projection.iter().enumerate().any(|(k, step)| {
-            *step == Projection::Deref && {
-                let prefix = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
-                self.place_ty(locals, &prefix).is_none_or(|t| matches!(self.kind(t), TyKind::Raw { .. }))
-            }
-        })
-    }
-
-    /// All root types a link to a value of type `u` may point into (for shared-mutable storage: those of the
-    /// value in it, [`Self::linked_storage`]).
+    /// All root types a link to a value of type `u` may point into.
     pub fn containers(&self, u: TyId) -> TySet {
-        let u = self.linked_storage(u);
         if let Some(s) = self.containers.borrow().get(&u) {
             return s.clone();
         }
