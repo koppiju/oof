@@ -1,0 +1,74 @@
+//! The MIR interpreter (D238, D-2026-12-22e): runs a program without a C compiler, from the final MIR the code
+//! generator would translate (after hybrid borrow checking). `oofc run --interpret` uses it, and the WebAssembly
+//! build (the website's playground) always does. Later the same engine evaluates `@const` functions during
+//! compilation (D238).
+//!
+//! An engine, not a pipeline pass: it consumes the output of the pipeline ([`Checked`]) and produces the program's
+//! behaviour. In short:
+//!
+//! - **Memory** (`memory.rs`): allocations of bytes and 64-bit addresses that carry their allocation, so an access
+//!   outside of an object or into a freed one is detected and reported as undefined behaviour.
+//! - **Layouts** (`layout.rs`): those of a native build, from the code generator's layout computation, so `sizeof`,
+//!   offsets and the encodings of optionals and enums are the target's.
+//! - **Evaluation** (`eval/`): statements, rvalues and terminators on an explicit call stack; checked arithmetic,
+//!   runtime checks and panics with the native messages and exit status.
+//! - **Host** (`host/`): the console, the command-line arguments and the externs of liboof the interpreter
+//!   implements; every other extern panics as not available.
+//! - **Limits** (`limits.rs`): steps, stack and heap; a run never hangs.
+//!
+//! Unit 1 (preview, 0.0.17) runs single-threaded programs without link counting; what it does not support yet stops
+//! the run with a clear message ([`Stop::Unsupported`]).
+
+mod eval;
+pub mod host;
+mod layout;
+pub mod limits;
+pub mod memory;
+mod values;
+
+pub use self::host::{Captured, Console, Host, Stream};
+pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop};
+
+use crate::driver::Checked;
+use crate::passes::codegen::{Cx, Diagnostics};
+
+/// What a run is given besides the program.
+#[derive(Debug, Clone, Default)]
+pub struct Config {
+    pub limits: Limits,
+    /// the command-line arguments, the program's name first
+    pub args: Vec<String>,
+}
+
+/// How a run ended, with the steps it executed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// `Ok(status)`: `main` returned (or the program exited) with the status; `Err`: it stopped otherwise
+    pub result: Result<i32, Stop>,
+    pub steps: u64,
+}
+
+impl Outcome {
+    /// The exit status of a process that runs the program this way.
+    pub fn exit_code(&self) -> i32 {
+        match &self.result {
+            Ok(status) => *status,
+            Err(stop) => stop.exit_code(),
+        }
+    }
+}
+
+/// Runs the checked program `checked` (from `driver::check`), writing its output to `host`.
+pub fn run(checked: &Checked, config: &Config, host: &mut dyn Host) -> Outcome {
+    let Checked { program, typed, mir, hbc, .. } = checked;
+    let diagnostics = Diagnostics { stack: &hbc.stack, error_traces: false };
+    let plans = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
+    let cx = Cx::prepared(program, typed, &mir.bodies, plans, diagnostics);
+    let layouts = layout::TypeLayouts::new(cx);
+    let mut machine = eval::Machine::new(program, typed, &mir.bodies, layouts, host, config);
+    let result = match machine.run_program() {
+        Err(Stop::Exit(status)) => Ok(status),
+        other => other,
+    };
+    Outcome { result, steps: machine.steps() }
+}

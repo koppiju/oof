@@ -1,0 +1,126 @@
+//! The host layer: what an interpreted program sees of the system, in place of the C runtime's ports and liboof's
+//! system abstraction layer (`oofsal_*`, `oofrt_*`, `oofport_*` externs, `externs.rs`).
+//!
+//! Unit 1 offers the console (standard input, output and error), the command-line arguments and the heap of the
+//! port (`oofport_alloc`, ...); text buffers of formatted output live here too. Every other extern of liboof panics
+//! as "not available when interpreting", and a user's own `extern "C"` function as foreign code that cannot run in
+//! the interpreter.
+
+mod externs;
+
+use std::io::Write as _;
+
+use crate::utils::fx_hash::FxHashMap;
+
+/// An output stream of the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Where an interpreted program's output goes.
+pub trait Host {
+    /// Writes `bytes` to the stream. Output errors are ignored, as the runtime's `print` ignores them.
+    fn write(&mut self, stream: Stream, bytes: &[u8]);
+
+    /// Reads up to `buf.len()` bytes of standard input into `buf`; the number read, 0 at its end.
+    fn read(&mut self, buf: &mut [u8]) -> usize;
+}
+
+/// The process's own console: standard output is buffered and flushed before anything goes to standard error, so
+/// the two keep their order as in a native build (whose runtime flushes the same way).
+pub struct Console {
+    stdout: std::io::BufWriter<std::io::Stdout>,
+}
+
+impl Default for Console {
+    fn default() -> Self {
+        Console { stdout: std::io::BufWriter::new(std::io::stdout()) }
+    }
+}
+
+impl Console {
+    /// Writes what is buffered for standard output.
+    pub fn flush(&mut self) {
+        let _ = self.stdout.flush();
+    }
+}
+
+impl Host for Console {
+    fn write(&mut self, stream: Stream, bytes: &[u8]) {
+        match stream {
+            Stream::Stdout => {
+                let _ = self.stdout.write_all(bytes);
+            }
+            Stream::Stderr => {
+                self.flush();
+                let _ = std::io::stderr().write_all(bytes);
+            }
+        }
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> usize {
+        self.read_stdin(buf)
+    }
+}
+
+impl Console {
+    fn read_stdin(&mut self, buf: &mut [u8]) -> usize {
+        use std::io::Read as _;
+        // a program that asks for input shows its prompt first, as C's stdio does
+        self.flush();
+        std::io::stdin().read(buf).unwrap_or(0)
+    }
+}
+
+impl Drop for Console {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+/// Input given and output kept in memory (tests, the playground).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Captured {
+    /// the standard input not read yet
+    pub stdin: Vec<u8>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl Host for Captured {
+    fn write(&mut self, stream: Stream, bytes: &[u8]) {
+        match stream {
+            Stream::Stdout => self.stdout.extend_from_slice(bytes),
+            Stream::Stderr => self.stderr.extend_from_slice(bytes),
+        }
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> usize {
+        let n = buf.len().min(self.stdin.len());
+        buf[..n].copy_from_slice(&self.stdin[..n]);
+        self.stdin.drain(..n);
+        n
+    }
+}
+
+/// The text buffers of formatted output (`oofrt_text_new`, the sink of `.to_str()`), by the address of their handle.
+#[derive(Debug, Default)]
+pub(crate) struct TextBuffers {
+    texts: FxHashMap<u64, Text>,
+}
+
+/// One text buffer: the text, and the copy of it handed out by `oofrt_text_data` (freed with the buffer).
+#[derive(Debug, Default)]
+struct Text {
+    bytes: Vec<u8>,
+    data: Option<u64>,
+}
+
+impl TextBuffers {
+    /// The text of the buffer with the handle `handle`, to append to.
+    pub(crate) fn get_mut(&mut self, handle: u64) -> Option<&mut Vec<u8>> {
+        self.texts.get_mut(&handle).map(|t| &mut t.bytes)
+    }
+}

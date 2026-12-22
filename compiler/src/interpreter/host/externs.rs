@@ -1,0 +1,135 @@
+//! The externs of liboof that the interpreter implements (the interpreter's sal), and the panic of every other one.
+
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::interpreter::eval::{Machine, OrFault};
+use crate::interpreter::host::{Stream, Text};
+use crate::interpreter::limits::{Run, Stop};
+use crate::interpreter::memory::{Addr, AllocKind};
+use crate::interpreter::values::Val;
+
+impl<'a> Machine<'a> {
+    /// Calls the function without body `def` (an `extern` function) with the argument values `args` at `span`.
+    pub(crate) fn call_extern(&mut self, def: DefId, args: &[Val], span: Span) -> Run<Val> {
+        let name = self.program.def(def).name.clone();
+        let arg = |i: usize| args.get(i).map_or(0, Val::bits);
+        match name.as_str() {
+            "oofrt_text_new" => self.text_new(),
+            "oofrt_text_len" => self.text(arg(0)).map(|t| Val::Scalar(t.bytes.len() as u64)),
+            "oofrt_text_data" => self.text_data(arg(0)),
+            "oofrt_text_free" => self.text_free(arg(0)),
+            "oofport_alloc" | "oofport_zalloc" => self.heap_alloc(arg(0)),
+            "oofport_realloc" => self.heap_realloc(Addr(arg(0)), arg(1)),
+            "oofport_free" => self.heap_free(Addr(arg(0))),
+            "oofrt_console_write" => self.console_write(arg(0), Addr(arg(1)), arg(2)),
+            "oofrt_console_read" => self.console_read(Addr(arg(0)), arg(1)),
+            // the host writes everything it is given, and standard output keeps its order with standard error
+            "oofrt_console_flush" | "oofrt_console_print_error" => Ok(Val::Scalar(0)),
+            // the arguments reach the program through the host, not through `main`'s `argv`
+            "oofsal_set_args" => Ok(Val::Zst),
+            "oofsal_arg_count" => Ok(Val::Scalar(self.args.len() as u64)),
+            "oofsal_arg" => self.arg(arg(0), Addr(arg(1))),
+            "exit" => Err(Stop::Exit(i32::from(arg(0) as u8))),
+            _ if self.is_library(def) => {
+                Err(self.panic_at(&format!("`{name}` is not available when interpreting"), span))
+            }
+            _ => Err(self.panic_at(&format!("foreign code cannot run in the interpreter: `{name}`"), span)),
+        }
+    }
+
+    /// Whether `def` is declared by liboof (not by the program).
+    fn is_library(&self, def: DefId) -> bool {
+        (def.0 as usize) < self.program.defs.len() && self.program.module(self.program.def(def).module).is_library()
+    }
+
+    /// `oofrt_text_new()`: a new, empty text buffer (its handle is a heap object of its own).
+    fn text_new(&mut self) -> Run<Val> {
+        let handle = self.mem.alloc(AllocKind::Heap, 1).or_fault(self)?;
+        self.texts.texts.insert(handle.0, Text::default());
+        Ok(Val::addr(handle))
+    }
+
+    /// The text buffer with the handle `handle`.
+    fn text(&self, handle: u64) -> Run<&Text> {
+        self.texts.texts.get(&handle).ok_or_else(|| self.no_text(handle))
+    }
+
+    fn no_text(&self, handle: u64) -> Stop {
+        self.fault(crate::interpreter::memory::Fault(format!("{handle:#x} is no text buffer")))
+    }
+
+    /// `oofrt_text_data(t)`: the address of a copy of the text (freed with the buffer).
+    fn text_data(&mut self, handle: u64) -> Run<Val> {
+        let bytes = self.text(handle)?.bytes.clone();
+        let data = self.mem.alloc(AllocKind::Heap, bytes.len() as u64).or_fault(self)?;
+        self.mem.write(data, &bytes).or_fault(self)?;
+        let Some(text) = self.texts.texts.get_mut(&handle) else { return Err(self.no_text(handle)) };
+        let old = text.data.replace(data.0);
+        if let Some(old) = old {
+            self.mem.free(Addr(old)).or_fault(self)?;
+        }
+        Ok(Val::addr(data))
+    }
+
+    /// `oofrt_text_free(t)`: frees the buffer and the copy of its text.
+    fn text_free(&mut self, handle: u64) -> Run<Val> {
+        let text = self.texts.texts.remove(&handle).ok_or_else(|| self.no_text(handle))?;
+        if let Some(data) = text.data {
+            self.mem.free(Addr(data)).or_fault(self)?;
+        }
+        self.mem.free(Addr(handle)).or_fault(self)?;
+        Ok(Val::Zst)
+    }
+
+    /// `oofport_alloc(size)`: a new zeroed heap block (at least one byte), or null if the heap limit is reached.
+    fn heap_alloc(&mut self, size: u64) -> Run<Val> {
+        if self.check_heap(size).is_err() {
+            return Ok(Val::addr(Addr::NULL));
+        }
+        Ok(Val::addr(self.mem.alloc(AllocKind::Heap, size.max(1)).or_fault(self)?))
+    }
+
+    /// `oofport_realloc(p, size)`: the block `p` (null: none) moved into a new one of `size` bytes, or null (and `p`
+    /// unchanged) if the heap limit is reached.
+    fn heap_realloc(&mut self, p: Addr, size: u64) -> Run<Val> {
+        let new = self.heap_alloc(size)?;
+        if p.is_null() || new.bits() == 0 {
+            return Ok(new);
+        }
+        let kept = self.mem.size_of(p).or_fault(self)?.min(size);
+        self.mem.copy(Addr(new.bits()), p, kept).or_fault(self)?;
+        self.mem.free(p).or_fault(self)?;
+        Ok(new)
+    }
+
+    /// `oofport_free(p)`: frees the block `p` (null: nothing).
+    fn heap_free(&mut self, p: Addr) -> Run<Val> {
+        if !p.is_null() {
+            self.mem.free(p).or_fault(self)?;
+        }
+        Ok(Val::Zst)
+    }
+
+    /// `oofrt_console_write(fd, bytes, len)`: writes to standard output (1) or error (2); the number written.
+    fn console_write(&mut self, fd: u64, bytes: Addr, len: u64) -> Run<Val> {
+        let text = self.mem.read(bytes, len).or_fault(self)?.to_vec();
+        let stream = if fd == 2 { Stream::Stderr } else { Stream::Stdout };
+        self.host.write(stream, &text);
+        Ok(Val::Scalar(len))
+    }
+
+    /// `oofrt_console_read(buf, len)`: reads up to `len` bytes of standard input; the number read, 0 at its end.
+    fn console_read(&mut self, buf: Addr, len: u64) -> Run<Val> {
+        let mut bytes = vec![0; len.min(1 << 20) as usize];
+        let n = self.host.read(&mut bytes);
+        self.mem.write(buf, &bytes[..n]).or_fault(self)?;
+        Ok(Val::Scalar(n as u64))
+    }
+
+    /// `oofsal_arg(i, &len)`: the bytes of the command-line argument `i`, with its length stored at `len`.
+    fn arg(&mut self, i: u64, len: Addr) -> Run<Val> {
+        let Some(text) = self.args.get(i as usize).cloned() else { return Ok(Val::addr(Addr::NULL)) };
+        self.mem.write_uint(len, 8, text.len() as u64).or_fault(self)?;
+        Ok(Val::addr(self.literal(text.as_bytes())?))
+    }
+}

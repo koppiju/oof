@@ -34,8 +34,8 @@ mod bridge;
 pub mod build;
 mod calls;
 mod debug;
-mod ir;
-mod layout;
+pub(crate) mod ir;
+pub(crate) mod layout;
 mod module;
 
 use crate::datastructures::ir::mir;

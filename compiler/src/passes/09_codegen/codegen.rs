@@ -311,8 +311,8 @@ pub(crate) struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     /// A context ready to generate the program: the representation of links decided, the stack checks and error
-    /// traces set up as `diagnostics` asks.
-    fn prepared(
+    /// traces set up as `diagnostics` asks. The interpreter uses one for the layouts of values (`crate::interpreter`).
+    pub(crate) fn prepared(
         program: &'a Program,
         typed: &'a Typed,
         bodies: &'a FxHashMap<DefId, mir::Body>,
