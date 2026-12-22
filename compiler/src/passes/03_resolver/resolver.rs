@@ -77,7 +77,7 @@ impl ModuleData {
         self.name.strip_prefix(SOURCE_ROOT).and_then(|n| n.strip_prefix('.')).unwrap_or(&self.name)
     }
 
-    /// Whether the module belongs to liboof, the library shipped with the compiler (`std`, `sal` or `cix`).
+    /// Whether the module belongs to liboof, the library shipped with the compiler (`estd`, `std`, `sal` or `cix`).
     pub fn is_library(&self) -> bool {
         Layer::of_module(&self.name).is_some()
     }
@@ -176,8 +176,8 @@ fn import_span(module: &ModuleData, name: &str) -> Option<Span> {
 
 /// The dotted name and file of the module that the `use`/`ext` path `names` (`.a.b` if `relative`) names in the
 /// module `from`, with the source root `src_dir` (`docs/language-reference/src/items/modules.md#module-paths`); `None`
-/// for a path that starts with neither `.`, `src` nor the root of a library layer (`std`, `sal`, `cix`). Library
-/// modules have no file: theirs is their name.
+/// for a path that starts with neither `.`, `src` nor the root of a library layer (`estd`, `std`, `sal`, `cix`).
+/// Library modules have no file: theirs is their name.
 pub fn module_target(from: &ModuleData, src_dir: &FsPath, relative: bool, names: &[&str]) -> Option<(String, PathBuf)> {
     let in_dir = |mut file: PathBuf, names: &[&str]| {
         file.extend(names);
@@ -696,9 +696,13 @@ impl<'a> Loader<'a> {
         let what = to.map_or("the program's own modules".to_string(), |t| format!("'{}' ({})", t.root(), t.description()));
         let msg = format!("a module of '{}' cannot use '{target}'", from.root());
         let allowed: Vec<&str> = Layer::ALL.iter().filter(|l| from.may_use(Some(**l))).map(|l| l.root()).collect();
-        let d = Diag::error(module, span, msg)
-            .note(format!("{} builds only on the layers below it; {what} is not one of them", from.description()))
-            .hint(format!("use only modules under {}", allowed.join(", ")));
+        let note = match (from, to) {
+            (Layer::Estd, Some(Layer::Sal)) => {
+                "the extended standard library builds on 'std', its portable base, not on the port below it".to_string()
+            }
+            _ => format!("{} builds only on the layers below it; {what} is not one of them", from.description()),
+        };
+        let d = Diag::error(module, span, msg).note(note).hint(format!("use only modules under {}", allowed.join(", ")));
         self.diags.push(d);
     }
 
@@ -716,12 +720,16 @@ impl<'a> Loader<'a> {
                 Some(item) => (item.span, "std reaches the operating system only through 'sal', so that it is written once for every target"),
                 None => return,
             },
+            ExternRule::None if layer == Layer::Estd => {
+                (span, "estd is portable: it reaches the operating system only through 'std'")
+            }
             ExternRule::None => (span, "cix consists of declarations that the compiler implements itself"),
         };
         let msg = format!("a module of '{}' cannot declare foreign functions", layer.root());
         let d = Diag::error(module, offending, msg).note(note);
         let d = match layer {
             Layer::Std => d.hint("move the foreign function into a 'sal' module and call that from std"),
+            Layer::Estd => d.hint("add what you need to a 'std' module (built on 'sal') and call that from estd"),
             _ => d.hint("declare the function with `@intrinsic` or move it into a 'sal' module"),
         };
         self.diags.push(d);
@@ -1316,6 +1324,22 @@ mod tests {
         assert_eq!(d.errors().next().expect("an error").msg, "a module of 'std' cannot use 'src.main'");
         let d = load_with_library_module("use std.probe\n", "std.probe", "use std.cmp\n");
         assert!(!d.has_errors(), "{:?}", d.list);
+    }
+
+    #[test]
+    fn estd_builds_on_std_only() {
+        let d = load_with_library_module("use estd.probe\n", "estd.probe", "use std.cmp\nuse cix.bits\n");
+        assert!(!d.has_errors(), "{:?}", d.list);
+        let d = load_with_library_module("use estd.probe\n", "estd.probe", "use sal.console\n");
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.msg, "a module of 'estd' cannot use 'sal.console'");
+        assert_eq!(e.hints(), vec!["use only modules under cix, std, estd"]);
+        let d = load_with_library_module("use std.probe\n", "std.probe", "use estd.tui\n");
+        assert_eq!(d.errors().next().expect("an error").msg, "a module of 'std' cannot use 'estd.tui'");
+        let runtime = "extern \"C\" {\n    usize oofrt_text_len(#mut u8 t)\n}\n";
+        let d = load_with_library_module("use estd.probe\n", "estd.probe", runtime);
+        let e = d.errors().next().expect("an error");
+        assert_eq!(e.msg, "a module of 'estd' cannot declare foreign functions");
     }
 
     #[test]

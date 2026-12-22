@@ -1,7 +1,7 @@
 # Introduction
 
 This book is the reference of *liboof*, the library that comes with the oof compiler: the standard library `std`,
-the system abstraction layer `sal` and the compiler intrinsics `cix`. Each module page lists every public item
+the extended standard library `estd`, the system abstraction layer `sal` and the compiler intrinsics `cix`. Each module page lists every public item
 with its exact declaration, says what it does, how it fails and what it takes ownership of, and shows an example.
 The examples are complete programs; the test suite of the compiler builds and runs every one of them and compares
 their output with the output shown here.
@@ -10,19 +10,22 @@ The language itself is described in the [language reference](../../language-refe
 the compiler program `oofc` and the build tool `poof` in the
 [compiler reference](../../compiler-reference/book/introduction.html).
 
-## The three layers
+## The layers
 
-liboof is organized in three layers. Each layer builds only on the layers below it, and the compiler enforces
+liboof is organized in four layers. Each layer builds only on the layers below it, and the compiler enforces
 this for the library's own modules.
 
 | Layer | Path root | Contents | Builds on |
 |---|---|---|---|
+| extended standard library | `estd` | larger, opinionated libraries that do not belong into `std`, such as a terminal user interface ([estd](estd.md), preview) | `std`, `cix` |
 | standard library | `std` | portable, safe modules written once for every target: text, numbers, collections, files, processes, time, ... | `sal`, `cix` |
 | system abstraction layer | `sal` | the small interface to the operating system: console, files, environment, clocks, processes, heap, threads. One *port* implements it per target. | `cix`, the C library |
 | compiler intrinsics | `cix` | machine-level operations the compiler implements itself: bit counting, overflow-aware arithmetic, math functions, atomics, volatile accesses, hints | nothing |
 
 `std` reaches the operating system only through `sal`; it contains no foreign function declarations apart from
-calls into the compiler's own runtime. Programs normally import only `std` modules. `sal` and `cix` are open to
+calls into the compiler's own runtime. `estd` builds on `std` alone (and `cix`), never on `sal`, so it is portable
+wherever `std` is; see [The extended standard library](estd.md). Programs normally import only `std` and `estd`
+modules. `sal` and `cix` are open to
 programs too, because drivers, allocators and other low-level code need them; see [Lower layers](cix.md).
 
 ## Using the library
