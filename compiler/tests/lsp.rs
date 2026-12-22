@@ -290,6 +290,21 @@ fn implicit_constructor_calls_show_on_hover() {
     client.shutdown();
 }
 
+/// The type arguments that a collection declared without them takes from a collecting `for` show on hover (D224).
+#[test]
+fn hover_shows_type_arguments_inferred_from_a_for() {
+    let main = uri(&workspace("implicit_init_for").join("main.oof"));
+    let mut client = Client::start();
+    let text = "use std.collections::Map\nu8 main() {\n    Map m = for i in 0..10usize { (i, f\"{i}\") }\n    \
+                m.len() as u8\n}\n";
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let hover = client.hover(&main, text, "m =", 0).unwrap_or_default();
+    assert!(hover.contains("Map[usize, [char]] m"), "{hover}");
+    assert!(hover.contains("converted to `Map[usize, [char]]` by [`@implicit init([(K, V)])`]("), "{hover}");
+    client.shutdown();
+}
+
 /// With `oof.inlayHints.implicitConversions` (initialization option or configuration change), a converted value
 /// gets inlay hints that spell out the hidden call around it (`Celsius(` and `)`).
 #[test]

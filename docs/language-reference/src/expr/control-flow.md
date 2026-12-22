@@ -208,6 +208,24 @@ kept as elements:
 collection with the elements collected so far. `break` with an operand is not allowed in a `for` loop. If the loop
 is left by `return` or a thrown error, the elements collected so far are destroyed.
 
+**Into other collections.** Where a type with an [implicit constructor](../types/conversions.md#implicit-constructors)
+taking a growable array `[E]` is expected, the loop collects into that `[E]` and is passed to the constructor:
+`Set[u32] s = for x in xs { x * x }`, `Map[usize, [char]] m = for i in 0..10 { (i, f"{i}") }` (*since 0.0.9*).
+A local declaration may leave out the type arguments (`Set s = for ..`, `Map m = for ..`); they are then taken from
+the type of the collected values (the payload type for a filtering body), matched against `E`: f-strings and text
+literals are taken as owned text `[char]`, an untyped number gets its type by the usual defaulting (`i32`), and a
+text literal inside an element (`(i, "x")`) needs the type arguments, since only they turn it into owned text:
+
+```oof
+Map m = for i in 0..10usize { (i, f"#{i}") }   // Map[usize, [char]]
+Set s = for x in xs { if x > 1 { x * 2 } }     // Set[u32] for `[u32] xs`
+Set d = for i in 0..4 { i }                    // Set[i32]
+Map[usize, [char]] t = for i in 0..3usize { (i, "x") }
+```
+
+Values that do not have the form of `E` (`Map m = for i in xs { i }`) or a body without a value are an error naming
+the element type and the constructor.
+
 Nested collecting loops build nested collections: `for i in 0..3 { for j in 0..2 { i * j } }` has type
 `[[i32; 2]; 3]`. A collecting loop whose value is not used is an error (an unused value); end the body with a
 statement of type `u0` to use the loop as a statement.

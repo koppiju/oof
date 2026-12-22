@@ -149,7 +149,8 @@ Rules:
 2. It converts only where the target type is known (the table above), like the [conversion to growable
    arrays](#growable-arrays): never in `x := e`, never for the operands of an operator, never to infer the type
    arguments of a generic call. (A local declaration that names a generic type without its type arguments,
-   `Set s = [1, 2]`, takes them from the elements of the literal, as `x := e` takes a whole type; see
+   `Set s = [1, 2]` or `Map m = for i in 0..n { (i, f"{i}") }`, takes them from the elements of the literal or the
+   values the `for` collects, as `x := e` takes a whole type; see
    [Type arguments](generics.md#type-arguments). The target type is still written, only its arguments come from the
    initializer.)
 3. Conversions are not chained: the value must have the type `P` already; an `f32` does not widen to `f64` on the

@@ -1,0 +1,20 @@
+//@ run
+// A collection type written without type arguments takes them from the elements of a collecting `for` through its
+// `@implicit init([E])` (D224): f-strings and text literals become `[char]`, a filtering body gives its payload
+// type and an untyped number defaults to `i32`.
+use std.collections::{ Map, Set }
+use std.io
+
+[u32] data() { [1, 2, 3, 2, 1] }
+
+u8 main() {
+    Map names = for i in 0..10usize { (i, f"#{i}") }
+    Set doubled = for x in data() { x * 2 }
+    Set big = for x in data() { if x > 1 { x } }
+    Set words = for x in data() { f"<{x}>" }
+    Set small = for i in 0..4 { i }
+    if some(name) = names.get(&7) { io::println(name) }
+    io::println(f"{names.len()} {doubled.len()} {doubled.contains(&6)} {big.len()} {words.len()}")
+    io::println(f"{small.len()} {small.contains(&3)}")
+    0
+}
