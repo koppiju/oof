@@ -10,7 +10,9 @@
 //! functions and constructors, [`lending`] links lent by match arms and `lock` blocks to helpers (D193),
 //! [`mirrors`] structures whose links can be mirrored, [`payloads`] links into enum payloads that leave their
 //! match arm, [`destructors`] explicit and error-path destructors run by named calls, error exits and function
-//! pointers, and [`thread_locals`] links into the storage of `@tls` globals held over calls that grow it.
+//! pointers, [`thread_locals`] links into the storage of `@tls` globals held over calls that grow it, and
+//! [`structures`] intrusive lists and trees used through their operations, with rare writes that break their
+//! invariants.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -33,6 +35,7 @@ mod scope;
 mod script;
 mod stmt;
 mod thread_locals;
+mod structures;
 mod tuples;
 pub mod types;
 
@@ -51,6 +54,9 @@ pub struct Limits {
     pub block_depth: usize,
     /// the weight of context blocks among the statements that may nest
     pub context_weight: usize,
+    /// no statement uses a `lock` block or shared-mutable storage (with a context weight of 0 the program is
+    /// sequential: analyses that are off in programs with threads or locks see every program)
+    pub sequential: bool,
     /// the percentage of programs with graph and callback scenarios ([`graphs`])
     pub graph_percent: usize,
     /// the percentage of programs with scenarios of insert functions and constructors ([`inserts`])
@@ -65,6 +71,10 @@ pub struct Limits {
     pub destructor_percent: usize,
     /// the percentage of programs with thread-local scenarios ([`thread_locals`])
     pub thread_local_percent: usize,
+    /// the percentage of programs with structure scenarios ([`structures`])
+    pub structure_percent: usize,
+    /// the probability, in percent, that an operation of a structure scenario breaks an invariant
+    pub structure_break_percent: usize,
 }
 
 impl Default for Limits {
@@ -73,6 +83,7 @@ impl Default for Limits {
             statements: 36,
             block_depth: 3,
             context_weight: 5,
+            sequential: false,
             graph_percent: 30,
             insert_percent: 30,
             lend_percent: 20,
@@ -80,6 +91,8 @@ impl Default for Limits {
             payload_percent: 20,
             destructor_percent: 20,
             thread_local_percent: 20,
+            structure_percent: 20,
+            structure_break_percent: 3,
         }
     }
 }
@@ -265,6 +278,9 @@ mod tests {
             "= tl_map.get(&",
             "tl_pick(cs + ",
             ":= TlNoisy(",
+            ".push_back(",
+            "t.rotate_at(",
+            ".bk_",
         ] {
             assert!(sample.contains(construct), "no `{construct}` in the sample");
         }

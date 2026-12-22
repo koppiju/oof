@@ -47,11 +47,12 @@ impl Config {
             no_count_fusion: !self.fusion,
             mirror_tier: self.mirrors,
             no_pins: !self.pins,
+            no_object_invariants: !self.invariants,
             ..Options::default()
         }
     }
 
-    fn args(self) -> [&'static str; 6] {
+    fn args(self) -> [&'static str; 7] {
         [
             if self.hbc == HbcMode::Full { "full" } else { "optimized" },
             self.repr.name(),
@@ -62,10 +63,11 @@ impl Config {
                 MirrorTier::Walk => "walk",
             },
             if self.pins { "pinned" } else { "unpinned" },
+            if self.invariants { "invariants" } else { "no-invariants" },
         ]
     }
 
-    fn from_args([hbc, repr, metadata, fusion, mirrors, pins]: [&str; 6]) -> Option<Config> {
+    fn from_args([hbc, repr, metadata, fusion, mirrors, pins, invariants]: [&str; 7]) -> Option<Config> {
         let hbc = match hbc {
             "full" => HbcMode::Full,
             "optimized" => HbcMode::Optimized,
@@ -81,24 +83,30 @@ impl Config {
             "unpinned" => false,
             _ => return None,
         };
+        let invariants = match invariants {
+            "invariants" => true,
+            "no-invariants" => false,
+            _ => return None,
+        };
         let (repr, metadata) = (OwnershipRepr::from_name(repr)?, Metadata::from_name(metadata)?);
-        Some(Config { hbc, repr, metadata, fusion, mirrors: MirrorTier::from_name(mirrors)?, pins })
+        Some(Config { hbc, repr, metadata, fusion, mirrors: MirrorTier::from_name(mirrors)?, pins, invariants })
     }
 }
 
 /// Entry point of the `compile-worker` subcommand:
-/// `<file> <exe> <full|optimized> <parent|label|descent> <table|header> <fused|unfused> <off|walk> <pinned|unpinned>`.
+/// `<file> <exe> <full|optimized> <parent|label|descent> <table|header> <fused|unfused> <off|walk> <pinned|unpinned>
+/// <invariants|no-invariants>`.
 /// Prints the diagnostics to stderr and exits with 0 (compiled), [`EXIT_REJECTED`] or [`EXIT_CC_FAILED`]; a compiler
 /// panic exits with Rust's panic status.
 pub fn compile_worker(args: &[String]) -> i32 {
-    let [file, exe, hbc, repr, metadata, fusion, mirrors, pins] = args else {
+    let [file, exe, hbc, repr, metadata, fusion, mirrors, pins, invariants] = args else {
         eprintln!(
             "usage: compile-worker <file> <exe> <full|optimized> <parent|label|descent> <table|header> <fused|unfused> \
-             <off|walk> <pinned|unpinned>"
+             <off|walk> <pinned|unpinned> <invariants|no-invariants>"
         );
         return 2;
     };
-    let names = [hbc, repr, metadata, fusion, mirrors, pins].map(String::as_str);
+    let names = [hbc, repr, metadata, fusion, mirrors, pins, invariants].map(String::as_str);
     let Some(config) = Config::from_args(names) else {
         eprintln!("unknown configuration `{}`", names.join(" "));
         return 2;

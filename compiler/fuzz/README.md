@@ -20,6 +20,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--jobs J` | parallel jobs (default 4); each job runs one program at a time (13 compilations + 13 runs) |
 | `--statements N` | approximate maximum number of statements per program (default 36) |
 | `--context-weight W` | weight of context blocks among the statements (default 5; e.g. 20 for a campaign on contexts) |
+| `--sequential` | no `lock` blocks and no shared-mutable variables among the statements; with `--context-weight 0` the programs are sequential, so that analyses that are off in programs with threads or locks (the object invariants) see every program |
 | `--graph-percent P` | percentage of programs with graph and callback scenarios (default 30; e.g. 100 for a campaign on them) |
 | `--insert-percent P` | percentage of programs with scenarios of insert functions and constructors (default 30; e.g. 100 for a campaign on them) |
 | `--lend-percent P` | percentage of programs with lending scenarios: links lent by match arms and `lock` blocks to helpers (default 20) |
@@ -27,6 +28,8 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--payload-percent P` | percentage of programs with scenarios of links into enum payloads that leave their match arm (default 20) |
 | `--destructor-percent P` | percentage of programs with destructor scenarios: explicit and error-path destructors, generic wrappers (default 20) |
 | `--thread-local-percent P` | percentage of programs with thread-local scenarios: links and slices into the storage of `@tls` globals, held over calls and recursion that grow it (default 20) |
+| `--structure-percent P` | percentage of programs with structure scenarios: random operations on an intrusive doubly linked list and a search tree with parent links (default 20; e.g. 100 for a campaign on them) |
+| `--structure-break-percent P` | probability, in percent, that an operation of a structure scenario breaks an invariant of the structure (default 3; `0`: the structures stay intact, and no check inside them may fail) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
@@ -165,6 +168,35 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   (`r->drop()`, `DtRes::drop(r)`), through function pointers (`dt_pick`) or by unpacking (link holders too, binding,
   ignoring or skipping the link) — so destructors are reached by named calls, by the calls inserted at error exits
   and through pointers.
+- `structures.rs` (items in `structures.oof`): intrusive structures used through their operations (each scenario a
+  function `st_runN()` called by `main`, with a random stream of its own): a doubly linked list `StL` (owning
+  `next`, links `prev` and `tail`; `push_back` in the two-line shape `t.next = new ..; this.tail = t.next`) and a
+  search tree `StTree` with parent links, written like the programs of users. Two lists and a tree get a random
+  sequence of pushes and pops at both ends, inserts behind and removals of a node found by its value, splices,
+  clears, swaps, tree inserts, removals with the successor, rotations through the owner slot, promotions to the
+  root and walks along `prev` and `parent`. These operations keep the invariants an analysis may infer and rely
+  on (`head` and `tail` are `none` together, the tail has no successor, `prev` and `parent` mirror the owners, no
+  link from outside points to a node). With probability `--structure-break-percent` an operation breaks one of
+  them instead (`bk_` functions, declared only in the programs that call them: two lists sharing a tail, a stale tail or `prev`,
+  a head dropped under its tail, a node removed through the other list, a splice that leaves the old tail behind,
+  a child that keeps the parent link to a removed node, a rotation that leaves the parent links behind, a
+  redirected parent link, a subtree grafted into another tree): the checks an invariant would have proven must
+  then still be there and fail identically in all configurations. Walks along links are bounded, since a broken
+  structure may have cycles of links.
+  Further operations, each declared only in the programs whose scenarios call it (parts `//? name` of
+  `structures.oof`, so that one function an analysis cannot follow does not cost every program its invariants):
+  an in-place `reverse` that takes the list apart in a loop and rebuilds it (the done part in a variable, `prev`
+  links fixed on the way; `reverse_lazy` leaves the `prev` of the rest behind until its node is moved over), `remove_value` with a trailing cursor (`before` / `cur`), `bump` (a walk with a
+  mutable cursor), `first_or` and `ensure` (a link to the target of the optional `head`, with a branch on
+  `none`), rotations through a link to the root (`rot_root`), to a field of a node (`rot_child`) and to a variable
+  that owns the detached subtree (`rot_detached`), and values of `StS` that hold a link to themselves, to their
+  own field or inside an object they own and are moved out of the storage the link points to after the link was
+  cleared (`st_self_heap`, `st_self_inner`, `st_self_ret`, `st_self_field` with `clear = true`). Their breakers:
+  a `reverse` that stores the wrong chain at the end (`bk_reverse_lose`) or pushes while the list is taken apart
+  (`bk_reverse_push`), a cursor removal that leaves the tail behind (`bk_remove_value`), an empty list that
+  takes the other list's tail on its `head == none` path (`bk_sneak`), a child hoisted through the owner slot
+  with its parent link left behind (`bk_hoist`), a subtree overwritten through the slot while a parent link
+  points into it (`bk_overwrite`), and the self-linked values moved with the link in place (`clear = false`).
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `smu i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
