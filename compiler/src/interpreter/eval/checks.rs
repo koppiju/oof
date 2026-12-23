@@ -1,31 +1,80 @@
 //! Runtime operations of hybrid borrow checking (`RtOpKind`) and the failures of runtime checks.
 //!
-//! Unit 1 runs the checks that need no metadata (bounds `B`, measures `M`, assumptions `S`, unreachable code `N`)
-//! as the runtime does. It does not keep link counts, views, ownership parents or locks yet: the operations that
-//! record them stop the run as not supported. That makes the checks that only read them exact: until a link is
-//! retained (which stops the run), every count is zero, so lifetime (`L`), relocation (`R`) and isolation (`T`)
-//! checks pass; until a view is entered or a lock is taken, access (`A`) and deadlock (`D`) checks pass.
+//! Link counting, lifetime checks (`L`, `R`), held views and access checks (`a`, `A`) and the ownership check (`O`)
+//! run as in the C runtime with the metadata in a table. The ownership check is decided by a descent of the moved
+//! value (as `--ownership-repr=descent` lowers it), which needs no ownership parents: their bookkeeping (`o`) has
+//! nothing to do. Exposing a link (`Expose`) records nothing either, as with the table. Locks, the isolation check
+//! (`T`) and the deadlock checks (`D`) belong to tasks, which the interpreter does not run yet.
 
 use super::Machine;
-use crate::datastructures::ir::mir::{InstrId, RtOp, RtOpKind};
+use crate::datastructures::ir::mir::{InstrId, Place, Projection, RtOp, RtOpKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::limits::{Run, Stop};
+use crate::interpreter::memory::Addr;
 use crate::interpreter::values::Val;
+use crate::interpreter::views;
+use crate::passes::codegen::Phase;
 use crate::utils::items;
+
+/// The id of the main thread in the view state of a task's exclusive view or a write lock.
+pub(crate) const MAIN_THREAD: u32 = 1;
 
 impl<'a> Machine<'a> {
     /// Executes the runtime operation `op` at `span`.
     pub(crate) fn rt_op(&mut self, op: &RtOp, span: Span) -> Run<()> {
         if let Some(result) = &op.test {
-            let passes = self.test_passes(&op.kind)?;
+            let passes = self.test_passes(&op.kind, op.id)?;
             return self.store_result(result, Val::bool(passes));
         }
+        let site = op.id;
         match &op.kind {
+            RtOpKind::Retain { link } => self.retain(link),
+            RtOpKind::Release { link } => self.release(link),
+            RtOpKind::Replace { new, old } => self.replace_link(new, old),
+            // the table finds the root of every address; parents are not needed by the descent (module documentation)
+            RtOpKind::Expose { .. } | RtOpKind::SetParent { .. } => Ok(()),
+            RtOpKind::CheckUnlinked { place } => self.check_unlinked(place, 0, site),
+            RtOpKind::CheckBufferUnlinked { buffer } => {
+                self.frame_mut().last_r_site = Some(site);
+                let p = self.place(buffer)?;
+                let (buf, buffer, _) = self.buffer_handle(p)?;
+                let data = self.read_member_addr(buf, buffer, "data")?;
+                self.check_root_unlinked(self.roots.root_at(data), site)
+            }
+            RtOpKind::EnterView { place, mutable, .. } => {
+                let Some(root) = self.place_root(place)? else { return Ok(()) };
+                let meta = self.roots.meta(root);
+                match views::add_lock_view(meta.views, *mutable, MAIN_THREAD) {
+                    Ok(v) => {
+                        meta.views = v;
+                        Ok(())
+                    }
+                    Err(why) => Err(self.check_failed(site, why, span)),
+                }
+            }
+            RtOpKind::ExitView { place, mutable } => {
+                if let Some(root) = self.place_root(place)? {
+                    let meta = self.roots.meta(root);
+                    meta.views = views::remove_lock_view(meta.views, *mutable);
+                }
+                Ok(())
+            }
+            RtOpKind::CheckAccess { place, write, lent } => match self.access_conflict(place, *write, self.lent(lent))? {
+                Some(why) => Err(self.check_failed(site, why, span)),
+                None => Ok(()),
+            },
+            RtOpKind::CheckNotAncestor { owner, destination } => {
+                if self.owns_destination(owner, destination)? {
+                    return Err(self.check_failed(site, "moving the owner here would make the object own itself", span));
+                }
+                Ok(())
+            }
             RtOpKind::CheckBounds { index, len } => {
                 let usize_ = Some(self.typed.common.usize);
                 let (i, n) = (self.operand(index, usize_)?.bits(), self.operand(len, usize_)?.bits());
                 if i >= n {
-                    return Err(self.check_failed(op.id, &format!("index {i} out of range for length {n}"), span));
+                    return Err(self.check_failed(site, &format!("index {i} out of range for length {n}"), span));
                 }
                 Ok(())
             }
@@ -33,33 +82,102 @@ impl<'a> Machine<'a> {
                 let (now, before) = (self.operand(new, None)?.bits(), self.operand(old, None)?.bits());
                 if now >= before {
                     let msg = format!("the measure did not decrease (from {before} to {now})");
-                    return Err(self.check_failed(op.id, &msg, span));
+                    return Err(self.check_failed(site, &msg, span));
                 }
                 Ok(())
             }
             RtOpKind::FailAssumption { text, .. } => {
-                Err(self.check_failed(op.id, &format!("the assumed condition `{text}` does not hold"), span))
+                Err(self.check_failed(site, &format!("the assumed condition `{text}` does not hold"), span))
             }
             RtOpKind::FailUnreachable { reason } => {
-                Err(self.check_failed(op.id, &RtOpKind::unreachable_message(reason.as_deref()), span))
+                Err(self.check_failed(site, &RtOpKind::unreachable_message(reason.as_deref()), span))
             }
-            // checks of metadata that is never recorded (see the module documentation)
-            RtOpKind::CheckUnlinked { .. }
-            | RtOpKind::CheckBufferUnlinked { .. }
-            | RtOpKind::CheckIsolated { .. }
-            | RtOpKind::CheckAccess { .. }
-            | RtOpKind::CheckNoLocksHeld
-            | RtOpKind::CheckLockOrder { .. } => Ok(()),
+            // no lock is held and no task runs (module documentation)
+            RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => Ok(()),
             kind => Err(self.unsupported(&format!("the runtime operation `{}` ({})", op.id, operation_name(kind)))),
         }
     }
 
-    /// Whether the check of a memory predicate's test (`unlinked`, `unviewed`, `unlocked`, `owns`) would succeed.
-    fn test_passes(&self, kind: &RtOpKind) -> Run<bool> {
+    /// Whether the test of a memory predicate (`unlinked`, `unviewed`, `unlocked`, `owns`) succeeds: its check
+    /// would pass.
+    fn test_passes(&mut self, kind: &RtOpKind, site: InstrId) -> Run<bool> {
         match kind {
-            RtOpKind::CheckUnlinked { .. } | RtOpKind::CheckAccess { .. } | RtOpKind::CheckNoLocksHeld => Ok(true),
+            RtOpKind::CheckUnlinked { place } => {
+                let path = i64::from(self.through_counted_link(place)?);
+                match self.check_unlinked(place, path, site) {
+                    Ok(()) => Ok(true),
+                    Err(Stop::Panic(_)) => Ok(false),
+                    Err(stop) => Err(stop),
+                }
+            }
+            RtOpKind::CheckAccess { place, write, .. } => Ok(self.access_conflict(place, *write, false)?.is_none()),
+            RtOpKind::CheckNoLocksHeld => Ok(true),
+            RtOpKind::CheckNotAncestor { owner, destination } => Ok(!self.owns_destination(owner, destination)?),
             kind => Err(self.unsupported(&format!("the test of {}", operation_name(kind)))),
         }
+    }
+
+    /// The lifetime check of destroying the value at `place` without destroying it (`codegen`'s `check_unlinked`):
+    /// the root containing `place` if it is a whole root (up to `path` links allowed), then the heap roots its value
+    /// owns.
+    fn check_unlinked(&mut self, place: &Place, path: i64, site: InstrId) -> Run<()> {
+        let p = self.place(place)?;
+        if place.is_whole_root() {
+            let at = self.storage_address(p)?;
+            self.check_root_linked_at_most(self.roots.root_at(at), path, site)?;
+        }
+        match p.sized() {
+            Some(ty) if self.layouts.cx.phase_needed(Phase::Check, ty) => self.check_parts(p.addr, ty, site),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether `place` is reached through a counted link (D130): the last dereference in its projection follows a
+    /// link whose count is kept, held by a local that is no uncounted holder.
+    fn through_counted_link(&mut self, place: &Place) -> Run<bool> {
+        let Some(k) = place.projection.iter().rposition(|p| *p == Projection::Deref) else { return Ok(false) };
+        let link = Place { projection: place.projection[..k].to_vec(), ..place.clone() };
+        let p = self.place(&link)?;
+        let counted = match p.sized().map(|t| self.layouts.kind(t)) {
+            Some(TyKind::Link { target, .. }) => {
+                self.layouts.cx.link_repr.is_counted(*target) && !self.layouts.is_zst(*target)
+            }
+            _ => false,
+        };
+        let uncounted_holder = link.whole_local().is_some_and(|l| self.frame().body.uncounted_links.contains(&l));
+        Ok(counted && !uncounted_holder)
+    }
+
+    /// Why an access (a write if `write`) to `place` conflicts with the views held on its root, if it does; through
+    /// a `lent` link only the views of tasks and the locks of shared-mutable storage count.
+    fn access_conflict(&mut self, place: &Place, write: bool, lent: bool) -> Run<Option<&'static str>> {
+        let Some(root) = self.place_root(place)? else { return Ok(None) };
+        let mut state = self.roots.meta(root).views;
+        if lent {
+            state = views::views(0, views::thread_views(state));
+        }
+        Ok(views::access_conflict(state, write, MAIN_THREAD, false))
+    }
+
+    /// Whether the value at `owner` owns (transitively) the storage that `destination` lies in: installing the value
+    /// there would make an object own itself. A descent of the value through its owners and arrays.
+    fn owns_destination(&mut self, owner: &Place, destination: &Place) -> Run<bool> {
+        let d = self.place(destination)?;
+        let target = self.storage_address(d)?;
+        let o = self.place(owner)?;
+        let Some(ty) = o.sized() else { return Ok(false) };
+        let mut found = false;
+        let enter = |m: &Self, t: TyId| m.layouts.cx.phase_needed(Phase::Free, t);
+        self.walk((o.addr, ty), true, &enter, &mut |m, addr, ty| {
+            let storage = match m.layouts.kind(ty) {
+                TyKind::Owner { .. } => m.mem.read_addr(addr).ok(),
+                TyKind::Buffer(_) => Some(m.read_member_addr(addr, ty, "data")?),
+                _ => None,
+            };
+            found |= storage.is_some_and(|s: Addr| !s.is_null() && s.alloc() == target.alloc());
+            Ok(!found)
+        })?;
+        Ok(found)
     }
 
     /// The failure of the runtime check `id` with `msg` at `span`, as `oofrt_fail` writes it.
@@ -73,13 +191,9 @@ impl<'a> Machine<'a> {
 /// What a runtime operation does, for the message of an unsupported one.
 fn operation_name(kind: &RtOpKind) -> &'static str {
     match kind {
-        RtOpKind::Retain { .. } | RtOpKind::Release { .. } | RtOpKind::Replace { .. } => "link counting",
-        RtOpKind::Expose { .. } => "recording a link converted to a raw pointer",
-        RtOpKind::EnterView { .. } | RtOpKind::ExitView { .. } => "a held view",
-        RtOpKind::SetParent { .. } => "ownership parents",
-        RtOpKind::CheckNotAncestor { .. } => "the ownership check",
         RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => "locks",
         RtOpKind::CheckDistinctLocks { .. } => "the distinct-locks check",
+        RtOpKind::CheckIsolated { .. } => "the isolation check",
         _ => "a runtime check",
     }
 }

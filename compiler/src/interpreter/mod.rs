@@ -16,15 +16,20 @@
 //!   implements; every other extern panics as not available.
 //! - **Limits** (`limits.rs`): steps, stack and heap; a run never hangs.
 //!
-//! Unit 1 (preview, 0.0.17) runs single-threaded programs without link counting; what it does not support yet stops
-//! the run with a clear message ([`Stop::Unsupported`]).
+//! - **Metadata** (`roots.rs`, `views.rs`): the link counts and views of the roots a native build registers, so the
+//!   runtime checks of hybrid borrow checking fail where they fail natively.
+//!
+//! The preview (0.0.17) runs single-threaded programs; what it does not support yet stops the run with a clear
+//! message ([`Stop::Unsupported`]).
 
 mod eval;
 pub mod host;
 mod layout;
 pub mod limits;
 pub mod memory;
+mod roots;
 mod values;
+mod views;
 
 pub use self::host::{Captured, Console, Host, Stream};
 pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop};

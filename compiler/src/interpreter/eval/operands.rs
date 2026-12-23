@@ -271,6 +271,10 @@ impl<'a> Machine<'a> {
             self.write(addr, ty, &v)?;
         }
         self.globals.insert(def, addr);
+        if self.layouts.cx.rooted_global(def) {
+            let sync = self.typed.sync_statics.contains(&def);
+            self.roots.enter_alloc(addr, if sync { super::SMU_UNLOCKED } else { 0 });
+        }
         Ok(addr)
     }
 

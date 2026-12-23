@@ -4,7 +4,7 @@
 use super::operands::get_u64;
 use super::{DestructorArgs, Machine, OrFault, ReturnTo};
 use crate::datastructures::ir::mir::{
-    BlockId, Callee, Const, Operand, Place, RETURN_PLACE, Terminator, TerminatorKind,
+    BlockId, Callee, Const, Lent, Operand, Place, RETURN_PLACE, Terminator, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -27,9 +27,9 @@ impl<'a> Machine<'a> {
                 let target = self.switch_target(value, targets, *otherwise)?;
                 self.goto(target);
             }
-            TerminatorKind::Call { callee, args, destination, target, .. } => {
+            TerminatorKind::Call { callee, args, destination, target, lent } => {
                 let return_to = ReturnTo { destination, target: *target };
-                self.call(callee, args, return_to, span)?;
+                self.call(callee, (args, lent), return_to, span)?;
             }
             TerminatorKind::Return => self.return_from_frame()?,
             TerminatorKind::Panic(msg) => return Err(self.panic_at(msg, span)),
@@ -61,15 +61,15 @@ impl<'a> Machine<'a> {
     }
 
     /// `destination = callee(args)`, continuing at `return_to.target`.
-    fn call(&mut self, callee: &'a Callee, args: &'a [Operand], return_to: ReturnTo<'a>, span: Span) -> Run<()> {
+    fn call(&mut self, callee: &'a Callee, (args, lent): (&'a [Operand], &[Lent]), return_to: ReturnTo<'a>, span: Span) -> Run<()> {
         let def = match callee {
             Callee::Fn(def) => *def,
             Callee::Indirect(op) => {
                 let fp = self.operand(op, None)?;
                 self.mem.function(Addr(fp.bits())).or_fault(self)?
             }
-            Callee::Intrinsic { kind, .. } => {
-                self.intrinsic(*kind, args, return_to.destination)?;
+            Callee::Intrinsic { kind, site } => {
+                self.intrinsic(*kind, *site, args, return_to.destination)?;
                 self.goto(return_to.target);
                 return Ok(());
             }
@@ -86,7 +86,21 @@ impl<'a> Machine<'a> {
             return Ok(());
         };
         let values = self.arguments(def, args)?;
-        self.enter(body, values, Some(return_to))
+        let flags: Vec<bool> = lent.iter().map(|l| self.lent(l)).collect();
+        self.enter(body, values, Some(return_to))?;
+        let lending = body.lending_flags.iter().copied().zip(flags).collect();
+        self.frame_mut().lending = lending;
+        Ok(())
+    }
+
+    /// The value of a lending flag in the current frame (D193): a constant, or the flag the caller passed with a
+    /// parameter (none: not lent).
+    pub(crate) fn lent(&self, lent: &Lent) -> bool {
+        match lent {
+            Lent::No => false,
+            Lent::Yes => true,
+            Lent::IfLent(p) => self.frame().lending.iter().any(|(l, set)| l == p && *set),
+        }
     }
 
     /// The values of the arguments of a call of `def`, each converted to its parameter's type.
@@ -209,7 +223,7 @@ impl<'a> Machine<'a> {
                 let ty = self.global_ty(def);
                 if self.layouts.cx.needs_drop(ty) {
                     let addr = self.global_addr(def)?;
-                    self.destroy_values(&[(addr, ty, super::drops::Member::Value)])?;
+                    self.destroy_value(addr, ty)?;
                 }
             }
         }

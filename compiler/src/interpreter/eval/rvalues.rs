@@ -230,6 +230,7 @@ impl<'a> Machine<'a> {
         let size = self.layouts.size(target);
         self.check_heap(size)?;
         let object = self.mem.alloc(AllocKind::Heap, size).or_fault(self)?;
+        self.enter_object(object, target);
         self.write(object, target, &v)?;
         Ok(object)
     }

@@ -4,68 +4,14 @@ affine_optional_fields_taken
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 assume_empty_linear_array
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-assume_unlinked_before_overwrite_fails
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-assume_unlinked_fails
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-assume_unlinked_field_in_pop
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push`)
-assume_unlinked_proves_overwrite
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `link`)
 assume_unlocked_fails
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-book_overview_push_front
-# error: not yet supported by the interpreter: the runtime operation `O0002` (the ownership check) (in `push_front`)
-bounds_transient_retained_in_global
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `stash`)
-bounds_transient_review_elem_global
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-bounds_transient_review_elem_global_arr
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-bounds_transient_review_enum_field
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-bounds_transient_review_fnptr_inside
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `stash`)
-bounds_transient_review_method_recv
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cell::keep`)
-bounds_transient_review_owner_global
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-bounds_transient_review_recursive
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `down`)
-bounds_transient_review_shared_raw_len
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-bounds_transient_review_shared_raw_len2
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-bounds_transient_review_tls_clear
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-bounds_transient_review_tls_slice
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-bounds_transient_review_trait_generic
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cell::keep`)
 bounds_transient_spawn
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-buffer_link_lent_to_replacing_callee
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-buffer_link_lent_used_on_some_paths
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-buffer_link_live_across_push
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-buffer_link_path_join_across_push
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-buffer_link_used_on_some_paths
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-buffer_link_within_capacity
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-buffer_pop_while_sliced
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-buffer_slice_maybe_empty_across_push
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
 capabilities_accepted
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-carrier_self_link_moved
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
 check_deep_walks
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `DList::push_back`)
+# error: stopped after 50,000,000 steps: the program may not terminate
 cix_float_memory_atomic
 # error: not yet supported by the interpreter: the `cix` intrinsic `atomic.cmpxchg` (in `atomics`)
 concurrency_cancel
@@ -81,9 +27,9 @@ concurrency_cancel_without_check_allowed
 concurrency_collected_futures
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_context_mixes_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_context_returns_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_copied_sync_link_joined
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_copy_capture
@@ -99,13 +45,13 @@ concurrency_generic_sync_array
 concurrency_generic_sync_lock
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_isolated_list
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_isolated_without_objects
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_isolation_in_callee_fails
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `run`)
 concurrency_isolation_reads_counts
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `peek`)
 concurrency_join_all
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_join_bounded_array
@@ -121,7 +67,7 @@ concurrency_join_bounded_pool
 concurrency_join_bounded_result_panics
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_join_bounded_tls_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_joined_by_callee
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_joined_context_static
@@ -149,7 +95,7 @@ concurrency_nested_lock_through_links_direct
 concurrency_nested_locks
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_not_isolated
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_optional_future
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `start`)
 concurrency_own_view
@@ -161,31 +107,31 @@ concurrency_own_view_nested
 concurrency_own_view_owner
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_own_view_pointer
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_parallel_sum
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_predicate_reads_capture
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_readers_link_across
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_readers_only_parent_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `run`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `run`)
 concurrency_readers_only_writer_after
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_readers_only_writer_mixed
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_readers_overlap
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_readers_overlap_loop
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sealed_foreign_tail
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sealed_kept_link
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sealed_node_left
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sealed_workers
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `worker`)
 concurrency_shared_read
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_shared_view_owned_objects
@@ -193,21 +139,21 @@ concurrency_shared_view_owned_objects
 concurrency_sync_counter
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sync_destructors_after_check
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sync_destructors_after_check_group_links
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sync_lend
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sync_local_stashed
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `inner`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 concurrency_sync_local_static
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sync_owner_destroyed_while_linked
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_task_link_counted_from_spawn
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_task_link_counted_killer_task
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_task_views
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_tls_globals
@@ -219,31 +165,11 @@ concurrency_view_conditional_conflict
 concurrency_write_conflict
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 context_view_on_open_frame_covers_parameter
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-covered_link_given_back_by_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-covered_link_given_back_by_destructor_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-covered_link_given_back_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-covered_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-covered_links
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-dangling_link
-# error: not yet supported by the interpreter: the runtime operation `o0001` (ownership parents) (in `main`)
-dangling_optional
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-dangling_slice
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-dangling_slice_coerced
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `f`)
 destroy_chains
 # error: stopped after 50,000,000 steps: the program may not terminate
 destroy_deep_destructors
 # error: stopped after 50,000,000 steps: the program may not terminate
-destroy_deep_linked_fails
-# error: not yet supported by the interpreter: the runtime operation `o0001` (ownership parents) (in `main`)
 destroy_deep_list
 # error: stopped after 50,000,000 steps: the program may not terminate
 destroy_deep_mutual
@@ -251,105 +177,21 @@ destroy_deep_mutual
 destroy_deep_trees
 # error: stopped after 50,000,000 steps: the program may not terminate
 destruction_sync_precheck_own_links
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_destroys_target
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `read`)
-destructor_facts_buffer_guard_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_facts_element_overwrite_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_enum_payload_guard_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_facts_field_guard_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_facts_fixed_array_guard_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_facts_generic_destruction_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_generic_wrap_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_facts_group_guard_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_facts_other_value_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_outer_destructor_links_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_outer_destructor_lodges_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_overwrite_in_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_owner_cleared_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_parameter_destroyed_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_partial_receiver_guard_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_facts_popped_element_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_raw_before_value_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Guard::drop`)
-destructor_facts_raw_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Guard::drop`)
-destructor_facts_raw_callee_seq_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Guard::drop`)
+# error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `finish`)
 destructor_facts_raw_ffi_panics
 # panic: foreign code cannot run in the interpreter: `memmove`
-destructor_facts_raw_generic_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Guard::drop`)
-destructor_facts_raw_pointer_guard_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `RawGuard::drop`)
-destructor_facts_raw_tls_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Guard::drop`)
-destructor_facts_raw_via_struct_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-destructor_facts_recursive_destructor_lodges_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_replace_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_facts_scope_end_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
 destructor_facts_sync_field_install_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 destructor_facts_sync_global_at_exit
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 destructor_facts_sync_install_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 destructor_facts_sync_object_install_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-destructor_facts_tls_global_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-destructor_through_function_pointer_keeps_check
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-destructor_unpacked_owner_linked
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-dlist
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-empty_slot_aliased_panics
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `store`)
-empty_slot_filled_by_owner_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-empty_slot_filled_inline_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `main`)
-empty_slot_filled_through_container_panics
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `store`)
-empty_slot_redirected_panics
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `main`)
-empty_slot_refilled_by_callee_of_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `refill`)
-empty_slot_refilled_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `refill`)
+# error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `main`)
 enum_error_abort
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
 enum_error_oof_panic
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-enum_link_dangling
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-enum_link_owned_stored
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-enum_ownership_cycle
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-error_destructor_caller_with_stored_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `work`)
 error_destructor_closes_files
 # panic: `oofsal_open` is not available when interpreting
 errors_abort
@@ -358,14 +200,8 @@ errors_any_type_abort
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
 errors_forward_converted
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-errors_lifetime
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `attach`)
 errors_oof_panic
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-errors_owner_linked_lifetime
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `raise`)
-errors_owner_linked_unsettled
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `raise`)
 errors_trace_abort
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
 errors_trace_context
@@ -376,10 +212,8 @@ errors_trace_raise_sites
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
 errors_trace_rethrow
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-escape_after_early_return
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Log::watch`)
 extern_call_keeps_precondition
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# panic: foreign code cannot run in the interpreter: `memset`
 extern_calls_back_through_pointer
 # panic: foreign code cannot run in the interpreter: `qsort`
 extern_libc_prototypes
@@ -387,27 +221,15 @@ extern_libc_prototypes
 extern_noescape_keeps_lengths
 # panic: foreign code cannot run in the interpreter: `memset`
 extern_writes_exposed_handle
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# panic: foreign code cannot run in the interpreter: `memset`
 extern_writes_only_exposed_memory
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-facts_none_index_changed_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-facts_none_index_copy_of_another_variable_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-facts_none_slot_refilled_by_a_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `refill`)
-facts_none_slot_written_through_a_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-fallible_growth_relocation_check
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# panic: foreign code cannot run in the interpreter: `memset`
 field_conditions_kinds
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 float_parse
 # panic: `oofrt_parse_f64` is not available when interpreting
 float_roundtrip
 # panic: `oofrt_parse_f64` is not available when interpreting
-fresh_object_field_kept_check
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `link`)
 fs_file_clone
 # panic: `oofsal_open` is not available when interpreting
 fs_file_closes_itself
@@ -420,42 +242,14 @@ fs_open_options_default_read
 # panic: `oofsal_open` is not available when interpreting
 fs_permissions
 # panic: `oofsal_open` is not available when interpreting
-fused_carriers_of_two_paths_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-fused_copies_covered_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-fused_copies_uncovered_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-fusion_tokens
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `List::append`)
 future_join
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 global_runtime_initializers
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `SLOTS`)
-global_view_arm_heap_replaced_by_callee
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `main`)
-global_view_arm_replaced_by_callee
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `main`)
 global_view_immutable_shared
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-global_view_lock_written_by_callee
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-global_view_owner_replaced_by_callee
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
 global_view_threads
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-header_elision_dangling
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-header_elision_mixed
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `connect`)
-header_layout_parent
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-header_layout_parent_cycle
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `adopt`)
-header_layout_views
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `both`)
-header_layout_views_conflict
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `both`)
 hierlocks_disjoint_writers
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 hierlocks_readers
@@ -470,36 +264,14 @@ hierlocks_writable_root
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 hierlocks_write_inner_part
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-in_place_binding_element_set_to_none
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `f`)
-in_place_binding_inline_payload_cleared
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `f`)
-in_place_binding_lent_flag_cleared
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `main`)
-in_place_binding_lent_other_path
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `main`)
-in_place_binding_lent_to_callee
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `main`)
-in_place_binding_not_matched
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-in_place_binding_payload_destroyed
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `f`)
-in_place_binding_variant_overwritten
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `f`)
-inner_link_keeps_root_registered_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `point`)
 io_bufwriter_finish_error_closes
 # panic: `oofsal_open` is not available when interpreting
 io_try_println_write_error
 # panic: foreign code cannot run in the interpreter: `close`
-iterator_map_changed_in_loop
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `collections::MapIter[u32, u32]::next`)
 known_results_extern
 # panic: foreign code cannot run in the interpreter: `abs`
-lexically_free_other_field_checked
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `trust`)
 lexically_free_task_checked
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `trust`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 liboof_capabilities
 # panic: `oofsal_clock` is not available when interpreting
 liboof_core
@@ -534,56 +306,26 @@ linear_globals_emptied
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 linear_types
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-link_and_owner_argument_alias
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
 link_converted_to_raw_pointer
 # panic: foreign code cannot run in the interpreter: `strlen`
-link_worklist_moved_into_heap_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `adopt`)
-link_worklist_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-link_worklists
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `trim`)
-linked_object_moved_through_found_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `lend`)
-list_compares_addresses
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `node_list_addresses::List::push`)
-list_dies_whole
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `node_list::List::push`)
-list_link_escapes
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `node_list::List::push`)
-list_link_escapes_unseen
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `node_list::List::push`)
-list_returned_by_constructor
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push`)
-list_tests_prev
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `node_list_prev::List::push`)
 lock_aliased_read_write_fails
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 lock_aliased_targets_fail
 # error: not yet supported by the interpreter: the runtime operation `A0001` (the distinct-locks check) (in `transfer`)
 lock_aliased_write_read_fails
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-lock_binding_crosses_owner
-# error: not yet supported by the interpreter: the runtime operation `a0004` (a held view) (in `main`)
-lock_binding_crosses_owner_callee
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `main`)
-lock_binding_crosses_owner_heap
-# error: not yet supported by the interpreter: the runtime operation `a0002` (a held view) (in `main`)
-lock_conflict
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
 lock_distinct_targets
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 lock_region_handlers
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `keep`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 lock_region_link_in_block_panics
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `grow`)
 lock_region_link_read_beside_writer_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `T0001` (the isolation check) (in `main`)
 lock_region_linked_value_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `store`)
 lock_region_object_behind_link_destroyed_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `go`)
 lock_region_owner_array_cleared_panics
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 lock_region_owner_overwritten_by_callee_panics
@@ -591,19 +333,19 @@ lock_region_owner_overwritten_by_callee_panics
 lock_region_relock_through_link_panics
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 lock_region_result_of_call_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `T0001` (the isolation check) (in `main`)
 lock_region_result_of_replace_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `T0001` (the isolation check) (in `main`)
 lock_region_result_through_pointer_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `T0001` (the isolation check) (in `main`)
 lock_region_sync_local_stashed
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 lock_region_sync_local_task_stash
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 lock_region_sync_local_workers
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 lock_region_value_behind_stored_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `work`)
 lock_value_copied_out_of_block
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 locks_atomic
@@ -624,544 +366,30 @@ locks_phases
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 locks_readers
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-lodged_link_not_moved_in
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Ring::join`)
-match_in_place_callback_conflict
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `visit`)
-match_in_place_write_conflict
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-memory_predicate_into_variable
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
 memory_predicates
-# error: not yet supported by the interpreter: the runtime operation `o0002` (ownership parents) (in `main`)
-memory_predicates_indexed
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-mirror_cycle_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `main`)
-mirror_pair_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `pair`)
-mirror_stale_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `push`)
-mirror_structures
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `fm_pair`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 move_calls
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-moved_local_link_escapes
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `escape`)
-nested_owner_field_moved_while_linked
-# error: not yet supported by the interpreter: the runtime operation `o0002` (ownership parents) (in `main`)
 net_and_dirs_close_themselves
 # panic: `oofsal_open_dir` is not available when interpreting
 net_poll_wait_retries_interrupted
 # panic: foreign code cannot run in the interpreter: `dlsym`
 noescape_pointer_pairs
 # panic: foreign code cannot run in the interpreter: `memcmp`
-none_fact_linked_variable_panics
-# error: not yet supported by the interpreter: the runtime operation `l0007` (link counting) (in `main`)
-object_invariants_array_owned_group
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-object_invariants_box_refilled_tail_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-object_invariants_boxed_list_tail_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_broken_end_across_array_pop_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `List::push`)
-object_invariants_broken_end_across_array_push_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `List::push`)
-object_invariants_bst_stale_parent
-# error: not yet supported by the interpreter: the runtime operation `l0009` (link counting) (in `Tree::insert`)
-object_invariants_dangling_prev
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_dependencies_follow_executed_body_panics
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Graph::add_edge`)
-object_invariants_deque
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `Deque[i64]::append`)
-object_invariants_dlist_shared_tail
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_empty_list_path
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push`)
-object_invariants_foreign_node
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_graph_destructor_in_search
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-object_invariants_graph_guard_other_key
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Graph::add_edge_at`)
-object_invariants_graph_id_rewritten
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Graph::add_edge_at`)
-object_invariants_graph_id_rewritten_raw
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Graph::add_edge_at`)
-object_invariants_graph_nested_search
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Graph::add_edge_at`)
-object_invariants_graph_one_sided_edge
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `cross`)
-object_invariants_graph_second_array
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Graph::add_edge_at`)
-object_invariants_graph_unguarded_adder
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Graph::add_edge_at`)
-object_invariants_graph_unlink_other_key
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Graph::add_edge_at`)
-object_invariants_graph_vertex_moved
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Graph::add_edge`)
-object_invariants_index_bk_cross_index
-# error: not yet supported by the interpreter: the runtime operation `l0008` (link counting) (in `StBCache::put`)
-object_invariants_index_bk_move_entry
-# error: not yet supported by the interpreter: the runtime operation `l0008` (link counting) (in `StBCache::put`)
-object_invariants_index_bk_put_twin
-# error: not yet supported by the interpreter: the runtime operation `l0008` (link counting) (in `StBCache::put`)
-object_invariants_index_bk_rekey
-# error: not yet supported by the interpreter: the runtime operation `l0008` (link counting) (in `StBCache::put`)
-object_invariants_index_bucket_link_into_overwritten_variable_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cache::add`)
-object_invariants_index_bucket_link_into_overwritten_variable_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cache::add`)
-object_invariants_index_bucket_link_overwritten_in_loop_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cache::add`)
-object_invariants_index_bucket_link_pop_after_overwrite_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cache::add`)
-object_invariants_index_bucket_link_reborrowed_after_overwrite_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cache::add`)
-object_invariants_index_carried_grow
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `Cache::add`)
-object_invariants_index_clear_rest
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Cache::put`)
-object_invariants_index_misplaced
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `Cache::put_next_bucket`)
-object_invariants_index_nested_search
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Cache::put`)
-object_invariants_index_pending_push
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Cache::put`)
-object_invariants_index_push_through_bucket_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cache::add`)
-object_invariants_index_push_through_bucket_parameter_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cache::add`)
-object_invariants_index_push_through_nested_bucket_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Cache::add`)
-object_invariants_index_scan_skip
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Cache::put`)
-object_invariants_inline_target_below_holder_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `fill`)
-object_invariants_inline_target_start_state_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `fill`)
-object_invariants_link_held_by_caller
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List[i64]::push`)
-object_invariants_link_local_redirected_by_assignment_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `List::push`)
-object_invariants_link_local_redirected_by_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `List::push`)
-object_invariants_link_local_redirected_by_replace_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `List::push`)
-object_invariants_link_local_redirected_by_swap_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `List::push`)
-object_invariants_link_local_redirected_then_replaced_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `List::push`)
-object_invariants_link_local_redirected_through_struct_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `List::push`)
-object_invariants_many_paths_link_over_join_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `add`)
-object_invariants_many_paths_passed_leaf_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `add`)
-object_invariants_many_paths_returned_leaf_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `add`)
-object_invariants_many_paths_second_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `add`)
-object_invariants_many_paths_stale_home_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `add`)
-object_invariants_many_paths_tree_kids
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `grow`)
-object_invariants_moved_out_assigned_after_destructor_sync_local_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `Sched::step`)
-object_invariants_moved_out_assigned_after_destructor_sync_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Sched::step`)
-object_invariants_moved_out_assigned_from_variable_after_destructor_sync_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Sched::step`)
-object_invariants_moved_out_box_in_boxed_holder_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_box_in_holder_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_box_in_holder_from_array_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_box_in_holder_in_struct_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_box_in_optional_holder_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_box_refilled_field_by_field_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-object_invariants_moved_out_field_link_into_inline_struct_of_assigned_variable_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_inline_struct_while_field_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_link_into_inline_struct_of_assigned_variable_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_link_into_inline_struct_of_variable_assigned_call_result_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_link_into_nested_inline_struct_of_assigned_variable_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_link_named_between_move_out_and_refill_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `Sched::put`)
-object_invariants_moved_out_rebox_overwritten_before_shell_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_stored_link_into_inline_struct_of_assigned_variable_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_value_overwritten_before_shell_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_variable_assigned_link_kept_over_call_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_moved_out_variable_assigned_while_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_nodes_destroyed_in_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_nodes_kept_by_call_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_nodes_moved_to_other_list_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_ntree
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `Tree::reparent`)
-object_invariants_ntree_argument_linked
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_array_in_variable
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_array_moved
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_array_taken_by_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_arrays_swapped
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_cycle
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `prelude::buffer_swap_remove[*mut Node]`)
-object_invariants_ntree_detached
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `prelude::buffer_swap_remove[*mut Node]`)
-object_invariants_ntree_element_replaced
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_merge_stale_parent
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add_child`)
-object_invariants_ntree_pushed_by_helper
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_result_linked
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_result_linked_in_loop
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_stale_parent
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_ntree_stale_parent_in_caller
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_owner_in_inline_struct_moved_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `push_front`)
-object_invariants_owner_in_inline_struct_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `push_front`)
-object_invariants_pop_keeps_tail
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List[i64]::push`)
-object_invariants_registry_relinked
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `set`)
-object_invariants_relocated_list_tail_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_replace_breaks_end_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_replace_cut_chain_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_replace_foreign_tail_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_replace_stale_tail_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_replace_through_slot_parameter_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_reverse_interrupted
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `List::push_back`)
-object_invariants_reverse_lost_chain
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `List::push_back`)
-object_invariants_scheduler_bin
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_scheduler_key_rewritten
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_scheduler_migrates
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_scheduler_other_field
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_scheduler_other_key
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_scheduler_relinked
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_scheduler_spliced
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_scheduler_stale_last
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_scheduler_wrong_task
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Queue::push_back`)
-object_invariants_shared_front
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `Deque[i64]::push_back`)
-object_invariants_shared_tail
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List[i64]::push`)
-object_invariants_shell_moved_out_tail_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-object_invariants_skip_link_above_holder_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-object_invariants_split_below_other_list_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-object_invariants_swap_between_parents_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_swap_children_of_two_nodes
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `op`)
-object_invariants_swap_children_of_two_nodes_stale_panics
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Tree::insert`)
-object_invariants_swap_element_with_itself_stale_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_swap_element_with_local
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `Node::exchange`)
-object_invariants_swap_element_with_local_stale_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::add`)
-object_invariants_swap_fields_breaks_mirror_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push`)
-object_invariants_swap_head_with_local
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `List::op`)
-object_invariants_swap_head_with_local_stale_tail
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push`)
-object_invariants_swap_heads_and_tails
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push`)
-object_invariants_swap_heads_stale_tails_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push`)
-object_invariants_swap_one_element_then_break_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push`)
-object_invariants_swap_one_slot_twice
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `sw`)
-object_invariants_swap_positions_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Box::evil`)
-object_invariants_task_queue
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `Queue::append`)
-object_invariants_through_stale_parent
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Tree::build`)
-optional_payload_move_releases_once
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `Store::pick`)
-overwrite_stored_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-owned_object_destroyed_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-owned_object_moved_away_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-owner_target_moved_link
-# error: not yet supported by the interpreter: the runtime operation `o0001` (ownership parents) (in `main`)
-owner_target_moved_while_linked
-# error: not yet supported by the interpreter: the runtime operation `o0002` (ownership parents) (in `main`)
-ownership_array_tree_adopted_by_descendant_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `adopt`)
-ownership_array_tree_child_below_itself_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `sink`)
-ownership_cycle
-# error: not yet supported by the interpreter: the runtime operation `o0001` (ownership parents) (in `main`)
-ownership_cycle_buffer
-# error: not yet supported by the interpreter: the runtime operation `O0002` (the ownership check) (in `main`)
-ownership_cycle_buffer_element
-# error: not yet supported by the interpreter: the runtime operation `O0002` (the ownership check) (in `main`)
-ownership_cycle_buffer_element_moved
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `main`)
-ownership_cycle_buffer_self
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-ownership_cycle_deep_descendant
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-ownership_cycle_destructor_graft
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-ownership_cycle_detached_link
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `fold`)
-ownership_cycle_fresh_graft
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `graft`)
-ownership_cycle_overwrite_destructor
-# error: not yet supported by the interpreter: the runtime operation `o0001` (ownership parents) (in `main`)
-ownership_cycle_relabelled
-# error: not yet supported by the interpreter: the runtime operation `o0002` (ownership parents) (in `main`)
 ownership_cycle_shared_graft
-# error: not yet supported by the interpreter: the runtime operation `o0001` (ownership parents) (in `main`)
+# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 ownership_cycle_shared_storage
-# error: not yet supported by the interpreter: the runtime operation `o0001` (ownership parents) (in `main`)
-ownership_cycle_stored_link
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `fold`)
-ownership_cycle_that_keeps_the_list_invariants_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-ownership_found_links_cycle
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-ownership_found_links_cycle_by_value
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-ownership_found_links_cycle_nested_call
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-ownership_found_links_cycle_swap
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `exchange`)
-ownership_labels
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `append`)
-ownership_list_hung_below_unlinked_rest_in_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-ownership_list_hung_below_unlinked_rest_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-ownership_list_hung_below_unlinked_rest_through_slot_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `List::push_back`)
-ownership_origin_later_link_into_new_object_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `main`)
-ownership_origin_new_object_reparented_by_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `adopt`)
-ownership_origin_new_object_takes_in_target_panics
-# error: not yet supported by the interpreter: the runtime operation `O0002` (the ownership check) (in `main`)
-ownership_owned_rest_behind_tail_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `List::evil`)
-ownership_push_behind_tail_of_pushed_chain_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `Queue::push_back`)
-ownership_push_task_that_holds_the_queue_panics
-# error: not yet supported by the interpreter: the runtime operation `O0002` (the ownership check) (in `Queue::push_back`)
-ownership_queue_append_onto_own_tail_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `Queue::append`)
-ownership_queue_below_queue_through_inline_struct_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Queue::push_back`)
-ownership_regions_inside_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-ownership_splice_into_a_sibling_list_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-ownership_subtree_move
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `put`)
-ownership_swap_between_holders_then_store_panics
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `evil`)
-ownership_swap_into_own_subtree
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `twist`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `put`)
 owning_raw_vector
 # panic: foreign code cannot run in the interpreter: `malloc`
-param_roots_container_checked
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `put`)
 param_roots_encoder_beside_task
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-param_roots_recursive_frame_checked
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `rec`)
-param_roots_same_root_checked
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `put`)
-param_roots_view_inside_container_checked
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `hold`)
-param_roots_view_through_chain_checked
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `hold`)
-param_target_destroyed
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-partially_moved_link_error_path
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `escape`)
-partially_moved_link_escapes
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `escape`)
-partially_moved_link_loop
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-partially_moved_link_whole
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `escape`)
-partially_moved_local_linked
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-pinned_window_link_left_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `Recency::link_front`)
-pinned_windows
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `Recency::link_front`)
-predicate_false_keeps_check_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-predicate_on_reassigned_parameter_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-predicate_with_early_true_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-push_under_link_within_capacity
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-raw_inner_link_keeps_root_registered_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `point`)
-raw_link_buffer_relocated
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-raw_link_heap_destroyed
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-raw_link_local_ends
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-raw_link_through_field
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-raw_link_through_integer
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
 raw_pointer_fmt
 # panic: foreign code cannot run in the interpreter: `malloc`
 raw_pointer_write_keeps_old
 # panic: foreign code cannot run in the interpreter: `malloc`
-raw_result_from_link_parameter_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-raw_result_from_stored_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-raw_result_generic_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-raw_result_through_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-refutation_failure_free_catch
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_array_stored_behind_found_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-region_callee_destroys_linked
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_callee_destroys_linked_in_loop
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_callee_lodges_element_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::lodge`)
-region_found_links_owner_moved
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_found_links_owner_moved_by_destructor
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_get_mut_element_link_kept_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-region_held_link_and_element_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Node::first`)
-region_held_link_into_elements_kept
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `Chart::retitle`)
-region_holder_rewritten_before_argument_call_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `main`)
-region_holder_rewritten_in_argument
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `main`)
-region_holder_rewritten_relocates_panics
-# error: not yet supported by the interpreter: the runtime operation `l0004` (link counting) (in `main`)
-region_inherited_through_temporaries
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-region_link_returned
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `keep`)
-region_param_found_frame_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `work`)
-region_param_found_own_frame_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `bad`)
-region_parked_callee_made_alias_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_desk_holds_shelf_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-region_parked_desk_holds_shelf_scoped_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_global_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_link_followed_into_third_argument_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_reader_holds_shelf_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-region_parked_returned_kept
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_same_shelf_returned_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_same_shelf_stored_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_same_shelf_stray_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_stored_kept
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-region_parked_stray_kept
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-region_result_of_param_cleared
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `Scheduler::step`)
-region_result_of_param_dangling
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `Scheduler::step`)
-region_store_after_departure
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-region_store_through_link_after_departure
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-region_store_through_link_after_departure_panics
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `List::push_back`)
-region_value_stored_behind_found_link_element_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-region_value_stored_behind_found_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-region_value_stored_behind_found_link_relayed_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-region_value_stored_behind_two_found_links_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-region_value_stored_by_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-relocation
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
 relocation_after_uncounted_release
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-self_linked_target_moved
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
 shared_write_foreign_identity
 # panic: foreign code cannot run in the interpreter: `memchr`
 shared_write_foreign_out_address
@@ -1174,8 +402,6 @@ shared_write_foreign_out_untyped
 # panic: foreign code cannot run in the interpreter: `strtol`
 sizeof_layouts
 # panic: foreign code cannot run in the interpreter: `malloc`
-slice_into_growing_buffer
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
 slice_to_raw_pointer
 # panic: foreign code cannot run in the interpreter: `memcmp`
 stack_bounded_recursion
@@ -1190,30 +416,18 @@ strict_mode_assume
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 string_literal_arrays
 # panic: foreign code cannot run in the interpreter: `strlen`
-subsumption_call_between
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-subsumption_rebound_link
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-subsumption_runs
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-subsumption_store_through_link
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-subsumption_view_registered_between
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `touch`)
-subsumption_zero_trip_loop
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
 sync_converted_link_local_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_converted_link_locked
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `both`)
 sync_converted_link_stored_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `ro`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_inner_view_on_buffer_element
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 sync_link_made_read_only
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_move_behind_stored_link_fails
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `store`)
 sync_move_between_lock_blocks_by_callee_fails
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 sync_move_between_lock_blocks_element_fails
@@ -1221,29 +435,29 @@ sync_move_between_lock_blocks_element_fails
 sync_move_between_lock_blocks_fails
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 sync_move_between_lock_blocks_handler_fails
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `handler`)
 sync_move_between_lock_blocks_race_fails
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 sync_move_elements_behind_stored_link_fails
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `store`)
 sync_move_linked_value_fails
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `store`)
 sync_moves_proven
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 sync_roots_group_with_tallied_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `look_b`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_roots_local_linked_beside_checked_type_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `look_b`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_roots_local_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `inner`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_roots_local_released
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `inner`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_roots_local_released_beside_checked_type
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `look_b`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_roots_read_only_and_writable_links_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_roots_read_only_link_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `look_b`)
+# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
 sync_runtime_globals
 # error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `initial_tasks`)
 thread_executor_global
@@ -1256,115 +470,11 @@ thread_spawn_call_form
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 tls_context_instances
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-tls_growth_in_destructor
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-tls_growth_through_pointer
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-tls_growth_through_resolved_pointer
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-tls_initializer_keeps_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `first`)
-tls_link_kept_in_global
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `note`)
-tls_link_of_caller_over_growth
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-tls_link_passed_as_argument
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-tls_main_called_again
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-tls_map_link_held_over_insert
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `main`)
-tls_map_link_held_over_recursion
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `walk`)
-tls_storage_moved_out_stays_linked
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
 try_functions_nopanic
 # panic: `oofrt_term_wait_input` is not available when interpreting
 tuples_patterns_lifted
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-typed_counts
-# error: not yet supported by the interpreter: the runtime operation `l0008` (link counting) (in `push`)
-typed_counts_panics
-# error: not yet supported by the interpreter: the runtime operation `l0008` (link counting) (in `push`)
-uncounted_slice_edges_grow
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `grow`)
-uncounted_slice_work_list_takes_buffer
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `steal`)
-uncounted_sorted_worklist_target_destroyed_panics
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `main`)
-uncounted_swapped_slot_swapped_with_a_local_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-uncounted_swapped_slot_swapped_with_another_array_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-unlinked_field_owned_part
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-unlinked_through_link
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-unpack_bound_link_outlives_target
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `fill`)
-unpack_optional_owner_link_outlives_target
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `fill`)
-unpack_releases_copied_links
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `main`)
-unread_counts_list_beside_checked_type_panics
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `look`)
-unread_counts_proven_list
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `List::splice`)
-user_adventure
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `connect`)
-user_bank
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Bank::transfer`)
-user_cfg
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Func::edge`)
-user_freelist
-# error: not yet supported by the interpreter: the runtime operation `l0003` (link counting) (in `Heap::alloc`)
-user_game
-# error: not yet supported by the interpreter: the runtime operation `l0006` (link counting) (in `World::acquire`)
-user_graphs
-# error: not yet supported by the interpreter: the runtime operation `l0002` (link counting) (in `Net::arc`)
-user_interp
-# error: not yet supported by the interpreter: the runtime operation `l0001` (link counting) (in `run`)
-user_json
-# error: not yet supported by the interpreter: the runtime operation `l0006` (link counting) (in `main`)
-user_ring
-# error: not yet supported by the interpreter: the runtime operation `l0005` (link counting) (in `Ring::join`)
-user_scene
-# error: not yet supported by the interpreter: the runtime operation `O0001` (the ownership check) (in `Node::add`)
 variable_conditions
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-view_callee_under_view
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_conflict_caller_slots
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `f`)
 view_conflict_own_context
 # error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-view_conflict_own_lock
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `twice`)
-view_link_into_field_taken_before
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_link_into_nested_field
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_on_field_of_local
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `touch`)
-view_private_frame_conflict
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_private_region_conflict
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_root_array_field_element
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_root_buffer_element
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_root_element_written_through_slice
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `run`)
-view_root_link_empties_viewed_array
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `run`)
-view_root_link_taken_before_field_view
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_root_nested_array_element
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `main`)
-view_root_parameter_in_buffer_element
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `run`)
-view_root_parameter_inside_container
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `run`)
-view_root_slice_element
-# error: not yet supported by the interpreter: the runtime operation `a0001` (a held view) (in `run`)

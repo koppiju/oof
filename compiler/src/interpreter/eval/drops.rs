@@ -1,15 +1,15 @@
 //! Destruction: drops and destruction groups (book: `hbc/destruction.md`, "The protocol").
 //!
 //! A group runs its phases over all members, one phase after the other: the user destructors (`hooks`, parents
-//! before children), then the release of the storage (`free`). The phases that only keep metadata (`tally`,
-//! `release`) and the lifetime checks (`precheck`, `check`) have nothing to do: the interpreter stops at the first
-//! retained link (`Retain` is not supported yet), so every link count it would check is zero and every check passes.
+//! before children), the release of the links the members store (`release`), the lifetime checks of the roots they
+//! destroy (`check`), then the release of the storage (`free`). The phases for `sync` objects whose parts have
+//! destructors (`tally`, `precheck`) are not supported yet.
 //!
-//! Both phases walk the value with a work list instead of recursion, so destroying a long list does not deepen the
+//! Every phase walks the value with a work list instead of recursion, so destroying a long list does not deepen the
 //! host's stack.
 
 use super::{DestructorArgs, Machine, OrFault};
-use crate::datastructures::ir::mir::{FieldAvailability, PartialMember, Place};
+use crate::datastructures::ir::mir::{FieldAvailability, InstrId, PartialMember, Place};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
@@ -26,9 +26,11 @@ pub(crate) enum Member {
     Destructor,
     /// only the storage root containing the place takes part (in the checks)
     Storage,
+    /// a local holding only uncounted links: a value that releases nothing
+    UncountedHolder,
 }
 
-/// An item of the work list of a phase.
+/// An item of the work list of the `free` phase.
 enum Work {
     /// the value of the type at the address
     Visit(Addr, TyId),
@@ -38,20 +40,43 @@ enum Work {
     FreeBuffer(Addr, TyId),
 }
 
+/// A member of a destruction group: the address and type of its place, how it takes part, and the root containing
+/// the place (checked in the `check` phase, as the C backend checks a member's root expression).
+pub(crate) struct GroupMember {
+    pub(crate) addr: Addr,
+    pub(crate) ty: TyId,
+    pub(crate) member: Member,
+    pub(crate) root: Option<Addr>,
+}
+
 impl<'a> Machine<'a> {
-    /// `drop(place)`: destroys the value completely.
+    /// `drop(place)`: destroys the value completely ([`Self::destroy_value`]).
     pub(crate) fn drop_place(&mut self, place: &Place) -> Run<()> {
         let p = self.place(place)?;
-        let Some(ty) = p.sized() else { return Ok(()) };
+        match p.sized() {
+            Some(ty) => self.destroy_value(p.addr, ty),
+            None => Ok(()),
+        }
+    }
+
+    /// Destroys the value of type `ty` at `addr` as the destroy glue does: the destructors, then the storage. No
+    /// links are released and nothing is checked; hybrid borrow checking emits that separately.
+    pub(crate) fn destroy_value(&mut self, addr: Addr, ty: TyId) -> Run<()> {
         if self.layouts.cx.needs_drop(ty) {
-            self.destroy_values(&[(p.addr, ty, Member::Value)])?;
+            self.hooks(addr, ty)?;
+            self.free_parts(addr, ty)?;
         }
         Ok(())
     }
 
     /// Destroys the values of `places` as one destruction group; `partial` lists the members that take part only in
-    /// some steps.
-    pub(crate) fn destroy_group(&mut self, places: &[Place], partial: &[(usize, PartialMember)]) -> Run<()> {
+    /// some steps, `check` is the site of the group's lifetime checks (none: proven).
+    pub(crate) fn destroy_group(
+        &mut self,
+        places: &[Place],
+        partial: &[(usize, PartialMember)],
+        check: Option<InstrId>,
+    ) -> Run<()> {
         let mut members = Vec::with_capacity(places.len());
         for (i, place) in places.iter().enumerate() {
             let p = self.place(place)?;
@@ -63,11 +88,19 @@ impl<'a> Machine<'a> {
                     self.check_availability(fields)?;
                     Member::Destructor
                 }
+                None if self.uncounted_holder(place) => Member::UncountedHolder,
                 None => Member::Value,
             };
-            members.push((p.addr, ty, member));
+            let root = self.roots.root_at(p.addr);
+            members.push(GroupMember { addr: p.addr, ty, member, root });
         }
-        self.destroy_values(&members)
+        self.run_protocol(&members, check)
+    }
+
+    /// Whether `place` is a whole local holding only uncounted links (`Body::uncounted_links`): destroying it
+    /// releases nothing.
+    fn uncounted_holder(&self, place: &Place) -> bool {
+        place.whole_local().is_some_and(|l| self.frame().body.uncounted_links.contains(&l))
     }
 
     /// The fields of a partially moved receiver are told to its destructor only for bookkeeping the interpreter does
@@ -84,26 +117,85 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
-    /// Runs the protocol on the members: first the destructors of all of them, then the release of their storage.
-    pub(crate) fn destroy_values(&mut self, members: &[(Addr, TyId, Member)]) -> Run<()> {
-        for (addr, ty, member) in members {
-            match member {
-                Member::Value => self.hooks(*addr, *ty)?,
+    /// Runs the protocol on the members, each phase on all members before the next: the user destructors, the
+    /// release of the links the members store, the lifetime checks (if the group has a site), the release of the
+    /// storage.
+    fn run_protocol(&mut self, members: &[GroupMember], check: Option<InstrId>) -> Run<()> {
+        if check.is_some() && members.iter().any(|m| self.layouts.cx.phase_needed(Phase::Precheck, m.ty)) {
+            return Err(self.unsupported("destroying `sync` objects whose parts have destructors"));
+        }
+        for m in members {
+            match m.member {
+                Member::Value | Member::UncountedHolder => self.hooks(m.addr, m.ty)?,
                 Member::Destructor => {
-                    if let TyKind::Struct { def, .. } = self.layouts.kind(*ty) {
+                    if let TyKind::Struct { def, .. } = self.layouts.kind(m.ty) {
                         let def = *def;
-                        self.run_destructor(def, *addr, *ty)?;
+                        self.run_destructor(def, m.addr, m.ty)?;
                     }
                 }
                 Member::Shell | Member::Storage => {}
             }
         }
-        for (addr, ty, member) in members {
-            match member {
-                Member::Value => self.free_parts(*addr, *ty)?,
-                Member::Shell => self.free_shell(*addr, *ty)?,
+        for m in members.iter().filter(|m| m.member == Member::Value) {
+            self.release_parts(m.addr, m.ty)?;
+        }
+        if let Some(site) = check {
+            for m in members {
+                // a destructor member destroys no storage; the root is checked before the parts
+                if m.member != Member::Destructor {
+                    self.check_root_unlinked(m.root, site)?;
+                }
+                match m.member {
+                    Member::Value | Member::UncountedHolder => self.check_parts(m.addr, m.ty, site)?,
+                    Member::Shell => self.check_shell(m.addr, m.ty, site)?,
+                    Member::Destructor | Member::Storage => {}
+                }
+            }
+        }
+        for m in members {
+            match m.member {
+                Member::Value | Member::UncountedHolder => self.free_parts(m.addr, m.ty)?,
+                Member::Shell => self.free_shell(m.addr, m.ty)?,
                 Member::Destructor | Member::Storage => {}
             }
+        }
+        Ok(())
+    }
+
+    /// The `release` phase on the value of type `ty` at `addr`: releases the counted links it stores, also in the
+    /// objects it owns.
+    fn release_parts(&mut self, addr: Addr, ty: TyId) -> Run<()> {
+        let enter = |m: &Self, t: TyId| m.layouts.cx.phase_needed(Phase::Release, t);
+        self.walk((addr, ty), true, &enter, &mut |m, addr, ty| {
+            if !m.is_link_like(ty) {
+                return Ok(true);
+            }
+            let v = m.read(ty, addr)?;
+            m.count_link(ty, &v, -1)?;
+            Ok(false)
+        })
+    }
+
+    /// The `check` phase on the value of type `ty` at `addr`: no counted link may point into the heap objects and
+    /// element storage it owns, each checked before its parts.
+    pub(crate) fn check_parts(&mut self, addr: Addr, ty: TyId, site: InstrId) -> Run<()> {
+        let enter = |m: &Self, t: TyId| m.layouts.cx.phase_needed(Phase::Check, t);
+        self.walk((addr, ty), true, &enter, &mut |m, addr, ty| {
+            let storage = match m.layouts.kind(ty) {
+                TyKind::Owner { .. } => m.mem.read_addr(addr).or_fault(m)?,
+                TyKind::Buffer(_) => m.read_member_addr(addr, ty, "data")?,
+                _ => return Ok(true),
+            };
+            m.check_root_unlinked(m.roots.root_at(storage), site)?;
+            Ok(true)
+        })
+    }
+
+    /// The `check` phase of a shell member: the object the owner at `addr` (of type `ty`) points to.
+    fn check_shell(&mut self, addr: Addr, ty: TyId, site: InstrId) -> Run<()> {
+        if matches!(self.layouts.kind(ty), TyKind::Owner { .. }) {
+            let object = self.mem.read_addr(addr).or_fault(self)?;
+            self.check_root_unlinked(self.roots.root_at(object), site)?;
         }
         Ok(())
     }
@@ -118,144 +210,51 @@ impl<'a> Machine<'a> {
         Ok(args.is_some_and(|a| a.unpacked))
     }
 
-    /// The `hooks` phase on the value of type `ty` at `addr`: the user destructors, parents before children.
+    /// The `hooks` phase on the value of type `ty` at `addr`: the user destructors, parents before children; the
+    /// parts of a value whose destructor unpacked it are no longer its own.
     fn hooks(&mut self, addr: Addr, ty: TyId) -> Run<()> {
-        let mut work = vec![(addr, ty)];
-        while let Some((addr, ty)) = work.pop() {
-            if !self.layouts.cx.phase_needed(Phase::Hooks, ty) {
-                continue;
+        let enter = |m: &Self, t: TyId| m.layouts.cx.phase_needed(Phase::Hooks, t);
+        self.walk((addr, ty), true, &enter, &mut |m, addr, ty| match m.layouts.kind(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                let def = *def;
+                Ok(!m.run_destructor(def, addr, ty)?)
             }
-            let start = work.len();
-            match self.layouts.kind(ty) {
-                TyKind::Struct { def, .. } => {
-                    let def = *def;
-                    if self.run_destructor(def, addr, ty)? {
-                        continue;
-                    }
-                    for (i, f) in self.layouts.struct_fields(def).into_iter().enumerate() {
-                        work.push((addr.offset_by(self.layouts.field_offset(ty, i as u32)), f));
-                    }
-                }
-                TyKind::Enum { def, .. } => {
-                    let def = *def;
-                    if self.run_destructor(def, addr, ty)? {
-                        continue;
-                    }
-                    self.push_payload(&mut work, addr, ty, def)?;
-                }
-                _ => self.push_parts(&mut work, addr, ty)?,
-            }
-            // the parts in declaration order
-            work[start..].reverse();
-        }
-        Ok(())
-    }
-
-    /// Pushes the payload fields of the variant the enum value of type `ty` (enum `def`) at `addr` holds.
-    fn push_payload(&mut self, work: &mut Vec<(Addr, TyId)>, addr: Addr, ty: TyId, def: crate::datastructures::types::def::DefId) -> Run<()> {
-        let v = self.read(ty, addr)?;
-        let tag = self.tag_of(ty, def, &v);
-        let Some(sig) = self.typed.enums.get(&def) else { return Ok(()) };
-        let Some((vi, variant)) = sig.variants.iter().enumerate().find(|(_, v)| v.discriminant == tag) else { return Ok(()) };
-        for (i, f) in variant.fields.iter().enumerate() {
-            work.push((addr.offset_by(self.layouts.variant_field_offset(ty, vi as u32, i as u32)), *f));
-        }
-        Ok(())
-    }
-
-    /// Pushes the parts of a value that is not a struct or enum: the target of an owner, the elements of a growable
-    /// array or array, the payload of an optional, the value of a `sync` type.
-    fn push_parts(&mut self, work: &mut Vec<(Addr, TyId)>, addr: Addr, ty: TyId) -> Run<()> {
-        match self.layouts.kind(ty) {
-            TyKind::Owner { target, .. } => {
-                let target = *target;
-                let p = self.mem.read_addr(addr).or_fault(self)?;
-                if !p.is_null() {
-                    work.push((p, target));
-                }
-            }
-            TyKind::Buffer(elem) => {
-                let elem = *elem;
-                let data = self.read_member_addr(addr, ty, "data")?;
-                let len = self.read_member_u64(addr, ty, "len")?;
-                let size = self.layouts.size(elem);
-                work.extend((0..len).map(|i| (data.offset_by(i * size), elem)));
-            }
-            TyKind::Array { elem, len } => {
-                let (elem, len) = (*elem, len.value());
-                let size = self.layouts.size(elem);
-                work.extend((0..len).map(|i| (addr.offset_by(i * size), elem)));
-            }
-            TyKind::Optional(_) => {
-                if self.is_some(ty, addr)? {
-                    let (at, inner) = self.payload(ty, addr);
-                    work.push((at, inner));
-                }
-            }
-            TyKind::Sync { inner, .. } => work.push((addr, *inner)),
-            _ => {}
-        }
-        Ok(())
+            _ => Ok(true),
+        })
     }
 
     /// The `free` phase on the value of type `ty` at `addr`: frees the heap objects and element storage it owns,
     /// each after its parts, and clears the owners and handles.
     fn free_parts(&mut self, addr: Addr, ty: TyId) -> Run<()> {
         let mut work = vec![Work::Visit(addr, ty)];
+        let mut parts = Vec::new();
         while let Some(item) = work.pop() {
             match item {
-                Work::Visit(addr, ty) => self.visit_for_free(&mut work, addr, ty)?,
-                Work::FreeObject(p) => self.mem.free(p).or_fault(self)?,
+                Work::Visit(addr, ty) if self.layouts.cx.needs_drop(ty) => {
+                    parts.clear();
+                    self.parts(addr, ty, true, &mut parts)?;
+                    match self.layouts.kind(ty) {
+                        TyKind::Owner { .. } => {
+                            if let Some(&(object, _)) = parts.first() {
+                                self.mem.write_uint(addr, 8, 0).or_fault(self)?;
+                                work.push(Work::FreeObject(object));
+                            }
+                        }
+                        TyKind::Buffer(_) => work.push(Work::FreeBuffer(addr, ty)),
+                        _ => {}
+                    }
+                    work.extend(parts.drain(..).rev().map(|(a, t)| Work::Visit(a, t)));
+                }
+                Work::Visit(..) => {}
+                Work::FreeObject(p) => self.free_heap(p)?,
                 Work::FreeBuffer(buf, ty) => {
                     let data = self.read_member_addr(buf, ty, "data")?;
                     if !data.is_null() {
-                        self.mem.free(data).or_fault(self)?;
+                        self.free_heap(data)?;
                     }
                     let size = self.layouts.size(ty);
                     self.mem.zero(buf, size).or_fault(self)?;
                 }
-            }
-        }
-        Ok(())
-    }
-
-    /// One step of the `free` phase: the value of type `ty` at `addr`.
-    fn visit_for_free(&mut self, work: &mut Vec<Work>, addr: Addr, ty: TyId) -> Run<()> {
-        if !self.layouts.cx.needs_drop(ty) {
-            return Ok(());
-        }
-        match self.layouts.kind(ty) {
-            TyKind::Owner { target, .. } => {
-                let target = *target;
-                let p = self.mem.read_addr(addr).or_fault(self)?;
-                if !p.is_null() {
-                    self.mem.write_uint(addr, 8, 0).or_fault(self)?;
-                    work.push(Work::FreeObject(p));
-                    work.push(Work::Visit(p, target));
-                }
-            }
-            TyKind::Buffer(_) => {
-                work.push(Work::FreeBuffer(addr, ty));
-                let mut parts = Vec::new();
-                self.push_parts(&mut parts, addr, ty)?;
-                work.extend(parts.into_iter().map(|(a, t)| Work::Visit(a, t)));
-            }
-            TyKind::Struct { def, .. } => {
-                let def = *def;
-                for (i, f) in self.layouts.struct_fields(def).into_iter().enumerate() {
-                    work.push(Work::Visit(addr.offset_by(self.layouts.field_offset(ty, i as u32)), f));
-                }
-            }
-            TyKind::Enum { def, .. } => {
-                let def = *def;
-                let mut parts = Vec::new();
-                self.push_payload(&mut parts, addr, ty, def)?;
-                work.extend(parts.into_iter().map(|(a, t)| Work::Visit(a, t)));
-            }
-            _ => {
-                let mut parts = Vec::new();
-                self.push_parts(&mut parts, addr, ty)?;
-                work.extend(parts.into_iter().map(|(a, t)| Work::Visit(a, t)));
             }
         }
         Ok(())
@@ -269,7 +268,7 @@ impl<'a> Machine<'a> {
         }
         let p = self.mem.read_addr(addr).or_fault(self)?;
         if !p.is_null() {
-            self.mem.free(p).or_fault(self)?;
+            self.free_heap(p)?;
             self.mem.write_uint(addr, 8, 0).or_fault(self)?;
         }
         Ok(())

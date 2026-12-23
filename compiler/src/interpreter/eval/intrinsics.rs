@@ -4,7 +4,7 @@
 use super::format::{fmt_bool, fmt_float, fmt_i64, fmt_str, fmt_u64, runtime_spec};
 use super::{Machine, OrFault};
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Const, Operand, Place};
+use crate::datastructures::ir::mir::{Const, InstrId, Operand, Place};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::host::Stream;
 use crate::interpreter::layout::{Class, ScalarTy};
@@ -28,7 +28,7 @@ const STDERR_TRY_SINK: u64 = 3;
 
 impl<'a> Machine<'a> {
     /// The intrinsic call `i(args)` storing its result into `dest`.
-    pub(crate) fn intrinsic(&mut self, i: Intrinsic, args: &[Operand], dest: &Place) -> Run<()> {
+    pub(crate) fn intrinsic(&mut self, i: Intrinsic, site: Option<InstrId>, args: &[Operand], dest: &Place) -> Run<()> {
         match i {
             Intrinsic::Print | Intrinsic::Println => self.print(args, i == Intrinsic::Println),
             Intrinsic::Len => {
@@ -37,9 +37,9 @@ impl<'a> Machine<'a> {
                 let len = self.len(p)?;
                 self.store_result(dest, Val::Scalar(len))
             }
-            Intrinsic::Push => self.push(args),
-            Intrinsic::Pop => self.pop(args, dest),
-            Intrinsic::Reserve => self.reserve(args, dest),
+            Intrinsic::Push => self.push(args, site.or(self.frame().last_r_site)),
+            Intrinsic::Pop => self.pop(args, dest, site),
+            Intrinsic::Reserve => self.reserve(args, dest, site.or(self.frame().last_r_site)),
             Intrinsic::Replace => self.replace(args, dest),
             Intrinsic::Swap => self.swap(args),
             // the only task is the main thread, which nothing cancels
@@ -174,7 +174,7 @@ impl<'a> Machine<'a> {
     }
 
     /// `push(&mut buf, v)`: makes room for one more element and appends the value.
-    fn push(&mut self, args: &[Operand]) -> Run<()> {
+    fn push(&mut self, args: &[Operand], site: Option<InstrId>) -> Run<()> {
         let (Some(p), Some(v)) = (args.first().and_then(Operand::place), args.get(1)) else {
             return Err(self.unsupported("a malformed push"));
         };
@@ -182,7 +182,7 @@ impl<'a> Machine<'a> {
         let (buf, buffer, elem) = self.buffer_handle(p)?;
         // the value is read before the array may move (it may be one of its elements)
         let value = self.operand(v, Some(elem))?;
-        self.grow(buf, buffer, elem, 1, false)?;
+        self.grow(buf, (buffer, elem), 1, false, site)?;
         let len = self.read_member_u64(buf, buffer, "len")?;
         let data = self.read_member_addr(buf, buffer, "data")?;
         let size = self.layouts.size(elem);
@@ -191,14 +191,14 @@ impl<'a> Machine<'a> {
     }
 
     /// `dest = buffer_reserve(&mut buf, n)`: room for `n` more elements; whether there was memory for them.
-    fn reserve(&mut self, args: &[Operand], dest: &Place) -> Run<()> {
+    fn reserve(&mut self, args: &[Operand], dest: &Place, site: Option<InstrId>) -> Run<()> {
         let (Some(p), Some(n)) = (args.first().and_then(Operand::place), args.get(1)) else {
             return Err(self.unsupported("a malformed buffer_reserve"));
         };
         let p = self.place(p)?;
         let (buf, buffer, elem) = self.buffer_handle(p)?;
         let extra = self.operand(n, Some(self.typed.common.usize))?.bits();
-        let grown = self.grow(buf, buffer, elem, extra, true)?;
+        let grown = self.grow(buf, (buffer, elem), extra, true, site)?;
         self.store_result(dest, Val::bool(grown))
     }
 
@@ -206,7 +206,7 @@ impl<'a> Machine<'a> {
     /// `oofrt_buffer_grow` does: doubling the capacity (at least 4, at least what is needed), moving the elements.
     /// More than `PTRDIFF_MAX` bytes, or more than the heap limit, is no memory left: `fallible` growth returns false
     /// then and leaves the array unchanged; otherwise no memory panics as natively, and the heap limit stops the run.
-    fn grow(&mut self, buf: Addr, buffer: TyId, elem: TyId, extra: u64, fallible: bool) -> Run<bool> {
+    fn grow(&mut self, buf: Addr, (buffer, elem): (TyId, TyId), extra: u64, fallible: bool, site: Option<InstrId>) -> Run<bool> {
         let len = self.read_member_u64(buf, buffer, "len")?;
         let cap = self.read_member_u64(buf, buffer, "cap")?;
         if extra <= cap - len {
@@ -224,11 +224,16 @@ impl<'a> Machine<'a> {
         if let Err(stop) = self.check_heap(bytes) {
             return if fallible { Ok(false) } else { Err(stop) };
         }
-        let data = self.mem.alloc(AllocKind::Heap, bytes).or_fault(self)?;
         let old = self.read_member_addr(buf, buffer, "data")?;
+        // the relocation check (`oofrt_buffer_grow`), unless hybrid borrow checking proved it
+        if let Some(site) = site {
+            self.check_root_unlinked(self.roots.root_at(old), site)?;
+        }
+        let data = self.mem.alloc(AllocKind::Heap, bytes).or_fault(self)?;
+        self.enter_storage(data, elem);
         if !old.is_null() {
             self.mem.copy(data, old, len * elem_size).or_fault(self)?;
-            self.mem.free(old).or_fault(self)?;
+            self.free_heap(old)?;
         }
         self.write_member_u64(buf, buffer, "data", data.0)?;
         self.write_member_u64(buf, buffer, "cap", new_cap)?;
@@ -236,11 +241,16 @@ impl<'a> Machine<'a> {
     }
 
     /// `pop(&mut buf)`: the last element as `some`, removed, or `none`.
-    fn pop(&mut self, args: &[Operand], dest: &Place) -> Run<()> {
+    fn pop(&mut self, args: &[Operand], dest: &Place, site: Option<InstrId>) -> Run<()> {
         let Some(p) = args.first().and_then(Operand::place) else { return Ok(()) };
         let p = self.place(p)?;
         let (buf, buffer, elem) = self.buffer_handle(p)?;
         let len = self.read_member_u64(buf, buffer, "len")?;
+        // the relocation check of a removal: no link may point into the element storage (no site: proven)
+        if let Some(site) = site.filter(|_| len > 0) {
+            let data = self.read_member_addr(buf, buffer, "data")?;
+            self.check_root_unlinked(self.roots.root_at(data), site)?;
+        }
         let d = self.place(dest)?;
         let Some(dty) = d.sized().filter(|t| !self.layouts.is_zst(*t)) else {
             if len > 0 {

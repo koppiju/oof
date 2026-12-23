@@ -93,15 +93,17 @@ message that says so, and exit status 125:
 
 | Message | Meaning |
 |---|---|
-| `error: not yet supported by the interpreter: …` | the program uses something the interpreter lacks yet: link counting (`Retain`, views, ownership parents), locks, tasks (`thread::spawn`, `join`), the error trace of a panic |
+| `error: not yet supported by the interpreter: …` | the program uses something the interpreter lacks yet: locks, tasks (`thread::spawn`, `join`), the isolation check, the error trace of a panic |
 | `` panic: `<name>` is not available when interpreting `` | the program calls a system function of the library the interpreter does not offer (files, time, processes, …); the console and the command-line arguments are available |
 | `panic: foreign code cannot run in the interpreter: …` | the program calls its own `extern "C"` function |
 | `error: undefined behaviour in unsafe code: …` | an access outside of an object or to freed memory (through raw pointers), which a native build would not notice |
 | `error: stopped after 50,000,000 steps: the program may not terminate` | the program ran too long; the stack (64 MiB) and the heap (1 GiB) are limited too |
 
-The checks that only read link counts, views and locks (`L`, `R`, `T`, `A`, `D`) always pass in the interpreter: it
-stops at the first operation that would record them, so until then every count is zero. Bounds, measures,
-assumptions, `unreachable` and the checks of arithmetic run as natively.
+The interpreter keeps the metadata of hybrid borrow checking like a native build with the metadata in a table
+(`--metadata=table`, the default): the link counts of the same roots, and the views of `lock` blocks and match arms.
+The lifetime and relocation checks (`L`, `R`) and the access checks (`A`) therefore fail where they fail natively, with
+the same message and site. The ownership check (`O`) is decided by a descent of the moved value, as with
+`--ownership-repr=descent`. Bounds, measures, assumptions, `unreachable` and the checks of arithmetic run as natively.
 
 ## `oofc lsp`
 

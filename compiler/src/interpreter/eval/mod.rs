@@ -21,7 +21,9 @@ mod cix;
 mod drops;
 mod format;
 mod intrinsics;
+mod links;
 mod operands;
+mod parts;
 mod places;
 mod rvalues;
 
@@ -31,7 +33,8 @@ use super::host::{Host, TextBuffers};
 use super::layout::TypeLayouts;
 use super::limits::{Limits, Run, Stop, steps_exhausted};
 use super::memory::{Addr, Fault, Memory};
-use crate::datastructures::ir::mir::{BasicBlock, BlockId, Body, Local, Place, Statement, StatementKind};
+use super::roots::Roots;
+use crate::datastructures::ir::mir::{BasicBlock, BlockId, Body, InstrId, Local, Place, Statement, StatementKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
@@ -46,9 +49,14 @@ pub(crate) use self::places::{PlaceRef, PlaceTy};
 pub(crate) struct FrameLayout {
     /// the offset of every local with a value (`None`: no storage)
     offsets: Vec<Option<u64>>,
+    /// the locals stored as roots of their own (`codegen`'s headered locals), with their offsets and sizes
+    roots: Vec<(Local, u64, u64)>,
     /// the bytes of the frame (a multiple of [`FRAME_ALIGN`])
     size: u64,
 }
+
+/// The view state of unlocked shared-mutable storage (`OOFRT_SMU_UNLOCKED`).
+pub(crate) const SMU_UNLOCKED: i64 = 1 << 62;
 
 /// The alignment of every frame: enough for every value.
 const FRAME_ALIGN: u64 = 16;
@@ -83,6 +91,11 @@ pub(crate) struct Frame<'a> {
     /// [`Machine::returned`]
     return_to: Option<ReturnTo<'a>>,
     pub(crate) destructor: Option<DestructorArgs>,
+    /// the lending flags of the body's link parameters (`Body::lending_flags`, D193), set by the caller
+    pub(crate) lending: Vec<(Local, bool)>,
+    /// the site of the last relocation check the frame ran: the growths without a site of their own report it,
+    /// as the C code of a function does (`codegen`'s `relocation_site`)
+    pub(crate) last_r_site: Option<InstrId>,
 }
 
 /// The state of an interpreted program.
@@ -94,6 +107,8 @@ pub struct Machine<'a> {
     pub(crate) mem: Memory,
     pub(crate) host: &'a mut dyn Host,
     pub(crate) texts: TextBuffers,
+    /// the storage roots and their link counts and views
+    pub(crate) roots: Roots,
     frames: Vec<Frame<'a>>,
     frame_layouts: FxHashMap<DefId, Rc<FrameLayout>>,
     limits: Limits,
@@ -131,6 +146,7 @@ impl<'a> Machine<'a> {
             mem: Memory::new(),
             host,
             texts: TextBuffers::default(),
+            roots: Roots::default(),
             frames: Vec::new(),
             frame_layouts: FxHashMap::default(),
             limits: config.limits,
@@ -150,7 +166,7 @@ impl<'a> Machine<'a> {
         self.frames.last().expect("a frame")
     }
 
-    fn frame_mut(&mut self) -> &mut Frame<'a> {
+    pub(crate) fn frame_mut(&mut self) -> &mut Frame<'a> {
         self.frames.last_mut().expect("a frame")
     }
 
@@ -166,6 +182,7 @@ impl<'a> Machine<'a> {
         if let Some(l) = self.frame_layouts.get(&body.owner) {
             return l.clone();
         }
+        let headered = self.layouts.cx.headered_locals(body);
         let mut size = 0u64;
         let mut offsets = Vec::with_capacity(body.locals.len());
         for decl in &body.locals {
@@ -178,7 +195,12 @@ impl<'a> Machine<'a> {
             offsets.push(Some(size));
             size += layout.size;
         }
-        let layout = Rc::new(FrameLayout { offsets, size: size.next_multiple_of(FRAME_ALIGN) });
+        let mut roots: Vec<(Local, u64, u64)> = headered
+            .into_iter()
+            .filter_map(|l| Some((l, offsets[l.0 as usize]?, self.layouts.size(body.local(l).ty))))
+            .collect();
+        roots.sort_by_key(|(l, ..)| *l);
+        let layout = Rc::new(FrameLayout { offsets, roots, size: size.next_multiple_of(FRAME_ALIGN) });
         self.frame_layouts.insert(body.owner, layout.clone());
         layout
     }
@@ -196,14 +218,33 @@ impl<'a> Machine<'a> {
             )));
         }
         self.mem.resize_stack(end);
+        for (l, offset, size) in &layout.roots {
+            self.roots.enter_local(base + offset, *size, self.local_views(body, *l));
+        }
         let module = items::def_module(self.program, body.owner);
-        self.frames.push(Frame { body, module, base, layout, block: 0, stmt: 0, return_to, destructor: None });
+        let lending = Vec::new();
+        self.frames.push(Frame { body, module, base, layout, block: 0, stmt: 0, return_to, destructor: None, lending, last_r_site: None });
         Ok(())
+    }
+
+    /// The initial view state of the local `l` stored as a root: unlocked shared-mutable storage, or no views.
+    fn local_views(&self, body: &Body, l: Local) -> i64 {
+        if body.local(l).sync { SMU_UNLOCKED } else { 0 }
+    }
+
+    /// `StorageLive(l)`: the local's storage starts anew; a local stored as a root starts without links or views.
+    fn storage_live(&mut self, l: Local) {
+        let f = self.frame();
+        if let Some((_, offset, size)) = f.layout.roots.iter().find(|(r, ..)| *r == l) {
+            let (at, size, views) = (f.base + offset, *size, self.local_views(f.body, l));
+            self.roots.enter_local(at, size, views);
+        }
     }
 
     /// Pops the current frame and releases its stack.
     fn pop_frame(&mut self) -> Frame<'a> {
         let frame = self.frames.pop().expect("a frame");
+        self.roots.leave_frames_from(frame.base);
         self.mem.resize_stack(frame.base);
         frame
     }
@@ -254,15 +295,18 @@ impl<'a> Machine<'a> {
             StatementKind::Assign(place, rv) => self.assign_statement(place, rv, span),
             StatementKind::SetNone(place) => self.set_none(place),
             StatementKind::Drop(place) => self.drop_place(place),
-            StatementKind::DestroyGroup { places, partial, .. } => self.destroy_group(places, partial),
+            StatementKind::DestroyGroup { places, partial, check } => self.destroy_group(places, partial, *check),
             StatementKind::Rt(op) => self.rt_op(op, span),
             StatementKind::ReleaseLocks { targets } if targets.is_empty() => Ok(()),
             StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => {
                 Err(self.unsupported("the locks of `lock` blocks on shared-mutable storage"))
             }
+            StatementKind::StorageLive(l) => {
+                self.storage_live(*l);
+                Ok(())
+            }
             // storage of locals is the frame's for the whole call; obligations are removed by hybrid borrow checking
-            StatementKind::StorageLive(_)
-            | StatementKind::StorageDead(_)
+            StatementKind::StorageDead(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::Nop => Ok(()),
