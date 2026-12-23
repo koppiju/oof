@@ -286,6 +286,19 @@ impl Memory {
         a.live = false;
     }
 
+    /// The unsigned integer of `len` (1, 2, 4 or 8) bytes at `offset` of the running task's stack, which holds
+    /// them (a scalar local of a frame).
+    #[inline]
+    pub fn stack_uint(&self, offset: u64, len: u64) -> u64 {
+        load(&self.allocs[self.stack as usize].bytes, offset as usize, len)
+    }
+
+    /// Writes the low `len` (1, 2, 4 or 8) bytes of `v` at `offset` of the running task's stack, which holds them.
+    #[inline]
+    pub fn set_stack_uint(&mut self, offset: u64, len: u64, v: u64) {
+        store(&mut self.allocs[self.stack as usize].bytes, offset as usize, len, v);
+    }
+
     /// The bytes of the running task's stack (frames grow it, returns shrink it).
     pub fn stack_len(&self) -> u64 {
         self.allocs[self.stack as usize].bytes.len() as u64

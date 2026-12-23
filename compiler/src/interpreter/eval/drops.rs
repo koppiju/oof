@@ -2,8 +2,9 @@
 //!
 //! A group runs its phases over all members, one phase after the other: the user destructors (`hooks`, parents
 //! before children), the release of the links the members store (`release`), the lifetime checks of the roots they
-//! destroy (`check`), then the release of the storage (`free`). The phases for `sync` objects whose parts have
-//! destructors (`tally`, `precheck`) are not supported yet.
+//! destroy (`check`), then the release of the storage (`free`). A checked group with `sync` objects whose parts have
+//! destructors first records the links to `sync` objects it stores itself (`tally`) and checks that no other link
+//! points into those objects (`precheck`).
 //!
 //! Every phase walks the value with a work list instead of recursion, so destroying a long list does not deepen the
 //! host's stack.
@@ -11,6 +12,7 @@
 use super::{DestructorArgs, Machine, OrFault};
 use crate::datastructures::ir::mir::{FieldAvailability, InstrId, PartialMember, Place};
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
 use crate::passes::codegen::Phase;
@@ -62,7 +64,7 @@ impl<'a> Machine<'a> {
     /// Destroys the value of type `ty` at `addr` as the destroy glue does: the destructors, then the storage. No
     /// links are released and nothing is checked; hybrid borrow checking emits that separately.
     pub(crate) fn destroy_value(&mut self, addr: Addr, ty: TyId) -> Run<()> {
-        if self.layouts.cx.needs_drop(ty) {
+        if self.layouts.needs_drop(ty) {
             self.hooks(addr, ty)?;
             self.free_parts(addr, ty)?;
         }
@@ -121,8 +123,8 @@ impl<'a> Machine<'a> {
     /// release of the links the members store, the lifetime checks (if the group has a site), the release of the
     /// storage.
     fn run_protocol(&mut self, members: &[GroupMember], check: Option<InstrId>) -> Run<()> {
-        if check.is_some() && members.iter().any(|m| self.layouts.cx.phase_needed(Phase::Precheck, m.ty)) {
-            return Err(self.unsupported("destroying `sync` objects whose parts have destructors"));
+        if let Some(site) = check {
+            self.precheck_group(members, site)?;
         }
         for m in members {
             match m.member {
@@ -162,10 +164,62 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
+    /// The `tally` and `precheck` phases of a checked group: the roots of the links to `sync` objects the members
+    /// store outside of `sync` objects are tallied (only if some member has a `sync` object to precheck), then no
+    /// counted link may point into a `sync` object of the group but the tallied ones.
+    fn precheck_group(&mut self, members: &[GroupMember], site: InstrId) -> Run<()> {
+        if !members.iter().any(|m| self.layouts.phase_needed(Phase::Precheck, m.ty)) {
+            return Ok(());
+        }
+        let tys: Vec<TyId> = members.iter().map(|m| m.ty).collect();
+        let mut tally = Vec::new();
+        if self.layouts.cx.group_tallies(&tys) {
+            for m in members.iter().filter(|m| m.member == Member::Value) {
+                self.tally_parts(m.addr, m.ty, &mut tally)?;
+            }
+        }
+        for m in members.iter().filter(|m| matches!(m.member, Member::Value | Member::UncountedHolder)) {
+            self.precheck_parts(m.addr, m.ty, &tally, site)?;
+        }
+        Ok(())
+    }
+
+    /// The `tally` phase on the value of type `ty` at `addr`: adds the roots of the links to `sync` objects it stores
+    /// (inline or in the objects it owns, not inside `sync` objects) to `tally`.
+    fn tally_parts(&mut self, addr: Addr, ty: TyId, tally: &mut Vec<Addr>) -> Run<()> {
+        let enter = |m: &Self, t: TyId| m.layouts.phase_needed(Phase::Tally, t);
+        self.walk((addr, ty), true, &enter, &mut |m, addr, ty| {
+            if !m.is_link_like(ty) {
+                return Ok(true);
+            }
+            let v = m.read(ty, addr)?;
+            tally.extend(m.link_root(ty, &v));
+            Ok(false)
+        })
+    }
+
+    /// The `precheck` phase on the value of type `ty` at `addr`: every `sync` object it owns may only be linked by
+    /// the links in `tally`.
+    fn precheck_parts(&mut self, addr: Addr, ty: TyId, tally: &[Addr], site: InstrId) -> Run<()> {
+        let enter = |m: &Self, t: TyId| m.layouts.phase_needed(Phase::Precheck, t);
+        self.walk((addr, ty), true, &enter, &mut |m, addr, ty| {
+            if let TyKind::Owner { target, .. } = m.layouts.kind(ty)
+                && matches!(m.layouts.kind(*target), TyKind::Sync { .. })
+            {
+                let object = m.mem.read_addr(addr).or_fault(m)?;
+                if let Some(root) = m.roots.root_at(object) {
+                    let tallied = tally.iter().filter(|r| **r == root).count() as i64;
+                    m.check_root_linked_at_most(Some(root), tallied, site)?;
+                }
+            }
+            Ok(true)
+        })
+    }
+
     /// The `release` phase on the value of type `ty` at `addr`: releases the counted links it stores, also in the
     /// objects it owns.
     fn release_parts(&mut self, addr: Addr, ty: TyId) -> Run<()> {
-        let enter = |m: &Self, t: TyId| m.layouts.cx.phase_needed(Phase::Release, t);
+        let enter = |m: &Self, t: TyId| m.layouts.phase_needed(Phase::Release, t);
         self.walk((addr, ty), true, &enter, &mut |m, addr, ty| {
             if !m.is_link_like(ty) {
                 return Ok(true);
@@ -179,11 +233,11 @@ impl<'a> Machine<'a> {
     /// The `check` phase on the value of type `ty` at `addr`: no counted link may point into the heap objects and
     /// element storage it owns, each checked before its parts.
     pub(crate) fn check_parts(&mut self, addr: Addr, ty: TyId, site: InstrId) -> Run<()> {
-        let enter = |m: &Self, t: TyId| m.layouts.cx.phase_needed(Phase::Check, t);
+        let enter = |m: &Self, t: TyId| m.layouts.phase_needed(Phase::Check, t);
         self.walk((addr, ty), true, &enter, &mut |m, addr, ty| {
             let storage = match m.layouts.kind(ty) {
                 TyKind::Owner { .. } => m.mem.read_addr(addr).or_fault(m)?,
-                TyKind::Buffer(_) => m.read_member_addr(addr, ty, "data")?,
+                TyKind::Buffer(_) => m.read_member_addr(addr, ty, layout::Member::Data)?,
                 _ => return Ok(true),
             };
             m.check_root_unlinked(m.roots.root_at(storage), site)?;
@@ -213,7 +267,7 @@ impl<'a> Machine<'a> {
     /// The `hooks` phase on the value of type `ty` at `addr`: the user destructors, parents before children; the
     /// parts of a value whose destructor unpacked it are no longer its own.
     fn hooks(&mut self, addr: Addr, ty: TyId) -> Run<()> {
-        let enter = |m: &Self, t: TyId| m.layouts.cx.phase_needed(Phase::Hooks, t);
+        let enter = |m: &Self, t: TyId| m.layouts.phase_needed(Phase::Hooks, t);
         self.walk((addr, ty), true, &enter, &mut |m, addr, ty| match m.layouts.kind(ty) {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
                 let def = *def;
@@ -226,11 +280,14 @@ impl<'a> Machine<'a> {
     /// The `free` phase on the value of type `ty` at `addr`: frees the heap objects and element storage it owns,
     /// each after its parts, and clears the owners and handles.
     fn free_parts(&mut self, addr: Addr, ty: TyId) -> Run<()> {
+        if !self.layouts.needs_drop(ty) {
+            return Ok(());
+        }
         let mut work = vec![Work::Visit(addr, ty)];
         let mut parts = Vec::new();
         while let Some(item) = work.pop() {
             match item {
-                Work::Visit(addr, ty) if self.layouts.cx.needs_drop(ty) => {
+                Work::Visit(addr, ty) if self.layouts.needs_drop(ty) => {
                     parts.clear();
                     self.parts(addr, ty, true, &mut parts)?;
                     match self.layouts.kind(ty) {
@@ -248,7 +305,7 @@ impl<'a> Machine<'a> {
                 Work::Visit(..) => {}
                 Work::FreeObject(p) => self.free_heap(p)?,
                 Work::FreeBuffer(buf, ty) => {
-                    let data = self.read_member_addr(buf, ty, "data")?;
+                    let data = self.read_member_addr(buf, ty, layout::Member::Data)?;
                     if !data.is_null() {
                         self.free_heap(data)?;
                     }

@@ -5,6 +5,7 @@ use super::{Machine, OrFault, PlaceTy};
 use crate::datastructures::ir::mir::{Const, Operand};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::layout::Class;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::{Addr, AllocKind};
@@ -169,7 +170,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn enum_with_tag(&mut self, ty: TyId, def: DefId, disc: i128) -> Run<Val> {
         let mut bytes = vec![0u8; self.layouts.size(ty) as usize];
         let tag = self.layouts.enum_tag(def);
-        let at = self.layouts.member(ty, "tag") as usize;
+        let at = self.layouts.member(ty, Member::Tag) as usize;
         let bits = truncate(disc as u64, tag).to_le_bytes();
         bytes[at..at + tag.size as usize].copy_from_slice(&bits[..tag.size as usize]);
         Ok(Val::Bytes(bytes))
@@ -186,7 +187,7 @@ impl<'a> Machine<'a> {
             _ => ty,
         };
         let mut bytes = vec![0u8; self.layouts.size(link) as usize];
-        put_u64(&mut bytes, self.layouts.member(link, "ptr"), addr.0);
+        put_u64(&mut bytes, self.layouts.member(link, Member::Ptr), addr.0);
         Val::Bytes(bytes)
     }
 
@@ -197,8 +198,8 @@ impl<'a> Machine<'a> {
             _ => ty,
         };
         let mut bytes = vec![0u8; self.layouts.size(slice) as usize];
-        put_u64(&mut bytes, self.layouts.member(slice, "ptr"), ptr.0);
-        put_u64(&mut bytes, self.layouts.member(slice, "len"), len);
+        put_u64(&mut bytes, self.layouts.member(slice, Member::Ptr), ptr.0);
+        put_u64(&mut bytes, self.layouts.member(slice, Member::Len), len);
         Val::Bytes(bytes)
     }
 
@@ -209,8 +210,8 @@ impl<'a> Machine<'a> {
             _ => ty,
         };
         let Val::Bytes(b) = v else { return (Addr::NULL, 0) };
-        let ptr = get_u64(b, self.layouts.member(slice, "ptr"));
-        let len = get_u64(b, self.layouts.member(slice, "len"));
+        let ptr = get_u64(b, self.layouts.member(slice, Member::Ptr));
+        let len = get_u64(b, self.layouts.member(slice, Member::Len));
         (Addr(ptr), len)
     }
 
@@ -223,7 +224,7 @@ impl<'a> Machine<'a> {
                     TyKind::Optional(inner) => *inner,
                     _ => ty,
                 };
-                Addr(get_u64(b, self.layouts.member(link, "ptr")))
+                Addr(get_u64(b, self.layouts.member(link, Member::Ptr)))
             }
             Val::Zst => Addr::NULL,
         }
@@ -239,8 +240,8 @@ impl<'a> Machine<'a> {
             OptRepr::Ptr | OptRepr::Fat => v,
             OptRepr::Tagged => {
                 let mut bytes = vec![0u8; self.layouts.size(opt) as usize];
-                bytes[self.layouts.member(opt, "some") as usize] = 1;
-                let at = self.layouts.member(opt, "val") as usize;
+                bytes[self.layouts.member(opt, Member::Some) as usize] = 1;
+                let at = self.layouts.member(opt, Member::Val) as usize;
                 match v {
                     Val::Scalar(bits) => {
                         let size = self.layouts.scalar(inner).map_or(8, |s| s.size) as usize;
@@ -260,8 +261,8 @@ impl<'a> Machine<'a> {
         let inner = *inner;
         let word = match self.layouts.opt_repr(inner) {
             OptRepr::Ptr => self.mem.read_uint(addr, 8),
-            OptRepr::Fat => self.mem.read_uint(addr.offset_by(self.layouts.member(inner, "ptr")), 8),
-            OptRepr::Tagged => self.mem.read_uint(addr.offset_by(self.layouts.member(opt, "some")), 1),
+            OptRepr::Fat => self.mem.read_uint(addr.offset_by(self.layouts.member(inner, Member::Ptr)), 8),
+            OptRepr::Tagged => self.mem.read_uint(addr.offset_by(self.layouts.member(opt, Member::Some)), 1),
         };
         Ok(word.or_fault(self)? != 0)
     }
@@ -272,7 +273,7 @@ impl<'a> Machine<'a> {
         let inner = *inner;
         match self.layouts.opt_repr(inner) {
             OptRepr::Ptr | OptRepr::Fat => (addr, inner),
-            OptRepr::Tagged => (addr.offset_by(self.layouts.member(opt, "val")), inner),
+            OptRepr::Tagged => (addr.offset_by(self.layouts.member(opt, Member::Val)), inner),
         }
     }
 

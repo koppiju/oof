@@ -119,9 +119,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   table does. Tasks run on one thread in a deterministic schedule (round robin, or the interleaving
   `--schedule-seed=<n>` draws), with the locks and concurrency checks of the runtime; a deadlock is reported with
   what each task waits for. Error traces are recorded as natively. The program sees a deterministic system: files
-  in memory, an empty environment, a virtual clock and seeded random bytes. Anything the interpreter cannot run yet
-  stops with "not yet supported by the interpreter" (exit status 125). A step limit stops programs that do not
-  terminate. A recursive `fib` runs about 100 times slower than natively.
+  in memory, an empty environment, a virtual clock and seeded random bytes, and a part of the C library for the
+  program's own `extern "C"` declarations (`memcmp`, `strlen`, `malloc`, `qsort`, `write`, ...). Stack checks fail
+  as natively, measured on the interpreter's stack. Anything the interpreter cannot run yet stops with "not yet
+  supported by the interpreter" (exit status 125), and what it cannot offer (the network, processes, other foreign
+  code) panics with "cannot run in the interpreter" and the reason. A step limit stops programs that do not
+  terminate. A recursive `fib` runs about 70 times slower than natively.
 - Bodies with one expression (D-2026-12-22c, 0.0.22 preview): `=> e` stands for the block `{ e }` after the
   head of a function or method (`f32 div(f32 a, f32 b) => a / b`, also after `ensure` and `decreases`), a branch of
   `if` (`if c => x else if d => y else => z`), and the head of `while`, `for` and `loop` (`while c => i += 1`). Pure

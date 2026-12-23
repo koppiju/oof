@@ -5,6 +5,7 @@
 use super::{Machine, OrFault};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
 
@@ -22,7 +23,8 @@ impl<'a> Machine<'a> {
             }
             TyKind::Struct { def, .. } => {
                 let def = *def;
-                for (i, f) in self.layouts.struct_fields(def).into_iter().enumerate() {
+                for i in 0..self.layouts.struct_field_count(def) {
+                    let Some(f) = self.layouts.struct_field(def, i) else { break };
                     out.push((addr.offset_by(self.layouts.field_offset(ty, i as u32)), f));
                 }
             }
@@ -32,8 +34,8 @@ impl<'a> Machine<'a> {
             }
             TyKind::Buffer(elem) if !self.layouts.is_zst(*elem) => {
                 let elem = *elem;
-                let data = self.read_member_addr(addr, ty, "data")?;
-                let len = self.read_member_u64(addr, ty, "len")?;
+                let data = self.read_member_addr(addr, ty, Member::Data)?;
+                let len = self.read_member_u64(addr, ty, Member::Len)?;
                 let size = self.layouts.size(elem);
                 out.extend((0..len).map(|i| (data.offset_by(i * size), elem)));
             }
@@ -79,6 +81,10 @@ impl<'a> Machine<'a> {
         enter: &dyn Fn(&Self, TyId) -> bool,
         visit: &mut dyn FnMut(&mut Self, Addr, TyId) -> Run<bool>,
     ) -> Run<()> {
+        // most values have no part the walk enters: nothing to allocate for them
+        if !enter(self, ty) {
+            return Ok(());
+        }
         let mut work = vec![(addr, ty)];
         let mut parts = Vec::new();
         while let Some((addr, ty)) = work.pop() {

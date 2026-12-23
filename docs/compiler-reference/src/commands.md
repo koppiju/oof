@@ -94,22 +94,26 @@ message that says so, and exit status 125:
 | Message | Meaning |
 |---|---|
 | `error: not yet supported by the interpreter: …` | the program uses something the interpreter lacks yet |
-| `` panic: `<name>` is not available when interpreting `` | the program calls a system function of the library the interpreter does not offer (processes, the network, the terminal, links between files, …) |
-| `panic: foreign code cannot run in the interpreter: …` | the program calls its own `extern "C"` function |
+| `` panic: cannot run in the interpreter: `<name>` (…) `` | the program calls a function the interpreter cannot offer, for the reason in parentheses: a system function of the library (processes, the network, links between files) or foreign code outside the part of the C library it offers (see below) |
 | `error: undefined behaviour in unsafe code: …` | an access outside of an object or to freed memory (through raw pointers), which a native build would not notice |
 | `error: deadlock: every task waits, and none can go on: …` | the tasks wait for each other (listed with what each waits for); a native run would hang |
 | `error: stopped after 50,000,000 steps: the program may not terminate` | the program ran too long; the stack (64 MiB) and the heap (1 GiB) are limited too |
 
 A step is a statement or terminator of the program's MIR that does something; the storage markers of locals that are
 no roots and the obligations of hybrid borrow checking are passed over. The interpreter executes the MIR directly,
-with every place resolved to a byte address; a recursive `fib`, where calls dominate, runs about 100 times slower
-than the native build.
+with every place resolved to a byte address; the most frequent statements (copies and integer arithmetic on scalar
+locals and on elements of local arrays, calls with scalar arguments) are decoded once per function into operations
+on the frame's bytes. A recursive `fib`, where calls dominate, runs about 70 times slower than the native build.
 
 The interpreter keeps the metadata of hybrid borrow checking like a native build with the metadata in a table
 (`--metadata=table`, the default): the link counts of the same roots, and the views of `lock` blocks and match arms.
 The lifetime and relocation checks (`L`, `R`) and the access checks (`A`) therefore fail where they fail natively, with
 the same message and site. The ownership check (`O`) is decided by a descent of the moved value, as with
 `--ownership-repr=descent`. Bounds, measures, assumptions, `unreachable` and the checks of arithmetic run as natively.
+The stack checks (`P`) measure the interpreter's own stack (64 MiB) and frames: a function with a stack check fails
+it when it is entered with less than 1 MiB left, and a call that enters a recursion bounded by the input fails its
+check if the rounds the input allows do not fit into the stack left. A recursion that is too deep therefore stops
+with the check and message of a native run, though at another depth.
 
 The interpreted program runs on a system of its own, the same in every run, so its output depends only on its
 arguments and its input (standard input, which the playground gives as a text):
@@ -121,6 +125,14 @@ arguments and its input (standard input, which the playground gives as a text):
 - **The clock** is virtual: it advances with every step the program executes (10 ns per step) and by every sleep,
   which returns at once. The wall clock starts at 2026-01-01 00:00 UTC.
 - **Random bytes** (`std.random`) come from a fixed seed.
+- **The terminal**: the console is never one (as natively with pipes), so terminal control fails with `NotTerminal`
+  and waiting for input finds it ready at once.
+- **The C library**: a program's own `extern "C"` declarations may call `abs`, `labs`, `llabs`, `malloc`,
+  `calloc`, `realloc`, `free`, `memset`, `memcpy`, `memmove`, `memcmp`, `memchr`, `strlen`, `strcmp`, `strncmp`,
+  `strtol`, `strtoul`, `qsort` (which calls back into the program), and `write` and `close` on the standard
+  streams. They work on the interpreter's memory, so a wrong pointer stops the run as undefined behaviour instead of
+  corrupting memory. After `close(1)`, printing to standard output fails as natively (`try_println` reports
+  `Invalid`).
 
 Error traces are recorded as natively (`--no-error-traces` turns them off), so the panic of an unhandled error
 lists the same sites and `e.trace()` returns the same lines.

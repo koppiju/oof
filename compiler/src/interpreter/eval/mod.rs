@@ -14,13 +14,14 @@
 //! (destruction), `intrinsics` (printing, growable arrays, `replace`, `swap`), `format` (the runtime's formatting of
 //! numbers), `cix` (the `cix` intrinsics), `checks` (runtime operations and check failures), `links` (link counts and
 //! roots), `parts` (the parts of values), `scheduler` (tasks and their turns), `tasks` (starting and joining tasks),
-//! `locks` (`lock` blocks), `isolation` (the isolation check), `traces` (error traces).
+//! `locks` (`lock` blocks), `isolation` (the isolation check), `traces` (error traces), `stack` (the stack checks).
 
 mod arith;
 mod calls;
 mod checks;
 mod cix;
 mod drops;
+mod fast;
 mod format;
 mod intrinsics;
 mod isolation;
@@ -31,6 +32,7 @@ mod parts;
 mod places;
 mod rvalues;
 mod scheduler;
+mod stack;
 mod tasks;
 mod traces;
 
@@ -41,9 +43,11 @@ use super::layout::TypeLayouts;
 use super::limits::{Limits, Run, Stop, steps_exhausted};
 use super::memory::{Addr, Fault, Memory};
 use super::roots::Roots;
+use self::fast::Fast;
 use crate::datastructures::ir::mir::{BasicBlock, BlockId, Body, InstrId, Local, Place, Statement, StatementKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -62,6 +66,8 @@ pub(crate) struct FrameLayout {
     size: u64,
     /// the module of the body's function
     module: ModuleId,
+    /// the body as the fast path executes it
+    fast: fast::FastBody,
 }
 
 /// The view state of unlocked shared-mutable storage (`OOFRT_SMU_UNLOCKED`).
@@ -137,14 +143,20 @@ pub struct Machine<'a> {
     pub(crate) files: super::host::files::FileSystem,
     /// the clock and random source of the run
     pub(crate) system: super::host::System,
+    /// the standard streams the program closed and the first failed `try_` print
+    pub(crate) streams: super::host::Streams,
     /// the number of every recorded site: its function, its offset and how the error leaves there
     pub(crate) trace_numbers: FxHashMap<(DefId, usize, u8), u32>,
     frame_layouts: FxHashMap<DefId, Rc<FrameLayout>>,
     /// the buffer of the argument values of a call (reused)
     argument_buffer: Vec<super::values::Val>,
+    /// the buffer of the argument bits of a call on the fast path (reused)
+    argument_bits: Vec<u64>,
     /// the functions that are implicit destructors (no call may name them; looked up on every call)
     implicit_destructors: FxHashSet<DefId>,
     limits: Limits,
+    /// the stack checks hybrid borrow checking decided on (`stack`)
+    stack_plan: &'a StackPlan,
     /// the command-line arguments, the program's name first
     pub(crate) args: Vec<String>,
     steps: u64,
@@ -168,6 +180,7 @@ impl<'a> Machine<'a> {
         typed: &'a Typed,
         bodies: &'a FxHashMap<DefId, Body>,
         layouts: TypeLayouts<'a>,
+        stack_plan: &'a StackPlan,
         host: &'a mut dyn Host,
         config: &super::Config,
     ) -> Machine<'a> {
@@ -191,10 +204,13 @@ impl<'a> Machine<'a> {
             trace_numbers: FxHashMap::default(),
             files: Default::default(),
             system: Default::default(),
+            streams: Default::default(),
             frame_layouts: FxHashMap::default(),
             argument_buffer: Vec::new(),
+            argument_bits: Vec::new(),
             implicit_destructors: typed.destructors().filter(|(_, d)| d.implicit).map(|(_, d)| d.def).collect(),
             limits: config.limits,
+            stack_plan,
             args: config.args.clone(),
             steps: 0,
             globals: FxHashMap::default(),
@@ -225,7 +241,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The frame layout of `body`, computed once.
-    fn frame_layout(&mut self, body: &Body) -> Rc<FrameLayout> {
+    pub(crate) fn frame_layout(&mut self, body: &Body) -> Rc<FrameLayout> {
         if let Some(l) = self.frame_layouts.get(&body.owner) {
             return l.clone();
         }
@@ -248,7 +264,8 @@ impl<'a> Machine<'a> {
             .collect();
         roots.sort_by_key(|(l, ..)| *l);
         let module = items::def_module(self.program, body.owner);
-        let layout = Rc::new(FrameLayout { offsets, roots, size: size.next_multiple_of(FRAME_ALIGN), module });
+        let fast = fast::decode_body((&mut self.layouts, &self.typed.common), body, &offsets, roots.is_empty());
+        let layout = Rc::new(FrameLayout { offsets, roots, size: size.next_multiple_of(FRAME_ALIGN), module, fast });
         self.frame_layouts.insert(body.owner, layout.clone());
         layout
     }
@@ -258,6 +275,7 @@ impl<'a> Machine<'a> {
         let layout = self.frame_layout(body);
         let base = self.mem.stack_len();
         let end = base + layout.size;
+        self.check_stack_on_entry(body.owner, end)?;
         if end > self.limits.stack_bytes {
             let mib = self.limits.stack_bytes >> 20;
             return Err(Stop::Limit(format!(
@@ -291,7 +309,10 @@ impl<'a> Machine<'a> {
     /// Pops the current frame and releases its stack.
     fn pop_frame(&mut self) -> Frame<'a> {
         let frame = self.frames.pop().expect("a frame");
-        self.roots.leave_frames_from(Addr::new(self.mem.stack(), frame.base));
+        // only the frame's own locals are roots in its part of the stack (the frames above it are gone)
+        if !frame.layout.roots.is_empty() {
+            self.roots.leave_frames_from(Addr::new(self.mem.stack(), frame.base));
+        }
         self.mem.resize_stack(frame.base);
         frame
     }
@@ -311,20 +332,23 @@ impl<'a> Machine<'a> {
         if self.steps > self.limits.steps {
             return Err(steps_exhausted(self.limits.steps));
         }
-        let (body, block, mut stmt) = {
-            let f = self.frame();
-            (f.body, f.block, f.stmt)
-        };
-        let bb: &'a BasicBlock = &body.blocks[block];
-        let rootless = self.frame().layout.roots.is_empty();
-        while bb.statements.get(stmt).is_some_and(|st| has_no_effect(&st.kind, rootless)) {
+        let f = self.frame();
+        let (body, block, mut stmt) = (f.body, f.block, f.stmt);
+        // the frame keeps its layout alive; the clone lets the decoded operation be used while the machine changes
+        let layout = Rc::clone(&f.layout);
+        let fast = &layout.fast.statements[block];
+        while fast.get(stmt) == Some(&Fast::Skip) {
             stmt += 1;
         }
+        let bb: &'a BasicBlock = &body.blocks[block];
         match bb.statements.get(stmt) {
             Some(st) => {
                 self.span = st.origin.span;
                 self.frame_mut().stmt = stmt + 1;
-                self.statement(st)
+                match &fast[stmt] {
+                    op @ (Fast::Copy { .. } | Fast::Int { .. }) if self.fast(op, st)? => Ok(()),
+                    _ => self.statement(st),
+                }
             }
             None => {
                 self.frame_mut().stmt = stmt;
@@ -410,20 +434,6 @@ impl<'a> Machine<'a> {
     /// The steps executed so far.
     pub fn steps(&self) -> u64 {
         self.steps
-    }
-}
-
-/// Whether a statement has no effect when interpreted (in a frame without locals stored as roots if `rootless`): the
-/// storage of locals is the frame's for the whole call, and obligations are removed by hybrid borrow checking.
-fn has_no_effect(kind: &StatementKind, rootless: bool) -> bool {
-    match kind {
-        StatementKind::StorageDead(_)
-        | StatementKind::EmptyObligation(_)
-        | StatementKind::CondObligation(_)
-        | StatementKind::Nop => true,
-        // only a local stored as a root starts anew
-        StatementKind::StorageLive(_) => rootless,
-        _ => false,
     }
 }
 

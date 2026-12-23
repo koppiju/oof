@@ -2,89 +2,25 @@
 # with `OOF_INTERPRETER_SKIPPED=update cargo test --test interpreter`.
 check_deep_walks
 # error: stopped after 50,000,000 steps: the program may not terminate
-cix_float_memory_atomic
-# error: not yet supported by the interpreter: the `cix` intrinsic `atomic.cmpxchg` (in `atomics`)
-concurrency_sync_destructors_after_check
-# error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `kill`)
-concurrency_sync_destructors_after_check_group_links
-# error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `kill`)
 destroy_deep_list
 # error: stopped after 50,000,000 steps: the program may not terminate
 destroy_deep_trees
 # error: stopped after 50,000,000 steps: the program may not terminate
-destruction_sync_precheck_own_links
-# error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `finish`)
-destructor_facts_raw_ffi_panics
-# panic: foreign code cannot run in the interpreter: `memmove`
-destructor_facts_sync_object_install_panics
-# error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `main`)
-extern_call_keeps_precondition
-# panic: foreign code cannot run in the interpreter: `memset`
-extern_calls_back_through_pointer
-# panic: foreign code cannot run in the interpreter: `qsort`
-extern_libc_prototypes
-# panic: foreign code cannot run in the interpreter: `malloc`
-extern_noescape_keeps_lengths
-# panic: foreign code cannot run in the interpreter: `memset`
-extern_writes_exposed_handle
-# panic: foreign code cannot run in the interpreter: `memset`
-extern_writes_only_exposed_memory
-# panic: foreign code cannot run in the interpreter: `memset`
-io_try_println_write_error
-# panic: foreign code cannot run in the interpreter: `close`
-known_results_extern
-# panic: foreign code cannot run in the interpreter: `abs`
-liboof_core
-# error: not yet supported by the interpreter: the `cix` intrinsic `atomic.cmpxchg` (in `atomic::Atomic[u32]::compare_exchange`)
 liboof_fs
-# panic: `oofsal_hard_link` is not available when interpreting
+# panic: cannot run in the interpreter: `oofsal_hard_link` (the interpreter's file system has no links between files)
 liboof_net_poll
-# panic: `oofsal_net_socket` is not available when interpreting
+# panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 liboof_net_tcp
-# panic: `oofsal_net_socket` is not available when interpreting
+# panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 liboof_net_udp
-# panic: `oofsal_net_socket` is not available when interpreting
+# panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 liboof_process
-# panic: `oofsal_spawn` is not available when interpreting
+# panic: cannot run in the interpreter: `oofsal_spawn` (the interpreted program cannot start processes)
 liboof_sal
-# panic: `oofsal_hard_link` is not available when interpreting
+# panic: cannot run in the interpreter: `oofsal_hard_link` (the interpreter's file system has no links between files)
 liboof_sal_net
-# panic: `oofsal_net_socket` is not available when interpreting
-liboof_term
-# panic: `oofrt_term_is_terminal` is not available when interpreting
-link_converted_to_raw_pointer
-# panic: foreign code cannot run in the interpreter: `strlen`
+# panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 net_and_dirs_close_themselves
-# panic: `oofsal_net_socket` is not available when interpreting
+# panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 net_poll_wait_retries_interrupted
-# panic: foreign code cannot run in the interpreter: `dlsym`
-noescape_pointer_pairs
-# panic: foreign code cannot run in the interpreter: `memcmp`
-owning_raw_vector
-# panic: foreign code cannot run in the interpreter: `malloc`
-raw_pointer_fmt
-# panic: foreign code cannot run in the interpreter: `malloc`
-raw_pointer_write_keeps_old
-# panic: foreign code cannot run in the interpreter: `malloc`
-shared_write_foreign_identity
-# panic: foreign code cannot run in the interpreter: `memchr`
-shared_write_foreign_out_address
-# panic: foreign code cannot run in the interpreter: `strtol`
-shared_write_foreign_out_integer
-# panic: foreign code cannot run in the interpreter: `strtol`
-shared_write_foreign_out_parameter
-# panic: foreign code cannot run in the interpreter: `strtol`
-shared_write_foreign_out_untyped
-# panic: foreign code cannot run in the interpreter: `strtol`
-sizeof_layouts
-# panic: foreign code cannot run in the interpreter: `malloc`
-slice_to_raw_pointer
-# panic: foreign code cannot run in the interpreter: `memcmp`
-stack_check_fails
-# error: stopped: the interpreter's stack (64 MiB) is exhausted after 1398100 nested calls
-stack_measure_exhausted
-# error: stopped: the interpreter's stack (64 MiB) is exhausted after 838859 nested calls
-string_literal_arrays
-# panic: foreign code cannot run in the interpreter: `strlen`
-try_functions_nopanic
-# panic: `oofrt_term_wait_input` is not available when interpreting
+# panic: cannot run in the interpreter: `dlsym` (it is foreign code; the interpreter offers only these functions of the C library: abs, labs, llabs, malloc, calloc, realloc, free, memset, memcpy, memmove, memcmp, memchr, strlen, strcmp, strncmp, strtol, strtoul, qsort, write, close)

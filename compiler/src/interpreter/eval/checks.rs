@@ -10,6 +10,7 @@ use super::Machine;
 use crate::datastructures::ir::mir::{InstrId, Place, Projection, RtOp, RtOpKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::limits::{Run, Stop};
 use crate::interpreter::memory::Addr;
 use crate::interpreter::values::Val;
@@ -36,7 +37,7 @@ impl<'a> Machine<'a> {
                 self.frame_mut().last_r_site = Some(site);
                 let p = self.place(buffer)?;
                 let (buf, buffer, _) = self.buffer_handle(p)?;
-                let data = self.read_member_addr(buf, buffer, "data")?;
+                let data = self.read_member_addr(buf, buffer, Member::Data)?;
                 self.check_root_unlinked(self.roots.root_at(data), site)
             }
             RtOpKind::EnterView { place, mutable, .. } => {
@@ -139,7 +140,7 @@ impl<'a> Machine<'a> {
             self.check_root_linked_at_most(self.roots.root_at(at), path, site)?;
         }
         match p.sized() {
-            Some(ty) if self.layouts.cx.phase_needed(Phase::Check, ty) => self.check_parts(p.addr, ty, site),
+            Some(ty) if self.layouts.phase_needed(Phase::Check, ty) => self.check_parts(p.addr, ty, site),
             _ => Ok(()),
         }
     }
@@ -179,11 +180,11 @@ impl<'a> Machine<'a> {
         let o = self.place(owner)?;
         let Some(ty) = o.sized() else { return Ok(false) };
         let mut found = false;
-        let enter = |m: &Self, t: TyId| m.layouts.cx.phase_needed(Phase::Free, t);
+        let enter = |m: &Self, t: TyId| m.layouts.phase_needed(Phase::Free, t);
         self.walk((o.addr, ty), true, &enter, &mut |m, addr, ty| {
             let storage = match m.layouts.kind(ty) {
                 TyKind::Owner { .. } => m.mem.read_addr(addr).ok(),
-                TyKind::Buffer(_) => Some(m.read_member_addr(addr, ty, "data")?),
+                TyKind::Buffer(_) => Some(m.read_member_addr(addr, ty, Member::Data)?),
                 _ => None,
             };
             found |= storage.is_some_and(|s: Addr| !s.is_null() && s.alloc() == target.alloc());

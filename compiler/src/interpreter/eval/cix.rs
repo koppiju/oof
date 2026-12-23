@@ -106,6 +106,19 @@ impl<'a> Machine<'a> {
                 self.mem.write_uint(Addr(x(0)), vs.size, new).or_fault(self)?;
                 old
             }
+            AtomicCmpXchg => {
+                // the result is the pair (previous value, whether `new` was written), like the overflow results
+                let vs = tys.get(1).copied().flatten().and_then(|t| self.layouts.scalar(t)).unwrap_or(s);
+                let old = self.mem.read_uint(Addr(x(0)), vs.size).or_fault(self)?;
+                let written = old == truncate(x(1), vs);
+                if written {
+                    self.mem.write_uint(Addr(x(0)), vs.size, x(2)).or_fault(self)?;
+                }
+                let Some(dty) = dty else { return Ok(()) };
+                let flag_at = self.layouts.field_offset(dty, 1);
+                self.mem.write_uint(d.addr, vs.size, old).or_fault(self)?;
+                return self.mem.write_uint(d.addr.offset_by(flag_at), 1, u64::from(written)).or_fault(self);
+            }
             AtomicFence | SpinLoop | Prefetch => return Ok(()),
             Expect | BlackBox => x(0),
             op => return Err(self.unsupported(&format!("the `cix` intrinsic `{}`", op.spec().name))),

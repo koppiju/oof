@@ -9,6 +9,7 @@ use super::places::{PlaceRef, PlaceTy};
 use super::{Machine, OrFault};
 use crate::datastructures::ir::mir::{InstrId, Place};
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
 use crate::interpreter::values::Val;
@@ -47,8 +48,8 @@ impl<'a> Machine<'a> {
     pub(crate) fn storage_address(&mut self, p: PlaceRef) -> Run<Addr> {
         match p.ty {
             PlaceTy::Ty(_) | PlaceTy::Variant { .. } => Ok(p.addr),
-            PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_addr(fat, slice, "ptr"),
-            PlaceTy::BufferTarget { buffer, buf, .. } => self.read_member_addr(buf, buffer, "data"),
+            PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_addr(fat, slice, Member::Ptr),
+            PlaceTy::BufferTarget { buffer, buf, .. } => self.read_member_addr(buf, buffer, Member::Data),
         }
     }
 

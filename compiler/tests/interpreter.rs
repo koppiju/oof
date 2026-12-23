@@ -26,7 +26,7 @@ const DIFFERENT: [(&str, &str); 1] = [(
 )];
 
 /// The panic of an extern that the interpreter does not offer (`interpreter::host`).
-const NOT_AVAILABLE: [&str; 2] = ["is not available when interpreting", "foreign code cannot run in the interpreter"];
+const NOT_AVAILABLE: &str = "cannot run in the interpreter";
 
 /// What a program expects of its run (the directives of `programs.rs` that concern running).
 #[derive(Debug, Default)]
@@ -108,7 +108,7 @@ fn interpret(path: &Path, e: &Expected) -> Verdict {
     if let Err(stop @ (Stop::Unsupported(_) | Stop::Limit(_))) = &outcome.result {
         return Verdict::Unsupported(stop.message().trim().to_string());
     }
-    if let Some(reason) = stderr.lines().find(|l| NOT_AVAILABLE.iter().any(|n| l.contains(n))) {
+    if let Some(reason) = stderr.lines().find(|l| l.contains(NOT_AVAILABLE)) {
         return Verdict::Unsupported(reason.to_string());
     }
     let code = outcome.exit_code();

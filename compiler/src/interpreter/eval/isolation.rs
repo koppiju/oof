@@ -9,6 +9,7 @@
 use super::{Machine, OrFault};
 use crate::datastructures::ir::mir::{InstrId, Place};
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::{Addr, AllocKind};
 use crate::interpreter::values::Val;
@@ -73,7 +74,7 @@ impl<'a> Machine<'a> {
                     }
                     m.mem.read_addr(addr).or_fault(m)?
                 }
-                TyKind::Buffer(_) => m.read_member_addr(addr, ty, "data")?,
+                TyKind::Buffer(_) => m.read_member_addr(addr, ty, Member::Data)?,
                 _ => return Ok(true),
             };
             if !storage.is_null() {

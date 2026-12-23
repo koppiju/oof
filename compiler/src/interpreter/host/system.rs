@@ -20,6 +20,12 @@ const EPOCH_NS: i64 = 1_767_225_600 * 1_000_000_000;
 /// The process id every run has.
 const PID: u64 = 4242;
 
+/// The error code of terminal control without a terminal (`OOFSAL_ENOT_TERMINAL`).
+const NOT_TERMINAL: i64 = 24;
+
+/// The longest byte sequence raw mode may write when it ends (`OOFRT_TERM_LEAVE_CAP`).
+const TERM_LEAVE_CAP: u64 = 256;
+
 /// The handles of directory listings, in the null allocation (no access can use them).
 const LISTING_BASE: u64 = 0x2000;
 
@@ -109,6 +115,14 @@ impl<'a> Machine<'a> {
             }
             "oofsal_random" => self.random(Addr(arg(0)), arg(1)),
             "getpid" => Ok(Val::Scalar(PID)),
+            // the interpreted program never runs in a terminal: its console is a pipe (or the playground's text)
+            "oofrt_term_is_terminal" | "oofrt_term_take_resized" => Ok(Val::Scalar(0)),
+            "oofrt_term_size" => Ok(Val::Scalar((-(NOT_TERMINAL)) as u64)),
+            "oofrt_term_enter_raw" if arg(1) > TERM_LEAVE_CAP => Ok(Val::Scalar((-(Code::Invalid as i64)) as u64)),
+            "oofrt_term_enter_raw" => Ok(Val::Scalar((-(NOT_TERMINAL)) as u64)),
+            "oofrt_term_leave_raw" => Ok(Val::Scalar(0)),
+            // standard input is all there from the start: input (or its end) is always ready
+            "oofrt_term_wait_input" => Ok(Val::Scalar(1)),
             "oofrt_parse_f64" => self.read_text(arg(0), arg(1)).map(|t| Val::Scalar(parse_float::<f64>(&t).to_bits())),
             "oofrt_parse_f32" => {
                 self.read_text(arg(0), arg(1)).map(|t| Val::Scalar(u64::from(parse_float::<f32>(&t).to_bits())))

@@ -4,14 +4,16 @@
 //! It offers the console (standard input, output and error; the input can come from a buffer, [`Captured`]), the
 //! command-line arguments, the heap of the port (`oofport_alloc`, ...) and text buffers of formatted output
 //! (`externs.rs`), and a deterministic system (`system.rs`): an in-memory file system (`files.rs`), an empty
-//! environment, a virtual clock and seeded random bytes. Every other extern of liboof (processes, the network, the
-//! terminal) panics as "not available when interpreting", and a user's own `extern "C"` function as foreign code
-//! that cannot run in the interpreter.
+//! environment, a virtual clock and seeded random bytes; the terminal is never one. A program's own `extern "C"`
+//! functions may call a part of the C library (`libc.rs`). Every other extern (of liboof: processes, the network,
+//! links between files; or foreign code) panics as one that "cannot run in the interpreter", with the reason.
 
 mod externs;
 pub(crate) mod files;
+mod libc;
 mod system;
 
+pub(crate) use self::libc::Streams;
 pub(crate) use self::system::System;
 
 use std::io::Write as _;

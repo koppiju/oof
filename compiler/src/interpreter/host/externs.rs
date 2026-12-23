@@ -3,7 +3,8 @@
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::interpreter::eval::{Machine, OrFault};
-use crate::interpreter::host::{Stream, Text};
+use crate::interpreter::host::files::Code;
+use crate::interpreter::host::{Stream, Text, libc};
 use crate::interpreter::limits::{Run, Stop};
 use crate::interpreter::memory::{Addr, AllocKind};
 use crate::interpreter::values::Val;
@@ -14,6 +15,10 @@ impl<'a> Machine<'a> {
         let name = self.program.def(def).name.clone();
         let arg = |i: usize| args.get(i).map_or(0, Val::bits);
         if let Some(result) = self.call_system(&name, &arg) {
+            return result;
+        }
+        let library = self.is_library(def);
+        if !library && let Some(result) = self.call_libc(&name, &arg) {
             return result;
         }
         match name.as_str() {
@@ -27,7 +32,8 @@ impl<'a> Machine<'a> {
             "oofrt_console_write" => self.console_write(arg(0), Addr(arg(1)), arg(2)),
             "oofrt_console_read" => self.console_read(Addr(arg(0)), arg(1)),
             // the host writes everything it is given, and standard output keeps its order with standard error
-            "oofrt_console_flush" | "oofrt_console_print_error" => Ok(Val::Scalar(0)),
+            "oofrt_console_flush" => Ok(Val::Scalar(0)),
+            "oofrt_console_print_error" => Ok(Val::Scalar(std::mem::take(&mut self.streams.print_error) as u64)),
             // the arguments reach the program through the host, not through `main`'s `argv`
             "oofsal_set_args" => Ok(Val::Zst),
             "oofsal_arg_count" => Ok(Val::Scalar(self.args.len() as u64)),
@@ -39,10 +45,7 @@ impl<'a> Machine<'a> {
             "oofrt_cancelled" => Ok(Val::bool(self.cancelled())),
             "oofrt_trace_copy" => self.trace_copy(arg(0) as u32, Addr(arg(1)), arg(2), Addr(arg(3))),
             "oofrt_trace_fmt" => self.trace_fmt(arg(0), Addr(arg(1)), arg(2), arg(3) as u8),
-            _ if self.is_library(def) => {
-                Err(self.panic_at(&format!("`{name}` is not available when interpreting"), span))
-            }
-            _ => Err(self.panic_at(&format!("foreign code cannot run in the interpreter: `{name}`"), span)),
+            _ => Err(self.panic_at(&cannot_run(&name, library), span)),
         }
     }
 
@@ -91,7 +94,7 @@ impl<'a> Machine<'a> {
     }
 
     /// `oofport_alloc(size)`: a new zeroed heap block (at least one byte), or null if the heap limit is reached.
-    fn heap_alloc(&mut self, size: u64) -> Run<Val> {
+    pub(super) fn heap_alloc(&mut self, size: u64) -> Run<Val> {
         if self.check_heap(size).is_err() {
             return Ok(Val::addr(Addr::NULL));
         }
@@ -100,7 +103,7 @@ impl<'a> Machine<'a> {
 
     /// `oofport_realloc(p, size)`: the block `p` (null: none) moved into a new one of `size` bytes, or null (and `p`
     /// unchanged) if the heap limit is reached.
-    fn heap_realloc(&mut self, p: Addr, size: u64) -> Run<Val> {
+    pub(super) fn heap_realloc(&mut self, p: Addr, size: u64) -> Run<Val> {
         let new = self.heap_alloc(size)?;
         if p.is_null() || new.bits() == 0 {
             return Ok(new);
@@ -112,15 +115,19 @@ impl<'a> Machine<'a> {
     }
 
     /// `oofport_free(p)`: frees the block `p` (null: nothing).
-    fn heap_free(&mut self, p: Addr) -> Run<Val> {
+    pub(super) fn heap_free(&mut self, p: Addr) -> Run<Val> {
         if !p.is_null() {
             self.mem.free(p).or_fault(self)?;
         }
         Ok(Val::Zst)
     }
 
-    /// `oofrt_console_write(fd, bytes, len)`: writes to standard output (1) or error (2); the number written.
+    /// `oofrt_console_write(fd, bytes, len)`: writes to standard output (1) or error (2); the number written, or
+    /// `-INVALID` if the program closed the stream.
     fn console_write(&mut self, fd: u64, bytes: Addr, len: u64) -> Run<Val> {
+        if self.streams.is_closed(fd) {
+            return Ok(Val::Scalar((-(Code::Invalid as i64)) as u64));
+        }
         let text = self.mem.read(bytes, len).or_fault(self)?.to_vec();
         let stream = if fd == 2 { Stream::Stderr } else { Stream::Stdout };
         self.host.write(stream, &text);
@@ -141,4 +148,21 @@ impl<'a> Machine<'a> {
         self.mem.write_uint(len, 8, text.len() as u64).or_fault(self)?;
         Ok(Val::addr(self.literal(text.as_bytes())?))
     }
+}
+
+/// The message of the panic of an extern the interpreter does not offer: one of liboof's (`library`) or the
+/// program's own foreign function `name`, with why it cannot run.
+fn cannot_run(name: &str, library: bool) -> String {
+    let why = if !library {
+        format!("it is foreign code; the interpreter offers only these functions of the C library: {}", libc::OFFERED)
+    } else if name.starts_with("oofsal_net_") || name == "oofsal_wait_readable" {
+        "the interpreted program has no network".to_string()
+    } else if matches!(name, "oofsal_spawn" | "oofsal_wait") {
+        "the interpreted program cannot start processes".to_string()
+    } else if matches!(name, "oofsal_hard_link" | "oofsal_symlink" | "oofsal_read_link") {
+        "the interpreter's file system has no links between files".to_string()
+    } else {
+        "the interpreter does not offer this function of the system".to_string()
+    };
+    format!("cannot run in the interpreter: `{name}` ({why})")
 }

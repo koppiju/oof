@@ -9,6 +9,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::OptRepr;
+use crate::interpreter::layout::Member;
 use crate::interpreter::layout::{Class, ScalarTy};
 use crate::interpreter::limits::Run;
 use crate::interpreter::values::{Val, convert, fits, float_bits, float_value, int_value, truncate};
@@ -177,10 +178,10 @@ impl<'a> Machine<'a> {
         let inner = *inner;
         Ok(match (self.layouts.opt_repr(inner), v) {
             (OptRepr::Ptr, _) => (v.bits() != 0, v.clone()),
-            (OptRepr::Fat, Val::Bytes(b)) => (get_u64(b, self.layouts.member(inner, "ptr")) != 0, v.clone()),
+            (OptRepr::Fat, Val::Bytes(b)) => (get_u64(b, self.layouts.member(inner, Member::Ptr)) != 0, v.clone()),
             (OptRepr::Tagged, Val::Bytes(b)) => {
-                let some = b[self.layouts.member(opt, "some") as usize] != 0;
-                let at = self.layouts.member(opt, "val") as usize;
+                let some = b[self.layouts.member(opt, Member::Some) as usize] != 0;
+                let at = self.layouts.member(opt, Member::Val) as usize;
                 let payload = match self.layouts.scalar(inner) {
                     Some(s) => Val::Scalar(get_uint(&b[at..at + s.size as usize])),
                     None => match self.layouts.size(inner) as usize {
@@ -222,7 +223,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn tag_of(&mut self, ty: TyId, def: DefId, v: &Val) -> i128 {
         let tag = self.layouts.enum_tag(def);
         let Val::Bytes(bytes) = v else { return 0 };
-        let at = self.layouts.member(ty, "tag") as usize;
+        let at = self.layouts.member(ty, Member::Tag) as usize;
         let mut b = [0u8; 8];
         b[..tag.size as usize].copy_from_slice(&bytes[at..at + tag.size as usize]);
         int_value(u64::from_le_bytes(b), tag)

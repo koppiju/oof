@@ -6,7 +6,9 @@ use super::{Machine, OrFault};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Const, InstrId, Operand, Place};
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::host::Stream;
+use crate::interpreter::host::files::Code;
 use crate::interpreter::layout::{Class, ScalarTy};
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::{Addr, AllocKind};
@@ -55,6 +57,12 @@ impl<'a> Machine<'a> {
     /// Writes `bytes` to the sink `sink`: standard output or error, or a text buffer.
     pub(crate) fn out(&mut self, sink: u64, bytes: &[u8]) -> Run<()> {
         match sink {
+            // a `try_` print to a stream the program closed fails (`Invalid`, as `EBADF`), and once one failed the
+            // `try_` prints write nothing until the error is read
+            STDOUT_TRY_SINK | STDERR_TRY_SINK if self.streams.print_error != 0 => {}
+            STDOUT_TRY_SINK | STDERR_TRY_SINK if self.streams.is_closed(if sink == STDOUT_TRY_SINK { 1 } else { 2 }) => {
+                self.streams.print_error = -(Code::Invalid as i64);
+            }
             0 | STDOUT_TRY_SINK => self.host.write(Stream::Stdout, bytes),
             STDERR_SINK | STDERR_TRY_SINK => self.host.write(Stream::Stderr, bytes),
             handle => {
@@ -184,11 +192,11 @@ impl<'a> Machine<'a> {
         // the value is read before the array may move (it may be one of its elements)
         let value = self.operand(v, Some(elem))?;
         self.grow(buf, (buffer, elem), 1, false, site)?;
-        let len = self.read_member_u64(buf, buffer, "len")?;
-        let data = self.read_member_addr(buf, buffer, "data")?;
+        let len = self.read_member_u64(buf, buffer, Member::Len)?;
+        let data = self.read_member_addr(buf, buffer, Member::Data)?;
         let size = self.layouts.size(elem);
         self.write(data.offset_by(len * size), elem, &value)?;
-        self.write_member_u64(buf, buffer, "len", len + 1)
+        self.write_member_u64(buf, buffer, Member::Len, len + 1)
     }
 
     /// `dest = buffer_reserve(&mut buf, n)`: room for `n` more elements; whether there was memory for them.
@@ -208,8 +216,8 @@ impl<'a> Machine<'a> {
     /// More than `PTRDIFF_MAX` bytes, or more than the heap limit, is no memory left: `fallible` growth returns false
     /// then and leaves the array unchanged; otherwise no memory panics as natively, and the heap limit stops the run.
     fn grow(&mut self, buf: Addr, (buffer, elem): (TyId, TyId), extra: u64, fallible: bool, site: Option<InstrId>) -> Run<bool> {
-        let len = self.read_member_u64(buf, buffer, "len")?;
-        let cap = self.read_member_u64(buf, buffer, "cap")?;
+        let len = self.read_member_u64(buf, buffer, Member::Len)?;
+        let cap = self.read_member_u64(buf, buffer, Member::Cap)?;
         if extra <= cap - len {
             return Ok(true);
         }
@@ -225,7 +233,7 @@ impl<'a> Machine<'a> {
         if let Err(stop) = self.check_heap(bytes) {
             return if fallible { Ok(false) } else { Err(stop) };
         }
-        let old = self.read_member_addr(buf, buffer, "data")?;
+        let old = self.read_member_addr(buf, buffer, Member::Data)?;
         // the relocation check (`oofrt_buffer_grow`), unless hybrid borrow checking proved it
         if let Some(site) = site {
             self.check_root_unlinked(self.roots.root_at(old), site)?;
@@ -236,8 +244,8 @@ impl<'a> Machine<'a> {
             self.mem.copy(data, old, len * elem_size).or_fault(self)?;
             self.free_heap(old)?;
         }
-        self.write_member_u64(buf, buffer, "data", data.0)?;
-        self.write_member_u64(buf, buffer, "cap", new_cap)?;
+        self.write_member_u64(buf, buffer, Member::Data, data.0)?;
+        self.write_member_u64(buf, buffer, Member::Cap, new_cap)?;
         Ok(true)
     }
 
@@ -246,16 +254,16 @@ impl<'a> Machine<'a> {
         let Some(p) = args.first().and_then(Operand::place) else { return Ok(()) };
         let p = self.place(p)?;
         let (buf, buffer, elem) = self.buffer_handle(p)?;
-        let len = self.read_member_u64(buf, buffer, "len")?;
+        let len = self.read_member_u64(buf, buffer, Member::Len)?;
         // the relocation check of a removal: no link may point into the element storage (no site: proven)
         if let Some(site) = site.filter(|_| len > 0) {
-            let data = self.read_member_addr(buf, buffer, "data")?;
+            let data = self.read_member_addr(buf, buffer, Member::Data)?;
             self.check_root_unlinked(self.roots.root_at(data), site)?;
         }
         let d = self.place(dest)?;
         let Some(dty) = d.sized().filter(|t| !self.layouts.is_zst(*t)) else {
             if len > 0 {
-                self.write_member_u64(buf, buffer, "len", len - 1)?;
+                self.write_member_u64(buf, buffer, Member::Len, len - 1)?;
             }
             return Ok(());
         };
@@ -263,8 +271,8 @@ impl<'a> Machine<'a> {
             let none = self.zero_value(dty);
             return self.write(d.addr, dty, &none);
         }
-        self.write_member_u64(buf, buffer, "len", len - 1)?;
-        let data = self.read_member_addr(buf, buffer, "data")?;
+        self.write_member_u64(buf, buffer, Member::Len, len - 1)?;
+        let data = self.read_member_addr(buf, buffer, Member::Data)?;
         let size = self.layouts.size(elem);
         let value = self.read(elem, data.offset_by((len - 1) * size))?;
         let some = self.some_value(dty, value)?;

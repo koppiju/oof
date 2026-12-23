@@ -5,6 +5,7 @@ use super::{Machine, OrFault};
 use crate::datastructures::ir::mir::{Local, Place, Projection};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
 use crate::passes::codegen::OptRepr;
@@ -101,7 +102,7 @@ impl<'a> Machine<'a> {
         match (proj, p.ty) {
             (Projection::Field(i), PlaceTy::Ty(ty)) => match self.layouts.kind(ty) {
                 TyKind::Struct { def, .. } => {
-                    let fty = self.layouts.struct_fields(*def).get(*i as usize).copied().unwrap_or(ty);
+                    let fty = self.layouts.struct_field(*def, *i as usize).unwrap_or(ty);
                     let addr = p.addr.offset_by(self.layouts.field_offset(ty, *i));
                     Ok(PlaceRef { addr, ty: PlaceTy::Ty(fty) })
                 }
@@ -128,13 +129,13 @@ impl<'a> Machine<'a> {
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::SliceTarget { slice, elem, fat }) => {
                 let index = self.index(proj)?;
-                let data = self.read_member_addr(fat, slice, "ptr")?;
+                let data = self.read_member_addr(fat, slice, Member::Ptr)?;
                 let size = self.layouts.size(elem);
                 Ok(PlaceRef { addr: data.offset_by(index.wrapping_mul(size)), ty: PlaceTy::Ty(elem) })
             }
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::BufferTarget { buffer, elem, buf }) => {
                 let index = self.index(proj)?;
-                let data = self.read_member_addr(buf, buffer, "data")?;
+                let data = self.read_member_addr(buf, buffer, Member::Data)?;
                 let size = self.layouts.size(elem);
                 Ok(PlaceRef { addr: data.offset_by(index.wrapping_mul(size)), ty: PlaceTy::Ty(elem) })
             }
@@ -144,20 +145,20 @@ impl<'a> Machine<'a> {
                     let inner = *inner;
                     let addr = match self.layouts.opt_repr(inner) {
                         OptRepr::Ptr | OptRepr::Fat => p.addr,
-                        OptRepr::Tagged => p.addr.offset_by(self.layouts.member(ty, "val")),
+                        OptRepr::Tagged => p.addr.offset_by(self.layouts.member(ty, Member::Val)),
                     };
                     Ok(PlaceRef { addr, ty: PlaceTy::Ty(inner) })
                 }
                 TyKind::Result { ok, .. } => {
                     let ok = *ok;
-                    Ok(PlaceRef { addr: p.addr.offset_by(self.layouts.member(ty, "val")), ty: PlaceTy::Ty(ok) })
+                    Ok(PlaceRef { addr: p.addr.offset_by(self.layouts.member(ty, Member::Val)), ty: PlaceTy::Ty(ok) })
                 }
                 _ => Err(self.unsupported("the payload of a value that is not optional")),
             },
             (Projection::ErrorValue, PlaceTy::Ty(ty)) => match self.layouts.kind(ty) {
                 TyKind::Result { err, .. } => {
                     let err = *err;
-                    Ok(PlaceRef { addr: p.addr.offset_by(self.layouts.member(ty, "e")), ty: PlaceTy::Ty(err) })
+                    Ok(PlaceRef { addr: p.addr.offset_by(self.layouts.member(ty, Member::E)), ty: PlaceTy::Ty(err) })
                 }
                 _ => Err(self.unsupported("the error of a value that is not a result")),
             },
@@ -212,24 +213,24 @@ impl<'a> Machine<'a> {
             TyKind::Optional(inner) => *inner,
             _ => ty,
         };
-        self.read_member_addr(addr, ty, "ptr")
+        self.read_member_addr(addr, ty, Member::Ptr)
     }
 
-    /// The address stored in the member `name` of the aggregate of type `ty` at `addr`.
-    pub(crate) fn read_member_addr(&mut self, addr: Addr, ty: TyId, name: &'static str) -> Run<Addr> {
-        let at = addr.offset_by(self.layouts.member(ty, name));
+    /// The address stored in the member `m` of the aggregate of type `ty` at `addr`.
+    pub(crate) fn read_member_addr(&mut self, addr: Addr, ty: TyId, m: Member) -> Run<Addr> {
+        let at = addr.offset_by(self.layouts.member(ty, m));
         self.mem.read_addr(at).or_fault(self)
     }
 
-    /// The `u64` stored in the member `name` of the aggregate of type `ty` at `addr`.
-    pub(crate) fn read_member_u64(&mut self, addr: Addr, ty: TyId, name: &'static str) -> Run<u64> {
-        let at = addr.offset_by(self.layouts.member(ty, name));
+    /// The `u64` stored in the member `m` of the aggregate of type `ty` at `addr`.
+    pub(crate) fn read_member_u64(&mut self, addr: Addr, ty: TyId, m: Member) -> Run<u64> {
+        let at = addr.offset_by(self.layouts.member(ty, m));
         self.mem.read_uint(at, 8).or_fault(self)
     }
 
-    /// Stores the `u64` `v` into the member `name` of the aggregate of type `ty` at `addr`.
-    pub(crate) fn write_member_u64(&mut self, addr: Addr, ty: TyId, name: &'static str, v: u64) -> Run<()> {
-        let at = addr.offset_by(self.layouts.member(ty, name));
+    /// Stores the `u64` `v` into the member `m` of the aggregate of type `ty` at `addr`.
+    pub(crate) fn write_member_u64(&mut self, addr: Addr, ty: TyId, m: Member, v: u64) -> Run<()> {
+        let at = addr.offset_by(self.layouts.member(ty, m));
         self.mem.write_uint(at, 8, v).or_fault(self)
     }
 
@@ -272,11 +273,11 @@ impl<'a> Machine<'a> {
     pub(crate) fn len(&mut self, p: PlaceRef) -> Run<u64> {
         let p = self.autoderef(p)?;
         match p.ty {
-            PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_u64(fat, slice, "len"),
-            PlaceTy::BufferTarget { buffer, buf, .. } => self.read_member_u64(buf, buffer, "len"),
+            PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_u64(fat, slice, Member::Len),
+            PlaceTy::BufferTarget { buffer, buf, .. } => self.read_member_u64(buf, buffer, Member::Len),
             PlaceTy::Ty(t) => match self.layouts.kind(t) {
                 TyKind::Array { len, .. } => Ok(len.value()),
-                TyKind::Slice { .. } | TyKind::Buffer(_) => self.read_member_u64(p.addr, t, "len"),
+                TyKind::Slice { .. } | TyKind::Buffer(_) => self.read_member_u64(p.addr, t, Member::Len),
                 _ => Err(self.unsupported("the length of a value that is not a sequence")),
             },
             PlaceTy::Variant { .. } => Err(self.unsupported("the length of a variant")),

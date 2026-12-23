@@ -1,15 +1,18 @@
 //! Terminators: control flow, calls and returns; the program's entry (globals, entry hooks, `main`) and the calls
 //! the runtime makes into the program.
 
+use std::rc::Rc;
+
 use super::operands::get_u64;
 use super::{DestructorArgs, Machine, OrFault, ReturnTo};
 use crate::datastructures::ir::mir::{
-    BlockId, Callee, Const, Lent, Local, Operand, Place, RETURN_PLACE, Terminator, TerminatorKind,
+    Body, BlockId, Callee, Const, Lent, Local, Operand, Place, RETURN_PLACE, Terminator, TerminatorKind,
 };
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::limits::{Run, Stop};
 use crate::interpreter::memory::Addr;
 use crate::interpreter::values::{Val, truncate};
@@ -97,10 +100,21 @@ impl<'a> Machine<'a> {
             self.goto(return_to.target);
             return Ok(());
         };
+        if !self.layouts.cx.stack_needs.is_empty() {
+            self.check_stack_need(BlockId(self.frame().block as u32), args)?;
+        }
+        if body.lending_flags.is_empty() {
+            let caller = Rc::clone(&self.frame().layout);
+            if let Some(fast_args) = &caller.fast.call_args[self.frame().block]
+                && self.fast_enter(body, fast_args, return_to)?
+            {
+                return Ok(());
+            }
+        }
         // the argument values go through a buffer the machine keeps: a call allocates nothing for them
         let mut values = std::mem::take(&mut self.argument_buffer);
         values.clear();
-        self.arguments_into(def, args, &mut values)?;
+        self.arguments_for(def, Some(body), args, &mut values)?;
         let lending = match body.lending_flags.is_empty() {
             true => Vec::new(),
             false => body.lending_flags.iter().copied().zip(lent.iter().map(|l| self.lent(l))).collect(),
@@ -130,7 +144,11 @@ impl<'a> Machine<'a> {
 
     /// Appends the values of the arguments of a call of `def` to `values`, as [`Machine::arguments`] gives them.
     fn arguments_into(&mut self, def: DefId, args: &[Operand], values: &mut Vec<Val>) -> Run<()> {
-        let body = self.bodies.get(&def);
+        self.arguments_for(def, self.bodies.get(&def), args, values)
+    }
+
+    /// [`Self::arguments_into`] for the function `def` with the body `body` (none for an extern).
+    fn arguments_for(&mut self, def: DefId, body: Option<&Body>, args: &[Operand], values: &mut Vec<Val>) -> Run<()> {
         let sig = if body.is_none() { self.typed.fns.get(&def) } else { None };
         for (i, a) in args.iter().enumerate() {
             let pty = match body {
@@ -177,6 +195,9 @@ impl<'a> Machine<'a> {
 
     /// `return`: pops the frame and hands its result to the caller.
     fn return_from_frame(&mut self) -> Run<()> {
+        if self.fast_return() {
+            return Ok(());
+        }
         let ret_ty = self.frame().body.local(RETURN_PLACE).ty;
         let addr = self.local_addr(RETURN_PLACE);
         let value = self.read(ret_ty, addr)?;
@@ -275,7 +296,7 @@ impl<'a> Machine<'a> {
     fn drop_globals_of(&mut self, tls: bool) -> Run<()> {
         for def in self.globals_in_order(tls).into_iter().rev() {
             let ty = self.global_ty(def);
-            if self.layouts.cx.needs_drop(ty) {
+            if self.layouts.needs_drop(ty) {
                 let addr = self.global_addr(def)?;
                 self.destroy_value(addr, ty)?;
             }
@@ -338,8 +359,8 @@ impl<'a> Machine<'a> {
     fn text_of(&mut self, op: &Operand) -> Run<Vec<u8>> {
         let (v, ty) = self.operand_typed(op, None)?;
         let (Val::Bytes(b), Some(ty)) = (&v, ty) else { return Err(self.unsupported("the text of an error")) };
-        let data = Addr(get_u64(b, self.layouts.member(ty, "data")));
-        let len = get_u64(b, self.layouts.member(ty, "len"));
+        let data = Addr(get_u64(b, self.layouts.member(ty, Member::Data)));
+        let len = get_u64(b, self.layouts.member(ty, Member::Len));
         self.mem.read(data, len).map(<[u8]>::to_vec).or_fault(self)
     }
 

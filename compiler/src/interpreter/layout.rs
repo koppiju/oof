@@ -6,9 +6,11 @@
 //! of optionals are the native ones. The interpreter asks for offsets on every field access, so they are cached
 //! here by number instead of by the C member name.
 
+use std::cell::RefCell;
+
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, OptRepr};
+use crate::passes::codegen::{Cx, OptRepr, Phase};
 use crate::passes::llvm::layout::{Layout, Layouts, Repr};
 use crate::utils::fx_hash::FxHashMap;
 
@@ -46,25 +48,62 @@ impl ScalarTy {
     }
 }
 
-/// A part of an aggregate whose offset is cached.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Part {
-    /// field `i` of a struct (`f<i>`)
-    Field(u32),
-    /// field `i` of variant `v` of an enum (`u.v<v>.f<i>`)
-    VariantField(u32, u32),
-    /// a member with a fixed name (`tag`, `ptr`, `len`, `data`, `val`, `some`, `err`, `e`, `f1`, ...)
-    Named(&'static str),
+/// A member of the representation of a value with a fixed name (the C backend's member names: the element storage
+/// and length of growable arrays and slices, the payload and flag of optionals and results, an enum's tag, ...).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Member {
+    Data,
+    Len,
+    Cap,
+    Ptr,
+    Val,
+    Some,
+    Tag,
+    Err,
+    E,
+}
+
+impl Member {
+    const COUNT: usize = 9;
+
+    fn name(self) -> &'static str {
+        match self {
+            Member::Data => "data",
+            Member::Len => "len",
+            Member::Cap => "cap",
+            Member::Ptr => "ptr",
+            Member::Val => "val",
+            Member::Some => "some",
+            Member::Tag => "tag",
+            Member::Err => "err",
+            Member::E => "e",
+        }
+    }
+}
+
+/// An offset not computed yet.
+const UNKNOWN: u64 = u64::MAX;
+
+/// The offsets of the members and struct fields of one type computed so far ([`UNKNOWN`] for the others).
+#[derive(Debug)]
+struct Offsets {
+    members: [u64; Member::COUNT],
+    fields: Vec<u64>,
 }
 
 /// The layouts of the types of a program, with the code generator's context that decides the representations.
 pub struct TypeLayouts<'a> {
     pub(crate) cx: Cx<'a>,
     layouts: Layouts,
-    offsets: FxHashMap<(TyId, Part), u64>,
+    /// the offsets of members and fields by type id (asked for on nearly every access of a part of a value)
+    offsets: Vec<Option<Box<Offsets>>>,
+    variant_offsets: FxHashMap<(TyId, u32, u32), u64>,
     /// the layout and scalar type of every type asked for so far, indexed by the type's id (the interpreter asks
     /// for them in nearly every step)
     infos: Vec<Option<TyInfo>>,
+    /// whether a phase of destruction has work for a type, and whether a type needs a drop, by type (computed once:
+    /// the code generator's answers walk the type)
+    phases: RefCell<FxHashMap<(Option<Phase>, TyId), bool>>,
 }
 
 /// What the interpreter needs to know about a type in every step, computed once.
@@ -77,7 +116,14 @@ struct TyInfo {
 
 impl<'a> TypeLayouts<'a> {
     pub(crate) fn new(cx: Cx<'a>) -> TypeLayouts<'a> {
-        TypeLayouts { cx, layouts: Layouts::default(), offsets: FxHashMap::default(), infos: Vec::new() }
+        TypeLayouts {
+            cx,
+            layouts: Layouts::default(),
+            offsets: Vec::new(),
+            variant_offsets: FxHashMap::default(),
+            infos: Vec::new(),
+            phases: RefCell::default(),
+        }
     }
 
     pub fn kind(&self, ty: TyId) -> &'a TyKind {
@@ -146,33 +192,79 @@ impl<'a> TypeLayouts<'a> {
         }
     }
 
-    fn cached(&mut self, ty: TyId, part: Part) -> u64 {
-        if let Some(o) = self.offsets.get(&(ty, part)) {
-            return *o;
+    /// The offset of the C member `name` of the type (0 if it has none).
+    fn compute_offset(&mut self, ty: TyId, name: &str) -> u64 {
+        self.layouts.member(&self.cx, ty, name).unwrap_or(0)
+    }
+
+    /// The cached offsets of the type, created empty.
+    fn offsets_of(&mut self, ty: TyId) -> &mut Offsets {
+        let i = ty.0 as usize;
+        if i >= self.offsets.len() {
+            self.offsets.resize_with(i + 1, || None);
         }
-        let name = match part {
-            Part::Field(i) => format!("f{i}"),
-            Part::VariantField(v, i) => format!("u.v{v}.f{i}"),
-            Part::Named(n) => n.to_string(),
-        };
-        let offset = self.layouts.member(&self.cx, ty, &name).unwrap_or(0);
-        self.offsets.insert((ty, part), offset);
-        offset
+        self.offsets[i].get_or_insert_with(|| Box::new(Offsets { members: [UNKNOWN; Member::COUNT], fields: Vec::new() }))
+    }
+
+    /// Whether the phase `phase` of destruction has work for a value of the type (`Cx::phase_needed`), cached.
+    pub(crate) fn phase_needed(&self, phase: Phase, ty: TyId) -> bool {
+        self.cached_answer(Some(phase), ty, |cx| cx.phase_needed(phase, ty))
+    }
+
+    /// Whether destroying a value of the type does anything (`Cx::needs_drop`), cached.
+    pub(crate) fn needs_drop(&self, ty: TyId) -> bool {
+        self.cached_answer(None, ty, |cx| cx.needs_drop(ty))
+    }
+
+    fn cached_answer(&self, phase: Option<Phase>, ty: TyId, answer: impl FnOnce(&Cx) -> bool) -> bool {
+        if let Some(a) = self.phases.borrow().get(&(phase, ty)) {
+            return *a;
+        }
+        let a = answer(&self.cx);
+        self.phases.borrow_mut().insert((phase, ty), a);
+        a
     }
 
     /// The offset of field `i` of the struct type `ty` (0 for a field without storage).
+    #[inline]
     pub fn field_offset(&mut self, ty: TyId, i: u32) -> u64 {
-        self.cached(ty, Part::Field(i))
+        let known = self.offsets.get(ty.0 as usize).and_then(|o| o.as_ref()?.fields.get(i as usize).copied());
+        match known {
+            Some(o) if o != UNKNOWN => o,
+            _ => {
+                let o = self.compute_offset(ty, &format!("f{i}"));
+                let fields = &mut self.offsets_of(ty).fields;
+                if fields.len() <= i as usize {
+                    fields.resize(i as usize + 1, UNKNOWN);
+                }
+                fields[i as usize] = o;
+                o
+            }
+        }
     }
 
     /// The offset of field `i` of variant `vi` of the enum type `ty`.
     pub fn variant_field_offset(&mut self, ty: TyId, vi: u32, i: u32) -> u64 {
-        self.cached(ty, Part::VariantField(vi, i))
+        if let Some(o) = self.variant_offsets.get(&(ty, vi, i)) {
+            return *o;
+        }
+        let o = self.compute_offset(ty, &format!("u.v{vi}.f{i}"));
+        self.variant_offsets.insert((ty, vi, i), o);
+        o
     }
 
-    /// The offset of the member `name` of the aggregate type `ty` (0 if it has none).
-    pub fn member(&mut self, ty: TyId, name: &'static str) -> u64 {
-        self.cached(ty, Part::Named(name))
+    /// The offset of the member `m` of the aggregate type `ty` (0 if it has none).
+    #[inline]
+    pub(crate) fn member(&mut self, ty: TyId, m: Member) -> u64 {
+        let known = self.offsets.get(ty.0 as usize).and_then(|o| Some(o.as_ref()?.members[m as usize]));
+        match known {
+            Some(o) if o != UNKNOWN => o,
+            _ => {
+                let o = self.compute_offset(ty, m.name());
+                self.offsets_of(ty).members[m as usize] = o;
+                o
+            }
+        }
     }
 
     /// The representation of `?inner`.
@@ -191,9 +283,15 @@ impl<'a> TypeLayouts<'a> {
         self.scalar(repr).unwrap_or(ScalarTy::I64)
     }
 
-    /// The type of the struct fields of `def`.
-    pub fn struct_fields(&self, def: DefId) -> Vec<TyId> {
-        self.cx.typed.structs.get(&def).map(|s| s.fields.iter().map(|f| f.ty).collect()).unwrap_or_default()
+    /// The number of fields of the struct `def`.
+    pub fn struct_field_count(&self, def: DefId) -> usize {
+        self.cx.typed.structs.get(&def).map_or(0, |s| s.fields.len())
+    }
+
+    /// The type of field `i` of the struct `def`.
+    #[inline]
+    pub fn struct_field(&self, def: DefId, i: usize) -> Option<TyId> {
+        Some(self.cx.typed.structs.get(&def)?.fields.get(i)?.ty)
     }
 
     /// `ty` as the program writes it.

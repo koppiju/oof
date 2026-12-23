@@ -5,6 +5,7 @@ use super::{Machine, OrFault, PlaceRef, PlaceTy};
 use crate::datastructures::ir::mir::{AggregateKind, ErrorExit, Local, Operand, Place, Projection, Rvalue};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::interpreter::layout::Member;
 use crate::interpreter::layout::ScalarTy;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::{Addr, AllocKind};
@@ -103,8 +104,8 @@ impl<'a> Machine<'a> {
         let p = self.place(place)?;
         match p.ty {
             PlaceTy::Ty(_) | PlaceTy::Variant { .. } => Ok(p.addr),
-            PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_addr(fat, slice, "ptr"),
-            PlaceTy::BufferTarget { buffer, buf, .. } => self.read_member_addr(buf, buffer, "data"),
+            PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_addr(fat, slice, Member::Ptr),
+            PlaceTy::BufferTarget { buffer, buf, .. } => self.read_member_addr(buf, buffer, Member::Data),
         }
     }
 
@@ -117,7 +118,7 @@ impl<'a> Machine<'a> {
         if !matches!(self.layouts.kind(target), TyKind::Slice { .. }) {
             let addr = match p.ty {
                 PlaceTy::Ty(_) | PlaceTy::Variant { .. } => p.addr,
-                PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_addr(fat, slice, "ptr")?,
+                PlaceTy::SliceTarget { slice, fat, .. } => self.read_member_addr(fat, slice, Member::Ptr)?,
                 PlaceTy::BufferTarget { buf, .. } => buf,
             };
             return Ok(self.link_value(dty, addr));
@@ -138,8 +139,8 @@ impl<'a> Machine<'a> {
 
     /// The slice of type `ty` of all elements of the growable array of type `buffer` whose handle is at `buf`.
     fn buffer_slice(&mut self, ty: TyId, buffer: TyId, buf: Addr) -> Run<Val> {
-        let data = self.read_member_addr(buf, buffer, "data")?;
-        let len = self.read_member_u64(buf, buffer, "len")?;
+        let data = self.read_member_addr(buf, buffer, Member::Data)?;
+        let len = self.read_member_u64(buf, buffer, Member::Len)?;
         Ok(self.slice_value(ty, data, len))
     }
 
@@ -148,9 +149,11 @@ impl<'a> Machine<'a> {
         let mut bytes = vec![0u8; self.layouts.size(dty) as usize];
         match kind {
             AggregateKind::Struct(def) => {
-                let fields = self.layouts.struct_fields(*def);
+                let def = *def;
                 for (i, op) in ops.iter().enumerate() {
-                    let Some(&fty) = fields.get(i) else { return Err(self.unsupported("a struct value with too many fields")) };
+                    let Some(fty) = self.layouts.struct_field(def, i) else {
+                        return Err(self.unsupported("a struct value with too many fields"));
+                    };
                     let v = self.operand(op, Some(fty))?;
                     let at = self.layouts.field_offset(dty, i as u32);
                     self.put(&mut bytes, at, fty, &v);
@@ -267,7 +270,7 @@ impl<'a> Machine<'a> {
     /// `dst = failure(error)`: the result `dst` (of type `dty`) of a fallible function fails with `error`.
     fn failure(&mut self, dst: Addr, dty: TyId, error: &Operand, exit: ErrorExit) -> Run<()> {
         let e = self.operand(error, None)?;
-        let err_at = dst.offset_by(self.layouts.member(dty, "err"));
+        let err_at = dst.offset_by(self.layouts.member(dty, Member::Err));
         match self.layouts.cx.carried_error_value(dty) {
             // the error word is the variant id
             None => {
@@ -282,7 +285,7 @@ impl<'a> Machine<'a> {
                 if self.layouts.is_zst(error_ty) {
                     return Ok(());
                 }
-                let at = dst.offset_by(self.layouts.member(dty, "e"));
+                let at = dst.offset_by(self.layouts.member(dty, Member::E));
                 self.write(at, error_ty, &e)
             }
         }
@@ -298,11 +301,11 @@ impl<'a> Machine<'a> {
             TyKind::Enum { def, .. } => {
                 let def = *def;
                 let tag = self.layouts.enum_tag(def);
-                let at = p.addr.offset_by(self.layouts.member(ty, "tag"));
+                let at = p.addr.offset_by(self.layouts.member(ty, Member::Tag));
                 convert(self.mem.read_uint(at, tag.size).or_fault(self)?, tag, to)
             }
             TyKind::Result { .. } => {
-                let at = p.addr.offset_by(self.layouts.member(ty, "err"));
+                let at = p.addr.offset_by(self.layouts.member(ty, Member::Err));
                 convert(self.mem.read_uint(at, 4).or_fault(self)?, ScalarTy::U32, to)
             }
             TyKind::Optional(_) => u64::from(self.is_some(ty, p.addr)?),

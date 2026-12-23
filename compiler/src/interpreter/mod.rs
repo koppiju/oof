@@ -76,7 +76,7 @@ pub fn run(checked: &Checked, config: &Config, host: &mut dyn Host) -> Outcome {
     let plans = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
     let cx = Cx::prepared(program, typed, &mir.bodies, plans, diagnostics);
     let layouts = layout::TypeLayouts::new(cx);
-    let mut machine = eval::Machine::new(program, typed, &mir.bodies, layouts, host, config);
+    let mut machine = eval::Machine::new(program, typed, &mir.bodies, layouts, &hbc.stack, host, config);
     let result = match machine.run_program() {
         Err(Stop::Exit(status)) => Ok(status),
         other => other,
