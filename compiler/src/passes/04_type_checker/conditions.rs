@@ -179,7 +179,7 @@ impl Checker<'_> {
                 let (a, b) = (Box::new(a?), Box::new(b?));
                 Ok(if *op == BinOp::And { CondExpr::And(a, b) } else { CondExpr::Or(a, b) })
             }
-            K::Binary { op, lhs, rhs } if cmp_op(*op).is_some() => self.comparison(cmp_op(*op).unwrap(), lhs, rhs, e, scope),
+            K::Binary { op, lhs, rhs } if let Some(cmp) = CmpOp::of(*op) => self.comparison(cmp, lhs, rhs, e, scope),
             _ => {
                 let t = self.cond_term(e, None, scope)?;
                 let ty = term_ty(&t, self);
@@ -700,16 +700,4 @@ fn is_literal(e: &ast::Expr) -> bool {
         K::Unary { op: UnOp::Neg, operand } => matches!(operand.kind, K::Lit(ast::Lit::Int { .. } | ast::Lit::Float { .. })),
         _ => false,
     }
-}
-
-fn cmp_op(op: BinOp) -> Option<CmpOp> {
-    Some(match op {
-        BinOp::Eq => CmpOp::Eq,
-        BinOp::Ne => CmpOp::Ne,
-        BinOp::Lt => CmpOp::Lt,
-        BinOp::Le => CmpOp::Le,
-        BinOp::Gt => CmpOp::Gt,
-        BinOp::Ge => CmpOp::Ge,
-        _ => return None,
-    })
 }
