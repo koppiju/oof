@@ -113,8 +113,9 @@ impl Known {
         for v in facts.iter().flat_map(|f| f.vals()).chain(nums.keys()) {
             collect_calls(v, &mut calls);
         }
-        // (in order: the classes do not depend on the order of the hash map)
+        // (in order: the classes do not depend on the order of the hash map; each once)
         calls.sort();
+        calls.dedup();
         contradictory |= congruence(&mut parent, &calls);
         let same: FxHashMap<Val, Val> = parent.keys().map(|v| (v.clone(), find(&parent, v))).collect();
         let rep = |v: &Val| same.get(v).cloned().unwrap_or_else(|| v.clone());
@@ -257,7 +258,7 @@ impl Known {
             return None;
         }
         let at: Vec<Option<usize>> = reps.iter().map(|v| graph.position(v)).collect();
-        let weight = |i: usize, j: usize| graph.dist[at[i]?][at[j]?].filter(|w| !w.strict).map(|w| w.k);
+        let weight = |i: usize, j: usize| graph.weight(at[i]?, at[j]?).filter(|w| !w.strict).map(|w| w.k);
         Some((0..vals.len()).map(|i| (0..vals.len()).map(|j| weight(i, j)).collect()).collect())
     }
 }
@@ -275,15 +276,13 @@ fn union(parent: &mut FxHashMap<Val, Val>, a: &Val, b: &Val) -> bool {
     contradiction
 }
 
-/// The calls among `v` and its arguments, appended to `out` (each once).
+/// The calls among `v` and its arguments, appended to `out` (with repetitions: the caller sorts them out).
 fn collect_calls(v: &Val, out: &mut Vec<Val>) {
     if let Val::Call(_, args) = v {
         for a in args {
             collect_calls(a, out);
         }
-        if !out.contains(v) {
-            out.push(v.clone());
-        }
+        out.push(v.clone());
     }
 }
 
@@ -330,36 +329,36 @@ fn find(parent: &FxHashMap<Val, Val>, v: &Val) -> Val {
 /// The shortest paths between the values of a query and everything connected to them.
 struct Graph {
     nodes: Vec<Val>,
-    dist: Vec<Vec<Option<Weight>>>,
+    /// the position of every value in `nodes` (a value is a node once)
+    index: FxHashMap<Val, usize>,
+    /// the shortest paths, row by row: `dist[i * n + j]` is the tightest `w` with `nodes[i] <= nodes[j] + w`
+    dist: Vec<Option<Weight>>,
 }
 
 impl Graph {
     fn new(known: &Known, query: &[&Val]) -> Graph {
+        let mut graph = Graph { nodes: Vec::new(), index: FxHashMap::default(), dist: Vec::new() };
         // (one node per value: a query may name a value twice)
-        let mut nodes: Vec<Val> = Vec::new();
         for v in query.iter().copied().chain(known.edges.iter().flat_map(|(a, b, _)| [a, b])) {
-            if !nodes.contains(v) {
-                nodes.push(v.clone());
-            }
+            graph.add_node(v);
         }
         // the bounds of the integer values, as constants
         let mut extra = Vec::new();
-        for v in &nodes {
+        for v in &graph.nodes {
             if let Some(Num::Int(lo, hi)) = known.nums.get(v) {
                 extra.extend([Val::Int(*lo), Val::Int(*hi)]);
             }
         }
-        for c in extra {
-            if !nodes.contains(&c) {
-                nodes.push(c);
-            }
+        for c in &extra {
+            graph.add_node(c);
         }
-        let n = nodes.len();
-        let index: FxHashMap<&Val, usize> = nodes.iter().enumerate().map(|(i, v)| (v, i)).collect();
-        let mut dist = vec![vec![None; n]; n];
-        let relax = |d: &mut Vec<Vec<Option<Weight>>>, i: usize, j: usize, w: Weight| {
-            if d[i][j].is_none_or(|old: Weight| w.implies(old) && w != old) {
-                d[i][j] = Some(w);
+        let n = graph.nodes.len();
+        let (nodes, index) = (&graph.nodes, &graph.index);
+        let mut dist = vec![None; n * n];
+        let relax = |d: &mut [Option<Weight>], i: usize, j: usize, w: Weight| {
+            let ij = &mut d[i * n + j];
+            if ij.is_none_or(|old: Weight| w.implies(old) && w != old) {
+                *ij = Some(w);
             }
         };
         // every value but a float that may be NaN is at most itself (a float constant is a number: `0.0 != 0.0` fails)
@@ -369,7 +368,7 @@ impl Graph {
                 _ => known.nums.get(v) != Some(&Num::Float),
             };
             if reflexive {
-                dist[i][i] = Some(Weight { k: 0, strict: false });
+                dist[i * n + i] = Some(Weight { k: 0, strict: false });
             }
         }
         for (a, b, w) in &known.edges {
@@ -393,22 +392,37 @@ impl Graph {
                 relax(&mut dist, i, index[&Val::Int(*hi)], Weight { k: 0, strict: false });
             }
         }
+        // (Floyd–Warshall, in the order of the nodes)
         for m in 0..n {
             for i in 0..n {
-                let Some(im) = dist[i][m] else { continue };
+                let Some(im) = dist[i * n + m] else { continue };
                 for j in 0..n {
-                    if let Some(mj) = dist[m][j] {
+                    if let Some(mj) = dist[m * n + j] {
                         relax(&mut dist, i, j, im.add(mj));
                     }
                 }
             }
         }
-        Graph { nodes, dist }
+        graph.dist = dist;
+        graph
+    }
+
+    /// Adds `v` as the next node, unless it is one already.
+    fn add_node(&mut self, v: &Val) {
+        if !self.index.contains_key(v) {
+            self.index.insert(v.clone(), self.nodes.len());
+            self.nodes.push(v.clone());
+        }
+    }
+
+    /// The tightest `w` with `nodes[i] <= nodes[j] + w`, if one follows.
+    fn weight(&self, i: usize, j: usize) -> Option<Weight> {
+        self.dist[i * self.nodes.len() + j]
     }
 
     /// Whether some value is smaller than itself: the point is unreachable.
     fn contradictory(&self) -> bool {
-        (0..self.nodes.len()).any(|i| self.dist[i][i].is_some_and(|w| w.implies(Weight { k: 0, strict: true }) || w.k < 0))
+        (0..self.nodes.len()).any(|i| self.weight(i, i).is_some_and(|w| w.implies(Weight { k: 0, strict: true }) || w.k < 0))
     }
 
     /// Whether `a <= b` (`a < b` if `strict`) follows.
@@ -418,13 +432,13 @@ impl Graph {
             (true, false) => Weight { k: -1, strict: false },
             _ => Weight { k: 0, strict },
         };
-        self.dist[i][j].is_some_and(|w| w.implies(wanted))
+        self.weight(i, j).is_some_and(|w| w.implies(wanted))
     }
 
     /// Whether the integer constraint `a <= b + k` follows.
     fn at_most(&self, a: &Val, b: &Val, k: i128) -> bool {
         let (Some(i), Some(j)) = (self.position(a), self.position(b)) else { return false };
-        self.dist[i][j].is_some_and(|w| w.implies(Weight { k, strict: false }))
+        self.weight(i, j).is_some_and(|w| w.implies(Weight { k, strict: false }))
     }
 
     /// The tightest constant bounds of the value `v` (a node of the graph): `(lo, hi)` with `lo <= v <= hi`.
@@ -437,11 +451,11 @@ impl Graph {
         for (j, node) in self.nodes.iter().enumerate() {
             let Val::Int(c) = *node else { continue };
             // (integer constraints are never strict)
-            if let Some(w) = self.dist[i][j].filter(|w| !w.strict) {
+            if let Some(w) = self.weight(i, j).filter(|w| !w.strict) {
                 let bound = c.saturating_add(w.k);
                 hi = Some(hi.map_or(bound, |h| h.min(bound)));
             }
-            if let Some(w) = self.dist[j][i].filter(|w| !w.strict) {
+            if let Some(w) = self.weight(j, i).filter(|w| !w.strict) {
                 let bound = c.saturating_sub(w.k);
                 lo = Some(lo.map_or(bound, |l| l.max(bound)));
             }
@@ -450,7 +464,7 @@ impl Graph {
     }
 
     fn position(&self, v: &Val) -> Option<usize> {
-        self.nodes.iter().position(|x| x == v)
+        self.index.get(v).copied()
     }
 }
 
