@@ -1,4 +1,4 @@
-//! Addresses of MIR places and the storage roots (header addresses) they lie in, as `codegen::headers` defines
+//! Addresses of MIR places and the storage roots (header addresses) they lie in, as `c_parts::headers` defines
 //! them.
 
 use super::FnLl;
@@ -6,7 +6,7 @@ use crate::datastructures::ir::mir::{Place, Projection};
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::OptRepr;
+use crate::passes::c_parts::OptRepr;
 use crate::passes::llvm::ir::{FnBuilder, Scalar, Value};
 use crate::passes::llvm::layout::Repr;
 use crate::passes::llvm::{Gen, Ll};
@@ -89,7 +89,7 @@ impl Ll<'_, '_> {
         place.projection.iter().try_fold(base, |p, proj| self.project(f, p, proj))
     }
 
-    /// The global variable `def`: a rooted one (`codegen::globals`) is a root of its own (its metadata next to its
+    /// The global variable `def`: a rooted one (`c_parts::globals`) is a root of its own (its metadata next to its
     /// value).
     fn global_place(&mut self, def: DefId) -> PlaceLl {
         let ty = self.cx.global(def);

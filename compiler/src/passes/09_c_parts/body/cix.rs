@@ -9,8 +9,8 @@
 use crate::datastructures::cix::{AtomicOrdering, CixCall, CixOp};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
-use crate::passes::codegen::Cx;
-use crate::passes::codegen::types::int_cty;
+use crate::passes::c_parts::Cx;
+use crate::passes::c_parts::types::int_cty;
 
 /// The C names of an integer operand type.
 struct IntC {

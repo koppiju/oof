@@ -10,7 +10,7 @@ use std::cell::RefCell;
 
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{Cx, OptRepr, Phase};
+use crate::passes::c_parts::{Cx, OptRepr, Phase};
 use crate::passes::llvm::layout::{Layout, Layouts, Repr};
 use crate::utils::fx_hash::FxHashMap;
 

@@ -97,7 +97,7 @@ impl<'a> Machine<'a> {
         views::lock_free_for(views::thread_views(views), mode)
     }
 
-    /// The key of the lock of the target `p` in the lock order: its level (`codegen`'s `lock_level`) and its root.
+    /// The key of the lock of the target `p` in the lock order: its level (`c_parts`'s `lock_level`) and its root.
     fn lock_key(&mut self, p: &Place) -> Run<LockKey> {
         let root = self.place_root(p)?.map_or(0, |a| a.0);
         let order = self.frame().body.locks.order.clone();

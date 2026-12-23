@@ -49,7 +49,7 @@ pub(crate) struct FnLl<'b> {
     /// the lending flags (D193) of the parameters that take one
     pub(crate) lending: HashMap<Local, Value>,
     /// in an implicit destructor: the availability mask, the address of the destroyed value and the flag that the
-    /// destructor unpacked its receiver (`codegen::symbols::AVAIL_PARAM` and the two after it)
+    /// destructor unpacked its receiver (`c_parts::symbols::AVAIL_PARAM` and the two after it)
     pub(crate) destructor: Option<[Value; 3]>,
     /// the address the result is returned through (internal functions with an aggregate result)
     ret_addr: Option<Value>,

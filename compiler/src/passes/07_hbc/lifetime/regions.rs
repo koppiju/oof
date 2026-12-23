@@ -1222,7 +1222,7 @@ fn unknown_callers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries: &S
 }
 
 /// The `@implicit` destructors that the destruction of the globals may run on heap storage a link may point into.
-/// The globals are destroyed when `main` has returned (`oof_drop_globals`, `codegen::globals`), the `@tls` ones of
+/// The globals are destroyed when `main` has returned (`oof_drop_globals`, `c_parts::globals`), the `@tls` ones of
 /// a thread when it ends. Such a destruction is a call site of the destructors the global's value may run, given
 /// that value, and it passes a closed region if no link into the value's heap storage exists (no holder of any
 /// function is left to account for one). That holds for

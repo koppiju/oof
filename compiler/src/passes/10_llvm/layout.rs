@@ -1,5 +1,5 @@
 //! The memory layout of oof values: the layout of the C representation the C parts give them (see the table in
-//! the module documentation of `codegen`), computed here by the rules of the C ABI of the target (x86-64 System V:
+//! the module documentation of `c_parts`), computed here by the rules of the C ABI of the target (x86-64 System V:
 //! natural alignment, fields in declaration order, unions as large as their largest member).
 //!
 //! The LLVM backend and the C parts of the program (glue, runtime) share the values, so the layouts must agree
@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use super::ir::{AbiScalar, Ext, Scalar};
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
-use crate::passes::codegen::{Cx, OptRepr};
+use crate::passes::c_parts::{Cx, OptRepr};
 
 /// The size and alignment of a value in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

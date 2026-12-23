@@ -1,9 +1,9 @@
-//! Variables stored as roots (`codegen::headers`): their storage, their metadata when their
+//! Variables stored as roots (`c_parts::headers`): their storage, their metadata when their
 //! storage starts and ends, and the stack check of a function.
 
 use super::FnLl;
 use crate::datastructures::ir::mir::{Local, Operand};
-use crate::passes::codegen::{Cx, stack_usage};
+use crate::passes::c_parts::{Cx, stack_usage};
 use crate::passes::llvm::Gen;
 use crate::passes::llvm::body::arith::convert;
 use crate::datastructures::layout::Metadata;

@@ -7,7 +7,7 @@ use crate::passes::llvm::ir::Value;
 use crate::passes::llvm::{Gen, Ll};
 
 impl Ll<'_, '_> {
-    /// `place = rv` with what keeps mirrors right around it (`codegen::body::mirrors`) and, in an implicit
+    /// `place = rv` with what keeps mirrors right around it (`c_parts::body::mirrors`) and, in an implicit
     /// destructor that unpacks its receiver, the clearing of the destroyed value.
     pub(crate) fn assign_statement(
         &mut self,
@@ -41,7 +41,7 @@ impl Ll<'_, '_> {
     }
 
     /// The field whose owner a statement at `at` moves out of a field that mirrors a back link, if the field must be
-    /// cleared after the move (`codegen::body::mirrors::assign_write`): its place, computed before the statement.
+    /// cleared after the move (`c_parts::body::mirrors::assign_write`): its place, computed before the statement.
     fn mirrored_field(&mut self, f: &mut FnLl, at: (&BasicBlock, usize), dest: &Place, rv: &Rvalue) -> Gen<Option<Place>> {
         if self.cx.mirrors.is_empty() || dest.whole_local().is_none() {
             return Ok(None);
@@ -95,7 +95,7 @@ impl Ll<'_, '_> {
     }
 
     /// In an implicit destructor, the address of the field `place` of the receiver (a copy) in the destroyed value
-    /// itself (`codegen::symbols::ORIGINAL_PARAM`); `None` elsewhere and for other places.
+    /// itself (`c_parts::symbols::ORIGINAL_PARAM`); `None` elsewhere and for other places.
     fn receiver_field_in_original(&mut self, f: &mut FnLl, place: &Place) -> Gen<Option<Value>> {
         let Some([_, original, _]) = f.destructor.clone() else { return Ok(None) };
         let fields_only = place.projection.iter().all(|p| matches!(p, Projection::Field(_)));

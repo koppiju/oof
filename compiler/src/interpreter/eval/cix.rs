@@ -1,4 +1,4 @@
-//! The `cix` intrinsics (`codegen::body::cix`): integer arithmetic with overflow flags, saturation and wrapping, bit
+//! The `cix` intrinsics (`c_parts::body::cix`): integer arithmetic with overflow flags, saturation and wrapping, bit
 //! operations, floating-point math, memory operations, and atomics (with a single thread, plain accesses).
 
 use super::{Machine, OrFault};

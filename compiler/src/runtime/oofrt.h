@@ -31,7 +31,7 @@
 #pragma GCC optimize("no-ipa-modref")
 #endif
 
-/* Helpers of the C lowering of the `cix` intrinsics (`passes/09_codegen/body/cix.rs`). */
+/* Helpers of the C lowering of the `cix` intrinsics (`passes/09_c_parts/body/cix.rs`). */
 
 /* `llvm.bitreverse` of 64 bits (narrower types shift the result right); GCC has no `__builtin_bitreverse64`. */
 static inline uint64_t oofrt_bitreverse64(uint64_t x) {

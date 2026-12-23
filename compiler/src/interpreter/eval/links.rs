@@ -13,7 +13,7 @@ use crate::interpreter::layout::Member;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
 use crate::interpreter::values::Val;
-use crate::passes::codegen::OptRepr;
+use crate::passes::c_parts::OptRepr;
 
 /// The message of a failed lifetime check (`oofrt_check_unlinked`).
 const LINKED: &str = "the object is destroyed or relocated while links to it still exist";
@@ -89,7 +89,7 @@ impl<'a> Machine<'a> {
 
     /// The address a counted link or slice value `v` of type `ty` counts against: none for `none`, an empty slice,
     /// a link to a value without storage, an uncounted link, or (for a release, `delta < 0`) a link whose count
-    /// nothing reads (`codegen::link_glue::count_link`, `release_link`).
+    /// nothing reads (`c_parts::link_glue::count_link`, `release_link`).
     fn counted_address(&mut self, ty: TyId, v: &Val, delta: i64) -> Option<Addr> {
         let cx = &self.layouts.cx;
         let link = match self.layouts.kind(ty) {
@@ -112,7 +112,7 @@ impl<'a> Machine<'a> {
         (!unread && !addr.is_null()).then_some(addr)
     }
 
-    /// The root the counted link or slice value `v` of type `ty` points into, if any (`codegen`'s `link_root`).
+    /// The root the counted link or slice value `v` of type `ty` points into, if any (`c_parts`'s `link_root`).
     pub(crate) fn link_root(&mut self, ty: TyId, v: &Val) -> Option<Addr> {
         let addr = self.counted_address(ty, v, 1)?;
         self.roots.root_at(addr)

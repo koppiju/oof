@@ -19,7 +19,7 @@ impl<'a> Machine<'a> {
     }
 
     /// In an implicit destructor, after `rv` if it moves the receiver as a whole: the destroyed value becomes the
-    /// empty value, and the destruction is told not to destroy its parts (`codegen::symbols::UNPACKED_PARAM`).
+    /// empty value, and the destruction is told not to destroy its parts (`c_parts::symbols::UNPACKED_PARAM`).
     fn receiver_unpacked(&mut self, rv: &Rvalue) -> Run<()> {
         let Some(args) = self.frame().destructor else { return Ok(()) };
         if *rv != Rvalue::Use(Operand::Move(Place::local(Local(1)))) {

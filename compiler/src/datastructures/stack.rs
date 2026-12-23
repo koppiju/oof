@@ -1,6 +1,6 @@
 //! Stack use of a program: what hybrid borrow checking decides about it on the MIR ([`StackPlan`],
 //! `passes::hbc::stack`) and the bounds computed on the generated code ([`StackUse`],
-//! `passes::codegen::stack_usage`); book: `hbc/stack.md`.
+//! `passes::c_parts::stack_usage`); book: `hbc/stack.md`.
 
 use std::collections::BTreeSet;
 

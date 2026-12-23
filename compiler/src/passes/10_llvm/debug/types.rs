@@ -19,7 +19,7 @@ use super::{DebugInfo, Md, md_string};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::VariantSig;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
-use crate::passes::codegen::{Cx, OptRepr};
+use crate::passes::c_parts::{Cx, OptRepr};
 use crate::passes::llvm::Ll;
 use crate::passes::llvm::layout::Layouts;
 

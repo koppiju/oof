@@ -19,7 +19,7 @@
 //!
 //! The frame sizes are only known after code generation, so the bounds themselves (of the entry points and of the
 //! reserve) are computed there, on the call graph of the generated code
-//! (`passes::codegen::stack_usage`); that computation also re-establishes, on the generated code, that every cycle
+//! (`passes::c_parts::stack_usage`); that computation also re-establishes, on the generated code, that every cycle
 //! contains a check, and so covers the calls this module does not see (the runtime, compiler-generated glue).
 //!
 //! # Call graph

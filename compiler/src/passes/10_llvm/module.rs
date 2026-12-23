@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use super::ir::{AbiScalar, c_string, global};
-use crate::passes::codegen::partition;
+use crate::passes::c_parts::partition;
 
 /// The target the module is compiled for (clang overrides it with the host's, which the C parts use).
 const TARGET: &str = "target triple = \"x86_64-pc-linux-gnu\"\n";
@@ -120,7 +120,7 @@ impl Module {
     }
 
     /// The text of the module split into `count` modules (at least one): the functions are distributed in
-    /// contiguous runs of about equal size (as the C parts are split into units, `codegen::partition`); every part
+    /// contiguous runs of about equal size (as the C parts are split into units, `c_parts::partition`); every part
     /// declares what it uses of the C parts and the functions defined in the other parts.
     pub(crate) fn parts(&self, count: usize) -> Vec<String> {
         let sizes: Vec<usize> = self.functions.iter().map(|f| f.text.len()).collect();

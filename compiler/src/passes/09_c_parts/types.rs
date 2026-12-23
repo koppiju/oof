@@ -1,4 +1,4 @@
-//! C representation of oof types (see the table in the module documentation of `codegen`).
+//! C representation of oof types (see the table in the module documentation of `c_parts`).
 //!
 //! Type definitions are emitted on demand, in dependency order: [`Cx::cty`] emits the definition of a type
 //! before returning its name; types used only behind pointers are forward-declared and queued

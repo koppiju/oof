@@ -1,4 +1,4 @@
-//! The parts of a value, as the code generator's glue visits them (`codegen::glue::visit_parts`): the fields of a
+//! The parts of a value, as the code generator's glue visits them (`c_parts::glue::visit_parts`): the fields of a
 //! struct, the payload of the variant an enum holds, the payload of an optional that is `some`, the elements of an
 //! array or growable array, the value of a `sync` type, and the object an owner points to.
 

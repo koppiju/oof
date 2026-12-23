@@ -10,7 +10,7 @@ use crate::interpreter::layout::Class;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::{Addr, AllocKind};
 use crate::interpreter::values::{Val, float_bits, truncate};
-use crate::passes::codegen::OptRepr;
+use crate::passes::c_parts::OptRepr;
 
 impl<'a> Machine<'a> {
     /// The value of type `ty` at `addr`.

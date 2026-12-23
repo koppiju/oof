@@ -25,7 +25,7 @@ use super::{Gen, Ll};
 use crate::datastructures::ir::mir::{self, Body};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{AVAIL_PARAM, ORIGINAL_PARAM, UNPACKED_PARAM, lending_flag};
+use crate::passes::c_parts::{AVAIL_PARAM, ORIGINAL_PARAM, UNPACKED_PARAM, lending_flag};
 
 /// How a function is called from the IR: its IR name, its result and its parameters (those with a value, then the
 /// hidden ones).

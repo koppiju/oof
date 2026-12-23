@@ -4,8 +4,8 @@ use super::{FnCx, PlaceC, PlaceTy, local_expr};
 use crate::datastructures::ir::mir::{Place, Projection};
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::Cx;
-use crate::passes::codegen::types::OptRepr;
+use crate::passes::c_parts::Cx;
+use crate::passes::c_parts::types::OptRepr;
 
 impl Cx<'_> {
     /// The C place of a MIR place.

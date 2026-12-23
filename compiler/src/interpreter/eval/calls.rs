@@ -310,7 +310,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The entry hooks to run before `main` (`@entry_hook`): those of the modules of which the program runs other
-    /// code, in the order of the modules (as `codegen::globals` chooses them).
+    /// code, in the order of the modules (as `c_parts::globals` chooses them).
     fn entry_hooks(&self) -> Vec<DefId> {
         let known = |d: &DefId| (d.0 as usize) < self.program.defs.len();
         let mut hooks: Vec<DefId> = self.typed.fns.iter().filter(|(_, s)| s.entry_hook).map(|(d, _)| *d).collect();

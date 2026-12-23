@@ -50,7 +50,7 @@ pub const POINTER_CALL: &str = "__indirect_call";
 /// the program, covered by the runtime's own allowance.
 const THREAD_MAIN: &str = "oofrt_run_task";
 
-/// The hooks every thread runs when it starts and before it ends (`codegen::globals`).
+/// The hooks every thread runs when it starts and before it ends (`c_parts::globals`).
 const THREAD_HOOKS: [&str; 2] = ["oof_init_tls", "oof_drop_tls"];
 
 /// Whether the function with the given C name may be the target of a call through a pointer.

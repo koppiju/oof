@@ -34,10 +34,12 @@ pub mod hbc;
 #[path = "08_report/report.rs"]
 pub mod report;
 
-#[path = "09_codegen/codegen.rs"]
-pub mod codegen;
+/// The C parts of a program: types, glue, global data and the entry, around the IR of `llvm`; the C runtime's
+/// build and the stack bounds.
+#[path = "09_c_parts/c_parts.rs"]
+pub mod c_parts;
 
 
-/// LLVM code generation (D72): MIR bodies → textual LLVM IR, built with the C parts of `codegen`.
+/// LLVM code generation (D72): MIR bodies → textual LLVM IR, built with the C parts (`c_parts`).
 #[path = "10_llvm/llvm.rs"]
 pub mod llvm;

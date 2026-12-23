@@ -9,11 +9,11 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{OwnerWalk, Phase, avail_bit};
+use crate::passes::c_parts::{OwnerWalk, Phase, avail_bit};
 use crate::passes::llvm::ir::{Scalar, Value};
 use crate::passes::llvm::{Gen, Ll};
 
-/// How a member of a destruction group takes part in the protocol (`codegen::body::runtime_ops::Member`).
+/// How a member of a destruction group takes part in the protocol (`c_parts::body::runtime_ops::Member`).
 enum Member {
     Value,
     UncountedHolder,

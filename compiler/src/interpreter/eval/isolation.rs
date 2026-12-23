@@ -55,7 +55,7 @@ impl<'a> Machine<'a> {
         self.finish_isolation(&iso, None, site)
     }
 
-    /// Collects the roots of the value of type `ty` at `addr` (`codegen`'s isolation glue).
+    /// Collects the roots of the value of type `ty` at `addr` (`c_parts`'s isolation glue).
     fn isolation_walk(&mut self, addr: Addr, ty: TyId, iso: &mut Isolation) -> Run<()> {
         let enter = |m: &Self, t: TyId| m.layouts.cx.needs_isolation_glue(t);
         self.walk((addr, ty), true, &enter, &mut |m, addr, ty| {

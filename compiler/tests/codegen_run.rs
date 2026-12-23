@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use oof::datastructures::stack::StackPlan;
-use oof::passes::codegen::Diagnostics;
+use oof::passes::c_parts::Diagnostics;
 use oof::passes::llvm::build::build_executable;
 use oof::passes::llvm::{self, LlvmProgram};
 use oof::datastructures::instrumentation::OwnershipRepr;

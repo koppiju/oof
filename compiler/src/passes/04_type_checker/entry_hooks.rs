@@ -1,5 +1,5 @@
 //! Entry hooks (`@entry_hook`, design of liboof §5.5): a function of a SAL port module that prepares the port before
-//! `main`, in exactly the programs that use the module (`passes::codegen`, the C `main`). This keeps the start of a
+//! `main`, in exactly the programs that use the module (`passes::c_parts`, the C `main`). This keeps the start of a
 //! program free of setup for features it does not use: only a program using `sal.env` receives `argc`/`argv`.
 //!
 //! An entry hook takes no parameters, or the C `main`'s arguments `(i32 argc, #mut #mut char argv)`, and returns

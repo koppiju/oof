@@ -76,7 +76,7 @@ impl Checker<'_> {
             return self.error_expr(span, origin);
         };
         let u32_ = self.common.u32;
-        // the function takes the variant id of the error (`codegen`): an enum value is converted to it first
+        // the function takes the variant id of the error (`c_parts`): an enum value is converted to it first
         let key = match self.kind_of(self.ety(error)) {
             TyKind::Enum { def, .. } if self.has_variant_ids(def) => {
                 let word = self.types.intern(TyKind::EnumSet(EnumSetTy::of(vec![def])));

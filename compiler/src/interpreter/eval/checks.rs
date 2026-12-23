@@ -15,7 +15,7 @@ use crate::interpreter::limits::{Run, Stop};
 use crate::interpreter::memory::Addr;
 use crate::interpreter::values::Val;
 use crate::interpreter::views;
-use crate::passes::codegen::Phase;
+use crate::passes::c_parts::Phase;
 use crate::utils::items;
 
 impl<'a> Machine<'a> {
@@ -133,7 +133,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The lifetime check of destroying the value at `place` without destroying it (`codegen`'s `check_unlinked`):
+    /// The lifetime check of destroying the value at `place` without destroying it (`c_parts`'s `check_unlinked`):
     /// the root containing `place` if it is a whole root (up to `path` links allowed), then the heap roots its value
     /// owns.
     fn check_unlinked(&mut self, place: &Place, path: i64, site: InstrId) -> Run<()> {

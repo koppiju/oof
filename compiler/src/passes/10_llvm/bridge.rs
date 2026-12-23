@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::ir::{AbiScalar, Ext, Scalar};
 use super::layout::Layouts;
 use super::module::Callee;
-use crate::passes::codegen::Cx;
+use crate::passes::c_parts::Cx;
 
 /// The runtime functions the IR calls, with their C result and parameter types. Each is called through a wrapper
 /// in the bridge, which also makes the runtime's `static inline` functions callable.

@@ -61,7 +61,7 @@ pub(crate) use self::places::{PlaceRef, PlaceTy};
 pub(crate) struct FrameLayout {
     /// the offset of every local with a value (`None`: no storage)
     offsets: Vec<Option<u64>>,
-    /// the locals stored as roots of their own (`codegen`'s headered locals), with their offsets and sizes
+    /// the locals stored as roots of their own (`c_parts`'s headered locals), with their offsets and sizes
     roots: Vec<(Local, u64, u64)>,
     /// the bytes of the frame (a multiple of [`FRAME_ALIGN`])
     size: u64,
@@ -84,7 +84,7 @@ pub(crate) struct ReturnTo<'a> {
     target: BlockId,
 }
 
-/// The hidden arguments of an implicit destructor (`codegen::symbols::ORIGINAL_PARAM`): the address of the value
+/// The hidden arguments of an implicit destructor (`c_parts::symbols::ORIGINAL_PARAM`): the address of the value
 /// being destroyed (the receiver is a copy of it), and whether the destructor unpacked its receiver.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DestructorArgs {
@@ -110,7 +110,7 @@ pub(crate) struct Frame<'a> {
     /// the lending flags of the body's link parameters (`Body::lending_flags`, D193), set by the caller
     pub(crate) lending: Vec<(Local, bool)>,
     /// the site of the last relocation check the frame ran: the growths without a site of their own report it,
-    /// as the C code of a function does (`codegen`'s `relocation_site`)
+    /// as the C code of a function does (`c_parts`'s `relocation_site`)
     pub(crate) last_r_site: Option<InstrId>,
 }
 
@@ -167,7 +167,7 @@ pub struct Machine<'a> {
     literals: FxHashMap<Vec<u8>, Addr>,
     /// the address of every function whose address was taken
     functions: FxHashMap<DefId, Addr>,
-    /// the static empty growable array of the runtime (`codegen::EMPTY_BUFFER`)
+    /// the static empty growable array of the runtime (`c_parts::EMPTY_BUFFER`)
     empty_buffer: Option<Addr>,
     /// the result of the last frame the runtime started, with the destructor arguments it ended with
     returned: Option<(super::values::Val, Option<DestructorArgs>)>,

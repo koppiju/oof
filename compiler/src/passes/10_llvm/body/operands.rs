@@ -5,7 +5,7 @@ use crate::datastructures::ir::mir::{Const, Operand};
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::{EMPTY_BUFFER, OptRepr};
+use crate::passes::c_parts::{EMPTY_BUFFER, OptRepr};
 use crate::passes::llvm::ir::{Scalar, Value};
 use crate::passes::llvm::layout::Repr;
 use crate::passes::llvm::{Gen, Ll};

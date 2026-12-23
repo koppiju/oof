@@ -14,7 +14,7 @@ use crate::datastructures::ir::mir::{
 use crate::passes::llvm::ir::Scalar;
 use crate::passes::llvm::layout::Repr;
 use crate::datastructures::types::ty::TyKind;
-use crate::passes::codegen::stack_usage;
+use crate::passes::c_parts::stack_usage;
 use crate::passes::llvm::ir::Value;
 use crate::passes::llvm::{Gen, Ll};
 

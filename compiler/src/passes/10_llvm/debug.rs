@@ -26,7 +26,7 @@ use super::body::FnLl;
 use super::{Ll, ir};
 use crate::datastructures::ir::mir::Origin;
 use crate::datastructures::types::def::ModuleId;
-use crate::passes::codegen::Cx;
+use crate::passes::c_parts::Cx;
 use crate::utils::items;
 
 pub(crate) use self::types::DiTypes;

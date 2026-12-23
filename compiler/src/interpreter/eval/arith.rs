@@ -8,7 +8,7 @@ use crate::datastructures::ir::mir::Operand;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::OptRepr;
+use crate::passes::c_parts::OptRepr;
 use crate::interpreter::layout::Member;
 use crate::interpreter::layout::{Class, ScalarTy};
 use crate::interpreter::limits::Run;

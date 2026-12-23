@@ -8,7 +8,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::layout::Member;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
-use crate::passes::codegen::OptRepr;
+use crate::passes::c_parts::OptRepr;
 
 /// The type of a place: a sized type, or the unsized target of a slice or growable array, or a variant of an enum.
 #[derive(Debug, Clone, Copy)]

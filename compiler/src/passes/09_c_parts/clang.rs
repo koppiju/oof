@@ -236,7 +236,7 @@ fn large_copy(call: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passes::codegen::stack_usage::{StackNeeds, Symbols};
+    use crate::passes::c_parts::stack_usage::{StackNeeds, Symbols};
 
     const IR: &str = "\
 define hidden i64 @oof_f_1(i64 %a0) #0 {

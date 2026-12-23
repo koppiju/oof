@@ -1,9 +1,9 @@
-//! Building a program: the C parts are compiled in their units (`codegen::build_with_foreign`); at the same time
+//! Building a program: the C parts are compiled in their units (`c_parts::build_with_foreign`); at the same time
 //! clang compiles the bridge to bitcode and the IR module, with the
 //! bridge linked in before optimizing (`-mlink-bitcode-file`), into one object file.
 //!
 //! **Stack bounds.** clang reports the frames of every part it compiles and the calls are read from the optimized IR
-//! (`codegen::clang`): the module's functions take part in the stack bounds like those of the C parts.
+//! (`c_parts::clang`): the module's functions take part in the stack bounds like those of the C parts.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,13 +12,13 @@ use super::LlvmProgram;
 use super::bridge::BridgeParts;
 use crate::datastructures::native::NativeLibs;
 use crate::datastructures::stack::StackUse;
-use crate::passes::codegen::clang::{self, C_FLAGS, IR_FLAGS, Job, run};
-use crate::passes::codegen::stack_usage::Symbols;
-use crate::passes::codegen::{Foreign, build_with_foreign};
+use crate::passes::c_parts::clang::{self, C_FLAGS, IR_FLAGS, Job, run};
+use crate::passes::c_parts::stack_usage::Symbols;
+use crate::passes::c_parts::{Foreign, build_with_foreign};
 use crate::utils::timing;
 
 /// The IR of a function is about twice as large as C code doing the same, and clang compiles it about twice as fast
-/// per byte: the IR is split into modules by the rule of the C units (`codegen::unit_count`) applied to its size
+/// per byte: the IR is split into modules by the rule of the C units (`c_parts::unit_count`) applied to its size
 /// divided by this.
 pub const IR_BYTES_PER_C_BYTE: usize = 2;
 

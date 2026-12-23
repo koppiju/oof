@@ -2,8 +2,8 @@
 use crate::datastructures::ir::mir::Const;
 use crate::datastructures::types::def::DefKind;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
-use crate::passes::codegen::types::OptRepr;
-use crate::passes::codegen::{Cx, EMPTY_BUFFER};
+use crate::passes::c_parts::types::OptRepr;
+use crate::passes::c_parts::{Cx, EMPTY_BUFFER};
 use crate::utils::format_spec::{Align, FormatSpec, Radix};
 
 impl Cx<'_> {

@@ -42,7 +42,7 @@ pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop};
 use crate::datastructures::ir::mir::RETURN_PLACE;
 use crate::datastructures::types::def::DefId;
 use crate::driver::Checked;
-use crate::passes::codegen::{Cx, Diagnostics};
+use crate::passes::c_parts::{Cx, Diagnostics};
 
 /// What a run is given besides the program.
 #[derive(Debug, Clone, Default)]

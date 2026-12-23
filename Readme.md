@@ -103,7 +103,7 @@ See [Testing the compiler](docs/compiler-reference/src/testing.md) for the other
 |---|---|
 | `compiler/src/driver.rs` | the pipeline and the `build` / `check` command line |
 | `compiler/src/datastructures` | span, IRs (`ir/ast.rs`, `ir/hir.rs`, `ir/mir.rs`), types/definitions/signatures (`types/`) |
-| `compiler/src/passes` | numbered passes: `01_lexer`, `02_parser`, `03_resolver`, `04_type_checker`, `05_monomorphization` (instances of generic items), `06_mir_build` (incl. drop elaboration), `07_hbc` (hybrid borrow checking), `08_report`, `09_codegen` (C code generation) |
+| `compiler/src/passes` | numbered passes: `01_lexer`, `02_parser`, `03_resolver`, `04_type_checker`, `05_monomorphization` (instances of generic items), `06_mir_build` (incl. drop elaboration), `07_hbc` (hybrid borrow checking), `08_report`, `09_c_parts` (the C parts: types, glue, data, entry; the build), `10_llvm` (LLVM IR of the functions) |
 | `compiler/src/runtime` | the C runtime library `oofrt` |
 | `compiler/src/lsp` | the language server (`oofc lsp`) |
 | `compiler/src/utils` | diagnostics (`diag/`: plain and pretty rendering), item paths and locations |

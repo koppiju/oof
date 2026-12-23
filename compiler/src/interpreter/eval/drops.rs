@@ -15,7 +15,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::layout;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
-use crate::passes::codegen::Phase;
+use crate::passes::c_parts::Phase;
 
 /// How a member of a destruction group takes part in the protocol.
 #[derive(Debug, Clone, PartialEq)]

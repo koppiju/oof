@@ -19,7 +19,7 @@ use crate::datastructures::instrumentation::{
 use crate::datastructures::layout::{Metadata, MirrorTier};
 use crate::datastructures::native::{NativeLibs, Origin};
 use crate::datastructures::types::sigs::Typed;
-use crate::passes::codegen;
+use crate::passes::c_parts;
 use crate::passes::const_stages;
 use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::hbc::call_summaries::Summary;
@@ -456,7 +456,7 @@ fn emit(
     });
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
-        let diagnostics = codegen::Diagnostics { stack: &hbc.stack, error_traces: !options.no_error_traces };
+        let diagnostics = c_parts::Diagnostics { stack: &hbc.stack, error_traces: !options.no_error_traces };
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
         let assert_flags = options.runtime_asserts.then_some("-DOOFRT_ASSERTS");
@@ -464,7 +464,7 @@ fn emit(
         let debug_flags = options.debug_info.then_some(["-g", "-O0"]).into_iter().flatten();
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
         let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(debug_flags).chain(user_flags).collect();
-        let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
+        let symbols = c_parts::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
         let generated = timing::time("LLVM codegen", || {
             let debug_info = options.debug_info;
             llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics, debug_info)
@@ -488,12 +488,12 @@ fn emit(
 }
 
 /// The number of units that `size` bytes of C code compiled with the flags `flags` are split into
-/// ([`codegen::unit_count`]; the IR modules of the LLVM backend count by an equivalent size): set by `OOFC_C_UNITS`,
+/// ([`c_parts::unit_count`]; the IR modules of the LLVM backend count by an equivalent size): set by `OOFC_C_UNITS`,
 /// otherwise by the size of the code, the optimization level and the cores of the machine.
 fn unit_count(size: usize, flags: &[&str]) -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let units_var = std::env::var(codegen::UNITS_VAR).ok();
-    codegen::unit_count(size, codegen::optimizes_across_functions(flags), cores, units_var.as_deref())
+    let units_var = std::env::var(c_parts::UNITS_VAR).ok();
+    c_parts::unit_count(size, c_parts::optimizes_across_functions(flags), cores, units_var.as_deref())
 }
 
 /// Prints the MIR bodies, the classified instrumentation table and the header layouts to stderr (`OOFC_DUMP_MIR`).

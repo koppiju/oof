@@ -1,5 +1,5 @@
 //! Intrinsics: printing, length, growable-array operations, `replace` and `swap`
-//! (`codegen::body::intrinsics`).
+//! (`c_parts::body::intrinsics`).
 
 use super::FnLl;
 use super::places::Root;
@@ -8,7 +8,7 @@ use crate::datastructures::cix::CixCall;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Const, InstrId, Operand, Origin, Place};
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
-use crate::passes::codegen::c_spec;
+use crate::passes::c_parts::c_spec;
 use crate::passes::llvm::ir::{Scalar, Value};
 use crate::passes::llvm::{Gen, Ll};
 use crate::utils::format_spec::{FormatSpec, Piece, Radix, pieces};

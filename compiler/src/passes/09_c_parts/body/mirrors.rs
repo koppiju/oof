@@ -1,7 +1,7 @@
-//! Ownership checks that walk mirrored back links (`codegen::mirrors`), run by a helper of the LLVM backend.
+//! Ownership checks that walk mirrored back links (`c_parts::mirrors`), run by a helper of the LLVM backend.
 use crate::datastructures::ir::mir::{Body, Place, Projection};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::codegen::Cx;
+use crate::passes::c_parts::Cx;
 
 impl Cx<'_> {
     /// The pointer place whose target is the storage root containing `place`, and the type of the target, if
