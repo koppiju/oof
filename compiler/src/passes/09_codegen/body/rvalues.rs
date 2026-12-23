@@ -4,9 +4,17 @@ use std::fmt::Write as _;
 
 use super::{Dest, FnCx, PlaceC, PlaceTy};
 use crate::datastructures::ir::ast::UnOp;
-use crate::datastructures::ir::mir::{AggregateKind, Operand, Origin, Place, Rvalue};
+use crate::datastructures::ir::mir::{AggregateKind, ErrorExit, Operand, Origin, Place, Rvalue};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::Cx;
+
+/// The bounds of a slice rvalue: `hi` is the length if absent; `checked` unless the bounds analysis proved
+/// `lo <= hi <= len`.
+struct SliceBounds<'o> {
+    lo: &'o Operand,
+    hi: Option<&'o Operand>,
+    checked: bool,
+}
 
 impl Cx<'_> {
     /// C statements for `place = rvalue`.
@@ -29,34 +37,8 @@ impl Cx<'_> {
                 let v = self.make_link(f, dty, pc);
                 format!("{dst} = {v};")
             }
-            Rvalue::RawAddr { place, .. } => {
-                let pc = self.place(f, place);
-                let cty = self.cty(dty);
-                let v = match &pc.ty {
-                    PlaceTy::Ty(_) => format!("&{}", pc.expr),
-                    PlaceTy::SliceTarget { fat, .. } => format!("({fat}).ptr"),
-                    PlaceTy::BufferTarget { buf, .. } => format!("({buf}).data"),
-                    PlaceTy::Variant { .. } => format!("&{}", pc.expr),
-                };
-                format!("{dst} = ({cty})({v});")
-            }
-            Rvalue::Unary(op, a) => {
-                let ty = self.operand_ty(f, a).unwrap_or(dty);
-                let v = self.operand(f, a, Some(ty));
-                let cty = self.cty(dty);
-                match (op, self.kind(ty).clone()) {
-                    (UnOp::Neg, TyKind::Int(i)) if i.is_signed() => {
-                        let p = self.panic_call(f, "integer overflow", origin);
-                        format!(
-                            "{{ {cty} t; if (__builtin_sub_overflow(({cty})0, {v}, &t)) {p}; {dst} = t; }}"
-                        )
-                    }
-                    (UnOp::Neg, _) => format!("{dst} = ({cty})(-{v});"),
-                    (UnOp::Not, TyKind::Bool) => format!("{dst} = !{v};"),
-                    (UnOp::Not | UnOp::BitNot, _) => format!("{dst} = ({cty})(~{v});"),
-                    (UnOp::Deref, _) => format!("{dst} = *({cty} *){};", self.link_address(ty, &v)),
-                }
-            }
+            Rvalue::RawAddr { place, .. } => self.raw_addr(f, Dest { expr: &dst, ty: dty }, place),
+            Rvalue::Unary(op, a) => self.unary(f, Dest { expr: &dst, ty: dty }, *op, a, origin),
             Rvalue::Binary(op, a, b) => self.binary(f, Dest { expr: &dst, ty: dty }, *op, a, b, origin),
             Rvalue::UncheckedBinary(op, a, b) => self.unchecked_binary(f, Dest { expr: &dst, ty: dty }, *op, a, b),
             Rvalue::Overflows(op, a, b) => self.overflows(f, Dest { expr: &dst, ty: dty }, *op, a, b),
@@ -76,37 +58,8 @@ impl Cx<'_> {
                 format!("{dst} = {e};")
             }
             Rvalue::Aggregate(kind, ops) => self.aggregate(f, &dst, dty, kind, ops),
-            Rvalue::Repeat(op, n) => {
-                let TyKind::Array { elem, .. } = self.kind(dty).clone() else {
-                    return "/* repeat into a non-array */".to_string();
-                };
-                if self.is_zst(elem) || *n == 0 {
-                    return String::new();
-                }
-                let ecty = self.cty(elem);
-                let v = self.operand(f, op, Some(elem));
-                format!("{{ {ecty} v = {v}; for (uint64_t i = 0; i < {n}; i++) {dst}.a[i] = v; }}")
-            }
-            Rvalue::New(op) => {
-                let target = match self.kind(dty).clone() {
-                    TyKind::Owner { target: t, .. } => t,
-                    TyKind::Optional(i) => match self.kind(i) {
-                        TyKind::Owner { target: t, .. } => *t,
-                        _ => return "/* new into a non-owner */".to_string(),
-                    },
-                    _ => return "/* new into a non-owner */".to_string(),
-                };
-                // shared-mutable storage starts unlocked
-                let init = if matches!(self.kind(target), TyKind::Smu(_)) { " oofrt_init_smu(o);" } else { "" };
-                if self.is_zst(target) {
-                    let alloc = self.alloc_call(target, "0", "1");
-                    return format!("{{ void *o = {alloc};{init} {dst} = o; }}");
-                }
-                let tcty = self.cty(target);
-                let v = self.operand(f, op, Some(target));
-                let alloc = self.alloc_call(target, &format!("sizeof({tcty})"), &format!("_Alignof({tcty})"));
-                format!("{{ {tcty} v = {v}; {tcty} *o = {alloc}; *o = v;{init} {dst} = o; }}")
-            }
+            Rvalue::Repeat(op, n) => self.repeat(f, Dest { expr: &dst, ty: dty }, op, *n),
+            Rvalue::New(op) => self.new_owner(f, Dest { expr: &dst, ty: dty }, op),
             Rvalue::NewBuffer => format!("{dst} = (oofrt_buffer){{0}};"),
             // the size of the C type as emitted, so it follows the representation choices (e.g. thin links, D121)
             Rvalue::SizeOf(t) if self.is_zst(*t) => format!("{dst} = 0;"),
@@ -128,58 +81,141 @@ impl Cx<'_> {
                 format!("{dst} = {e};")
             }
             Rvalue::SliceOf { place, lo, hi, checked, .. } => {
-                let pc = self.place(f, place);
-                let whole = self.make_link(f, dty, pc);
-                let scty = self.cty(dty);
-                let usize_ = self.typed.common.usize;
-                let lo = self.operand(f, lo, Some(usize_));
-                let hi = match hi {
-                    Some(h) => self.operand(f, h, Some(usize_)),
-                    None => "s.len".to_string(),
-                };
-                // the bounds analysis proved `lo <= hi <= len` for an unchecked slice
-                let check = match checked {
-                    true => {
-                        let p = self.panic_call(f, "slice out of bounds", origin);
-                        format!("if (lo > hi || hi > s.len) {p}; ")
-                    }
-                    false => String::new(),
-                };
-                format!(
-                    "{{ {scty} s = {whole}; uint64_t lo = (uint64_t)({lo}), hi = (uint64_t)({hi}); {check}\
-                     s.ptr += lo; s.len = hi - lo; {dst} = s; }}"
-                )
+                let bounds = SliceBounds { lo, hi: hi.as_ref(), checked: *checked };
+                self.slice_of(f, Dest { expr: &dst, ty: dty }, place, bounds, origin)
             }
-            Rvalue::Failure(error, exit) => {
-                let e = self.operand(f, error, None);
-                match self.carried_error_value(dty) {
-                    // the error word is the variant id
-                    None => {
-                        let trace = self.trace_exit(*exit, &e, f.body.owner, f.module, origin);
-                        format!("{dst}.err = {e};{trace}")
-                    }
-                    // the word is 1, the error value is stored next to it (D228)
-                    Some(error_ty) => {
-                        let trace = self.trace_exit(*exit, "1", f.body.owner, f.module, origin);
-                        let value = if self.is_zst(error_ty) { String::new() } else { format!(" {dst}.e = {e};") };
-                        format!("{dst}.err = 1;{value}{trace}")
-                    }
-                }
+            Rvalue::Failure(error, exit) => self.failure(f, Dest { expr: &dst, ty: dty }, error, *exit, origin),
+            Rvalue::Discriminant(p) => self.discriminant(f, Dest { expr: &dst, ty: dty }, p),
+        }
+    }
+
+    /// `dst = &raw place`: the address of the place's storage.
+    fn raw_addr(&mut self, f: &mut FnCx, dest: Dest, place: &Place) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let pc = self.place(f, place);
+        let cty = self.cty(dty);
+        let v = match &pc.ty {
+            PlaceTy::Ty(_) | PlaceTy::Variant { .. } => format!("&{}", pc.expr),
+            PlaceTy::SliceTarget { fat, .. } => format!("({fat}).ptr"),
+            PlaceTy::BufferTarget { buf, .. } => format!("({buf}).data"),
+        };
+        format!("{dst} = ({cty})({v});")
+    }
+
+    /// `dst = op a`; a negation of a signed integer panics on overflow.
+    fn unary(&mut self, f: &mut FnCx, dest: Dest, op: UnOp, a: &Operand, origin: Origin) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let ty = self.operand_ty(f, a).unwrap_or(dty);
+        let v = self.operand(f, a, Some(ty));
+        let cty = self.cty(dty);
+        match (op, self.kind(ty).clone()) {
+            (UnOp::Neg, TyKind::Int(i)) if i.is_signed() => {
+                let p = self.panic_call(f, "integer overflow", origin);
+                format!("{{ {cty} t; if (__builtin_sub_overflow(({cty})0, {v}, &t)) {p}; {dst} = t; }}")
             }
-            Rvalue::Discriminant(p) => {
-                let pc = self.place(f, p);
-                let cty = self.cty(dty);
-                match self.place_ty(&pc).map(|t| self.kind(t).clone()) {
-                    Some(TyKind::Enum { .. }) => format!("{dst} = ({cty})({}).tag;", pc.expr),
-                    Some(TyKind::Result { .. }) => format!("{dst} = ({cty})({}).err;", pc.expr),
-                    Some(TyKind::Optional(_)) => {
-                        let t = self.place_ty(&pc).unwrap();
-                        let e = self.is_some_expr(t, &pc.expr);
-                        format!("{dst} = ({cty}){e};")
-                    }
-                    _ => format!("{dst} = ({cty})({});", pc.expr),
-                }
+            (UnOp::Neg, _) => format!("{dst} = ({cty})(-{v});"),
+            (UnOp::Not, TyKind::Bool) => format!("{dst} = !{v};"),
+            (UnOp::Not | UnOp::BitNot, _) => format!("{dst} = ({cty})(~{v});"),
+            (UnOp::Deref, _) => format!("{dst} = *({cty} *){};", self.link_address(ty, &v)),
+        }
+    }
+
+    /// `dst = [op; n]`: the array of `n` copies of the value.
+    fn repeat(&mut self, f: &mut FnCx, dest: Dest, op: &Operand, n: u64) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let TyKind::Array { elem, .. } = self.kind(dty).clone() else {
+            return "/* repeat into a non-array */".to_string();
+        };
+        if self.is_zst(elem) || n == 0 {
+            return String::new();
+        }
+        let ecty = self.cty(elem);
+        let v = self.operand(f, op, Some(elem));
+        format!("{{ {ecty} v = {v}; for (uint64_t i = 0; i < {n}; i++) {dst}.a[i] = v; }}")
+    }
+
+    /// `dst = new op`: allocates the value on the heap; `dst` is an owner (or an optional owner) of it.
+    fn new_owner(&mut self, f: &mut FnCx, dest: Dest, op: &Operand) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let target = match self.kind(dty).clone() {
+            TyKind::Owner { target: t, .. } => t,
+            TyKind::Optional(i) => match self.kind(i) {
+                TyKind::Owner { target: t, .. } => *t,
+                _ => return "/* new into a non-owner */".to_string(),
+            },
+            _ => return "/* new into a non-owner */".to_string(),
+        };
+        // shared-mutable storage starts unlocked
+        let init = if matches!(self.kind(target), TyKind::Smu(_)) { " oofrt_init_smu(o);" } else { "" };
+        if self.is_zst(target) {
+            let alloc = self.alloc_call(target, "0", "1");
+            return format!("{{ void *o = {alloc};{init} {dst} = o; }}");
+        }
+        let tcty = self.cty(target);
+        let v = self.operand(f, op, Some(target));
+        let alloc = self.alloc_call(target, &format!("sizeof({tcty})"), &format!("_Alignof({tcty})"));
+        format!("{{ {tcty} v = {v}; {tcty} *o = {alloc}; *o = v;{init} {dst} = o; }}")
+    }
+
+    /// `dst = place[lo..hi]`: the slice of the elements, checking `lo <= hi <= len` unless the bounds analysis
+    /// proved it.
+    fn slice_of(&mut self, f: &mut FnCx, dest: Dest, place: &Place, bounds: SliceBounds, origin: Origin) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let pc = self.place(f, place);
+        let whole = self.make_link(f, dty, pc);
+        let scty = self.cty(dty);
+        let usize_ = self.typed.common.usize;
+        let lo = self.operand(f, bounds.lo, Some(usize_));
+        let hi = match bounds.hi {
+            Some(h) => self.operand(f, h, Some(usize_)),
+            None => "s.len".to_string(),
+        };
+        let check = match bounds.checked {
+            true => {
+                let p = self.panic_call(f, "slice out of bounds", origin);
+                format!("if (lo > hi || hi > s.len) {p}; ")
             }
+            false => String::new(),
+        };
+        format!(
+            "{{ {scty} s = {whole}; uint64_t lo = (uint64_t)({lo}), hi = (uint64_t)({hi}); {check}\
+             s.ptr += lo; s.len = hi - lo; {dst} = s; }}"
+        )
+    }
+
+    /// `dst = failure(error)`: the result `dst` of a fallible function fails with `error`, leaving it at `exit`.
+    fn failure(&mut self, f: &mut FnCx, dest: Dest, error: &Operand, exit: ErrorExit, origin: Origin) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let e = self.operand(f, error, None);
+        match self.carried_error_value(dty) {
+            // the error word is the variant id
+            None => {
+                let trace = self.trace_exit(exit, &e, f.body.owner, f.module, origin);
+                format!("{dst}.err = {e};{trace}")
+            }
+            // the word is 1, the error value is stored next to it (D228)
+            Some(error_ty) => {
+                let trace = self.trace_exit(exit, "1", f.body.owner, f.module, origin);
+                let value = if self.is_zst(error_ty) { String::new() } else { format!(" {dst}.e = {e};") };
+                format!("{dst}.err = 1;{value}{trace}")
+            }
+        }
+    }
+
+    /// `dst = discriminant(p)`: the tag of an enum, the error word of a result, whether an optional is set.
+    fn discriminant(&mut self, f: &mut FnCx, dest: Dest, p: &Place) -> String {
+        let Dest { expr: dst, ty: dty } = dest;
+        let pc = self.place(f, p);
+        let cty = self.cty(dty);
+        match self.place_ty(&pc).map(|t| self.kind(t).clone()) {
+            Some(TyKind::Enum { .. }) => format!("{dst} = ({cty})({}).tag;", pc.expr),
+            Some(TyKind::Result { .. }) => format!("{dst} = ({cty})({}).err;", pc.expr),
+            Some(TyKind::Optional(_)) => {
+                let t = self.place_ty(&pc).unwrap();
+                let e = self.is_some_expr(t, &pc.expr);
+                format!("{dst} = ({cty}){e};")
+            }
+            _ => format!("{dst} = ({cty})({});", pc.expr),
         }
     }
 
