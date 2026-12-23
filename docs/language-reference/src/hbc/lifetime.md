@@ -224,6 +224,18 @@ the storage their link parameters point into and into their result; a function t
 global variable, into storage it reaches only through a stored link, into a task or into a function whose
 effects are not known opens the region as described above.
 
+An `@implicit` destructor lodges links too: what it leaves of its receiver is destroyed by the destruction that
+runs it, right after it returns. For the destruction, a link the destructor lodges is a link into the destroyed
+value, so its check sees the link wherever it is stored:
+
+```oof
+struct Reg(&mut Hold h, *mut Room r)
+impl Reg { @implicit pub u0 drop(Self self) { self.h.at = some(&mut *self.r) } }
+u0 build(&mut Hold h) {
+    _reg := Reg(h, new Room(7))
+}                                       // check stays: `h.at` links into the room destroyed here
+```
+
 A function that moves an owned value into or out of storage it reaches through a link stored in what a parameter
 gives access to (`child := node.parent?!.detach(name)`) does not know which variable of its caller owns that
 storage. The caller does: it treats the regions it finds behind the argument and the region of the other

@@ -47,7 +47,10 @@
 //! instead of escaping for good: the storage it points into is at the function's exit destroyed (under a check that
 //! stays, see `regions`), or it lies in a region the callers know, and they label the link accordingly
 //! ([`LinkFlow::lodged_by`], the `lodges` summary). Inside the function the lodged links are kept in the state
-//! (under the return place): reading the storage behind a parameter yields them next to `Carried(i)`.
+//! (under the return place): reading the storage behind a parameter yields them next to `Carried(i)`. What an
+//! `@implicit` destructor leaves of its receiver is destroyed by the destruction that runs it, without a check in
+//! the destructor's body: the destruction labels the links the destructor lodges with the region of the destroyed
+//! value, so that its own check sees them.
 //!
 //! *Calls.* Inside a callee a link read from the storage of a parameter is `Carried(i)`: it points into storage
 //! of the callers that the callee never treats as tracked, and its escape is an escape of parameter `i` (the
@@ -1190,15 +1193,17 @@ impl<'r> LinkFlow<'r> {
     }
 
     /// The links the callee `f` lodges ([`Summaries::lodges`]): links into heap storage that was the callee's own
-    /// and that it moved into the storage its link parameters point into (`departs_into`) or returned. For the
-    /// caller they are links into heap storage of the regions those arguments point into and of the region the
-    /// result arrives in; it finds them behind the arguments the summary names, and in the result (returned).
+    /// and that it moved into the storage its link parameters point into (`departs_into`), returned, or left in
+    /// the value it was given if it is a destructor. For the caller they are links into heap storage of the
+    /// regions those arguments point into and of the region of `receiver` (the destination of a call, or the
+    /// value a destructor runs on, whose rest the destruction destroys after the destructor returns); it finds them
+    /// behind the arguments the summary names, and in the result (returned).
     fn lodged_by(
         &self,
         s: &mut Pts,
         f: DefId,
         given: &[Arg],
-        dest: &Place,
+        receiver: &Place,
         ev: &mut dyn FnMut(Event),
     ) -> BTreeSet<Tgt> {
         let lodges = self.summaries.lodges(f);
@@ -1208,8 +1213,8 @@ impl<'r> LinkFlow<'r> {
         let receives = |(i, a): &(usize, &Arg)| a.link && self.summaries.departs_into(f, *i);
         let mut labels: BTreeSet<Tgt> =
             given.iter().enumerate().filter(receives).flat_map(|(_, a)| a.targets.iter().map(|t| t.owned())).collect();
-        if self.owns(dest) {
-            match self.locate(s, dest) {
+        if self.owns(receiver) {
+            match self.locate(s, receiver) {
                 Pos::In { local, .. } => {
                     labels.insert(Tgt::Owned(local));
                 }
@@ -1292,7 +1297,9 @@ impl<'r> LinkFlow<'r> {
     }
 
     /// The user destructors run by a destruction are calls that are given the destroyed value, with the links it
-    /// carries.
+    /// carries. A link a destructor lodges points into heap storage of that value, which the destruction destroys
+    /// once the destructor returns: it is labelled with the region of the destroyed place, so that the check of the
+    /// destruction sees it.
     fn destructor_effects(&self, s: &mut Pts, st: &StatementKind, ev: &mut dyn FnMut(Event)) {
         let Some((places, _)) = destroyed_places(st) else { return };
         for p in places {
@@ -1300,7 +1307,10 @@ impl<'r> LinkFlow<'r> {
                 Some(ty) => {
                     let targets = self.operand_targets(s, &Operand::Copy(p.clone())).unwrap_or_default();
                     let carried = [Arg { targets, link: false }];
-                    self.rel.destructors(ty).into_iter().for_each(|d| self.called(s, Some(d), &carried, ev))
+                    for d in self.rel.destructors(ty) {
+                        self.lodged_by(s, d, &carried, p, ev);
+                        self.called(s, Some(d), &carried, ev);
+                    }
                 }
                 None => self.called(s, None, &[], ev),
             }

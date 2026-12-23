@@ -29,7 +29,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::{Diag, Fix};
 use crate::utils::fx_hash::FxHashMap;
-use crate::utils::items::def_module;
+use crate::utils::items::{def_module, item_path};
 
 /// A lifetime or relocation check of a body.
 enum CheckSite<'b> {
@@ -627,7 +627,30 @@ impl Hbc<'_, '_> {
         for h in &live.holders {
             d = self.with_link_sites(d, body, live.check.into(), *h, live.target);
         }
+        d = self.with_destructors(d, body, live.check);
         self.diags.push(d.note(why).hint(hint));
+    }
+
+    /// `d` with a label on each user destructor that the destruction guarded by `check` runs on the destroyed value
+    /// before its storage is freed and that can reach storage outside that value: links it stores there are links
+    /// into storage that is destroyed right after it returns.
+    fn with_destructors(&self, d: Diag, body: &Body, check: InstrId) -> Diag {
+        let destroyed = body.blocks.iter().flat_map(|bb| &bb.statements).find_map(|st| match &st.kind {
+            StatementKind::DestroyGroup { places, check: Some(c), .. } if *c == check => Some(places),
+            _ => None,
+        });
+        let types = destroyed.into_iter().flatten().filter_map(|p| self.rel.place_ty(&body.locals, p));
+        let destructors: BTreeSet<DefId> = types.flat_map(|t| self.rel.destructors(t)).collect();
+        let receiver = |f: DefId| self.rel.tcx.typed.fns.get(&f).and_then(|sig| sig.params.first()).map(|p| p.ty);
+        let reaching = destructors.into_iter().filter(|f| receiver(*f).is_some_and(|t| self.rel.reaches_outside(t)));
+        reaching.fold(d, |d, f| {
+            let def = self.program.def(f);
+            let label = format!(
+                "`{}` runs before the storage is freed: it may store links into it through the links it is given",
+                item_path(self.program, f)
+            );
+            d.label(def.module, def.span, label)
+        })
     }
 
     /// `d` with labels where the link in `holder` that may make the operation `site` fail was created (into the frame

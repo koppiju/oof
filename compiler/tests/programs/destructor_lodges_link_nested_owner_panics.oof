@@ -1,0 +1,19 @@
+//@ panic: L0001 in build failed: the object is destroyed or relocated while links to it still exist
+// Like `destructor_lodges_link_in_caller_holder_panics.oof`, but the `Reg` is owned by an `Outer` without a
+// destructor of its own: destroying the `Outer` runs `Reg::drop` on the object it owns.
+use std.io
+struct Room(i64 id)
+struct Hold(?&mut Room at)
+struct Reg(&mut Hold h, *mut Room r)
+impl Reg { @implicit pub u0 drop(Self self) { self.h.at = some(&mut *self.r) } }
+struct Outer(*mut Reg reg, i64 k)
+u0 build(&mut Hold h) {
+    _o := Outer(new Reg(h, new Room(7)), 1)
+}
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    build(&mut *hs[0])
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}

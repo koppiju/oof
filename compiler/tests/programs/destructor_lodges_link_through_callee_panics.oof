@@ -1,0 +1,19 @@
+//@ panic: L0001 in build failed: the object is destroyed or relocated while links to it still exist
+// Like `destructor_lodges_link_in_caller_holder_panics.oof`, but the destructor stores the link through a callee
+// (`stash`), which mixes its link argument into the storage behind the other one.
+use std.io
+struct Room(i64 id)
+struct Hold(?&mut Room at)
+u0 stash(&mut Hold h, &mut Room r) { h.at = some(r) }
+struct Reg(&mut Hold h, *mut Room r)
+impl Reg { @implicit pub u0 drop(Self self) { stash(self.h, &mut *self.r) } }
+u0 build(&mut Hold h) {
+    _reg := Reg(h, new Room(7))
+}
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    build(&mut *hs[0])
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}

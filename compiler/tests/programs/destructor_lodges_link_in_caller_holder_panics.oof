@@ -1,0 +1,22 @@
+//@ panic: L0001 in build failed: the object is destroyed or relocated while links to it still exist
+// Every destruction is a call site of the `@implicit` destructors it runs, and a link a destructor lodges behind its
+// receiver points into the destroyed value: the destruction frees that storage once the destructor returns.
+// `Reg::drop` stores a link into the `Room` it owns into the `Hold` of the caller, so destroying `_reg` keeps its
+// check (it was proven before, and `main` read the freed room).
+use std.io
+struct Item(i64 w)
+struct Room(i64 id, ?&mut Room north, [*Item] items)
+
+struct Hold(?&mut Room at)
+struct Reg(&mut Hold h, *mut Room r)
+impl Reg { @implicit pub u0 drop(Self self) { self.h.at = some(&mut *self.r) } }
+u0 build(&mut Hold h) {
+    _reg := Reg(h, new Room(7, none, new [*Item]))
+}
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    build(&mut *hs[0])
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}

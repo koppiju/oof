@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed (memory safety): an `@implicit` destructor that stored a link into storage its receiver owns behind a link
+  the receiver holds (`self.h.at = some(&mut *self.r)`, also through a callee) left a dangling link without a
+  lifetime check: the destruction that ran it did not see the link, and freed the storage right after. The
+  destruction now treats such a link as a link into the destroyed value, so its check stays (or the program is
+  rejected where a variable read afterwards may hold the link); the error names the destructor.
 - Pass arrays to slice parameters without `&` again (D-2026-12-22q): an array `[T; N]` or a growable array `[T]`,
   a place or a temporary value, converts implicitly to a shared slice `[]T` once more, so `total(week)` and
   `Url::parse(f"{scheme}:{rest}".to_str())` compile without `&`. The conversion is the same borrow as `&a`, which

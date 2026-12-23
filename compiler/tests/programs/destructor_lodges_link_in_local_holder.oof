@@ -1,0 +1,16 @@
+//@ compile-fail: destroying `_reg` at the end of the scope, but `hold` may still link into it and is used afterwards
+// `Reg::drop` stores a link into the room `_reg` owns into the local `hold`, which is read after `_reg` is destroyed:
+// the check of the destruction always fails while `hold` is used afterwards, so the program is rejected (D124).
+use std.io
+struct Room(i64 id)
+struct Hold(?&mut Room at)
+struct Reg(&mut Hold h, *mut Room r)
+impl Reg { @implicit pub u0 drop(Self self) { self.h.at = some(&mut *self.r) } }
+u8 main() {
+    mut hold := Hold(none)
+    {
+        _reg := Reg(&mut hold, new Room(7))
+    }
+    if some(r) = hold.at { io::println(f"{r.id}") }
+    0
+}

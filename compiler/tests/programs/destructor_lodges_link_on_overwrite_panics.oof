@@ -1,0 +1,20 @@
+//@ panic: L0002 in build failed: the object is destroyed or relocated while links to it still exist
+// Like `destructor_lodges_link_in_caller_holder_panics.oof`, but the destruction is an overwrite: the old `Reg`
+// stores a link into its room into `h` before the room is freed (L0002).
+use std.io
+struct Room(i64 id)
+struct Hold(?&mut Room at)
+struct Reg(&mut Hold h, *mut Room r)
+impl Reg { @implicit pub u0 drop(Self self) { self.h.at = some(&mut *self.r) } }
+u0 build(&mut Hold h, &mut Hold h2) {
+    mut _reg := Reg(h, new Room(7))
+    _reg = Reg(h2, new Room(8))
+}
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    hs.push(new Hold(none))
+    build(&mut *hs[0], &mut *hs[1])
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}
