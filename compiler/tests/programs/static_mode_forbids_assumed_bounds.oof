@@ -1,0 +1,13 @@
+//@ compile-fail: static mode forbids the assumption S0001 in `at`
+// `@static(bounds)` (docs/language-reference/src/hbc/static-mode.md) forbids the check of an `assume`, too, which
+// `@strict(bounds)` allows (`strict_mode_categories.oof`).
+@static(bounds)
+u32 at([]u32 xs, usize i) {
+    assume i < xs.len
+    xs[i]
+}
+
+u8 main() {
+    discard at(&[1u32, 2], 1)
+    0
+}

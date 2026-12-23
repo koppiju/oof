@@ -78,7 +78,7 @@ impl<'b, 'r> Hints<'b, 'r> {
         let array = order.sequence_of(len).and_then(|p| self.source_place(p))?;
         if let Some(c) = order.constant_of(index) {
             let why = format!("the index is {c}, and nothing shows that `{}` {}", array.text, more_than(c));
-            return Some(Advice { why, remedy: self.data(&c.to_string(), &array) });
+            return Some(Advice { why, remedy: self.data(&c.to_string(), &array), condition: None });
         }
         let Val::L(i) = index else { return None };
         let change = self.length_change_in_loop(block, &array.place);
@@ -106,6 +106,7 @@ impl<'b, 'r> Hints<'b, 'r> {
                 "keep calls that resize or replace arrays of the type of `{a}` out of the loop, or index a slice of \
                  `{a}` taken before the loop: no call changes the length of a slice."
             )),
+            condition: None,
         }
     }
 
@@ -122,6 +123,7 @@ impl<'b, 'r> Hints<'b, 'r> {
             remedy: advice(format!(
                 "iterate with `for i in 0..{a}.len`, or test `{n} <= {a}.len` before the index is used."
             )),
+            condition: None,
         })
     }
 
@@ -181,6 +183,7 @@ impl<'b, 'r> Hints<'b, 'r> {
                 "bind `{expr}` to a variable once and index with it: the earlier bounds check of the same index then \
                  covers this one."
             )),
+            condition: None,
         })
     }
 
@@ -208,7 +211,7 @@ impl<'b, 'r> Hints<'b, 'r> {
             Def::Rvalue(_) => "read from memory",
         };
         let why = format!("the index `{text}` is {source}, and nothing compares it with `{}.len`", array.text);
-        Some(Advice { why, remedy: self.data(&text, array) })
+        Some(Advice { why, remedy: self.data(&text, array), condition: None })
     }
 
     /// The remedy for an index the program reads or computes: a test, or `get`.

@@ -2,7 +2,7 @@
 //! left ([`entries`]), the errors for them where the program requires a proven stack bound ([`violations`],
 //! [`missing_bound`]) and the line about the bounds of a built program ([`summary_line`]).
 
-use crate::datastructures::instrumentation::{EntryKind, ReportEntry, StaticCategory};
+use crate::datastructures::instrumentation::{CheckCategory, EntryKind, ReportEntry, StaticMode};
 use crate::datastructures::stack::{
     CycleCall, EntryStack, MeasuredRecursion, NeedCheck, STACK_CHECK_ID as CHECK_ID, StackCheck, StackPlan, StackUse,
 };
@@ -13,7 +13,7 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Severity};
 use crate::utils::items::{def_module, item_path, short_location};
 
-use super::static_mode::{Request, Requirements, requested_at};
+use super::static_mode::{Request, Requirements};
 
 /// The letter of the ids of stack checks.
 pub(super) const CODE: char = 'P';
@@ -245,8 +245,8 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
     plan.checks.iter().map(entry).chain(needs).collect()
 }
 
-/// One error per stack check of `plan` in a function that requires a proven stack bound (static mode for stack
-/// checks, `stack`).
+/// One error per stack check of `plan` in a function that requires a proven stack bound (static or strict mode for
+/// stack checks, `stack`: an `assume` cannot state how deep a recursion goes, so both modes require the proof).
 pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPlan) -> Vec<Diag> {
     let violation = |check: &StackCheck| {
         // a recursion through the program's own functions (a callback) is the program's, not the library's
@@ -255,7 +255,7 @@ pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPl
         } else {
             requirements.without_library_rule(check.func)
         };
-        let origin = decl.category(StaticCategory::Stack)?;
+        let request = Request::for_category(&decl, CheckCategory::Stack)?;
         let item = item_path(program, check.func);
         let msg = format!("a proven stack bound forbids the runtime stack check {CHECK_ID} in `{item}`: {}", message(program, check));
         let module = def_module(program, check.func);
@@ -267,7 +267,7 @@ pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPl
             .note(CHECKED)
             .note(why_unproven(check))
             .hint(hint(check));
-        Some(requested_at(diag, Request::Category(StaticCategory::Stack), origin))
+        Some(request.explain(diag))
     };
     let need_violation = |(k, check): (usize, &NeedCheck)| {
         let m = &plan.measured[k];
@@ -276,7 +276,7 @@ pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPl
         } else {
             requirements.without_library_rule(check.caller)
         };
-        let origin = decl.category(StaticCategory::Stack)?;
+        let request = Request::for_category(&decl, CheckCategory::Stack)?;
         let item = item_path(program, check.caller);
         let message = need_message(program, m, check);
         let msg = format!("a proven stack bound forbids the runtime stack check {} in `{item}`: {message}", check.id);
@@ -286,7 +286,7 @@ pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPl
             .note(NEED_CHECKED)
             .note(need_why(program, m))
             .hint(need_hint(program, m, check));
-        Some(requested_at(diag, Request::Category(StaticCategory::Stack), origin))
+        Some(request.explain(diag))
     };
     plan.checks.iter().filter_map(violation).chain(plan.need_checks().filter_map(need_violation)).collect()
 }
@@ -325,20 +325,20 @@ fn source_names(program: &Program, text: &str) -> String {
     out
 }
 
-/// The error of a build that requires a proven stack bound (`--static=stack`) and has none: an entry point of
-/// `stack` has no bound. `None` if every entry point has one.
-pub fn missing_bound(stack: &StackUse) -> Option<String> {
-    const REQUESTED: &str = "error: a proven stack bound is requested (`--static=stack`)";
+/// The error of a build that requires a proven stack bound (the flag of `mode` with `stack`: `--static=stack`,
+/// `--strict=stack`) and has none: an entry point of `stack` has no bound. `None` if every entry point has one.
+pub fn missing_bound(stack: &StackUse, mode: StaticMode) -> Option<String> {
+    let flag = Request::program_flag(mode, Some(CheckCategory::Stack));
     let (entry, why) = stack.entries.iter().find_map(|e| e.unbounded.as_ref().map(|why| (&e.entry, why)))?;
     Some(format!(
-        "{REQUESTED}, but the generated code of `{entry}` has none: {why}\n  \
+        "error: a proven stack bound is requested (`{flag}`), but the generated code of `{entry}` has none: {why}\n  \
          note: the bound is computed on the generated code, which also contains the functions the compiler generates \
          (destruction, ownership walks: `oof_<what>_N`) and the runtime (`oofrt_*`); the stack checks of the program \
          cut only the recursions its own calls form, so a recursion through generated code keeps the stack use \
          unknown\n  \
          hint: the plan of the stack checks sees the calls of the program and the destructors that destruction \
          runs, so a cycle it misses is a defect of the compiler (please report it with the program); until it is \
-         fixed, build without `--static=stack`, where the guard page of the system catches an overflow"
+         fixed, build without `{flag}`, where the guard page of the system catches an overflow"
     ))
 }
 
@@ -397,11 +397,11 @@ mod tests {
     fn a_missing_bound_explains_itself() {
         let why = "recursion without a stack check: oof_check_1 -> oofrt_work_run -> oof_check_1";
         let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, budgets: Vec::new() };
-        let error = missing_bound(&stack).expect("no bound");
+        let error = missing_bound(&stack, StaticMode::Checks).expect("no bound");
         assert!(error.contains(&format!("the generated code of `main` has none: {why}")), "{error}");
         assert!(error.contains("\n  note: ") && error.contains("\n  hint: "), "{error}");
         let proven = StackUse { entries: vec![entry("main", Some(64), false, None)], reserve: None, external: 100, budgets: Vec::new() };
-        assert_eq!(missing_bound(&proven), None);
+        assert_eq!(missing_bound(&proven, StaticMode::Checks), None);
     }
 
     #[test]

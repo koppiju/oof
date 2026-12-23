@@ -70,9 +70,13 @@ The server runs the pipeline through hybrid borrow checking with the default opt
 analysis, no `--static`); declared `@static` and `@strict` modes apply, so residual checks they forbid appear as
 errors. It does not generate code.
 
-*(since 0.0.6)* An error of strict mode for a check that a memory predicate states (`L`, `R`, `A`, `D`) offers a quick
+An error of strict mode for a check that a memory predicate states (`L`, `R`, `A`, `D`) offers a quick
 fix that inserts the `assume` before the operation, where the operation starts a line (`assume unlocked` before a
 `lock` block, `assume unlinked(buffer)` before a `push`); at the end of a scope the hint names the `assume` instead.
+A bounds or arithmetic check that `@strict(bounds)` or `@strict(arith)` forbids offers the same where its condition is
+known: first the missing precondition, if there is one, then the `assume` (`assume i < xs.len`) in front of the
+statement that contains the operation. If that statement does not start its line, or evaluates the operation only
+sometimes (the right side of `&&`, the condition of a `while`), the hint names the `assume` instead.
 The warning for an `assume` the compiler proves offers to remove the statement.
 
 *(since 0.0.6)* The pipeline runs in two steps. After an edit, the front end (parsing, name resolution, type
@@ -261,7 +265,8 @@ Modules of the program outside the workspace are files on disk and are opened di
   in an `impl` block, ...), after `@!` at the start of a module the inner attributes, and inside `@impl(` (and after
   each `,` there; `(` and `,` trigger completion only in attribute arguments) the traits the compiler can implement
   that the attribute does not list yet, without `Clone` for a type with link fields. Each entry says what the attribute does; `@impl` is inserted as `@impl(..)` with the
-  cursor between the parentheses, and `@static` is offered with and without `(bounds)`.
+  cursor between the parentheses, and `@static` and `@strict` are offered with and without a category
+  (`(all)`, `(bounds)`, `(arith)`, `(stack)`); inside their parentheses, the categories not written yet are offered.
 - **Signature help** shows the declaration of the function, method, constructor (`Point(`) or variant called at
   the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor
   (nested calls and brackets are skipped). In a move call `x->f(` the receiver is the first argument, so the second

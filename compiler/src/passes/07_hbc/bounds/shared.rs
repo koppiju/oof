@@ -61,7 +61,7 @@ pub(super) fn advice(bounds: &Bounds, order: &Order, at: Span, index: &Val, len:
     };
     let source = &bounds.rel.tcx.program.module(bounds.rel.tcx.def_module(body.owner)).source;
     let insertion = cond.and_then(|c| wrapped(source, at, &c));
-    Some(Advice { why, remedy: Remedy { hint, insertion } })
+    Some(Advice { why, remedy: Remedy { hint, insertion }, condition: None })
 }
 
 /// A local with a name that holds the index.

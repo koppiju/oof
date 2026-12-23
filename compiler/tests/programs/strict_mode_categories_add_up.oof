@@ -1,0 +1,17 @@
+//@ compile-fail: strict mode forbids the runtime bounds check B0001 in `Table::at`
+// The categories of a function, its `impl` block and its module add up.
+@!strict(bounds)
+
+struct Table([u32] cells)
+
+@strict
+impl Table {
+    @strict(arith)
+    u32 .at(usize i) { this.cells[i] }
+}
+
+u8 main() {
+    t := Table(new [1u32, 2])
+    discard t.at(1)
+    0
+}

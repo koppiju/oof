@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `@strict` accepts the categories of `@static`: `@strict(bounds)`, `@strict(arith)`, `@strict(stack)`,
+  `@strict(all)` and combinations, `--strict=<categories>` for the whole program and the key `strict` in `poof.toml`.
+  A check of the category that the compiler would insert is an error, but the program may write it itself:
+  `@strict(bounds) u32 at([]u32 xs, usize i) { assume i < xs.len; xs[i] }` compiles, and `@static(bounds)` rejects it.
+  Plain `@strict` and `--strict` are unchanged. Declarations of a function, its `impl` block, its module and the
+  flags combine: the strictest mode applies, and the categories add up. The error offers the missing precondition
+  and, where the condition can be written, the `assume` (`assume i < xs.len`, `assume d != 0`), which editors insert.
 - The language server checks an open module only with its program (preview): a module opened next to the program
   that contains it, whose file name sorts first, was checked a second time as a program of its own. The diagnostics
   after an edit of a module of a 14,000-line program arrive after about 3.0 s instead of 4.1 s.

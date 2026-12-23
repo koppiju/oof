@@ -39,6 +39,9 @@ use crate::utils::items::item_path;
 pub(crate) struct Advice {
     pub why: String,
     pub remedy: Remedy,
+    /// the condition that proves the check where it holds right before the operation, if the cause shows one
+    /// ([`Reason::condition`](crate::datastructures::instrumentation::Reason::condition))
+    pub condition: Option<String>,
 }
 
 /// A term of a candidate precondition.
@@ -89,6 +92,22 @@ impl Candidate {
         self.render(rel, body, negated)
     }
 
+    /// The condition as it can be written anywhere in the body: its text, if no other variable of the body has the name
+    /// of one it mentions.
+    pub(crate) fn text_in_body(&self, rel: &TypeRel, body: &Body) -> Option<String> {
+        let unique = |l: Local| {
+            let name = body.local(l).name.as_deref();
+            name.is_some_and(is_source_name) && body.locals.iter().filter(|d| d.name.as_deref() == name).count() == 1
+        };
+        let names_one = |t: &Term| match t {
+            Term::Len(p) | Term::Field(p) => unique(p.local),
+            Term::Param(l) => unique(*l),
+            Term::Product(a, b) => unique(*a) && unique(*b),
+            Term::Int(_) => true,
+        };
+        if names_one(&self.lhs) && names_one(&self.rhs) { self.text(rel, body) } else { None }
+    }
+
     fn render(&self, rel: &TypeRel, body: &Body, op: BinOp) -> Option<String> {
         let term = |t: &Term| match t {
             Term::Len(p) => Some(format!("{}.len", place_text(rel, body, p)?)),
@@ -123,6 +142,29 @@ pub(crate) fn place_text(rel: &TypeRel, body: &Body, p: &Place) -> Option<String
     body.local(p.local).name.as_ref()?;
     let text = rel.tcx.place_desc(&body.locals, p);
     Some(text.strip_prefix('*').unwrap_or(&text).to_string())
+}
+
+/// The locals the operand `o` copies its value from: its own, then, as long as that is assigned once, as a copy of
+/// another local, that one.
+pub(crate) fn copied_from<'b>(body: &'b Body, o: &Operand) -> impl Iterator<Item = Local> + use<'b> {
+    let source = |l: &Local| {
+        let mut defs = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+            StatementKind::Assign(d, rv) if d.whole_local() == Some(*l) => Some(rv),
+            _ => None,
+        });
+        match (defs.next(), defs.next()) {
+            (Some(Rvalue::Use(Operand::Copy(p) | Operand::Move(p))), None) => p.whole_local(),
+            _ => None,
+        }
+    };
+    std::iter::successors(o.place().and_then(Place::whole_local), source).take(8)
+}
+
+/// The name of the variable that the operand `o` reads, if the source names one there (`i` in `xs[i]`; not in
+/// `xs[i + 1]`, `xs[p.i]`).
+pub(crate) fn variable_text(body: &Body, o: &Operand) -> Option<String> {
+    let name = copied_from(body, o).find_map(|l| body.local(l).name.clone())?;
+    is_source_name(&name).then_some(name)
 }
 
 /// The parameters of the body that it never assigns as a whole (their values, and the lengths of the sequences

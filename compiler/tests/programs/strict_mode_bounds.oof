@@ -1,0 +1,10 @@
+//@ compile-fail: strict mode forbids the runtime bounds check B0001 in `at`
+// `@strict(bounds)` (docs/language-reference/src/hbc/static-mode.md): a bounds check the compiler would insert is an
+// error as well; the program may write the check itself (see `strict_mode_categories.oof`).
+@strict(bounds)
+u32 at([]u32 xs, usize i) { xs[i] }
+
+u8 main() {
+    discard at(&[1u32, 2], 1)
+    0
+}

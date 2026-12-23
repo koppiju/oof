@@ -255,7 +255,7 @@ fn error_path_releases_may_be_any_consuming_method() {
     err_labeled(mutable, "an error-path destructor must be declared as `u0 abort(Self self)`", &["marked as the error-path destructor here"]);
 }
 
-/// D-2026-12-17e: the arguments of `@static` are categories of checks (`bounds`, `arith`, `stack`) or `all`.
+/// D-2026-12-17e: the arguments of `@static` and `@strict` are categories of checks (`bounds`, `arith`, `stack`) or `all`.
 #[test]
 fn static_mode_arguments_are_checked() {
     let src = "@static(bound)\nu8 main() { 0 }";
@@ -264,6 +264,12 @@ fn static_mode_arguments_are_checked() {
     ok("@static(bounds, arith)\nu8 main() { 0 }");
     ok("@static(stack)\nu8 main() { 0 }");
     ok("@!static(all)\nu8 main() { 0 }");
+    let src = "@strict(bound)\nu8 main() { 0 }";
+    let msg = "the arguments of `@strict` are `all` or a comma-separated list of `bounds`, `arith` and `stack`";
+    err_labeled(src, msg, &["this names no category of runtime checks", "strict mode is declared here"]);
+    ok("@strict\nu8 main() { 0 }");
+    ok("@strict(bounds, arith, stack)\nu8 main() { 0 }");
+    ok("@!strict(all)\nu8 main() { 0 }");
 }
 
 /// `@entry_hook` prepares a SAL port before `main`: a program's own module cannot declare one.

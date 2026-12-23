@@ -185,6 +185,40 @@ fn check_strict_forbids_implicit_checks_and_allows_assume() {
     assert!(stderr.contains("static mode forbids the assumption S0001 in `main`"), "{stderr}");
 }
 
+/// `--strict=<categories>` forbids the checks of the categories that the compiler inserts and allows those the program
+/// writes with `assume`; plain `--strict` allows them all, and `--static` with it forbids the `assume` too.
+#[test]
+fn check_strict_forbids_the_requested_categories() {
+    let check = |file: &str, flags: &[&str]| {
+        let file = format!("tests/programs/{file}");
+        let (code, _, stderr) = check_with(file.as_ref(), &[&["--diagnostics=plain"], flags].concat());
+        (code, stderr)
+    };
+    assert_eq!(check("strict_mode_plain.oof", &["--strict"]).0, Some(0));
+    let (code, stderr) = check("strict_mode_plain.oof", &["--strict=bounds,arith"]);
+    assert_eq!(code, Some(1));
+    for error in ["bounds check B0001 in `at`", "arithmetic check Z0001 in `ratio`"] {
+        assert!(stderr.contains(&format!("strict mode forbids the runtime {error}")), "{stderr}");
+    }
+    assert!(stderr.contains("strict mode for bounds checks (`bounds`) is requested for the whole program (`--strict=bounds`)"), "{stderr}");
+    assert!(stderr.contains("hint: add the precondition `i < xs.len`"), "{stderr}");
+    assert!(stderr.contains("`assume i < xs.len` before the operation"), "{stderr}");
+    assert_eq!(check("strict_mode_categories.oof", &["--strict=all"]).0, Some(0), "assumptions are allowed");
+    let (code, stderr) = check("strict_mode_categories.oof", &["--strict=all", "--static"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("static mode forbids the assumption S0001 in `at`"), "{stderr}");
+}
+
+/// An error of a category that one declaration requests in an item that another one makes static names both.
+#[test]
+fn mixed_declarations_are_both_named() {
+    let file = std::path::Path::new("tests/programs/static_mode_in_strict_module.oof");
+    let (_, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert!(stderr.contains(":4:1: note: strict mode for bounds checks (`bounds`) is declared here"), "{stderr}");
+    assert!(stderr.contains(":6:1: note: static mode is declared here"), "{stderr}");
+    assert!(!stderr.contains("assume"), "static mode offers no `assume`: {stderr}");
+}
+
 /// A static-mode error names the `@static` attribute and the field its reason is about, and proposes a fix.
 #[test]
 fn static_mode_errors_name_the_attribute_and_the_reason() {

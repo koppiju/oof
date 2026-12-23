@@ -5,8 +5,8 @@
 //! Each is described with the missing precondition of D242 where there is one, in three forms:
 //! - the arithmetic ones as checks of the instrumentation report (D-2026-12-17a, [`arithmetic_entries`]): an
 //!   overflow, a shift amount or a negation with the letter [`OVERFLOW_CODE`], a division with [`DIVISION_CODE`],
-//!   both of the category [`CATEGORY`] (`--no-arith-report` leaves them out); static mode for `arith` makes them errors
-//!   (`super::static_mode`);
+//!   both of the category [`CATEGORY`] (`--no-arith-report` leaves them out); static and strict mode for `arith` make
+//!   them errors (`super::static_mode`);
 //! - the slices as notes for editors ([`slice_notes`]; the editor shows the arithmetic ones as report entries);
 //! - as the sites of a `@nopanic` function that break it (`super::capabilities`, through [`note`]).
 //!
@@ -18,13 +18,13 @@ use super::wording::how_to_remove;
 use super::{SortKey, entry_fix, quick_fix};
 use crate::datastructures::instrumentation::{EntryKind, Insertion, ReportEntry};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::mir::{Body, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{Body, Operand, Rvalue, StatementKind};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{IntTy, TyKind};
 use crate::passes::hbc::HbcOutput;
 use crate::passes::hbc::preconditions::arithmetic::quoted_operation;
-use crate::passes::hbc::preconditions::place_text;
+use crate::passes::hbc::preconditions::{place_text, variable_text};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::TyCx;
@@ -57,8 +57,18 @@ pub fn slice_notes(program: &Program, typed: &Typed, bodies: &FxHashMap<DefId, B
     out
 }
 
+/// The report entry of an integer operation whose check remains.
+pub(super) struct ArithmeticEntry {
+    /// the function of the operation
+    pub item: DefId,
+    pub key: SortKey,
+    pub entry: ReportEntry,
+    /// the condition that proves the check where it holds right before the operation, if it can be written
+    pub condition: Option<String>,
+}
+
 /// The report entries of the integer operations whose checks remain (D-2026-12-17a) in the functions that `include`
-/// accepts, each with its function and sort key: numbered per function and letter in source order. Every instance
+/// accepts: numbered per function and letter in source order. Every instance
 /// of a generic function has entries of its own, like the other checks of the report.
 pub(super) fn arithmetic_entries(
     program: &Program,
@@ -66,16 +76,17 @@ pub(super) fn arithmetic_entries(
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
     include: impl Fn(DefId) -> bool,
-) -> Vec<(DefId, SortKey, ReportEntry)> {
-    let mut out: Vec<(DefId, SortKey, ReportEntry)> = Vec::new();
+) -> Vec<ArithmeticEntry> {
+    let mut out: Vec<ArithmeticEntry> = Vec::new();
     each_remaining(program, typed, bodies, hbc, include, |sites, op| {
         if op.is_arithmetic() {
-            out.push((op.body.owner, (op.site.span.lo, op.code() as u8, 0), op.entry(sites)));
+            let (entry, condition) = op.entry(sites);
+            out.push(ArithmeticEntry { item: op.body.owner, key: (op.site.span.lo, op.code() as u8, 0), entry, condition });
         }
     });
-    out.sort_by_key(|(item, key, _)| (*item, *key));
+    out.sort_by_key(|a| (a.item, a.key));
     let mut ordinals: FxHashMap<(DefId, u8), u32> = FxHashMap::default();
-    for (item, key, entry) in &mut out {
+    for ArithmeticEntry { item, key, entry, .. } in &mut out {
         let n = ordinals.entry((*item, key.1)).or_default();
         *n += 1;
         key.2 = *n;
@@ -145,6 +156,8 @@ struct Explanation {
     hint: String,
     /// the quick fix of the hint, if it is one insertion
     insertion: Option<Insertion>,
+    /// the condition that proves the check where it holds right before the operation, if it can be written
+    condition: Option<String>,
 }
 
 impl Operation<'_> {
@@ -178,12 +191,13 @@ impl Operation<'_> {
         }
     }
 
-    /// The report entry of the operation, without its id (the caller numbers the entries of a function).
-    fn entry(&self, sites: &Sites) -> ReportEntry {
+    /// The report entry of the operation, without its id (the caller numbers the entries of a function), and the
+    /// condition that proves its check.
+    fn entry(&self, sites: &Sites) -> (ReportEntry, Option<String>) {
         let program = self.rel.tcx.program;
         let e = self.explain(sites);
         let (file, line, col) = short_location(program, self.module, self.site.span.lo);
-        ReportEntry {
+        let entry = ReportEntry {
             id: String::new(),
             kind: EntryKind::Check,
             category: CATEGORY.to_string(),
@@ -203,7 +217,8 @@ impl Operation<'_> {
             inside: None,
             called_at: Vec::new(),
             links_from: Vec::new(),
-        }
+        };
+        (entry, e.condition)
     }
 
     /// What the note and the report entry say: the precondition of D242 where one proves the check, else the general
@@ -213,11 +228,41 @@ impl Operation<'_> {
         let expr = quoted_operation(&program.module(self.module).source, self.site.span);
         let advice = sites.advice(self.body, self.site);
         let why = advice.as_ref().map_or_else(|| self.why(&expr), |a| format!("{}.", a.why));
-        let (hint, insertion) = match advice {
-            Some(a) => (a.remedy.hint, a.remedy.insertion),
-            None => (self.hint(), None),
+        let (hint, insertion, condition) = match advice {
+            Some(a) => (a.remedy.hint, a.remedy.insertion, a.condition),
+            None => (self.hint(), None, self.condition()),
         };
-        Explanation { message: self.headline(&expr), checked: self.checked(&expr), why, hint, insertion, expr }
+        Explanation { message: self.headline(&expr), checked: self.checked(&expr), why, hint, insertion, condition, expr }
+    }
+
+    /// The condition on the variables of the operation that proves its check without a precondition, where one that
+    /// the analysis follows is known: on the divisor, the subtrahend, the amount of a shift or the negated value.
+    fn condition(&self) -> Option<String> {
+        let (op, x, y) = match self.statement() {
+            StatementKind::Assign(_, Rvalue::Binary(op, x, y)) => (*op, x, y),
+            StatementKind::Assign(_, Rvalue::Unary(_, x)) if self.op.check == OperationCheck::Negation => {
+                let (min, _) = self.int()?.range();
+                return Some(format!("{} > {min}", variable_text(self.body, x)?));
+            }
+            _ => return None,
+        };
+        let signed = |o: &Operand| {
+            let ty = self.rel.place_ty(&self.body.locals, o.place()?)?;
+            match self.rel.kind(ty) {
+                TyKind::Int(i) => Some(i.is_signed()),
+                _ => None,
+            }
+        };
+        let rhs = variable_text(self.body, y)?;
+        match self.op.check {
+            // (`!= 0` leaves `MIN / -1` of a signed type)
+            OperationCheck::Division(_) => Some(format!("{rhs} {} 0", if signed(y)? { ">" } else { "!=" })),
+            OperationCheck::Overflow(_) if op == BinOp::Sub && !signed(y)? => {
+                Some(format!("{rhs} <= {}", variable_text(self.body, x)?))
+            }
+            OperationCheck::ShiftAmount(_) if !signed(y)? => Some(format!("{rhs} < {}", self.bits())),
+            _ => None,
+        }
     }
 
     /// The headline after "runtime check in `f`: ".

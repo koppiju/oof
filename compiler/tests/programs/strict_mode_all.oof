@@ -1,0 +1,10 @@
+//@ compile-fail: strict mode forbids the runtime arithmetic check V0001 in `next`
+// `@!strict(all)` (docs/language-reference/src/hbc/static-mode.md): every category of checks is an error in the module.
+@!strict(all)
+
+u32 next(u32 x) { x + 1 }
+
+u8 main() {
+    discard next(1)
+    0
+}

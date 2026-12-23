@@ -767,7 +767,7 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
     ),
     attr(
         "strict",
-        "@!strict    // the whole module",
+        "@strict(bounds)\nu32 at([]u32 xs, usize i) {\n    assume i < xs.len\n    xs[i]\n}",
         "language-reference/src/hbc/static-mode.md#strict-mode",
         "since 0.0.6",
     ),

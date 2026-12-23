@@ -123,3 +123,19 @@ lists the check in the report (category *precondition*), with the same reason an
 | ``` this operand of `*` has type `f32`, but arithmetic in a condition is on integers only ``` / ``` the operands of `*` have different types ``` | arithmetic in a precondition (since 0.0.9, Q101) is on integers of one type |
 | ``` this arithmetic of literals does not fit into `u8` ``` (or *divides by zero*) | the arithmetic of a precondition must be defined; literals are folded where they are written |
 | ``` the condition of a variable cannot read through a link ``` / ``` .. cannot read the global `g` ``` | a condition of a variable reads only the variable, literals and immutable globals |
+
+### Static and strict mode
+
+[Static and strict mode](../../language-reference/book/hbc/static-mode.html) turn remaining runtime checks into errors.
+Each error carries the text and the advice of the check's report entry and names the attribute or flag that forbids it.
+
+| Error | Meaning |
+|---|---|
+| ``` static mode forbids the runtime lifetime check L0001 in `f`: .. ``` (or *strict mode forbids*) | the compiler cannot prove a memory-safety check. In strict mode, a fix or hint gives the `assume` that states the check, where a memory predicate does |
+| ``` strict mode forbids the runtime bounds check B0001 in `at`: .. ``` (or *static mode forbids*) | the item requests the category `bounds`. The hints offer the missing precondition or a test and, in strict mode, the condition to `assume` (fix: *insert `assume i < xs.len`*) |
+| ``` strict mode forbids the runtime arithmetic check Z0001 in `ratio`: .. ``` (or *static mode forbids*) | the item requests the category `arith`; the hints are those of a bounds check |
+| ``` a proven stack bound forbids the runtime stack check P0001 in `even`: .. ``` | the item requests the category `stack`, in either mode: bound the depth of the recursion |
+| ``` static mode forbids the assumption S0001 in `at`: .. ``` | an `assume` is checked at run time, which static mode forbids and strict mode allows |
+| ``` the arguments of `@strict` are `all` or a comma-separated list of `bounds`, `arith` and `stack` ``` (or *of `@static`*) | an argument names no category |
+
+If one declaration requests the category and another one makes the function static, the error names both.

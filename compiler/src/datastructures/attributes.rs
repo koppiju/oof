@@ -63,6 +63,9 @@ impl AttrSpec {
     }
 }
 
+/// The arguments of `@static` and `@strict`: the categories of checks they forbid in addition.
+const CATEGORIES: &[&str] = &["all", "bounds", "arith", "stack"];
+
 /// Every attribute of the language.
 pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
@@ -184,7 +187,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "static",
         targets: &[AttrTarget::Fn, AttrTarget::Impl, AttrTarget::Module],
-        args: &["all", "bounds", "arith", "stack"],
+        args: CATEGORIES,
         optional_args: true,
         doc: "static mode: every remaining runtime memory-safety check is a compile error; the arguments add further \
               checks: `bounds` (bounds checks), `arith` (integer operations that may panic), `stack` (stack checks of \
@@ -193,10 +196,12 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "strict",
         targets: &[AttrTarget::Fn, AttrTarget::Impl, AttrTarget::Module],
-        args: &[],
-        optional_args: false,
-        doc: "strict mode: every runtime check the compiler would insert is a compile error; checks written as \
-              `assume` are allowed",
+        args: CATEGORIES,
+        optional_args: true,
+        doc: "strict mode: every runtime memory-safety check the compiler would insert is a compile error; checks \
+              written as `assume` are allowed; the arguments add further checks: `bounds` (bounds checks), `arith` \
+              (integer operations that may panic), `stack` (stack checks of unbounded recursion), `all` (every \
+              category)",
     },
     AttrSpec {
         name: "nowait",

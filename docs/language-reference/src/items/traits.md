@@ -15,7 +15,8 @@ fn_name     = identifier                       // associated function
             | "mut" "." identifier ;           // mutating method
 ```
 
-The only attribute allowed before an `impl` block is `@static` (see [Static mode](../hbc/static-mode.md)).
+The attributes allowed before an `impl` block are `@static` and `@strict` (see [Static mode](../hbc/static-mode.md)) and
+`@allow`.
 
 ```oof
 @copy

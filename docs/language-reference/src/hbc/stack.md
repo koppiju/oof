@@ -190,7 +190,8 @@ build if the generated code of an entry point has no bound for another reason (t
 functions of the program by their names and locations). A program built with it runs in a stack whose size was known
 when it was built. `@static(stack)` (*since 0.0.12 (preview)*, D-2026-12-17e) does the same for the stack checks of
 one item: of a function, the methods of an `impl` block or a module; the bound of the whole program is then not
-required. Stack checks are a [category](static-mode.md#categories) of static mode, separate from plain `--static`,
+required. `--strict=stack` and `@strict(stack)` require the same proof, since no `assume` can state how deep a
+recursion goes. Stack checks are a [category](static-mode.md#categories) of static mode, separate from plain `--static`,
 because recursion over data (tree walks, recursive descent parsers) is common in programs that are otherwise fully
 static; `--static=all` and `@static(all)` include it.
 

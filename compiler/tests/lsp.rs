@@ -1530,6 +1530,29 @@ fn strict_mode_errors_offer_to_insert_an_assume() {
     client.shutdown();
 }
 
+/// A bounds check that `@strict(bounds)` forbids offers both ways out: the precondition (preferred) and the `assume`
+/// in front of the statement.
+#[test]
+fn strict_bounds_errors_offer_a_precondition_and_an_assume() {
+    let main = uri(&workspace("strict_bounds").join("main.oof"));
+    let text = "@strict(bounds)\nu32 at([]u32 xs, usize i) {\n    u32 x = xs[i]\n    x\n}\nu8 main() { at(&[1u32], 0) as u8 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    let start = "strict mode forbids the runtime bounds check B0001 in `at`";
+    assert!(diagnostics.iter().any(|d| d["message"].as_str().unwrap().starts_with(start)), "{diagnostics:?}");
+    let at = position(text, "xs[i]", 0);
+    let params = json!({ "textDocument": { "uri": main }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(actions[0]["title"], json!("Add the precondition `i < xs.len`"), "{actions:?}");
+    let title = "Check it at run time where the program knows it holds: insert `assume i < xs.len`";
+    assert_eq!(actions[1]["title"], json!(title), "{actions:?}");
+    let edit = &actions[1]["edit"]["changes"][&main][0];
+    assert_eq!(edit["newText"], json!("assume i < xs.len\n    "));
+    assert_eq!(edit["range"]["start"], position(text, "u32 x =", 0));
+    client.shutdown();
+}
+
 /// A bounds check whose index is a parameter offers the precondition that proves it as a quick fix.
 #[test]
 fn residual_bounds_checks_offer_their_precondition() {
@@ -2206,6 +2229,7 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let destructor = [
         "allow", "diverges", "halts", "halts(input)", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic",
         "nowait", "pure", "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
+        "strict(all)", "strict(arith)", "strict(bounds)", "strict(stack)",
     ];
     assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
@@ -2213,6 +2237,7 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let constructor = [
         "allow", "diverges", "halts", "halts(input)", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "pure",
         "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
+        "strict(all)", "strict(arith)", "strict(bounds)", "strict(stack)",
     ];
     assert_eq!(labels(&mut client, text, "    @"), constructor);
     // capabilities (D170): on functions, and as qualifiers of function types (only those, and each once)
@@ -2230,10 +2255,18 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "extern \"C\" {\n    @\n    i32 puts(#char s)\n}\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "    @").contains(&"noescape".to_string()));
     let text = "@!\nu8 main() { 0 }\n";
-    let module = ["allow", "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict"];
+    let module = [
+        "allow", "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict", "strict(all)",
+        "strict(arith)", "strict(bounds)", "strict(stack)",
+    ];
     assert_eq!(labels(&mut client, text, "@!"), module);
     let text = "u8 main() { 0 }\n@!\n";
     assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
+    // the categories of a mode that are not written yet
+    let text = "@strict(\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@strict("), ["all", "arith", "bounds", "stack"]);
+    let text = "@strict(bounds, )\nu8 main() { 0 }\n";
+    assert_eq!(labels(&mut client, text, "@strict(bounds, "), ["all", "arith", "stack"]);
     let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Eq", "Fmt", "Hash", "Ord"]);
     // the traits already listed are not offered again, nor `Clone` for a type with link fields (D138)

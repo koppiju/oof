@@ -104,6 +104,7 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@test` | function | marks a test, run by `oofc test` (*since 0.0.12, preview*) | [Functions](functions.md#test-functions) |
 | `@allow(name, ..)` | function, struct, enum, global variable, impl, module (`@!allow`) | silences the named warnings in the item (*since 0.0.12, preview*) | [Warnings](../../../compiler-reference/book/warnings.html) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks; the arguments `bounds`, `arith`, `stack` and `all` add further categories of checks | [Static mode](../hbc/static-mode.md) |
+| `@strict` | function, impl, module (`@!strict`) | forbids the runtime memory-safety checks the compiler would insert, but allows those the program writes with `assume`; takes the same arguments as `@static` | [Strict mode](../hbc/static-mode.md#strict-mode) |
 | `@nowait`, `@nopanic`, `@noalloc` | function, method, `extern` function; before `fn` in a function type | the function never blocks, panics or allocates, nor does anything it calls (*since 0.0.13 (preview)*) | [Capabilities](capabilities.md) |
 | `@intrinsic("name")` | body-less function in a `cix` module (*since 0.0.8*) | the compiler implements the function | [Compiler intrinsics](../stdlib/cix.md#declarations) |
 

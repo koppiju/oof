@@ -120,6 +120,7 @@ use self::preconditions::Search;
 use super::dataflow::{forward_at, loop_heads};
 use super::lengths::{Lengths, Overwrite, Resize, replaces};
 use super::midpoint::{Form, Midpoints};
+use super::preconditions::{place_text, variable_text};
 use super::summaries::{Summaries, destroyed_places, runs_destructors};
 use super::transient_links::TransientLinks;
 use super::types::TypeRel;
@@ -1197,16 +1198,40 @@ impl<'r> Bounds<'r> {
                     let missing = search.get_or_init(|| Search::new(self)).as_ref().and_then(|p| p.missing(s, id, i, n));
                     missing.or_else(|| hints.get_or_init(|| Hints::new(self)).advice(s, b, i, n))
                 });
-                let (why, remedy) = match advice {
-                    Some(a) => (a.why, Some(a.remedy)),
-                    None => (UNKNOWN_INDEX.to_string(), None),
+                let (why, remedy, missing) = match advice {
+                    Some(a) => (a.why, Some(a.remedy), a.condition),
+                    None => (UNKNOWN_INDEX.to_string(), None, None),
                 };
-                Verdict::Residual(vec![Reason::new(ReasonKind::DynamicIndex, why).remedy(remedy)])
+                let condition = self.check_condition(b, id).or(missing);
+                Verdict::Residual(vec![Reason::new(ReasonKind::DynamicIndex, why).remedy(remedy).condition(condition)])
             };
             out.insert(id, v);
         });
         let subsumed = rests_on_residual(subsumed, &out);
         (out, subsumed)
+    }
+
+    /// What the check `id` in the block `block` tests, as a condition in the source (`i < xs.len`), if the index is a
+    /// variable there and the sequence has a name.
+    fn check_condition(&self, block: usize, id: InstrId) -> Option<String> {
+        let RtOpKind::CheckBounds { index, len } = self.body.blocks[block].statements.iter().find_map(|st| match &st.kind {
+            StatementKind::Rt(op) if op.id == id => Some(&op.kind),
+            _ => None,
+        })?
+        else {
+            return None;
+        };
+        Some(format!("{} < {}.len", variable_text(self.body, index)?, self.measured_sequence(len)?))
+    }
+
+    /// The source text of the sequence whose length the operand `len` was read from.
+    fn measured_sequence(&self, len: &Operand) -> Option<String> {
+        let local = len.place()?.whole_local()?;
+        let mut lengths = self.body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+            StatementKind::Assign(d, Rvalue::Len(p)) if d.whole_local() == Some(local) => Some(p),
+            _ => None,
+        });
+        place_text(self.rel, self.body, lengths.next()?)
     }
 
     /// The source span of the check `id` in the block `block`.

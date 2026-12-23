@@ -1,0 +1,35 @@
+//@ run
+// `@strict(..)` (docs/language-reference/src/hbc/static-mode.md): the program writes the checks of the categories
+// itself with `assume`; the same function in static mode is `static_mode_forbids_assumed_bounds.oof`.
+use std.io
+
+@strict(bounds)
+u32 at([]u32 xs, usize i) {
+    assume i < xs.len
+    xs[i]
+}
+
+@strict(arith)
+u32 ratio(u32 a, u32 b) {
+    assume b != 0
+    a / b
+}
+
+@copy struct Row(u32 first, u32 second)
+
+@strict(all)
+impl Row {
+    u32 .difference() {
+        a := this.first
+        b := this.second
+        assume b <= a
+        a - b
+    }
+}
+
+u8 main() {
+    xs := [4u32, 5, 6]
+    row := Row(9, 2)
+    io::println(f"{at(&xs, 2)} {ratio(12, 4)} {row.difference()}")
+    0
+}

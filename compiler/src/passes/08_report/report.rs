@@ -16,6 +16,7 @@ pub mod json;
 pub mod pretty;
 pub mod probe;
 pub mod stack;
+mod statement;
 pub mod static_mode;
 pub mod termination;
 pub mod text;
@@ -138,9 +139,9 @@ pub fn build(
     // the checks of integer operations are no instrumentation sites: they are counted among the checks only
     if contents.arithmetic {
         let own = |f| checked_operations::is_own(program, f);
-        for (item, key, entry) in checked_operations::arithmetic_entries(program, typed, bodies, hbc, own) {
+        for a in checked_operations::arithmetic_entries(program, typed, bodies, hbc, own) {
             summary.checks += 1;
-            items.entry(item).or_default().push((key, entry));
+            items.entry(a.item).or_default().push((a.key, a.entry));
         }
     }
     attribute_library_entries(&graph, &mut items);

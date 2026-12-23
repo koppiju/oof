@@ -1,0 +1,12 @@
+//@ compile-fail: static mode forbids the runtime bounds check B0001 in `at`
+// Declarations combine (docs/language-reference/src/hbc/static-mode.md): the module requests the category, the function
+// the stricter mode, so the function is static for bounds checks.
+@!strict(bounds)
+
+@static
+u32 at([]u32 xs, usize i) { xs[i] }
+
+u8 main() {
+    discard at(&[1u32, 2], 1)
+    0
+}

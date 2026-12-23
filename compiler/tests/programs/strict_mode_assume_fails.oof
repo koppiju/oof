@@ -1,0 +1,11 @@
+//@ panic: i < xs.len
+// The `assume` that replaces a bounds check in `@strict(bounds)` code is checked at run time.
+@strict(bounds)
+u32 at([]u32 xs, usize i) {
+    assume i < xs.len
+    xs[i]
+}
+
+u8 main() {
+    at(&[4u32, 5], 2) as u8
+}

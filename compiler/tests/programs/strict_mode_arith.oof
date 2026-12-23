@@ -1,0 +1,9 @@
+//@ compile-fail: strict mode forbids the runtime arithmetic check Z0001 in `ratio`
+// `@strict(arith)` (docs/language-reference/src/hbc/static-mode.md): an integer operation that may panic is an error.
+@strict(arith)
+u32 ratio(u32 a, u32 b) { a / b }
+
+u8 main() {
+    discard ratio(6, 2)
+    0
+}

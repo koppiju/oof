@@ -18,7 +18,9 @@
 //! ([`super::assumed`]): the interval analysis (`ranges`), the order facts of the bounds analysis (`b <= a` for an
 //! unsigned `a - b`) and the facts of the conditions (divisions).
 
-use super::{Advice, Candidate, Term, alternative, assumed, moved, searched, suggestion, unchanged_parameters};
+use super::{
+    Advice, Candidate, Term, alternative, assumed, copied_from, moved, searched, suggestion, unchanged_parameters,
+};
 use crate::datastructures::instrumentation::Remedy;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Body, Const, Local, Operand, Place, Rvalue, StatementKind};
@@ -158,6 +160,7 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
     /// The same bound on both operands, where no bound on one of them helps (advice without a quick fix).
     fn both_bounded(&self, site: &Site, a: Local, b: Local, expr: &str) -> Option<Advice> {
         let c = self.largest_bound(site, &[a, b])?;
+        let both = [a, b].map(|p| Candidate::new(Term::Param(p), BinOp::Le, Term::Int(c), p));
         let (a, b) = (self.name(site.body, a), self.name(site.body, b));
         let function = item_path(self.rel.tcx.program, site.body.owner);
         let why = format!(
@@ -178,7 +181,8 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
             site.int.name(),
             op_symbol(site.op),
         );
-        Some(Advice { why, remedy: Remedy { hint, insertion: None } })
+        let conditions: Option<Vec<String>> = both.iter().map(|c| c.text_in_body(self.rel, site.body)).collect();
+        Some(Advice { why, remedy: Remedy { hint, insertion: None }, condition: conditions.map(|c| c.join(" && ")) })
     }
 
     /// The largest `c` such that the operation is proven with `p <= c` for every parameter `p` of `params` (of one
@@ -215,26 +219,12 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
         let cond = c.text(self.rel, body)?;
         let case = format!("`{}`", c.negated_text(self.rel, body)?);
         let remedy = suggestion(self.rel, body, c, &cond, &alternative(self.rel, body, &cond, &case));
-        Some(Advice { why, remedy })
+        Some(Advice { why, remedy, condition: c.text_in_body(self.rel, body) })
     }
 
     /// The parameter an operand holds: the parameter itself, or a temporary that is a copy of it (assigned once).
     fn parameter(&self, body: &Body, o: &Operand) -> Option<Local> {
-        let mut l = o.place().and_then(Place::whole_local)?;
-        for _ in 0..8 {
-            if body.args().any(|a| a == l) {
-                return Some(l);
-            }
-            let mut defs = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
-                StatementKind::Assign(d, rv) if d.whole_local() == Some(l) => Some(rv),
-                _ => None,
-            });
-            let (Some(Rvalue::Use(Operand::Copy(p) | Operand::Move(p))), None) = (defs.next(), defs.next()) else {
-                return None;
-            };
-            l = p.whole_local()?;
-        }
-        None
+        copied_from(body, o).find(|l| body.args().any(|a| a == *l))
     }
 
     fn int_of(&self, body: &Body, o: &Operand) -> Option<IntTy> {

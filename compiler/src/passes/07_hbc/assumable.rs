@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use super::lifetime::moved_from_variable;
 use super::types::TypeRel;
-use crate::datastructures::instrumentation::Assumable;
+use crate::datastructures::instrumentation::{AssumePlace, Assumable};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Lent, Operand, Place, RtOpKind, Statement, StatementKind, TerminatorKind,
@@ -33,8 +33,8 @@ pub(crate) fn predicates(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Hash
             } = &bb.terminator.kind
                 && let Some(n) = args.first().and_then(Operand::place).and_then(|p| name(rel, body, p))
             {
-                let before = Some(bb.terminator.origin.span);
-                out.insert(*id, Assumable { condition: format!("unlinked({n})"), before });
+                let place = AssumePlace::Before(bb.terminator.origin.span);
+                out.insert(*id, Assumable { condition: format!("unlinked({n})"), place });
             }
         }
     }
@@ -72,7 +72,8 @@ fn statement_predicate(rel: &TypeRel, body: &Body, st: &Statement) -> Option<(In
         }
         _ => return None,
     };
-    Some((id, Assumable { condition: condition?, before: (!scope_end).then_some(st.origin.span) }))
+    let place = if scope_end { AssumePlace::ScopeEnd } else { AssumePlace::Before(st.origin.span) };
+    Some((id, Assumable { condition: condition?, place }))
 }
 
 /// The source form of the place `p` of `body`, if it has one; a temporary holding the value moved out of a variable

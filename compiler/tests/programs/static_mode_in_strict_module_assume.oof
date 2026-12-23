@@ -1,0 +1,14 @@
+//@ compile-fail: static mode forbids the assumption S0001 in `at`
+// A `@static` function of a module declared `@!strict(bounds)` may not contain `assume`: the strictest mode applies.
+@!strict(bounds)
+
+@static
+u32 at([]u32 xs, usize i) {
+    assume i < xs.len
+    xs[i]
+}
+
+u8 main() {
+    discard at(&[1u32, 2], 1)
+    0
+}

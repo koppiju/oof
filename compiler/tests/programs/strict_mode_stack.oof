@@ -1,0 +1,12 @@
+//@ compile-fail: a proven stack bound forbids the runtime stack check P0001 in `even`
+// `@strict(stack)` (docs/language-reference/src/hbc/static-mode.md): no `assume` can state the depth of a recursion,
+// so an unproven one is an error, as in static mode.
+@strict(stack)
+u1 even(u32 n) { if n == 0 { true } else { odd(n - 1) } }
+
+u1 odd(u32 n) { if n == 0 { false } else { even(n - 1) } }
+
+u8 main() {
+    discard even(10)
+    0
+}
