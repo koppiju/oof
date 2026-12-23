@@ -687,7 +687,7 @@ fn hover_over_a_typed_walrus_declaration() {
 }
 
 /// Hover over a library item shows its `///` doc comment, also when it has several lines (a function of `std.io`,
-/// a method of text, a method, a constant and a function of a number type, an error id, an item whose comment is
+/// a method of text, a method, a constant and a function of a number type, a variant, an item whose comment is
 /// above its attributes).
 #[test]
 fn hover_shows_the_doc_comments_of_library_items() {
@@ -1320,6 +1320,24 @@ fn completion_offers_the_variants_of_the_matched_enum_in_patterns() {
     // not in the body of an arm
     let items = client.completions_after(&main, text, "=> v", 0);
     assert!(!items.iter().any(|i| i.starts_with("Nothing: ")), "{items:#?}");
+    client.shutdown();
+}
+
+/// D228: in a pattern on a stored result, `Ok` and `Err` are offered; on a caught error of an enum set, the variants
+/// of its enums.
+#[test]
+fn completion_offers_the_variants_of_results_and_error_sets_in_patterns() {
+    let main = uri(&workspace("completion_results").join("main.oof"));
+    let text = "@copy enum ParseErr(Empty, Bad)\n@copy enum IoErr(Gone)\nu32 f() !ParseErr | IoErr { 0 }\n\
+                u32 g() {\n    r := f()\n    match r {\n        Ok(v) => v,\n        E => 0\n    }\n}\n\
+                u32 h() {\n    f() catch e {\n        match e {\n            G => 0,\n            _ => 1\n        }\n    }\n}\n\
+                u8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let items = client.completions_after(&main, text, "        E", 0);
+    assert!(items.iter().any(|i| i.starts_with("Err: ")) && items.iter().any(|i| i.starts_with("Ok: ")), "{items:#?}");
+    let items = client.completions_after(&main, text, "            G", 0);
+    assert!(items.iter().any(|i| i.starts_with("Gone: ")) && items.iter().any(|i| i.starts_with("Empty: ")), "{items:#?}");
     client.shutdown();
 }
 

@@ -11,7 +11,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyntaxDoc {
     /// what the hover classification looks the entry up by: the keyword (`lock`), or the sigil with a suffix that
-    /// tells its uses apart (`!` forwards an error, `!E` declares an error set)
+    /// tells its uses apart (`!` forwards an error, `!E` declares the error type)
     pub key: &'static str,
     /// how the construct is written, the heading of the hover: `lock x as [mut] v { .. }`
     pub form: &'static str,
@@ -96,8 +96,8 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "catch",
         "call catch [e] { .. }",
-        "Handles the failure of a fallible call: if the call fails, the block is evaluated instead (with the error \
-         bound to `e` if named) and gives the value or diverges.",
+        "Handles the failure of a fallible call or a stored `Result` (any `Fallible` value): if it failed, the block \
+         is evaluated instead (with the error bound to `e` if named) and gives the value or diverges.",
         "u32 r = div(x, y) catch { 0 }",
         "language-reference/src/errors.md#catch",
         "",
@@ -286,9 +286,10 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     doc(
         "oof",
-        "oof::E | oof e | oof::E!!",
-        "Throws an error: the function fails with the error id `E` of its error set (or the error held by `e`), like \
-         a `return`. `oof::E!!` panics with it instead.",
+        "oof::V | oof::V(args) | oof e | oof::V!!",
+        "Throws an error: the function fails with the variant `V` of its error type (constructed with `args` if it \
+         has a payload) or with the value `e`, converted to the error type, like a `return`. `oof::V!!` panics \
+         instead.",
         "if b == 0 { oof::DIV_ZERO }",
         "language-reference/src/errors.md#throwing-errors",
         "",
@@ -466,6 +467,16 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "",
     ),
     doc(
+        "A | B",
+        "A | B | A & B",
+        "An enum set type: the variants of both enums (`|`) or of both sets (`&`), usually as an error type \
+         (`!ParseErr | RangeErr`). A value of an enum converts to a set that contains it; `match` tells the \
+         variants apart.",
+        "u32 parse([]char s) !ParseErr | RangeErr { .. }\nuse ParseErr | RangeErr as NumErr",
+        "language-reference/src/items/enums.md#enum-sets",
+        "since 0.0.9",
+    ),
+    doc(
         "&mut",
         "&mut T | &mut e",
         "A link with read and write access; any number of `&mut` links may point to the same place. `&mut e` links \
@@ -559,8 +570,8 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "!!",
         "call!!",
-        "Calls a fallible function and panics if it fails (the message names the error and the location). For \
-         errors that would be bugs, and in `main`.",
+        "Calls a fallible function (or unwraps a stored `Result`) and panics if it fails (the message names the error \
+         and the location). For errors that would be bugs, and in `main`.",
         "c := load_config(\"app.conf\")!!",
         "language-reference/src/errors.md#aborting-on-errors",
         "",
@@ -568,8 +579,9 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "!",
         "call!",
-        "Forwards the error of a failed call: the function fails with the same error id (which its own error set \
-         must contain); on success it gives the call's value.",
+        "Forwards the error of a failed call or a stored `Result`: the function fails with the same error (its own \
+         error type must contain it, or convert it by an `@implicit` constructor; a function returning a \
+         `FromError` type returns `R::from_error(e)` instead); on success it gives the value.",
         "[char] text = read_file(path)!",
         "language-reference/src/errors.md#forwarding-errors",
         "",
@@ -577,8 +589,9 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "!E",
         "R f(..) !E",
-        "The error set clause: the function is fallible and may fail with the ids of `E`; every call must handle \
-         that with `catch`, `!` or `!!`.",
+        "The error clause: the function is fallible and may fail with an error of type `E`, usually an enum or an \
+         enum set (`!A | B`); `R f() !E` is `Result[R, E] f()`. Every call must handle the error with `catch`, `!` \
+         or `!!`, or store the result.",
         "u32 div(u32 a, u32 b) !MathErr { .. }",
         "language-reference/src/items/functions.md#error-clause",
         "",
