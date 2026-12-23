@@ -14,7 +14,7 @@ enum ParseErr(Unexpected(char c, Pos at), End)
 @copy
 enum IoErr(Closed)
 
-use ParseErr | IoErr as ReadErr
+enum ReadErr = ParseErr | IoErr
 
 @copy
 enum Other(Late)

@@ -217,12 +217,12 @@ error type; for an enum set it is a value of the [set type](items/enums.md#enum-
 passed on, and rethrown:
 
 ```oof
-use IoErr | ParseErr as AppErr
+enum AppErr = IoErr | ParseErr
 
 Config load_or_default([]char path) !AppErr {
     [char] text = read_file(path) catch e {
         match e {
-            IoErr::NotFound => return Config::default(),
+            NotFound => return Config::default(),
             _                => oof e,       // rethrow all other I/O errors
         }
     }
@@ -242,7 +242,7 @@ qualification names the declaring enum, not the set the error was caught as:
 enum ParseErr(Empty, BAD_DIGIT)
 @copy
 enum RangeErr(TOO_BIG)
-use ParseErr | RangeErr as NumErr
+enum NumErr = ParseErr | RangeErr
 
 u32 v = parse(input) catch e {                  // e: NumErr
     io::println(f"failed: {e} ({e:#})")         // failed: TOO_BIG (RangeErr::TOO_BIG)
@@ -258,8 +258,8 @@ Other error types are printed by their own `Fmt`, if they implement it.
 
 A [`match`](expr/match.md) on a caught error of an enum or enum set type `E` has arms whose patterns are variants
 of `E`. They are written as paths, `IoErr::Denied`, because a single identifier in a pattern always introduces a
-binding. The path may also go through a named set that contains the variant (`AppErr::Denied`) if the name is
-unambiguous there. Several variants can share an arm with `|`, and variants with payloads bind them
+binding. The path may also go through a union enum or a named set that contains the variant (`AppErr::Denied`)
+if the name is unambiguous there. Several variants can share an arm with `|`, and variants with payloads bind them
 (`ParseErr::Unexpected(c, at)`). The arms must cover every variant of `E`, or end with a wildcard arm `_`. The
 variants of a [union enum](items/enums.md#union-enums) are also written by their bare names, like those of an enum
 (`NotFound | Denied => ..`).
@@ -289,11 +289,11 @@ it had executed `oof e` with the caller's error `e`. On success, `call!` yields 
 4. Like a throw, forwarding cannot leave a `context` block.
 
 ```oof
-use IoErr | ParseErr as ReadErr
+enum ReadErr = IoErr | ParseErr
 
 u32 read_number([]char path) !ReadErr {
-    [char] text = read_file(path)!      // IoErr ⊆ ReadErr
-    parse(&text)!                        // ParseErr ⊆ ReadErr
+    [char] text = read_file(path)!      // IoErr → ReadErr
+    parse(&text)!                        // ParseErr → ReadErr
 }
 
 u32 broken([]char path) !ParseErr {
@@ -571,7 +571,7 @@ declared in the trait.
 | Construct | Meaning |
 |---|---|
 | `@copy enum E(A, B)` | an error type with the errors `E::A`, `E::B` |
-| `use E \| F as U` | a named set of the variants of `E` and `F` |
+| `enum U = E \| F` | a union enum with the variants of `E` and `F`; `!E \| F` names the set inline |
 | `T f() !E { ... }` | `f` returns a `T` or fails with an error of type `E`; the same as `Result[T, E] f()` |
 | `oof::A`, `oof::A(x)` | fail the current function with the variant `A` (with a payload) |
 | `oof e` | fail with the error held by `e` |

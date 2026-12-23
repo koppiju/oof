@@ -33,7 +33,7 @@ methods of the prelude's traits: `s.write_all(bytes)` on a `TcpStream` is `TcpSt
 | Item | Description |
 |---|---|
 | `@copy pub enum EndErr(UnexpectedEnd)` | Why a stream ended too early: `read_exact` reached the end before its buffer was full. |
-| `pub use FsErr \| NetErr \| ConsoleErr \| EndErr as IoErr` | Why a stream operation failed: the union of the error enums of all streams. Ids with the same name in several sets (`Interrupted`, `Invalid`, `Other`, ...) are named through their own enum: `FsErr::Interrupted`. |
+| `pub enum IoErr = FsErr \| NetErr \| ConsoleErr \| EndErr` | Why a stream operation failed: the union enum of the error enums of all streams. Variants with the same name in several of them (`Interrupted`, `Invalid`, `Other`, ...) are named through their own enum: `FsErr::Interrupted`; the others bare: `UnexpectedEnd`. |
 | `pub trait Read` | A source of bytes. |
 | `usize mut.read([]mut u8 buf) !IoErr` | Required. Reads into the start of `buf`; returns the number of bytes read, 0 only at the end of the stream (or for an empty `buf`), possibly fewer than `buf.len` before the end. |
 | `u0 mut.read_exact([]mut u8 buf) !IoErr` | Fills all of `buf`, repeating partial reads; `UnexpectedEnd` if the stream ends first. |

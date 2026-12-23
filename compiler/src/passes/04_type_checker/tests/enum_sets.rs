@@ -1,5 +1,5 @@
 //! Enum set types (D228, `docs/language-reference/src/items/enums.md#enum-sets`): `A | B` and `A & B` over enums
-//! without payloads, their aliases, widening, error types of functions, raising and matching through sets.
+//! without payloads, union enums of them, widening, error types of functions, raising and matching through sets.
 
 use super::*;
 
@@ -7,7 +7,7 @@ use super::*;
 const ENUMS: &str = "@copy enum ParseErr(Empty, BadDigit)\n\
                      @copy enum RangeErr(TooBig, TooSmall)\n\
                      @copy enum Twice(Empty)\n\
-                     use ParseErr | RangeErr as NumErr\n";
+                     enum NumErr = ParseErr | RangeErr\n";
 
 fn with_enums(rest: &str) -> String {
     format!("{ENUMS}{rest}")
@@ -101,7 +101,7 @@ fn same_named_variants_are_written_through_their_enums() {
     // through an alias: unambiguous names only
     ok(&with_enums("u8 main() { NumErr e = NumErr::TooBig; 0 }"));
     err(
-        &with_enums("use ParseErr | Twice as Both\nu8 main() { Both e = Both::Empty; 0 }"),
+        &with_enums("enum Both = ParseErr | Twice\nu8 main() { Both e = Both::Empty; 0 }"),
         "`Both::Empty` is ambiguous: write one of `ParseErr::Empty`, `Twice::Empty`",
     );
 }
@@ -141,7 +141,7 @@ fn error_types_widen_through_function_pointers_and_trait_impls() {
 /// larger set works between such sets, not from a set of variant ids.
 #[test]
 fn sets_of_enums_with_payloads_hold_values() {
-    let src = format!("{ENUMS}@copy enum P(At(u32 n), End)\n@copy enum Q(Closed)\nuse P | Q as PQ\n");
+    let src = format!("{ENUMS}@copy enum P(At(u32 n), End)\n@copy enum Q(Closed)\nenum PQ = P | Q\n");
     ok(&format!("{src}u8 f(PQ e) {{ match e {{ P::At(n) => 1, P::End => 2, Q::Closed => 3 }} }}\n\
                  u32 g(u32 x) !PQ {{ if x == 0 {{ oof::At(1) }}\n if x == 1 {{ oof::Closed }}\n x }}\n\
                  u8 main() {{ PQ a = P::At(3)\n PQ | RangeErr b = a\n 0 }}"));

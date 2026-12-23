@@ -1364,14 +1364,14 @@ fn errset_declarations_are_removed() {
     let src = "pub errset IoErr ( NotFound, Denied, )\nu8 main() { 0 }";
     let (module, errors) = parse_module(src);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].msg, "`errset` declarations were removed: declare an enum or a set alias");
+    assert_eq!(errors[0].msg, "`errset` declarations were removed: declare an enum or a union enum");
     assert_eq!(errors[0].fixes[0].apply(src), "@copy pub enum IoErr ( NotFound, Denied, )\nu8 main() { 0 }");
     let ItemKind::Enum(e) = &module.items[0].kind else { panic!() };
     assert!(module.items[0].is_pub && e.copy.is_some() && e.variants.len() == 2);
     let src = "errset App = IoErr | geo::ParseErr;\nu8 main() { 0 }";
     let (module, errors) = parse_module(src);
-    assert_eq!(errors[0].fixes[0].apply(src), "use IoErr | geo::ParseErr as App;\nu8 main() { 0 }");
-    let ItemKind::Alias(a) = &module.items[0].kind else { panic!() };
+    assert_eq!(errors[0].fixes[0].apply(src), "enum App = IoErr | geo::ParseErr;\nu8 main() { 0 }");
+    let ItemKind::UnionEnum(a) = &module.items[0].kind else { panic!() };
     assert_eq!((a.name.name.as_str(), ty_str(&a.target).as_str()), ("App", "IoErr | geo::ParseErr"));
     // `errset` is an ordinary name otherwise
     let ItemKind::Fn(f) = only_item("u32 errset(u32 errset) { errset }").kind else { panic!() };

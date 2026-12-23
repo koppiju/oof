@@ -36,7 +36,7 @@ enum List[T](Cons(T, ?*List[T]), Nil)
 
 @copy enum IoErr( NOT_FOUND, DENIED, BROKEN_PIPE )
 @copy enum ParseErr( BAD_TOKEN, UNEXPECTED_EOF, )
-use IoErr | ParseErr as AppErr
+enum AppErr = IoErr | ParseErr
 
 u32 MAX_USERS = 1_000;
 pub f64 TAU = 6.283185307179586;

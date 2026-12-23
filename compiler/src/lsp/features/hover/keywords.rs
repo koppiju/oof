@@ -471,8 +471,9 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "A | B | A & B",
         "An enum set type: the variants of both enums (`|`) or of both sets (`&`), usually as an error type \
          (`!ParseErr | RangeErr`). A value of an enum converts to a set that contains it; `match` tells the \
-         variants apart.",
-        "u32 parse([]char s) !ParseErr | RangeErr { .. }\nuse ParseErr | RangeErr as NumErr",
+         variants apart. `enum NumErr = ParseErr | RangeErr` declares a union enum, a new enum with the variants of \
+         both.",
+        "u32 parse([]char s) !ParseErr | RangeErr { .. }\nenum NumErr = ParseErr | RangeErr",
         "language-reference/src/items/enums.md#enum-sets",
         "since 0.0.9",
     ),
