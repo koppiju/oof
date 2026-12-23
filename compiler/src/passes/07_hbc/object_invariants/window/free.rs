@@ -80,7 +80,7 @@ impl Window<'_> {
 
     /// Whether `p` holds no object of struct `t`: every field through which it may hold one is `none`, or a struct
     /// of which the same is true.
-    fn holds_no(&self, st: &State, p: Sym, t: TyId) -> bool {
+    pub(super) fn holds_no(&self, st: &State, p: Sym, t: TyId) -> bool {
         let ty = st.objs[p].ty;
         (0..field_count(self.rel, ty)).all(|i| {
             let held = field_ty(self.rel, ty, i).and_then(|f| super::super::held_in(self.rel, f));
@@ -182,7 +182,20 @@ impl<'r> Exec<'_, 'r> {
                     && target.is_some_and(|t| held == t || inv.may_hold(held, t))
             })
             .collect();
-        if concerned.is_empty() {
+        // (an `ElemOwned` invariant asks about what leaves its holder too)
+        let indexed: Vec<Candidate> = inv
+            .indexes
+            .fields
+            .iter()
+            .filter(|f| {
+                let s = f.field.strukt;
+                inv.contains(&Candidate::ElemOwned(f.field))
+                    && (above == s || inv.may_hold(s, above))
+                    && (held == f.target || inv.may_hold(held, f.target))
+            })
+            .map(|f| Candidate::ElemOwned(f.field))
+            .collect();
+        if concerned.is_empty() && indexed.is_empty() {
             return Ok(());
         }
         // the links of the holders above `q` are named before what they may point to moves
@@ -213,7 +226,10 @@ impl<'r> Exec<'_, 'r> {
                 let optional = field_ty(rel, above, i).is_some_and(|t| is_optional(rel, t));
                 return self.split_pointer(slot, held, optional);
             }
-            _ => self.st.violated.extend(concerned.into_iter().map(Candidate::OwnedOrFree)),
+            _ => {
+                self.st.violated.extend(concerned.into_iter().map(Candidate::OwnedOrFree));
+                self.st.violated.extend(indexed);
+            }
         }
         Ok(())
     }

@@ -1,0 +1,124 @@
+//@ panic: runtime check L0001 in Cache::evict failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: a link is stored in a bucket its key is not placed in (`ElemPlaced`): `remove` searches the bucket of the key, finds nothing, and `evict` destroys the entry while its link is in the other bucket.
+use std.io
+
+struct Entry(i64 key, i64 value, ?*mut Entry next, ?&mut Entry prev)
+
+struct Cache([[&mut Entry]] buckets, ?*mut Entry head, ?&mut Entry tail, usize len, usize capacity)
+
+impl Cache {
+    Self with_capacity(usize capacity) {
+        mut buckets := new [[&mut Entry]]
+        for _ in 0..capacity + 1 { buckets.push(new [&mut Entry]) }
+        Cache(buckets, none, none, 0, capacity)
+    }
+
+    usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
+
+    ?&mut Entry .lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)][..] {
+            if e.key == key { return e }
+        }
+        none
+    }
+
+    ?&mut Entry mut.unindex(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return this.buckets[b].swap_remove(i) }
+        }
+        none
+    }
+
+    ?*mut Entry mut.detach(&mut Entry e) {
+        mut rest := e.next
+        if some(r) = &mut rest { r.prev = e.prev } else { this.tail = e.prev }
+        mut ?*mut Entry owner = none
+        if some(p) = e.prev {
+            owner = p.next
+            p.next = rest
+        } else {
+            owner = this.head
+            this.head = rest
+        }
+        e.prev = none
+        owner
+    }
+
+    u0 mut.attach_front(*mut Entry e) {
+        e.next = this.head
+        if some(h) = &mut e.next { h.prev = &mut *e } else { this.tail = &mut *e }
+        this.head = e
+    }
+
+    u0 mut.evict() {
+        t := this.tail else return
+        key := t.key
+        discard this.unindex(key)
+        discard this.detach(t)
+        this.len -= 1
+    }
+
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.lookup(key) {
+            e.value = value
+            return
+        }
+        if this.len == this.capacity { this.evict() }
+        entry := new Entry(key, value, none, none)
+        b := this.bucket_of(key)
+        this.buckets[b].push(&mut *entry)
+        this.attach_front(entry)
+        this.len += 1
+    }
+
+    u1 mut.remove(i64 key) {
+        e := this.unindex(key) else return false
+        discard this.detach(e)
+        this.len -= 1
+        true
+    }
+
+    u0 mut.clear() {
+        for b in 0..this.buckets.len { this.buckets[b] = new [&mut Entry] }
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+
+    i64 .sum() {
+        mut i64 s = 0
+        mut ?&Entry cur = this.head
+        while some(e) = cur {
+            s = s * 10 + e.key
+            cur = e.next
+        }
+        s
+    }
+
+    u0 mut.touch(i64 key) {
+        e := this.lookup(key) else return
+        if some(owner) = this.detach(e) { this.attach_front(owner) }
+    }
+
+    // BROKEN: the link goes into the bucket after the key's own
+    u0 mut.put_next_bucket(i64 key) {
+        entry := new Entry(key, 0, none, none)
+        b := (this.bucket_of(key) + 1) % this.buckets.len
+        this.buckets[b].push(&mut *entry)
+        this.attach_front(entry)
+        this.len += 1
+    }
+
+}
+
+u8 main() {
+    mut c := Cache::with_capacity(4)
+    c.put_next_bucket(1)
+    c.put(2, 20)
+    io::println(f"{c.len} {c.sum()}")
+    discard c.remove(1)
+    c.evict()
+    io::println(f"{c.len} {c.sum()}")
+    0
+}

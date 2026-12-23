@@ -31,7 +31,7 @@ impl<'r> Exec<'_, 'r> {
                 _ => {}
             },
             Loc::Obj(o) => self.kill(o),
-            Loc::Unmodeled | Loc::Elem(_) => {}
+            Loc::Unmodeled | Loc::Elem(_) | Loc::Ix(..) => {}
         }
     }
 
@@ -136,6 +136,8 @@ impl<'r> Exec<'_, 'r> {
                     Some(V::Ptr(c)) if owner => members.push(c),
                     Some(V::Agg(c)) => members.push(c),
                     Some(V::None) => {}
+                    // an index field owns arrays of links, into which no link class points
+                    Some(V::Ix(_)) => {}
                     // the elements of an array of owners
                     Some(V::Buf(k)) => {
                         let buf = &st.bufs[k];
@@ -190,7 +192,18 @@ impl<'r> Exec<'_, 'r> {
                 return Err(None);
             }
             for class in inv.links.fields.get(r).map_or(&[][..], Vec::as_slice) {
-                owners.extend(self.bounded(*class, *r, &group)?);
+                let bound = self.bounded(*class, *r, &group);
+                if bound.is_err() && super::super::trace() == Some(3) {
+                    eprintln!("-- the links of {} may point into the group", super::super::field_name(rel, *class));
+                }
+                owners.extend(bound?);
+            }
+            for k in inv.indexes.linking_into(*r) {
+                let bound = self.bounded_index(k, &group);
+                if bound.is_err() && super::super::trace() == Some(3) {
+                    eprintln!("-- the links of index field {k} may point into the group");
+                }
+                bound?;
             }
         }
         Ok(Premises { roots: root_types, locals, owners })
@@ -342,7 +355,7 @@ impl<'r> Exec<'_, 'r> {
     fn owns_linked(&self, t: TyId, root_types: &BTreeSet<TyId>) -> bool {
         let (rel, links) = (self.w.rel, &self.w.inv.links);
         let owned = rel.heap_roots_of_value(t);
-        let linked = |r: &TyId| links.wild.set.contains(r) || links.fields.contains_key(r);
+        let linked = |r: &TyId| links.wild.set.contains(r) || links.fields.contains_key(r) || self.w.inv.indexes.linking_into(*r).next().is_some();
         owned.all || links.wild.all || owned.set.iter().any(|r| linked(r) || !root_types.contains(r))
     }
 

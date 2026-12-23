@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Candidate, Candidates, Fact, FieldIs, FieldRef, Rel, View};
+use super::{Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, View};
 use crate::datastructures::ir::mir::Local;
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyId;
 
@@ -35,12 +36,89 @@ pub(super) enum V {
     /// a scalar the path has named ([`Nums`]): the value of a scalar field or variable, which the path may know to
     /// be equal to or different from other named scalars
     Num(u32),
+    /// the value of an index field (index into [`State::ixs`]): it stays with its holder
+    Ix(usize),
+    /// a link to a bucket of the index (or to the array of a flat index), or a read-only slice of all of it
+    Bucket(usize, Bkt),
 }
 
 impl V {
     /// Whether the value is known not to be `none`.
     pub(super) fn is_some(self) -> bool {
-        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_))
+        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..))
+    }
+}
+
+/// A bucket of an index ([`Ix`]): the scalar that is its position in the array of buckets, or `None` for the one
+/// array of a flat index.
+pub(super) type Bkt = Option<u32>;
+
+/// What the path knows about the index field of a named object ([`super::index`]): the elements it has read, the
+/// links stored and taken out in this window, and facts about keys. The elements it had at the start of the window
+/// satisfy the invariants of the field that are assumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Ix {
+    /// the index field ([`super::index::Indexes::fields`])
+    pub field: usize,
+    pub holder: Sym,
+    /// the elements at the start of the window may still be there: the holder existed at the start (a new holder,
+    /// or one whose buckets were all emptied, has the stored links only)
+    pub from_start: bool,
+    /// `(bucket, position, object)`: elements the path has read, as long as their bucket keeps its order
+    pub reads: Vec<(Bkt, u32, Sym)>,
+    /// the links stored in this window
+    pub added: Vec<IxAdd>,
+    /// `(bucket, object)`: the links taken out in this window
+    pub removed: Vec<(Bkt, Sym)>,
+    /// the buckets replaced by empty arrays in this window (a flat index: `None`, the whole array)
+    pub emptied: Vec<Bkt>,
+    /// every bucket at a position below this scalar is empty (a loop that empties the buckets in order)
+    pub emptied_below: Option<u32>,
+    /// `(key field, key, bucket)`: no element of the bucket (`None`: of the whole index) links to an object whose
+    /// key field holds `key`
+    pub absent: Vec<(u32, u32, Bkt)>,
+    /// `(bucket, counter, key field, key)`: no element of the bucket at a position below `counter` links to an
+    /// object whose key field holds `key` (a search loop)
+    pub scanned: Vec<(Bkt, u32, u32, u32)>,
+    /// `(bucket, length)`: the number of elements of a bucket, while it is unchanged
+    pub lens: Vec<(Bkt, u32)>,
+    /// (nested) the number of buckets, which never changes
+    pub outer: Option<u32>,
+    /// the index was written in a way the state does not follow
+    pub tainted: bool,
+}
+
+/// A link stored into an index in the current window ([`Ix::added`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct IxAdd {
+    pub bucket: Bkt,
+    pub obj: Sym,
+    /// the placement functions of the field ([`super::Candidate::ElemPlaced`]) that put the key of `obj` into this
+    /// bucket
+    pub placed: Vec<DefId>,
+    /// the key fields ([`super::Candidate::ElemDistinct`]) whose value in `obj` no other element of the bucket had
+    /// when the link was stored
+    pub fresh: Vec<u32>,
+}
+
+impl Ix {
+    /// The index of a holder: `from_start` if it existed at the start of the window.
+    pub(super) fn new(field: usize, holder: Sym, from_start: bool) -> Ix {
+        Ix {
+            field,
+            holder,
+            from_start,
+            reads: Vec::new(),
+            added: Vec::new(),
+            removed: Vec::new(),
+            emptied: Vec::new(),
+            emptied_below: None,
+            absent: Vec::new(),
+            scanned: Vec::new(),
+            lens: Vec::new(),
+            outer: None,
+            tainted: false,
+        }
     }
 }
 
@@ -116,6 +194,23 @@ pub(super) struct Nums {
     differ: BTreeSet<(u32, u32)>,
     /// the classes with a known value
     constant: BTreeMap<u32, u128>,
+    /// `(operation, arguments, result)`: scalars that are terms of other scalars. Terms of equal arguments are
+    /// equal ([`Nums::close`])
+    terms: Vec<(Op, Vec<u32>, u32)>,
+    /// pairs of classes `(a, b)` with `a < b`
+    less: BTreeSet<(u32, u32)>,
+    /// pairs of classes `(a, b)` with `a >= b`
+    not_less: BTreeSet<(u32, u32)>,
+}
+
+/// An operation whose result the path names as a term of its arguments ([`Nums::term`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum Op {
+    /// `a + 1`
+    Succ,
+    /// the result of a stable function ([`super::index::Indexes::stable`]); an object argument is the scalar
+    /// [`State::ident`] stands for
+    Call(DefId),
 }
 
 impl Nums {
@@ -133,6 +228,11 @@ impl Nums {
         let n = self.fresh();
         self.constant.insert(n, value);
         n
+    }
+
+    /// Whether the scalar is known to have the value.
+    pub(super) fn is(&self, n: u32, value: u128) -> bool {
+        self.constant.get(&self.class(n)) == Some(&value)
     }
 
     fn class(&self, mut n: u32) -> u32 {
@@ -166,6 +266,94 @@ impl Nums {
                 if let Some(value) = self.constant.remove(&b) {
                     self.constant.insert(a, value);
                 }
+                self.close()
+            }
+        }
+    }
+
+    /// Makes terms of equal arguments equal (congruence), and checks the order facts. `false` if that contradicts
+    /// what is known.
+    fn close(&mut self) -> bool {
+        loop {
+            let mut merge = None;
+            'find: for (i, (op, args, r)) in self.terms.iter().enumerate() {
+                for (op2, args2, r2) in &self.terms[..i] {
+                    let same = op == op2 && args.len() == args2.len() && args.iter().zip(args2).all(|(x, y)| self.class(*x) == self.class(*y));
+                    if same && self.class(*r) != self.class(*r2) {
+                        merge = Some((*r, *r2));
+                        break 'find;
+                    }
+                }
+            }
+            match merge {
+                Some((a, b)) => match self.equal(a, b) {
+                    Some(false) => return false,
+                    _ => {
+                        let (a, b) = (self.class(a), self.class(b));
+                        self.parent[b as usize] = a;
+                        if let Some(value) = self.constant.remove(&b) {
+                            self.constant.insert(a, value);
+                        }
+                    }
+                },
+                None => break,
+            }
+        }
+        // (a scalar is not below itself)
+        let less: Vec<(u32, u32)> = self.less.iter().copied().collect();
+        !less.iter().any(|(a, b)| self.class(*a) == self.class(*b) || self.not_less.iter().any(|(x, y)| self.class(*x) == self.class(*a) && self.class(*y) == self.class(*b)))
+    }
+
+    /// The scalar that is the term `op(args)`: the one named before for equal arguments, or a new one.
+    pub(super) fn term(&mut self, op: Op, args: Vec<u32>) -> u32 {
+        if let Some(r) = self.find(op, &args) {
+            return r;
+        }
+        let r = self.fresh();
+        if op == Op::Succ
+            && let Some(value) = args.first().and_then(|a| self.constant.get(&self.class(*a)).copied())
+        {
+            self.constant.insert(r, value + 1);
+        }
+        self.terms.push((op, args, r));
+        r
+    }
+
+    /// The scalar of the term `op(args)`, if the path has named it.
+    pub(super) fn find(&self, op: Op, args: &[u32]) -> Option<u32> {
+        let same = |a: &[u32]| a.len() == args.len() && a.iter().zip(args).all(|(x, y)| self.class(*x) == self.class(*y));
+        self.terms.iter().find(|(o, a, _)| *o == op && same(a)).map(|(_, _, r)| *r)
+    }
+
+    /// The scalar `c - 1`, if the path has named `c` as `succ` of one.
+    pub(super) fn pred(&self, c: u32) -> Option<u32> {
+        let c = self.class(c);
+        self.terms.iter().find(|(o, a, r)| *o == Op::Succ && self.class(*r) == c && a.len() == 1).map(|(_, a, _)| a[0])
+    }
+
+    /// Whether `a < b`, if the path knows.
+    pub(super) fn below(&self, a: u32, b: u32) -> Option<bool> {
+        let (a, b) = (self.class(a), self.class(b));
+        let has = |set: &BTreeSet<(u32, u32)>| set.iter().any(|(x, y)| self.class(*x) == a && self.class(*y) == b);
+        if has(&self.less) {
+            return Some(true);
+        }
+        if has(&self.not_less) || a == b {
+            return Some(false);
+        }
+        match (self.constant.get(&a), self.constant.get(&b)) {
+            (Some(x), Some(y)) => Some(x < y),
+            _ => None,
+        }
+    }
+
+    /// Records whether `a < b`. `false` if the path knows otherwise.
+    pub(super) fn order(&mut self, a: u32, b: u32, below: bool) -> bool {
+        match self.below(a, b) {
+            Some(known) => known == below,
+            None => {
+                let pair = (self.class(a), self.class(b));
+                if below { self.less.insert(pair) } else { self.not_less.insert(pair) };
                 true
             }
         }
@@ -199,6 +387,14 @@ pub(super) enum Carried {
     /// no object holds the object the (owner) local points to, and the only objects whose link of the class may
     /// point to it are those the given locals denote
     LinkedFrom(Local, FieldRef, Vec<Local>),
+    /// a fact about an index ([`IxFact::Absent`]) that the call cannot have changed
+    Ix(IxFact),
+    /// the two (link) locals point to the same object: the copy of a callee that is executed through names it
+    /// again in its own parameter
+    Same(Local, Local),
+    /// `(obj, field, target)`: the pointer field of the object `obj` denotes points to the object the local `target`
+    /// points to (the tail of a list is the entry a variable holds)
+    FieldPtr(Local, u32, Local),
 }
 
 /// Storage the state models.
@@ -293,6 +489,12 @@ pub(super) struct State {
     /// the scalars the statement being executed has named, with their slots (a statement is executed again after a
     /// case split, from the state before it)
     pub fresh_scalars: Vec<(Slot, u32)>,
+    /// the index fields of named objects the path follows ([`V::Ix`])
+    pub ixs: Vec<Ix>,
+    /// the scalar that stands for a named object as an argument of a term ([`Op::Call`])
+    pub idents: BTreeMap<Sym, u32>,
+    /// the facts about indexes the window starts with; like `assume`, until recorded
+    pub assume_ix: Vec<IxFact>,
 }
 
 impl State {
@@ -591,6 +793,21 @@ impl State {
                     When::Now => obj.init.iter().filter(unwritten).any(holds) || obj.cur.iter().any(holds),
                 }
         })
+    }
+
+    /// The scalar that stands for the object as an argument of a term.
+    pub(super) fn ident(&mut self, o: Sym) -> u32 {
+        if let Some(n) = self.idents.get(&o) {
+            return *n;
+        }
+        let n = self.nums.fresh();
+        self.idents.insert(o, n);
+        n
+    }
+
+    /// The index of field `field` (an index field, [`super::index`]) of the object, if the path follows it.
+    pub(super) fn ix_of(&self, holder: Sym, field: usize) -> Option<usize> {
+        (0..self.ixs.len()).find(|k| self.ixs[*k].holder == holder && self.ixs[*k].field == field)
     }
 
     /// A new array value.

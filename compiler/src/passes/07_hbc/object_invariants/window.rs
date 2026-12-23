@@ -17,6 +17,7 @@ mod destroy;
 mod facts;
 mod feasible;
 mod free;
+mod index;
 mod places;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -24,8 +25,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use super::state::{Buf, Kind, Slot, State, Sym, V, When, Within};
 use super::through::Through;
 use super::{
-    Candidate, Candidates, Fact, FieldIs, FieldRef, Rel, View, field_count, field_ty, is_optional, owner_fields, pointee,
+    Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, View, field_count, field_ty, is_optional, owner_fields, pointee,
 };
+use index::Part;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Const, InstrId, Local, Operand, PartialMember, Place, RETURN_PLACE, RtOpKind, Projection, Rvalue, StatementKind, TerminatorKind,
@@ -43,7 +45,7 @@ use crate::passes::mir_build::PTy;
 const MAX_STEPS: usize = 16_000;
 
 /// The same for a body with callees that are executed through: given up, it is executed again as it is.
-const MAX_STEPS_THROUGH: usize = 8_000;
+const MAX_STEPS_THROUGH: usize = 80_000;
 
 /// Why a body that exceeds the limits is given up.
 const TOO_MANY_PATHS: &str = "too many paths";
@@ -54,7 +56,7 @@ const MAX_OBJECTS: usize = 48;
 
 /// What tells two states without objects apart: the values of the locals, the locals that hold a value, those a
 /// link was taken of, and the facts still to be assumed.
-type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>, Vec<super::state::Carried>);
+type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>, (Vec<super::state::Carried>, Vec<IxFact>));
 
 /// Why a statement did not run to its end.
 enum Stop {
@@ -89,6 +91,8 @@ enum Loc {
     Obj(Sym),
     /// an element (which one is not known) of the array of owners
     Elem(usize),
+    /// a part of an index field ([`State::ixs`])
+    Ix(usize, Part),
     Unmodeled,
 }
 
@@ -112,6 +116,14 @@ pub(super) struct Outcome {
     pub exploded: bool,
     /// the body was given up, for whatever reason
     pub given_up: bool,
+    /// what every path has shown about the destruction checks in copies of callees that have no window of their
+    /// own ([`Through::copied_from`])
+    pub copied: Vec<(InstrId, Proof)>,
+    /// the candidates that fail only at sync points before calls of callees that every call executes through,
+    /// with those callees ([`Candidates::windowless`])
+    pub windowless: Vec<(Candidate, crate::datastructures::types::def::DefId)>,
+    /// a candidate failed at such a sync point (whether or not it fails elsewhere too)
+    pub rescuable: bool,
 }
 
 /// What a body does not establish at or behind a loop head that is seen through a [`View`]: the failure may be
@@ -180,6 +192,10 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         rel,
         body,
         calls: &through.calls,
+        copied_from: &through.copied_from,
+        current: std::cell::Cell::new(0),
+        copied: BTreeMap::new(),
+        windowless: BTreeMap::new(),
         inv,
         failed: BTreeMap::new(),
         failed_at: BTreeMap::new(),
@@ -197,11 +213,16 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         views: window.viewed_views.into_iter().collect(),
         candidates: window.viewed_candidates.into_iter().collect(),
     };
+    let rescuable = !window.windowless.is_empty();
+    let windowless = window.windowless.iter().filter(|(c, _)| !window.failed.contains_key(c)).flat_map(|(c, fs)| fs.iter().map(move |f| (*c, *f))).collect();
     let mut out = Outcome {
         failed: window.failed.into_iter().collect(),
         failed_at: window.failed_at.into_iter().collect(),
         failed_facts: window.failed_facts.into_iter().collect(),
         viewed,
+        copied: window.copied.into_iter().collect(),
+        windowless,
+        rescuable,
         ..Outcome::default()
     };
     for (id, proof) in window.proofs {
@@ -220,6 +241,15 @@ struct Window<'r> {
     body: &'r Body,
     /// the calls that are executed through, by their block: the first block of the copy
     calls: &'r BTreeMap<usize, usize>,
+    /// the function each block of a copy is a block of ([`Through::copied_from`])
+    copied_from: &'r [Option<crate::datastructures::types::def::DefId>],
+    /// the block whose statement is executed
+    current: std::cell::Cell<usize>,
+    /// the destruction checks executed in copies of callees without a window of their own, joined over the paths
+    copied: BTreeMap<InstrId, Proof>,
+    /// the candidates that fail at the sync point before a call of a callee that every call executes through,
+    /// with those callees: the callees could do without a window of their own ([`Candidates::windowless`])
+    windowless: BTreeMap<Candidate, BTreeSet<crate::datastructures::types::def::DefId>>,
     inv: &'r Candidates,
     failed: BTreeMap<Candidate, String>,
     failed_at: BTreeMap<Candidate, Span>,
@@ -262,6 +292,7 @@ impl Window<'_> {
                 continue;
             }
             let bb = &body.blocks[b];
+            self.current.set(b);
             let retry = |states: Vec<State>, arrives: bool| states.into_iter().map(move |s| (b, i, arrives, s));
             if arrives {
                 if heads[b] {
@@ -275,9 +306,10 @@ impl Window<'_> {
                         None => Ok(true),
                     };
                     let fields = self.inv.contracts.fields_at_head(body.owner, b);
-                    let proven = entered.and_then(|ok| Ok((ok, exec.prove(&facts)?, exec.prove_fields(&fields)?)));
-                    let (seen_as, failed, failed_fields) = match proven {
-                        Ok((true, failed, failed_fields)) => (exec.done().0, failed, failed_fields),
+                    let ix_facts = self.inv.contracts.ix_at_head(body.owner, b);
+                    let proven = entered.and_then(|ok| Ok((ok, exec.prove(&facts)?, exec.prove_fields(&fields)?, exec.prove_ix(&ix_facts)?)));
+                    let (seen_as, failed, failed_fields, failed_ix) = match proven {
+                        Ok((true, failed, failed_fields, failed_ix)) => (exec.done().0, failed, failed_fields, failed_ix),
                         Ok((false, ..)) => {
                             // the path ends here: the view is dropped before anything behind it is judged
                             if super::trace().is_some() {
@@ -302,6 +334,12 @@ impl Window<'_> {
                         }
                         self.fail_fact(Fact::HeadField(body.owner, b, r), &st);
                     }
+                    for r in failed_ix {
+                        if super::trace() == Some(4) {
+                            eprintln!("-- {r:?} fails at the loop head {b}\n{seen_as:#?}");
+                        }
+                        self.fail_fact(Fact::HeadIx(body.owner, b, r), &st);
+                    }
                     let viewed = view.map(|v| Fact::View(body.owner, b, v)).or(st.viewed);
                     // (a value that was passed to the window and is not named yet is not judged here)
                     let mut seen_as = seen_as;
@@ -314,6 +352,7 @@ impl Window<'_> {
                     st = st.next_window(self.body.locals.len());
                     st.assume = facts;
                     st.assume_fields = fields;
+                    st.assume_ix = ix_facts;
                     st.assume_view = view;
                     st.viewed = viewed;
                 }
@@ -329,7 +368,7 @@ impl Window<'_> {
                     st.assume_view,
                     st.viewed,
                     st.assume_transit.clone(),
-                    st.assume_carried.clone(),
+                    (st.assume_carried.clone(), st.assume_ix.clone()),
                 );
                 if st.objs.is_empty() && !seen.insert((b, blank)) {
                     continue;
@@ -339,7 +378,8 @@ impl Window<'_> {
                 || !st.assume_none.is_empty()
                 || !st.assume_fields.is_empty()
                 || !st.assume_transit.is_empty()
-                || !st.assume_carried.is_empty();
+                || !st.assume_carried.is_empty()
+                || !st.assume_ix.is_empty();
             if pending || st.assume_view.is_some() {
                 // what is assumed at the start of the window
                 let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
@@ -408,9 +448,17 @@ impl Window<'_> {
         }
     }
 
+    /// Whether the destruction checks of the block being executed are judged in this body: it is a block of the
+    /// body, or of a copy of a callee that has no window of its own.
+    fn judges_checks(&self) -> bool {
+        self.copied_from.get(self.current.get()).copied().flatten().is_none_or(|g| self.inv.windowless.contains(&g))
+    }
+
     /// Joins what a path has shown about the destruction check `id` with what the other paths have.
     fn record(&mut self, id: InstrId, proof: Proof) {
-        let joined = match (self.proofs.remove(&id), proof) {
+        let copied = self.copied_from.get(self.current.get()).copied().flatten().is_some();
+        let proofs = if copied { &mut self.copied } else { &mut self.proofs };
+        let joined = match (proofs.remove(&id), proof) {
             (None, p) => p,
             (Some(Ok(mut a)), Ok(b)) => {
                 a.roots.extend(b.roots);
@@ -421,7 +469,7 @@ impl Window<'_> {
             (Some(Err(a)), Err(b)) => Err(a.or(b)),
             (Some(Err(h)), Ok(_)) | (Some(Ok(_)), Err(h)) => Err(h),
         };
-        self.proofs.insert(id, joined);
+        proofs.insert(id, joined);
     }
 
     /// The states after the terminator of block `b`, with the blocks they continue in.
@@ -445,6 +493,18 @@ impl Window<'_> {
                 targets.iter().map(|(_, t)| *t).chain([*otherwise]).map(|t| to(t, st)).collect()
             }
             TerminatorKind::Call { callee, args, destination, target, .. } => {
+                let span = Some(self.body.blocks[b].terminator.origin.span);
+                // an operation on an index, and a call of a stable function, are statements of the window
+                if let Some(next) = self.index_call(st, callee, args, destination, span)? {
+                    return Ok(vec![(target.0 as usize, next)]);
+                }
+                // a call that is executed through, of a function every call of which is: the window goes on in the
+                // copy, which is all there is of the callee ([`Candidates::inlined`])
+                if let (Callee::Fn(f), Some(copy)) = (callee, self.calls.get(&b))
+                    && self.inv.windowless.contains(f)
+                {
+                    return Ok(vec![(*copy, st.clone())]);
+                }
                 // an operation on an array of owners runs no code of the program: it is a statement of the window
                 if let Callee::Intrinsic { kind, .. } = callee
                     && self.array_op(*kind, args)
@@ -466,12 +526,14 @@ impl Window<'_> {
                     let mut after = Vec::new();
                     let mut after_none = Vec::new();
                     let mut carried = Vec::new();
+                    let mut after_ix = Vec::new();
+                    let stable = self.stable_locals(st, args, destination);
                     if let Callee::Fn(f) = callee
                         && !self.calls.contains_key(&b)
                     {
                         let result = destination.whole_local();
-                        let stable = self.stable_locals(st, args, destination);
                         carried = self.carried(st, *f, &stable);
+                        carried.extend(self.carried_ix(st, *f, &stable));
                         if let Some(result) = result {
                             carried.extend(self.carried_result(st, *f, args, result, &stable));
                         }
@@ -497,6 +559,9 @@ impl Window<'_> {
                             .into_iter()
                             .map(|param| (param, arg(param).and_then(|a| exec.stable(a, args))))
                             .collect();
+                        if !self.calls.contains_key(&b) {
+                            after_ix = self.ix_after_call(st, *f, args, destination, &stable, &mut exec);
+                        }
                         // the fields that are `none` in what is passed
                         let mut not_none = Vec::new();
                         for (param, g) in self.inv.contracts.none_at_entry(*f) {
@@ -516,14 +581,29 @@ impl Window<'_> {
                             after.extend(holders.iter().filter_map(|(_, l)| Some(Rel { below: dest, holder: (*l)? })));
                             after_none.extend(self.inv.contracts.none_at_return(*f).into_iter().map(|g| (dest, g)));
                         }
+
                     }
                     // (the arguments that are moved into the call are passed on)
                     let passed = args.iter().filter_map(|a| match a {
                         Operand::Move(p) => p.whole_local().and_then(|l| st.locals.get(&l)),
                         _ => None,
                     });
-                    let transit_out = passed.filter_map(|v| match v { V::Ptr(o) | V::Agg(o) => Some(*o), _ => None }).collect();
-                    self.sync(&State { transit_out, ..st.clone() }, "before a call");
+                    let transit_out: Vec<Sym> = passed.filter_map(|v| match v { V::Ptr(o) | V::Agg(o) => Some(*o), _ => None }).collect();
+                    // (a callee every call of which is executed through may do without a window of its own instead)
+                    let callee_fn = match callee {
+                        Callee::Fn(f) if self.calls.contains_key(&b) && self.inv.inlined.contains(f) => Some(*f),
+                        _ => None,
+                    };
+                    let at_call = State { transit_out, ..st.clone() };
+                    match callee_fn {
+                        Some(f) if at_call.viewed.is_none() && self.inv.rescue => self.sync_or_rescue(&at_call, f),
+                        Some(f) if at_call.viewed.is_none() => {
+                            // (noted, so that the fixpoint is solved again with windowless callees)
+                            self.sync_or_rescue(&at_call, f);
+                            self.sync(&at_call, "before a call");
+                        }
+                        _ => self.sync(&at_call, "before a call"),
+                    }
                     // a call that is executed through: the state lives on in the copy of the callee
                     if let Some(copy) = self.calls.get(&b) {
                         return Ok(vec![(*copy, st.clone())]);
@@ -552,6 +632,7 @@ impl Window<'_> {
                     next.assume = after;
                     next.assume_none = after_none;
                     next.assume_carried = carried;
+                    next.assume_ix = after_ix;
                     next
                 };
                 let mut exec = Exec { w: self, pre: &before, st: before.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
@@ -607,6 +688,13 @@ impl Window<'_> {
                         not_none.push(Fact::ReturnLinked(self.body.owner, class, holder));
                     }
                 }
+                let ix_facts = self.inv.contracts.ix_at_return(self.body.owner);
+                for fact in exec.prove_ix(&ix_facts)? {
+                    if super::trace() == Some(4) {
+                        eprintln!("-- {fact:?} fails at a return of {}\n{:#?}", self.rel.tcx.program.def(self.body.owner).name, exec.st);
+                    }
+                    not_none.push(Fact::ReturnIx(self.body.owner, fact));
+                }
                 for r in failed {
                     self.fail_fact(Fact::Return(self.body.owner, r.holder), st);
                 }
@@ -628,6 +716,19 @@ impl Window<'_> {
     fn passes_detached(&self, l: Local) -> bool {
         let ty = self.body.locals[l.0 as usize].ty;
         self.inv.detached.iter().any(|s| super::holds_plainly(self.rel, ty, *s))
+    }
+
+    /// The sync point before a call of `f`, which every caller executes through: a candidate that fails here is
+    /// recorded as one that `f` could save by having no window of its own ([`Candidates::windowless`]), unless it
+    /// fails elsewhere too.
+    fn sync_or_rescue(&mut self, st: &State, f: crate::datastructures::types::def::DefId) {
+        let mut st = st.clone();
+        self.sharpen(&mut st);
+        let violated: Vec<Candidate> = st.violated.clone();
+        let broken: Vec<Candidate> = self.inv.set.iter().filter(|c| violated.contains(c) || self.broken(&st, c).is_some()).copied().collect();
+        for c in broken {
+            self.windowless.entry(c).or_default().insert(f);
+        }
     }
 
     /// The end of a window: records the candidates that some named object does not satisfy. Behind a view
@@ -737,7 +838,9 @@ impl<'r> Exec<'_, 'r> {
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
                 let places = destroyed_places(st).map_or(&[][..], |(places, _)| places);
                 let at = places.iter().map(|p| self.resolve(p)).collect::<Res<Vec<_>>>()?;
-                if let StatementKind::DestroyGroup { check: Some(id), partial, .. } = st {
+                if let StatementKind::DestroyGroup { check: Some(id), partial, .. } = st
+                    && self.w.judges_checks()
+                {
                     // a destroyed struct variable is an object, also if nothing has named it yet
                     for (loc, ty) in &at {
                         if let (Loc::Slot(Slot::Local(_)), Some(t)) = (*loc, self.struct_ty(*ty)) {
@@ -767,7 +870,7 @@ impl<'r> Exec<'_, 'r> {
                     };
                     self.retry_with_wanted(&proof)?;
                     if proof.is_err() && super::trace() == Some(3) {
-                        eprintln!("-- no proof for {id} at {at:?}: {proof:?}\n{:#?}", self.st);
+                        eprintln!("-- no proof for {id} in {} at {at:?}: {proof:?}\n{:#?}", self.w.rel.tcx.program.def(self.w.body.owner).name, self.st);
                     }
                     self.proofs.push((*id, proof));
                 }
@@ -777,7 +880,7 @@ impl<'r> Exec<'_, 'r> {
                 Ok(())
             }
             // a value is moved out of an object: links into the object would dangle
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckUnlinked { .. }) && op.test.is_none() => {
+            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckUnlinked { .. }) && op.test.is_none() && self.w.judges_checks() => {
                 let RtOpKind::CheckUnlinked { place } = &op.kind else { unreachable!() };
                 let at = self.resolve(place)?;
                 self.sharpen();
@@ -802,6 +905,8 @@ impl<'r> Exec<'_, 'r> {
         let (place, moved) = match o {
             Operand::Const(Const::None { .. }) => return Ok(V::None),
             Operand::Const(Const::Bool(b)) => return Ok(V::Bool(*b)),
+            // (an integer is a named scalar)
+            Operand::Const(Const::Int { value, .. }) => return Ok(V::Num(self.st.nums.constant(*value))),
             Operand::Const(_) => return Ok(V::Unknown),
             Operand::Copy(p) => (p, false),
             Operand::Move(p) => (p, true),
@@ -810,6 +915,18 @@ impl<'r> Exec<'_, 'r> {
         let (loc, ty) = self.resolve(place)?;
         let owned = matches!(ty, PTy::Ty(t) if self.is_owner(t) || matches!(rel.kind(t), TyKind::Struct { .. }));
         let v = match (loc, ty) {
+            // an element of an index is a link; a bucket is moved out only to be destroyed ([`super::index`])
+            (Loc::Ix(x, Part::Elem(b, pos)), _) if !moved => V::Ptr(self.read_elem(x, b, pos)?),
+            (Loc::Ix(x, Part::Bucket(b)), _) if moved => {
+                self.ix_empty(x, b);
+                V::Unknown
+            }
+            (Loc::Ix(x, _), _) => {
+                if moved {
+                    self.st.ixs[x].tainted = true;
+                }
+                V::Unknown
+            }
             (Loc::Obj(o), _) if moved => V::Agg(o),
             (Loc::Elem(k), _) => match self.elem(k, moved, false)? {
                 Some(e) => V::Ptr(e),
@@ -924,6 +1041,32 @@ impl<'r> Exec<'_, 'r> {
                     None => V::Unknown,
                 }
             }
+            // a slice of a bucket of an index, and its length
+            Rvalue::SliceOf { place, .. } if self.w.place_reaches_index(place) => {
+                for o in rv.operands() {
+                    self.operand(o)?;
+                }
+                match self.resolve(place)?.0 {
+                    Loc::Ix(x, Part::Bucket(b)) => V::Bucket(x, b),
+                    _ => V::Unknown,
+                }
+            }
+            Rvalue::Len(place) if self.w.place_reaches_index(place) || matches!(self.st.get(Slot::Local(place.local)), Some(V::Bucket(..))) => {
+                match self.resolve(place)?.0 {
+                    Loc::Ix(x, part @ (Part::Whole | Part::Bucket(_))) => V::Num(self.ix_len(x, part)),
+                    Loc::Slot(s) => match self.st.get(s) {
+                        Some(V::Bucket(x, b)) => V::Num(self.ix_len(x, Part::Bucket(b))),
+                        _ => V::Unknown,
+                    },
+                    _ => V::Unknown,
+                }
+            }
+            Rvalue::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), a, b) => self.order_cmp(*op, a, b)?,
+            Rvalue::Binary(BinOp::Add, a, Operand::Const(Const::Int { value: 1, .. }))
+            | Rvalue::UncheckedBinary(BinOp::Add, a, Operand::Const(Const::Int { value: 1, .. })) => match self.operand(a)? {
+                V::Num(n) => V::Num(self.st.nums.term(super::state::Op::Succ, vec![n])),
+                _ => V::Unknown,
+            },
             // a slice of an array of owners is a link to its elements
             Rvalue::SliceOf { place, .. } if self.slice_of_owners(dest) => {
                 for o in rv.operands() {
@@ -942,6 +1085,8 @@ impl<'r> Exec<'_, 'r> {
                 let (loc, ty) = self.resolve(place)?;
                 let v = match (loc, self.struct_ty(ty)) {
                     (Loc::Obj(o), _) => V::Ptr(o),
+                    (Loc::Ix(x, Part::Bucket(b)), _) => V::Bucket(x, b),
+                    (Loc::Ix(..), _) => V::Some,
                     (Loc::Elem(k), None) => V::Elem(k),
                     (Loc::Slot(_), Some(t)) => V::Ptr(self.object_at(loc, t)?),
                     (Loc::Slot(s), None) => {
@@ -966,6 +1111,11 @@ impl<'r> Exec<'_, 'r> {
                         self.note_write(ty, u32::MAX);
                         let o = self.st.add(ty, Kind::New);
                         self.st.objs[o].cur = values.into_iter().enumerate().map(|(i, v)| (i as u32, v)).collect();
+                        // (an index field is built from an array without links)
+                        for i in (0..field_count(rel, ty)).filter(|i| self.w.inv.indexes.of_field(FieldRef { strukt: ty, field: *i }).is_some()) {
+                            let v = self.new_index(o, i);
+                            self.st.objs[o].cur.insert(i, v);
+                        }
                         V::Agg(o)
                     }
                     None => {
@@ -1038,8 +1188,13 @@ impl<'r> Exec<'_, 'r> {
                 self.st.set(s, v);
             }
             Loc::Elem(k) => self.push(k, v)?,
+            // a bucket (a flat index) is replaced only by an empty array ([`super::index`])
+            Loc::Ix(x, Part::Bucket(b)) => self.ix_empty(x, b),
+            Loc::Ix(x, _) => self.st.ixs[x].tainted = true,
             Loc::Obj(o) => {
-                // the whole object is overwritten: it has the fields of the stored value
+                // the whole object is overwritten: it has the fields of the stored value (and, as the argument of a
+                // stable function, is another object: its indexes may have another number of buckets)
+                self.st.idents.remove(&o);
                 let ty = self.st.objs[o].ty;
                 for i in 0..field_count(self.rel(), ty) {
                     self.cut(o, i)?;
@@ -1048,6 +1203,16 @@ impl<'r> Exec<'_, 'r> {
                     let field = match v {
                         V::Agg(n) if n != o => self.st.val(n, i).unwrap_or(V::Unknown),
                         _ => V::Unknown,
+                    };
+                    // (the index of a new value goes with what it links to, which the object owns now; any other
+                    // index is not followed)
+                    let field = match field {
+                        V::Ix(x) if matches!(v, V::Agg(n) if self.st.objs[n].kind == Kind::New) => {
+                            self.st.ixs[x].holder = o;
+                            field
+                        }
+                        V::Ix(_) => V::Unknown,
+                        other => other,
                     };
                     self.st.objs[o].cur.insert(i, field);
                 }

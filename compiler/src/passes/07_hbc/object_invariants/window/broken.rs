@@ -242,6 +242,7 @@ impl Window<'_> {
                 None
             }
             Candidate::OwnedOrFree(f) => self.broken_free(st, f),
+            Candidate::ElemOwned(_) | Candidate::ElemPlaced { .. } | Candidate::ElemDistinct { .. } => self.broken_index(st, c),
             Candidate::Owned(f) => {
                 let owner = |ty: TyId, i: u32| self.owner(ty, i);
                 let ok = |x: Sym| match st.val(x, f.field) {
