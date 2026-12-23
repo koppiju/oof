@@ -597,6 +597,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
                      (build, check and test take --dep <name>=<dir> once per dependency; build and test link native libraries\n       \
                      with --link-lib <name> and search them in --link-search <dir>, each repeatable)\n       \
+                     oofc check-fn <file.oof> <fn> [--json] [--own] [check options]\n       \
                      oofc run <file.oof> [--interpret [--schedule-seed=<n>]] [check options] [-- <args>]\n       \
                      oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
                      oofc lsp";
@@ -813,7 +814,7 @@ fn option_value(option: &str) -> &'static str {
 }
 
 /// Parses the arguments of `oofc build` (`check_only`: of `oofc check`); on a usage error, returns the message.
-fn parse_build_args(args: &[String], check_only: bool) -> Result<Job, String> {
+pub(crate) fn parse_build_args(args: &[String], check_only: bool) -> Result<Job, String> {
     let mut file = None;
     let mut out = None;
     let mut job = Job::new(PathBuf::new(), None);
@@ -1070,7 +1071,7 @@ fn check_job(job: &Job, options: Options) -> Option<Checked> {
 }
 
 /// Prints `diags` (each once) to stderr in the style of `job`.
-fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
+pub(crate) fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
     let mut renderer = Renderer::new(program, job.color.colors(&std::io::stderr()));
     for d in unique(diags) {
         match job.style {

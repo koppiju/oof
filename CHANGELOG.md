@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `oofc check-fn <file> <fn>` (D-2026-12-21k, *since 0.2.9, preview*): everything that can go wrong in one
+  function and the functions it calls, in groups — what may panic (the checks that remain, allocations, the stack,
+  the preconditions of calls), what is assumed (`assume`, postconditions, loop invariants), what is trusted
+  (`unsafe`, foreign calls, calls through pointers, proofs by the solver), what may not halt and what waits for input
+  or other threads — each with its place, the chain of calls that reaches it, why and a hint. `--own` lists only the
+  function's body and its calls by what the callees may do; `--json` prints the result as JSON. See the compiler
+  reference, "`oofc check-fn`".
 - Compile-time evaluation, `@const` (D238, *since 0.0.17, preview*): where a constant is needed, calls with constant
   arguments are evaluated by the compiler on the MIR interpreter: array lengths and repetition counts (`[T; f(3)]`),
   values given for const parameters (`Matrix[f64, size(2)]`) and initializers of immutable integer or `char` globals.

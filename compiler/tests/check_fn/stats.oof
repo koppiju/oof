@@ -1,0 +1,13 @@
+// The program of the tests of `oofc check-fn`: `run` reaches an overflow in `step` and a division in `mean`.
+use std.io
+
+u32 step(u32 a, u32 b) => a + b
+
+u32 mean(u32 total, u32 count) => total / count
+
+u32 run(u32 n) => mean(step(n, n), n)
+
+u8 main() {
+    io::println(run(4))
+    0
+}

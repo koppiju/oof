@@ -20,7 +20,7 @@
 
 pub mod inferred;
 pub mod purity;
-mod remedies;
+pub(crate) mod remedies;
 pub(crate) mod sites;
 mod spare;
 

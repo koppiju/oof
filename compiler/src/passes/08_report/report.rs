@@ -92,10 +92,11 @@ impl Contents {
 }
 
 /// An `unsafe` context: an entry of kind *unsafe* that does not come from the instrumentation table.
-struct SourceEntry {
-    item: DefId,
-    span: Span,
-    operation: String,
+pub(crate) struct SourceEntry {
+    pub item: DefId,
+    pub span: Span,
+    /// what it is: `unsafe call to `f``, `unsafe block`
+    pub operation: String,
 }
 
 /// Builds the report of a program from what hybrid borrow checking found (`hbc`: the classified operations and the
@@ -742,7 +743,7 @@ fn bodies<'t>(program: &'t Program, typed: &'t Typed) -> impl Iterator<Item = (&
 }
 
 /// The `unsafe` contexts of all bodies (outermost ones only).
-fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
+pub(crate) fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
     let mut out = Vec::new();
     for (def, body) in bodies(program, typed) {
         let unsafes: Vec<(Span, &hir::Expr)> = body

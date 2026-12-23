@@ -5,6 +5,8 @@ oofc build <file.oof> [options]     compile the program into an executable
 oofc check <file.oof> [options]     check the program without producing an executable
 oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [options]
                                     build the program with its tests and run them (or the one named)
+oofc check-fn <file.oof> <fn> [--json] [--own] [options]
+                                    list everything that can go wrong in one function
 oofc run <file.oof> [--interpret [--schedule-seed=<n>]] [options] [-- <args>]
                                     run the program, natively or in the interpreter
 oofc lsp                            run the language server on standard input and output
@@ -74,6 +76,11 @@ no code may call them).
 
 Exit code 2 also means that `<test>` names no test, that no test has the item of `--sut` as its system under test,
 or that `--case` comes without a test.
+
+## `oofc check-fn`
+
+*Since 0.2.9 (preview).* Lists everything that can go wrong in one function and the functions it calls: see
+[`oofc check-fn`](check-fn.md).
 
 ## `oofc run`
 
@@ -155,7 +162,7 @@ Runs the language server; see [Editor support](editors.md). It takes no options.
 |---|---|
 | 0 | success (the report, if requested, was printed) |
 | 1 | the program has errors (or warnings with `--warnings=error`), the C compiler failed, or a test failed (`oofc test`) |
-| 2 | wrong usage: unknown command or option, missing file; `oofc test` with a test name that names no test |
+| 2 | wrong usage: unknown command or option, missing file; `oofc test` with a test name that names no test; `oofc check-fn` with a path that names no function |
 
 `oofc run` exits with the exit status of the program instead (134 for a panic); with `--interpret`, 125 means that
 the interpreter could not run the program (see [`oofc run`](#oofc-run)).

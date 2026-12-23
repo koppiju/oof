@@ -152,6 +152,12 @@ impl Site {
     pub fn waits_for_input(&self) -> bool {
         matches!(self.kind, Kind::InputWait | Kind::InputLoop)
     }
+
+    /// What the site is, why it is not proven, and how to prove it (D87); `callee` names the function a call site
+    /// calls.
+    pub(crate) fn explained(&self, callee: Option<&str>) -> (String, &'static str, &'static str) {
+        wording::of(self.kind, callee)
+    }
 }
 
 /// How a recursion (a cycle of the call graph: one function that calls itself, or several that call each other) is

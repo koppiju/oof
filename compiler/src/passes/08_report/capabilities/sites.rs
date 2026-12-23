@@ -64,8 +64,9 @@ pub(crate) enum SiteKind {
     Expose,
     /// a contended `lock` block (also an inner lock of `sync` storage)
     Lock,
-    /// a runtime check that the analysis kept, with the first hint of its report entry (`wording::hints`), if any
-    RuntimeCheck(Option<String>),
+    /// a runtime check that the analysis kept (the instrumentation site `id`), with the first hint of its report entry
+    /// (`wording::hints`), if any
+    RuntimeCheck { id: InstrId, hint: Option<String> },
     /// a join or cancel of a task
     Join,
     /// formatted output (`io::print`, `io::println`)
@@ -347,7 +348,8 @@ impl<'a> Sites<'a> {
             return;
         }
         let Some(e) = self.entries.get(&id) else {
-            return add(NoPanic, span, SiteKind::RuntimeCheck(None), format!("the runtime check {id} may fail"));
+            let kind = SiteKind::RuntimeCheck { id, hint: None };
+            return add(NoPanic, span, kind, format!("the runtime check {id} may fail"));
         };
         let reasons = match &e.verdict {
             Verdict::Residual(reasons) => reasons.as_slice(),
@@ -360,7 +362,7 @@ impl<'a> Sites<'a> {
             e.info.category,
             operation_text(&e.info.description)
         );
-        add(NoPanic, e.info.origin.span, SiteKind::RuntimeCheck(hint), what);
+        add(NoPanic, e.info.origin.span, SiteKind::RuntimeCheck { id, hint }, what);
     }
 
     /// The sites of a call: intrinsics that wait or allocate, the checks they perform, context starts, foreign

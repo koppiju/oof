@@ -11,7 +11,7 @@ use crate::datastructures::ir::ast::BinOp;
 const MAX_REWRITTEN: usize = 60;
 
 /// How to remove a site of kind `kind` that breaks `cap`; `code` is the source text of the site (`log.push(x)`).
-pub(super) fn of_site(cap: Capability, kind: &SiteKind, code: &str) -> String {
+pub(crate) fn of_site(cap: Capability, kind: &SiteKind, code: &str) -> String {
     match kind {
         SiteKind::Push if cap == NoPanic => try_push(code),
         SiteKind::Push | SiteKind::FallibleGrowth => {
@@ -20,7 +20,7 @@ pub(super) fn of_site(cap: Capability, kind: &SiteKind, code: &str) -> String {
                 .into()
         }
         SiteKind::Operation(check) => operation(*check),
-        SiteKind::RuntimeCheck(Some(hint)) => hint.trim_end_matches('.').into(),
+        SiteKind::RuntimeCheck { hint: Some(hint), .. } => hint.trim_end_matches('.').into(),
         SiteKind::Foreign(name) => {
             format!("declare `{name}` `{cap}` in its `extern` block if the foreign code keeps that promise")
         }
@@ -45,7 +45,7 @@ pub(super) fn of_site(cap: Capability, kind: &SiteKind, code: &str) -> String {
              runs (before the tasks start, after their futures are joined): such a block acquires nothing"
                 .into()
         }
-        SiteKind::RuntimeCheck(None) => {
+        SiteKind::RuntimeCheck { hint: None, .. } => {
             "the report (`--report`) says why the check remains and how to remove it".into()
         }
         SiteKind::Join => "join the task outside the function, in the code that started it".into(),

@@ -1,4 +1,5 @@
 pub mod datastructures;
+pub mod check_fn;
 pub mod driver;
 pub mod interpreter;
 pub mod lsp;

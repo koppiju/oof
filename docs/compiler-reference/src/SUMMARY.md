@@ -3,6 +3,7 @@
 [Introduction](introduction.md)
 
 - [Commands](commands.md)
+  - [`oofc check-fn`](check-fn.md)
 - [Options](options.md)
 - [Diagnostics](diagnostics.md)
 - [Warnings](warnings.md)
