@@ -1,6 +1,6 @@
-//! The type hints (`oof.inlayHints.types`, on by default): the types that the type checker infers where the source
-//! leaves them out, shown where they would be written, so `x := 32` reads `i32 x := 32`. Clicking a hint writes
-//! the type there.
+//! The type hints (`oof.inlayHints.types.enabled`, on by default): the types that the type checker infers where the
+//! source leaves them out, shown where they would be written, so `x := 32` reads `i32 x := 32`. Clicking a hint
+//! writes the type there.
 //!
 //! - A variable declared without a type (`x := e`, `mut x := e`, a `for` variable, a lambda parameter) gets its
 //!   type before its name. A `for &x` variable gets the linked type (`for &T x` is the same declaration). The
@@ -9,10 +9,11 @@
 //! - A written type that leaves out inferred type arguments (`Map m = for ..`, `Set s = [1, 2]`) gets them after
 //!   the type name: `[usize, [char]]`.
 //!
-//! To keep the hints few and short, there are none where the initializer names the type (`p := Point(1, 2)`,
-//! `s := Shape::Circle(1.0)`), none for pattern bindings (`if some(x) = ..`, match arms), `catch e` and
-//! `lock .. as v` (the pattern or the place shows what they bind; hover shows their types), and a long type is
-//! cut off with `…` (clicking still writes the whole type, and the tooltip shows it).
+//! Where the initializer names the type (`p := Point(1, 2)`, `s := Shape::Circle(1.0)`, `t := Instant::now()`),
+//! the variable gets its hint only if `oof.inlayHints.types.whenObvious` is on (off by default, to keep the hints
+//! few). Pattern bindings (`if some(x) = ..`, match arms), `catch e` and `lock .. as v` never get one (the pattern or
+//! the place shows what they bind; hover shows their types). A long type is cut off with `…` (clicking still writes
+//! the whole type, and the tooltip shows it).
 
 use std::collections::HashMap;
 
@@ -30,15 +31,16 @@ use super::declarations::{Declaration, DeclarationKind, declarations};
 const MAX_LABEL: usize = 30;
 
 impl FileView<'_> {
-    /// The type hints of this file that lie in `range`, in source order.
-    pub(super) fn type_hints(&self, range: Range) -> Vec<InlayHint> {
+    /// The type hints of this file that lie in `range`, in source order; `when_obvious`: also for the variables
+    /// whose initializer names their type.
+    pub(super) fn type_hints(&self, range: Range, when_obvious: bool) -> Vec<InlayHint> {
         let types = self.local_types();
         let module = self.analysis.program.module(self.module);
         let mut hints = Vec::new();
         for d in declarations(&module.ast) {
             let Some(&ty) = types.get(&d.name.span) else { continue };
             match d.ty {
-                None => hints.extend(self.inferred_type_hint(&d, ty)),
+                None => hints.extend(self.inferred_type_hint(&d, ty, when_obvious)),
                 Some(written) => self.missing_type_args(written, ty, &mut hints),
             }
         }
@@ -59,13 +61,14 @@ impl FileView<'_> {
             .collect()
     }
 
-    /// The hint before the name of the variable `d`, declared without a type, whose type is `ty`.
-    fn inferred_type_hint(&self, d: &Declaration, ty: TyId) -> Option<InlayHint> {
+    /// The hint before the name of the variable `d`, declared without a type, whose type is `ty`; none if the
+    /// initializer names the type, unless `when_obvious`.
+    fn inferred_type_hint(&self, d: &Declaration, ty: TyId, when_obvious: bool) -> Option<InlayHint> {
         let ty = match (d.kind, self.kind(ty)) {
             (DeclarationKind::ForLink, TyKind::Link { target, .. }) => target,
             _ => ty,
         };
-        if d.init.is_some_and(|init| self.names_type(init, ty)) {
+        if !when_obvious && d.init.is_some_and(|init| self.names_type(init, ty)) {
             return None;
         }
         let text = self.writable_ty_text(ty)?;

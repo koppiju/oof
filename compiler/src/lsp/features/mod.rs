@@ -108,7 +108,7 @@ impl<'a> FileView<'a> {
     pub fn inlay_hints(&self, range: Range, settings: Settings) -> Vec<InlayHint> {
         let mut hints = self.error_release_hints(range);
         if settings.type_hints {
-            hints.extend(self.type_hints(range));
+            hints.extend(self.type_hints(range, settings.obvious_type_hints));
         }
         if settings.implicit_conversion_hints {
             hints.extend(self.implicit_call_hints(range));

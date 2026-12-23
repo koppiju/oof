@@ -25,7 +25,10 @@ function activate(context) {
       documentSelector: [{ scheme: "file", language: "oof" }],
       initializationOptions: {
         inlayHints: {
-          types: settings.get("inlayHints.types", true),
+          types: {
+            enabled: settings.get("inlayHints.types.enabled", true),
+            whenObvious: settings.get("inlayHints.types.whenObvious", false),
+          },
           implicitConversions: settings.get("inlayHints.implicitConversions", false),
         },
       },

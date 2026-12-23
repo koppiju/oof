@@ -7,6 +7,11 @@
   coloured like built-in types, `Ok(..)` and `Err(..)` like constants.
 - Setting `oof.inlayHints.types` (default on), passed to the language server: shows inferred types as inlay hints
   (`i32 x := 32`, `Map[usize, [char]] m = ..`); clicking a hint writes the type.
+- Setting `oof.inlayHints.types.enabled` (default on), passed to the language server: shows inferred types as inlay
+  hints (`i32 x := 32`, `Map[usize, [char]] m = ..`); clicking a hint writes the type.
+- Setting `oof.inlayHints.types.whenObvious` (default off): also shows the type hints of variables whose initializer
+  names the type (`cmd := Command(program)`, `start := Instant::now()`). The switch of the type hints is now
+  `oof.inlayHints.types.enabled` (was `oof.inlayHints.types`), since VS Code cannot have a setting below another one.
 - The hover of a remaining runtime check shows its details once: the diagnostic's message (which VS Code shows in
   the hover as plain text) is the headline only, and the server's hover lists what is checked, why it can't be
   proven and how to remove it, without repeating the headline.
