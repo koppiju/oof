@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::ir::mir::{Body, Local, Operand, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::hbc::types::TypeRel;
+use crate::passes::hbc::types::{TypeRel, part_at_fields};
 use crate::passes::mir_build::{PTy, effect_of, mentions_of_terminator};
 
 /// A normalized place holding one link (see the module documentation).
@@ -199,20 +199,7 @@ impl<'a> Slots<'a> {
 
     /// The type of the object the place lies in after its last dereference, and the projections from there.
     fn object<'p>(&self, place: &'p Place) -> Option<(TyId, &'p [Projection])> {
-        let last = place.projection.iter().rposition(|p| matches!(p, Projection::Deref))?;
-        let pointer = Place { local: place.local, projection: place.projection[..=last].to_vec(), global: place.global };
-        let mut rest = &place.projection[last + 1..];
-        match self.rel.tcx.place_ty(&self.body.locals, &pointer) {
-            PTy::Ty(t) => Some((t, rest)),
-            // element storage: the object is the element
-            PTy::Unsized { elem } => {
-                if matches!(rest.first(), Some(Projection::Index(_) | Projection::ConstIndex(_))) {
-                    rest = &rest[1..];
-                }
-                Some((elem, rest))
-            }
-            PTy::Variant { .. } => None,
-        }
+        self.rel.object_of(&self.body.locals, place)
     }
 
     /// Whether two (explicitly dereferenced) places reached through memory may overlap, by their types: they lie in
@@ -222,7 +209,7 @@ impl<'a> Slots<'a> {
         if ta != tb {
             return self.rel.inline_in(ta, tb) || self.rel.inline_in(tb, ta);
         }
-        pa.iter().zip(pb).all(|(x, y)| !matches!((x, y), (Projection::Field(i), Projection::Field(j)) if i != j))
+        !part_at_fields(pa, pb)
     }
 
     /// Whether the (explicitly dereferenced) place and the slot may share storage.
@@ -314,15 +301,7 @@ impl<'a> Slots<'a> {
 
     /// Whether the place dereferences a raw pointer.
     fn through_raw(&self, place: &Place) -> bool {
-        let tcx = self.rel.tcx;
-        let mut t = PTy::Ty(tcx.base_ty(&self.body.locals, place));
-        for p in &place.projection {
-            if matches!((p, t), (Projection::Deref, PTy::Ty(ty)) if matches!(self.rel.kind(ty), TyKind::Raw { .. })) {
-                return true;
-            }
-            t = tcx.project_ty(t, p);
-        }
-        false
+        self.rel.through_raw(&self.body.locals, place)
     }
 }
 
