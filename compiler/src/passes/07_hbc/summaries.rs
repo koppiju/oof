@@ -64,10 +64,14 @@
 //! ordinary escapes — but `departs` and `departs_found` only grow, so this happens once per function, and what
 //! the other summaries recorded from the links lodged until then stays (an over-approximation).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 
+mod effects;
+
+use self::effects::Effects;
 use super::lifetime::regions::RegionSummary;
-use super::lifetime::{Escape, Event, LinkFlow, Tgt, buffer_roots, destruction_roots, unlinked_test_roots};
+use super::lifetime::{Event, LinkFlow, Tgt, buffer_roots, destruction_roots, unlinked_test_roots};
 use super::sorted_defs;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -323,6 +327,13 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
 
 /// The summaries of all functions with a body (least fixpoint, see the module documentation), except
 /// `uses_metadata` ([`compute_metadata_uses`]).
+///
+/// The rounds visit the functions in a fixed order; a function is analysed again only when a summary its link flow
+/// reads has changed since its last analysis (those of its callees and of the functions its contexts run, or its
+/// own), since the same summaries give the same effects. One run of the link flow yields all its summaries
+/// ([`Effects`]); they are applied in a fixed order, and a later one is read from a new run when an earlier change
+/// may alter the flow: whether the function settles (which decides its lodged links), or any summary of a function
+/// that calls itself.
 pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
     let defs = sorted_defs(bodies);
     let mut sums = Summaries {
@@ -336,69 +347,139 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         returns: bodies.iter().map(|(d, b)| (*d, vec![Returned::default(); b.arg_count])).collect(),
         mixes: bodies.iter().map(|(d, b)| (*d, vec![Mixed::default(); b.arg_count])).collect(),
         stores_into: no_params(bodies),
-        destroys: defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect(),
+        destroys: destroyed_types(rel, bodies),
         uses_metadata: HashMap::new(),
         regions: HashMap::new(),
     };
     add_noescape_externs(rel, &mut sums);
-    let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
-    let mut rounds = 0;
+    let reads: HashMap<DefId, BTreeSet<DefId>> = defs.iter().map(|d| (*d, flow_inputs(rel, &bodies[d]))).collect();
+    // per function: the step of its last analysis, and the last step in which its summaries changed
+    let mut analysed: HashMap<DefId, usize> = HashMap::new();
+    let mut changed_in: HashMap<DefId, usize> = HashMap::new();
+    let (mut rounds, mut runs, mut step) = (0, 0, 0);
     loop {
         rounds += 1;
         let mut changed = false;
         for d in &defs {
-            let body = &bodies[d];
-            let retained = marked_params(rel, body, &sums, link_param, &escaped);
-            changed |= mark(sums.retains.get_mut(d).expect("summary"), retained);
-            let leaked = marked_params(rel, body, &sums, carried_by, &escaped);
-            changed |= mark(sums.leaks.get_mut(d).expect("summary"), leaked);
-            let written = marked_params(rel, body, &sums, Tgt::param, &stored_into);
-            changed |= mark(sums.stores_into.get_mut(d).expect("summary"), written);
-            let departures = departures(rel, body, &sums);
-            if !sums.departs[d] && departures.anywhere {
-                sums.departs.insert(*d, true);
-                changed = true;
-            }
-            if !sums.departs_found[d] && departures.found {
-                sums.departs_found.insert(*d, true);
-                changed = true;
-            }
-            changed |= mark(sums.departs_into.get_mut(d).expect("summary"), departures.into);
-            let lodged = lodged_links(rel, body, &sums);
-            if lodged != sums.lodges[d] {
-                sums.lodges.insert(*d, lodged);
-                changed = true;
-            }
-            if !sums.returns_foreign[d] && returns_foreign(rel, body, &sums) {
-                sums.returns_foreign.insert(*d, true);
-                changed = true;
-            }
-            let returned = returned_params(rel, body, &sums);
-            if returned != sums.returns[d] {
-                sums.returns.insert(*d, returned);
-                changed = true;
-            }
-            let mixed = mixed_params(rel, body, &sums);
-            if mixed != sums.mixes[d] {
-                sums.mixes.insert(*d, mixed);
-                changed = true;
-            }
-            let mut destroys = sums.destroys[d].clone();
-            for c in &calls[d] {
-                match c {
-                    Some(c) => destroys.extend(&sums.destroys(*c)),
-                    None => destroys.extend(&TySet::all()),
+            if let Some(last) = analysed.get(d) {
+                let stale = |f: &DefId| changed_in.get(f).is_some_and(|c| c >= last);
+                if !stale(d) && !reads[d].iter().any(stale) {
+                    continue;
                 }
             }
-            if destroys != sums.destroys[d] {
-                sums.destroys.insert(*d, destroys);
+            step += 1;
+            analysed.insert(*d, step);
+            if update(rel, &bodies[d], &mut sums, reads[d].contains(d), &mut runs) {
+                changed_in.insert(*d, step);
                 changed = true;
             }
         }
         if !changed {
-            timing::note(|| format!("{rounds} rounds"));
+            timing::note(|| format!("{rounds} rounds, {runs} link-flow runs"));
             return sums;
         }
+    }
+}
+
+/// How one kind of summary of a function changes by its [`Effects`]; returns whether it changed.
+type Update = fn(&mut Summaries, DefId, &mut Effects) -> bool;
+
+/// The summaries read from the link flow, in the order they are applied.
+const UPDATES: [Update; 8] = [
+    |sums, d, e| mark(sums.retains.get_mut(&d).expect("summary"), std::mem::take(&mut e.retained)),
+    |sums, d, e| mark(sums.leaks.get_mut(&d).expect("summary"), std::mem::take(&mut e.leaked)),
+    |sums, d, e| mark(sums.stores_into.get_mut(&d).expect("summary"), std::mem::take(&mut e.written)),
+    |sums, d, e| {
+        let departures = std::mem::take(&mut e.departures);
+        let anywhere = set(sums.departs.get_mut(&d).expect("summary"), departures.anywhere);
+        let found = set(sums.departs_found.get_mut(&d).expect("summary"), departures.found);
+        mark(sums.departs_into.get_mut(&d).expect("summary"), departures.into) | anywhere | found
+    },
+    |sums, d, e| replace(sums.lodges.get_mut(&d).expect("summary"), std::mem::take(&mut e.lodged)),
+    |sums, d, e| set(sums.returns_foreign.get_mut(&d).expect("summary"), e.returns_foreign),
+    |sums, d, e| replace(sums.returns.get_mut(&d).expect("summary"), std::mem::take(&mut e.returned)),
+    |sums, d, e| replace(sums.mixes.get_mut(&d).expect("summary"), std::mem::take(&mut e.mixed)),
+];
+
+/// Updates the summaries of the function of `body` that depend on its link flow; returns whether one changed.
+/// `recursive`: the flow reads the function's own summaries. `runs` counts the runs of the link flow.
+fn update(rel: &TypeRel, body: &Body, sums: &mut Summaries, recursive: bool, runs: &mut usize) -> bool {
+    let d = body.owner;
+    let mut effects = Effects::of(rel, body, sums);
+    *runs += 1;
+    let mut changed = false;
+    for (k, apply) in UPDATES.iter().enumerate() {
+        let settled = sums.settles(d);
+        let now = apply(sums, d, &mut effects);
+        changed |= now;
+        // the remaining summaries come from a run with the summaries as they are now
+        if now && (recursive || sums.settles(d) != settled) && k + 1 < UPDATES.len() {
+            effects = Effects::of(rel, body, sums);
+            *runs += 1;
+        }
+    }
+    changed
+}
+
+
+/// The functions whose summaries the link flow of `body` reads: its callees ([`callees`]) and the functions its
+/// contexts run.
+fn flow_inputs(rel: &TypeRel, body: &Body) -> BTreeSet<DefId> {
+    let mut out: BTreeSet<DefId> = callees(rel, body).into_iter().flatten().collect();
+    for bb in &body.blocks {
+        if let TerminatorKind::Call { callee: Callee::Spawn(spawn), .. } = &bb.terminator.kind {
+            out.insert(spawn.func);
+        }
+    }
+    out
+}
+
+/// The `destroys` summaries of all functions with a body (least fixpoint): the root types a body destroys itself,
+/// and those of every function it calls. They do not depend on the link flow.
+pub(crate) fn destroyed_types(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<DefId, TySet> {
+    let defs = sorted_defs(bodies);
+    let mut destroys: HashMap<DefId, TySet> = defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect();
+    // `@noescape` functions destroy nothing (`add_noescape_externs`); other functions without a body anything
+    let noescape = rel.tcx.typed.fns.iter().filter(|(_, sig)| sig.noescape);
+    destroys.extend(noescape.map(|(d, _)| (*d, TySet::default())));
+    let calls: HashMap<DefId, Vec<Option<DefId>>> = defs.iter().map(|d| (*d, callees(rel, &bodies[d]))).collect();
+    loop {
+        let mut changed = false;
+        for d in &defs {
+            let mut now = destroys[d].clone();
+            for c in &calls[d] {
+                match c.and_then(|c| destroys.get(&c)) {
+                    Some(callee) => now.extend(callee),
+                    None => now.extend(&TySet::all()),
+                }
+            }
+            if now != destroys[d] {
+                destroys.insert(*d, now);
+                changed = true;
+            }
+        }
+        if !changed {
+            return destroys;
+        }
+    }
+}
+
+/// The summaries of a set of bodies, computed when an analysis first needs them and then shared by all analyses of
+/// the same bodies.
+pub(crate) struct Shared<'r> {
+    rel: &'r TypeRel<'r>,
+    bodies: &'r HashMap<DefId, Body>,
+    computed: OnceCell<Summaries>,
+}
+
+impl<'r> Shared<'r> {
+    pub fn new(rel: &'r TypeRel<'r>, bodies: &'r HashMap<DefId, Body>) -> Shared<'r> {
+        Shared { rel, bodies, computed: OnceCell::new() }
+    }
+
+    /// The summaries ([`compute`]).
+    pub fn get(&self) -> &Summaries {
+        self.computed.get_or_init(|| timing::time("call summaries", || compute(self.rel, self.bodies)))
     }
 }
 
@@ -415,7 +496,6 @@ fn add_noescape_externs(rel: &TypeRel, sums: &mut Summaries) {
         sums.mixes.insert(*d, vec![Mixed::default(); sig.params.len()]);
         sums.departs.insert(*d, false);
         sums.returns_foreign.insert(*d, false);
-        sums.destroys.insert(*d, TySet::default());
     }
 }
 
@@ -458,140 +538,6 @@ fn marked_params(
     out
 }
 
-/// The targets of the links that escape by an event, other than by being returned or stored behind a parameter.
-fn escaped(e: &Event) -> Option<&BTreeSet<Tgt>> {
-    match e {
-        Event::Escape(t, kind) if !matches!(kind, Escape::Returned | Escape::IntoParam) => Some(t),
-        _ => None,
-    }
-}
-
-/// The targets of the storage that an event stores a link into.
-fn stored_into(e: &Event) -> Option<&BTreeSet<Tgt>> {
-    match e {
-        Event::StoresInto(t) => Some(t),
-        _ => None,
-    }
-}
-
-/// Where owned storage may leave the regions of the locals of a body.
-#[derive(Default)]
-struct Departures {
-    /// into storage the callers do not know (the `departs` summary)
-    anywhere: bool,
-    /// into storage these parameters give access to (`departs_into`)
-    into: Vec<usize>,
-    /// into storage reached through links the callers stored (`departs_found`)
-    found: bool,
-}
-
-/// Where `body` may move owned storage out of the regions of its locals, with the current summaries of the
-/// callees.
-fn departures(rel: &TypeRel, body: &Body, sums: &Summaries) -> Departures {
-    let mut out = Departures::default();
-    LinkFlow::new(rel, body, sums).run(&mut |_, e| {
-        let Event::Departs { into, found } = e else { return };
-        out.found |= found;
-        match into {
-            None => out.anywhere = true,
-            Some(params) => out.into.extend(params.into_iter().map(|i| i as usize)),
-        }
-    });
-    out
-}
-
-/// Where `body` may leave lodged links (the `lodges` summary, with the current summaries: a body that does not
-/// settle lodges nothing).
-fn lodged_links(rel: &TypeRel, body: &Body, sums: &Summaries) -> BTreeSet<Lodge> {
-    let flow = LinkFlow::new(rel, body, sums);
-    let mut out = BTreeSet::new();
-    flow.run(&mut |_, e| match e {
-        Event::Mixes { from, into } if from.iter().any(|t| flow.lodges(*t)) => {
-            let reached = |d: &Tgt| matches!(d, Tgt::Carried(_));
-            let lodge = |d: &Tgt| Some(Lodge { behind: Some(d.param()? as usize), reached: reached(d) });
-            out.extend(into.iter().filter_map(lodge));
-        }
-        Event::Escape(targets, Escape::Returned) if targets.iter().any(|t| flow.lodges(*t)) => {
-            out.insert(Lodge { behind: None, reached: false });
-        }
-        _ => {}
-    });
-    out
-}
-
-/// Whether `body` may return a link that is neither derived from its parameters nor lodged (the `returns_foreign`
-/// summary, with the current summaries of the callees).
-fn returns_foreign(rel: &TypeRel, body: &Body, sums: &Summaries) -> bool {
-    let flow = LinkFlow::new(rel, body, sums);
-    let mut found = false;
-    flow.run(&mut |_, e| {
-        if let Event::Escape(targets, Escape::Returned) = e {
-            found |= targets.iter().any(|t| t.param().is_none() && !flow.lodges(*t));
-        }
-    });
-    found
-}
-
-/// How `body` may derive a link it returns from each of its parameters (the `returns` summary, with the current
-/// summaries of the callees; it only grows, since the targets of every holder grow with the callees' summaries).
-fn returned_params(rel: &TypeRel, body: &Body, sums: &Summaries) -> Vec<Returned> {
-    let mut out = vec![Returned::default(); body.arg_count];
-    LinkFlow::new(rel, body, sums).run(&mut |_, e| {
-        if let Event::Result(targets) = &e {
-            for t in targets.iter().filter(|t| matches!(t, Tgt::Carried(_))) {
-                if let Some(r) = t.param().and_then(|i| out.get_mut(i as usize)) {
-                    r.read = true;
-                }
-            }
-        }
-        let Event::Escape(targets, Escape::Returned) = e else { return };
-        for t in targets {
-            let Some(r) = t.param().and_then(|i| out.get_mut(i as usize)) else { continue };
-            match t {
-                Tgt::Param(_) => r.direct = true,
-                Tgt::ParamOwned(_) => r.owned = true,
-                _ => r.found = true,
-            }
-        }
-    });
-    out
-}
-
-/// For every parameter `j` of `body`, the parameters behind which a link given through `j` may be stored (the
-/// `mixes` summary, with the current summaries of the callees).
-fn mixed_params(rel: &TypeRel, body: &Body, sums: &Summaries) -> Vec<Mixed> {
-    let flow = LinkFlow::new(rel, body, sums);
-    let mut out = vec![Mixed::default(); body.arg_count];
-    flow.run(&mut |_, e| {
-        let Event::Mixes { from, into } = e else { return };
-        for t in from {
-            let Some(mixed) = t.param().and_then(|j| out.get_mut(j as usize)) else { continue };
-            let (found, below) = (matches!(t, Tgt::Carried(_)), matches!(t, Tgt::ParamOwned(_)));
-            let reached = |d: &Tgt| matches!(d, Tgt::Carried(_));
-            let behind = |d: &Tgt| Some(Mix { found, below, behind: d.param()? as usize, reached: reached(d) });
-            mixed.extend(into.iter().filter_map(behind));
-        }
-    });
-    out
-}
-
-/// The link parameter a target in its storage root stands for. (Heap storage owned by a parameter's target is the
-/// business of the region summaries.)
-fn link_param(t: Tgt) -> Option<u32> {
-    match t {
-        Tgt::Param(i) => Some(i),
-        _ => None,
-    }
-}
-
-/// The parameter whose callers stored the link.
-fn carried_by(t: Tgt) -> Option<u32> {
-    match t {
-        Tgt::Carried(i) => Some(i),
-        _ => None,
-    }
-}
-
 /// Sets the flags of the parameters `marks`; returns whether one changed.
 fn mark(flags: &mut [bool], marks: Vec<usize>) -> bool {
     let mut changed = false;
@@ -601,5 +547,19 @@ fn mark(flags: &mut [bool], marks: Vec<usize>) -> bool {
             changed = true;
         }
     }
+    changed
+}
+
+/// Sets `flag` if `now` is; returns whether it changed.
+fn set(flag: &mut bool, now: bool) -> bool {
+    let changed = now && !*flag;
+    *flag |= now;
+    changed
+}
+
+/// Replaces `value` by `now`; returns whether it changed.
+fn replace<T: PartialEq>(value: &mut T, now: T) -> bool {
+    let changed = *value != now;
+    *value = now;
     changed
 }

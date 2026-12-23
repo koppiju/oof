@@ -41,7 +41,7 @@ use super::concurrency::shared_types;
 use super::fusion::Observers;
 use super::lifetime::{group_inspected, link_target_roots};
 use super::sorted_defs;
-use super::summaries::{self, Summaries};
+use super::summaries;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, Callee, Local, Operand, PinWindow, Place, RtOpKind, Rvalue, StatementKind,
@@ -63,7 +63,7 @@ pub(crate) fn plan(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>, metadata: M
     }
     let program = Program {
         observers: Observers::compute(rel, bodies),
-        summaries: summaries::compute(rel, bodies),
+        destroys: summaries::destroyed_types(rel, bodies),
         shared: shared_types(rel.tcx, bodies),
         counted,
     };
@@ -83,12 +83,19 @@ pub(crate) fn plan(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>, metadata: M
 struct Program {
     /// the root types whose counts each function may read
     observers: Observers,
-    /// the root types each function may destroy or relocate (`Summaries::destroys`)
-    summaries: Summaries,
+    /// the root types each function with a body may destroy or relocate (`Summaries::destroys`)
+    destroys: HashMap<DefId, TySet>,
     /// the types of roots that several threads may reach
     shared: HashSet<TyId>,
     /// the root types whose counts some remaining update changes: windows on other roots would net nothing
     counted: TySet,
+}
+
+impl Program {
+    /// The root types `f` may destroy or relocate; all types for functions without a body.
+    fn destroys(&self, f: DefId) -> TySet {
+        self.destroys.get(&f).cloned().unwrap_or_else(TySet::all)
+    }
 }
 
 /// The root types whose counts some remaining update (retain, release, replace) of the bodies changes.
@@ -198,7 +205,7 @@ impl Planner<'_, '_> {
     /// such a root, including in its callees.
     fn call_is_quiet(&self, callee: &Callee, args: &[Operand], roots: &TySet) -> bool {
         let destroys = match callee {
-            Callee::Fn(f) => self.program.summaries.destroys(*f),
+            Callee::Fn(f) => self.program.destroys(*f),
             Callee::Intrinsic { .. } => TySet::default(),
             Callee::Indirect(_) | Callee::Spawn(_) => return false,
         };
@@ -232,7 +239,7 @@ impl Planner<'_, '_> {
             let Some(t) = self.rel.place_ty(&self.body.locals, p) else { return TySet::all() };
             for d in self.rel.destructors(t) {
                 out.extend(&self.program.observers.of(d).any());
-                out.extend(&self.program.summaries.destroys(d));
+                out.extend(&self.program.destroys(d));
             }
         }
         out

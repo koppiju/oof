@@ -48,18 +48,18 @@ use crate::utils::items::{def_module, item_path};
 
 /// The errors of links into in-place bindings kept where their variant cannot be guarded, and of writes that
 /// break the frozen-variant duty, in all `bodies`.
-pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>) -> Vec<Diag> {
+pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>, sums: &summaries::Shared) -> Vec<Diag> {
     if bodies.values().all(|b| b.in_place.is_empty()) {
         return Vec::new();
     }
-    let sums = summaries::compute(rel, bodies);
-    let pinned = pinned_results(rel, bodies, &sums);
+    let sums = sums.get();
+    let pinned = pinned_results(rel, bodies, sums);
     let mut defs: Vec<&DefId> = bodies.keys().collect();
     defs.sort();
     let mut out = Vec::new();
     for d in defs {
         let body = &bodies[d];
-        let flow = LinkFlow::new(rel, body, &sums).pinning_in_place(&pinned);
+        let flow = LinkFlow::new(rel, body, sums).pinning_in_place(&pinned);
         let pins = Pins::of(&flow, &pinned);
         if pins.by_source.is_empty() {
             continue;

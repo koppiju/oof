@@ -222,8 +222,12 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
     let mut diags = timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free));
     diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
-    diags.extend(timing::time("in place", || in_place::check(&rel, program, &mir.bodies)));
-    diags.extend(timing::time("returned links", || returned_links::check(&rel, program, &mir.bodies)));
+    {
+        // both read the call summaries of the bodies as they are now
+        let sums = summaries::Shared::new(&rel, &mir.bodies);
+        diags.extend(timing::time("in place", || in_place::check(&rel, program, &mir.bodies, &sums)));
+        diags.extend(timing::time("returned links", || returned_links::check(&rel, program, &mir.bodies, &sums)));
+    }
     diags.extend(timing::time("conditions", || conditions::check(&rel, program, &mir.bodies)));
     emptiness::remove_obligations(&mut mir.bodies);
     conditions::remove_obligations(&mut mir.bodies);
