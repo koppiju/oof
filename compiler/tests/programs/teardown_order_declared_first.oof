@@ -1,0 +1,16 @@
+//@ run
+// Teardown order (`items/globals.md`): declared first, `rooms` is destroyed last, so the destructor of `watch`
+// follows the link in `last` while the room still exists.
+use std.io
+struct Room(i64 id)
+struct Watch(i64 k)
+@tls mut ?*mut Room rooms = none
+@tls mut ?&mut Room last = none
+impl Watch { @implicit pub u0 drop(Self self) { if some(r) = last { io::println(f"{r.id}") } } }
+@tls mut Watch watch = Watch(1)
+u8 main() {
+    rooms = some(new Room(7))
+    if some(r) = &mut rooms { last = some(&mut *r) }
+    watch.k = 2
+    0
+}

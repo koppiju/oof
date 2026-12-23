@@ -1,0 +1,18 @@
+//@ compile-fail: the destruction of `watch` runs code that may follow a link into `reg`, which is destroyed before it
+// The destructor of `reg`'s value stores a link into the room it owns into the `@tls` global `at` (a checked
+// escape inside a function, but the teardown destroys `reg` without a check); `watch` is destroyed after `reg` and
+// follows that link.
+use std.io
+struct Room(i64 id)
+struct Reg(*mut Room r)
+struct Watch(i64 k)
+@tls mut ?&mut Room at = none
+impl Reg { @implicit pub u0 drop(Self self) { at = some(&mut *self.r) } }
+impl Watch { @implicit pub u0 drop(Self self) { if some(r) = at { io::println(f"{r.id}") } } }
+@tls mut Watch watch = Watch(1)
+@tls mut ?Reg reg = none
+u8 main() {
+    reg = some(Reg(new Room(7)))
+    watch.k = 2
+    0
+}

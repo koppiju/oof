@@ -1,0 +1,17 @@
+//@ compile-fail: the destruction of `watch` runs code that may follow a link into `rooms`, which is destroyed before it
+// Teardown order (`items/globals.md`): the `@tls` globals are destroyed in the reverse order of their
+// initialization, so `rooms` is destroyed before `watch`, whose destructor then follows the link in `last` into the
+// freed room. Without the rule the program read the freed object (a use after free).
+use std.io
+struct Room(i64 id)
+struct Watch(i64 k)
+impl Watch { @implicit pub u0 drop(Self self) { if some(r) = last { io::println(f"{r.id}") } } }
+@tls mut ?&mut Room last = none
+@tls mut Watch watch = Watch(1)
+@tls mut ?*mut Room rooms = none
+u8 main() {
+    rooms = some(new Room(7))
+    if some(r) = &mut rooms { last = some(&mut *r) }
+    watch.k = 2
+    0
+}

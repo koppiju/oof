@@ -1,0 +1,16 @@
+//@ compile-fail: the destruction of `watch` runs code that may follow a link into `rooms`, which is destroyed before it
+// Like `teardown_link_into_destroyed_global.oof`, but the global holding the link (`last`) is itself destroyed
+// before `watch`: it frees nothing, but the link in it still points into the room `rooms` freed.
+use std.io
+struct Room(i64 id)
+struct Watch(i64 k)
+impl Watch { @implicit pub u0 drop(Self self) { if some(r) = last { io::println(f"{r.id}") } } }
+@tls mut Watch watch = Watch(1)
+@tls mut ?&mut Room last = none
+@tls mut ?*mut Room rooms = none
+u8 main() {
+    rooms = some(new Room(7))
+    if some(r) = &mut rooms { last = some(&mut *r) }
+    watch.k = 2
+    0
+}

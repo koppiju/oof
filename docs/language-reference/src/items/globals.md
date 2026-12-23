@@ -223,6 +223,46 @@ linear and no global may hold one) and the main thread's `@tls` globals are dest
 destroyed in the reverse initialization order, running the destructors of the objects they own. The types of all
 globals must therefore be affine, except for linear globals that the program empties (below).
 
+## Teardown order
+
+*Since 0.0.9.* The globals are destroyed in the reverse order of their [initialization](#initialization-order):
+
+1. when a thread ends, its `@tls` globals, the last one initialized first (on the main thread after `main` returns);
+2. after the main thread's `@tls` globals, the globals shared by all threads, the last one initialized first.
+
+Destroying a global runs the `@implicit` destructors of its value and frees the storage it owns. No lifetime
+check guards this teardown, so the code it runs — the destructors and the functions they call — must not reach
+a global that is destroyed already. For each global `g` whose value has a destructor, it is a compile error if that
+code
+
+- uses a global destroyed before `g` that owns storage or has a destructor (for a global shared by all threads, this
+  includes every `@tls` global), or `g` itself;
+- may follow a link found in `g`'s value or in a global it uses (also through links found there) whose type may
+  point into the storage of a global destroyed before `g` (judged by type: the link's target may lie in that global
+  or in what it owns).
+
+Both rules mirror the initialization order, where an initializer may only read the globals initialized before it:
+a destructor run by the teardown may only reach the globals destroyed after it.
+
+```oof
+struct Room(i64 id)
+struct Watch(i64 k)
+impl Watch { @implicit pub u0 drop(Self self) { if some(r) = last { io::println(f"{r.id}") } } }
+@tls mut ?&mut Room last = none
+@tls mut Watch watch = Watch(1)     // error: the destruction of `watch` runs code that may follow a link into
+@tls mut ?*mut Room rooms = none    //   `rooms`, which is destroyed before it
+```
+
+```text
+error: the destruction of `watch` runs code that may follow a link into `rooms`, which is destroyed before it
+note: `last` can hold a link into the storage of `rooms`
+note: `Watch::drop` runs when `watch` is destroyed
+hint: declare `rooms` before `watch`, so that it is destroyed after it
+```
+
+Declared first, `rooms` is destroyed last, and the destructor of `watch` finds the room still alive. (Before
+0.0.9 the teardown reached such globals unchecked: the destructor read a freed object.)
+
 ## Linear globals
 
 *Since 0.0.6.* A global of a linear type is allowed if its type can hold nothing — an optional `?T` or a growable

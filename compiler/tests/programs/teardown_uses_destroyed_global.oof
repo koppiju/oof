@@ -1,0 +1,13 @@
+//@ compile-fail: the destruction of `watch` runs code that uses `room`, which is destroyed before it
+// Teardown order (`items/globals.md`): `room` is destroyed before `watch`, whose destructor reads it (before the
+// rule: through the owner the destruction had cleared, a null dereference).
+use std.io
+struct Room(i64 id)
+struct Watch(i64 k)
+impl Watch { @implicit pub u0 drop(Self self) { io::println(f"{room.id}") } }
+@tls mut Watch watch = Watch(1)
+@tls mut *mut Room room = new Room(7)
+u8 main() {
+    watch.k = 2
+    0
+}

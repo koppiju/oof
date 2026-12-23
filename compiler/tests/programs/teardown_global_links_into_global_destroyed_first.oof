@@ -1,0 +1,14 @@
+//@ compile-fail: the destruction of `H` runs code that may follow a link into `G`, which is destroyed before it
+// Teardown order (`items/globals.md`): `H` holds a link into the room `G` owns; `G` is destroyed first, then the
+// destructor of `H` follows the link (no destructor stores anything: the link comes from `main`).
+use std.io
+struct Room(i64 id)
+struct Hold(?&Room at)
+impl Hold { @implicit pub u0 drop(Self self) { if some(r) = &self.at { io::println(f"hold sees {r.id}") } } }
+@tls mut Hold H = Hold(none)
+@tls mut ?*Room G = none
+u8 main() {
+    G = some(new Room(7))
+    if some(g) = &G { H.at = some(&*g) }
+    0
+}

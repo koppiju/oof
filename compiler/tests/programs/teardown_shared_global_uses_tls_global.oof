@@ -1,0 +1,13 @@
+//@ compile-fail: the destruction of `_WATCH` runs code that uses `room`, which is destroyed before it
+// The globals shared by all threads are destroyed after the `@tls` globals of the main thread, so the destructor of
+// a shared global must not use a `@tls` global that frees something, whatever the declaration order.
+use std.io
+struct Room(i64 id)
+struct Watch(i64 k)
+impl Watch { @implicit pub u0 drop(Self self) { if some(r) = &room { io::println(f"{r.id}") } } }
+@tls mut ?*mut Room room = none
+Watch _WATCH = Watch(1)
+u8 main() {
+    room = some(new Room(7))
+    0
+}

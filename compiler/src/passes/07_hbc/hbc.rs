@@ -42,6 +42,7 @@
 //! | [`conditions`] | static obligations of preconditions at calls and of conditions of variables at writes (D86, D148; in every mode); the division, overflow and bounds checks its facts prove |
 //! | [`emptiness`] | static emptiness obligations of arrays of linear elements (D100; in every mode, not in the table) |
 //! | [`linear_globals`] | static obligations of linear globals: empty when their thread ends (in every mode); [`global_writes`]: the globals functions may write |
+//! | [`teardown`] | static obligation of the destruction of the globals: the code it runs reaches no global destroyed before (in every mode) |
 //! | [`futures`] | how futures move from the start of their context to its join (for the views and links of contexts) |
 //! | [`targets`] | target sets of calls through function pointers; devirtualizes them (D155) |
 //! | [`call_summaries`] | transitive summaries over the call graph, with the chains that explain them |
@@ -121,6 +122,7 @@ pub(crate) mod subsumption;
 pub(crate) mod summaries;
 pub(crate) mod sync_moves;
 pub(crate) mod targets;
+pub(crate) mod teardown;
 pub(crate) mod transient_links;
 pub(crate) mod types;
 pub(crate) mod uncounted;
@@ -268,6 +270,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
     diags.extend(timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free)));
     diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
+    diags.extend(timing::time("teardown", || teardown::check(&rel, program, &mir.bodies)));
     // before devirtualization: a call through a function pointer counts as code that may observe a cancellation
     diags.extend(timing::time("cancels without checks", || concurrency::cancels::check(&rel, program, &mir.bodies)));
     let mut sync_moves;

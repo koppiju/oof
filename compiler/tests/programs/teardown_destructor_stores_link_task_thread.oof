@@ -1,0 +1,17 @@
+//@ compile-fail: the destruction of `H` runs code that may follow a link into `G`, which is destroyed before it
+// Like `teardown_destructor_stores_link_into_later_global.oof`, at the end of the thread of a task.
+use std.io
+use std.thread
+struct Room(i64 id)
+struct Hold(?&Room at)
+impl Hold { @implicit pub u0 drop(Self self) { if some(r) = &self.at { io::println(f"hold sees {r.id}") } } }
+struct Reg(*Room r)
+impl Reg { @implicit pub u0 drop(Self self) { H.at = some(&*self.r) } }
+@tls mut Hold H = Hold(none)
+@tls mut ?Reg G = none
+u8 main() {
+    t := thread::spawn { G = some(Reg(new Room(7)))
+       0 }
+    discard Future::join(t)
+    0
+}
