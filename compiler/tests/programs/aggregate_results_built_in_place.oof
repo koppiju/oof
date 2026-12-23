@@ -1,0 +1,53 @@
+//@ run
+// Aggregate results built in the caller's destination: a destination that is also an argument (directly, by a
+// link, or as a field), a fallible result, and a recursive one.
+use std.io
+
+struct Triple(u64 a, u64 b, u64 c)
+
+/// The parts turned around, written one by one while the argument is still read.
+Triple turned(Triple t) {
+    mut out := Triple(0, 0, 0)
+    out.a = t.c
+    out.b = t.b
+    out.c = t.a
+    out
+}
+
+Triple turned_linked(&Triple t) {
+    Triple(t.c, t.b, t.a)
+}
+
+enum Err(Odd)
+
+Triple halved(Triple t) !Err {
+    if t.a % 2 == 1 { oof::Odd }
+    Triple(t.a / 2, t.b / 2, t.c / 2)
+}
+
+Triple fib(u64 n) {
+    if n == 0 { return Triple(0, 1, 0) }
+    p := fib(n - 1)
+    Triple(p.b, p.a + p.b, n)
+}
+
+struct Pair(Triple left, Triple right)
+
+u8 main() {
+    mut t := Triple(1, 2, 3)
+    t = turned(t)
+    io::println(f"{t.a} {t.b} {t.c}")
+    t = turned_linked(&t)
+    io::println(f"{t.a} {t.b} {t.c}")
+    mut p := Pair(Triple(4, 6, 8), Triple(7, 8, 9))
+    p.left = turned(p.left)
+    p.right = turned_linked(&p.left)
+    io::println(f"{p.left.a} {p.right.a}")
+    t = Triple(4, 6, 8)
+    t = halved(t)!!
+    io::println(f"{t.a} {t.b} {t.c}")
+    if Ok(_) = halved(t) { io::println("even") } else { io::println("odd") }
+    f := fib(50)
+    io::println(f"{f.a} {f.c}")
+    0
+}

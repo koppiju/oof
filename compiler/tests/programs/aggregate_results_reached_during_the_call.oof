@@ -1,0 +1,95 @@
+//@ run
+// Aggregate call results written straight into the destination local (the backend skips the temporary when nothing
+// else reaches the local during the call): destinations linked by closures, `for` loops, `if some(..) = &x`, `match`
+// arms and method receivers, the destructor of the old value, and calls through function values.
+use std.io
+
+struct Triple(u64 a, u64 b, u64 c)
+
+impl Triple {
+    u64 .sum() { this.a + this.b + this.c }
+    Triple .turned() { Triple(this.c, this.b, this.a) }
+    u0 mut.reset(Triple v) {
+        this.a = v.a
+        this.b = v.b
+        this.c = v.c
+    }
+}
+
+Triple next(u64 k) { Triple(k, k + 1, k + 2) }
+
+/// Built field by field from a link that may lead to the destination.
+Triple copy_of(&Triple t) {
+    mut out := Triple(0, 0, 0)
+    out.a = t.a
+    out.b = t.b
+    out.c = t.c
+    out
+}
+
+Triple apply(fn Triple (Triple) f, Triple t) { f(t) }
+
+struct Pair(Triple t, ?Triple spare)
+
+enum Shape(Dot(Triple at), Empty)
+
+struct Named(Triple t, u64 id)
+
+impl Named {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}: {self.t.a} {self.t.b} {self.t.c}") }
+}
+
+Named named(u64 id) { Named(next(id), id) }
+
+u8 main() {
+    // a closure that reads the destination by link, called after the call
+    mut t := next(1)
+    show := () => io::println(f"closure sees {t.a} {t.b} {t.c}")
+    t = next(10)
+    show()
+
+    // a closure that computes the new value from the destination it links
+    mut u := next(2)
+    u = (() => copy_of(&u))()
+    io::println(f"u {u.a} {u.b} {u.c}")
+
+    // a `for` loop linking the elements of the destination array
+    mut arr := [next(1), next(4)]
+    for &mut e in arr {
+        e.reset(copy_of(e).turned())
+    }
+    io::println(f"arr {arr[0].a} {arr[1].a}")
+
+    // `if some(p) = &x` and `match` arms: the call result goes to another local, then into the place
+    p := Pair(next(1), some(next(7)))
+    mut w := next(0)
+    if some(s) = &p.spare {
+        w = copy_of(&s)
+    }
+    io::println(f"pair {w.a} {w.c}")
+    shape := Shape::Dot(next(3))
+    mut r := next(0)
+    match &shape {
+        Shape::Dot(at) => { r = copy_of(&at) }
+        Shape::Empty => {}
+    }
+    io::println(f"match {r.a} {r.c}")
+
+    // method receivers: the destination is the receiver of the call
+    mut m := next(5)
+    m = m.turned()
+    io::println(f"method {m.a} {m.c} sum {m.sum()}")
+
+    // the destructor of the old value runs around the call that replaces it
+    mut n := named(1)
+    n = named(2)
+    io::println(f"named {n.id} {n.t.a}")
+
+    // calls through function values, with the destination as the argument
+    f := (Triple x) => Triple(x.b, x.c, x.a)
+    mut q := next(20)
+    q = f(q)
+    q = apply(f, q)
+    io::println(f"fn {q.a} {q.b} {q.c}")
+    0
+}

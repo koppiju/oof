@@ -46,6 +46,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `Url::parse(f"{scheme}:{rest}".to_str())` compile without `&`. The conversion is the same borrow as `&a`, which
   stays valid (code migrated to `&a` needs no change), and the report lists the same checks for both. A mutable
   slice `[]mut T` still needs `&mut a`; passing the list itself is an error whose fix writes the `&mut`.
+- A call whose aggregate result goes to a whole local that nothing else reaches during the call (the local is no
+  argument of the call and its address is never taken) writes the result straight into that local, and a function
+  builds its aggregate result in the address it returns it through: the copies of the result after the call and at
+  the `return` are gone.
 - The runtime library (D-2026-12-22j, 0.0.21 preview): the exported runtime functions in oof (`rt.text`, `rt.fmt`)
   are compiled once per compiler, clang and flags into the cache of the compiled runtime; `OOFC_RUNTIME=oof` links
   them into every program instead of the C runtime's versions. A module of `rt` with exports has no globals and no

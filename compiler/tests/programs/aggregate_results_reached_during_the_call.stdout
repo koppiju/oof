@@ -1,0 +1,10 @@
+closure sees 10 11 12
+u 2 3 4
+arr 3 6
+pair 7 9
+match 3 5
+method 7 5 sum 18
+drop 1: 1 2 3
+named 2 2
+fn 22 20 21
+drop 2: 2 3 4

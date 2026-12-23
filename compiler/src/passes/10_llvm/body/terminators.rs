@@ -160,12 +160,20 @@ impl Ll<'_, '_> {
         if values.len() != abi.params.len() {
             return Err("a call whose arguments do not match the callee's parameters".into());
         }
+        // an aggregate result goes straight into its destination when nothing else can reach that during the call
+        // (the callee's result address is `noalias`); otherwise into a temporary, copied after the call
+        let d = self.place(f, dest)?;
+        let dest_size = d.sized().map(|t| self.layouts.layout(self.cx, t).size);
+        let direct = matches!(&abi.ret, Repr::Aggregate(l) if dest_size == Some(l.size)) && self.writable_by_call(f, dest, args);
         let result = match abi.ret {
+            Repr::Aggregate(_) if direct => Some(d.addr.clone()),
             Repr::Aggregate(l) => Some(f.b.alloca(l.size, l.align)),
             _ => None,
         };
         let returned = abi.call(&mut f.b, &values, result.as_ref());
-        let d = self.place(f, dest)?;
+        if direct {
+            return Ok(());
+        }
         let Some(dty) = d.sized() else { return Ok(()) };
         match (returned, result) {
             (Some(v), _) => {
@@ -180,6 +188,20 @@ impl Ll<'_, '_> {
             (None, None) => {}
         }
         Ok(())
+    }
+
+    /// Whether a call can write its aggregate result straight into `dest`: a whole local of the function (no part
+    /// of one, no global) whose address the function never takes, that is no root kept in a frame nor the cell of a
+    /// `lock` binding, and that no argument of the call (`args`) names. Nothing but the callee's result address then
+    /// reaches the local during the call.
+    fn writable_by_call(&self, f: &FnLl, dest: &Place, args: &[Operand]) -> bool {
+        let local = dest.local;
+        dest.global.is_none()
+            && dest.projection.is_empty()
+            && !f.addressed.contains(&local)
+            && !f.frames.contains_key(&local)
+            && !f.cells.contains_key(&local)
+            && !args.iter().filter_map(Operand::place).any(|p| p.global.is_none() && p.local == local)
     }
 
     /// A panic naming the error `error` (`errors.md#panics`): by its variant name, or by its type if it is held as a

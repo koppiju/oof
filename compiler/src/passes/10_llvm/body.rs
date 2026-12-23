@@ -29,7 +29,7 @@ use super::ir::{FnBuilder, Scalar, Value, global};
 use super::layout::Repr;
 use super::{Gen, Ll};
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Local, RETURN_PLACE, StatementKind,
+    BasicBlock, Body, Callee, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::types::ty::TyKind;
@@ -54,6 +54,9 @@ pub(crate) struct FnLl<'b> {
     pub(crate) destructor: Option<[Value; 3]>,
     /// the address the result is returned through (internal functions with an aggregate result)
     ret_addr: Option<Value>,
+    /// the locals whose address the body takes ([`addressed_locals`]): a call cannot write its result into one
+    /// directly
+    pub(crate) addressed: HashSet<Local>,
     /// the site of the last relocation check, which `push` reports when it grows the array
     pub(crate) last_r_site: Option<String>,
     /// the storage of the pin state of each pinned window (`hbc::pins`)
@@ -97,6 +100,7 @@ impl Ll<'_, '_> {
             lending: HashMap::new(),
             destructor: None,
             ret_addr: None,
+            addressed: addressed_locals(body),
             last_r_site: None,
             pins: Vec::new(),
             cells: HashMap::new(),
@@ -105,7 +109,7 @@ impl Ll<'_, '_> {
             scope: None,
         };
         let headered = self.cx.headered_locals(body);
-        self.allocate_locals(&mut f, &headered);
+        self.allocate_locals(&mut f, &headered, &abi);
         let name = abi.callee.trim_start_matches('@').to_string();
         self.debug_function(&mut f, &name);
         f.b.label("start");
@@ -158,7 +162,9 @@ impl Ll<'_, '_> {
     }
 
     /// Gives every local with a value its storage (as a root if it is in `headered`).
-    fn allocate_locals(&mut self, f: &mut FnLl, headered: &HashSet<Local>) {
+    /// An aggregate result kept in no frame lives in the address it is returned through (`%ret`, see
+    /// [`FnAbi::call`]): the function builds it in place, and `return` copies nothing.
+    fn allocate_locals(&mut self, f: &mut FnLl, headered: &HashSet<Local>, abi: &FnAbi) {
         let metadata = self.cx.headers.metadata();
         for (i, decl) in f.body.locals.iter().enumerate() {
             let layout = match self.repr(decl.ty) {
@@ -179,6 +185,8 @@ impl Ll<'_, '_> {
                 self.layouts.frame(decl.ty, storage.size);
                 f.frames.insert(local, start);
                 f.locals.push(Some(value));
+            } else if local == RETURN_PLACE && matches!(abi.ret, Repr::Aggregate(_)) {
+                f.locals.push(Some(Value::ptr(RESULT_ADDRESS)));
             } else {
                 f.locals.push(Some(f.b.alloca(layout.size, layout.align)));
             }
@@ -189,7 +197,7 @@ impl Ll<'_, '_> {
     fn bind_params(&mut self, f: &mut FnLl, abi: &FnAbi) {
         let mut params = abi.params.iter().enumerate();
         if let Repr::Aggregate(_) = abi.ret {
-            f.ret_addr = Some(Value::ptr("%ret"));
+            f.ret_addr = Some(Value::ptr(RESULT_ADDRESS));
         }
         for arg in f.body.args() {
             let Some(addr) = f.local(arg).cloned() else { continue };
@@ -246,7 +254,10 @@ impl Ll<'_, '_> {
             Repr::Scalar(s) => Some(f.b.load(s.ty, &addr)),
             Repr::Aggregate(l) => {
                 let ret = f.ret_addr.clone().expect("an aggregate result is returned through an address");
-                f.b.memcpy(&ret, &addr, l.size);
+                // a result kept in a frame is copied out; any other one was built in place
+                if ret.text != addr.text {
+                    f.b.memcpy(&ret, &addr, l.size);
+                }
                 None
             }
             Repr::Zst => None,
@@ -254,6 +265,78 @@ impl Ll<'_, '_> {
     }
 }
 
+/// The result address parameter of a function with an aggregate result (`FnAbi::param_list`).
+const RESULT_ADDRESS: &str = "%ret";
+
 /// The bytes the backend reserves for the pin state of a pinned window (`oofrt_pin_state`; the bridge checks that
 /// it fits).
 pub(crate) const PIN_STATE_BYTES: u64 = 64;
+
+/// The locals of `body` whose address it takes: by a link, a raw address or a slice of (part of) the local, or by
+/// passing it to an intrinsic or a spawned context, which may keep the address. The others are reached only through
+/// their own name, so a call may write its aggregate result straight into one (`terminators::call`).
+fn addressed_locals(body: &Body) -> HashSet<Local> {
+    let mut out = HashSet::new();
+    let mut add = |place: &Place| {
+        if place.global.is_none() {
+            out.insert(place.local);
+        }
+    };
+    for block in &body.blocks {
+        for statement in &block.statements {
+            // no `_` arm: a new kind of statement must decide whether it hands out the address of a place. The
+            // others use their places within the statement; a runtime operation that records the root of a place
+            // only compares that address or finds metadata kept outside the value (a local with its metadata in a
+            // header is kept in a frame, which `terminators::writable_by_call` excludes)
+            match &statement.kind {
+                StatementKind::Assign(_, rvalue) => addressed_place(rvalue).into_iter().for_each(&mut add),
+                StatementKind::StorageLive(_)
+                | StatementKind::StorageDead(_)
+                | StatementKind::SetNone(_)
+                | StatementKind::Drop(_)
+                | StatementKind::DestroyGroup { .. }
+                | StatementKind::Rt(_)
+                | StatementKind::EmptyObligation(_)
+                | StatementKind::CondObligation(_)
+                | StatementKind::ReleaseLocks { .. }
+                | StatementKind::ReleaseInner { .. }
+                | StatementKind::Nop => {}
+            }
+        }
+        if let TerminatorKind::Call { callee, args, .. } = &block.terminator.kind {
+            // no `_` arm: a new kind of callee must decide whether it keeps the addresses of its arguments
+            let keeps = match callee {
+                Callee::Intrinsic { .. } | Callee::Spawn(_) => true,
+                Callee::Fn(_) | Callee::Indirect(_) => false,
+            };
+            if keeps {
+                args.iter().filter_map(Operand::place).for_each(&mut add);
+            }
+        }
+    }
+    out
+}
+
+/// The place whose address `rvalue` takes, if any. No `_` arm: a new kind of rvalue must decide whether it takes
+/// an address.
+fn addressed_place(rvalue: &Rvalue) -> Option<&Place> {
+    match rvalue {
+        Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. } => Some(place),
+        Rvalue::Use(_)
+        | Rvalue::Unary(..)
+        | Rvalue::Binary(..)
+        | Rvalue::UncheckedBinary(..)
+        | Rvalue::Overflows(..)
+        | Rvalue::Cast(..)
+        | Rvalue::Some(_)
+        | Rvalue::Aggregate(..)
+        | Rvalue::Repeat(..)
+        | Rvalue::New(_)
+        | Rvalue::NewBuffer
+        | Rvalue::Len(_)
+        | Rvalue::IsSome(_)
+        | Rvalue::Discriminant(_)
+        | Rvalue::Failure(..)
+        | Rvalue::SizeOf(_) => None,
+    }
+}
