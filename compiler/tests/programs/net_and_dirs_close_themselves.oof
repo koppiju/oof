@@ -1,7 +1,7 @@
 //@ run
 // Sockets, directory handles and lookups are affine: they are closed (released) where they are destroyed, ignoring
 // a failure to close. Sockets and directories that go out of scope, are overwritten, are held by a struct or a
-// growable array, or are left behind by an error exit are all closed: after thousands of them the process holds
+// growable array, or are left behind by an error exit are all closed: after many of them the process holds
 // exactly the descriptors it held before (counted in `/dev/fd`).
 use sal.fs as sal_fs
 use sal.net as sal_net
@@ -74,7 +74,8 @@ u0 resolve_often(u32 n) !NetErr {
 
 u8 main() {
     before := open_fds()
-    connect_often(1000) catch e { io::println(f"connect_often: {e}") }
+    // (few connections: the system keeps the port of each one for a minute, and many test runs share the ports)
+    connect_often(20) catch e { io::println(f"connect_often: {e}") }
     rebind(3000) catch e { io::println(f"rebind: {e}") }
     collect(100) catch e { io::println(f"collect: {e}") }
     for _ in 0..1000 { fail_holding() catch {} }
