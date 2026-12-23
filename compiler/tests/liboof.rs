@@ -26,11 +26,11 @@ use oof::passes::type_checker::{SymbolDocs, lint_modules};
 use oof::utils::diag::plain;
 use oof::utils::core_dumps::disable_core_dumps;
 
-/// The programs that exercise the library: the module tests and the examples.
+/// The programs that exercise the library: the module tests and the examples (of `std` and of `estd`).
 fn library_programs() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for (dir, prefix) in [("tests/programs", "liboof_"), ("examples/liboof", "")] {
+    for (dir, prefix) in [("tests/programs", "liboof_"), ("examples/liboof", ""), ("examples/estd", "")] {
         let entries = std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
         files.extend(entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| {
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
@@ -294,23 +294,34 @@ fn build_program(name: &str, source: &str) -> PathBuf {
     exe
 }
 
-/// Builds the example `name` into the test directory and returns the executable.
-fn build_example(name: &str) -> PathBuf {
+/// Builds the example `name` of the directory `examples/<group>` into the test directory and returns the executable.
+fn build_example(group: &str, name: &str) -> PathBuf {
     disable_core_dumps();
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/liboof").join(format!("{name}.oof"));
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(group).join(format!("{name}.oof"));
     // tests that build the same example run at the same time: each build gets a directory of its own
     static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("example-build-{n}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join(format!("liboof-{name}"));
+    let exe = dir.join(format!("{group}-{name}"));
     compile(&src, Some(&exe), Options::default()).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
     exe
 }
 
+/// The snake game of `estd.tui` refuses to start without a terminal and says why (the game itself needs a terminal:
+/// `tests/programs/liboof_estd_tui*.oof` test its drawing and input off screen).
+#[test]
+fn snake_needs_a_terminal() {
+    let exe = build_example("estd", "snake");
+    let out = Command::new(&exe).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "snake needs a terminal (NotTerminal)\n");
+    assert!(out.stdout.is_empty(), "nothing is drawn: {:?}", String::from_utf8_lossy(&out.stdout));
+    assert_eq!(out.status.code(), Some(1));
+}
+
 #[test]
 fn programs_see_their_arguments_and_environment() {
-    let exe = build_example("env");
+    let exe = build_example("liboof", "env");
     let out = Command::new(&exe).args(["one", "two words"]).env("HOME", "/somewhere").output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
@@ -325,7 +336,7 @@ fn programs_see_their_arguments_and_environment() {
 
 #[test]
 fn cat_copies_standard_input_and_files() {
-    let exe = build_example("cat");
+    let exe = build_example("liboof", "cat");
     let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"line one\nline two\n").unwrap();
     let out = child.wait_with_output().unwrap();
@@ -340,11 +351,11 @@ fn cat_copies_standard_input_and_files() {
 
 #[test]
 fn programs_without_arguments_keep_a_plain_main() {
-    let exe = build_example("timing");
+    let exe = build_example("liboof", "timing");
     let c = std::fs::read_to_string(exe.with_extension("c.d").join("liboof-timing.c")).unwrap();
     assert!(c.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
     assert!(!c.contains("/* env::receive_args */"), "the entry hook of `sal.env` is not emitted");
-    let c = std::fs::read_to_string(build_example("env").with_extension("c.d").join("liboof-env.c")).unwrap();
+    let c = std::fs::read_to_string(build_example("liboof", "env").with_extension("c.d").join("liboof-env.c")).unwrap();
     // the entry hook of `sal.env` receives the arguments before anything else runs
     let main = &c[c.find("int main(int argc, char **argv) {").expect("main receives the arguments")..];
     let first = main.lines().nth(1).unwrap_or_default().trim();
@@ -354,7 +365,7 @@ fn programs_without_arguments_keep_a_plain_main() {
 
 #[test]
 fn wc_counts_lines_words_and_bytes() {
-    let exe = build_example("wc");
+    let exe = build_example("liboof", "wc");
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-wc-input.txt");
     std::fs::write(&file, "one two\nthree\n\nfour five six\n").unwrap();
     let out = Command::new(&exe).arg(&file).output().unwrap();
@@ -363,7 +374,7 @@ fn wc_counts_lines_words_and_bytes() {
 
 #[test]
 fn read_line_reads_one_line_at_a_time() {
-    let exe = build_example("greet");
+    let exe = build_example("liboof", "greet");
     let mut child = Command::new(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"Ada\r\n\nBob\nlast without newline").unwrap();
     let out = child.wait_with_output().unwrap();
