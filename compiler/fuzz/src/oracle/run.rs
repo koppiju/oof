@@ -48,12 +48,15 @@ impl Config {
             mirror_tier: self.mirrors,
             no_pins: !self.pins,
             no_empty_slots: !self.empty_slots,
+            no_start_roots: !self.start_roots,
             no_object_invariants: !self.invariants,
+            // the count updates that skip the lookup in the table check their precondition
+            runtime_asserts: true,
             ..Options::default()
         }
     }
 
-    fn args(self) -> [&'static str; 8] {
+    fn args(self) -> [&'static str; 9] {
         [
             if self.hbc == HbcMode::Full { "full" } else { "optimized" },
             self.repr.name(),
@@ -65,11 +68,14 @@ impl Config {
             },
             if self.pins { "pinned" } else { "unpinned" },
             if self.empty_slots { "empty-slots" } else { "forgetful" },
+            if self.start_roots { "start-roots" } else { "registered" },
             if self.invariants { "invariants" } else { "no-invariants" },
         ]
     }
 
-    fn from_args([hbc, repr, metadata, fusion, mirrors, pins, empty_slots, invariants]: [&str; 8]) -> Option<Config> {
+    fn from_args(
+        [hbc, repr, metadata, fusion, mirrors, pins, empty_slots, start_roots, invariants]: [&str; 9],
+    ) -> Option<Config> {
         let hbc = match hbc {
             "full" => HbcMode::Full,
             "optimized" => HbcMode::Optimized,
@@ -90,6 +96,11 @@ impl Config {
             "forgetful" => false,
             _ => return None,
         };
+        let start_roots = match start_roots {
+            "start-roots" => true,
+            "registered" => false,
+            _ => return None,
+        };
         let invariants = match invariants {
             "invariants" => true,
             "no-invariants" => false,
@@ -97,24 +108,25 @@ impl Config {
         };
         let (repr, metadata) = (OwnershipRepr::from_name(repr)?, Metadata::from_name(metadata)?);
         let mirrors = MirrorTier::from_name(mirrors)?;
-        Some(Config { hbc, repr, metadata, fusion, mirrors, pins, empty_slots, invariants })
+        Some(Config { hbc, repr, metadata, fusion, mirrors, pins, empty_slots, start_roots, invariants })
     }
 }
 
 /// Entry point of the `compile-worker` subcommand:
 /// `<file> <exe> <full|optimized> <parent|label|descent> <table|header> <fused|unfused> <off|walk> <pinned|unpinned>
-/// <empty-slots|forgetful> <invariants|no-invariants>`.
+/// <empty-slots|forgetful> <start-roots|registered> <invariants|no-invariants>`.
 /// Prints the diagnostics to stderr and exits with 0 (compiled), [`EXIT_REJECTED`] or [`EXIT_CC_FAILED`]; a compiler
 /// panic exits with Rust's panic status.
 pub fn compile_worker(args: &[String]) -> i32 {
-    let [file, exe, hbc, repr, metadata, fusion, mirrors, pins, empty_slots, invariants] = args else {
+    let [file, exe, hbc, repr, metadata, fusion, mirrors, pins, empty_slots, start_roots, invariants] = args else {
         eprintln!(
             "usage: compile-worker <file> <exe> <full|optimized> <parent|label|descent> <table|header> <fused|unfused> \
-             <off|walk> <pinned|unpinned> <empty-slots|forgetful> <invariants|no-invariants>"
+             <off|walk> <pinned|unpinned> <empty-slots|forgetful> \
+             <start-roots|registered> <invariants|no-invariants>"
         );
         return 2;
     };
-    let names = [hbc, repr, metadata, fusion, mirrors, pins, empty_slots, invariants].map(String::as_str);
+    let names = [hbc, repr, metadata, fusion, mirrors, pins, empty_slots, start_roots, invariants].map(String::as_str);
     let Some(config) = Config::from_args(names) else {
         eprintln!("unknown configuration `{}`", names.join(" "));
         return 2;
