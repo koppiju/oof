@@ -12,32 +12,32 @@ use rt.sys
 @copy
 struct Spec(u8 fill, u8 align, u8 zero, u8 radix, u8 alternate, u32 width, i32 precision)
 
+// The alignments (`OOFRT_ALIGN_*`; `AUTO` is to the right for numbers and to the left for everything else) and the
+// radixes (`OOFRT_RADIX_*`). Functions, not globals: the runtime library has no data of its own
+// (`passes::llvm::runtime_library`).
+u8 align_auto() { 0 }
+u8 align_right() { 2 }
+u8 align_center() { 3 }
+u8 radix_decimal() { 0 }
+u8 radix_hex() { 1 }
+u8 radix_hex_upper() { 2 }
+u8 radix_octal() { 3 }
+u8 radix_binary() { 4 }
+
 /// The specification of a hole without one (`{x}`): no width, no precision, decimal.
-Spec DEFAULT = Spec(32, ALIGN_AUTO, 0, RADIX_DECIMAL, 0, 0, -1)
-
-// The alignments (`OOFRT_ALIGN_*`): `AUTO` is to the right for numbers and to the left for everything else.
-u8 ALIGN_AUTO = 0
-u8 ALIGN_RIGHT = 2
-u8 ALIGN_CENTER = 3
-
-// The radixes (`OOFRT_RADIX_*`).
-u8 RADIX_DECIMAL = 0
-u8 RADIX_HEX = 1
-u8 RADIX_HEX_UPPER = 2
-u8 RADIX_OCTAL = 3
-u8 RADIX_BINARY = 4
+Spec default_spec() { Spec(32, align_auto(), 0, radix_decimal(), 0, 0, -1) }
 
 /// The specification `spec` points to, or the default one for null.
 unsafe Spec spec_of(#u8 spec) {
-    if spec == 0usize as #u8 { DEFAULT } else { unsafe *(spec as #Spec) }
+    if spec == 0usize as #u8 { default_spec() } else { unsafe *(spec as #Spec) }
 }
 
 /// The letter of the prefix (`0x`, `0o`, `0b`) of an integer written in the alternate form of its radix, or 0.
 u8 prefix_letter(Spec spec) {
     if spec.alternate == 0 { return 0 }
-    if spec.radix == RADIX_HEX || spec.radix == RADIX_HEX_UPPER { return 'x' as u8 }
-    if spec.radix == RADIX_OCTAL { return 'o' as u8 }
-    if spec.radix == RADIX_BINARY { return 'b' as u8 }
+    if spec.radix == radix_hex() || spec.radix == radix_hex_upper() { return 'x' as u8 }
+    if spec.radix == radix_octal() { return 'o' as u8 }
+    if spec.radix == radix_binary() { return 'b' as u8 }
     0
 }
 
@@ -65,9 +65,9 @@ impl Layout {
         width := spec.width as usize
         if width <= len { return Layout(0, 0, 0, spec.fill) }
         pad := width - len
-        if numeric && spec.zero != 0 && spec.align == ALIGN_AUTO { return Layout(0, pad, 0, spec.fill) }
-        align := if spec.align != ALIGN_AUTO { spec.align } else if numeric { ALIGN_RIGHT } else { 0 }
-        before := if align == ALIGN_RIGHT { pad } else if align == ALIGN_CENTER { pad / 2 } else { 0 }
+        if numeric && spec.zero != 0 && spec.align == align_auto() { return Layout(0, pad, 0, spec.fill) }
+        align := if spec.align != align_auto() { spec.align } else if numeric { align_right() } else { 0 }
+        before := if align == align_right() { pad } else if align == align_center() { pad / 2 } else { 0 }
         Layout(before, 0, pad - before, spec.fill)
     }
 }
@@ -84,10 +84,10 @@ struct Digits([u8; 64] bytes, usize len, u8 sign, u8 letter)
 impl Digits {
     /// `v` in the radix of `spec`, without sign and prefix.
     Digits of(u64 v, Spec spec) {
-        hex := spec.radix == RADIX_HEX || spec.radix == RADIX_HEX_UPPER
-        u64 radix = if hex { 16 } else if spec.radix == RADIX_OCTAL { 8 } else if spec.radix == RADIX_BINARY { 2 } else { 10 }
+        hex := spec.radix == radix_hex() || spec.radix == radix_hex_upper()
+        u64 radix = if hex { 16 } else if spec.radix == radix_octal() { 8 } else if spec.radix == radix_binary() { 2 } else { 10 }
         if radix == 0 { return Digits([0; 64], 0, 0, 0) } // never: what proves the divisions below
-        letters := if spec.radix == RADIX_HEX_UPPER { 'A' as u8 } else { 'a' as u8 }
+        letters := if spec.radix == radix_hex_upper() { 'A' as u8 } else { 'a' as u8 }
         mut usize count = 1
         mut rest := v / radix
         while rest != 0 && count < 64 {
@@ -165,7 +165,9 @@ pub unsafe u0 fmt_i64(#mut u8 sink, i64 v, #u8 spec) {
 /// Writes `true` or `false`.
 @export("oofrt_fmt_bool")
 pub unsafe u0 fmt_bool(#mut u8 sink, u1 v, #u8 spec) {
-    Digits::write(Digits::text(if v { "true" } else { "false" }), sink, unsafe spec_of(spec), false)
+    // the letters as characters, not a string literal: the runtime library has no data of its own
+    text := if v { Digits::text(&['t', 'r', 'u', 'e']) } else { Digits::text(&['f', 'a', 'l', 's', 'e']) }
+    Digits::write(text, sink, unsafe spec_of(spec), false)
 }
 
 /// Writes the character `c` (one byte).

@@ -11,8 +11,9 @@ use cix.arith
 use cix.mem
 use rt.sys
 
-/// The most bytes a text holds: its length is the length of the array it becomes (`PTRDIFF_MAX`).
-usize MAX_BYTES = 0x7fff_ffff_ffff_ffff
+/// The most bytes a text holds: its length is the length of the array it becomes (`PTRDIFF_MAX`). A function, not a
+/// global: the runtime library has no data of its own (`passes::llvm::runtime_library`).
+usize max_bytes() { 0x7fff_ffff_ffff_ffff }
 
 /// A text buffer: its bytes (`data`, of `cap` bytes, `len` of them written) and whether a write ran out of memory.
 struct Text(#mut u8 data, usize len, usize cap, u1 failed)
@@ -49,17 +50,17 @@ pub unsafe u0 free(#mut u8 text) {
 }
 
 /// Appends the `count` bytes at `bytes` to the buffer `text`, growing it to at least twice the length it needs;
-/// marks it failed instead when no memory is left or the text would exceed `MAX_BYTES`.
+/// marks it failed instead when no memory is left or the text would exceed `max_bytes()`.
 @export("oofrt_text_write")
 pub unsafe u0 write(#mut u8 text, #u8 bytes, usize count) {
     p := text as #mut Text
     mut t := unsafe *p
     if t.failed { return }
     need := arith::add_overflow(t.len, count)
-    if need.overflowed || need.value > MAX_BYTES {
+    if need.overflowed || need.value > max_bytes() {
         t.failed = true
     } else if need.value > t.cap {
-        cap := if need.value <= (MAX_BYTES -% 16) / 2 { need.value *% 2 +% 16 } else { MAX_BYTES }
+        cap := if need.value <= (max_bytes() -% 16) / 2 { need.value *% 2 +% 16 } else { max_bytes() }
         grown := unsafe sys::oofport_realloc(t.data, cap)
         // the old bytes stay the buffer's when no memory is left: `free` frees them
         t.failed = grown == 0usize as #mut u8
