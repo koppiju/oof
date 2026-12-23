@@ -1,0 +1,45 @@
+//@ panic: runtime check L0002 in run failed
+// An owner raised as an error value moves into the result of its function like a returned value (D228), also when
+// that function calls a callee that may keep the link it is given (the raising function does not settle): the
+// caller's stored result owns the object that `k` links to, and destroying it needs its lifetime check in both modes.
+use std.io
+
+struct Node(i32 v)
+struct Keep(?&Node l)
+
+struct Parsed(i32 v, [char] t)
+
+impl Fallible[i32, [char]] for Parsed {
+    Result[i32, [char]] into_result(Self self) {
+        v, t := self
+        if v % 3 == 0 { oof t }
+        v
+    }
+}
+
+i32 parse(&mut Keep k, i32 x) ![char] {
+    Parsed(x + 1, "t".to_str())!
+}
+
+i32 raise(&mut Keep k, i32 x) !*mut Node {
+    n := new Node(x + 1)
+    k.l = some(&*n)
+    if x == 0 { oof n }
+    k.l = none
+    parse(k, x) catch e { e.len as i32 }
+}
+
+i32 run() {
+    mut k := Keep(none)
+    mut i32 sum = 0
+    {
+        _r := raise(&mut k, 0)
+    }
+    if some(l) = k.l { sum += l.v }
+    sum
+}
+
+u8 main() {
+    io::println(f"{run()}")
+    0
+}
