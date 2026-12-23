@@ -85,7 +85,7 @@ impl<'a> Cx<'a> {
         self.define_glue(format!("{entry} {{\n    struct {env} *e = p;\n    (void)e;\n    {store}\n}}\n"));
         // the stack the context needs: 0 (unknown) unless the build links the bound it computed. Only its address is
         // taken here (`oofrt_task_stack`): a C compiler may fold the initializer of a weak constant into reads in its
-        // own unit (GCC does).
+        // own unit.
         let bound = format!("const size_t {}", stack_usage::context_symbol(func));
         self.define_data(DataDef { decl: bound, init: Some("0".into()), linkage: DataLinkage::Weak });
         (env, run)

@@ -7,7 +7,7 @@ use crate::passes::llvm::ir::Value;
 use crate::passes::llvm::{Gen, Ll};
 
 impl Ll<'_, '_> {
-    /// `place = rv` with what keeps mirrors right around it (`c_parts::body::mirrors`) and, in an implicit
+    /// `place = rv` with what keeps mirrors right around it (`c_parts::mirrors`) and, in an implicit
     /// destructor that unpacks its receiver, the clearing of the destroyed value.
     pub(crate) fn assign_statement(
         &mut self,
@@ -41,7 +41,7 @@ impl Ll<'_, '_> {
     }
 
     /// The field whose owner a statement at `at` moves out of a field that mirrors a back link, if the field must be
-    /// cleared after the move (`c_parts::body::mirrors::assign_write`): its place, computed before the statement.
+    /// cleared after the move: its place, computed before the statement.
     fn mirrored_field(&mut self, f: &mut FnLl, at: (&BasicBlock, usize), dest: &Place, rv: &Rvalue) -> Gen<Option<Place>> {
         if self.cx.mirrors.is_empty() || dest.whole_local().is_none() {
             return Ok(None);

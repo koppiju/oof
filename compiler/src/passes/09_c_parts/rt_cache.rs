@@ -8,7 +8,7 @@
 //!
 //! **Entries:** one directory per [`key`]: a hash of the sources of the runtime, of the C compiler (its command and
 //! the output of `--version`) and of the flags of the compilation. It holds the sources and, per translation unit,
-//! `<unit>.o` and its frame report `<unit>.ci` (when the compiler writes one).
+//! `<unit>.o` and the frames and calls of its functions, `<unit>.frames`.
 //!
 //! **Concurrent builds:** a unit is compiled into a directory of its own inside the entry, unique to the build, and
 //! the finished files are moved into the entry by renames (the frames first, the object last), which replace a file

@@ -13,7 +13,7 @@ use crate::passes::c_parts::{OwnerWalk, Phase, avail_bit};
 use crate::passes::llvm::ir::{Scalar, Value};
 use crate::passes::llvm::{Gen, Ll};
 
-/// How a member of a destruction group takes part in the protocol (`c_parts::body::runtime_ops::Member`).
+/// How a member of a destruction group takes part in the protocol.
 enum Member {
     Value,
     UncountedHolder,

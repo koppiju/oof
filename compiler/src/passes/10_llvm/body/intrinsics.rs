@@ -1,5 +1,4 @@
-//! Intrinsics: printing, length, growable-array operations, `replace` and `swap`
-//! (`c_parts::body::intrinsics`).
+//! Intrinsics: printing, length, growable-array operations, `replace` and `swap`.
 
 use super::FnLl;
 use super::places::Root;

@@ -38,8 +38,8 @@ use crate::datastructures::types::def::DefId;
 /// library is the deepest such call of the runtime.
 pub const EXTERNAL_FRAMES: u64 = 16 * 1024;
 
-/// The stack a function of a recursion bounded by the input is assumed to need per activation where the C compiler
-/// reports no frames (the counterpart of the default reserve of the stack checks, `OOFRT_STACK_DEFAULT_RESERVE`).
+/// The stack a function of a recursion bounded by the input is assumed to need per activation where the build
+/// computes no bound (the counterpart of the default reserve of the stack checks, `OOFRT_STACK_DEFAULT_RESERVE`).
 pub const DEFAULT_ACTIVATION: u64 = 1024;
 
 /// The node of the C compiler's call graph that stands for the unknown target of a call through a pointer.

@@ -8,7 +8,7 @@
 //! Every runtime check and every piece of bookkeeping the hybrid borrow checking model requires (book:
 //! `hbc/runtime-checks.md`) is present; pass 7 (`hbc`) later erases what it proves unnecessary.
 //!
-//! **Phases** (see [`build`] and `.agent/notes/mir-lowering.md`):
+//! **Phases** (see [`build`]):
 //! 0. lifting ([`lift`], run by the driver before [`build`], HIR → HIR): every lambda becomes a function of its
 //!    own, referred to by [`hir::ExprKind::FnRef`] or, if it captures locals, by [`hir::ExprKind::Closure`]
 //!    ([`lambdas`]); closures are then removed by specializing the functions they are passed to ([`closures`]); then

@@ -1,5 +1,5 @@
 //! Intrinsics: printing (f-strings), length, growable-array operations, `replace` and `swap`
-//! (`c_parts::body::intrinsics`).
+//! (`passes::llvm::body::intrinsics`).
 
 use super::format::{fmt_bool, fmt_float, fmt_i64, fmt_str, fmt_u64, runtime_spec};
 use super::{Machine, OrFault};
