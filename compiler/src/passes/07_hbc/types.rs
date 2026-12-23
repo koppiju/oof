@@ -6,8 +6,8 @@
 //! handle and the buffer's element storage share the id `[E]`; conflating them only makes the analyses more
 //! conservative.)
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::datastructures::ir::mir::{Body, Callee, Local, LocalDecl, Place, Projection};
 use crate::datastructures::types::conditions::Term;
@@ -15,6 +15,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
+use crate::utils::memo::Memo;
 
 /// A set of types, possibly "all types" (for generic code and raw pointers).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -66,27 +67,15 @@ impl TySet {
     }
 }
 
-/// The answers of a per-type query, each computed once: the types and their relations do not change once the
-/// relation is built (types interned later are generic: [`TypeRel::contents`]).
-struct Memo<T>(RefCell<FxHashMap<TyId, T>>);
-
-impl<T> Default for Memo<T> {
-    fn default() -> Memo<T> {
-        Memo(RefCell::default())
-    }
+/// Reads the value of `lock`. (A thread that panicked while it wrote leaves no half-written value here: every write
+/// replaces a whole value.)
+fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl<T: Clone> Memo<T> {
-    /// The answer for `t`, computed by `compute` the first time. (No borrow is held while it runs: it may ask this
-    /// memo about other types.)
-    fn get(&self, t: TyId, compute: impl FnOnce() -> T) -> T {
-        if let Some(known) = self.0.borrow().get(&t) {
-            return known.clone();
-        }
-        let answer = compute();
-        self.0.borrow_mut().insert(t, answer.clone());
-        answer
-    }
+/// Writes the value of `lock` (see [`read`]).
+fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Inline containment backwards: for every type, the root types whose storage may hold it inline
@@ -159,38 +148,45 @@ pub(crate) struct TypeRel<'a> {
     /// whether the inline contents contain a generic parameter
     generic: Vec<bool>,
     /// memo of [`TypeRel::containers`]
-    containers: Memo<TySet>,
+    containers: Memo<TyId, TySet>,
     /// memo of [`TypeRel::owns_star`]
-    owns: Memo<TySet>,
+    owns: Memo<TyId, TySet>,
     /// memo of [`TypeRel::owned_children`]
-    children: Memo<TySet>,
+    children: Memo<TyId, TySet>,
     /// memo of [`TypeRel::heap_roots_of_value`]
-    heap_roots: Memo<TySet>,
+    heap_roots: Memo<TyId, TySet>,
     /// memo of [`TypeRel::destructors`]
-    destructors: Memo<BTreeSet<DefId>>,
+    destructors: Memo<TyId, BTreeSet<DefId>>,
     /// memo of [`TypeRel::inner_destructors`]
-    inner_destructors: Memo<BTreeSet<DefId>>,
+    inner_destructors: Memo<TyId, BTreeSet<DefId>>,
     /// the inverse of [`TypeRel::inline_in`] over all types, built on first use ([`TypeRel::containers`])
-    inline_inverse: std::cell::OnceCell<InlineInverse>,
+    inline_inverse: OnceLock<InlineInverse>,
     /// the inverse of [`TypeRel::owns_star`] over all types, built on first use ([`TypeRel::owning_roots`])
-    owners: std::cell::OnceCell<Owners>,
+    owners: OnceLock<Owners>,
     /// memo of [`TypeRel::carries_links`]
-    carries: Memo<bool>,
+    carries: Memo<TyId, bool>,
     /// growable-array types `[E]` that are also the target of an owner type `*([E])`: their root type id names
     /// heap objects holding a handle as well as element buffers
     owned_buffers: BTreeSet<TyId>,
     /// the functions that calls through function pointers which stayed (or foreign code) may call, once the calls
     /// through pointers have been devirtualized (`targets`); `None` before
-    escaping: RefCell<Option<HashSet<DefId>>>,
+    escaping: RwLock<Option<HashSet<DefId>>>,
     /// what each function may change of its callers' array lengths and values (`writes`); `None` before they are
     /// computed
-    writes: RefCell<Option<super::writes::Summaries>>,
+    writes: RwLock<Option<super::writes::Summaries>>,
     /// the functions that may write through shared links (`shared_writes`); `None` before they are computed
-    shared_writes: RefCell<Option<super::shared_writes::SharedWrites>>,
+    shared_writes: RwLock<Option<super::shared_writes::SharedWrites>>,
     /// the root types of the targets of link parameters, by their arguments (`access::foreign::param_roots`);
     /// empty before they are computed
-    param_roots: RefCell<FxHashMap<(DefId, Local), TySet>>,
+    param_roots: RwLock<FxHashMap<(DefId, Local), TySet>>,
 }
+
+// The analyses may share the relation between threads: its memo tables and the summaries later passes record are
+// behind locks.
+const _: fn() = || {
+    fn shared<T: Sync>() {}
+    shared::<TypeRel<'static>>();
+};
 
 impl<'a> TypeRel<'a> {
     pub fn new(tcx: &'a TyCx<'a>) -> TypeRel<'a> {
@@ -257,7 +253,7 @@ impl<'a> TypeRel<'a> {
     /// (`targets::devirtualize`) those it lists as escaping, before every function whose address is taken; and
     /// always the exported runtime functions (`@export`), which C calls with any arguments.
     pub fn called_indirectly(&self, bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
-        let mut called = match &*self.escaping.borrow() {
+        let mut called = match &*read(&self.escaping) {
             Some(set) => set.clone(),
             None => super::targets::address_taken(bodies),
         };
@@ -267,30 +263,30 @@ impl<'a> TypeRel<'a> {
 
     /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).
     pub fn set_escaping(&self, escaping: HashSet<DefId>) {
-        *self.escaping.borrow_mut() = Some(escaping);
+        *write(&self.escaping) = Some(escaping);
     }
 
     /// Records the root types of the targets of link parameters (`access::foreign::param_roots`).
     pub fn set_param_roots(&self, roots: FxHashMap<(DefId, Local), TySet>) {
-        *self.param_roots.borrow_mut() = roots;
+        *write(&self.param_roots) = roots;
     }
 
     /// The types the storage root of the target of the parameter `param` of `def` may have, if its arguments tell
     /// (`None`: any type).
     pub fn param_target_roots(&self, def: DefId, param: Local) -> Option<TySet> {
-        self.param_roots.borrow().get(&(def, param)).cloned()
+        read(&self.param_roots).get(&(def, param)).cloned()
     }
 
     /// Records the functions that may write through shared links ([`super::shared_writes`]).
     pub fn set_shared_writes(&self, writes: super::shared_writes::SharedWrites) {
-        *self.shared_writes.borrow_mut() = Some(writes);
+        *write(&self.shared_writes) = Some(writes);
     }
 
     /// The locals of `body` that may change through links without an assignment naming them
     /// ([`super::shared_writes::SharedWrites::writable`]); before the writers are known, every local a link, slice or
     /// raw address is taken of.
     pub fn writable_through_links(&self, body: &Body) -> FxHashSet<Local> {
-        match &*self.shared_writes.borrow() {
+        match &*read(&self.shared_writes) {
             Some(writes) => writes.writable(body),
             None => body.addressed_locals(),
         }
@@ -299,24 +295,24 @@ impl<'a> TypeRel<'a> {
     /// Whether the call may write through the shared links it is given
     /// ([`super::shared_writes::SharedWrites::call_may_write`]); before the writers are known, every call may.
     pub fn call_may_write_shared(&self, callee: &Callee) -> bool {
-        self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.call_may_write(callee))
+        read(&self.shared_writes).as_ref().is_none_or(|writes| writes.call_may_write(callee))
     }
 
     /// Whether `f` may write through shared links while it runs ([`super::shared_writes::SharedWrites::may_write`]);
     /// before the writers are known, every function may.
     pub fn may_write_shared(&self, f: DefId) -> bool {
-        self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.may_write(f))
+        read(&self.shared_writes).as_ref().is_none_or(|writes| writes.may_write(f))
     }
 
     /// Whether a link taken of a global may write it even if it is shared: the program exposes a shared link
     /// somewhere ([`super::shared_writes::SharedWrites::anywhere`]); before that is known, it may.
     pub fn shared_links_write_globals(&self) -> bool {
-        self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.anywhere())
+        read(&self.shared_writes).as_ref().is_none_or(|writes| writes.anywhere())
     }
 
     /// Records the write summaries of the functions ([`super::writes`]).
     pub fn set_writes(&self, summaries: super::writes::Summaries) {
-        *self.writes.borrow_mut() = Some(summaries);
+        *write(&self.writes) = Some(summaries);
     }
 
     /// Whether a call of `f` keeps the length of the caller's sequence at `q`, reached through a pointer or not
@@ -325,7 +321,7 @@ impl<'a> TypeRel<'a> {
     /// the types `f` writes, and the type of such a place need not be that of its storage
     /// ([`Self::through_raw_pointer`]).
     pub fn call_keeps_length(&self, f: DefId, through_pointer: bool, locals: &[LocalDecl], q: &Place) -> bool {
-        let summaries = self.writes.borrow();
+        let summaries = read(&self.writes);
         let prefix_ty = |p: &Place| self.place_ty(locals, p);
         let keeps = |r: &super::writes::Writes| r.keeps(q, prefix_ty(q), through_pointer, &prefix_ty);
         let raw = self.through_raw_pointer(locals, q);
@@ -343,7 +339,7 @@ impl<'a> TypeRel<'a> {
         q: &Place,
         pointer_step: &dyn Fn(usize) -> bool,
     ) -> bool {
-        let summaries = self.writes.borrow();
+        let summaries = read(&self.writes);
         let place_ty = |p: &Place| self.place_ty(locals, p);
         let keeps = |w: &super::writes::Writes| w.keeps_value(self, q, &place_ty, pointer_step);
         let raw = self.through_raw_pointer(locals, q);
@@ -897,30 +893,4 @@ impl<'a> TypeRel<'a> {
 /// disjoint.
 pub(crate) fn part_at_fields(a: &[Projection], b: &[Projection]) -> bool {
     a.iter().zip(b).any(|(x, y)| matches!((x, y), (Projection::Field(i), Projection::Field(j)) if i != j))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_memo_computes_each_answer_once() {
-        let memo: Memo<u32> = Memo::default();
-        let calls = std::cell::Cell::new(0);
-        let square = |t: TyId| {
-            calls.set(calls.get() + 1);
-            t.0 * t.0
-        };
-        assert_eq!(memo.get(TyId(3), || square(TyId(3))), 9);
-        assert_eq!(memo.get(TyId(3), || square(TyId(3))), 9);
-        assert_eq!(memo.get(TyId(4), || square(TyId(4))), 16);
-        assert_eq!(calls.get(), 2);
-    }
-
-    #[test]
-    fn a_computation_may_ask_the_memo_about_other_types() {
-        let memo: Memo<u32> = Memo::default();
-        assert_eq!(memo.get(TyId(2), || memo.get(TyId(1), || 1) + 1), 2);
-        assert_eq!(memo.get(TyId(1), || unreachable!()), 1);
-    }
 }
