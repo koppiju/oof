@@ -22,8 +22,9 @@
 //!   leaves its locals only for the storage its link parameters point into (or own), for its result, or by being
 //!   destroyed.
 //! - `lodges`: where a function that settles may leave a link into heap storage that was its own (an object it
-//!   allocated or was given by value) and that it handed to its callers: behind a parameter, or in its result
-//!   ([`Lodge`], `lifetime::link_flow`, "Lodged links"). The caller labels such a link with the regions the storage
+//!   allocated or was given by value) and that it handed to its callers: behind a parameter, in its result, or (an
+//!   `@implicit` destructor, whatever it does with owned storage) in its receiver ([`Lodge`], `lifetime::link_flow`,
+//!   "Lodged links"). The caller labels such a link with the regions the storage
 //!   may have arrived in: those of the arguments with `departs_into`, and the one of the result.
 //! - `stores_into(i)`: the function may store a link value into the storage parameter `i` gives access to: the
 //!   storage a link parameter points into, or storage reached from there (or from a value parameter) by reading
@@ -99,11 +100,22 @@ pub(crate) struct Mix {
 /// One place where a function may leave a lodged link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Lodge {
-    /// the parameter behind which the link is stored; `None`: the link is returned (in the result)
-    pub behind: Option<usize>,
+    pub at: LodgeAt,
     /// it is stored into storage reached through the links found behind that parameter; otherwise into the storage
-    /// the parameter points into, or storage owned by it
+    /// the parameter points into, or storage owned by it (only for [`LodgeAt::Behind`])
     pub reached: bool,
+}
+
+/// Where a lodged link is left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LodgeAt {
+    /// in the result
+    Result,
+    /// behind the parameter
+    Behind(usize),
+    /// in the receiver of an `@implicit` destructor, whose rest the destruction that runs it gives to the
+    /// destructors after it and then destroys
+    Receiver,
 }
 
 /// How a link returned by a function may be derived from one of its parameters.

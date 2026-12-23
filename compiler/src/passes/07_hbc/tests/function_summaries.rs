@@ -113,14 +113,14 @@ fn summaries_lodge_links_to_objects_handed_to_the_callers() {
                u0 shelve(&mut R r, &mut Shelf s, i32 v) { mut p := new N(v)\n r.last = some(&mut *p)\n\
                if some(o) = s.to { o.nodes.push(p) } }\nu8 main() { 0 }";
     summaries_of(src, |s, def| {
-        use summaries::Lodge;
+        use summaries::{Lodge, LodgeAt};
         let lodges = |f: &str| s.lodges(def(f)).into_iter().collect::<Vec<_>>();
-        let behind_ring = vec![Lodge { behind: Some(0), reached: false }];
+        let behind_ring = vec![Lodge { at: LodgeAt::Behind(0), reached: false }];
         assert_eq!(lodges("join"), behind_ring, "the link to the new node is stored in the ring it moves into");
         assert_eq!(s.stores_into(def("join"), 0), Some(false), "a lodged link is one the callers can follow");
         assert!(s.departs_into(def("join"), 0), "which is where the node arrives");
         assert_eq!(lodges("adopt"), behind_ring, "an object given by value is the function's own, too");
-        assert_eq!(lodges("make"), vec![Lodge { behind: None, reached: false }], "the result links into itself");
+        assert_eq!(lodges("make"), vec![Lodge { at: LodgeAt::Result, reached: false }], "the result links into itself");
         assert_eq!(s.returns_foreign(def("make")), Some(false));
         assert!(s.settles(def("make")), "passing a link to `join` moves no owner out of sight");
         assert!(!s.settles(def("stray")), "the node may end in a global");

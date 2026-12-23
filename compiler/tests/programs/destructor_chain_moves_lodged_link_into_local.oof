@@ -1,0 +1,28 @@
+//@ compile-fail: destroying `_reg` at the end of the scope, but `outer` may still link into it and is used afterwards
+// Like `destructor_chain_moves_lodged_link_panics.oof`, but the link ends in a local `Hold` that is read after the
+// destruction: the program is rejected.
+use std.io
+struct Room(i64 id)
+struct Hold(?&Room at)
+struct Fwd(?&Room at, &mut Hold out)
+impl Fwd { @implicit pub u0 drop(Self self) { self.out.at = self.at } }
+struct Reg(*mut Fwd own, *Room r)
+impl Reg { @implicit pub u0 drop(Self self) { self.own.at = some(&*self.r) } }
+u0 build(&mut Hold h) { discard h
+  mut outer := Hold(none)
+  { _reg := Reg(new Fwd(none, &mut outer), new Room(7)) }
+  clobber()
+  if some(r) = outer.at { io::println(f"{r.id}") } }
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    build(&mut *hs[0])
+    clobber()
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}
+u0 clobber() {
+    a := Room(99)
+    b := new Room(98)
+    io::println(f"{a.id} {b.id}")
+}

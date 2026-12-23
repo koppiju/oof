@@ -4,10 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use super::{Lodge, Mix, Mixed, Returned, Summaries};
-use crate::datastructures::ir::mir::Body;
+use super::{Lodge, LodgeAt, Mix, Mixed, Returned, Summaries};
+use crate::datastructures::ir::mir::{Body, Local};
 use crate::passes::hbc::lifetime::{Escape, Event, LinkFlow, Tgt};
 use crate::passes::hbc::types::TypeRel;
+
+/// The receiver `self` of a destructor: its first parameter.
+const RECEIVER: Local = Local(1);
 
 /// Where owned storage may leave the regions of the locals of a body.
 #[derive(Default)]
@@ -55,13 +58,22 @@ impl Effects {
             returned: vec![Returned::default(); body.arg_count],
             mixed: vec![Mixed::default(); body.arg_count],
         };
-        flow.run(&mut |_, e| out.record(&flow, e));
+        let destructor = rel.tcx.destructor_owners().implicit_destructor_owner(body.owner).is_some();
+        flow.run(&mut |_, e| out.record(&flow, destructor, e));
         out
     }
 
-    /// Adds what the event `e` of the run of `flow` contributes to the effects.
-    fn record(&mut self, flow: &LinkFlow, e: Event) {
+    /// Adds what the event `e` of the run of `flow` (over an `@implicit` destructor if `destructor`) contributes to
+    /// the effects.
+    fn record(&mut self, flow: &LinkFlow, destructor: bool, e: Event) {
         match e {
+            // a destructor leaves its receiver to the destructors after it: a link into heap storage of its own
+            // that it stores there is theirs to find (and the destruction's to check), whether it settles or not
+            Event::StoredIn { carrier: RECEIVER, links, .. }
+                if destructor && links.iter().any(|t| matches!(t, Tgt::Owned(_))) =>
+            {
+                self.lodged.insert(Lodge { at: LodgeAt::Receiver, reached: false });
+            }
             Event::Escape(targets, Escape::Returned) => self.returned_links(flow, &targets),
             // a link stored behind a parameter is the business of `mixes` and `lodges`
             Event::Escape(_, Escape::IntoParam) => {}
@@ -92,7 +104,7 @@ impl Effects {
     /// Links with the `targets` are returned.
     fn returned_links(&mut self, flow: &LinkFlow, targets: &BTreeSet<Tgt>) {
         if targets.iter().any(|t| flow.lodges(*t)) {
-            self.lodged.insert(Lodge { behind: None, reached: false });
+            self.lodged.insert(Lodge { at: LodgeAt::Result, reached: false });
         }
         self.returns_foreign |= targets.iter().any(|t| t.param().is_none() && !flow.lodges(*t));
         for t in targets {
@@ -109,7 +121,7 @@ impl Effects {
     fn mixes(&mut self, flow: &LinkFlow, from: &BTreeSet<Tgt>, into: &BTreeSet<Tgt>) {
         let reached = |d: &Tgt| matches!(d, Tgt::Carried(_));
         if from.iter().any(|t| flow.lodges(*t)) {
-            let lodge = |d: &Tgt| Some(Lodge { behind: Some(param_index(*d)?), reached: reached(d) });
+            let lodge = |d: &Tgt| Some(Lodge { at: LodgeAt::Behind(param_index(*d)?), reached: reached(d) });
             self.lodged.extend(into.iter().filter_map(lodge));
         }
         for t in from {

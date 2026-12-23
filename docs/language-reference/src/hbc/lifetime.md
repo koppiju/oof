@@ -236,6 +236,11 @@ u0 build(&mut Hold h) {
 }                                       // check stays: `h.at` links into the room destroyed here
 ```
 
+A destructor may also leave such a link in its receiver (`self.own.at = some(&*self.r)`). The destructors that run
+after it in the same destruction — those of the objects the value owns, inner after outer — find it there and may
+move it on (`self.out.at = self.at`): the destruction composes its destructors in sequence, each acting on what the
+ones before it left, so the link is followed to wherever the last one stores it (*since 0.0.9*).
+
 A function that moves an owned value into or out of storage it reaches through a link stored in what a parameter
 gives access to (`child := node.parent?!.detach(name)`) does not know which variable of its caller owns that
 storage. The caller does: it treats the regions it finds behind the argument and the region of the other

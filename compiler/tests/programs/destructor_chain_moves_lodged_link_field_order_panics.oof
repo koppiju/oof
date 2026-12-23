@@ -1,0 +1,23 @@
+//@ panic: L0001 in build failed: the object is destroyed or relocated while links to it still exist
+// Like `destructor_chain_moves_lodged_link_panics.oof`, with the fields in the other order.
+use std.io
+struct Room(i64 id)
+struct Hold(?&Room at)
+struct Fwd(?&Room at, &mut Hold out)
+impl Fwd { @implicit pub u0 drop(Self self) { self.out.at = self.at } }
+struct Reg(*Room r, *mut Fwd own)
+impl Reg { @implicit pub u0 drop(Self self) { self.own.at = some(&*self.r) } }
+u0 build(&mut Hold h) { _reg := Reg(new Room(7), new Fwd(none, h)) }
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    build(&mut *hs[0])
+    clobber()
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}
+u0 clobber() {
+    a := Room(99)
+    b := new Room(98)
+    io::println(f"{a.id} {b.id}")
+}

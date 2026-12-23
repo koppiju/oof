@@ -50,7 +50,8 @@
 //! (under the return place): reading the storage behind a parameter yields them next to `Carried(i)`. What an
 //! `@implicit` destructor leaves of its receiver is destroyed by the destruction that runs it, without a check in
 //! the destructor's body: the destruction labels the links the destructor lodges with the region of the destroyed
-//! value, so that its own check sees them.
+//! value, so that its own check sees them. That includes the links it leaves in its receiver
+//! ([`LodgeAt::Receiver`](crate::passes::hbc::summaries::LodgeAt)), which the destructors after it find there.
 //!
 //! *Calls.* Inside a callee a link read from the storage of a parameter is `Carried(i)`: it points into storage
 //! of the callers that the callee never treats as tracked, and its escape is an escape of parameter `i` (the
@@ -76,7 +77,7 @@ use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::futures::{Futures, Step};
 use crate::passes::hbc::local_map::{ChunkSummaries, LocalMap, SeenChunks};
-use crate::passes::hbc::summaries::{Mix, Returned, Summaries, destroyed_values};
+use crate::passes::hbc::summaries::{LodgeAt, Mix, Returned, Summaries, destroyed_values};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
 use crate::passes::resolver::Program;
@@ -1223,13 +1224,15 @@ impl<'r> LinkFlow<'r> {
         }
         let mut returned = BTreeSet::new();
         for lodge in lodges {
-            match lodge.behind.map(|j| given.get(j)) {
-                None => returned.extend(labels.iter().copied()),
-                Some(Some(arg)) => {
-                    let into = Stored { whole: false, owning: false, outside: Escape::Callee(Some(f)) };
-                    self.store(s, Pos::At(self.behind(s, arg, lodge.reached)), labels.clone(), &into, ev);
+            let into = Stored { whole: false, owning: false, outside: Escape::Callee(Some(f)) };
+            match lodge.at {
+                LodgeAt::Result => returned.extend(labels.iter().copied()),
+                LodgeAt::Behind(j) => {
+                    if let Some(arg) = given.get(j) {
+                        self.store(s, Pos::At(self.behind(s, arg, lodge.reached)), labels.clone(), &into, ev);
+                    }
                 }
-                Some(None) => {}
+                LodgeAt::Receiver => self.store(s, self.locate(s, receiver), labels.clone(), &into, ev),
             }
         }
         returned
@@ -1302,26 +1305,31 @@ impl<'r> LinkFlow<'r> {
     /// destruction sees it.
     fn destructor_effects(&self, s: &mut Pts, st: &StatementKind, ev: &mut dyn FnMut(Event)) {
         for p in destroyed_values(st) {
-            match self.rel.place_ty(&self.body.locals, p) {
-                Some(ty) => {
-                    let targets = self.operand_targets(s, &Operand::Copy(p.clone())).unwrap_or_default();
-                    let carried = [Arg { targets, link: false }];
-                    for d in self.rel.destructors(ty) {
-                        self.lodged_by(s, d, &carried, p, ev);
-                        self.called(s, Some(d), &carried, ev);
+            let Some(ty) = self.rel.place_ty(&self.body.locals, p) else {
+                self.called(s, None, &[], ev);
+                if let Some(targets) = self.operand_targets(s, &Operand::Copy(p.clone())) {
+                    self.callee_effects(s, None, 0, &[Arg { targets, link: false }], ev);
+                }
+                continue;
+            };
+            // The destructors run one after the other, each on what the ones before it left: a link one of them
+            // stores into the value is found there by the next (an outer destructor stores it, an inner one moves
+            // it on). Whatever their order, a fixpoint covers every sequence.
+            let destructors = self.rel.destructors(ty);
+            loop {
+                let before = s.clone();
+                for d in &destructors {
+                    let targets = self.operand_targets(s, &Operand::Copy(p.clone()));
+                    let carried = [Arg { targets: targets.clone().unwrap_or_default(), link: false }];
+                    self.lodged_by(s, *d, &carried, p, ev);
+                    self.called(s, Some(*d), &carried, ev);
+                    if targets.is_some() {
+                        self.callee_effects(s, Some(*d), 0, &carried, ev);
                     }
                 }
-                None => self.called(s, None, &[], ev),
-            }
-            let Some(targets) = self.operand_targets(s, &Operand::Copy(p.clone())) else { continue };
-            let carried = [Arg { targets, link: false }];
-            match self.rel.place_ty(&self.body.locals, p) {
-                Some(ty) => {
-                    for d in self.rel.destructors(ty) {
-                        self.callee_effects(s, Some(d), 0, &carried, ev);
-                    }
+                if *s == before {
+                    break;
                 }
-                None => self.callee_effects(s, None, 0, &carried, ev),
             }
         }
     }

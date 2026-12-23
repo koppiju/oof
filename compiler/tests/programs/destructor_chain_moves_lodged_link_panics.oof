@@ -1,0 +1,25 @@
+//@ panic: L0001 in build failed: the object is destroyed or relocated while links to it still exist
+// A destruction runs the destructors one after the other on what the ones before left: `Reg::drop` stores a link
+// into the room `_reg` owns into the `Fwd` it owns, and `Fwd::drop`, which runs after it, moves that link into the
+// caller's `Hold`. The destruction of `_reg` keeps its check (it was proven before: a use after free).
+use std.io
+struct Room(i64 id)
+struct Hold(?&Room at)
+struct Fwd(?&Room at, &mut Hold out)
+impl Fwd { @implicit pub u0 drop(Self self) { self.out.at = self.at } }
+struct Reg(*mut Fwd own, *Room r)
+impl Reg { @implicit pub u0 drop(Self self) { self.own.at = some(&*self.r) } }
+u0 build(&mut Hold h) { _reg := Reg(new Fwd(none, h), new Room(7)) }
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    build(&mut *hs[0])
+    clobber()
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}
+u0 clobber() {
+    a := Room(99)
+    b := new Room(98)
+    io::println(f"{a.id} {b.id}")
+}
