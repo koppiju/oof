@@ -577,8 +577,10 @@ fn stack_checks_need_no_setup_before_main() {
     let (code, _, stderr) = build_program("stack_mutual_recursion", &[]);
     assert_eq!(code, Some(0), "{stderr}");
     let exe = common::target_tmp().join("cli-stack/stack_mutual_recursion");
-    let c = std::fs::read_to_string(exe.with_extension("c.d").join("stack_mutual_recursion.c")).unwrap();
-    assert!(c.contains("OOFRT_STACK_CHECK("), "the program has a stack check");
+    let build_dir = exe.with_extension("c.d");
+    let ir = std::fs::read_to_string(build_dir.join("oof_program.ll")).unwrap();
+    assert!(ir.contains("call void @oofll_rt_stack_slow("), "the program has a stack check");
+    let c = std::fs::read_to_string(build_dir.join("stack_mutual_recursion.c")).unwrap();
     assert!(c.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
     let run = common::command(&exe).output().expect("the program runs");
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true true false\n");
@@ -981,6 +983,7 @@ fn build_tls_program_in_units(exe: &Path, backend: &str, units: &str) -> String 
 /// The C code of a large program is split into units that are compiled at the same time (`OOFC_C_UNITS` forces a
 /// number): they share a header, the program runs as in one unit (globals, `@tls` globals, contexts, strings), and
 /// the stack bounds stay proven over the call graph of all units. A build with fewer units removes the old ones.
+/// (The C backend: with the LLVM backend, the function bodies are not C.)
 #[test]
 fn the_c_code_may_be_split_into_units() {
     let dir = common::target_tmp().join("cli-c-units");

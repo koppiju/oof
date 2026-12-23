@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The LLVM backend is the default (D72, *since 0.0.19*): `oofc build`, `oofc test`, `oofc run` and `poof` translate
+  the functions into LLVM IR and compile it with clang (`OOFC_CLANG`), also without `-g`. Programs behave the same
+  (output, exit status, panic messages, report and stack bounds; the test suite runs every program with both
+  backends). `--backend=c` still selects the C backend, which is removed in the next version.
 - Sums kept through updates (*since 0.2.8, preview*): `x += e` and `x -= e` (by a constant or by a value the update
   leaves unchanged) keep the equations about sums and differences of the old `x`, restated for the new one (Hoare's
   assignment rule), through joins and loops. The textbook invariants `while left > 0 ensure issued + left == count {

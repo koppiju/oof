@@ -30,6 +30,15 @@ if ! command -v cc >/dev/null 2>&1; then
     fi
 fi
 echo "C compiler: $(cc --version 2>/dev/null | head -1)"
+# the default backend compiles the generated LLVM IR with clang (D72; `OOFC_CLANG` names another one)
+if ! command -v "${OOFC_CLANG:-clang}" >/dev/null 2>&1; then
+    if [ "$OS" = "Darwin" ]; then
+        fail "clang not found. Install the Xcode command line tools: xcode-select --install"
+    else
+        fail "clang not found. Install it with your package manager (pacman -S clang, apt install clang, dnf install clang)."
+    fi
+fi
+echo "clang: $("${OOFC_CLANG:-clang}" --version 2>/dev/null | head -1)"
 
 # the compiler proves conditions with z3 and links the system's libz3 (D216)
 if ! pkg-config --exists z3 2>/dev/null && ! ls /usr/lib/libz3.* /usr/lib64/libz3.* /usr/local/lib/libz3.* \

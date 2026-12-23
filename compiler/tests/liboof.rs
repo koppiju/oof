@@ -365,18 +365,30 @@ fn cat_copies_standard_input_and_files() {
     assert_eq!(out.status.code(), Some(1));
 }
 
+/// The C code that `exe`'s build generated (with `main`) and, by the LLVM backend, the IR of its functions.
+fn generated_code(exe: &Path) -> (String, String) {
+    let dir = exe.with_extension("c.d");
+    let c = std::fs::read_to_string(dir.join(exe.file_name().unwrap()).with_extension("c")).unwrap();
+    (c, std::fs::read_to_string(dir.join("oof_program.ll")).unwrap_or_default())
+}
+
+/// Whether the code of the function `name` (its path) is generated: as C by the C backend (marked `/* name */`) or
+/// as IR by the LLVM backend (marked `; name`).
+fn emits((c, ir): &(String, String), name: &str) -> bool {
+    c.contains(&format!("/* {name} */")) || ir.lines().any(|l| l.strip_prefix("; ") == Some(name))
+}
+
 #[test]
 fn programs_without_arguments_keep_a_plain_main() {
-    let exe = build_example("liboof", "timing");
-    let c = std::fs::read_to_string(exe.with_extension("c.d").join("liboof-timing.c")).unwrap();
-    assert!(c.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
-    assert!(!c.contains("/* env::receive_args */"), "the entry hook of `sal.env` is not emitted");
-    let c = std::fs::read_to_string(build_example("liboof", "env").with_extension("c.d").join("liboof-env.c")).unwrap();
+    let code = generated_code(&build_example("liboof", "timing"));
+    assert!(code.0.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
+    assert!(!emits(&code, "env::receive_args"), "the entry hook of `sal.env` is not emitted");
+    let code = generated_code(&build_example("liboof", "env"));
     // the entry hook of `sal.env` receives the arguments before anything else runs
-    let main = &c[c.find("int main(int argc, char **argv) {").expect("main receives the arguments")..];
+    let main = &code.0[code.0.find("int main(int argc, char **argv) {").expect("main receives the arguments")..];
     let first = main.lines().nth(1).unwrap_or_default().trim();
     assert!(first.starts_with("oof_f_") && first.ends_with("(argc, (void *)argv);"), "{first}");
-    assert!(c.contains("/* env::receive_args */"));
+    assert!(emits(&code, "env::receive_args"));
 }
 
 #[test]
@@ -412,16 +424,16 @@ fn eprintln_formats_like_println() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "out done\n");
 }
 
-/// Only the library functions a program uses (transitively) are emitted into its C code.
+/// Only the library functions a program uses (transitively) are emitted into its generated code.
 #[test]
 fn programs_contain_only_the_library_functions_they_use() {
     let exe = build_program("pruned", "use std.io\nuse std.str\nu8 main() {\n    io::stdout().write(\"  x \".trim())\n    0\n}\n");
-    let c = std::fs::read_to_string(exe.with_extension("c.d").join("liboof-pruned.c")).unwrap();
-    for used in ["/* str::<impl>::trim */", "/* str::<impl>::trim_end */", "/* io::Writer::write */", "/* console::write_out */"] {
-        assert!(c.contains(used), "{used} is missing");
+    let code = generated_code(&exe);
+    for used in ["str::<impl>::trim", "str::<impl>::trim_end", "io::Writer::write", "console::write_out"] {
+        assert!(emits(&code, used), "{used} is missing");
     }
-    for unused in ["/* io::Reader::read_line */", "/* str::<impl>::split */", "/* console::read */", "/* str::<impl>::parse_u64 */"] {
-        assert!(!c.contains(unused), "{unused} is emitted although nothing calls it");
+    for unused in ["io::Reader::read_line", "str::<impl>::split", "console::read", "str::<impl>::parse_u64"] {
+        assert!(!emits(&code, unused), "{unused} is emitted although nothing calls it");
     }
     let out = common::command(&exe).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "x");

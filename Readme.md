@@ -60,11 +60,11 @@ been fully replaced by the new pipeline.
 
 ## Usage
 
-Building the compiler needs Rust, a C compiler and the SMT solver z3 (4.13.3 or later) as a library, which proves the
-conditions the compiler's own facts do not (*preview*): `pacman -S z3` (Arch), `apt install libz3-dev`
-(Debian/Ubuntu), `dnf install z3-devel` (Fedora) or `brew install z3` (macOS). Without a system z3,
-`cargo build --features bundled-z3` builds it from source and links it statically (slow: needs CMake and a C++
-compiler).
+Building the compiler needs Rust, a C compiler, clang (the default backend compiles LLVM IR with it) and the SMT
+solver z3 (4.13.3 or later) as a library, which proves the conditions the compiler's own facts do not (*preview*):
+`pacman -S z3` (Arch), `apt install libz3-dev` (Debian/Ubuntu), `dnf install z3-devel` (Fedora) or `brew install z3`
+(macOS). Without a system z3, `cargo build --features bundled-z3` builds it from source and links it statically
+(slow: needs CMake and a C++ compiler).
 
 ```sh
 cd compiler
@@ -91,7 +91,7 @@ are errors), `--ownership-repr=label` (alternative runtime representation of the
 ```sh
 cd compiler
 cargo build
-cargo test        # needs a C compiler (cc) for the runtime and end-to-end tests
+cargo test        # needs a C compiler (cc) and clang for the runtime and end-to-end tests
 ```
 
 ## Repository layout

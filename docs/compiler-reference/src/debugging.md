@@ -8,7 +8,7 @@ values. Only the [LLVM backend](options.md#backends) emits debug information.
 
 | Build | Debug information | Optimization |
 |---|---|---|
-| `oofc build -g file.oof` (`--debug-info`) | yes, with the LLVM backend (chosen by `-g`) | none (`-O0`; `OOFC_CFLAGS=-O2` overrides it) |
+| `oofc build -g file.oof` (`--debug-info`) | yes (the LLVM backend, the default) | none (`-O0`; `OOFC_CFLAGS=-O2` overrides it) |
 | `poof build` (mode `dev`) | yes (`debug-info = true`) | `opt-level = 0` |
 | `poof build --release` | only with `-g` or `debug-info = true` in `[mode.release]` | `opt-level = 2` |
 | `poof debug` | always | as the mode says |

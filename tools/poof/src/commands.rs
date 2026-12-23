@@ -151,9 +151,9 @@ pub fn run(inv: &Invocation) -> i32 {
     }
 }
 
-/// `poof debug`: builds the project with debug information (in any mode; the compiler then uses the LLVM backend,
-/// D245) and runs it with the arguments after `--` in `debugger`, with the oof formatters loaded and breakpoints on
-/// panics and failed runtime checks (`oofc debug-support`); returns the debugger's exit code.
+/// `poof debug`: builds the project with debug information (in any mode, by the LLVM backend, D245) and runs it with
+/// the arguments after `--` in `debugger`, with the oof formatters loaded and breakpoints on panics and failed runtime
+/// checks (`oofc debug-support`); returns the debugger's exit code.
 pub fn debug(inv: &Invocation, debugger: Debugger) -> i32 {
     let Some(cx) = Context::load(inv).filter(|cx| !cx.refuses_library("debug")) else { return 1 };
     let mut job = cx.job(inv, true);

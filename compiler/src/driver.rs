@@ -39,14 +39,12 @@ use crate::utils::timing;
 /// The code generator that builds the executable (`--backend`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Backend {
-    /// none named: the LLVM backend for a build with debug information (only it emits debug information, D245),
-    /// otherwise C ([`Options::codegen_backend`])
+    /// none named: the LLVM backend (D72; since 0.0.19 the default, also of builds with debug information, D245)
     #[default]
     Auto,
     /// C, compiled by `$CC` (`codegen`)
     C,
-    /// textual LLVM IR, compiled by clang, with the C parts of the C backend (`passes::llvm`, D72; a preview: a
-    /// program with a construct it does not translate yet is rejected)
+    /// textual LLVM IR, compiled by clang, with the C parts of the C backend (`passes::llvm`, D72)
     Llvm,
 }
 
@@ -160,15 +158,14 @@ impl Options {
         report::termination::Assumptions { cycle_checks: !self.no_cycle_checks }
     }
 
-    /// The backend that builds the executable: the one named, or the default for the build ([`Backend::Auto`]); an
-    /// error for a build with debug information by the C backend, which emits none.
+    /// The backend that builds the executable: the one named, or LLVM ([`Backend::Auto`]); an error for a build
+    /// with debug information by the C backend, which emits none.
     pub fn codegen_backend(&self) -> Result<Backend, String> {
         match (self.backend, self.debug_info) {
             (Backend::C, true) => Err("error: debugging needs the LLVM backend: debug information (`-g`, `--debug-info`) \
                                        is only emitted by `--backend=llvm` (drop `--backend=c`)"
                 .to_string()),
-            (Backend::Auto, true) => Ok(Backend::Llvm),
-            (Backend::Auto, false) => Ok(Backend::C),
+            (Backend::Auto, _) => Ok(Backend::Llvm),
             (backend, _) => Ok(backend),
         }
     }
@@ -492,7 +489,7 @@ fn emit(
         let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(debug_flags).chain(user_flags).collect();
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
         report.stack = match backend {
-            Backend::C | Backend::Auto => {
+            Backend::C => {
                 let c = timing::time("C codegen", || {
                     let c = codegen::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
                     let sources = c.sources(unit_count(c.size(), &flags));
@@ -502,7 +499,7 @@ fn emit(
                 });
                 timing::time("C build", || codegen::build_with_stack_bounds(&c, out, &flags, native, &symbols))?
             }
-            Backend::Llvm => {
+            Backend::Llvm | Backend::Auto => {
                 let generated = timing::time("LLVM codegen", || {
                     let debug_info = options.debug_info;
                     llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics, debug_info)

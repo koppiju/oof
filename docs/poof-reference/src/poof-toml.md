@@ -106,7 +106,7 @@ The keys of `[settings]` and of every `[mode.<name>]` table ([Modes](modes.md)):
 | `diagnostics` | `"pretty"`, `"plain"` | `--diagnostics=...` | `"pretty"` |
 | `color` | `"auto"`, `"always"`, `"never"` | `--color=...` | `"auto"` |
 | `opt-level` | an integer from 0 to 3: the C compiler flag `-O<n>` | | the C compiler's `-O1` |
-| `debug-info` | `true`, `false`: build for a debugger, the compiler's `-g` (*preview, D245*: debug information of the LLVM backend, which `true` selects) | | `false` |
+| `debug-info` | `true`, `false`: build for a debugger, the compiler's `-g` (*preview, D245*: debug information of the LLVM backend, the default since 0.0.19) | | `false` |
 | `cflags` | an array of strings: further flags of the C compiler | `OOFC_CFLAGS` | `[]` |
 
 The flags of the C compiler are passed in the order `-O<opt-level>`, `cflags`, then those of the environment
