@@ -100,6 +100,11 @@ message that says so, and exit status 125:
 | `error: deadlock: every task waits, and none can go on: …` | the tasks wait for each other (listed with what each waits for); a native run would hang |
 | `error: stopped after 50,000,000 steps: the program may not terminate` | the program ran too long; the stack (64 MiB) and the heap (1 GiB) are limited too |
 
+A step is a statement or terminator of the program's MIR that does something; the storage markers of locals that are
+no roots and the obligations of hybrid borrow checking are passed over. The interpreter executes the MIR directly,
+with every place resolved to a byte address; a recursive `fib`, where calls dominate, runs about 100 times slower
+than the native build.
+
 The interpreter keeps the metadata of hybrid borrow checking like a native build with the metadata in a table
 (`--metadata=table`, the default): the link counts of the same roots, and the views of `lock` blocks and match arms.
 The lifetime and relocation checks (`L`, `R`) and the access checks (`A`) therefore fail where they fail natively, with

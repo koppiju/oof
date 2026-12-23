@@ -133,7 +133,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn retain(&mut self, link: &Place) -> Run<()> {
         let p = self.place(link)?;
         let Some(ty) = p.sized() else { return Ok(()) };
-        let enter = |m: &Self, t: TyId| !m.layouts.is_zst(t) && m.layouts.cx.stores_counted_links(t);
+        let enter = |m: &Self, t: TyId| !m.layouts.cx.is_zst(t) && m.layouts.cx.stores_counted_links(t);
         self.walk((p.addr, ty), false, &enter, &mut |m, addr, ty| {
             if !m.is_link_like(ty) {
                 return Ok(true);

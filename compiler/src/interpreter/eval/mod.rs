@@ -46,7 +46,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::Program;
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items;
 
 pub(crate) use self::places::{PlaceRef, PlaceTy};
@@ -60,6 +60,8 @@ pub(crate) struct FrameLayout {
     roots: Vec<(Local, u64, u64)>,
     /// the bytes of the frame (a multiple of [`FRAME_ALIGN`])
     size: u64,
+    /// the module of the body's function
+    module: ModuleId,
 }
 
 /// The view state of unlocked shared-mutable storage (`OOFRT_SMU_UNLOCKED`).
@@ -138,6 +140,10 @@ pub struct Machine<'a> {
     /// the number of every recorded site: its function, its offset and how the error leaves there
     pub(crate) trace_numbers: FxHashMap<(DefId, usize, u8), u32>,
     frame_layouts: FxHashMap<DefId, Rc<FrameLayout>>,
+    /// the buffer of the argument values of a call (reused)
+    argument_buffer: Vec<super::values::Val>,
+    /// the functions that are implicit destructors (no call may name them; looked up on every call)
+    implicit_destructors: FxHashSet<DefId>,
     limits: Limits,
     /// the command-line arguments, the program's name first
     pub(crate) args: Vec<String>,
@@ -186,6 +192,8 @@ impl<'a> Machine<'a> {
             files: Default::default(),
             system: Default::default(),
             frame_layouts: FxHashMap::default(),
+            argument_buffer: Vec::new(),
+            implicit_destructors: typed.destructors().filter(|(_, d)| d.implicit).map(|(_, d)| d.def).collect(),
             limits: config.limits,
             args: config.args.clone(),
             steps: 0,
@@ -199,6 +207,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The frame being executed.
+    #[inline]
     pub(crate) fn frame(&self) -> &Frame<'a> {
         self.frames.last().expect("a frame")
     }
@@ -208,6 +217,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The address of the local `l` of the current frame (the frame's start for a local without storage).
+    #[inline]
     pub(crate) fn local_addr(&self, l: Local) -> Addr {
         let f = self.frame();
         let offset = f.layout.offsets.get(l.0 as usize).copied().flatten().unwrap_or(0);
@@ -237,7 +247,8 @@ impl<'a> Machine<'a> {
             .filter_map(|l| Some((l, offsets[l.0 as usize]?, self.layouts.size(body.local(l).ty))))
             .collect();
         roots.sort_by_key(|(l, ..)| *l);
-        let layout = Rc::new(FrameLayout { offsets, roots, size: size.next_multiple_of(FRAME_ALIGN) });
+        let module = items::def_module(self.program, body.owner);
+        let layout = Rc::new(FrameLayout { offsets, roots, size: size.next_multiple_of(FRAME_ALIGN), module });
         self.frame_layouts.insert(body.owner, layout.clone());
         layout
     }
@@ -258,8 +269,7 @@ impl<'a> Machine<'a> {
         for (l, offset, size) in &layout.roots {
             self.roots.enter_local(Addr::new(self.mem.stack(), base + offset), *size, self.local_views(body, *l));
         }
-        let module = items::def_module(self.program, body.owner);
-        let lending = Vec::new();
+        let (module, lending) = (layout.module, Vec::new());
         self.frames.push(Frame { body, module, base, layout, block: 0, stmt: 0, return_to, destructor: None, lending, last_r_site: None });
         Ok(())
     }
@@ -294,24 +304,30 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
-    /// Executes the next statement or terminator of the current frame.
+    /// Executes the next statement or terminator of the current frame. Statements without effect are passed over
+    /// on the way; they are no steps of their own.
     fn step(&mut self) -> Run<()> {
         self.steps += 1;
         if self.steps > self.limits.steps {
             return Err(steps_exhausted(self.limits.steps));
         }
-        let (body, block, stmt) = {
+        let (body, block, mut stmt) = {
             let f = self.frame();
             (f.body, f.block, f.stmt)
         };
         let bb: &'a BasicBlock = &body.blocks[block];
+        let rootless = self.frame().layout.roots.is_empty();
+        while bb.statements.get(stmt).is_some_and(|st| has_no_effect(&st.kind, rootless)) {
+            stmt += 1;
+        }
         match bb.statements.get(stmt) {
             Some(st) => {
                 self.span = st.origin.span;
-                self.frame_mut().stmt += 1;
+                self.frame_mut().stmt = stmt + 1;
                 self.statement(st)
             }
             None => {
+                self.frame_mut().stmt = stmt;
                 self.span = bb.terminator.origin.span;
                 self.terminator(&bb.terminator)
             }
@@ -343,11 +359,7 @@ impl<'a> Machine<'a> {
                 self.storage_live(*l);
                 Ok(())
             }
-            // storage of locals is the frame's for the whole call; obligations are removed by hybrid borrow checking
-            StatementKind::StorageDead(_)
-            | StatementKind::EmptyObligation(_)
-            | StatementKind::CondObligation(_)
-            | StatementKind::Nop => Ok(()),
+            _ => unreachable!("`step` passes over statements without effect"),
         }
     }
 
@@ -398,6 +410,20 @@ impl<'a> Machine<'a> {
     /// The steps executed so far.
     pub fn steps(&self) -> u64 {
         self.steps
+    }
+}
+
+/// Whether a statement has no effect when interpreted (in a frame without locals stored as roots if `rootless`): the
+/// storage of locals is the frame's for the whole call, and obligations are removed by hybrid borrow checking.
+fn has_no_effect(kind: &StatementKind, rootless: bool) -> bool {
+    match kind {
+        StatementKind::StorageDead(_)
+        | StatementKind::EmptyObligation(_)
+        | StatementKind::CondObligation(_)
+        | StatementKind::Nop => true,
+        // only a local stored as a root starts anew
+        StatementKind::StorageLive(_) => rootless,
+        _ => false,
     }
 }
 

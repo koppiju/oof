@@ -223,18 +223,31 @@ impl Memory {
         self.write(dst, &data)
     }
 
+    /// The `len` bytes at `addr` if the access is valid (the fast path of the scalar accesses; the checked
+    /// accessors say what is wrong with an invalid one).
+    #[inline]
+    fn valid(&self, addr: Addr, len: u64) -> Option<&Alloc> {
+        let a = self.allocs.get(addr.alloc() as usize)?;
+        (a.live && addr.offset() + len <= a.bytes.len() as u64).then_some(a)
+    }
+
     /// The unsigned integer of `len` (1, 2, 4 or 8) little-endian bytes at `addr`.
+    #[inline]
     pub fn read_uint(&self, addr: Addr, len: u64) -> MemResult<u64> {
-        let bytes = self.read(addr, len)?;
-        let mut buf = [0u8; 8];
-        buf[..bytes.len()].copy_from_slice(bytes);
-        Ok(u64::from_le_bytes(buf))
+        match self.valid(addr, len) {
+            Some(a) => Ok(load(&a.bytes, addr.offset() as usize, len)),
+            None => self.read(addr, len).map(|bytes| load(bytes, 0, len)),
+        }
     }
 
     /// Writes the low `len` (1, 2, 4 or 8) bytes of `v` at `addr`, little-endian.
+    #[inline]
     pub fn write_uint(&mut self, addr: Addr, len: u64, v: u64) -> MemResult<()> {
-        let bytes = v.to_le_bytes();
-        self.write(addr, &bytes[..len as usize])
+        if self.valid(addr, len).is_some_and(|a| a.kind != AllocKind::Literal) {
+            store(&mut self.allocs[addr.alloc() as usize].bytes, addr.offset() as usize, len, v);
+            return Ok(());
+        }
+        self.write(addr, &v.to_le_bytes()[..len as usize])
     }
 
     /// The address stored at `addr`.
@@ -294,6 +307,30 @@ fn describe(addr: Addr) -> String {
     }
 }
 
+/// The unsigned integer of the `len` (at most 8) little-endian bytes at `at` in `bytes` (which holds them).
+#[inline]
+fn load(bytes: &[u8], at: usize, len: u64) -> u64 {
+    match len {
+        8 => u64::from_le_bytes(bytes[at..at + 8].try_into().expect("8 bytes")),
+        4 => u64::from(u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"))),
+        2 => u64::from(u16::from_le_bytes(bytes[at..at + 2].try_into().expect("2 bytes"))),
+        1 => u64::from(bytes[at]),
+        _ => bytes[at..at + len as usize].iter().rev().fold(0, |v, b| v << 8 | u64::from(*b)),
+    }
+}
+
+/// Stores the low `len` (at most 8) bytes of `v` at `at` in `bytes` (which holds them), little-endian.
+#[inline]
+fn store(bytes: &mut [u8], at: usize, len: u64, v: u64) {
+    match len {
+        8 => bytes[at..at + 8].copy_from_slice(&v.to_le_bytes()),
+        4 => bytes[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes()),
+        2 => bytes[at..at + 2].copy_from_slice(&(v as u16).to_le_bytes()),
+        1 => bytes[at] = v as u8,
+        _ => bytes[at..at + len as usize].copy_from_slice(&v.to_le_bytes()[..len as usize]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,6 +342,12 @@ mod tests {
         m.write_uint(a.offset_by(8), 4, 0xdead_beef).unwrap();
         assert_eq!(m.read_uint(a.offset_by(8), 4).unwrap(), 0xdead_beef);
         assert_eq!(m.read_uint(a, 8).unwrap(), 0, "allocations start zeroed");
+        for len in [1, 2, 3, 8] {
+            m.write_uint(a, len, 0x0102_0304_0506_0708).unwrap();
+            let kept = if len == 8 { u64::MAX } else { (1 << (len * 8)) - 1 };
+            assert_eq!(m.read_uint(a, len).unwrap(), 0x0102_0304_0506_0708 & kept, "{len} bytes");
+        }
+        assert!(m.write_uint(a.offset_by(12), 8, 1).is_err());
     }
 
     #[test]
@@ -323,6 +366,7 @@ mod tests {
         let mut m = Memory::new();
         let a = m.alloc(AllocKind::Literal, 2).unwrap();
         assert!(m.write(a, &[1]).is_err());
+        assert!(m.write_uint(a, 2, 1).is_err());
     }
 
     #[test]

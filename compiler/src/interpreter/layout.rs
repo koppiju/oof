@@ -62,12 +62,22 @@ pub struct TypeLayouts<'a> {
     pub(crate) cx: Cx<'a>,
     layouts: Layouts,
     offsets: FxHashMap<(TyId, Part), u64>,
-    scalars: FxHashMap<TyId, Option<ScalarTy>>,
+    /// the layout and scalar type of every type asked for so far, indexed by the type's id (the interpreter asks
+    /// for them in nearly every step)
+    infos: Vec<Option<TyInfo>>,
+}
+
+/// What the interpreter needs to know about a type in every step, computed once.
+#[derive(Debug, Clone, Copy)]
+struct TyInfo {
+    layout: Layout,
+    scalar: Option<ScalarTy>,
+    zst: bool,
 }
 
 impl<'a> TypeLayouts<'a> {
     pub(crate) fn new(cx: Cx<'a>) -> TypeLayouts<'a> {
-        TypeLayouts { cx, layouts: Layouts::default(), offsets: FxHashMap::default(), scalars: FxHashMap::default() }
+        TypeLayouts { cx, layouts: Layouts::default(), offsets: FxHashMap::default(), infos: Vec::new() }
     }
 
     pub fn kind(&self, ty: TyId) -> &'a TyKind {
@@ -75,33 +85,52 @@ impl<'a> TypeLayouts<'a> {
     }
 
     /// Whether values of the type have no storage (`u0`, never).
-    pub fn is_zst(&self, ty: TyId) -> bool {
-        self.cx.is_zst(ty)
+    #[inline]
+    pub fn is_zst(&mut self, ty: TyId) -> bool {
+        self.info(ty).zst
     }
 
     /// The size and alignment of a value of the type in memory (zero size for no value).
+    #[inline]
     pub(crate) fn layout(&mut self, ty: TyId) -> Layout {
-        self.layouts.repr(&self.cx, ty).layout()
+        self.info(ty).layout
     }
 
+    /// The cached layout and scalar type of `ty`.
+    #[inline]
+    fn info(&mut self, ty: TyId) -> TyInfo {
+        match self.infos.get(ty.0 as usize) {
+            Some(Some(info)) => *info,
+            _ => self.compute_info(ty),
+        }
+    }
+
+    /// The layout and scalar type of `ty`, computed and cached.
+    #[cold]
+    fn compute_info(&mut self, ty: TyId) -> TyInfo {
+        let i = ty.0 as usize;
+        let repr = self.layouts.repr(&self.cx, ty);
+        let scalar = match repr {
+            Repr::Scalar(abi) => Some(ScalarTy { size: abi.ty.in_memory().bytes(), class: self.class(ty) }),
+            _ => None,
+        };
+        let info = TyInfo { layout: repr.layout(), scalar, zst: self.cx.is_zst(ty) };
+        if self.infos.len() <= i {
+            self.infos.resize(i + 1, None);
+        }
+        self.infos[i] = Some(info);
+        info
+    }
+
+    #[inline]
     pub fn size(&mut self, ty: TyId) -> u64 {
         self.layout(ty).size
     }
 
     /// The scalar type of values of `ty`, or `None` for aggregates and values without storage.
+    #[inline]
     pub fn scalar(&mut self, ty: TyId) -> Option<ScalarTy> {
-        if let Some(s) = self.scalars.get(&ty) {
-            return *s;
-        }
-        let s = match self.layouts.repr(&self.cx, ty) {
-            Repr::Scalar(abi) => {
-                let size = abi.ty.in_memory().bytes();
-                Some(ScalarTy { size, class: self.class(ty) })
-            }
-            _ => None,
-        };
-        self.scalars.insert(ty, s);
-        s
+        self.info(ty).scalar
     }
 
     /// The class of a scalar type.

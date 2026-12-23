@@ -48,6 +48,10 @@ impl Roots {
 
     /// Ends the roots of the locals at or above `base` in its stack (a frame that returns).
     pub(crate) fn leave_frames_from(&mut self, base: Addr) {
+        // the common case: no root lies in the frames left (most frames have none)
+        if self.stack.range(base.0..Addr::new(base.alloc() + 1, 0).0).next().is_none() {
+            return;
+        }
         let mut above = self.stack.split_off(&base.0);
         let mut other_stacks = above.split_off(&Addr::new(base.alloc() + 1, 0).0);
         self.stack.append(&mut other_stacks);

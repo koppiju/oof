@@ -58,7 +58,7 @@ impl<'a> Machine<'a> {
         let caller = std::mem::take(&mut self.frames);
         let caller_stack = self.mem.stack();
         self.mem.set_stack(self.tasks[t].stack);
-        let entered = self.enter(body, values, None);
+        let entered = self.enter(body, &values, None);
         self.tasks[t].frames = std::mem::replace(&mut self.frames, caller);
         self.mem.set_stack(caller_stack);
         entered

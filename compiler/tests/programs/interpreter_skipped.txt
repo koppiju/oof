@@ -8,13 +8,7 @@ concurrency_sync_destructors_after_check
 # error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `kill`)
 concurrency_sync_destructors_after_check_group_links
 # error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `kill`)
-destroy_chains
-# error: stopped after 50,000,000 steps: the program may not terminate
-destroy_deep_destructors
-# error: stopped after 50,000,000 steps: the program may not terminate
 destroy_deep_list
-# error: stopped after 50,000,000 steps: the program may not terminate
-destroy_deep_mutual
 # error: stopped after 50,000,000 steps: the program may not terminate
 destroy_deep_trees
 # error: stopped after 50,000,000 steps: the program may not terminate
@@ -36,8 +30,6 @@ extern_writes_exposed_handle
 # panic: foreign code cannot run in the interpreter: `memset`
 extern_writes_only_exposed_memory
 # panic: foreign code cannot run in the interpreter: `memset`
-float_roundtrip
-# error: stopped after 50,000,000 steps: the program may not terminate
 io_try_println_write_error
 # panic: foreign code cannot run in the interpreter: `close`
 known_results_extern

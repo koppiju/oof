@@ -39,6 +39,9 @@ impl<'a> Machine<'a> {
     /// The value of an operand and its type, if known; `expected` is the type of the destination if known (for
     /// constants without a type of their own).
     pub(crate) fn operand_typed(&mut self, op: &Operand, expected: Option<TyId>) -> Run<(Val, Option<TyId>)> {
+        if let Some(v) = self.scalar_local(op) {
+            return v;
+        }
         match op {
             Operand::Copy(p) | Operand::Move(p) => {
                 let p = self.place(p)?;
@@ -54,6 +57,20 @@ impl<'a> Machine<'a> {
                 Ok((self.constant(c, expected)?, ty))
             }
         }
+    }
+
+    /// The value of an operand that is a scalar local itself (the most common operand), without the general
+    /// path through places.
+    #[inline]
+    fn scalar_local(&mut self, op: &Operand) -> Option<Run<(Val, Option<TyId>)>> {
+        let (Operand::Copy(p) | Operand::Move(p)) = op else { return None };
+        if p.global.is_some() || !p.projection.is_empty() {
+            return None;
+        }
+        let ty = self.frame().body.local(p.local).ty;
+        let s = self.layouts.scalar(ty)?;
+        let addr = self.local_addr(p.local);
+        Some(self.mem.read_uint(addr, s.size).map(|bits| (Val::Scalar(bits), Some(ty))).or_fault(self))
     }
 
     /// The value of an operand.

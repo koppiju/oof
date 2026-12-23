@@ -45,7 +45,18 @@ fn is_pointer(k: &TyKind) -> bool {
 
 impl<'a> Machine<'a> {
     /// The address and type of a place of the current frame.
+    #[inline]
     pub(crate) fn place(&mut self, place: &Place) -> Run<PlaceRef> {
+        // the common case: a local itself
+        if place.global.is_none() && place.projection.is_empty() {
+            let ty = self.frame().body.local(place.local).ty;
+            return Ok(PlaceRef { addr: self.local_addr(place.local), ty: PlaceTy::Ty(ty) });
+        }
+        self.projected_place(place)
+    }
+
+    /// The address and type of a global or a projected place.
+    fn projected_place(&mut self, place: &Place) -> Run<PlaceRef> {
         let mut p = match place.global {
             Some(g) => PlaceRef { addr: self.global_addr(g)?, ty: PlaceTy::Ty(self.global_ty(g)) },
             None => {

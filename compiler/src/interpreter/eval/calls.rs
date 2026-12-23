@@ -4,7 +4,7 @@
 use super::operands::get_u64;
 use super::{DestructorArgs, Machine, OrFault, ReturnTo};
 use crate::datastructures::ir::mir::{
-    BlockId, Callee, Const, Lent, Operand, Place, RETURN_PLACE, Terminator, TerminatorKind,
+    BlockId, Callee, Const, Lent, Local, Operand, Place, RETURN_PLACE, Terminator, TerminatorKind,
 };
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::span::Span;
@@ -87,7 +87,7 @@ impl<'a> Machine<'a> {
                 return Ok(());
             }
         };
-        if self.typed.implicit_destructor_owner(def).is_some() {
+        if self.implicit_destructors.contains(&def) {
             return Err(self.unsupported("a direct call of an implicit destructor"));
         }
         let Some(body) = self.bodies.get(&def) else {
@@ -97,10 +97,16 @@ impl<'a> Machine<'a> {
             self.goto(return_to.target);
             return Ok(());
         };
-        let values = self.arguments(def, args)?;
-        let flags: Vec<bool> = lent.iter().map(|l| self.lent(l)).collect();
-        self.enter(body, values, Some(return_to))?;
-        let lending = body.lending_flags.iter().copied().zip(flags).collect();
+        // the argument values go through a buffer the machine keeps: a call allocates nothing for them
+        let mut values = std::mem::take(&mut self.argument_buffer);
+        values.clear();
+        self.arguments_into(def, args, &mut values)?;
+        let lending = match body.lending_flags.is_empty() {
+            true => Vec::new(),
+            false => body.lending_flags.iter().copied().zip(lent.iter().map(|l| self.lent(l))).collect(),
+        };
+        self.enter(body, &values, Some(return_to))?;
+        self.argument_buffer = values;
         self.frame_mut().lending = lending;
         Ok(())
     }
@@ -117,17 +123,27 @@ impl<'a> Machine<'a> {
 
     /// The values of the arguments of a call of `def`, each converted to its parameter's type.
     pub(crate) fn arguments(&mut self, def: DefId, args: &[Operand]) -> Run<Vec<Val>> {
-        let params = self.param_types(def);
         let mut values = Vec::with_capacity(args.len());
+        self.arguments_into(def, args, &mut values)?;
+        Ok(values)
+    }
+
+    /// Appends the values of the arguments of a call of `def` to `values`, as [`Machine::arguments`] gives them.
+    fn arguments_into(&mut self, def: DefId, args: &[Operand], values: &mut Vec<Val>) -> Run<()> {
+        let body = self.bodies.get(&def);
+        let sig = if body.is_none() { self.typed.fns.get(&def) } else { None };
         for (i, a) in args.iter().enumerate() {
-            let pty = params.get(i).copied();
+            let pty = match body {
+                Some(b) => (i < b.arg_count).then(|| b.local(Local(i as u32 + 1)).ty),
+                None => sig.and_then(|s| s.params.get(i)).map(|p| p.ty),
+            };
             let (v, from) = self.operand_typed(a, pty)?;
             values.push(match pty {
                 Some(p) => self.scalar_as(v, from, p),
                 None => v,
             });
         }
-        Ok(values)
+        Ok(())
     }
 
     /// The parameter types of the function `def`.
@@ -140,12 +156,12 @@ impl<'a> Machine<'a> {
 
     /// Enters `body` with the argument values `args` (the result goes to `return_to`, or for a frame the runtime
     /// started, to [`Machine::returned`]).
-    pub(crate) fn enter(&mut self, body: &'a crate::datastructures::ir::mir::Body, args: Vec<Val>, return_to: Option<ReturnTo<'a>>) -> Run<()> {
+    pub(crate) fn enter(&mut self, body: &'a crate::datastructures::ir::mir::Body, args: &[Val], return_to: Option<ReturnTo<'a>>) -> Run<()> {
         self.push_frame(body, return_to)?;
         for (arg, v) in body.args().zip(args) {
             let ty = body.local(arg).ty;
             let addr = self.local_addr(arg);
-            self.write(addr, ty, &v)?;
+            self.write(addr, ty, v)?;
         }
         Ok(())
     }
@@ -180,7 +196,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn call_nested(&mut self, def: DefId, args: Vec<Val>, destructor: Option<DestructorArgs>) -> Run<(Val, Option<DestructorArgs>)> {
         let Some(body) = self.bodies.get(&def) else { return Err(self.unsupported("a runtime call of a function without body")) };
         let depth = self.frames.len();
-        self.enter(body, args, None)?;
+        self.enter(body, &args, None)?;
         if let Some(f) = self.frames.last_mut() {
             f.destructor = destructor;
         }
@@ -206,7 +222,7 @@ impl<'a> Machine<'a> {
             self.call_nested(hook, args, None)?;
         }
         let Some(body) = self.bodies.get(&main) else { return Err(Stop::Unsupported("`main` without a body".into())) };
-        self.enter(body, Vec::new(), None)?;
+        self.enter(body, &[], None)?;
         self.run_tasks(&|m: &Self| m.tasks[0].state == super::scheduler::TaskState::Done)?;
         let (status, _) = self.returned.take().expect("`main` returned");
         self.drop_globals()?;
