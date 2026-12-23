@@ -81,7 +81,7 @@ const MAX_VALUE: usize = 7;
 /// `pub` functions that break an invariant of the structure made by the constructor in front of them (parts of
 /// `structures.oof`). Nothing calls them, but code that is not there yet may: with one of them declared, the
 /// checks the invariant would have proven have to stay — and since it does not run, none of them fails.
-const DECOYS: [(&str, &[&str]); 7] = [
+const DECOYS: [(&str, &[&str]); 8] = [
     ("StL::empty", &["pub_steal", "pub_cut", "st_pub_share"]),
     ("StTree::empty", &["pub_graft", "pub_aim"]),
     ("StKTree::create", &["pub_loose"]),
@@ -89,6 +89,7 @@ const DECOYS: [(&str, &[&str]); 7] = [
     ("StBag::empty", &["pub_lose"]),
     ("StSched::create", &["pub_kill"]),
     ("StCache::empty", &["pub_forget"]),
+    ("StBCache::with_capacity", &["pub_unlist"]),
 ];
 
 /// The unused `pub` functions ([`DECOYS`]) that the program with the given seed and scenarios declares: one or two
@@ -116,6 +117,8 @@ pub(super) struct Mix {
     pub array_percent: usize,
     /// scenarios on keyed structures ([`keyed`])
     pub keyed_percent: usize,
+    /// keyed scenarios on the bucketed cache alone
+    pub bucketed_percent: usize,
     /// scenarios on lists and trees that also work across calls ([`across_calls`])
     pub call_percent: usize,
     /// operations that break an invariant
@@ -128,6 +131,7 @@ impl Mix {
             percent: limits.structure_percent,
             array_percent: limits.structure_array_percent,
             keyed_percent: limits.structure_keyed_percent,
+            bucketed_percent: limits.structure_bucketed_percent,
             call_percent: limits.structure_call_percent,
             break_percent: limits.structure_break_percent,
         }
@@ -312,7 +316,7 @@ pub(super) fn scenarios(seed: u64, mix: Mix) -> Vec<Vec<String>> {
             let arrays = family.chance(mix.array_percent);
             let (keyed, calls) = (shape.chance(mix.keyed_percent), shape.chance(mix.call_percent));
             if keyed {
-                keyed::scenario(stream, mix.break_percent, n)
+                keyed::scenario(stream, mix.break_percent, mix.bucketed_percent, n)
             } else if arrays {
                 owned_arrays::scenario(stream, calls, mix.break_percent, n)
             } else {
@@ -359,7 +363,7 @@ mod tests {
     /// Scenarios in every program: on the lists and the search tree only, `call_percent` of them with the shapes
     /// across calls.
     fn mix(call_percent: usize, break_percent: usize) -> Mix {
-        Mix { percent: 100, array_percent: 0, keyed_percent: 0, call_percent, break_percent }
+        Mix { percent: 100, array_percent: 0, keyed_percent: 0, bucketed_percent: 0, call_percent, break_percent }
     }
 
     #[test]
@@ -510,7 +514,7 @@ mod tests {
 
     #[test]
     fn a_program_declares_what_its_scenarios_and_their_helpers_call() {
-        let all = Mix { percent: 100, array_percent: 40, keyed_percent: 25, call_percent: 60, break_percent: 30 };
+        let all = Mix { percent: 100, array_percent: 40, keyed_percent: 25, bucketed_percent: 30, call_percent: 60, break_percent: 30 };
         assert!(declares("    ?*mut StT mut.take_sub(i32 key) {", "take_sub") && declares("u0 st_nop() {}", "st_nop"));
         assert!(!declares("        if look { v = st_n_peek(&*node) } else { st_nop() }", "st_nop"));
         for seed in 0..400 {
@@ -530,7 +534,7 @@ mod tests {
 
     #[test]
     fn breakers_and_decoys_are_declared_only_on_purpose() {
-        let legal = Mix { percent: 100, array_percent: 40, keyed_percent: 25, call_percent: 60, break_percent: 0 };
+        let legal = Mix { percent: 100, array_percent: 40, keyed_percent: 25, bucketed_percent: 30, call_percent: 60, break_percent: 0 };
         let mut with_decoys = 0;
         for seed in 0..300 {
             let scenario = scenarios(seed, legal);
@@ -554,9 +558,9 @@ mod tests {
 
     #[test]
     fn the_shapes_across_calls_and_the_keyed_structures_are_off_at_zero() {
-        let old = Mix { percent: 100, array_percent: 40, keyed_percent: 0, call_percent: 0, break_percent: 10 };
+        let old = Mix { percent: 100, array_percent: 40, keyed_percent: 0, bucketed_percent: 50, call_percent: 0, break_percent: 10 };
         let text = (0..200).flat_map(|seed| scenarios(seed, old).concat()).collect::<Vec<_>>().join("\n");
-        for new in ["hsub", "hn ", "take_kid(", "recycle", "st_k_hold", "st_k_carry", "StSched", "StCache", "bk_grab"] {
+        for new in ["hsub", "hn ", "take_kid(", "recycle", "st_k_hold", "st_k_carry", "StSched", "StCache", "StBCache", "bk_grab"] {
             assert!(!text.contains(new), "`{new}` without the shapes");
         }
     }

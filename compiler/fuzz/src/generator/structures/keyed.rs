@@ -6,6 +6,9 @@
 //!   looks the task up first (a task that never ran cannot be `last`) and then removes it by id.
 //! - A cache `StCache` whose entries are owned by a recency list and found through an array of links (`index`):
 //!   `remove` and `evict` take the link with the entry's key out of the index, then destroy the entry.
+//! - A bucketed cache `StBCache` in the shape of an LRU cache with a hash index of links ([`bucketed`]), for which
+//!   an analysis can prove that the links of the index belong to the cache, lie in the bucket of their key and have
+//!   distinct keys, and so that its destructions need no checks.
 //!
 //! All of this is correct because ids and keys are unique (`spawn` and `put` look them up first) — a fact about
 //! the values no invariant of the shape expresses, so the checks of these destructions have to stay, and with the
@@ -14,6 +17,8 @@
 //! `bk_clear_list`) or after the link of another key was taken out (`bk_unindex_other`), and second objects with
 //! a key that is in use, after which the legal operations themselves go wrong (`bk_twin_asleep`: `kill` looks at
 //! one task and removes the other; `bk_twin_tail`: `evict` takes the link of the other entry out).
+
+mod bucketed;
 
 use super::{Checksum, Scenario};
 use crate::generator::script::{Script, Writes};
@@ -27,12 +32,15 @@ const MAX_KEY: usize = 8;
 enum Family {
     Scheduler,
     Cache,
+    BCache,
 }
 
 /// One scenario on keyed structures.
 struct Keyed {
     base: Scenario,
     families: Vec<Family>,
+    /// the caches of the bucketed family, if it is among the `families`
+    bucketed: bucketed::Bucketed,
 }
 
 impl Writes for Keyed {
@@ -44,13 +52,20 @@ impl Writes for Keyed {
 impl Checksum for Keyed {}
 
 impl Keyed {
-    fn new(mut rng: Rng, break_percent: usize) -> Keyed {
-        let families = match rng.below(3) {
-            0 => vec![Family::Scheduler],
-            1 => vec![Family::Cache],
-            _ => vec![Family::Scheduler, Family::Cache],
+    /// A scenario on the bucketed cache alone in `bucketed_percent` of the cases, otherwise on a random non-empty
+    /// set of the families.
+    fn new(mut rng: Rng, break_percent: usize, bucketed_percent: usize) -> Keyed {
+        let all = [Family::Scheduler, Family::Cache, Family::BCache];
+        let families = if rng.chance(bucketed_percent) {
+            vec![Family::BCache]
+        } else {
+            let set = rng.range(1, 7);
+            all.iter().enumerate().filter(|(i, _)| set & (1 << i) != 0).map(|(_, f)| *f).collect()
         };
-        Keyed { base: Scenario { rng, script: Script::body(), break_percent, calls: false }, families }
+        let base = Scenario { rng, script: Script::body(), break_percent, calls: false };
+        let mut keyed = Keyed { base, families, bucketed: bucketed::Bucketed::default() };
+        keyed.bucketed = keyed.choose_bucketed();
+        keyed
     }
 
     fn below(&mut self, n: usize) -> usize {
@@ -127,6 +142,7 @@ impl Keyed {
             5..=6 => self.observe(format!("((c.get({key}) + 1) % 100) as i32")),
             7..=9 => self.line(format!("discard c.remove({key})")),
             10 => self.line("c.evict()"),
+            11 if self.base.rng.chance(50) => self.line("c.clear_pop()"),
             11 => self.line("c.clear()"),
             12..=13 => self.observe("c.hash()"),
             // the cache is destroyed with its entries
@@ -159,6 +175,8 @@ impl Keyed {
             (Family::Scheduler, true) => self.scheduler_breaker(),
             (Family::Cache, false) => self.cache_op(),
             (Family::Cache, true) => self.cache_breaker(),
+            (Family::BCache, false) => self.bucketed_op(),
+            (Family::BCache, true) => self.bucketed_breaker(),
         }
     }
 
@@ -175,6 +193,7 @@ impl Keyed {
                     self.line("mut c := StCache::empty()");
                     self.line(format!("for i in 0..{n} {{ c.put(i * {step}, i + 1) }}"));
                 }
+                Family::BCache => self.declare_bucketed(),
             }
         }
     }
@@ -182,25 +201,27 @@ impl Keyed {
     /// The final values; then some of the structures are consumed by a function and destroyed there.
     fn finish(&mut self) {
         for family in self.families.clone() {
-            self.observe(match family {
-                Family::Scheduler => "s.hash()",
-                Family::Cache => "c.hash()",
-            });
+            match family {
+                Family::Scheduler => self.observe("s.hash()"),
+                Family::Cache => self.observe("c.hash()"),
+                Family::BCache => self.observe_bucketed(),
+            }
         }
         for family in self.families.clone() {
-            if self.base.rng.chance(35) {
-                self.observe(match family {
-                    Family::Scheduler => "st_sched_eat(s)",
-                    Family::Cache => "st_cache_eat(c)",
-                });
+            match family {
+                Family::BCache => self.eat_bucketed(),
+                _ if !self.base.rng.chance(35) => {}
+                Family::Scheduler => self.observe("st_sched_eat(s)"),
+                Family::Cache => self.observe("st_cache_eat(c)"),
             }
         }
     }
 }
 
-/// The function `i32 st_run<n>()` of one scenario on keyed structures.
-pub(super) fn scenario(rng: Rng, break_percent: usize, n: usize) -> Vec<String> {
-    let mut s = Keyed::new(rng, break_percent);
+/// The function `i32 st_run<n>()` of one scenario on keyed structures, `bucketed_percent` of them on the bucketed
+/// cache alone.
+pub(super) fn scenario(rng: Rng, break_percent: usize, bucketed_percent: usize, n: usize) -> Vec<String> {
+    let mut s = Keyed::new(rng, break_percent, bucketed_percent);
     s.line("mut i32 cs = 0");
     s.declare();
     for _ in 0..s.base.rng.range(8, 28) {
@@ -217,7 +238,7 @@ mod tests {
     use super::*;
 
     fn sample(break_percent: usize) -> Vec<Vec<String>> {
-        (0..300).map(|seed| scenario(Rng::new(seed), break_percent, 1)).collect()
+        (0..300).map(|seed| scenario(Rng::new(seed), break_percent, 30, 1)).collect()
     }
 
     #[test]
@@ -232,11 +253,15 @@ mod tests {
         let scenarios = sample(30);
         let operations = ["spawn", "step", "wake_all", "kill", "last_id", "st_sched_eat", "kill_plain", "st_sched_migrate"]
             .iter()
-            .chain(&["put", "get", "remove", "evict", "clear", "st_cache_eat"]);
+            .chain(&["put", "get", "remove", "evict", "clear", "clear_pop", "st_cache_eat"])
+            .chain(&["clear_fresh", "drain", "rehash", "st_bc_churn", "st_bc_put", "st_bc_remove", "st_bcache_eat"]);
         let breakers = ["bk_kill_keep", "bk_kill_other", "bk_step_keep", "bk_twin_asleep"]
             .iter()
             .chain(&["bk_kill_relink", "bk_kill_rename", "bk_kill_ge", "bk_step_field", "st_sched_bk_migrate"])
-            .chain(&["bk_forget", "bk_unindex_other", "bk_clear_list", "bk_twin_tail"]);
+            .chain(&["bk_forget", "bk_unindex_other", "bk_clear_list", "bk_twin_tail"])
+            .chain(&["bk_put_twin", "bk_evict_keep", "bk_put_misplaced", "bk_clear_skip", "bk_cross_index"])
+            .chain(&["st_bc_bk_cross", "bk_rekey", "bk_unindex_wrong", "bk_move_entry", "st_bc_bk_move"])
+            .chain(&["bk_double_index"]);
         for name in operations.chain(breakers) {
             let call = format!("{name}(");
             let caller = scenarios.iter().find(|s| s.iter().any(|l| l.contains(&call))).expect(name);
@@ -255,5 +280,27 @@ mod tests {
         assert!(has(&scheduler, "struct StTask(") && has(&scheduler, "mut.bk_kill_keep("));
         assert!(!has(&scheduler, "bk_kill_other") && !has(&scheduler, "struct StE("));
         assert!(STRUCTURE_HELPERS.contains("i32 st_cache_eat("));
+        let declare = "mut bc := StBCache::with_capacity(2, 3)".to_string();
+        let bucketed_with = |call: &str| items(&[vec![declare.clone(), call.to_string()]], &[]);
+        let bucketed = bucketed_with("bc.bk_rekey(1, 2)");
+        assert!(has(&bucketed, "struct StBE(") && has(&bucketed, "mut.bk_rekey(") && has(&bucketed, "mut.unindex("));
+        assert!(!has(&bucketed, "bk_put_twin") && !has(&bucketed, "st_bc_buckets(") && !has(&bucketed, "struct StE("));
+        let fresh = bucketed_with("bc.rehash(4)");
+        assert!(has(&fresh, "st_bc_buckets(") && !has(&fresh, "mut.clear_fresh(") && !has(&fresh, "bk_"));
+        assert!(!has(&cache, "struct StBE(") && !has(&cache, "clear_pop"));
+    }
+
+    #[test]
+    fn the_bucketed_percentage_selects_scenarios_on_the_bucketed_cache_alone() {
+        let texts = |break_percent, bucketed_percent| {
+            let text = |seed| scenario(Rng::new(seed), break_percent, bucketed_percent, 1).join("\n");
+            (0..100).map(text).collect::<Vec<_>>()
+        };
+        let only = texts(30, 100);
+        let alone = |s: &String| s.contains("StBCache::with_capacity(") && !s.contains("StSched") && !s.contains("StCache");
+        assert!(only.iter().all(alone));
+        assert!(only.iter().any(|s| s.contains("swap(&mut bc, &mut bd)")) && only.iter().any(|s| !s.contains("bd")));
+        let mixed = texts(0, 0);
+        assert!(mixed.iter().any(|s| s.contains("StBCache")) && mixed.iter().any(|s| !s.contains("StBCache")));
     }
 }

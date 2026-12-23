@@ -1835,6 +1835,13 @@ impl StCache {
         this.head = none
         this.len = 0
     }
+    //? clear_pop
+    u0 mut.clear_pop() {
+        while some(_l) = this.index.pop() {}
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
     //? pub_forget
     pub u0 mut.pub_forget() {
         this.tail = none
@@ -1844,4 +1851,253 @@ impl StCache {
 }
 //? st_cache_eat
 i32 st_cache_eat(StCache c) { c.hash() }
+//? StBCache::with_capacity
+// The bucketed cache: the entries in a recency list like `StCache`, one link per entry in the bucket its key
+// hashes to (`bucket_of`, which reads only the number of buckets; that number is fixed by the constructor and
+// changed only by `rehash`, which places every link anew). `put` looks the key up first, so the keys of the index
+// are unique; `remove` and `evict` take the link out of its bucket before they destroy the entry.
+struct StBE(i64 key, i64 value, ?*mut StBE next, ?&mut StBE prev)
+struct StBCache([[&mut StBE]] buckets, ?*mut StBE head, ?&mut StBE tail, usize len, usize capacity)
+impl StBCache {
+    Self with_capacity(usize count, usize capacity) {
+        mut buckets := new [[&mut StBE]]
+        for _ in 0..count { buckets.push(new [&mut StBE]) }
+        StBCache(buckets, none, none, 0, capacity)
+    }
+    usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
+    ?&mut StBE .lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)][..] {
+            if e.key == key { return e }
+        }
+        none
+    }
+    ?&mut StBE mut.unindex(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return this.buckets[b].swap_remove(i) }
+        }
+        none
+    }
+    ?*mut StBE mut.detach(&mut StBE e) {
+        mut rest := e.next
+        if some(r) = &mut rest { r.prev = e.prev } else { this.tail = e.prev }
+        mut ?*mut StBE owner = none
+        if some(p) = e.prev {
+            owner = p.next
+            p.next = rest
+        } else {
+            owner = this.head
+            this.head = rest
+        }
+        e.prev = none
+        owner
+    }
+    u0 mut.attach_front(*mut StBE e) {
+        e.next = this.head
+        if some(h) = &mut e.next { h.prev = &mut *e } else { this.tail = &mut *e }
+        this.head = e
+    }
+    ?i64 mut.get(i64 key) {
+        e := this.lookup(key) else return none
+        if some(owner) = this.detach(e) { this.attach_front(owner) }
+        e.value
+    }
+    u0 mut.evict() {
+        t := this.tail else return
+        key := t.key
+        discard this.unindex(key)
+        discard this.detach(t)
+        this.len -= 1
+    }
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.lookup(key) {
+            e.value = value
+            if some(owner) = this.detach(e) { this.attach_front(owner) }
+            return
+        }
+        if this.len >= this.capacity { this.evict() }
+        entry := new StBE(key, value, none, none)
+        b := this.bucket_of(key)
+        this.buckets[b].push(&mut *entry)
+        this.attach_front(entry)
+        this.len += 1
+    }
+    u1 mut.remove(i64 key) {
+        e := this.unindex(key) else return false
+        discard this.detach(e)
+        this.len -= 1
+        true
+    }
+    u0 mut.clear() {
+        for b in 0..this.buckets.len { this.buckets[b] = new [&mut StBE] }
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+    i32 .hash() {
+        mut i64 h = this.len as i64
+        mut ?&StBE cur = this.head
+        while some(e) = cur {
+            h = (h * 31 + e.key * 3 + e.value) % 1000
+            cur = e.next
+        }
+        mut i32 steps = 0
+        cur = this.tail
+        while some(e) = cur {
+            if steps >= 40 { break }
+            steps += 1
+            h = (h * 17 + e.key) % 1000
+            cur = e.prev
+        }
+        for b in 0..this.buckets.len {
+            for e in this.buckets[b][..] { h = (h * 5 + e.key + b as i64) % 1000 }
+        }
+        h as i32
+    }
+    //? clear_fresh
+    u0 mut.clear_fresh() {
+        this.buckets = st_bc_buckets(this.buckets.len)
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+    //? drain
+    u0 mut.drain() {
+        for b in 0..this.buckets.len {
+            while some(_l) = this.buckets[b].pop() {}
+        }
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+    //? rehash
+    u0 mut.rehash(usize count) {
+        mut fresh := st_bc_buckets(count)
+        mut ?&mut StBE cur = this.tail
+        while some(e) = cur {
+            fresh[(e.key as usize) % count].push(e)
+            cur = e.prev
+        }
+        this.buckets = fresh
+    }
+    //? bk_put_twin
+    u1 mut.bk_put_twin() {
+        t := this.tail else return false
+        mut i64 key = t.key
+        if some(h) = &this.head { key = h.key }
+        e := new StBE(key, 0, none, t)
+        link := &mut *e
+        b := this.bucket_of(key)
+        this.buckets[b].push(link)
+        t.next = e
+        this.tail = link
+        this.len += 1
+        true
+    }
+    //? bk_evict_keep
+    u1 mut.bk_evict_keep() {
+        t := this.tail else return false
+        discard this.detach(t)
+        this.len -= 1
+        true
+    }
+    //? bk_put_misplaced
+    u0 mut.bk_put_misplaced(i64 key, i64 value) {
+        if some(_e) = this.lookup(key) { return }
+        if this.len >= this.capacity { this.evict() }
+        entry := new StBE(key, value, none, none)
+        b := (this.bucket_of(key) + 1) % this.buckets.len
+        this.buckets[b].push(&mut *entry)
+        this.attach_front(entry)
+        this.len += 1
+    }
+    //? bk_clear_skip
+    u0 mut.bk_clear_skip() {
+        for b in 1..this.buckets.len { this.buckets[b] = new [&mut StBE] }
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+    //? bk_cross_index st_bc_bk_cross
+    u1 mut.bk_cross_index(&mut StBCache other, i64 key) {
+        e := this.lookup(key) else return false
+        b := other.bucket_of(key)
+        other.buckets[b].push(e)
+        this.remove(key)
+    }
+    //? bk_rekey
+    u1 mut.bk_rekey(i64 key, i64 new_key) {
+        e := this.lookup(key) else return false
+        e.key = new_key
+        this.remove(new_key)
+    }
+    //? bk_unindex_wrong
+    u1 mut.bk_unindex_wrong(i64 key, i64 other) {
+        e := this.lookup(key) else return false
+        discard this.unindex(other)
+        discard this.detach(e)
+        this.len -= 1
+        true
+    }
+    //? bk_move_entry st_bc_bk_move
+    u1 mut.bk_move_entry(&mut StBCache other, i64 key) {
+        e := this.lookup(key) else return false
+        owner := this.detach(e) else return false
+        this.len -= 1
+        other.attach_front(owner)
+        other.len += 1
+        true
+    }
+    //? bk_double_index
+    u1 mut.bk_double_index(i64 key) {
+        e := this.lookup(key) else return false
+        st_bc_link(this, e)
+        true
+    }
+    //? pub_unlist
+    pub u0 mut.pub_unlist() {
+        this.tail = none
+        this.head = none
+    }
+    //? StBCache::with_capacity
+}
+//? clear_fresh rehash
+[[&mut StBE]] st_bc_buckets(usize count) {
+    mut buckets := new [[&mut StBE]]
+    for _ in 0..count { buckets.push(new [&mut StBE]) }
+    buckets
+}
+//? bk_double_index
+u0 st_bc_link(&mut StBCache c, &mut StBE e) {
+    b := c.bucket_of(e.key)
+    c.buckets[b].push(e)
+}
+//? st_bc_bk_cross
+i32 st_bc_bk_cross(&mut StBCache c, i64 key) {
+    mut other := StBCache::with_capacity(2, 3)
+    other.put(key + 1, 1)
+    discard c.bk_cross_index(&mut other, key)
+    other.hash()
+}
+//? st_bc_bk_move
+i32 st_bc_bk_move(&mut StBCache c, i64 key) {
+    mut other := StBCache::with_capacity(2, 3)
+    discard c.bk_move_entry(&mut other, key)
+    other.hash()
+}
+//? st_bc_churn
+i32 st_bc_churn(&mut StBCache c, i64 n, i64 m) {
+    mut i64 hits = 0
+    for i in 0..n {
+        k := (i * m + i / 3) % 8
+        if some(v) = c.get(k) { hits += v % 3 } else { c.put(k, i) }
+    }
+    (hits % 1000) as i32
+}
+//? st_bc_put
+u0 st_bc_put(&mut StBCache c, i64 key, i64 value) { c.put(key, value) }
+//? st_bc_remove
+u1 st_bc_remove(&mut StBCache c, i64 key) { c.remove(key) }
+//? st_bcache_eat
+i32 st_bcache_eat(StBCache c) { c.hash() }
 //.
