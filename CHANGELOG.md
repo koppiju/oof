@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- One lambda parameter without parentheses (D-2026-12-22h, 0.0.22 preview): `x => e` is `(x) => e`
+  (`apply(2, x => x * 3)`); several or typed parameters keep the parentheses. After the head of `if`, `while`,
+  `for` and in match arms, `=>` keeps its meaning (a body or an arm). A bare lambda captures like any closure
+  (`each(&xs, x => total += x)`); `x => y => x + y` nests to the right and is rejected, since it returns a closure.
 - Sorting any ordered elements (Q118 c, preview): `sort()` and `reverse()` of slices, arrays and growable arrays
   exchange the elements in place instead of copying them, so they need `T: Ord` (`sort`) or nothing (`reverse`)
   rather than also `T: Copy`. A list of owned names (`[[char]]`) or of move structs declared `@impl(Eq, Ord)` sorts

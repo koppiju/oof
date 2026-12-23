@@ -232,7 +232,8 @@ path_expr       = path ;
 bracket_arg     = expression | type ;                 // decided by what the name before the brackets denotes
 list_literal    = "[" [ expression { "," expression } [ "," ] ] "]"
                 | "[" expression ";" const_expr "]" ;
-lambda          = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" expression ;  // since 0.0.2
+lambda          = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" expression   // since 0.0.2
+                | identifier "=>" expression ;  // one untyped parameter, 0.0.22 preview; not before the body of a head
 lambda_param    = [ "mut" ] [ type ] identifier ;
 oof_expr        = "oof" "::" path [ "(" arguments ")" ] [ "!!" ]
                 | "oof" expression [ "!!" ] ;

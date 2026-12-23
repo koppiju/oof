@@ -7,7 +7,8 @@ variables of the enclosing function ([Captures](#captures)).
 never type-checked, and is now a syntax error: `fn` only appears in [function types](../types/functions.md).)
 
 ```text
-lambda        = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" expression ;
+lambda        = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" expression
+              | identifier "=>" expression ;     // one untyped parameter, since 0.0.22 (preview)
 lambda_param  = [ "mut" ] [ type ] identifier ;
 ```
 
@@ -48,6 +49,23 @@ expression does: `f((a) => a + 1, 2)` passes the lambda `(a) => a + 1` and `2`. 
 pattern, so `p => (x) => x + 1` is an arm whose value is a lambda; the `=>` after a guard ends the guard
 (`p if (a || b) => ..` is not a lambda; a lambda inside a guard must be inside parentheses or brackets, e.g. as a call
 argument).
+
+**One parameter without parentheses** (*since 0.0.22, preview*, D-2026-12-22h). `x => e` is the lambda `(x) => e`:
+one parameter, without a type and without `mut` (several or typed parameters keep the parentheses):
+
+```oof
+r := apply(2, x => x * 3)                      // the same as `(x) => x * 3`
+squares := for v in xs => apply(v, x => x * x)
+```
+
+Where `=>` already has a meaning it is not a lambda: after the pattern or guard of a `match` arm, and after the head
+of `if`, `while` and `for` and the clauses of a function, where `=>` starts a [one-expression
+body](control-flow.md#bodies-with-one-expression) (`for v in xs => v` collects `v`). Inside brackets these rules
+end, so `if f(x => x) => 1` passes a lambda to `f`. A bare lambda is a closure like any other (below):
+`each(&xs, x => total += x)` adds to `total`, and `apply(x => twice(y => x + y, 1), 5)` passes an inner lambda that
+captures `x`. Chained arrows nest to the right: `x => y => x + y` is `(x) => ((y) => x + y)`, since the body extends as
+far as an expression does. Such a curried chain returns the inner closure, which captures `x`, so it is rejected (a
+closure cannot be returned); without an expected type its parameters cannot be inferred in the first place.
 
 ## Captures
 

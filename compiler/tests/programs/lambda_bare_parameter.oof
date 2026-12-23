@@ -1,0 +1,25 @@
+//@ run
+// D-2026-12-22h: `x => e` is the lambda `(x) => e` with one untyped parameter: in arguments, in the body of a
+// collecting `for`, in match arms, as a closure (D169) and nested in another bare lambda.
+use std.io
+
+u32 apply(fn u32 (u32) f, u32 v) => f(v)
+
+u32 twice(fn u32 (u32) f, u32 v) => f(f(v))
+
+u0 each([]u32 xs, fn u0 (u32) f) {
+    for x in xs { f(x) }
+}
+
+u8 main() {
+    g := (u32 x) => x * 2
+    io::println(f"{apply(x => x + 1, 4)} {g(3)}")
+    xs := [1u32, 2, 3]
+    ys := for x in xs => apply(v => v * 10, x)
+    k := match xs.len { 3 => apply(y => y + 100, 1), _ => 0 }
+    io::println(f"{ys} {k}")
+    mut total := 0u32
+    each(&xs, x => total += x)
+    io::println(f"{total} {apply(x => twice(y => x + y, 1), 5)}")
+    0
+}

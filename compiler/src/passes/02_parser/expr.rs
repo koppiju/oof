@@ -818,6 +818,7 @@ impl Parser {
                 self.thread_spawn(lo)
             }
             TokenKind::Ident(_) if self.at_spawn_keyword(0) => self.bare_spawn(lo),
+            TokenKind::Ident(_) if self.nth_is(1, Punct::FatArrow) && !self.arrow_ends => self.bare_lambda(),
             TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => self.path_expr(lo),
             // `thread::cancelled()`
             TokenKind::Keyword(Keyword::Context) if self.nth_is(1, Punct::ColonColon) => self.path_expr(lo),
@@ -1042,6 +1043,18 @@ impl Parser {
         self.expect(Punct::FatArrow)?;
         let body = self.expr()?;
         Ok(mk(ExprKind::Lambda { params, body: Box::new(body) }, self.span_from(lo)))
+    }
+
+    /// `name => expression` (D-2026-12-22h): the lambda `(name) => expression` with one untyped parameter. Not where
+    /// `=>` ends the expression ([`Parser::arrow_ends`]: a guard, a condition, a clause before a body `=> e`). The
+    /// body extends as far as an expression does, so `x => y => x + y` is `(x) => ((y) => x + y)`.
+    fn bare_lambda(&mut self) -> PResult<Expr> {
+        let lo = self.span().lo;
+        let name = self.expect_ident()?;
+        let param = LambdaParam { id: DUMMY_ID, is_mut: false, ty: None, span: name.span, name };
+        self.expect(Punct::FatArrow)?;
+        let body = self.expr()?;
+        Ok(mk(ExprKind::Lambda { params: vec![param], body: Box::new(body) }, self.span_from(lo)))
     }
 
     fn lambda_params(&mut self) -> PResult<Vec<LambdaParam>> {

@@ -898,6 +898,34 @@ fn lambdas_in_match_arms() {
     assert_eq!(e("match k { p if f((a) => a) => 1 }"), "(match k (p if (call f (lambda (_ a) a)) => 1))");
 }
 
+/// D-2026-12-22h: `x => e` is the lambda `(x) => e` with one untyped parameter, except where `=>` ends the
+/// expression (a guard, the head of `if`/`while`/`for`, a clause before a body `=> e`).
+#[test]
+fn bare_lambda_parameters() {
+    let same = |bare: &str, parens: &str| assert_eq!(e(bare), e(parens), "{bare}");
+    same("x => x + 1", "(x) => x + 1");
+    same("f(a, x => x + 1)", "f(a, (x) => x + 1)");
+    assert_eq!(body("g := x => x * 2\nh()"), body("g := (x) => x * 2\nh()"));
+    same("each(&xs, x => total += x)", "each(&xs, (x) => total += x)");
+    // chained: the body extends as far as an expression does, so the second arrow starts a lambda in the body
+    same("x => y => x + y", "(x) => (y) => x + y");
+    same("match k { p => x => x + 1, _ => g }", "match k { p => (x) => x + 1, _ => g }");
+    // in a head, `=>` starts the body; inside brackets a bare lambda is one again
+    same("if c => x => x else => y", "if c { (x) => x } else { y }");
+    same("for v in xs => v", "for v in xs { v }");
+    same("while ok => f(x => x)", "while ok { f((x) => x) }");
+    same("if f(x => x) => 1 else => 2", "if f((x) => x) { 1 } else { 2 }");
+    same("match k { p if a => 1 }", "match k { p if a => 1 }");
+    assert_eq!(e("match k { p if a => 1 }"), "(match k (p if a => 1))");
+    assert_eq!(fn_bodies("u32 inc(u32 x) ensure inc > x => x + 1"), fn_bodies("u32 inc(u32 x) ensure inc > x { x + 1 }"));
+    // the parameter keeps its span
+    let src = "f(item => item)";
+    let (expr, _) = parse_expr(src);
+    let ExprKind::Call { args, .. } = &expr.unwrap().kind else { panic!("a call") };
+    let ExprKind::Lambda { params, .. } = &args[0].value.kind else { panic!("a lambda") };
+    assert_eq!(&src[params[0].span.lo..params[0].span.hi], "item");
+}
+
 #[test]
 fn old_fn_lambdas_are_rejected() {
     let hint = "expected expression, found `fn`; lambdas are written `(params) => body`";
