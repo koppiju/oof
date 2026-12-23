@@ -38,7 +38,7 @@ elements that implement it (`[1, 2, 3]`, nested sequences nested; `#` reaches th
 (written `Point(x: 1, y: -2)`, `Circle(r: 1.5)`; with `{v:#}` the variant is qualified by its enum,
 `Shape::Square(side: 2)`; link fields are written shallowly as `&Node`); and any type that implements it by hand.
 
-**Error traces** (*preview, D227*). `e.trace()` of a caught error `e` (a variant of an enum without payloads or an enum set) returns a `pub struct ErrorTrace`, a copy of
+**Error traces** (*preview, D227*). `e.trace()` of a caught error `e` (of any type) returns a `pub struct ErrorTrace`, a copy of
 the [error trace](../../language-reference/book/errors.html#error-traces) of the running thread if it belongs to
 `e`. It implements `Fmt`: one site per line, oldest first (`raised at main.oof:9:29 in digit`), without a final line
 break; `{e:trace}` writes the same. Programs do not create one otherwise.

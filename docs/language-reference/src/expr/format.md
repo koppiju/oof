@@ -128,8 +128,9 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   (`{e:<#20}`, `{c:>8}`), unless `Fmt` is implemented for it by hand.
 
 `{e:trace}` (*preview, D227*) writes the [error trace](../errors.md#error-traces) of the caught error `e` instead of
-its variant, like `{e.trace()}`; it applies to the variants of enum set types and of enums without payloads that
-declare no method `trace`.
+its value, like `{e.trace()}`; it applies to the error bound by `catch e { .. }`, whatever its type, and to every
+value of an enum set type or of an enum without payloads; a type that declares a method `trace` of its own keeps
+it.
 
 A specification applies to numbers, `u1`, `char`, strings, raw pointers (no radix and no `#`) and the
 variants of such enums and sets. On a value

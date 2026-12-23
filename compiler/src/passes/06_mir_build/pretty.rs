@@ -176,6 +176,7 @@ fn rvalue(rv: &Rvalue, ty: &dyn Fn(TyId) -> String) -> String {
                 ErrorExit::Raise => "raise",
                 ErrorExit::Rethrow => "rethrow",
                 ErrorExit::Forward => "forward",
+                ErrorExit::Convert => "convert",
             };
             format!("failure({}, {exit})", op(o))
         }

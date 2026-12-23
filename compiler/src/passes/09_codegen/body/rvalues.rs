@@ -193,9 +193,9 @@ impl Cx<'_> {
                 let trace = self.trace_exit(exit, &e, f.body.owner, f.module, origin);
                 format!("{dst}.err = {e};{trace}")
             }
-            // the word is 1, the error value is stored next to it (D228)
+            // the word is 1, the error value is stored next to it (D228); the trace knows it by its key
             Some(error_ty) => {
-                let trace = self.trace_exit(exit, "1", f.body.owner, f.module, origin);
+                let trace = self.trace_exit(exit, "OOFRT_TRACE_VALUE", f.body.owner, f.module, origin);
                 let value = if self.is_zst(error_ty) { String::new() } else { format!(" {dst}.e = {e};") };
                 format!("{dst}.err = 1;{value}{trace}")
             }

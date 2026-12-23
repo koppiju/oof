@@ -1,0 +1,58 @@
+// D227 for errors carried as values (D228): the thread's trace belongs to the error in flight whatever its type.
+// A text error raised three frames down is caught and its trace read with `e.trace()` and `{e:trace}`; a struct
+// error is rethrown with its trace; a later error of another type replaces the trace of a caught one.
+// `tests/error_traces.rs` checks the output, which names this file.
+use std.io
+
+@copy enum LexErr( BadChar )
+
+@impl(Fmt)
+struct Clash(u32 at)
+
+u32 digit(char c) ![char] {
+    if c < '0' || c > '9' { oof f"not a digit: {c}".to_str() }
+    (c as u8 - '0' as u8) as u32
+}
+
+u32 number([]char text) ![char] {
+    mut u32 n = 0
+    for c in text { n = n * 10 + digit(c)! }
+    n
+}
+
+u32 total([]char a, []char b) ![char] {
+    number(a)! + number(b)!
+}
+
+u32 place(u32 at) !Clash {
+    if at > 2 { oof Clash(at) }
+    at
+}
+
+u32 retry(u32 at) !Clash {
+    place(at) catch e { oof e }
+}
+
+u32 lex(char c) !LexErr {
+    if c == '?' { oof::BadChar }
+    0
+}
+
+u8 main() {
+    u32 n = total("12", "4x") catch e {
+        t := e.trace()
+        io::println(f"{e}:\n{t}\nagain:\n{e:trace}")
+        0
+    }
+    u32 m = retry(5) catch e {
+        io::println(f"{e}:\n{e:trace}")
+        0
+    }
+    u32 k = number("x") catch e {
+        _ := lex('?') catch { 0 }
+        io::println(f"{e}:\n{e:trace}")
+        0
+    }
+    io::println(f"{n} {m} {k}")
+    0
+}

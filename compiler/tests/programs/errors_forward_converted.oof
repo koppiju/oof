@@ -1,5 +1,6 @@
 //@ panic: unhandled error of type `AppError` from call to load: AppError(what: file system: NotFound)
-//@ stderr: errors_forward_converted.oof:24:17 in load
+//@ stderr: errors_forward_converted.oof:20:17 in open
+//@ stderr: errors_forward_converted.oof:25:17 in load
 // `!` converts the error of a call to the error type of the function by an `@implicit` constructor (D228, D224):
 // `FsErr` → `AppError`; the trace keeps the raise in `open` and the forward in `load`.
 use std.io

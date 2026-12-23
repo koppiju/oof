@@ -453,7 +453,7 @@ panic: unhandled error MathErr::DIV_ZERO from call to compute
     forwarded at main.oof:22:29 in compute
 ```
 
-In a `catch` block, `e.trace()` returns the trace of the caught error `e`, a `std.fmt::ErrorTrace`. It implements
+In a `catch` block, `e.trace()` returns the trace of the caught error `e`, whatever its type, a `std.fmt::ErrorTrace`. It implements
 [`Fmt`](../../stdlib-reference/book/fmt.html): it is written one site per line, oldest first, without a final line
 break. `{e:trace}` in an f-string writes the same:
 
@@ -476,16 +476,24 @@ raised later), it writes `(no error trace: a later error replaced it)`; in a bui
 that the build records none.
 
 1. A forward is located at its `!`, a raise at `oof`. `oof::V!!` panics with a new error and prints no trace.
-2. A trace keeps 32 sites: the first one and the 31 latest; a longer one shows how many were left out in between
+2. Errors of every type have traces (*since 0.0.9-preview*): an error carried as a value (`![char]`, a struct, an
+   enum with payloads) is traced like a variant, and its trace is read with `e.trace()` or `{e:trace}` on the error
+   that `catch e { .. }` binds. A variant of an enum without payloads (or of an enum set) has a trace wherever it is
+   a value. The trace knows a variant by its id, but all value errors by one common key: the trace belongs to the
+   value error in flight whatever its type. So a later error of another variant or a value error replaces the trace
+   of a caught one, a later value error of any type is not told apart from it (as a later error of the same variant
+   is not), and a forward that converts the error to the function's error type (`FsErr` → `AppError`) continues
+   the trace.
+3. A trace keeps 32 sites: the first one and the 31 latest; a longer one shows how many were left out in between
    (`... 12 more ...`).
-3. Every thread has a trace of its own, so contexts do not mix their errors. A `catch` leaves the trace as it is, so
+4. Every thread has a trace of its own, so contexts do not mix their errors. A `catch` leaves the trace as it is, so
    that it can be rethrown with `oof e`; the next `oof::V` on the thread starts a new trace. If an error passes a
    site while the thread's trace belongs to another one (an error raised and handled meanwhile, e.g. by an
    error-path destructor), the trace restarts there and says that its start is unknown.
-4. Recording an exit is a few stores into a fixed buffer of the thread, only on the error path: it allocates
+5. Recording an exit is a few stores into a fixed buffer of the thread, only on the error path: it allocates
    nothing, waits for nothing and cannot fail, so it is allowed in `@noalloc`, `@nowait` and `@nopanic` functions.
    Successful calls cost nothing.
-5. `oofc` records error traces by default, and so does `poof` in its `dev` mode. `--no-error-traces` (and `poof`'s
+6. `oofc` records error traces by default, and so does `poof` in its `dev` mode. `--no-error-traces` (and `poof`'s
    `release` mode) turns them off: then no code is generated for them, and a panic with an error notes that the
    build records no trace. `--error-traces` turns them on again, e.g. for a release build
    ([compiler options](../../compiler-reference/book/options.html)).
@@ -580,4 +588,4 @@ declared in the trait.
 | `f() catch e { ... }` | the same, with the error bound to `e` |
 | `f()!` | on failure, fail the current function with the same error |
 | `f()!!` | on failure, panic |
-| `e.trace()`, `{e:trace}` | where the caught error `e` was raised and forwarded (preview) |
+| `e.trace()`, `{e:trace}` | where the caught error `e` (of any type) was raised and forwarded (preview) |

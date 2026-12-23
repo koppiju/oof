@@ -328,7 +328,7 @@ fn format_specifications_of_variants() {
 }
 
 /// D227: `e.trace()` and `{e:trace}` give the error trace of a caught error, a `std.fmt::ErrorTrace` implementing
-/// `Fmt`; `trace` takes no arguments and the specification applies to variants only.
+/// `Fmt`; `trace` takes no arguments and the specification applies to variants and to errors bound by `catch`.
 #[test]
 fn error_traces_of_caught_errors() {
     let src = "use std.io\nu8 main() {\n\
@@ -340,6 +340,12 @@ fn error_traces_of_caught_errors() {
     err(&with_sets(src), "`trace` takes no arguments");
     let src = "use std.io\nu8 main() {\n io::println(f\"{3:trace}\")\n 0\n}";
     err(src, "the format specification `trace` does not apply to a value of type");
+    // an error carried as a value has a trace where `catch` binds it, not as any value of its type
+    let src = "use std.io\nu32 f() ![char] { oof \"no\" }\n\
+               u8 main() {\n x := f() catch e { t := e.trace(); io::println(f\"{e:trace}\"); 0 }\n 0\n}";
+    ok(src);
+    let src = "use std.io\nu0 show([char] e) { io::println(f\"{e:trace}\") }\nu8 main() { 0 }";
+    err(src, "hint: format the error bound by `catch e { .. }` itself, or remove `:trace`");
 }
 
 /// The predeclared sets `all` and `empty` were removed (D228): unknown error types with a hint.

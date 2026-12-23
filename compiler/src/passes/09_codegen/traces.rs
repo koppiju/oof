@@ -39,6 +39,7 @@ impl Cx<'_> {
             ErrorExit::Raise => ("OOFRT_TRACE_RAISE", "oofrt_trace_raise"),
             ErrorExit::Rethrow => ("OOFRT_TRACE_RETHROW", "oofrt_trace_pass"),
             ErrorExit::Forward => ("OOFRT_TRACE_FORWARD", "oofrt_trace_pass"),
+            ErrorExit::Convert => ("OOFRT_TRACE_FORWARD", "oofrt_trace_convert"),
         };
         let item = items::item_path(self.program, func);
         let site = self.traces.sites.len();

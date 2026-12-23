@@ -1,6 +1,6 @@
 //! State of the body being checked (locals, scopes, loops) and its finalization into a `hir::Body`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use crate::datastructures::capabilities::Caps;
@@ -99,6 +99,8 @@ pub(super) struct BodyCx {
     pub moved_out_bindings: Vec<(LocalId, Span)>,
     /// what the `OptBind` nodes of the optional chains being checked stand for (`expr/optionals.rs`)
     pub chain_payloads: HashMap<NodeId, ChainPayload>,
+    /// the bindings of `catch e { .. }`: their errors have error traces whatever their type (D227)
+    pub caught_errors: HashSet<LocalId>,
 }
 
 /// What the operand of a `?.` / `?->` in an optional chain stands for while the rest of the chain is checked.

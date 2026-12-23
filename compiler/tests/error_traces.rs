@@ -135,3 +135,34 @@ raised at tests/programs/errors_trace_caught.oof:9:29 in digit
 ";
     assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
 }
+
+/// Errors carried as values have traces too: the key of every value error is the same, so the trace belongs to the
+/// value error in flight whatever its type (a text through three frames, a rethrown struct); a later error of
+/// another type replaces it.
+#[test]
+fn a_caught_value_error_reads_its_trace() {
+    let exe = out_dir().join("errors_trace_values");
+    let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+        .args(["build", "tests/programs/errors_trace_values.oof", "-o"])
+        .arg(&exe)
+        .output()
+        .expect("failed to run the compiler");
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = Command::new(&exe).output().expect("failed to run the program");
+    let trace = "\
+raised at tests/programs/errors_trace_values.oof:13:29 in digit
+forwarded at tests/programs/errors_trace_values.oof:19:42 in number
+forwarded at tests/programs/errors_trace_values.oof:24:27 in total
+";
+    let expected = format!(
+        "not a digit: x:\n{trace}again:\n{trace}\
+Clash(at: 5):
+raised at tests/programs/errors_trace_values.oof:28:17 in place
+rethrown at tests/programs/errors_trace_values.oof:33:25 in retry
+not a digit: x:
+(no error trace: a later error replaced it)
+0 0 0
+"
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
+}
