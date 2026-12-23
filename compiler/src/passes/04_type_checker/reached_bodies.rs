@@ -5,7 +5,8 @@
 //! anyway: the library's own tests check all of it ([`LibraryFns::All`]). Signatures are always checked, so method
 //! lookup and completion see every function.
 //!
-//! **Roots:** the program's functions, the initializers of all globals, and the library functions that run or are
+//! **Roots:** the program's functions (while compile-time evaluation stages, D238: only the functions the staging
+//! pass added), the initializers of all globals, and the library functions that run or are
 //! called without being named in a body: entry hooks, the members of trait impls and the provided functions of
 //! traits (monomorphization selects them by type), destructors and error-path destructors, and the functions the
 //! compiler calls itself
@@ -16,6 +17,7 @@
 use std::collections::HashSet;
 
 use super::Checker;
+use crate::datastructures::const_values::is_const_fn_name;
 use crate::datastructures::ir::hir;
 use crate::datastructures::library::LibraryFns;
 use crate::datastructures::types::def::DefId;
@@ -30,8 +32,8 @@ impl Checker<'_> {
             self.fn_items.iter().filter(|(_, i)| i.f.body.is_some() && !i.is_extern).map(|(d, _)| *d).collect();
         let mut pending: HashSet<DefId> = with_body.iter().copied().collect();
         let mut queue: Vec<DefId> = match library {
-            LibraryFns::All => with_body,
-            LibraryFns::Reached => {
+            LibraryFns::All if !self.program.consts.staging => with_body,
+            LibraryFns::Reached | LibraryFns::All => {
                 let roots = self.body_roots();
                 let mut globals: Vec<DefId> = self.statics.keys().copied().collect();
                 globals.sort();
@@ -61,8 +63,11 @@ impl Checker<'_> {
             .flat_map(|d| [Some(d.def), d.on_error])
             .flatten();
         let mut roots: HashSet<DefId> = destructors.chain(self.lang.functions()).collect();
+        let staging = self.program.consts.staging;
         for (def, info) in &self.fn_items {
-            let in_program = !self.program.module(info.module).is_library();
+            // while compile-time evaluation stages, the program's own roots are the functions it added (D238)
+            let in_program = !self.program.module(info.module).is_library()
+                && (!staging || is_const_fn_name(&self.program.def(*def).name));
             let implicit = info.trait_impl.is_some() || info.trait_decl.is_some();
             if in_program || implicit || self.fns.get(def).is_some_and(|s| s.entry_hook) {
                 roots.insert(*def);

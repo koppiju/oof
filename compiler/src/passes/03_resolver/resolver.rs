@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use crate::datastructures::const_values::ConstValues;
 use crate::datastructures::dependencies::{DEPENDENCY_ROOT, Dependencies, dependency_module_name, package_of};
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
 use crate::utils::diag::{Diag, Diags};
@@ -162,6 +163,9 @@ pub struct Program {
     pub deferred_prelude: Vec<String>,
     /// the packages the program depends on, whose modules it names under `dep`
     pub dependencies: Dependencies,
+    /// the values computed at compile time for constant expressions (D238), set by `passes::const_stages` before
+    /// type checking
+    pub consts: ConstValues,
     /// the functions of the inherent impls by the type they name ([`Program::inherent_fns`]), indexed once the
     /// imports are resolved (until then the impls' self types may not resolve yet)
     inherent: std::sync::OnceLock<FxHashMap<DefId, Vec<DefId>>>,

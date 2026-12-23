@@ -45,6 +45,7 @@ use super::infer::{InferTable, beyond_float_range};
 use super::types::{int_suffix_ty, primitive};
 use super::body::OutcomeUse;
 use super::{Checker, path_str};
+use crate::datastructures::const_values::ConstSite;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Lit};
 use crate::datastructures::span::Span;
@@ -670,6 +671,10 @@ impl<'p> Checker<'p> {
             _ => None,
         });
         let v = self.check_expr(elem, elem_ex);
+        // a count computed in a later stage of compile-time evaluation, or not computable (reported, D238)
+        if self.computed_const(self.module, count.span) == Some(ConstSite::Pending) {
+            return self.add_expr(ExprKind::Error, self.common.error, span, origin);
+        }
         let n = self.array_len(count, "the length of a repetition cannot be negative");
         let et = self.ety(v);
         if !self.is_copy(et) && !self.lang.clone.is_some_and(|c| self.implements(et, c)) {

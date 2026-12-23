@@ -5,10 +5,11 @@
 //!
 //! The arguments are types ([`crate::datastructures::types::consts`]): a value is a `ConstValue`, a parameter a
 //! `Param`, and arithmetic of them a `ConstExpr`, folded once its operands are values. A value given for a
-//! parameter is a literal or arithmetic (`+ - * / %`, negation) of constants and const parameters; full
-//! compile-time evaluation of calls (D238) is planned for a later version.
+//! parameter is a literal or arithmetic (`+ - * / %`, negation) of constants and const parameters, or a call with
+//! constant arguments, which compile-time evaluation computes before type checking (D238, `passes::const_stages`).
 
 use super::Checker;
+use crate::datastructures::const_values::ConstSite;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{ArithOp, CmpOp};
@@ -19,8 +20,8 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Label;
 
 /// The note of every diagnostic about a value given for a const parameter that has no supported form.
-const CONST_FORMS: &str = "a value given for a const parameter is a literal, a constant, or `+ - * / %` of them and of \
-                           const parameters; calls are evaluated at compile time in a later version (`@const`)";
+const CONST_FORMS: &str = "a value given for a const parameter is a literal, a constant, `+ - * / %` of them and of \
+                           const parameters, or a call with constant arguments, evaluated at compile time";
 
 impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
@@ -177,6 +178,10 @@ impl<'p> Checker<'p> {
     /// The value of the constant expression `e` (no const parameters): a `u1` or `char` literal, or an integer
     /// constant expression.
     fn const_value_of(&mut self, e: &ast::Expr) -> TyId {
+        // computed in a later stage of compile-time evaluation (D238): nothing that is checked now uses it
+        if self.computed_const(self.module, e.span) == Some(ConstSite::Pending) {
+            return self.common.error;
+        }
         let value = match &e.kind {
             ast::ExprKind::Lit(ast::Lit::Bool(b)) => ConstVal { value: i128::from(*b), kind: ConstKind::Bool },
             ast::ExprKind::Lit(ast::Lit::Char(c)) => ConstVal { value: i128::from(*c), kind: ConstKind::Char },

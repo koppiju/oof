@@ -173,6 +173,9 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.struct_rules();
     cx.check_deferred_obligations();
     cx.check_statics();
+    if program.consts.staging {
+        cx.keep_constant_statics();
+    }
     cx.resolve_test_suts();
     drop(signatures);
     timing::time("bodies", || cx.check_fn_bodies(library));
@@ -437,7 +440,8 @@ impl<'p> Checker<'p> {
 
     /// The output: the signatures and bodies of generic functions and of trait members go to the generic items.
     fn finish(mut self) -> Typed {
-        let main = self.find_main();
+        // a stage of compile-time evaluation runs no `main` (D238)
+        let main = self.find_main().filter(|_| !self.program.consts.staging);
         let mut generic = GenericItems {
             traits: self.traits,
             impls: self.trait_impls,

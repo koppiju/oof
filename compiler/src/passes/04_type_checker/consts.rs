@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::assoc_consts::ConstValue;
+use crate::datastructures::const_values::ConstSite;
 use super::{Checker, path_str};
 use crate::datastructures::cix::CixOp;
 use crate::datastructures::ir::{ast, hir};
@@ -63,9 +64,22 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Evaluates an integer constant expression of `module` (array lengths, discriminants).
+    /// What compile-time evaluation computed for the expression at `span` of `module` (D238), if it is one of the
+    /// expressions it evaluates.
+    pub(super) fn computed_const(&self, module: ModuleId, span: Span) -> Option<ConstSite> {
+        self.program.consts.get(&self.program.module(module).name, span)
+    }
+
+    /// Evaluates an integer constant expression of `module` (array lengths, discriminants). An expression that
+    /// compile-time evaluation computes has its value; one without a value yet is no constant (the types that use
+    /// one are the error type, see `passes::const_stages`).
     pub(super) fn const_int(&mut self, module: ModuleId, e: &ast::Expr) -> Result<i128, String> {
         use ast::ExprKind as K;
+        match self.computed_const(module, e.span) {
+            Some(ConstSite::Value(v)) => return Ok(v),
+            Some(ConstSite::Pending) => return Err(NOT_CONST.into()),
+            None => {}
+        }
         let v = match &e.kind {
             K::Lit(ast::Lit::Int { value, .. }) => *value as i128,
             K::Lit(ast::Lit::Char(c)) => *c as i128,
@@ -199,6 +213,10 @@ impl<'p> Checker<'p> {
     /// (`docs/language-reference/src/items/globals.md#constant-expressions`).
     pub(super) fn scan_const(&self, e: &ast::Expr, scan: &mut ConstScan) {
         use ast::ExprKind as K;
+        // computed at compile time (D238): a constant that reads no global any more
+        if matches!(self.computed_const(self.module, e.span), Some(ConstSite::Value(_))) {
+            return;
+        }
         match &e.kind {
             K::Lit(_) | K::None | K::Sizeof(_) => {}
             K::Some(x) | K::Paren(x) | K::Cast { expr: x, .. } | K::Repeat { elem: x, .. } => self.scan_const(x, scan),

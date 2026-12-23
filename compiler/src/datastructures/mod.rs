@@ -1,5 +1,6 @@
 pub mod attributes;
 pub mod capabilities;
+pub mod const_values;
 pub mod cix;
 pub mod dependencies;
 pub mod instrumentation;

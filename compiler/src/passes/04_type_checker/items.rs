@@ -10,6 +10,7 @@ use super::init_order::runtime_inits;
 use super::{Checker, FnInfo, ImplInfo};
 use super::expr::is_builtin_receiver;
 use crate::passes::resolver::Layer;
+use crate::datastructures::const_values::ConstSite;
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -390,6 +391,27 @@ impl<'p> Checker<'p> {
     // bodies
     // --------------------------------------------------------------------------------------------
 
+    /// Keeps only the globals whose values are constants (`static_consts`), while compile-time evaluation stages
+    /// (D238): the evaluated functions read no other global, and the initializers of the others may call functions
+    /// the stage does not check.
+    pub(super) fn keep_constant_statics(&mut self) {
+        let consts = &self.static_consts;
+        self.statics.retain(|d, _| consts.contains_key(d));
+        self.init_order.retain(|d| consts.contains_key(d));
+        self.runtime_inits.clear();
+    }
+
+    /// The literal of the value `v` of type `ty` that compile-time evaluation computed for the initializer `e` of a
+    /// global (D238): the initializer itself was checked when it was evaluated.
+    fn computed_literal(&mut self, v: i128, ty: TyId, e: &ast::Expr) -> hir::ExprId {
+        let lit = match self.types.kind(ty) {
+            TyKind::Char => hir::Lit::Char(v as u8),
+            TyKind::Bool => hir::Lit::Bool(v != 0),
+            _ => hir::Lit::Int(v as u128),
+        };
+        self.add_expr(hir::ExprKind::Lit(lit), ty, e.span, e.id)
+    }
+
     /// Checks the initializers of the global variables (`docs/language-reference/src/items/globals.md`): their
     /// types, which of them are constant expressions and which run at run time (D103), that the constant ones do not
     /// depend on each other cyclically, and that every global can be destroyed implicitly.
@@ -398,6 +420,10 @@ impl<'p> Checker<'p> {
         let mut scans = BTreeMap::new();
         for (def, module, item, s) in items {
             self.enter_module(module);
+            // while compile-time evaluation stages, a global whose value a later stage computes is not checked (D238)
+            if self.program.consts.staging && self.program.consts.pending_within(&self.program.module(module).name, s.value.span) {
+                continue;
+            }
             let ty = self.static_tys[&def];
             let mut scan = ConstScan::default();
             self.scan_const(&s.value, &mut scan);
@@ -407,7 +433,10 @@ impl<'p> Checker<'p> {
                 self.static_conds.insert(def, c);
             }
             self.b = BodyCx::new(def, self.common.unit);
-            let value = self.check_coerce(&s.value, ty);
+            let value = match self.computed_const(module, s.value.span) {
+                Some(ConstSite::Value(v)) => self.computed_literal(v, ty, &s.value),
+                _ => self.check_coerce(&s.value, ty),
+            };
             let body = self.finish_body(value);
             self.statics.insert(def, (ty, body));
         }
