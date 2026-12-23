@@ -1,0 +1,131 @@
+// args: a small command-line parser, written as a library annotation (D239). A program declares its options as a
+// struct, `@impl(Parser)` asks the generator `derive_parser` for the impl at compile time, and the helper attributes
+// `@arg(..)` and `@about(..)` give each option its short name, help text and default:
+//
+//     @impl(Parser)
+//     @about("greets someone")
+//     struct Opts(@arg(short = 'v', help = "talk more") u1 verbose, @arg(help = "whom to greet", default = "world") [char] name)
+//
+//     opts := Opts::parse_args(&env::args()[1..]) catch e { .. }
+//
+// A `u1` field is a flag (`--verbose`, `-v`); a field of another type takes the next argument as its value
+// (`--name Ada`): text as it is, an integer parsed. An option without `default` must be given.
+use std.meta::{ Code, Struct }
+use std.meta
+
+/// A type whose values are read from the command line.
+pub trait Parser {
+    /// The value the arguments `args` (without the program's name) give, or why they do not fit: the message, or
+    /// the help text if `--help` or `-h` is among them.
+    Self parse_args([][char] args) ![char]
+
+    /// The help text: what the program does and its options.
+    [char] help()
+}
+
+/// An option: the field it fills in, its short name (`-v`), its help text and its default as written on the command
+/// line (`"1"`); without a default the option must be given.
+pub attr(field) for Parser arg(?char short, [char] help, ?[char] default)
+
+/// What the program does, the first line of the help text.
+pub attr(struct) for Parser about([char] text)
+
+/// Whether `ty` (a field's type as written) is a flag, a text or a number.
+u8 kind_of([]char ty) {
+    if ty == "u1" { return 0 }
+    if ty == "[char]" { return 1 }
+    2
+}
+
+/// The text of the help line of an option: `  -v, --verbose  talk more (default: 1)`.
+[char] help_line([]char name, ?char short, []char help, &?[char] default) {
+    [char] flag = if some(c) = short { f"-{c}, " } else { "    ".copy() }
+    [char] tail = if some(d) = default { f" (default: {d})" } else { "".copy() }
+    f"  {flag}--{name}  {help}{tail}"
+}
+
+/// The generator of `Parser`: one local per option, a loop over the arguments that fills them in, then the defaults,
+/// the required options and the conversions.
+@implements(Parser)
+Code derive_parser(&Struct s) {
+    mut [char] help = if some(a) = s.attr[about] { a.text.copy() } else { s.name.copy() }
+    help.append("\n\noptions:\n  -h, --help  print this help")
+    mut Code locals = Code::empty()
+    mut Code options = Code::empty()
+    mut Code finish = Code::empty()
+    // the locals that become the fields, `opt_a, opt_b`
+    mut [char] names = ""
+    for f in &s.fields {
+        a := f.attr[arg] else { return meta::error(f.span, "every field of a parser needs `@arg(help = ..)`") }
+        name := f.name.plain()
+        local := meta::ident(f"opt_{name}")
+        long := meta::text(f"--{name}")
+        [char] short_text = if some(c) = a.short { f"-{c}" } else { f"--{name}" }
+        short := meta::text(&short_text)
+        help.append("\n")
+        help.append(&help_line(&name, a.short, &a.help, &a.default))
+        names = if names.len == 0 { f"opt_{name}" } else { f"{names}, opt_{name}" }
+        kind := kind_of(&f.ty.plain())
+        if kind == 0 {
+            locals = code {
+                $locals
+                mut u1 $(local.copy()) = false
+            }
+            options = code {
+                $options
+                if arg == $long || arg == $short {
+                    $(local.copy()) = true
+                    continue
+                }
+            }
+            continue
+        }
+        locals = code {
+            $locals
+            mut ?[char] $(meta::ident(f"text_{name}")) = none
+        }
+        options = code {
+            $options
+            if arg == $long || arg == $short {
+                if index >= args.len { oof f"`{arg}` needs a value" }
+                $(meta::ident(f"text_{name}")) = some(args[index].copy())
+                index += 1
+                continue
+            }
+        }
+        given := meta::ident(f"text_{name}")
+        text := if some(d) = a.default {
+            code { $given else $(meta::text(&d)).copy() }
+        } else {
+            code { $given else { oof $(meta::text(f"`--{name}` is missing")).copy() } }
+        }
+        conversion := if kind == 1 {
+            text
+        } else {
+            code { $(f.ty.copy())::parse(&($text)) catch { oof $(meta::text(f"`--{name}` takes a number")).copy() } }
+        }
+        finish = code {
+            $finish
+            $(local.copy()) := $conversion
+        }
+    }
+    code {
+        impl Parser for $(s.ty.copy()) {
+            Self parse_args([][char] args) ![char] {
+                $locals
+                mut usize index = 0
+                while index < args.len {
+                    arg := args[index].copy()
+                    index += 1
+                    if arg == "--help" || arg == "-h" { oof Self::help() }
+                    $options
+                    oof f"unknown option `{arg}` (try `--help`)"
+                }
+                $finish
+                Self($(meta::ident(&names)))
+            }
+
+            [char] help() { $(meta::text(&help)).copy() }
+        }
+    }
+}

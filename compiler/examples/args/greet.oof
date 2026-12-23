@@ -1,0 +1,28 @@
+// greet: an example of the parser `args`, generated at compile time from the declaration of `Opts`.
+//
+//     oofc build greet.oof -o greet && ./greet --name Ada -n 2 -v
+use .args::{ Parser }
+use std.env
+use std.io
+
+@impl(Parser)
+@about("greet: greets someone")
+struct Opts(
+    @arg(short = 'v', help = "say more") u1 verbose,
+    @arg(short = 'n', help = "how often", default = "1") u32 times,
+    @arg(help = "whom to greet", default = "world") [char] name,
+    @arg(help = "the greeting") [char] greeting,
+)
+
+u8 main() {
+    all := env::args()
+    opts := Opts::parse_args(all[1..]) catch e {
+        io::eprintln(e)
+        return 2
+    }
+    for _ in 0..opts.times {
+        io::println(f"{opts.greeting}, {opts.name}!")
+    }
+    if opts.verbose { io::println(f"(greeted {opts.times} times)") }
+    0
+}

@@ -155,3 +155,7 @@ type checking:
    own `@impl(..)`.
 
 In the editor, hovering over the trait in `@impl(Trait)` shows the generated code (the *expansion view*).
+
+A complete library is in the compiler's repository, `compiler/examples/args`: a command-line parser whose
+`@impl(Parser)` reads `@arg(short = 'v', help = "..", default = "1")` on each field and generates `parse_args` and
+`help()`; its generated code needs no runtime checks.

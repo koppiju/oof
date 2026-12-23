@@ -363,6 +363,28 @@ fn build_example(group: &str, name: &str) -> PathBuf {
     exe
 }
 
+/// D239: the command-line parser of `examples/args` is generated at compile time from the declaration of `Opts` and
+/// its `@arg(..)` attributes: flags, values with defaults, required options, numbers, `--help` and the errors.
+#[test]
+fn a_generated_argument_parser_reads_the_command_line() {
+    let exe = build_example("args", "greet");
+    let run = |args: &[&str]| {
+        let out = common::command(&exe).args(args).output().unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        (out.status.code(), text)
+    };
+    assert_eq!(run(&["--greeting", "Hello"]), (Some(0), "Hello, world!\n".into()));
+    assert_eq!(run(&["--greeting", "Hi", "--name", "Ada", "-n", "2", "-v"]), (Some(0), "Hi, Ada!\nHi, Ada!\n(greeted 2 times)\n".into()));
+    let (code, help) = run(&["-h"]);
+    assert_eq!(code, Some(2));
+    assert!(help.starts_with("greet: greets someone\n\noptions:\n"), "{help}");
+    assert!(help.contains("  -n, --times  how often (default: 1)\n"), "{help}");
+    assert_eq!(run(&["-v"]), (Some(2), "`--greeting` is missing\n".into()));
+    assert_eq!(run(&["--greeting", "x", "-n", "many"]), (Some(2), "`--times` takes a number\n".into()));
+    assert_eq!(run(&["--name"]), (Some(2), "`--name` needs a value\n".into()));
+    assert_eq!(run(&["--bogus"]), (Some(2), "unknown option `--bogus` (try `--help`)\n".into()));
+}
+
 #[test]
 fn programs_see_their_arguments_and_environment() {
     let exe = build_example("liboof", "env");

@@ -86,6 +86,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that lets the normal build prove it. `--own` lists only the function's body and its calls by what the callees may
   do; `--json` prints the result as JSON; `--require-proof` makes an open entry exit code 3. See the compiler
   reference, "`oofc check-fn`".
+- Example `examples/args` (D239): a command-line parser as a library annotation. `@impl(Parser)` on a struct with
+  `@arg(short, help, default)` on its fields generates `parse_args` (flags, values, defaults, numbers, required
+  options, `--help`) and `help()` at compile time; the generated parser needs no runtime checks.
 - Expansion view (D239, 0.0.18 preview): in the editor, hovering over the trait of an `@impl(Trait)` whose generator
   ran shows the code the generator produced.
 - Generators run (D239, 0.0.18 preview): `@impl(Trait)` of a trait whose generator a library declares runs the
