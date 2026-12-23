@@ -722,8 +722,6 @@ impl<'p> Checker<'p> {
     /// a constructor builds its value without recursion or ambiguity; D71), with the type arguments of `Self` unless
     /// given explicitly. In an impl of an enum, which has no field-wise constructor, it calls one of its constructors
     /// `init`. `None` if `path` is not `Self`.
-    // the parameters describe the call
-    #[allow(clippy::too_many_arguments)]
     fn check_self_ctor_call(
         &mut self,
         path: &ast::Path,
