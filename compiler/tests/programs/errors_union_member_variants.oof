@@ -1,0 +1,42 @@
+//@ run
+// `oof::V(args)` raises a variant of a member of a union enum that holds values (D228, D234): the member's value is
+// converted into the union enum, whether the variant is named bare, through its member, or through a member whose
+// name clashes with another member's variant.
+use std.io
+
+struct Node(i32 v)
+
+enum Payload(Text([char] t), Owned(*mut Node n), Code(i32 c))
+
+@copy
+enum Coord(Far(i32 d), Code(i32 c))
+
+enum Mixed = Coord | Payload
+
+i32 describe(&Mixed e) {
+    match *e {
+        Far(d) => d,
+        Coord::Code(c) => c + 100,
+        Text(t) => t.len as i32,
+        Owned(n) => n.v * 10,
+        Payload::Code(c) => c + 200,
+    }
+}
+
+i32 work(i32 x) !Mixed {
+    if x == 1 { oof::Payload::Code(x) }
+    if x == 2 { oof::Coord::Code(x) }
+    if x == 3 { oof::Far(x) }
+    if x == 4 { oof::Owned(new Node(x)) }
+    if x == 5 { oof::Text("five".to_str()) }
+    if x == 6 { oof Payload::Owned(new Node(x)) }
+    0
+}
+
+u8 main() {
+    for x in 0..7 {
+        v := work(x) catch e { describe(&e) }
+        io::println(f"{x}: {v}")
+    }
+    0
+}
