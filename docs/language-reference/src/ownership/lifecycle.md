@@ -70,7 +70,7 @@ impl Socket {
    runs its body and then destroys the fields of `x` that the body did not move out (which must not be linear
    themselves).
 2. An `@implicit` destructor runs when a value is destroyed implicitly, and it cannot be called explicitly
-   (`discard x` destroys a value early). It makes the type affine where it is visible: inside the declaring module
+   (`discard x` destroys a value early), nor used as a function value (*since 0.0.9*). It makes the type affine where it is visible: inside the declaring module
    for a private one, everywhere for an `@implicit pub` one. Elsewhere the type stays linear: values must be moved
    back into the module (or into one of its consuming functions) to be destroyed.
 3. An `@implicit` destructor runs on a copy of the destroyed value, whose fields are destroyed after it returns. Its

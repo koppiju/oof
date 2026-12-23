@@ -1,0 +1,24 @@
+//@ compile-fail: the destructor `Reg::drop` cannot be used as a value
+// An `@implicit` destructor cannot be used as a function value: a call through the pointer would run it outside
+// the destruction protocol (before, the analyses did not see it, and the backends rejected the program).
+use std.io
+struct Room(i64 id)
+struct Hold(?&Room at)
+struct Reg(&mut Hold h, *Room r)
+impl Reg { @implicit pub u0 drop(Self self) { self.h.at = some(&*self.r) } }
+u0 app(fn u0 (Reg) f, Reg r) { f(r) }
+u0 build(&mut Hold h) { reg := Reg(h, new Room(7))
+  app(Reg::drop, reg) }
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    build(&mut *hs[0])
+    clobber()
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}
+u0 clobber() {
+    a := Room(99)
+    b := new Room(98)
+    io::println(f"{a.id} {b.id}")
+}

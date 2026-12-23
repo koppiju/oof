@@ -13,6 +13,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`self.out.at = self.at`), left a dangling link without a check: the destruction gave every destructor the links
   of the value from before any of them ran. It now composes them in sequence (to a fixpoint), and a link a
   destructor leaves in its receiver is a lodged link of the destroyed value.
+- Fixed: an `@implicit` destructor used as a function value is a compile error now (before, the analyses did not
+  see the calls through the pointer, and the backends rejected the program).
 - Fixed (memory safety): an `@implicit` destructor runs on a copy of the destroyed value, and a link into that copy
   (`self.h.at = some(&self.room)`) that it stored elsewhere dangled once it returned, unchecked even with
   `--hbc=full`. The end of a destructor that links into `self` is now a lifetime check on the copy (`L`, proven

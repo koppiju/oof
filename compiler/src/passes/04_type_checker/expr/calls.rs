@@ -777,6 +777,18 @@ impl<'p> Checker<'p> {
     /// An `@implicit` destructor cannot be called explicitly: it runs only when a value is destroyed implicitly
     /// (`docs/language-reference/src/ownership/lifecycle.md#destructors`).
     pub(super) fn check_destructor_call(&mut self, def: DefId, name: &str, span: Span) {
+        self.check_destructor_use(def, name, span, "called explicitly");
+    }
+
+    /// Nor can it be used as a function value: a call through the pointer would run it on a value that is not being
+    /// destroyed, and the analyses that follow the destruction protocol would not see it.
+    pub(super) fn check_destructor_value(&mut self, def: DefId, name: &str, span: Span) {
+        self.check_destructor_use(def, name, span, "used as a value");
+    }
+
+    /// The error for a use of the `@implicit` destructor `def` other than an implicit destruction (`how`: "called
+    /// explicitly", "used as a value").
+    fn check_destructor_use(&mut self, def: DefId, name: &str, span: Span, how: &str) {
         if self.is_implicit_destructor(def) {
             let decl = self.program.def(def);
             // removing `@implicit` is an option only for a destructor of this module
@@ -786,7 +798,7 @@ impl<'p> Checker<'p> {
             } else {
                 "hint: destroy the value early with `discard x`"
             };
-            let d = Diag::error(self.module, span, format!("the destructor `{}` cannot be called explicitly", name))
+            let d = Diag::error(self.module, span, format!("the destructor `{name}` cannot be {how}"))
                 .label(decl.module, decl.span, "the destructor is declared `@implicit` here")
                 .note("an `@implicit` destructor runs when a value is destroyed implicitly, e.g. at the end of its scope")
                 .note(hint);

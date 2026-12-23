@@ -557,6 +557,7 @@ impl<'p> Checker<'p> {
         match chosen {
             Some(i) => {
                 let (f, ty, mut ty_args) = fn_tys.swap_remove(i);
+                self.check_destructor_value(f, name, span);
                 if !ty_args.is_empty() {
                     let g = self.generics_of(f);
                     self.require_bounds(f, &g, &mut ty_args, span);
