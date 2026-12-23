@@ -86,6 +86,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that lets the normal build prove it. `--own` lists only the function's body and its calls by what the callees may
   do; `--json` prints the result as JSON; `--require-proof` makes an open entry exit code 3. See the compiler
   reference, "`oofc check-fn`".
+- Expansion view (D239, 0.0.18 preview): in the editor, hovering over the trait of an `@impl(Trait)` whose generator
+  ran shows the code the generator produced.
 - Generators run (D239, 0.0.18 preview): `@impl(Trait)` of a trait whose generator a library declares runs the
   generator at compile time on the interpreter (sandboxed: no input or output, at most 10 million steps and 256 MiB)
   with the description of the type as written, and adds the code it returns to the type's module. The code is

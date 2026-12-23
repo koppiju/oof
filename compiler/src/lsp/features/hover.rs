@@ -1,6 +1,7 @@
 //! Hover: the declaration of the symbol at the position (with the input space of a parameterized test, the inferred
 //! attributes of a function and its tests, `@test(sut = ..)`), or what the keyword, attribute or sigil there means ([`syntax`], from the table
-//! in [`keywords`]), with the runtime operations that remain there and what an error exit there gives up.
+//! in [`keywords`]), with the runtime operations that remain there and what an error exit there gives up. On the
+//! trait of an `@impl(Trait)` whose generator ran, the code it generated (the expansion view, D239).
 
 mod keywords;
 mod syntax;
@@ -34,20 +35,39 @@ impl FileView<'_> {
         let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span));
         let release = self.error_release_at(offset);
         let implicit = self.implicit_call_at(offset);
+        let expansion = self.expansion_at(offset);
         let mut sections: Vec<String> = syntax.iter().map(|(text, _)| text.clone()).collect();
         sections.extend(symbol.iter().map(|(id, span)| self.symbol_text(*id, *span)));
         sections.extend(element.iter().map(|(text, _)| text.clone()));
         sections.extend(residual.iter().map(|(text, _)| text.clone()));
         sections.extend(release.iter().map(|(text, _)| text.clone()));
         sections.extend(implicit.iter().map(|(text, _)| text.clone()));
+        sections.extend(expansion.iter().map(|(text, _)| text.clone()));
         if sections.is_empty() {
             return None;
         }
         let span = syntax.map(|(_, span)| span).or(symbol.map(|(_, span)| span)).or(element.map(|(_, span)| span));
         let span = span.or_else(|| residual.first().map(|(_, span)| *span)).or(release.map(|(_, span)| span));
-        let span = span.or(implicit.map(|(_, span)| span))?;
+        let span = span.or(implicit.map(|(_, span)| span)).or(expansion.map(|(_, span)| span))?;
         let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };
         Some(Hover { contents: HoverContents::Markup(contents), range: self.range(span) })
+    }
+
+    /// The code a generator produced for the `@impl(Trait)` whose trait is at `offset`, with the trait's span.
+    fn expansion_at(&self, offset: usize) -> Option<(String, Span)> {
+        let program = &self.analysis.program;
+        let e = program.expansions.list.iter().find(|e| {
+            e.module == self.module && e.request.lo <= offset && offset <= e.request.hi
+        })?;
+        let code = &program.module(e.module).source[e.region.lo..e.region.hi];
+        let text = format!(
+            "**Generated** by `{}` for `@impl({})` on `{}`:\n\n```oof\n{}\n```",
+            e.generator,
+            e.trait_name,
+            e.type_name,
+            code.trim()
+        );
+        Some((text, e.request))
     }
 
     /// Whether `offset` is at the end of the `name` (where the symbol table still finds it) and at the start of an

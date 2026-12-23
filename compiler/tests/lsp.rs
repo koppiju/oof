@@ -922,6 +922,25 @@ fn hover_shows_types_signatures_docs_and_remaining_checks() {
     client.shutdown();
 }
 
+/// D239: hover on the trait of an `@impl(Trait)` whose generator ran shows the generated code (the expansion view);
+/// the generated code is no part of the document, so nothing is published beyond its end.
+#[test]
+fn hover_on_a_request_shows_the_generated_code() {
+    let main = uri(&workspace("hover_expansion").join("main.oof"));
+    let text = "use std.meta::{ Code, Struct }\ntrait Count { u32 count() }\n@implements(Count)\n\
+                Code derive_count(&Struct s) {\n    code {\n        impl Count for $(s.ty.copy()) {\n            \
+                u32 count() => 2\n        }\n    }\n}\n@impl(Count)\npub struct Point(i32 x, i32 y)\n\
+                u8 main() { Point::count() as u8 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let hover = client.hover(&main, text, "Count)\npub", 0).unwrap();
+    assert!(hover.contains("**Generated** by `derive_count` for `@impl(Count)` on `Point`"), "{hover}");
+    assert!(hover.contains("impl Count for Point {"), "{hover}");
+    client.shutdown();
+}
+
 /// Hover over a function with a bare `!` shows the error set inferred from its body (D249).
 #[test]
 fn hover_shows_an_inferred_error_set() {
