@@ -271,9 +271,19 @@ pub struct StaticItem {
 pub struct TraitItem {
     pub name: Ident,
     pub generics: Vec<GenericParam>,
-    /// the supertraits after `:` (`trait Ord: Eq`): every implementing type implements them too
-    pub supertraits: Vec<Path>,
+    /// the supertraits after `:` (`trait Ord: Eq`, `trait IndexMut[K, V]: Index[K, V]`): every implementing type
+    /// implements them too
+    pub supertraits: Vec<SuperTrait>,
     pub items: Vec<Item>,
+}
+
+/// A supertrait as written after the `:` of a trait: the trait and, for a generic trait, its arguments in terms of
+/// the declaring trait's parameters (`Index[K, V]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SuperTrait {
+    pub path: Path,
+    pub args: Vec<Type>,
+    pub span: Span,
 }
 
 /// `impl T { .. }` or `impl Trait for T { .. }`

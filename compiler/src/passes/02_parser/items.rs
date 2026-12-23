@@ -761,10 +761,36 @@ impl Parser {
         self.expect_kw(Keyword::Trait)?;
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
-        let supertraits = if self.eat(Punct::Colon) { self.bound_list()? } else { vec![] };
+        let supertraits = if self.eat(Punct::Colon) { self.supertrait_list()? } else { vec![] };
         let items = self.members()?;
         self.reject_constants(&items, "a trait");
         Ok(TraitItem { name, generics, supertraits, items })
+    }
+
+    /// `Super {+ Super}` after the `:` of a trait, each a trait with its arguments if it is generic
+    /// (`Index[K, V]`).
+    fn supertrait_list(&mut self) -> PResult<Vec<SuperTrait>> {
+        let mut supers = vec![self.supertrait()?];
+        while self.eat(Punct::Plus) {
+            supers.push(self.supertrait()?);
+        }
+        Ok(supers)
+    }
+
+    /// One supertrait: `Eq`, `Index[K, V]`.
+    fn supertrait(&mut self) -> PResult<SuperTrait> {
+        let ty = self.ty()?;
+        match ty.kind {
+            TypeKind::Path { path, args } => Ok(SuperTrait { path, args, span: ty.span }),
+            _ => {
+                self.error_hint(
+                    "expected a trait name after `:`",
+                    ty.span,
+                    "name the traits every implementing type must implement: `trait Ranked: Named { .. }`",
+                );
+                Err(Fatal)
+            }
+        }
     }
 
     /// `impl [generics] T { members }` or `impl [generics] Tr for T { members }`.

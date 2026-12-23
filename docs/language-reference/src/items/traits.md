@@ -254,9 +254,9 @@ pub trait Iterable[T] {
    does not implement `Fmt`). A bound includes the [supertraits](#supertraits) of the traits it names. Inside the
    trait, the provided functions call the other members through `this` and `Self::`; the trait's arguments are then
    its own parameters.
-6. Not yet supported (planned with the rest of D162): a generic trait as the bound of a type parameter or as a
-   supertrait (`T: Iterator[u32]`), and calling a member of a generic trait through a type parameter other than the
-   trait's own `Self`.
+6. Not yet supported (planned with the rest of D162): a generic trait as the bound of a type parameter
+   (`T: Iterator[u32]`), and calling a member of a generic trait through a type parameter whose bounds do not
+   require it (a generic trait can be required through a [supertrait](#supertraits), *preview*).
 
 ```oof
 trait Labeled[T: Fmt] {
@@ -303,11 +303,19 @@ u0 announce[T: Ranked](&T x) {
 2. A bound includes the supertraits of the traits it names, transitively: on a `T: Ranked`, the members of `Named`
    are callable, and `T` satisfies a bound `Named` elsewhere. The same holds for `Self` inside the trait, so provided
    functions call the members of the supertraits, and for the bounds of a trait's parameters.
-3. Method syntax on a concrete type needs the trait of the member in scope, as for other traits: the supertraits of
-   a trait in scope are not brought into scope by it.
-4. Supertraits cannot form a cycle (`trait A: B` and `trait B: A` is an error labelling both), and a supertrait is a
-   trait without type parameters (a generic one cannot be named without arguments, like a bound).
-5. The comparison traits of `std.cmp` have no supertraits: `Ord` does not include `Eq` (see
+3. Method syntax on a concrete type needs the trait of the member in scope, as for other traits; a trait in scope
+   brings its supertraits into scope (*preview*, D-2026-12-22o): with `use ranks::Ranked`, `p.name()` finds the
+   member of `Named` on a `Player`.
+4. Supertraits cannot form a cycle (`trait A: B` and `trait B: A` is an error labelling both).
+5. A supertrait may be a generic trait with arguments (*preview*, D-2026-12-22o), written in terms of the declaring
+   trait's parameters: `trait Counted: Source[u32]`, `trait IndexMut[K, V]: Index[K, V]`. An impl `IndexMut[usize,
+   u32] for Grid` then needs `impl Index[usize, u32] for Grid`; an impl of `Index` with other arguments does not
+   count, and the error names the arguments it needs. The arguments must satisfy the bounds of the supertrait's
+   parameters. The provided functions call the supertrait's members through `this` with these arguments, and so
+   does generic code bounded by the trait (`c.pull()` on a `C: Counted` returns `?u32`). Generic traits whose
+   members return a trait (`Iterable`, see above) cannot be supertraits yet: the types those members return are
+   chosen by each impl.
+6. The comparison traits of `std.cmp` have no supertraits: `Ord` does not include `Eq` (see
    [Comparison traits](#comparison-traits)).
 
 ### `override`
@@ -555,7 +563,7 @@ pub trait Index[K, V] {
     &V .index(K key)
 }
 
-pub trait IndexMut[K, V] {
+pub trait IndexMut[K, V]: Index[K, V] {
     &mut V mut.index_mut(K key)
 }
 ```
@@ -566,8 +574,8 @@ pub trait IndexMut[K, V] {
    (`x[k] = v`, `x[k] += 1`), `&mut x[k]`, `lock x[k] as mut v`, a `mut.` method called on it, and a change of a
    part of it (`x[k].f = v`, `x[k][j] = v`). `x` must then be a mutable place itself; in `m[a][b] = v` both indexes go
    through `IndexMut`. A type with `Index` but without the matching `IndexMut[K, V]` is an error there, which
-   labels the `Index` impl and shows the missing impl. A type that implements only `IndexMut` is indexed through it
-   everywhere, so even reading `x[k]` needs a mutable `x`.
+   labels the `Index` impl and shows the missing impl. `Index[K, V]` is a supertrait of `IndexMut[K, V]`, so a type
+   cannot implement `IndexMut` without the `Index` impl for the same arguments (*preview*, D-2026-12-22o).
 3. A type may implement `Index` for several key types (a matrix by `(usize, usize)` for a cell and by `usize` for a
    row). With one impl the key converts to its `K` like an argument (`m[3]` with `K = u64`); with several, the impl
    is the one whose `K` is the type of the key, without conversions (`m[1usize]`); an untyped literal that fits

@@ -253,6 +253,7 @@ impl<'p> Checker<'p> {
     /// function implements which member; then reports conflicting impls.
     pub(super) fn trait_impl_rules(&mut self) {
         self.lower_opaque_rets();
+        self.lower_supertrait_args();
         for i in 0..self.trait_impls.len() {
             let (def, module, tr, self_ty) = {
                 let imp = &self.trait_impls[i];
@@ -571,7 +572,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// The traits usable for a receiver (or `T::f` path) of type `ty` that have a member named `name`: the bounds of
-    /// a type parameter; otherwise the traits in scope that are implemented for the type, slices included
+    /// a type parameter; otherwise the traits in scope and their supertraits that are implemented for the type, slices included
     /// (`impl Hash for []char`). Trait impls of link types are not considered: method syntax looks through links to
     /// their targets.
     pub(super) fn trait_members_named(&mut self, ty: TyId, name: &str, methods: bool) -> Vec<DefId> {
@@ -592,10 +593,11 @@ impl<'p> Checker<'p> {
                 bounds
             }
             TyKind::Link { .. } | TyKind::Error => return vec![],
+            // a trait in scope brings its supertraits into scope (D-2026-12-22o)
             _ => {
                 let mut ts: Vec<DefId> = self.traits.keys().copied().filter(|t| self.program.trait_in_scope(self.module, *t)).collect();
                 ts.sort();
-                ts
+                self.with_supertraits(ts)
             }
         };
         let mut out = Vec::new();

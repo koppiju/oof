@@ -86,7 +86,7 @@ impl Item<'_> {
             (ItemKind::Fn(f), _) if f.constant => s.constant(def, &f.sig.name.name, &self.constant_value(f)),
             (ItemKind::Fn(f), _) => s.function(def, &f.sig),
             (ItemKind::Static(st), _) => s.global(def, st),
-            (ItemKind::Trait(t), _) => signatures::trait_(t),
+            (ItemKind::Trait(t), _) => signatures::trait_(&self.module.source, t),
             (ItemKind::Impl(imp), _) => signatures::impl_(&self.module.source, imp),
             // they declare no symbols
             (ItemKind::Use(_) | ItemKind::Extern(_), _) => self.name(),

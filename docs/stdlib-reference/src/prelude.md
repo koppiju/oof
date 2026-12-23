@@ -101,7 +101,7 @@ is not an array, a growable array or a slice
 pub trait Index[K, V] {
     &V .index(K key)
 }
-pub trait IndexMut[K, V] {
+pub trait IndexMut[K, V]: Index[K, V] {
     &mut V mut.index_mut(K key)
 }
 ```
@@ -110,7 +110,7 @@ pub trait IndexMut[K, V] {
 |---|---|
 | `pub trait Index[K, V]` | A container whose elements `x[k]` reads. A type may implement it for several key types; `x[k]` takes the impl for the type of `k`. |
 | `&V .index(K key)` | A link to the element at `key`; panics if there is none. |
-| `pub trait IndexMut[K, V]` | A container whose elements `x[k]` changes: assignments to `x[k]`, `&mut x[k]` and `mut.` methods on it. |
+| `pub trait IndexMut[K, V]: Index[K, V]` | A container whose elements `x[k]` changes: assignments to `x[k]`, `&mut x[k]` and `mut.` methods on it. Every impl needs the `Index` impl with the same arguments. |
 | `&mut V mut.index_mut(K key)` | A mutable link to the element at `key`; panics if there is none. |
 
 ```oof

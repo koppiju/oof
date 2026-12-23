@@ -1,0 +1,44 @@
+//@ run
+// Generic supertraits (D-2026-12-22o): `Counted` requires `Source[u32]`, `Pair[A, B]` requires `Source[A]`; provided
+// functions and bounded generic functions call the supertrait's members with the substituted arguments.
+use std.io
+
+trait Source[T] {
+    ?T mut.pull()
+}
+
+trait Counted: Source[u32] {
+    u32 .bonus()
+    u32 mut.drain() {
+        mut u32 s = 0
+        while some(x) = this.pull() { s += x }
+        s + this.bonus()
+    }
+}
+
+trait Pair[A, B]: Source[A] {
+    ?A mut.first() { this.pull() }
+}
+
+struct Down(u32 n)
+
+impl Source[u32] for Down {
+    ?u32 mut.pull() {
+        if this.n == 0 { return none }
+        this.n -= 1
+        this.n
+    }
+}
+
+impl Counted for Down { u32 .bonus() { 100 } }
+impl Pair[u32, u8] for Down {}
+
+u32 total[C: Counted](&mut C c) { c.drain() + (c.pull() else 7) }
+
+u8 main() {
+    mut d := Down(4)
+    io::println(f"{total(&mut d)}")
+    mut e := Down(2)
+    io::println(f"{e.first() else 9}")
+    0
+}

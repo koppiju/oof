@@ -5,9 +5,10 @@
 //! The element is first checked as a read through `Index`. A use that needs a mutable place (an assignment, `&mut`,
 //! a `mut.` receiver, ..) calls [`Checker::make_index_mutable`] before it checks the place: every user index on the
 //! path to the changed place is rewritten into the `IndexMut` call, whose receiver must then be mutable itself
-//! (`m[a][b] = v` changes `m[a]` through `index_mut` too). A type that implements only `IndexMut` is indexed through
-//! it directly. The calls are ordinary calls of trait members that return links: hybrid borrow checking treats the
-//! element like the target of any link returned by a method, with the same reported checks.
+//! (`m[a][b] = v` changes `m[a]` through `index_mut` too). `IndexMut[K, V]` has the supertrait `Index[K, V]`, so
+//! every type that can be changed through `x[k]` can be read through it (D-2026-12-22o). The calls are ordinary calls
+//! of trait members that return links: hybrid borrow checking treats the element like the target of any link
+//! returned by a method, with the same reported checks.
 
 use super::Expect;
 use crate::datastructures::ir::ast;
@@ -17,19 +18,9 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 
-/// The trait an index of a user type goes through, with its member.
-#[derive(Clone, Copy)]
-struct IndexTrait {
-    tr: DefId,
-    member: DefId,
-    /// `IndexMut`: the receiver is linked to mutably
-    mutable: bool,
-}
-
 impl<'p> Checker<'p> {
     /// `x[k]` on the place `b` (dereferenced down to a value that is no link or owner) of a type that implements
-    /// `Index` or `IndexMut`: the element `*x.index(k)` (`*x.index_mut(k)` if the type implements only
-    /// `IndexMut`). `None` if the type implements neither, or is a built-in sequence.
+    /// `Index`: the element `*x.index(k)`. `None` if the type does not implement it, or is a built-in sequence.
     pub(super) fn user_index(
         &mut self,
         b: ExprId,
@@ -42,36 +33,18 @@ impl<'p> Checker<'p> {
         if matches!(kind, TyKind::Error | TyKind::Param { .. }) || super::memory::is_sequence(&kind) {
             return None;
         }
-        let via = self.index_trait_of(ty)?;
-        let Some((key, args)) = self.index_key(ty, via.tr, index, span) else {
+        let (tr, member) = (self.lang.index.index?, self.lang.index.index_fn?);
+        if !self.implements(ty, tr) {
+            return None;
+        }
+        let Some((key, args)) = self.index_key(ty, tr, index, span) else {
             return Some(self.error_expr(span, origin));
         };
-        if via.mutable {
-            self.require_mutable_place(b, span, "cannot index this place (its type implements only `IndexMut`)");
-        }
-        let this = self.link_to(b, ty, via.mutable);
+        let this = self.link_to(b, ty, false);
         let elem = args.get(1).copied().unwrap_or(self.common.error);
-        let call = self.trait_call_with(via.member, ty, args, vec![this, key], span, origin);
-        if !via.mutable {
-            self.b.index_calls.insert(call);
-        }
+        let call = self.trait_call_with(member, ty, args, vec![this, key], span, origin);
+        self.b.index_calls.insert(call);
         Some(self.add_expr(ExprKind::Deref(call), elem, span, origin))
-    }
-
-    /// The trait `x[k]` goes through for a value of type `ty`: `Index`, else `IndexMut`.
-    fn index_trait_of(&mut self, ty: TyId) -> Option<IndexTrait> {
-        let lang = self.lang.index;
-        if let (Some(tr), Some(member)) = (lang.index, lang.index_fn)
-            && self.implements(ty, tr)
-        {
-            return Some(IndexTrait { tr, member, mutable: false });
-        }
-        if let (Some(tr), Some(member)) = (lang.index_mut, lang.index_mut_fn)
-            && self.implements(ty, tr)
-        {
-            return Some(IndexTrait { tr, member, mutable: true });
-        }
-        None
     }
 
     /// The key `k` of `x[k]` and the arguments `[K, V]` of the impl of `tr` for `ty` it goes through. With one impl,

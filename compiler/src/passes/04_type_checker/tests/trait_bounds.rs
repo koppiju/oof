@@ -54,9 +54,46 @@ fn supertraits_cannot_form_a_cycle() {
 }
 
 #[test]
-fn supertraits_name_traits_without_parameters() {
+fn supertraits_name_traits() {
     err("struct S(u8 v)\ntrait T: S { u0 .t() }\nu8 main() { 0 }", "`S` is not a trait");
-    err("trait G[X] { X .g() }\ntrait T: G { u0 .t() }\nu8 main() { 0 }", "cannot be a supertrait yet");
+    err("trait G[X] { X .g() }\ntrait T: G { u0 .t() }\nu8 main() { 0 }", "takes 1 type argument(s), but 0 are given");
+    err("trait T: Eq[u8] { u0 .t() }\nu8 main() { 0 }", "takes 0 type argument(s), but 1 are given");
+    err("trait T: Iterable[u32] { u0 .t() }\nu8 main() { 0 }", "cannot be a supertrait yet");
+}
+
+/// `Source[T]`, a generic trait, and `Counted` and `Pair[A, B]`, which require it with arguments; `Down` implements
+/// all of them.
+const SOURCE: &str = "trait Source[T] { ?T mut.pull() }\n\
+    trait Counted: Source[u32] { u32 .total()\n u32 mut.drain() { mut u32 s = 0\n while some(x) = this.pull() { s += x }\n s } }\n\
+    trait Pair[A, B]: Source[A] { ?A mut.first() { this.pull() } }\n\
+    struct Down(u32 n)\n\
+    impl Source[u32] for Down { ?u32 mut.pull() { if this.n == 0 { return none }\n this.n -= 1\n this.n } }\n\
+    impl Counted for Down { u32 .total() { 1 } }\n\
+    impl Pair[u32, u8] for Down {}\n";
+
+#[test]
+fn generic_supertraits_substitute_the_trait_parameters() {
+    let t = ok(&format!("{SOURCE}u8 main() {{ mut d := Down(3)\n a := d.drain()\n b := d.first()\n 0 }}"));
+    assert_eq!(local_ty(&t, "a"), "u32");
+    assert_eq!(local_ty(&t, "b"), "?u32");
+}
+
+#[test]
+fn a_bound_reaches_the_members_of_a_generic_supertrait() {
+    let t = ok(&format!(
+        "{SOURCE}trait Tally: Counted {{ }}\nimpl Tally for Down {{ }}\n\
+         ?u32 next[C: Tally](&mut C c) {{ x := c.pull()\n x }}\nu8 main() {{ mut d := Down(1)\n discard next(&mut d)\n 0 }}"
+    ));
+    assert!(t.main.is_some());
+}
+
+#[test]
+fn an_impl_needs_the_generic_supertrait_with_the_substituted_arguments() {
+    let src = "trait Source[T] { ?T mut.pull() }\ntrait Counted: Source[u32] { u32 .total() }\nstruct Up(u8 n)\n\
+               impl Source[u8] for Up { ?u8 mut.pull() { none } }\nimpl Counted for Up { u32 .total() { 1 } }\nu8 main() { 0 }";
+    err_labeled(src, "`Up` implements `Counted` but not its supertrait `Source[u32]`", &["`Counted` requires `Source[u32]` here"]);
+    let src = "trait Labeled[T: Fmt] { T .label() }\nstruct O(u8 v)\ntrait Tag[X]: Labeled[X] { }\nu8 main() { 0 }";
+    err(src, "the argument `X` of `Labeled` does not implement `Fmt`");
 }
 
 /// `Show[T: Fmt]` formats its argument type in a provided function.

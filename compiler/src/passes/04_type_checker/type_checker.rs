@@ -301,8 +301,8 @@ pub(super) struct Checker<'p> {
     traits: HashMap<DefId, TraitSig>,
     /// the declaration of every trait, with its module
     trait_decls: HashMap<DefId, (ModuleId, &'p ast::TraitItem)>,
-    /// the direct supertraits of every trait, with the spans naming them (`trait_bounds.rs`)
-    supertraits: HashMap<DefId, Vec<(DefId, Span)>>,
+    /// the direct supertraits of every trait, with their arguments and the spans naming them (`trait_bounds.rs`)
+    supertraits: HashMap<DefId, Vec<trait_bounds::SuperRef>>,
     /// the generics the members of every trait inherit: `Self`, the declared and the hidden parameters
     trait_params: HashMap<DefId, Generics>,
     /// the return types `Tr[args]` of the trait members that return an opaque type (see [`TraitSig`]), lowered

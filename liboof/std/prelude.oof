@@ -125,7 +125,8 @@ pub trait Index[K, V] {
 
 /// A container whose elements `x[k]` changes: where `x[k]` is assigned (`x[k] = v`, `x[k] += 1`), linked to mutably
 /// (`&mut x[k]`) or the receiver of a `mut.` method, it is `*x.index_mut(k)`, which needs `x` to be a mutable place.
-pub trait IndexMut[K, V] {
+/// Its supertrait `Index[K, V]` reads the same elements.
+pub trait IndexMut[K, V]: Index[K, V] {
     /// A mutable link to the element at `key`; panics if there is none.
     &mut V mut.index_mut(K key)
 }

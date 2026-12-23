@@ -1,0 +1,19 @@
+// Traits for `supertraits_in_scope.oof`: `Ranked` requires `Named`.
+
+pub trait Named {
+    [char] .name()
+}
+
+pub trait Ranked: Named {
+    u32 .rank()
+}
+
+pub struct Player(pub [char] nick, pub u32 place)
+
+impl Named for Player {
+    [char] .name() { this.nick.clone() }
+}
+
+impl Ranked for Player {
+    u32 .rank() { this.place }
+}

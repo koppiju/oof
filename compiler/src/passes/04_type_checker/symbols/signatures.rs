@@ -139,9 +139,9 @@ fn cond(c: Option<&Condition>) -> String {
     c.map(|c| format!(": {}", c.text)).unwrap_or_default()
 }
 
-/// `trait Ord`, `trait Ord: Eq`.
-pub(super) fn trait_(t: &ast::TraitItem) -> String {
-    let supers: Vec<String> = t.supertraits.iter().map(path_str).collect();
+/// `trait Ord`, `trait Ord: Eq`, `trait IndexMut[K, V]: Index[K, V]` (the supertraits as written in `source`).
+pub(super) fn trait_(source: &str, t: &ast::TraitItem) -> String {
+    let supers: Vec<String> = t.supertraits.iter().map(|s| source.get(s.span.lo..s.span.hi).unwrap_or("?").to_string()).collect();
     let supers = if supers.is_empty() { String::new() } else { format!(": {}", supers.join(" + ")) };
     format!("trait {}{}{supers}", t.name.name, generics(&t.generics))
 }

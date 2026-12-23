@@ -96,11 +96,16 @@ fn nested_indexes_change_every_container_on_the_path() {
 }
 
 #[test]
-fn a_type_with_index_mut_alone_is_indexed_through_it() {
-    let src = "struct Tally([u32] n)\n\
+fn index_mut_requires_the_index_impl_with_the_same_arguments() {
+    let tally = "struct Tally([u32] n)\n\
         impl IndexMut[usize, u32] for Tally { &mut u32 mut.index_mut(usize i) { &mut this.n[i] } }\n";
-    ok(&format!("{src}u8 main() {{ mut t := Tally([0])\n t[0] += 1\n x := t[0]\n 0 }}"));
-    err(&format!("{src}u8 main() {{ t := Tally([0])\n x := t[0]\n 0 }}"), "its type implements only `IndexMut`");
+    err_labeled(
+        &format!("{tally}u8 main() {{ 0 }}"),
+        "`Tally` implements `IndexMut` but not its supertrait `Index[usize, u32]`",
+        &["`IndexMut` requires `Index[usize, u32]` here"],
+    );
+    let other_key = format!("{tally}impl Index[u32, u32] for Tally {{ &u32 .index(u32 i) {{ &this.n[0] }} }}\nu8 main() {{ 0 }}");
+    err(&other_key, "not its supertrait `Index[usize, u32]`");
 }
 
 #[test]

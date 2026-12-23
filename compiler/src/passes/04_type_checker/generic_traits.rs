@@ -100,7 +100,7 @@ impl<'p> Checker<'p> {
 
     /// Reports `count` type arguments (written at `span`) for the trait `tr`, which declares a different number.
     /// Returns whether the count is right.
-    fn check_trait_arity(&mut self, tr: DefId, count: usize, span: Span) -> bool {
+    pub(super) fn check_trait_arity(&mut self, tr: DefId, count: usize, span: Span) -> bool {
         let declared = self.traits.get(&tr).map_or(0, |t| t.params);
         if declared == count {
             return true;
@@ -261,6 +261,8 @@ impl<'p> Checker<'p> {
             let ty = self.resolve(self_ty);
             if self.is_own_self(ty, tr) {
                 known.extend((1..=self.traits[&tr].arity()).map(|i| self.param_ty(i)));
+            } else if let Some(args) = self.bound_trait_args(ty, tr) {
+                known.extend(args);
             } else if !matches!(self.kind_of(ty), TyKind::Param { .. })
                 && let Some(args) = self.trait_args_of(ty, tr)
             {
@@ -288,6 +290,8 @@ impl<'p> Checker<'p> {
             TyKind::Error => {}
             // the trait's own parameters, given by `trait_member_args`
             TyKind::Param { .. } if self.is_own_self(self_ty, tr) => {}
+            // the arguments a supertrait chain gives, by `trait_member_args`
+            TyKind::Param { .. } if self.bound_trait_args(self_ty, tr).is_some() => {}
             TyKind::Param { .. } => {
                 self.unsupported(span, &format!("calls of the generic trait `{tn}` through a type parameter are"))
             }

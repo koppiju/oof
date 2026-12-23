@@ -26,8 +26,12 @@ impl Index[usize, f64] for Matrix {
     &f64 .index(usize i) { &this.cells[i] }
 }
 
-/// A counter of words that only changes its values: indexing goes through `IndexMut` alone.
+/// A counter of words.
 struct Tally([u32] counts)
+
+impl Index[usize, u32] for Tally {
+    &u32 .index(usize i) { &this.counts[i] }
+}
 
 impl IndexMut[usize, u32] for Tally {
     &mut u32 mut.index_mut(usize i) { &mut this.counts[i] }

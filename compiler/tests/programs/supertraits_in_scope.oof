@@ -1,0 +1,11 @@
+//@ run
+// A trait in scope brings its supertraits into scope (D-2026-12-22o): with `Ranked` imported, the methods of its
+// supertrait `Named` are found on a `Player` without importing `Named`.
+use std.io
+use src.modules.ranks::{Ranked, Player}
+
+u8 main() {
+    p := Player("ada", 1)
+    io::println(f"{p.name()} is #{p.rank()}")
+    0
+}

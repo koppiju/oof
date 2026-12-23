@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Generic supertraits (D-2026-12-22o, preview): a supertrait may be a generic trait with arguments in terms of the
+  declaring trait's parameters, `trait Counted: Source[u32]`, `trait IndexMut[K, V]: Index[K, V]`. Impls need the
+  supertrait's impl with the substituted arguments (the error names them), and provided functions and generic code
+  bounded by the trait call the supertrait's members with them. `IndexMut[K, V]` now requires `Index[K, V]`, so a
+  type with only `IndexMut` is an error instead of being indexed through it. A trait in scope brings its supertraits
+  into scope for method calls on concrete types.
 - `oofc run` checks and reports in the same invocation (preview): the diagnostics follow `--diagnostics` and
   `--color`, and the report that `--report` requests goes to standard error (standard output is the program's), so
   `oofc run --interpret --report` shows the report and then runs the program, as `oofc check` and a run did in two.
