@@ -18,9 +18,14 @@ fn peers(rest: &str) -> String {
 
 #[test]
 fn assumed_unlinked_proves_the_destruction_check() {
-    let without = run(&peers(""));
+    // (without the object invariants, which see through the call of `link` that the link is cleared again)
+    let facts_only = |src: String| {
+        run_with(&src, super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) })
+    };
+    let without = facts_only(peers(""));
     assert!(!without.all_proven("main", RtKind::LifetimeCheck), "the destruction of `b` is checked");
-    let with = run(&peers("assume unlinked(b)"));
+    assert!(run(&peers("")).all_proven("main", RtKind::LifetimeCheck), "the object invariants prove it");
+    let with = facts_only(peers("assume unlinked(b)"));
     let verdicts = with.verdicts("main", RtKind::LifetimeCheck);
     // the destruction checks of `a` and `b` are proven, the test of the assumption stays
     assert_eq!(verdicts.len(), 3, "{verdicts:?}");
@@ -34,7 +39,8 @@ fn residual(verdicts: &[Verdict]) -> usize {
 
 #[test]
 fn a_call_ends_the_fact() {
-    let o = run(&peers("assume unlinked(b)\n link(&mut *a, &*b)\n a.peer = none"));
+    let src = peers("assume unlinked(b)\n link(&mut *a, &*b)\n a.peer = none");
+    let o = run_with(&src, super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) });
     let verdicts = o.verdicts("main", RtKind::LifetimeCheck);
     assert_eq!(residual(&verdicts), 2, "the destruction of `b` is checked again: {verdicts:?}");
 }

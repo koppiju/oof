@@ -16,6 +16,9 @@ impl<'r> Exec<'_, 'r> {
         // (a struct stored in the field owns what its owner fields hold)
         let inline = field_ty(rel, field.strukt, i).is_some_and(|t| matches!(rel.kind(t), TyKind::Struct { .. }));
         let owns = self.w.owner(field.strukt, i) || inline;
+        if owns && unchanged {
+            self.leaves(q, i)?;
+        }
         if !owns || !unchanged || self.st.objs[q].init.get(&i) == Some(&V::None) {
             return Ok(());
         }
@@ -245,7 +248,7 @@ impl<'r> Exec<'_, 'r> {
             Loc::Obj(o) => Ok(o),
             Loc::Slot(s) => match self.st.get(s) {
                 Some(V::Agg(o)) => Ok(o),
-                Some(V::Ptr(_) | V::None | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(Stop::GiveUp("a struct value is expected")),
+                Some(V::Ptr(_) | V::None | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(Stop::GiveUp("a struct value is expected")),
                 _ if self.st.lost.contains(&s) => self.found(ty),
                 _ => self.split_value(s, ty),
             },
@@ -284,7 +287,7 @@ impl<'r> Exec<'_, 'r> {
             Loc::Slot(s) => match self.st.get(s) {
                 Some(V::Ptr(o)) => Loc::Obj(o),
                 Some(V::None) => return Err(Stop::Infeasible),
-                Some(V::Agg(_) | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => return Err(Stop::GiveUp("a pointer is expected")),
+                Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => return Err(Stop::GiveUp("a pointer is expected")),
                 _ if self.st.lost.contains(&s) => Loc::Obj(self.found(target)?),
                 _ => return self.split_pointer(s, target, false),
             },
@@ -643,6 +646,8 @@ impl<'r> Exec<'_, 'r> {
         }
         // an element or a payload that is written may be a cell
         self.st.lose_cells(self.w.body.locals.len());
+        // (a write through a link to a scalar may be a write to a scalar field)
+        self.st.forget_scalars();
         Ok(())
     }
 }

@@ -93,16 +93,26 @@ fn only_a_possible_link_into_the_destroyed_nodes_keeps_the_checks() {
     let sharing = "u0 mut.share(&mut List other) { this.tail = other.tail }";
     // (a method that is never called breaks nothing)
     assert_eq!(checks(&run(&list(sharing, "")), "push"), 0);
-    // (with an empty `o` the call is harmless too, and the inference sees it: the list is filled first)
-    assert!(checks(&run(&list(sharing, "mut o := List::empty()\no.push(7)\nl.share(&mut o)")), "push") >= 1);
+    // (With an empty `o` the call is harmless too, and the inference sees it: the list is filled first. And a
+    // shared tail that no call follows breaks nothing either: `share` is executed as a part of `main`, which goes
+    // on to push to both lists.)
+    let shared = "mut o := List::empty()\no.push(7)\nl.share(&mut o)";
+    assert_eq!(checks(&run(&list(sharing, shared)), "push"), 0);
+    assert!(checks(&run(&list(sharing, &format!("{shared}\nl.push(8)\no.push(9)"))), "push") >= 1);
 }
 
-/// A field that is written without being named (through a link to it) has no invariants.
+/// A write through a link to a field is followed like a write that names the field: the chain it destroys is the
+/// one `tail` links into, so the check of the write stays; and a head without a tail, which it leaves in an empty
+/// list, is no slot that `push` may take for empty — its overwrite is proven as a destruction instead (nothing
+/// links to the lone node).
 #[test]
-fn a_write_through_a_link_to_the_field_drops_its_invariants() {
+fn a_write_through_a_link_to_the_field_is_followed() {
     let put = "u0 put(&mut ?*mut Node slot, i64 v) { *slot = new Node(v, none, none) }\n";
-    let src = format!("{put}{}", list("u0 mut.reset(i64 v) { put(&mut this.head, v) }", "l.reset(3)"));
-    assert!(checks(&run(&src), "push") >= 1);
+    let reset = "u0 mut.reset(i64 v) { put(&mut this.head, v) }";
+    let o = run(&format!("{put}{}", list(reset, "l.reset(3)")));
+    assert!(checks(&o, "put") >= 1, "`l.tail` links into the chain that is overwritten");
+    let o = run(&format!("{put}{}", list(reset, "mut e := List::empty()\ne.reset(3)\ne.push(4)")));
+    assert_eq!((checks(&o, "put"), checks(&o, "push")), (0, 0));
 }
 
 /// A link that a caller holds across the call is no stored link: the check in the callee stays.
@@ -301,7 +311,7 @@ fn a_rotation_through_a_slot_link_keeps_the_parent_links() {
 #[test]
 fn a_dropped_invariant_is_named_with_the_write_that_breaks_it() {
     let steal = "u0 mut.steal(&mut List other) { this.tail = other.tail }";
-    let o = run(&list(steal, "mut m := List::empty()\nm.steal(&mut l)\nl.push(3)"));
+    let o = run(&list(steal, "mut m := List::empty()\nm.steal(&mut l)\nl.push(3)\nl.push(4)"));
     let reasons: Vec<crate::datastructures::instrumentation::Reason> = o
         .verdicts("push", RtKind::LifetimeCheck)
         .into_iter()
@@ -424,7 +434,7 @@ fn a_struct_moved_into_a_variable_is_still_that_object() {
     let methods = "?&mut Node mut.find(i64 v) {\nmut ?&mut Node cur = this.head\nwhile some(n) = cur {\nif n.value == v { return n }\ncur = n.next\n}\nnone\n}\n\
         u0 mut.insert_after(&mut Node at, i64 v) {\nnode := new Node(v, none, at)\n\
         if some(rest) = at.next { rest.prev = &mut *node; node.next = rest } else { this.tail = &mut *node }\nat.next = node\n}";
-    let o = run(&list(methods, "l = List::empty()\nif some(n) = l.find(1) { l.insert_after(n, 3) }"));
+    let o = run(&list(methods, "l = List::empty()\nl.push(1)\nif some(n) = l.find(1) { l.insert_after(n, 3) }"));
     assert_eq!(checks(&o, "insert_after"), 0);
 }
 

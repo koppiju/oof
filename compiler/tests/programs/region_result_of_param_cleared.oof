@@ -5,6 +5,9 @@
 // out of the storage behind `this`, into which the callers may have stored other links (see
 // `region_result_of_param_dangling`). `drain` pops from a queue of its own: no link into its tasks exists, and
 // their destruction needs no check.
+//@ no-object-invariants
+// (The object invariants prove the destruction in `step` too: `last` links to a task of its own scheduler or to
+// one that no object holds, see `object_invariants_scheduler`.)
 use std.io
 
 struct Task(i64 id, i64 remaining, ?*mut Task next)

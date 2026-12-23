@@ -127,7 +127,7 @@ enum Fact {
     /// the local holds an owner allocated by `new` in this body, and no link into the local was created since
     Fresh(Local),
     /// every object satisfies the object invariants of the program ([`super::object_invariants`]): nothing that may
-    /// break one was done since the last sync point (the function's entry, the return of a call)
+    /// break one was done since the last sync point (the function's entry, the return of a call that is one)
     Clean,
 }
 
@@ -717,9 +717,15 @@ impl Facts<'_> {
             self.read(s, a);
         }
         self.write(s, destination, destination.has_deref() || destination.global.is_some());
-        // a call is a sync point: every invariant holds when it returns
+        // a call is a sync point: every invariant holds when it returns (unless the callee is executed as a part
+        // of its callers, which restore what it leaves broken later)
         kill(s, |f| *f == Fact::Clean);
+        let synced = match callee {
+            Callee::Fn(f) => self.invariants.hold_behind(*f),
+            _ => true,
+        };
         if !is_transparent(callee)
+            && synced
             && !self.invariants.is_empty()
             && !self.invariants.call_disturbs(self.rel, self.body, destination, args)
         {
