@@ -1,2 +1,6 @@
-2 holes, kind 0: impl Describe for $0 { u32 count() => $1 }
+2 holes: 
+        impl Describe for $0 {
+            u32 count() => $1
+        }
+    
 3

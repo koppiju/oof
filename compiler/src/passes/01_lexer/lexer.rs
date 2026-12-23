@@ -195,6 +195,8 @@ pub enum Punct {
     Semi,
     Colon,
     At,
+    /// `$`, which starts a hole of a template `code { .. $(e) .. }` (D239)
+    Dollar,
     Hash,
     Question,
     LParen,
@@ -264,6 +266,7 @@ const PUNCTUATION: &[(&str, Punct)] = &[
     (";", Punct::Semi),
     (":", Punct::Colon),
     ("@", Punct::At),
+    ("$", Punct::Dollar),
     ("#", Punct::Hash),
     ("?", Punct::Question),
     ("(", Punct::LParen),

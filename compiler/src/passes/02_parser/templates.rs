@@ -1,0 +1,162 @@
+//! Templates of generators (D239, `docs/language-reference/src/items/annotations.md#templates`): `code { .. }` is a
+//! value of type `std.meta::Code` whose content is oof code with holes `$(e)` or `$name`.
+//!
+//! The parser keeps the content as written and parses the holes as expressions ([`Parser::template`]). Whether the
+//! content is valid code is checked separately ([`template_syntax`], called by the type checker): with the holes
+//! replaced, it must parse as items, as members of an impl or as the statements of a block.
+
+use super::expr::mk;
+use super::{PResult, ParseError, Parser, with_parser_stack};
+use crate::datastructures::ir::ast::{Expr, ExprKind, Ident, Path, TemplateHole};
+use crate::datastructures::span::Span;
+use crate::passes::lexer::{Punct, TokenKind};
+
+/// What the content of a template parses as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemplateSyntax {
+    /// items: impls, functions, ..
+    Items,
+    /// members of an impl
+    Members,
+    /// statements of a block, optionally ending with a value
+    Body,
+}
+
+impl Parser {
+    /// Whether a template starts here: `code` followed by `{` on the same line, outside of the head of an `if`,
+    /// a loop or a `match` (where `code {` is the name `code` before the body).
+    pub(super) fn at_template(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if name == "code")
+            && self.nth_is(1, Punct::LBrace)
+            && !self.token(1).newline_before
+            && !self.arrow_ends
+            && !self.brace_ends
+    }
+
+    /// `code { .. }`: the content up to the matching `}`, with its holes.
+    pub(super) fn template(&mut self, lo: usize) -> PResult<Expr> {
+        self.bump();
+        let open = self.expect(Punct::LBrace)?;
+        let mut holes = vec![];
+        let mut depth = 0u32;
+        loop {
+            match self.peek() {
+                TokenKind::Eof => {
+                    let error = ParseError {
+                        labels: vec![(open, "the template starts here".into())],
+                        ..ParseError::with_hint("the template is not closed", self.span(), "close it with `}`")
+                    };
+                    self.push_error(error);
+                    return Err(super::Fatal);
+                }
+                TokenKind::Punct(Punct::LBrace) => depth += 1,
+                TokenKind::Punct(Punct::RBrace) if depth == 0 => break,
+                TokenKind::Punct(Punct::RBrace) => depth -= 1,
+                TokenKind::Punct(Punct::Dollar) => {
+                    holes.push(self.template_hole()?);
+                    continue;
+                }
+                _ => {}
+            }
+            self.bump();
+        }
+        let content = Span::new(open.hi, self.span().lo);
+        self.bump();
+        Ok(mk(ExprKind::Template { content, holes }, self.span_from(lo)))
+    }
+
+    /// A hole `$(e)` or `$name`, at its `$`.
+    fn template_hole(&mut self) -> PResult<TemplateHole> {
+        let dollar = self.bump();
+        let adjacent = self.span().lo == dollar.hi;
+        let expr = if adjacent && self.at(Punct::LParen) {
+            self.delimited(false, |p| {
+                p.expect(Punct::LParen)?;
+                let e = p.expr()?;
+                p.expect(Punct::RParen)?;
+                Ok(e)
+            })?
+        } else if adjacent && matches!(self.peek(), TokenKind::Ident(_)) {
+            let name: Ident = self.expect_ident()?;
+            let span = name.span;
+            mk(ExprKind::Path { path: Path { segments: vec![name], span }, type_args: vec![] }, span)
+        } else {
+            let error = ParseError {
+                notes: vec!["a hole splices a `Code` value into the template".into()],
+                ..ParseError::with_hint("expected a hole after `$`", dollar, "write `$(expr)` or `$name`")
+            };
+            self.push_error(error);
+            return Err(super::Fatal);
+        };
+        Ok(TemplateHole { span: self.span_from(dollar.lo), expr })
+    }
+}
+
+/// Checks that the content `content` of a template in `source`, with holes at `holes`, is code: items, members of
+/// an impl or the statements of a block. A hole on a line of its own stands for any number of these and is left out;
+/// any other hole stands for a name, a type or an expression and is replaced by a name. Returns what the content is,
+/// or the syntax errors (at their places in `source`) of the form that parsed furthest.
+pub fn template_syntax(source: &str, content: Span, holes: &[Span]) -> Result<TemplateSyntax, Vec<ParseError>> {
+    let text = without_holes(source, content, holes);
+    let wrapped = format!("{{{text}}}");
+    let attempts = with_parser_stack(|| {
+        let items = {
+            let mut p = Parser::new(&text);
+            p.module();
+            (TemplateSyntax::Items, shifted(p.finish(), content.lo as isize))
+        };
+        let members = {
+            let mut p = Parser::new(&wrapped);
+            let _ = p.members();
+            (TemplateSyntax::Members, shifted(p.finish(), content.lo as isize - 1))
+        };
+        let body = {
+            let mut p = Parser::new(&wrapped);
+            let _ = p.block();
+            (TemplateSyntax::Body, shifted(p.finish(), content.lo as isize - 1))
+        };
+        [items, members, body]
+    });
+    if let Some((kind, _)) = attempts.iter().find(|(_, errors)| errors.is_empty()) {
+        return Ok(*kind);
+    }
+    let furthest = attempts.into_iter().max_by_key(|(_, errors)| errors.first().map_or(0, |e| e.span.lo));
+    Err(furthest.map(|(_, errors)| errors).unwrap_or_default())
+}
+
+/// The content of a template with every hole replaced, at the same byte offsets: a hole on a line of its own by
+/// blanks, any other by a name (`h__`) of the length of its first line.
+fn without_holes(source: &str, content: Span, holes: &[Span]) -> String {
+    let mut bytes = source.as_bytes()[content.lo..content.hi].to_vec();
+    for h in holes {
+        let (lo, hi) = (h.lo - content.lo, h.hi - content.lo);
+        let before = bytes[..lo].iter().rev().take_while(|b| **b != b'\n');
+        let after = bytes[hi..].iter().take_while(|b| **b != b'\n');
+        let own_line = before.chain(after).all(u8::is_ascii_whitespace);
+        let mut first_line = !own_line;
+        for (i, b) in bytes[lo..hi].iter_mut().enumerate() {
+            if *b == b'\n' {
+                first_line = false;
+            } else if first_line {
+                *b = if i == 0 { b'h' } else { b'_' };
+            } else {
+                *b = b' ';
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// `errors` with their places moved by `offset` bytes.
+fn shifted(errors: Vec<ParseError>, offset: isize) -> Vec<ParseError> {
+    let shift = |s: Span| Span::new((s.lo as isize + offset).max(0) as usize, (s.hi as isize + offset).max(0) as usize);
+    errors
+        .into_iter()
+        .map(|e| ParseError {
+            span: shift(e.span),
+            labels: e.labels.into_iter().map(|(s, m)| (shift(s), m)).collect(),
+            fixes: vec![],
+            ..e
+        })
+        .collect()
+}

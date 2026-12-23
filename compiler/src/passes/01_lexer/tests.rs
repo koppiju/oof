@@ -215,7 +215,7 @@ fn locations() {
 
 #[test]
 fn invalid_characters_are_reported_and_skipped() {
-    let (tokens, errors) = lex("a $ b");
+    let (tokens, errors) = lex("a ` b");
     assert_eq!(errors.len(), 1);
     assert_eq!(tokens.len(), 4); // a, error, b, eof
 }

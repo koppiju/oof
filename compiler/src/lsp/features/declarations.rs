@@ -120,6 +120,7 @@ impl<'a> Walk<'a> {
             | ExprKind::Unreachable { .. }
             | ExprKind::NewBuffer(_)
             | ExprKind::Sizeof(_) => {}
+            ExprKind::Template { holes, .. } => self.exprs(holes.iter().map(|h| &h.expr)),
             ExprKind::FStr(parts) => self.exprs(parts.iter().filter_map(|p| match p {
                 FStrPart::Hole { expr, .. } => Some(&**expr),
                 FStrPart::Text(_) => None,

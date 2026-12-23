@@ -708,6 +708,9 @@ pub enum ExprKind {
     Some(Box<Expr>),
     /// `f"text{e}text{e:spec}"` (D115)
     FStr(Vec<FStrPart>),
+    /// `code { .. $(e) .. }` (D239): a template, a value of type `std.meta::Code`. `content` is the text between the
+    /// braces (kept as written: its syntax is checked with the holes in place, the type checker builds the value)
+    Template { content: Span, holes: Vec<TemplateHole> },
     /// `[a, b, c]`
     List(Vec<Expr>),
     /// `[e; n]`
@@ -801,6 +804,14 @@ pub enum ExprKind {
     Lambda { params: Vec<LambdaParam>, body: Box<Expr> },
     Typeof(Box<Expr>),
     Sizeof(Type),
+}
+
+/// A hole `$(e)` or `$name` of a template: the code `e` (a `std.meta::Code`) is spliced in at its place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TemplateHole {
+    /// the whole hole, `$` included
+    pub span: Span,
+    pub expr: Expr,
 }
 
 /// A part of an f-string: text, or a hole with the expression and its format specification.

@@ -1,20 +1,25 @@
 //@ run
 //@ warning: the impl of `Describe` for `Point` is not generated yet
 // D239: a generator is an ordinary function too; `@impl(Describe)` requests the impl from it (not run yet), the
-// helper attribute `@label` holds data for it.
+// helper attribute `@label` holds data for it, and its template `code { .. }` is a `Code::Template`.
 use std.io
-use std.meta::{Code, Field, ITEMS, Struct}
+use std.meta::{Code, Field, Struct}
 
 trait Describe { u32 count(); }
 
 /// The impl of `Describe` for a struct: its number of fields (only the shape here, generators do not run yet).
 @implements(Describe)
 Code describe(&Struct s) {
-    mut [Code] parts = []
+    n := Code::Int(s.fields.len as i64)
+    mut [Code] names = []
     for f in &s.fields {
-        parts.push(Code::Int(f.index as i64))
+        names.push(code { $(Code::Int(f.index as i64)) })
     }
-    Code::Template("impl Describe for $0 { u32 count() => $1 }".copy(), parts, ITEMS)
+    code {
+        impl Describe for $(Code::Name(s.name.copy())) {
+            u32 count() => $n
+        }
+    }
 }
 
 /// Data for `describe`: a label of a field.
@@ -29,7 +34,7 @@ u8 main() {
     y := Field(Code::Name("y".copy()), 1, Code::Name("u32".copy()), true)
     s := Struct("Point".copy(), Code::Name("Point".copy()), [x, y])
     match describe(&s) {
-        Code::Template(text, holes, kind) => io::println(f"{holes.len} holes, kind {kind}: {text}"),
+        Code::Template(text, holes) => io::println(f"{holes.len} holes: {text}"),
         _ => io::println("no template"),
     }
     io::println(f"{p.x + p.y}")

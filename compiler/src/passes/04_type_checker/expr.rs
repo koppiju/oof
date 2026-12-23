@@ -36,6 +36,7 @@ mod private_destructor;
 mod results;
 mod sequence_cmp;
 mod string_patterns;
+mod templates;
 mod tuples;
 mod type_patterns;
 mod unpacking;
@@ -176,6 +177,7 @@ impl<'p> Checker<'p> {
             K::Binary { op, lhs, rhs } => self.check_binary(*op, lhs, rhs, ex, span, origin),
             K::In { negated, elem, seq } => self.check_in(*negated, elem, seq, span, origin),
             K::FStr(parts) => self.check_fstring_value(parts, ex, span, origin),
+            K::Template { content, holes } => self.check_template(*content, holes, ex, span, origin),
             K::Assign { op, place, value } => self.check_assign(*op, place, value, span, origin),
             K::Cast { expr, ty } => self.check_cast(expr, ty, span, origin),
             K::Range { lo, hi, inclusive } => {

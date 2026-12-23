@@ -284,6 +284,7 @@ impl Renumber<'_> {
                 }
             }
             ExprKind::Path { type_args, .. } => self.types(type_args),
+            ExprKind::Template { holes, .. } => holes.iter_mut().for_each(|h| self.expr(&mut h.expr)),
             ExprKind::Some(e)
             | ExprKind::Paren(e)
             | ExprKind::Unsafe(e)

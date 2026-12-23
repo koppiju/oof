@@ -182,6 +182,9 @@ fn sx(e: &Expr) -> String {
                 .collect();
             format!("(f {})", parts.join(" "))
         }
+        ExprKind::Template { holes, .. } => {
+            format!("(code {})", holes.iter().map(|h| format!("${}", sx(&h.expr))).collect::<Vec<_>>().join(" "))
+        }
         ExprKind::Assume(e) => format!("(assume {})", sx(e)),
         ExprKind::Ensure(e) => format!("(ensure {})", sx(e)),
         ExprKind::Binary { op, lhs, rhs } => format!("({} {} {})", binop_str(*op), sx(lhs), sx(rhs)),
@@ -2043,6 +2046,25 @@ fn attributes() {
     assert_eq!(errs, vec![("inner attributes `@!` are only allowed at the start of a module".into(), "@!static".into())]);
 }
 
+/// D239: `code { .. }` is a template with holes `$(e)` and `$name`; its content is kept as written.
+#[test]
+fn templates() {
+    let src = "u0 f() {\n x := code { impl T for $(s.ty) { u32 n() => $n } }\n}";
+    let module = m(src);
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    let StmtKind::Local { init: Some(value), .. } = &f.body.as_ref().unwrap().stmts[0].kind else { panic!() };
+    assert_eq!(sx(value), "(code $(. s ty) $n)");
+    let ExprKind::Template { content, holes } = &value.kind else { panic!("a template") };
+    assert_eq!(&src[content.lo..content.hi], " impl T for $(s.ty) { u32 n() => $n } ");
+    assert_eq!(&src[holes[0].span.lo..holes[0].span.hi], "$(s.ty)");
+    // `code` stays a name: before a match body, in conditions, on its own
+    assert_eq!(body("match code { _ => {} }"), "{tail (match code (_ => {}))}");
+    assert!(body("if code { }").contains("(if code"));
+    assert!(body("code + 1").contains("(+ code 1)"));
+    assert_eq!(module_errors("u0 f() { code { $ } }")[0].0, "expected a hole after `$`");
+    assert!(module_errors("u0 f() { code { u32 x").iter().any(|e| e.0 == "the template is not closed"));
+}
+
 /// D239: `attr(targets) for Trait name(params)` declares a helper attribute; `attr` stays an ordinary name elsewhere.
 #[test]
 fn attribute_declarations() {
@@ -2101,7 +2123,7 @@ fn item_errors_and_recovery() {
 
 #[test]
 fn lexer_errors_are_reported() {
-    let (module, errors) = parse_module("u0 f() { x = 1 $ 2; }\nu0 g() {}");
+    let (module, errors) = parse_module("u0 f() { x = 1 ` 2; }\nu0 g() {}");
     assert_eq!((errors[0].msg.as_str(), errors[0].span), ("unexpected character", Span::new(15, 16)));
     assert!(errors[0].notes[0].starts_with("hint: remove it"), "{:?}", errors[0].notes);
     // the invalid token itself produces no second error

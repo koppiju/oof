@@ -246,7 +246,7 @@ impl Parser {
     }
 
     /// Items between `{` and `}` of a trait, impl or extern block.
-    fn members(&mut self) -> PResult<Vec<Item>> {
+    pub(super) fn members(&mut self) -> PResult<Vec<Item>> {
         self.delimited(true, |p| p.members_inner())
     }
 

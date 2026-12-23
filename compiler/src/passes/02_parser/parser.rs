@@ -12,6 +12,7 @@
 //! - `expr.rs`: expressions (Pratt parser for the operators of `expr/operators.md`),
 //! - `stmt.rs`: blocks and statements (type-first declarations are recognized by backtracking),
 //! - `pat.rs`: patterns,
+//! - `templates.rs`: templates `code { .. }` of generators and the check of their syntax,
 //! - `ids.rs`: assignment of `NodeId`s in pre-order after parsing.
 //!
 //! Line breaks (D18): `;` is optional. A statement or item ends at `;`, before `}`, or at a line break. Inside
@@ -33,12 +34,14 @@ mod pat;
 mod spawn;
 mod stmt;
 mod sync;
+mod templates;
 mod types;
 
 #[cfg(test)]
 mod tests;
 
 pub use self::ids::{ConstPosition, const_exprs, renumber_module};
+pub use self::templates::{TemplateSyntax, template_syntax};
 pub use self::types::looks_like_type;
 
 use crate::datastructures::ir::ast;
@@ -225,6 +228,9 @@ pub(super) struct Parser {
     /// `if c => a` (D-2026-12-22c), whose `else` belongs to the `if` (only at the top level of the branch, not inside
     /// brackets or blocks)
     pub(super) else_ends: bool,
+    /// whether a `{` here starts the body after the head being parsed — the scrutinee of a `match` — so that
+    /// `code {` is the name `code` there, not a template (only at the top level of the head)
+    pub(super) brace_ends: bool,
     /// byte offset of the first character of every line of the source
     line_starts: Vec<usize>,
     /// the columns of the items being parsed, innermost last (see `at_item_after_unclosed_block`)
@@ -257,6 +263,7 @@ impl Parser {
             newlines: true,
             arrow_ends: false,
             else_ends: false,
+            brace_ends: false,
         }
     }
 
@@ -394,12 +401,13 @@ impl Parser {
     /// Runs `f` with line breaks significant (`true`, in blocks) or insignificant (`false`, inside brackets). Inside
     /// the delimiters, `=>` never ends the expression around them.
     pub(super) fn delimited<T>(&mut self, significant: bool, f: impl FnOnce(&mut Parser) -> T) -> T {
-        let saved = (self.newlines, self.arrow_ends, self.else_ends);
+        let saved = (self.newlines, self.arrow_ends, self.else_ends, self.brace_ends);
         self.newlines = significant;
         self.arrow_ends = false;
         self.else_ends = false;
+        self.brace_ends = false;
         let result = f(self);
-        (self.newlines, self.arrow_ends, self.else_ends) = saved;
+        (self.newlines, self.arrow_ends, self.else_ends, self.brace_ends) = saved;
         result
     }
 
@@ -725,6 +733,7 @@ pub(super) fn punct_str(p: Punct) -> &'static str {
         Semi => ";",
         Colon => ":",
         At => "@",
+        Dollar => "$",
         Hash => "#",
         Question => "?",
         LParen => "(",

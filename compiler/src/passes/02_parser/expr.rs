@@ -818,6 +818,7 @@ impl Parser {
                 self.thread_spawn(lo)
             }
             TokenKind::Ident(_) if self.at_spawn_keyword(0) => self.bare_spawn(lo),
+            TokenKind::Ident(_) if self.at_template() => self.template(lo),
             TokenKind::Ident(_) if self.nth_is(1, Punct::FatArrow) && !self.arrow_ends => self.bare_lambda(),
             TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => self.path_expr(lo),
             // `thread::cancelled()`
@@ -1311,7 +1312,10 @@ impl Parser {
 
     fn match_expr(&mut self) -> PResult<ExprKind> {
         self.expect_kw(Keyword::Match)?;
-        let scrutinee = self.expr()?;
+        let saved = std::mem::replace(&mut self.brace_ends, true);
+        let scrutinee = self.expr();
+        self.brace_ends = saved;
+        let scrutinee = scrutinee?;
         self.delimited(true, |p| p.match_arms(scrutinee))
     }
 

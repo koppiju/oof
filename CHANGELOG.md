@@ -62,6 +62,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that lets the normal build prove it. `--own` lists only the function's body and its calls by what the callees may
   do; `--json` prints the result as JSON; `--require-proof` makes an open entry exit code 3. See the compiler
   reference, "`oofc check-fn`".
+- Templates of generators (D239, 0.0.18 preview): `code { impl Count for $(ty) { .. } }` is a
+  `std.meta::Code` value, the content with its holes `$(e)` / `$name` numbered and the spliced codes. The compiler
+  checks the content's syntax with the holes in place (items, members of an impl or statements) and that every hole
+  is a `Code`; `code` stays an ordinary name elsewhere.
 - Helper attributes of generators (D239, 0.0.18 preview): `attr(field) for Parser arg(?char short, [char] help)`
   declares `@arg(..)`, data for the generator of `Parser`, written on a type declared `@impl(Parser)`, its fields,
   variants, methods or their parameters. Fields, enum variants and parameters take attributes now (only helper

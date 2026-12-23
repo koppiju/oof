@@ -37,7 +37,9 @@ now a `struct`, see [Structs](../items/structs.md)); both stay reserved so that 
 .. )` is still a compile error whose fix rewrites it ([Former error sets](../appendix/errsets.md)).
 
 `sync`, `own` and `spawn` are *contextual* keywords (`own` only directly after `#`: `#own T`, *since 0.0.7*; `spawn`
-only after `thread::` or `.` when a block or a call follows on the same line, D232). `context` is reserved: the
+only after `thread::` or `.` when a block or a call follows on the same line, D232). `code` starts a template only
+directly before `{` on the same line, and `attr` an attribute declaration only at the start of an item before `(`
+([Annotations in libraries](../items/annotations.md), *preview*); both are ordinary identifiers elsewhere. `context` is reserved: the
 `context { .. }` blocks of earlier versions are an error with the fix `thread::spawn { .. }`.
 `copy` and `linear` were modifiers before `struct` / `enum` until 0.0.7; the kind of a type is now an attribute
 (`@copy struct Point(i32 x, i32 y)`, `@linear struct File(i32 fd)`), and both are ordinary identifiers. `empty` and

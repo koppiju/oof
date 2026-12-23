@@ -44,6 +44,41 @@ Generated code is checked like written code: it goes through the type checker an
 its runtime checks appear in the report. A generator runs sandboxed (no input or output, threads, clock or random
 numbers) with a step limit.
 
+## Templates
+
+A generator returns the code of the impl as a `std.meta::Code` value, usually written as a *template*:
+
+```oof
+use std.meta::{Code, Struct}
+
+@implements(Count)
+Code derive_count(&Struct s) {
+    n := Code::Int(s.fields.len as i64)
+    code {
+        impl Count for $(Code::Name(s.name.copy())) {
+            u32 count() => $n
+        }
+    }
+}
+```
+
+`code { .. }` is an expression of type `Code`; its content is oof code with *holes*: `$(e)` splices the `Code` value
+`e` in at its place, `$name` is short for `$(name)`. (`code` is no keyword: it starts a template only directly before
+`{` on the same line, and not in the head of an `if`, a loop or a `match`, where `code {` is the name `code` before
+the body.)
+
+1. The content is checked when the library is compiled: it must be items (impls, functions), members of an impl or
+   the statements of a block. A hole on a line of its own stands for any number of these; any other hole stands for
+   a name, a type or an expression. A syntax error is reported at its place in the template.
+2. Each hole is an expression of type `Code`; it takes the value it splices in. Besides
+   templates, `Code::Name`, `Code::Text`, `Code::Int` and `Code::Empty` make code of a name, a string literal or a
+   number, or no code.
+3. The value is `Code::Template(text, holes)`: the content as written with the holes numbered `$0`, `$1`, .., and the
+   spliced codes in that order.
+4. *Hygiene (with the execution of generators, planned)*: names in a template resolve in the library that contains
+   it, not where the code is generated; the user's names enter only through holes, and names the template
+   introduces do not clash with the user's.
+
 ## Helper attributes
 
 A generator often needs data from the user: the short name of a command-line flag, a help text. A library declares

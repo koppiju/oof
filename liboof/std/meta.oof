@@ -4,11 +4,10 @@
 // them. Running generators needs compile-time evaluation and is planned; this version checks the declarations.
 
 /// A piece of code: an impl, functions, members of an impl or statements, written as a template `code { .. }`, or a
-/// name, a text or a number to splice into one with `$(..)`.
+/// name, a text or a number to splice into one with `$(..)`. A hole takes the code it splices in.
 pub enum Code(
-    /// a template: its text with the holes replaced by `$0`, `$1`, ..; the code spliced into them; what the text is
-    /// (`ITEMS`, `MEMBERS` or `BODY`)
-    Template([char] text, [Code] holes, u8 kind),
+    /// a template `code { .. }`: its text with the holes numbered `$0`, `$1`, .., and the code spliced into them
+    Template([char] text, [Code] holes),
     /// a name, e.g. of a field
     Name([char] name),
     /// a string literal with this content
@@ -18,13 +17,6 @@ pub enum Code(
     /// nothing, e.g. the start of code built in a loop
     Empty,
 )
-
-/// `Code::Template` of items (impls, functions).
-pub u8 ITEMS = 0
-/// `Code::Template` of members of an impl.
-pub u8 MEMBERS = 1
-/// `Code::Template` of statements, optionally ending with a value.
-pub u8 BODY = 2
 
 /// A field of a struct or of an enum variant.
 pub struct Field(

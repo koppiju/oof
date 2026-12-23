@@ -416,6 +416,8 @@ impl<'a> Walker<'a, '_> {
                     }
                 }
             }
+            // the names of the template's own code resolve where it is expanded
+            K::Template { holes, .. } => holes.iter().for_each(|h| self.expr(&h.expr)),
             K::Path { path, type_args } => {
                 self.value_path(e.id, path, None);
                 type_args.iter().for_each(|t| self.ty(t));
