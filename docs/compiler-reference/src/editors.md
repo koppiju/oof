@@ -72,7 +72,7 @@ functions and of their instances refer to the generic definitions.
 - **Hover** shows the declaration of the name under the cursor in source syntax: the type of a local or parameter
   (also an inferred one, `mut usize i`), the type of a field, the signature of a function or method
   (`u0 mut.shift(i32 d)`), the kind of a type (`@copy struct Point(i32 x, i32 y)`, `affine struct`, `@linear struct`,
-  `@copy enum Color(Red, Green)`), variants, error sets and error ids, globals and modules, where it is declared
+  `@copy enum Color(Red, Green)`), variants, enum sets, globals and modules, where it is declared
   (*field* in `Point`) and its doc comment (the `///` lines before the declaration). At an operation with a
   remaining runtime check, the hover also shows the reasons and hints of the entry of the instrumentation report (its
   headline is the message of the diagnostic there).
@@ -98,12 +98,12 @@ functions and of their instances refer to the generic definitions.
   are none where the initializer names the type (`p := Point(1, 2)`, `s := Shape::Circle(1.0)`,
   `m := Map::new()`), none for pattern bindings (`if some(x) = ..`, match arms), `catch e` and `lock .. as v` (the
   pattern or place shows what they bind, hover shows their types) and none for a type that is not fully inferred.
-- **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, error id, or
+- **Go to definition** jumps to the declaration of a local, parameter, item, field, method, variant, or
   to the file of a module (`util::` or `use .util`).
 - **Find references** lists the uses of the name in all modules of the program (with the declaration if the editor
   asks for it).
 - **Document symbols** (the outline) lists the items of a file with their members: the fields of structs, the
-  variants of enums, the ids of error sets and the functions of impls and traits.
+  variants of enums and the functions of impls and traits.
 
 After an edit, the next request waits for the front end only (see above).
 
@@ -135,8 +135,8 @@ Modules of the program outside the workspace are files on disk and are opened di
   block that has ended or declared further down is not), the items of the module, its imports and the prelude, the
   primitive types and the keywords that may start a statement (in a function) or an item (at the top level); after
   `.` the fields and methods of the receiver (also of `[T]`: `len`, `push`, `pop`), after `::` the items of a
-  module, the variants and associated functions of an enum, the associated functions of a struct or the ids of an
-  error set. Each entry shows the declaration as detail and its doc comment. The receiver of `.` is typed even in
+  module, the variants and associated functions of an enum, the associated functions of a struct or the variants of a
+  named enum set. Each entry shows the declaration as detail and its doc comment. The receiver of `.` is typed even in
   half-written code: from its expression if the statement was checked, otherwise from the chain of names `a.b.c`
   before the `.`, starting with a visible local. Private fields and methods are offered only in their module.
   After the `.` of a receiver that `->` may pass by value (a chain of names from a local that reaches no value
@@ -158,9 +158,9 @@ Modules of the program outside the workspace are files on disk and are opened di
   offers `heap::dealloc`, which writes `unsafe heap::dealloc(buf)`. After the `.` of a module (`heap.`, in
   an expression, unless a local has that name), the items of the module are offered as after `heap::`, labelled
   `::alloc`, and accepting one replaces the `.` by `::`. In a pattern of a `match`, the variants of
-  the matched enum (or the ids of a matched error set) come first; they are written without their enum. After
-  `oof::`, the error ids of the enclosing function's error set are offered (qualified where two of its sets share
-  a name), each with the declaration of its set. In a `use` or `ext` item, completion offers the roots `std`
+  the matched enum (or of the enums of a matched set) come first; they are written without their enum. After
+  `oof::`, the variants of the enclosing function's error type are offered (qualified where two of its enums share
+  a name), each with the declaration of its enum. In a `use` or `ext` item, completion offers the roots `std`
   and `src`, after `std.` the modules of the standard library, after `.` or `src.` (and further components) the
   modules and directories there, unsaved files included, and after `::` the public items of the module (*since 0.0.8*, also the items it re-exports with `pub use`, under the name they are bound to: `Kind` for `pub use sal.fs::{ FileKind as Kind }`). *Since
   0.0.7* the separator is corrected on the way: after `use .geo.` the public items of `geo` are offered as well,
@@ -175,7 +175,7 @@ Modules of the program outside the workspace are files on disk and are opened di
   the cursor and highlights the parameter of the argument being written, counted by the commas before the cursor
   (nested calls and brackets are skipped). In a move call `x->f(` the receiver is the first argument, so the second
   parameter is highlighted.
-- **Rename** (with `prepareRename`) changes a local, parameter, item, field, method, variant or error id at its
+- **Rename** (with `prepareRename`) changes a local, parameter, item, field, method or variant at its
   declaration and every use in all modules of the program, including the names of named arguments
   (`Point(x: 1)`); a trait method is renamed together with the methods implementing it. It is refused, with the
   reason, for names of the standard library, modules (named by their files), impls and `this`, and when the new
@@ -183,13 +183,13 @@ Modules of the program outside the workspace are files on disk and are opened di
   collides with another name in scope.
 - **Semantic tokens** classify every name by what it denotes, so that types and values are told apart where the
   syntax cannot (`f[x]` applies a generic function to the type `x` or indexes the array `f`): structs, enums,
-  traits, type parameters, primitive types, functions, methods, fields, parameters, locals and globals, variants
-  and error ids, modules; besides keywords, attributes (`@copy`, `@impl(Clone)`). Mutable
+  traits, type parameters, primitive types, functions, methods, fields, parameters, locals and globals, variants,
+  modules; besides keywords, attributes (`@copy`, `@impl(Clone)`). Mutable
   variables (`mut`, `smu`) carry the modifier `mutable`, declarations `declaration`, names of the standard library
   `defaultLibrary`. A function called with `->` is a method, like one called with `.`. Only the control-flow
   keywords (`if`, `match`, `return`, `use`, ...), `unsafe` and `discard` (*since 0.0.7*) have the type `keyword`; the others
   have types of their own that editors can colour separately: `declarationKeyword` (`struct`, `enum`, `trait`,
-  `impl`, `errset`, `extern`, `fn`), `modifierKeyword` (`mut`, `override`, and since 0.0.7 `as` and the `own` of
+  `impl`, `extern`, `fn`), `modifierKeyword` (`mut`, `override`, and since 0.0.7 `as` and the `own` of
   `#own T`), `visibilityModifier` (`pub`) and `constantKeyword` (`true`, `false`, `none`, `some`). The
   operator words (`new`, `typeof`, `sizeof`), `this` and `Self` are left to the editor's syntax
   colouring. Keywords in the holes of f-strings are classified like any others. The VS Code extension maps these

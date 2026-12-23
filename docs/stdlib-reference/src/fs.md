@@ -137,7 +137,7 @@ accept a `File`.
 (the methods `read_text`, `read_bytes`, `write_text` and `write_bytes` of `Path` are gone; calling one is an error
 whose hint opens a `File`). Reading or writing a file that is open rarely fails, so each method comes in two forms
 (D218): the plain one returns a plain value and panics if the system reports an error, naming the error and the
-call; the `try_` form returns the error. Opening, which often fails, has only its error set.
+call; the `try_` form returns the error. Opening, which often fails, has only the form with the error.
 
 ```oof
 use std.fs::{ File, Path }

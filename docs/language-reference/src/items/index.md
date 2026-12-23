@@ -12,7 +12,6 @@ item_kind = use_decl            // modules.md
           | ext_decl         // ext.md
           | struct_decl         // structs.md
           | enum_decl           // enums.md
-          | errset_decl         // errsets.md
           | function_decl       // functions.md
           | static_decl         // globals.md
           | trait_decl          // traits.md
@@ -38,7 +37,7 @@ to other globals, but the references must not form a cycle.
 
 ## Names
 
-Each module has a single namespace for its items. Types, functions, globals, traits, error sets, and the names
+Each module has a single namespace for its items. Types, functions, globals, traits, and the names
 bound by `use` and `ext` share it. Two items of a module with the same name are a compile error, except for
 function overloads (see [Functions](functions.md#overloading)).
 
@@ -62,7 +61,6 @@ path = ( identifier | "Self" ) { "::" identifier } ;
 | `io::println` | item `println` of the module bound as `io` |
 | `Point::origin` | associated function `origin` of type `Point` |
 | `Color::Red` | variant `Red` of enum `Color` |
-| `IoErr::NotFound` | error `NotFound` of error set `IoErr` |
 | `geo::Point::origin` | combinations of the above |
 
 Modules are never named by a `.`-separated path outside of `use` and `ext` declarations.

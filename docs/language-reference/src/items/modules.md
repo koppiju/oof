@@ -114,7 +114,7 @@ use src.b.util::g     // binds g, and util (implicitly) → src/b/util.oof
 ```
 
 The imported entity can be any public item: a type, function (with all of its public overloads), global variable,
-trait, error set, or a name that the module re-exports. Enum variants, error ids, associated functions, and methods
+trait, or a name that the module re-exports. Enum variants, associated functions, and methods
 are not items and cannot be imported individually. They are always named through their type: `Color::Red`.
 
 ### Wildcard imports
@@ -217,10 +217,10 @@ A name used in an expression or type is looked up in this order:
 4. implicit module bindings,
 5. wildcard-imported names,
 6. the *prelude*: the primitive types, the intrinsic traits `Copy` and `Clone`, the comparison traits `Eq` and
-   `Ord` with the enum `Ordering` (from `std.cmp`), the built-in error sets `empty` and `all`, and the functions
-   `replace` and `swap`.
+   `Ord` with the enum `Ordering` (from `std.cmp`), `Result` with the traits `Fallible` and `FromError` (*since
+   0.0.9-preview*), and the functions `replace` and `swap`.
 
 The first step that yields the name decides. For a path `a::b::c`, only `a` is looked up this way. Each following
 component is looked up inside the entity named so far: inside a module, its public items (all items if it is the
-current module); inside a type, its variants, associated functions, and methods; inside an error set, its error
-ids.
+current module); inside a type, its variants, associated functions, and methods; inside a named [enum
+set](enums.md#enum-sets), the variants of its enums.

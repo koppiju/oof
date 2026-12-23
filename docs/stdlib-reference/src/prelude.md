@@ -90,6 +90,65 @@ u8 main() {
 
 The collections of [`std.collections`](collections.md) implement them.
 
+## Results and errors
+
+*Since 0.0.9-preview (D228).* A function that can fail returns a `Result`: `T f() !E` is the same signature as
+`Result[T, E] f()` ([Results](../../language-reference/book/types/results.html)). The traits connect other types to
+the error operators `catch`, `!` and `!!` ([Error handling](../../language-reference/book/errors.html#fallible-and-fromerror)).
+
+```oof
+@linear(T, E)
+pub enum Result[T, E](Ok(T value), Err(E error))
+pub trait Fallible[T, E] {
+    Result[T, E] into_result(Self self)
+}
+pub trait FromError[E] {
+    Self from_error(E error)
+}
+```
+
+| Item | Description |
+|---|---|
+| `pub enum Result[T, E]` | The outcome of an operation that can fail: `Ok` with its value or `Err` with the error. A call stores it (`r := f()`) or handles it at once; a stored result is handled later with `catch`, `!`, `!!` or a `match` on `Ok(v)` / `Err(e)`. It is a copy type if `T` and `E` are, and linear if one of them is linear. |
+| `pub trait Fallible[T, E]` | A value that holds the outcome of an operation that can fail. `catch`, `!` and `!!` accept any value of a type implementing it. `Result` implements it. |
+| `Result[T, E] into_result(Self self)` | The outcome: `Ok` with the value or `Err` with the error. |
+| `pub trait FromError[E]` | A type that a function returning it can return an error as: `x!` in a function returning `Self` that cannot fail returns `Self::from_error(e)` when `x` fails with `e`. `Result` implements it. |
+| `Self from_error(E error)` | The value standing for the error `error`. |
+
+```oof
+use std.io
+
+@copy
+enum ParseErr(Empty, BadDigit)
+
+u32 digit([]char s) !ParseErr {
+    if s.len == 0 { oof::Empty }
+    u8 c = s[0] as u8
+    if c < '0' as u8 || c > '9' as u8 { oof::BadDigit }
+    (c - '0' as u8) as u32
+}
+
+u8 main() {
+    r := digit("7")                         // the outcome, stored: Result[u32, ParseErr]
+    match r {
+        Ok(v) => io::println(f"ok: {v}"),
+        Err(e) => io::println(f"failed: {e}"),
+    }
+    u32 d = digit("x") catch e {
+        io::println(f"failed: {e:#}")
+        0
+    }
+    io::println(f"{d}")
+    0
+}
+```
+
+```text
+ok: 7
+failed: ParseErr::BadDigit
+0
+```
+
 ## Functions
 
 The prelude's functions are implemented by the compiler.

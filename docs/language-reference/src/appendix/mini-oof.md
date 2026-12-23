@@ -51,7 +51,8 @@ to `*mut T` ([Frozen values](../types/indirection.md#frozen-values)). Slices are
 
 - primitive types `u1` (boolean), `char` as distinct types, all sized integers, `f32`
 - enums with and without payloads, `match` with exhaustiveness checking
-- error sets, `!ErrSet` in signatures, `oof::E`, postfix `!` and `!!`, `catch` ([Error handling](../errors.md))
+- errors: `!E` in signatures, `oof::E`, postfix `!` and `!!`, `catch` ([Error handling](../errors.md)); first with error
+  sets, *since 0.0.9-preview* (D228) with enums and any other type as error types, `Result[T, E]`
 - traits, `impl` blocks, methods (`.m`, `mut.m`), associated functions, `this`, `Self`
 - generics `Name[T]` with trait bounds
 - `ext`, attributes (`@impl`, `@tls`, `@implicit`, `@implicit_discardable`, ...)

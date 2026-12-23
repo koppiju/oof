@@ -92,7 +92,7 @@ error: `class` is gone: write `struct` (a move type whose values are destroyed i
 
 4. Fields are private unless marked `pub`. See [Visibility](visibility.md).
 5. Every field type of a copy struct must be a copy type: a primitive type, a link (`&T`, `&mut T`, `[]T`), a raw
-   pointer, a function type, an error set, a copy struct, a copy enum (see [Enums](enums.md)), or an array or optional
+   pointer, a function type, a copy struct, a copy enum (see [Enums](enums.md)), or an array or optional
    of copy types. Owners (`*T`, `[T]`), move types, promises and `smu` values are not allowed:
 
    ```oof
@@ -311,7 +311,7 @@ its fields are `pub` (see [Visibility](visibility.md#construction)). An `init` w
 ### User-defined constructors
 
 *Since 0.0.2.* A struct can declare further constructors: associated functions named `init` in an inherent
-`impl` of the type, returning `Self`, with any visibility and optionally an error set clause (*preview:* enums
+`impl` of the type, returning `Self`, with any visibility and optionally an error clause (*preview:* enums
 declare them the same way, see [Enums](enums.md#constructors)):
 
 ```text
@@ -361,7 +361,7 @@ f := Point(1, 2)       // the field-wise constructor
 
    v := Vec2(-1, 2)        // in any module: calls init, v is Vec2(1, 2)
    ```
-5. A constructor with an error set clause (`Self init(..) !E`) is fallible. Like every call of a fallible function,
+5. A constructor with an error clause (`Self init(..) !E`) is fallible. Like every call of a fallible function,
    `T(args)` must then be handled with `!`, `!!` or `catch` (see [Error handling](../errors.md)). Since nothing has
    been constructed when it fails, failure needs no cleanup beyond the values `init` itself created.
 6. `init` is only reachable through its type. `T::init(..)`, the function value `T::init`, and the method call
@@ -370,7 +370,8 @@ f := Point(1, 2)       // the field-wise constructor
    [Construction](../ownership/lifecycle.md#construction)).
 
 ```oof
-errset AmountErr ( NEGATIVE_CENTS )
+@copy
+enum AmountErr(NEGATIVE_CENTS)
 
 pub struct Account(i64 cents)   // private field: only `init` builds an account elsewhere
 

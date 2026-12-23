@@ -80,7 +80,7 @@ array lengths. A constant expression is one of:
 
 - a literal (integer, floating point, character, boolean, string), `none`,
 - the name of another immutable, non-`@tls` global variable, or a link `&G` to one,
-- an enum variant without payload, or an error id,
+- an enum variant without payload,
 - an [associated constant](traits.md#associated-constants) (`u32::MAX`, `Point::LIMIT`); one of a number type,
   `char` or `u1` has its value folded in, so it may appear in an array length too (`[u8; u16::BITS]`, *since 0.0.8*),
 - a unary or binary operator applied to constant operands (except assignment operators), or a conversion

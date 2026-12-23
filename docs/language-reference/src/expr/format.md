@@ -57,7 +57,7 @@ the writes of the text before them. Its value must be *formattable*:
 | `u1` | `true`, `false` |
 | `char` | the byte |
 | `[]char`, `[char; N]` (string literals `&[char; N]` are links to one), `[char]` | the bytes of the string |
-| error set types (*since 0.0.7, D154*) | the error id, `NotFound`; with `#` qualified by its set, `IoErr::NotFound` |
+| enums without payloads and enum sets (*since 0.0.9-preview*, D228; before, error sets *since 0.0.7*, D154) | the variant, `NotFound`; with `#` qualified by its enum, `IoErr::NotFound` |
 | raw pointers `#T`, `#mut T`, `#own T` (*preview*) | the address in lower-case hexadecimal with the prefix `0x`, `0x7ffc5a1e2b40`; null is `0x0` |
 | optionals `?T` of formattable `T` (*since 0.0.7, D156*) | `none`, or `some(..)` with the payload |
 | arrays `[T; N]`, slices `[]T` and growable arrays `[T]` of formattable `T` other than `char` (*since 0.0.8, D203*) | `[1, 2, 3]`, each element by its own formatting; nested sequences `[[1, 2], [3]]` |
@@ -106,7 +106,7 @@ a hand-written `fmt` may follow links explicitly (`this.prev` in a hole).
 
 ```text
 format_spec = [ [ fill ] align ] [ "#" ] [ "0" ] [ width ] [ "." precision ] [ radix ]
-            | "trace" ;                  // the error trace of an error id (preview, D227)
+            | "trace" ;                  // the error trace of a caught error (preview, D227)
 align       = "<" | ">" | "^" ;          // left, right, centered
 radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), octal, binary
 ```
@@ -119,20 +119,20 @@ radix       = "x" | "X" | "o" | "b" ;    // hexadecimal (lower, upper case), oct
   its type (`{-1i8:x}` is `ff`). With `#` (*since 0.0.8*) the prefix `0x`, `0o` or `0b` comes first
   (`{255u8:#x}` is `0xff`, `{255u8:#X}` is `0xFF`, `{5:#b}` is `0b101`); `0` pads with zeros after the prefix and the
   width includes it (`{42:#06x}` is `0x002a`).
-- `#`, the alternate form, writes a name qualified by where it is declared: an error id by its error set (`{e:#}`
-  is `IoErr::NotFound` where `{e}` is `NotFound`), a variant of an enum with a derived `Fmt` by the enum
+- `#`, the alternate form, writes a name qualified by where it is declared: a variant of an enum by the enum (`{e:#}`
+  is `IoErr::NotFound` where `{e}` is `NotFound`), also for an enum with a derived `Fmt`
   (`{c:#}` is `Color::Red` where `{c}` is `Red`; a generic enum is named without its type arguments,
   `Option::Some(3)`). A derived `Fmt` writes the payload in the alternate form too, so it reaches nested values:
-  `{v:#}` writes `Option::Some(Color::Red)`, also through the fields of a struct with a derived `Fmt`. An error id
-  is padded and truncated like a string (`{e:<#20}`), and so is the variant of an enum without payloads that is
-  not generic (*since 0.0.9-preview*, D228: `{c:>8}`), unless `Fmt` is implemented for it by hand.
+  `{v:#}` writes `Option::Some(Color::Red)`, also through the fields of a struct with a derived `Fmt`. The variant
+  of an enum without payloads that is not generic, or of an enum set, is padded and truncated like a string
+  (`{e:<#20}`, `{c:>8}`), unless `Fmt` is implemented for it by hand.
 
-`{e:trace}` (*preview, D227*) writes the [error trace](../errors.md#error-traces) of the error id `e` instead of
-the id, like `{e.trace()}`; it applies to error ids and (*since 0.0.9-preview*) to the
-variants of enum set types and of enums without payloads that declare no method `trace`.
+`{e:trace}` (*preview, D227*) writes the [error trace](../errors.md#error-traces) of the caught error `e` instead of
+its variant, like `{e.trace()}`; it applies to the variants of enum set types and of enums without payloads that
+declare no method `trace`.
 
-A specification applies to numbers, `u1`, `char`, strings, raw pointers (no radix and no `#`), error ids and the
-variants of such enums. On a value
+A specification applies to numbers, `u1`, `char`, strings, raw pointers (no radix and no `#`) and the
+variants of such enums and sets. On a value
 written by its `fmt` only `#` applies (any other specification is an error); a radix on a value that is not an
 integer and `#` on a number without a radix, `u1`, `char` or string are errors too.
 

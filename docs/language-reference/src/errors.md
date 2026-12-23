@@ -3,7 +3,7 @@
 oof distinguishes two kinds of failure:
 
 - **Errors** are expected failures that the caller is meant to handle, such as a missing file or malformed input.
-  A function declares the errors it can return with an [error set](items/errsets.md) clause, and every caller must
+  A function declares the type of the errors it can return with an error clause `!E`, and every caller must
   handle them explicitly. Errors are ordinary return values: returning an error is as cheap as returning a value,
   and destroys the function's locals the same way.
 - **Panics** are failures the program cannot reasonably continue from: violated assumptions, failed runtime checks,
@@ -11,13 +11,14 @@ oof distinguishes two kinds of failure:
 
 ## Fallible functions
 
-A function with an error set clause `!E` is *fallible*. *Since 0.0.9-preview (D228)*, `E` is a type: an error set,
-a C-like enum that is not generic, or an [enum set](items/enums.md#enum-sets) such as `!ParseErr | RangeErr`
-(error sets and enums can be mixed). An enum's variants are its errors, and everything below that says "error id"
-holds for them as well. A caught error of an error type that is a single enum is a value of that enum.
+A function with an error clause `!E` is *fallible*. `E` is its *error type*: usually a C-like enum whose variants
+are the errors, or an [enum set](items/enums.md#enum-sets) of several enums such as `!ParseErr | RangeErr`, but
+*since 0.0.9-preview (D228)* any type can be an error type ([below](#error-types)). Until then errors were the ids of
+[error sets](appendix/errsets.md), which enums replace.
 
 ```oof
-errset MathErr ( DIV_ZERO, Overflow )
+@copy
+enum MathErr(DIV_ZERO, Overflow)
 
 u32 div(u32 a, u32 b) !MathErr {
     if b == 0 { oof::DIV_ZERO }
@@ -29,7 +30,7 @@ u32 div(u32 a, u32 b) !MathErr {
 (see [Results](types/results.md)).
 
 A call of a fallible function `T f(...) !E` completes in one of two ways: it *succeeds* and yields a value of type
-`T`, or it *fails* and yields an error id of `E`. The caller decides what happens on failure, with one of
+`T`, or it *fails* and yields an error of type `E`. The caller decides what happens on failure, with one of
 [`catch`](#catch), [`!`](#forwarding-errors), or [`!!`](#aborting-on-errors), usually at the call itself. *Since
 0.0.9-preview*, the outcome can also be stored as a [result](types/results.md#results-as-values) (`r := div(x, y)`)
 and handled later; where a plain value is expected, the call must be handled:
@@ -63,8 +64,8 @@ u0 check(u32 n) ![char] {
 check(12) catch e { io::println(f"failed: {e}") }    // e: [char], owned by the block
 ```
 
-1. Error sets, enums without payloads and enum sets are compared as sets: a function may forward or raise the
-   errors of a subset of its error type. For every other error type, the error types must be the same, or `!`
+1. Enums and enum sets are compared as sets of variants: a function may forward or raise the errors of a subset of
+   its error type. For every other error type, the error types must be the same, or `!`
    converts the error by one visible `@implicit` constructor of the function's error type (see
    [Implicit constructors](types/conversions.md#implicit-constructors)):
 
@@ -139,30 +140,32 @@ Response serve(Path p) {
 ## Throwing errors
 
 ```text
-oof_expr  = "oof" "::" path [ "(" arguments ")" ] [ "!!" ]   // path: an error id or variant, `E` or `Set::E`
+oof_expr  = "oof" "::" path [ "(" arguments ")" ] [ "!!" ]   // path: a variant, `V` or `Enum::V`
           | "oof" expression [ "!!" ] ;
 ```
 
-`oof::E` *throws* the error id `E`: the current function fails with `E`.
+`oof::V` *throws* the variant `V`: the current function fails with `V`.
 
-1. `E` must be an id of the current function's error set. An unqualified name is looked up among the ids of that
-   set. If the set contains several ids of that name, the id must be qualified: `oof::IoErr::NotFound`.
-2. A function without an error set clause cannot throw: `oof::E` there is a compile error. Use `oof::E!!` to
+1. `V` must be a variant of the current function's error type. An unqualified name is looked up among the variants
+   of that type. If an enum set contains several variants of that name, the variant must be qualified by its enum:
+   `oof::IoErr::NotFound`.
+2. A function without an error clause cannot throw: `oof::V` there is a compile error. Use `oof::V!!` to
    panic instead.
 3. Throwing behaves like `return`. The function's live locals and parameters are destroyed in the same order as on
    a `return`, and control returns to the caller, which receives the error.
-4. `oof e` throws the error held by the expression `e`, whose type must be an error set type `S` with `S` a subset
-   of the function's error set. This form rethrows a [bound error](#binding-the-error).
-5. Like `return`, a throw cannot leave a [`context` block](concurrency.md): `oof::E` and `oof e` inside a context
-   block are compile errors (`oof::E!!` is allowed).
+4. `oof e` throws the error held by the expression `e`, which converts to the function's error type (for enums
+   and enum sets: its type is a subset of the error type). This form rethrows a [bound error](#binding-the-error).
+5. Like `return`, a throw cannot leave a [`context` block](concurrency.md): `oof::V` and `oof e` inside a context
+   block are compile errors (`oof::V!!` is allowed).
 
 An `oof` expression is a [diverging expression](expr/index.md#diverging-expressions). It is usually written as a
-statement (`oof::E`), but it can also stand where a value is expected: `u32 n = opt else oof::MISSING`. Like the
+statement (`oof::V`), but it can also stand where a value is expected: `u32 n = opt else oof::MISSING`. Like the
 operand of `return`, the operand of `oof e` extends as far to the right as possible. A `!!` that directly follows
 the operand belongs to the `oof` expression and is not applied to the operand as a postfix operator.
 
 ```oof
-errset ParseErr ( Empty, BAD_DIGIT )
+@copy
+enum ParseErr(Empty, BAD_DIGIT)
 
 u32 parse([]char s) !ParseErr {
     if s.len == 0 { oof::Empty }
@@ -185,7 +188,9 @@ catch_expr = postfix "catch" [ identifier ] block ;      // a postfix operator, 
 `call catch b` evaluates the fallible call. If the call succeeds, its value is the value of the `catch` expression.
 If it fails, the block `b` is evaluated instead, and its value becomes the value of the `catch` expression.
 
-1. The left operand must be a call of a fallible function. `catch` applied to anything else is a compile error.
+1. The left operand must be a call of a fallible function or a value of a type implementing
+   [`Fallible`](#fallible-and-fromerror), such as a stored `Result` (*since 0.0.9-preview*). `catch` applied to
+   anything else is a compile error.
 2. The type of the `catch` expression is determined as for `if c { v } else { b }`, where `v` is the call's
    success value (see [Control flow](expr/control-flow.md)). The block either produces a value that unifies with
    the call's result type, or it diverges: `return`, `break`, `continue`, `oof` (throw or panic), or a panic.
@@ -206,12 +211,12 @@ u0 log_all([]u32 xs) {
 
 ### Binding the error
 
-`catch e { ... }` binds the error id to the name `e` inside the block. `e` is an immutable local of the callee's
-error set type (see [Error sets as types](items/errsets.md#error-sets-as-types)). It can be compared, matched,
+`catch e { ... }` binds the error to the name `e` inside the block. `e` is an immutable local of the callee's
+error type; for an enum set it is a value of the [set type](items/enums.md#enum-sets). It can be compared, matched,
 passed on, and rethrown:
 
 ```oof
-errset AppErr = IoErr | ParseErr
+use IoErr | ParseErr as AppErr
 
 Config load_or_default([]char path) !AppErr {
     [char] text = read_file(path) catch e {
@@ -226,14 +231,17 @@ Config load_or_default([]char path) !AppErr {
 
 ### Printing errors
 
-*Since 0.0.7 (D154).* Every error set implements [`Fmt`](../../stdlib-reference/book/fmt.html), so a caught error can
-always be printed: `{e}` writes its id, `{e:#}` the id qualified by the error set that declares it. This holds for
-combined sets too; the qualification names the declaring set, not the union the error was caught as:
+Every enum without payloads and every enum set implements [`Fmt`](../../stdlib-reference/book/fmt.html)
+(*since 0.0.9-preview*, D228; error sets did *since 0.0.7*, D154), so such a caught error can always be printed:
+`{e}` writes its variant, `{e:#}` the variant qualified by the enum that declares it. This holds for sets too; the
+qualification names the declaring enum, not the set the error was caught as:
 
 ```oof
-errset ParseErr ( Empty, BAD_DIGIT )
-errset RangeErr ( TOO_BIG )
-errset NumErr = ParseErr | RangeErr
+@copy
+enum ParseErr(Empty, BAD_DIGIT)
+@copy
+enum RangeErr(TOO_BIG)
+use ParseErr | RangeErr as NumErr
 
 u32 v = parse(input) catch e {                  // e: NumErr
     io::println(f"failed: {e} ({e:#})")         // failed: TOO_BIG (RangeErr::TOO_BIG)
@@ -241,17 +249,17 @@ u32 v = parse(input) catch e {                  // e: NumErr
 }
 ```
 
-An error id is padded like a string (`{e:>12}`), can be passed where a `Fmt` bound is required, and `e.to_str()` is
-its id as a `[char]`. The ids of `oof::NAME!!` (below) are no values; they appear in the panic message only.
+Such a variant is padded like a string (`{e:>12}`), can be passed where a `Fmt` bound is required, and `e.to_str()`
+is its name as a `[char]`. The names of `oof::NAME!!` (below) are no values; they appear in the panic message only.
+Other error types are printed by their own `Fmt`, if they implement it.
 
 ### Matching errors
 
-A [`match`](expr/match.md) on a value of an error set type `E` has arms whose patterns are error ids of `E`.
-They are written as paths, `IoErr::Denied`, because a single identifier in a pattern always introduces a binding.
-The path may also go through a union that contains the id (`AppErr::Denied`) if the name is unambiguous there.
-Several ids can share an arm with `|`. The arms must cover every id of `E`, or end with a
-wildcard arm `_`. Since `all` contains every error of the program, matching on a value of type `all` always needs
-`_`.
+A [`match`](expr/match.md) on a caught error of an enum or enum set type `E` has arms whose patterns are variants
+of `E`. They are written as paths, `IoErr::Denied`, because a single identifier in a pattern always introduces a
+binding. The path may also go through a named set that contains the variant (`AppErr::Denied`) if the name is
+unambiguous there. Several variants can share an arm with `|`, and variants with payloads bind them
+(`ParseErr::Unexpected(c, at)`). The arms must cover every variant of `E`, or end with a wildcard arm `_`.
 
 ```oof
 []char describe(IoErr e) {
@@ -264,19 +272,21 @@ wildcard arm `_`. Since `all` contains every error of the program, matching on a
 
 ## Forwarding errors
 
-`call!` forwards the error of a failed call: the current function immediately fails with the same error id, as if
+`call!` forwards the error of a failed call: the current function immediately fails with the same error, as if
 it had executed `oof e` with the caller's error `e`. On success, `call!` yields the call's value.
 
-1. The operand must be a call of a fallible function with error set `S`.
-2. The current function must have an error set clause `!T` with `S ⊆ T` (see
-   [Set semantics](items/errsets.md#set-semantics)). Otherwise forwarding is a compile error, because the error
-   could escape undeclared.
+1. The operand must be a call of a fallible function with error type `S`, or a value of a type implementing
+   [`Fallible`](#fallible-and-fromerror) with error type `S`.
+2. The current function must have an error clause `!T` with `S ⊆ T` for enums and enum sets (see
+   [Enum sets](items/enums.md#enum-sets)), or into whose error type `S` converts ([Error types](#error-types)), or
+   return a type implementing `FromError[S]`. Otherwise forwarding is a compile error, because the error could
+   escape undeclared.
 3. As with any throw, the current function's live locals are destroyed before control returns. The temporaries of
    the current expression are destroyed too, including the values of operands that were already evaluated.
 4. Like a throw, forwarding cannot leave a `context` block.
 
 ```oof
-errset ReadErr = IoErr | ParseErr
+use IoErr | ParseErr as ReadErr
 
 u32 read_number([]char path) !ReadErr {
     [char] text = read_file(path)!      // IoErr ⊆ ReadErr
@@ -295,7 +305,7 @@ u32 broken([]char path) !ParseErr {
 ## Error-path destructors
 
 *Since 0.0.9.* Values of [linear types](ownership/lifecycle.md#destructors) are never destroyed implicitly, and an
-error exit — the failure of a forwarded call `f()!`, or a throw `oof::E` / `oof e`, also inside a `catch` block —
+error exit — the failure of a forwarded call `f()!`, or a throw `oof::V` / `oof e`, also inside a `catch` block —
 destroys the live values of the function (rule 3 above). Without more, every `!` while a file or socket is open is
 an error, and the code has to catch the error, give the handle up and throw again.
 
@@ -323,7 +333,7 @@ u0 greet(SocketAddr a) !NetErr {
 ```
 
 1. `@implicit(on_error)` may be written on a method `u0 name(Self self)` of a linear type (*since 0.0.9*: any name,
-   not only the destructor `drop`): exactly one parameter, `Self` by value, the result `u0`, no error set and no type
+   not only the destructor `drop`): exactly one parameter, `Self` by value, the result `u0`, no error clause and no type
    parameters of its own, since the exit calls it with the value alone and nothing could receive a result or an
    error. A type has at most one such method; marking two is an error that names both. The method stays an
    ordinary, explicit one: the type is linear, and the method can be called where it is visible (`c->drop()` gives
@@ -341,10 +351,10 @@ u0 greet(SocketAddr a) !NetErr {
    values. That is how a wrapper (`TcpStream` around `net::Socket`) gets one in one line. Like a destructor's, the
    body of a method marked `@implicit(on_error)` destroys `self` field by field, so `abort` below can take its fields
    apart.
-5. A destructor has no error set, so a failure inside it is handled there; a failed close on an error exit is
+5. A destructor has no error clause, so a failure inside it is handled there; a failed close on an error exit is
    discarded. The function fails with its own error anyway, and the descriptor is released either way.
 6. Only exits that pass an error on run error-path destructors. A `catch` block that handles the error and goes on,
-   returns a value or breaks out is an ordinary path, where the type is linear. Panics (`!!`, `oof::E!!`) run no
+   returns a value or breaks out is an ordinary path, where the type is linear. Panics (`!!`, `oof::V!!`) run no
    destructors at all.
 7. Not yet: growable arrays of such values (`[Conn]`) must still be empty when they are destroyed at an error exit,
    values of such types inside other structs and enums are given up only through those types' own error-path
@@ -383,9 +393,9 @@ what the destructor does to the exit.
 
 ## Aborting on errors
 
-`call!!` panics if the call fails. On success it yields the call's value. The panic message names the error id and
+`call!!` panics if the call fails. On success it yields the call's value. The panic message names the error and
 the location of the `!!`. `!!` is how fallible functions are called where failure would be a bug, and how `main`,
-which cannot have an error set, deals with errors it does not handle otherwise:
+which cannot have an error clause, deals with errors it does not handle otherwise:
 
 ```oof
 u8 main() {
@@ -402,10 +412,10 @@ with `?!` (*since 0.0.2*): if a function returns `?T` and can fail, `f()!!` hand
 ### Plain and `try_` forms
 
 *Since 0.0.9* (D218), the standard library gives an operation whose failure is rare two forms: the plain one has
-no error set and panics with the error (it calls the `try_` form with `!!`), the `try_` form returns it. Reading
+no error clause and panics with the error (it calls the `try_` form with `!!`), the `try_` form returns it. Reading
 standard input, writing to the console, reading and writing a file that is open and closing a handle are such
 operations: `f->close()` and `f->try_close()!`, `io::readln()` and `io::try_readln()`. Operations that often fail
-(opening a file, working with paths, parsing, the network) have only the form with the error set. A handler
+(opening a file, working with paths, parsing, the network) have only the form with the error clause. A handler
 applied to the plain form is an error whose fix calls the `try_` form:
 
 ```oof
@@ -418,13 +428,13 @@ u0 save(File f) !FsErr {
 
 ## Error traces
 
-*Preview (D227).* An error id says *what* failed, not *where*: two `oof::INVALID_OPERATOR` in a parser fail with the
-same id. An *error trace* records where the error came from. In a build with error traces, every site where an error
+*Preview (D227).* An error says *what* failed, not *where*: two `oof::INVALID_OPERATOR` in a parser fail with the
+same variant. An *error trace* records where the error came from. In a build with error traces, every site where an error
 leaves a function records itself in the trace of the running thread:
 
 | Site | Recorded as | Effect on the trace |
 |---|---|---|
-| `oof::E` | `raised at` | starts a new trace |
+| `oof::V` | `raised at` | starts a new trace |
 | `oof e` | `rethrown at` | extends the trace of the error `e` (usually a caught one) |
 | `f()!`, also with `else` and `?!` | `forwarded at` | extends the trace |
 
@@ -462,11 +472,11 @@ forwarded at lexer.oof:15:42 in number
 raised later), it writes `(no error trace: a later error replaced it)`; in a build without error traces, a note
 that the build records none.
 
-1. A forward is located at its `!`, a raise at `oof`. `oof::E!!` panics with a new error and prints no trace.
+1. A forward is located at its `!`, a raise at `oof`. `oof::V!!` panics with a new error and prints no trace.
 2. A trace keeps 32 sites: the first one and the 31 latest; a longer one shows how many were left out in between
    (`... 12 more ...`).
 3. Every thread has a trace of its own, so contexts do not mix their errors. A `catch` leaves the trace as it is, so
-   that it can be rethrown with `oof e`; the next `oof::E` on the thread starts a new trace. If an error passes a
+   that it can be rethrown with `oof e`; the next `oof::V` on the thread starts a new trace. If an error passes a
    site while the thread's trace belongs to another one (an error raised and handled meanwhile, e.g. by an
    error-path destructor), the trace restarts there and says that its start is unknown.
 4. Recording an exit is a few stores into a fixed buffer of the thread, only on the error path: it allocates
@@ -493,26 +503,27 @@ Panics are caused by:
 
 | Cause | Reason in the message |
 |---|---|
-| `oof::E!!` / `oof e!!` | `error Set::E` |
-| `call!!` on a failed call | `unhandled error Set::E from call to f` (`f` is `a function pointer` for calls through function pointers) |
+| `oof::V!!` / `oof e!!` | `error Enum::V` |
+| `call!!` on a failed call | `unhandled error Enum::V from call to f` (`f` is `a function pointer` for calls through function pointers) |
 | `opt?!` on `none` | `unwrapped none` |
 | integer overflow, division by zero, shift out of range | `integer overflow`, `division by zero`, `shift amount out of range` (see [Primitive types](types/primitive.md#integer-arithmetic)) |
 | array or slice index out of range | `index i out of range for length n`, with the index and the length (*since 0.0.8*: `runtime check B0001 in main failed: index 9 out of range for length 2`) |
 | failed runtime memory-safety check | the kind of check (see [Runtime checks](hbc/runtime-checks.md)) |
 | standard library functions | as documented for the function |
 
-### `oof::E!!`
+### `oof::V!!`
 
-`oof::E!!` panics with error `E`. Unlike a throw:
+`oof::V!!` panics with error `V`. Unlike a throw:
 
-1. `E` can be any error id visible in the current module, in any error set (qualified: `oof::MathErr::DIV_ZERO!!`).
-   An unqualified name is looked up in the current function's error set. *Since 0.0.7 (D144)*, an unqualified name
-   that the function's set does not contain (or in a function without an error set) need not be declared at all:
+1. `V` can be any variant of an enum without payloads visible in the current module (qualified:
+   `oof::MathErr::DIV_ZERO!!`). An unqualified name is looked up in the current function's error type. *Since 0.0.7
+   (D144)*, an unqualified name that the error type does not contain (or in a function without an error clause) need
+   not be declared at all:
    `oof::THIS_SHOULD_NOT_HAPPEN!!` panics with that name, `panic: error THIS_SHOULD_NOT_HAPPEN`. The name only
    documents why the program stops; without `!!` an undeclared name stays a compile error.
-2. It does not require an error set clause, and it does not make the function fallible.
-3. Editors complete after `oof::` the ids of the function's error set; in a function without an error set, the ids of
-   every error set visible there.
+2. It does not require an error clause, and it does not make the function fallible.
+3. Editors complete after `oof::` the variants of the function's error type; in a function without an error clause,
+   the variants of every enum without payloads visible there.
 
 ```oof
 f32 hard_div(f32 a, f32 b) {
@@ -523,7 +534,7 @@ f32 hard_div(f32 a, f32 b) {
 
 ## Where errors cannot occur
 
-The following functions must not have an error set clause. A failure inside them must be handled there, or must
+The following functions must not have an error clause. A failure inside them must be handled there, or must
 panic:
 
 - `main`,
@@ -534,12 +545,12 @@ panic:
 
 ## Function pointers
 
-The type of a pointer to a fallible function includes its error set: `fn u32 (u32, u32) !MathErr`. A function with
-error set `S` converts to a function pointer type with error set `T` if `S ⊆ T` (also for enum and enum set types,
-*since 0.0.9-preview*: `fn u32 (char) !ParseErr` converts to `fn u32 (char) !ParseErr | RangeErr`). A function without an error set
-converts to any fallible pointer type with otherwise equal signature. Calls through a fallible function pointer must
-be handled like direct calls. `!all` is the error set of a pointer that may refer to functions with arbitrary error
-sets.
+The type of a pointer to a fallible function includes its error type: `fn u32 (u32, u32) !MathErr`. A function with
+error type `S` converts to a function pointer type with error type `T` if `S ⊆ T` for enums and enum sets
+(`fn u32 (char) !ParseErr` converts to `fn u32 (char) !ParseErr | RangeErr`), and if they are equal otherwise. A
+function without an error clause converts to any fallible pointer type with otherwise equal signature. Calls through
+a fallible function pointer must be handled like direct calls. Code that accepts functions with arbitrary error
+types takes the error type as a type parameter (`u32 retry[E](fn u32 () !E f) !E`).
 
 ```oof
 fn u32 (u32, u32) !MathErr op = div
@@ -548,18 +559,18 @@ u32 r = op(6, 3)!!
 
 ## Errors and traits
 
-A required trait function may declare an error set. Implementations may declare a subset of it, including none
-(see [Trait impls](items/traits.md#trait-impls)). Calls through the trait are checked against the error set
+A required trait function may declare an error type. Implementations may declare a subset of it, including none
+(see [Trait impls](items/traits.md#trait-impls)). Calls through the trait are checked against the error type
 declared in the trait.
 
 ## Summary
 
 | Construct | Meaning |
 |---|---|
-| `errset E ( A, B )` | declares error ids `E::A`, `E::B` |
-| `errset U = E \| F` | union of error sets |
-| `T f() !E { ... }` | `f` returns a `T` or fails with an id of `E` |
-| `oof::A` | fail the current function with `A` |
+| `@copy enum E(A, B)` | an error type with the errors `E::A`, `E::B` |
+| `use E \| F as U` | a named set of the variants of `E` and `F` |
+| `T f() !E { ... }` | `f` returns a `T` or fails with an error of type `E`; the same as `Result[T, E] f()` |
+| `oof::A`, `oof::A(x)` | fail the current function with the variant `A` (with a payload) |
 | `oof e` | fail with the error held by `e` |
 | `oof::E::A!!` | panic with `E::A` |
 | `f() catch { v }` | on failure, evaluate the block instead |

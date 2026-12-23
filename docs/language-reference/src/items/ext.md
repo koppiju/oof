@@ -35,7 +35,7 @@ ext [T] as Stack[T]                           // generic: Stack[u32], Stack[Poin
 
 1. `ext <type> as Name` makes a new type from any type. A declaration starting with a module path
    (`.`, `src.`, `std.`) extends structs and enums of that module instead: each entry names a public struct or enum
-   of the module at `module_path`. Functions, globals, traits, error sets, and modules cannot be extended.
+   of the module at `module_path`. Functions, globals, traits, and modules cannot be extended.
 2. An entry `X` binds the new type under the name `X`. An entry `X as Y` binds it under `Y`. The new names are items:
    they follow the collision rules of [`use`](modules.md#collisions), cannot be the names of primitive types and
    cannot be reused by local variables or parameters (names are never shadowed).

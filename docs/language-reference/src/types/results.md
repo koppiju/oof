@@ -24,7 +24,7 @@ u32 d = digit('7')!                            // handled like any call that can
 
 Rules:
 
-1. `E` is an error type as after `!` (see [Error types](../errors.md#error-types)). `Result[T, empty]` cannot fail.
+1. `E` is an error type as after `!` (see [Error types](../errors.md#error-types)).
 2. A function returning `Result[T, E]` cannot have an error clause as well.
 3. Diagnostics show the outcome of a call as `Result[T, E]` and signatures in the `T f() !E` form.
 

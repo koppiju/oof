@@ -333,4 +333,5 @@ match c {
 }                         // error: '\0' .. '@' and others not covered
 ```
 
-Matching on error sets is described in [Error handling](../errors.md).
+Matching on caught errors and on `Ok` / `Err` of a stored result is described in [Error handling](../errors.md)
+and [Results](../types/results.md).

@@ -30,7 +30,7 @@ extern "C" {
 4. Extern functions are private unless marked `pub`. `pub` on the `extern` block itself is not allowed.
 5. Extern functions are implicitly [`unsafe`](functions.md#unsafe-functions). Every call needs an unsafe context.
    The compiler cannot verify the foreign implementation, so the caller must uphold its contract.
-6. Extern functions cannot have an error set clause, generic parameters, or `mut` parameters.
+6. Extern functions cannot have an error clause, generic parameters, or `mut` parameters.
 7. Parameter and return types must be *FFI-safe*. Only `u0` (C's `void`) and `never` (a `void` function that does
    not return, C's `_Noreturn`) are allowed as return types besides those.
 
@@ -80,7 +80,7 @@ argument to a new thread) or `qsort` (which calls a comparison function), must n
 | `#own T` (*since 0.0.7*) | `T*`, whose memory the oof side owns: `#own u8 malloc(usize)`, `u0 free(#own u8)` |
 
 All other types are not FFI-safe. This includes links `&T`, owners `*T`, optionals, slices, buffers, arrays,
-structs, enums, function pointers, and error set types. A struct can be passed by raw pointer (`#Point`), since its
+structs, enums, function pointers, and enum sets. A struct can be passed by raw pointer (`#Point`), since its
 [layout](structs.md#layout) is that of the equivalent C struct — also if it stores links or owners, which are single
 pointers in memory ([Runtime checks](../hbc/runtime-checks.md#where-the-metadata-lives)): C code can read and follow
 them. Links and owners themselves carry guarantees and, depending on the program, bookkeeping

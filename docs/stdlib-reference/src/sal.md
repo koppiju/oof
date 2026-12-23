@@ -30,9 +30,9 @@ on the port too: it allocates from `sal.heap`, writes panic messages through `sa
 
 - Buffers are slices. Functions that take or fill a buffer are overloaded for text (`[]char`) and binary data
   (`[]u8`).
-- Failures are the ids of small error sets, one per module (`FsErr`, `ConsoleErr`, ...). The port maps the system's
-  error codes to them; codes without a portable meaning become `Other`. The `std` modules re-export these sets, so
-  the ids are the same at every layer.
+- Failures are the variants of small error enums without payloads, one per module (`FsErr`, `ConsoleErr`, ...).
+  The port maps the system's error codes to them; codes without a portable meaning become `Other`. The `std` modules
+  re-export these enums, so the errors are the same at every layer.
 - Handles (`fs::File`, `fs::Dir`, `fs::DirHandle`, `process::Child`) are [linear](../../language-reference/book/items/structs.html):
   forgetting to close or wait for one is a compile error.
 - Functions that cannot be made safe at this level (`sal.heap`, `sal.sync`) are `unsafe`.
