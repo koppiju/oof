@@ -66,10 +66,9 @@ The bounds are of type `usize`; a range out of bounds, or with `lo > hi`, panics
 where it can prove `lo <= hi <= len` from comparisons in the program (*since 0.0.8*): `s[..k]` after
 `if k > s.len { return }`, `s[s.len - k..]`, `s[i..]` in a loop `for i in 0..s.len`. A range index yields a mutable slice `[]mut T` exactly where one is expected (a
 declaration, an argument, a field or a return value of type `[]mut T`) and the indexed place is mutable; otherwise
-it yields `[]T`. A mutable slice converts to an immutable one. A link to an array or growable array converts to a
-slice of all its elements: `[]u32 all = &a`, `[]mut u32 every = &mut a`. The array itself does not (*since
-0.0.9-preview*): a whole list is borrowed with `&` (see [No implicit slice of a whole
-array](conversions.md#no-implicit-slice-of-a-whole-array)).
+it yields `[]T`. A mutable slice converts to an immutable one. An array or growable array converts to a shared
+slice of all its elements, `[]u32 all = a` (or `&a`); a mutable slice of all elements is written `[]mut u32 every =
+&mut a` (see [Whole arrays as slices](conversions.md#whole-arrays-as-slices)).
 
 Slices are links: they protect the storage they point into in the same way as `&T`. A slice is not created with
 `&` (`&a[1..3]` is an error); `&[T]` is a link to a growable array, not a slice.
@@ -168,7 +167,7 @@ k := count(if some(l) = m.get(&p) { l[..] } else { [] })        // the branches 
 ```
 
 This is the typing of a literal, not a conversion of a value: an empty list never borrows anything, so it needs no
-`&`, unlike a whole array or growable array passed as a slice (`[]u32 all = &a`, *since 0.0.9-preview*); `[]` stays
+`&mut`, unlike a whole array or growable array passed as a mutable slice (`[]mut u32 all = &mut a`); `[]` stays
 valid wherever a slice is expected.
 
 Without an expected type `[]` has no type a variable can have (it is an array of `never`, `[never; 0]`): `x := []` is

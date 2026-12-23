@@ -24,6 +24,7 @@ exist; they are never chained.
 | `?*mut T` | `?*T` | |
 | `*T`, `*mut T` | `&T` | link to the owner's target |
 | `*mut T` that is not frozen | `&mut T` | |
+| `[T; N]`, `[T]` (a place or a temporary value) | `[]T` | slice of all elements, the same borrow as `&a`; a `[]mut T` needs `&mut a` (see [Whole arrays as slices](#whole-arrays-as-slices)) |
 | `&[T; N]`, `&[T]` | `[]T` | slice of all elements of the linked array or buffer |
 | `&[T; N]`, `&[T]`, string literals | `&[]T` | a link to the slice of all elements, stored in a temporary (*since 0.0.14*); `&e` with such an `e` links to the slice too |
 | `&mut [T; N]`, `&mut [T]` | `[]mut T` (or `[]T`) | |
@@ -64,13 +65,14 @@ elements, so `m.get("key")` needs no explicit slice.
 &Point r = new Point(1, 2) // the owner is stored in a temporary that lives as long as r
 ```
 
-### No implicit slice of a whole array
+### Whole arrays as slices
 
-*Since 0.0.9-preview* (breaking). An array `[T; N]` or a growable array `[T]` does not convert to a slice by
-itself: a function that takes a slice borrows the whole list only through an explicit link, `&a` for a `[]T` and
-`&mut a` for a `[]mut T`. The borrow is then visible where the list is passed, like every other link. Range indexing
-(`a[..]`, `a[lo..hi]`) still yields a slice without `&`, an owner still converts to a link to its target, and an
-array still converts to a new growable array (a copy or move, not a borrow).
+An array `[T; N]` or a growable array `[T]` converts implicitly to a shared slice `[]T` of all its elements, whether
+it is a place (`total(week)`) or a temporary value (`Url::parse(f"{scheme}:{rest}".to_str())`). The conversion is
+the same borrow as an explicit `&week`, which stays valid: the slice protects the list until its last use, and a
+temporary lives until the end of the statement, as for `&`. A mutable slice `[]mut T` of a whole list is written
+`&mut a`, so that a change of the elements is visible where the list is passed. Range indexing (`a[..]`,
+`a[lo..hi]`) yields a slice of either kind without `&`.
 
 ```oof
 u32 total([]u32 xs) { mut s := 0u32; for x in xs { s += x }; s }
@@ -78,44 +80,41 @@ u0 zero([]mut u32 xs) { for i in 0..xs.len { xs[i] = 0 } }
 
 u8 main() {
     mut [u32; 4] week = [3, 1, 4, 1]
-    n := total(&week)       // `total(week)` is an error
-    zero(&mut week)
+    n := total(week)        // the same as `total(&week)`
+    zero(&mut week)         // `zero(week)` is an error
     t := total(week[1..])   // a range index is a slice already
     (n + t) as u8
 }
 ```
 
-Passing the list itself is an error that names the slice type, the parameter and the fix:
+Passing the list itself for a `[]mut T` is an error that names the slice type, the parameter and the fix:
 
 ```text
-Error: expected a slice `[]u32`, found the array `[u32; 4]`
-   ╭─[ main.oof:6:16 ]
+Error: expected a mutable slice `[]mut u32`, found the array `[u32; 4]`
+   ╭─[ main.oof:7:10 ]
    │
- 1 │ u32 total([]u32 xs) { mut s := 0u32; for x in xs { s += x }; s }
-   │           ────┬───
-   │               ╰───── parameter `xs` is declared here with type `[]u32`
+ 2 │ u0 zero([]mut u32 xs) { for i in 0..xs.len { xs[i] = 0 } }
+   │         ──────┬─────
+   │               ╰─────── parameter `xs` is declared here with type `[]mut u32`
    │
- 6 │     n := total(week)
-   │                ──┬─
-   │                  ╰─── this is the whole array `[u32; 4]`, not a slice of it
+ 7 │     zero(week)
+   │          ──┬─
+   │            ╰─── this is the whole array `[u32; 4]`, not a mutable slice of it
    │
-   │ Help: write `&week`
+   │ Help: write `&mut week`
    │
-   │ Note: a whole array is passed as a slice by linking to it: the borrow is written where the array is passed (`&a`, or `&mut a` for a `[]mut T`); since 0.0.9 an array or growable array no longer converts to a slice implicitly
+   │ Note: a whole array is passed as a mutable slice only with `&mut`, so that a change of its elements is visible where the array is passed; a shared slice `[]T` takes it without `&`
 ───╯
 ```
 
-The fix is also a quick fix in the editor.
+The fix is also a quick fix in the editor. The same holds for the `@implicit` `ext` types of a slice:
+`Path p = name` for a `[char] name`.
 
-The same holds for the `@implicit` `ext` types of a slice: `Path p = &name` for a `[char] name`. A string literal is
-not affected: it is a link `&[char; N]` to static storage already, so it converts to `[]char` (and `Path`) as
-before; so does an f-string, whose text is a temporary of the statement. The compiler itself still views whole lists
-as slices where it lowers a construct to a call taking one: comparisons of sequences (`a == b`), `x in a`, and
-holes of f-strings.
-
-Rationale: borrows should be visible where they are created. An owner converting to a link and a range index are
-written at the place they borrow; a whole list passed as `total(week)` looked like a copy or a move but was a borrow
-that protects `week` until the call returns (D-2026-12-11c).
+History: from 0.0.9-preview until D-2026-12-22q, a whole list needed `&` for a shared slice too (D-2026-12-11c);
+code written with `&a` stays valid. Rationale for the return: a temporary list passed to a slice parameter (the
+text of `.to_str()`, a function's result) needed `&` before a long expression, which hid what the call passes, while
+a shared borrow changes nothing the caller can observe during the call. A mutable slice can change the elements,
+so that borrow stays written at the call.
 
 ### Growable arrays
 

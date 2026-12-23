@@ -43,9 +43,9 @@ is a transfer in the sense of [Copy, move and clone](../ownership/copy-move.md):
 - **move**: if the parameter type is a move type, a place used as argument is moved-out (an optional place becomes
   `none`); the callee becomes responsible for destroying the value.
 - **link**: if the parameter type is a link `&T` / `&mut T` (or a slice link), the argument is a link value, created
-  explicitly with `&` / `&mut` or by an implicit conversion (an owner `*T` converts to a link to its target, a
-  link `&a` to an array or growable array to a slice). A whole array or growable array is passed as a slice only
-  with `&a` / `&mut a` (*since 0.0.9-preview*); a range index `a[lo..hi]` is a slice already. The link is copied into the parameter; it protects its
+  explicitly with `&` / `&mut` or by an implicit conversion (an owner `*T` converts to a link to its target, an
+  array or growable array, or a link `&a` to one, to a slice). A whole array or growable array is passed as a mutable
+  slice only with `&mut a`; a range index `a[lo..hi]` is a slice already. The link is copied into the parameter; it protects its
   target like any other link until the call returns (see [Lifetime protection](../hbc/lifetime.md)). Passing a link
   does not reserve access to the target: the callee and the caller's other links access it one access at a time
   (see [Links and views](../hbc/links-views.md)).

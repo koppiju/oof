@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Pass arrays to slice parameters without `&` again (D-2026-12-22q): an array `[T; N]` or a growable array `[T]`,
+  a place or a temporary value, converts implicitly to a shared slice `[]T` once more, so `total(week)` and
+  `Url::parse(f"{scheme}:{rest}".to_str())` compile without `&`. The conversion is the same borrow as `&a`, which
+  stays valid (code migrated to `&a` needs no change), and the report lists the same checks for both. A mutable
+  slice `[]mut T` still needs `&mut a`; passing the list itself is an error whose fix writes the `&mut`.
 - Formatting in oof (D-2026-12-22j, 0.0.21 preview): the runtime module `rt.fmt` writes integers in every radix,
   `bool`, `char` and strings padded to a format specification, exported as `oofrt_fmt_*` (floats stay in C). A
   differential test compares it with the C version on 4008 values and specifications.

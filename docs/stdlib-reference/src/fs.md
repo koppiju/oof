@@ -12,8 +12,8 @@ use std.fs::{ File, Path }   // File::open, File::create, File::append; the path
 ```
 
 Paths are byte strings with `/` as separator (POSIX), passed to the system unchanged. String literals, slices
-`[]char` and links to growable arrays `&[char]` convert to `Path` implicitly, without a copy: `File::open("notes.txt")`,
-`Path p = &name` (a growable array is borrowed with `&`, *since 0.0.9-preview*). A method call does not convert its receiver, so the methods of `Path` are called on a `Path`
+`[]char` and growable arrays `[char]` convert to `Path` implicitly, without a copy: `File::open("notes.txt")`,
+`Path p = name`. A method call does not convert its receiver, so the methods of `Path` are called on a `Path`
 value: declare one (`Path p = "notes.txt"`), then type `p.` to see everything a path can do, or convert in place
 with `as`: `("a/b" as Path).parent()`. The error for `"a/b".parent()` says so.
 
@@ -265,10 +265,9 @@ pub char SEPARATOR = '/'
 ```
 
 `Path` is a borrowed path: a `[]char` of its own type ([`ext`](../../language-reference/book/items/ext.html)). It
-converts implicitly to and from `[]char`, and string literals and links `&s` to growable arrays `[char]` convert to
-it as well, without a copy. A `Path` is a view: it lives as long as the text it was made from. The methods that build a new
-path (`join`) return an owned `[char]`, which is borrowed as a `Path` with `&` where one is needed
-(`&dir.join("a.txt")`); the methods that take a
+converts implicitly to and from `[]char`, and string literals and growable arrays `[char]` convert to it as well,
+without a copy. A `Path` is a view: it lives as long as the text it was made from. The methods that build a new
+path (`join`) return an owned `[char]`, which converts back to `Path` where one is needed; the methods that take a
 part of a path (`parent`, `file_name`, `extension`) return a slice of it.
 
 | Item | Description |
