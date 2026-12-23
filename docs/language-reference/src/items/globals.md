@@ -93,7 +93,8 @@ array lengths. A constant expression is one of:
   resulting type has no destructor and contains no owner,
 - a block `{ c }` containing only a constant expression.
 
-Function calls (other than the constructors above), `new`, lambdas, reads of mutable or `@tls` globals and of globals
+Function calls (other than the constructors above; *since 0.0.17* calls with constant arguments are
+[evaluated at compile time](#compile-time-evaluation)), `new`, lambdas, reads of mutable or `@tls` globals and of globals
 with run-time initializers, and `unsafe` are not constant expressions: an initializer containing them is a run-time
 initializer. Array lengths and enum discriminants must be constant expressions. An integer overflow, a division by
 zero, or an out-of-range conversion of a literal during evaluation of a constant expression is a compile error.
@@ -107,6 +108,61 @@ u32 C = D
 u32 D = C           // error: cyclic initialization of `C` and `D`
 u32 E = compute()   // ok since 0.0.6: a run-time initializer
 ```
+
+## Compile-time evaluation
+
+*Since 0.0.17, preview* (D238). Where a constant is needed, a call with constant arguments is evaluated by the
+compiler: in an array length or repetition count (`[T; f(3)]`, `[0; f(3)]`), in a value given for a const parameter
+(`Matrix[f64, size(2)]`, `Ring[square(2)](..)`), and in the initializer of an immutable global of an integer type
+or `char`. There is no keyword at the call: the function is an ordinary function, run by the compiler's MIR
+interpreter on the code the native build would run (same layouts, same checked arithmetic).
+
+```oof
+usize next_prime(usize from) { .. }
+
+@const
+usize TABLE_SIZE = next_prime(1000)    // computed while compiling: 1009
+struct Table([u32; TABLE_SIZE] slots)  // a length computed from it
+struct Grid([u8; square(3)] cells)     // a length computed by a call
+u32 SMALL = square(7) as u32           // no `@const`: computed while compiling because it can be
+
+assert(TABLE_SIZE > 1000)              // a static assertion
+```
+
+**Const-evaluable functions.** A function runs at compile time unless it, or a function it calls, calls a function
+declared in an `extern` block of the program, contains `unsafe` code of the program, uses shared storage (`lock`
+blocks, `sync` globals) or tasks, or reads a global that is mutable, `@tls`, or initialized at run time. The library's
+own code is trusted, but has no input and output at compile time: printing, reading input, files and the network stop
+the evaluation. The evaluation is deterministic and runs at most 10,000,000 steps (MIR statements); a computation
+that needs more is stopped with an error ("the computation may not terminate").
+
+**`@const`.** On an immutable global, `@const` requires the value to be computed at compile time: if it cannot be,
+the error says why and labels the code that prevents it (the `extern` call, the global read, the panic, the step
+limit). Without `@const`, a global whose initializer cannot be computed is initialized at run time as before. In
+0.0.17 the values computed for globals are integers and `char`s (a `@const` global of another type is an error);
+array lengths and const arguments are integers.
+
+**Static assertions.** `assert(cond)` between the items of a module is checked while compiling: `cond` is a `u1`
+expression evaluated like the values above, and the program is rejected if it is false ("static assertion
+failed"). `assert` is no keyword: inside functions there is no `assert` (use `assume` or `unreachable`).
+
+**Stages.** The compiler stays a pipeline of passes. Before type checking, it finds the expressions to compute and
+orders them by what their computations may use: an expression waits for every value computed in the items its
+functions refer to. The paths are resolved as the resolver resolves them; a method, whose type is not known before
+type checking, counts as every method of that name. Each *stage* type-checks, lowers and evaluates the
+functions of the ready expressions, with the values of the earlier stages; a value may thus depend on the type of a
+struct whose array length was computed in an earlier stage. Values that need each other are an error that labels
+every value of the cycle:
+
+```oof
+struct A([u8; b_size()] data)   // error: needs `B`, which contains the next value of the cycle
+struct B([u8; a_size()] data)   //        needs `A`
+usize a_size() { sizeof(A) }
+usize b_size() { sizeof(B) }
+```
+
+A length computed from the item's own const parameters (`[T; f(N)]`) is not evaluated: const parameters are only
+known per instance (D164).
 
 ## Run-time initializers
 

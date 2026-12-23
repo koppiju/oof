@@ -228,7 +228,9 @@ s := sum(&[1, 2, 3], 0)                       // `N` is inferred from the length
 `&[T; N]` gives `N = 3`. A const parameter that no argument determines must be given explicitly ("cannot infer the
 argument `N`"). A value given for a const parameter is a literal, a constant (an immutable global, `u16::BITS`), or
 arithmetic `+ - * / %` (and negation) of them and of the const parameters in scope: `[T; N + 1]`,
-`Buffer[u8, N * 2]`. Computing it with function calls is planned with compile-time evaluation (`@const`, 0.0.17).
+`Buffer[u8, N * 2]`. *Since 0.0.17 (preview)* it may also be a call with constant arguments, which the compiler
+[evaluates at compile time](../items/globals.md#compile-time-evaluation) (`Matrix[f64, size(2), 3]`); a call that
+names a const parameter is not evaluated (the parameter is only known per instance).
 Each argument must fit its parameter: a type for a type parameter, and for a const parameter a value of its kind that
 lies in the range of its type (`300` is no value of a `u8 N`).
 

@@ -97,6 +97,7 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@entry_hook` | function of a `sal` module | runs before `main` in programs that use the module (*since 0.0.8*) | [liboof](../stdlib/index.md#entry-hooks) |
 | `@noescape` | function of an `extern` block | uses its pointer arguments only during the call (*since 0.0.8*) | [`extern`](extern.md#noescape) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
+| `@const` | global variable | the value is computed at compile time, or the program is rejected with the reason (*since 0.0.17, preview*) | [Compile-time evaluation](globals.md#compile-time-evaluation) |
 | `@test` | function | marks a test, run by `oofc test` (*since 0.0.12, preview*) | [Functions](functions.md#test-functions) |
 | `@allow(name, ..)` | function, struct, enum, global variable, impl, module (`@!allow`) | silences the named warnings in the item (*since 0.0.12, preview*) | [Warnings](../../../compiler-reference/book/warnings.html) |
 | `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks; the arguments `bounds`, `arith`, `stack` and `all` add further categories of checks | [Static mode](../hbc/static-mode.md) |

@@ -67,7 +67,8 @@ the terminator may be omitted.
 See [Modules and items](../items/index.md) and its sections.
 
 ```text
-module          = { inner_attribute } { item } ;
+module          = { inner_attribute } { item | static_assert } ;
+static_assert   = "assert" "(" expr ")" ;                    // since 0.0.17: checked at compile time
 item            = { attribute } [ "pub" ] item_kind ;
 item_kind       = use_decl | ext_decl | struct_decl | enum_decl | union_enum_decl
                 | function_decl | global_decl | trait_decl | impl_decl | extern_block ;

@@ -8,6 +8,14 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Compile-time evaluation, `@const` (D238, *since 0.0.17, preview*): where a constant is needed, calls with constant
+  arguments are evaluated by the compiler on the MIR interpreter: array lengths and repetition counts (`[T; f(3)]`),
+  values given for const parameters (`Matrix[f64, size(2)]`) and initializers of immutable integer or `char` globals.
+  `@const` on a global requires it, with an error that says why a value cannot be computed (an `extern` call,
+  `unsafe`, shared storage or tasks, a global read that changes at run time, output, a panic, or the step limit of
+  10,000,000 steps) and labels the code; a module-level `assert(cond)` is a static assertion. The values are
+  computed in stages before type checking, ordered by what their computations may use, so a value may depend on a
+  type whose length was computed before; values that need each other are one error labelling the whole cycle.
 - The error about a private field, function or constructor used in a `@test` names the `@test(sut = ..)` that
   makes it visible (preview), e.g. `@test(sut = office::Office)`; outside of tests it does not.
 - Casts keep facts (*since 0.2.8*, preview): `d = x as T` of integers is `x` where every value `x` may have fits
