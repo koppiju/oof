@@ -277,6 +277,19 @@ fn only_note(client: &mut Client, main: &str, text: &str, needle: &str) -> Strin
     d["message"].as_str().unwrap().to_string()
 }
 
+/// The check of an `assume` may panic like any other runtime check: the editor marks it, although the report lists
+/// it only with `--report=all` (D157).
+#[test]
+fn assumed_conditions_are_marked_as_runtime_checks() {
+    let main = uri(&workspace("assumed_check").join("main.oof"));
+    let mut client = Client::start();
+    let text = "pub f32 div(f32 a: a != 0, f32 b: b != 0) assume div != 0 {\n    a / b\n}\nu8 main() { 0 }\n";
+    client.open(&main, text);
+    let message = only_note(&mut client, &main, text, "div != 0");
+    assert_eq!(message, "runtime check S0001 in `div`: the program assumes `div != 0`, and checks it at run time");
+    client.shutdown();
+}
+
 /// An integer operation whose overflow is not proven gets a note with the hover of a remaining runtime check; with
 /// a test that bounds its operands, it has none.
 #[test]

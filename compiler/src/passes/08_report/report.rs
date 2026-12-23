@@ -71,8 +71,24 @@ type ItemEntries = BTreeMap<DefId, Vec<(SortKey, ReportEntry)>>;
 pub struct Contents {
     /// the operations the program writes explicitly (D141, D157; `--report=all`)
     pub explicit: bool,
+    /// the checks of `assume` (D157), also without `explicit`: the editor marks them like the other runtime checks,
+    /// since they may panic as well
+    pub assumptions: bool,
     /// the integer operations whose checks remain (D-2026-12-17a; left out by `--no-arith-report`)
     pub arithmetic: bool,
+}
+
+impl Contents {
+    /// Whether the report leaves out the operation `e`, which the program may write itself.
+    fn hides(self, e: &Classified) -> bool {
+        !self.explicit && written(e) && !(self.assumptions && assumed(e))
+    }
+
+    /// Whether the remaining operation `e` has an entry of its own: not the tests of an `assume`, which are part of
+    /// its check, and not one the report leaves out ([`Contents::hides`]).
+    fn lists(self, e: &Classified) -> bool {
+        !matches!(e.info.role, SiteRole::AssumedTest(_)) && !self.hides(e)
+    }
 }
 
 /// An `unsafe` context: an entry of kind *unsafe* that does not come from the instrumentation table.
@@ -106,7 +122,7 @@ pub fn build(
         locks: Some(table.locks).filter(|l| explicit && l.blocks > 0),
         ..Default::default()
     };
-    add_table_entries(program, &graph, table, explicit, &mut summary, &mut items);
+    add_table_entries(program, &graph, table, contents, &mut summary, &mut items);
     let unsafe_entry = SourceKind {
         code: 'U',
         kind: EntryKind::Unsafe,
@@ -141,21 +157,21 @@ pub fn build(
     Report { items, summary, group_arithmetic, stack: None, locks, subsumed, solver_proven, error_releases }
 }
 
-/// Adds the listed operations of the instrumentation table `table` to `items` and counts them in `summary`;
-/// `explicit`: the operations the program writes itself are listed too (`--report=all`).
+/// Adds the operations of the instrumentation table `table` that `contents` lists to `items` and counts them in
+/// `summary`.
 fn add_table_entries(
     program: &Program,
     graph: &CallGraph,
     table: &InstrTable,
-    explicit: bool,
+    contents: Contents,
     summary: &mut ReportSummary,
     items: &mut ItemEntries,
 ) {
-    let readers_of = Readers::new(table, explicit);
+    let readers_of = Readers::new(table, contents);
     let registrations = Registrations::new(table);
     for e in &table.entries {
         // operations the program writes itself (D141, D157) are neither listed nor counted, unless asked for
-        if !explicit && written(e) {
+        if contents.hides(e) {
             summary.instrumented -= 1;
             summary.explicit_bookkeeping += usize::from(hidden_bookkeeping(table, e));
             continue;
@@ -175,7 +191,7 @@ fn add_table_entries(
             summary.explicit_bookkeeping += usize::from(hidden_bookkeeping(table, e));
             continue;
         }
-        if !listed(e, explicit) {
+        if !contents.lists(e) {
             continue;
         }
         let entry = table_entry(program, graph, &registrations, e, &readers);
@@ -446,22 +462,21 @@ fn hidden_bookkeeping(table: &InstrTable, e: &Classified) -> bool {
     !e.erased() && !table.disabled.contains(&e.info.id) && entry_kind(e.info.id.kind) == EntryKind::Bookkeeping
 }
 
-/// Whether the remaining operation `e` has an entry of its own: not the tests of an `assume`, which are part of its
-/// check, and the operations the program writes itself ([`written`]) only with `explicit`.
-fn listed(e: &Classified, explicit: bool) -> bool {
-    !matches!(e.info.role, SiteRole::AssumedTest(_)) && (explicit || !written(e))
+/// Whether `e` belongs to an `assume`: its check or a test in its condition.
+fn assumed(e: &Classified) -> bool {
+    matches!(e.info.role, SiteRole::AssumedTest(_)) || e.info.id.kind == RtKind::Assumption
 }
 
 /// The reported operations that read at run time what a bookkeeping operation maintains (D133).
 struct Readers<'t> {
     by_id: FxHashMap<InstrId, &'t Classified>,
-    explicit: bool,
+    contents: Contents,
     mode: HbcMode,
 }
 
 impl<'t> Readers<'t> {
-    fn new(table: &'t InstrTable, explicit: bool) -> Readers<'t> {
-        Readers { by_id: table.entries.iter().map(|e| (e.info.id, e)).collect(), explicit, mode: table.mode }
+    fn new(table: &'t InstrTable, contents: Contents) -> Readers<'t> {
+        Readers { by_id: table.entries.iter().map(|e| (e.info.id, e)).collect(), contents, mode: table.mode }
     }
 
     /// The reported operations among the observers of `e` (the checks and tests the analysis found to read what `e`
@@ -480,11 +495,11 @@ impl<'t> Readers<'t> {
                 if c.erased() {
                     break;
                 }
-                if !self.explicit && written(c) {
+                if self.contents.hides(c) {
                     unlisted_reader = true;
                     break;
                 }
-                if listed(c, self.explicit) {
+                if self.contents.lists(c) {
                     if !out.contains(&c.info.id) {
                         out.push(c.info.id);
                     }

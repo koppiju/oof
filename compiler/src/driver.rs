@@ -467,7 +467,11 @@ fn emit(
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
     let mut report = timing::time("report", || {
-        let contents = report::Contents { explicit: options.report_explicit, arithmetic: !options.no_arith_report };
+        let contents = report::Contents {
+            explicit: options.report_explicit,
+            assumptions: false,
+            arithmetic: !options.no_arith_report,
+        };
         let mut report = report::build(program, typed, hbc, &mir.bodies, contents);
         report.error_releases = report::error_releases(program, &mir.error_releases);
         // without an executable the stack plan is that of the default toolchain ([`Options::binary`])

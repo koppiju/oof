@@ -252,8 +252,9 @@ impl BackEndInput {
         let BackEndInput { index, mut program, typed, diags } = self;
         match driver::back_end(&mut program, typed, diags, Options::default()) {
             Ok(BackEnd { typed, mir, hbc, impure, warnings }) => {
-                // the arithmetic checks are entries of the report like the others (D-2026-12-17d)
-                let contents = report::Contents { explicit: false, arithmetic: true };
+                // the arithmetic checks are entries of the report like the others (D-2026-12-17d), and so are the
+                // checks of `assume`, which may panic like any other check
+                let contents = report::Contents { explicit: false, assumptions: true, arithmetic: true };
                 let report = report::build(&program, &typed, &hbc, &mir.bodies, contents);
                 let mut residual = report::residual_diags(&report);
                 residual.extend(report::checked_operations::slice_notes(&program, &typed, &mir.bodies, &hbc));

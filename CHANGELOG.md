@@ -14,6 +14,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   hold``, *for a = 1e-45, b = 2.0 (allowed by the preconditions) the result is 0.0*. Special values are tried first,
   which keeps the search cheap even for an `f64` division. Every error of such a condition also gets a note that
   float arithmetic rounds and that float conditions are never proven from arithmetic. Proofs still never use floats.
+- Assumed conditions in the editor (0.2.8 preview): the check of an `assume` (a statement or a postcondition
+  `assume c`) is marked like any other runtime check, as an information note at the condition (``runtime check S0001
+  in `div`: the program assumes `div != 0`, and checks it at run time``). It may panic, but the report lists it only
+  with `--report=all` (D157), and the editor showed the report's default contents; it now adds these checks.
 - `poof run` and `poof build` summarize the runtime checks (D-2026-12-22m, 0.0.22 preview): after a build, one
   line counts the checks per category with the change since the last build of the mode (`runtime checks: 2 (2
   bounds); +1 / -0 since the last build`), followed by the checks that are new, with location and reason, on

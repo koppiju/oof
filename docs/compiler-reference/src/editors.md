@@ -21,6 +21,10 @@ While you type, the server checks the open files, including changes that are not
   checks; this is the editor view of driving a program to [static mode](../../language-reference/book/hbc/static-mode.html).
 
 Bookkeeping and blocking operations that remain are shown the same way; entries of `unsafe` contexts are not shown.
+*Since 0.2.8 (preview)* the check of an [`assume`](../../language-reference/book/hbc/assume.html) is shown the same
+way (``runtime check S0001 in `div`: the program assumes `div != 0`, and checks it at run time``), although the
+report lists it only with `--report=all`: it panics like any other check. The other operations the program writes
+itself (the locks and views of `lock` blocks) are not shown.
 An [`unreachable`](../../language-reference/book/expr/control-flow.html#unreachable) that the compiler cannot prove
 is such an entry too (check `N`, *since 0.0.12, preview*): an information note at the expression, whose hover says
 how to make the claim provable; a proven one shows nothing.

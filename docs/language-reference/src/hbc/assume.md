@@ -230,7 +230,8 @@ if empty(&tt) {
 `--no-empty-slots` (compiler reference) turns the type rule and these summaries off, for measurements.
 
 The check behind the predicate runs once, at the `assume`; the later checks it proves disappear from the report (and
-the `assume` itself is listed only with `--report=all`). An
+the `assume` itself is listed only with `--report=all`; the editor marks it like any other runtime check,
+*since 0.2.8, preview*). An
 `assume` moved before a loop thus replaces one check per iteration by one check per loop.
 
 Facts are tracked through branches directly on a predicate (`if unlinked(x) { .. }`, `assume unlinked(x)`); a
