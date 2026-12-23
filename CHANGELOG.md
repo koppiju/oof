@@ -8,6 +8,14 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Indexing traits (D-2026-12-21h, preview): `x[k]` on a user type is `*x.index(k)` of the prelude's generic trait
+  `Index[K, V]`, and `*x.index_mut(k)` of `IndexMut[K, V]` where the element is changed (assignments, compound
+  assignments, `&mut x[k]`, `mut.` methods, nested `m[a][b] = v`). A type may implement `Index` for several key
+  types; the key's type selects the impl. The calls return links and are analysed like any method returning a link
+  into its receiver, with the index expression named in the report; arrays, growable arrays and slices keep their
+  built-in indexing. `Map` (`m[&k]`) and `Deque` (`q[i]`) implement both traits. Changing `x[k]` of a type without
+  `IndexMut` is an error that labels the `Index` impl and shows the missing one. The error for moving a value out
+  of a temporary place names it as "a temporary value" instead of `` `*a temporary` ``.
 - Float counterexamples (0.2.8 preview): an unproven condition that compares floats is searched for inputs that
   break it like an integer one, with the IEEE 754 semantics of floats (rounding, underflow to 0, overflow to infinity,
   infinities and NaN), and the error shows them exactly and briefly: ``the postcondition `div != 0` of `div` does not

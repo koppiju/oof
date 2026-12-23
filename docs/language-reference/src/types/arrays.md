@@ -28,6 +28,9 @@ the [empty list](#the-empty-list) `[]` converts to.
 `a[i]` denotes the `i`-th element of `a` (`i` of type `usize`, untyped literals adapt). The expression is a *place*:
 it can be read, assigned, and linked to (`&a[i]`, `&mut a[i]`).
 
+Other types can be indexed by implementing the [indexing traits](../items/traits.md#indexing-traits) `Index` and
+`IndexMut` (*preview*): `m[k]` is then the element their methods link to.
+
 A raw pointer can be indexed too, but `p[i]` is an address, not a place: see
 [raw pointer arithmetic](../expr/operators.md#arithmetic-operators) (*since 0.0.7*).
 

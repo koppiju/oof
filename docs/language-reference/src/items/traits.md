@@ -544,6 +544,60 @@ also provides the generic functions `max` and `min`.
 parameter that is compared with `<` and with `==` names both bounds, `T: Ord + Eq` (the error for `==` on a `T: Ord`
 proposes to add `Eq` there). This keeps every operation of generic code visible in its bounds.
 
+## Indexing traits
+
+*Preview* (D-2026-12-21h). The generic traits `Index` and `IndexMut` of the prelude give `x[k]` its meaning for
+types that are not arrays, growable arrays or slices (those keep their built-in indexing and its
+[bounds checks](../types/arrays.md#indexing)):
+
+```oof
+pub trait Index[K, V] {
+    &V .index(K key)
+}
+
+pub trait IndexMut[K, V] {
+    &mut V mut.index_mut(K key)
+}
+```
+
+1. `x[k]` on a value of a type that implements `Index[K, V]` is the place `*x.index(k)`: it has type `V`, can be read
+   (copied, if `V` is a copy type), linked to (`&x[k]`) and indexed or accessed further (`x[k][j]`, `x[k].f`).
+2. Where the place is changed, `x[k]` is `*x.index_mut(k)` instead: assignments and compound assignments
+   (`x[k] = v`, `x[k] += 1`), `&mut x[k]`, `lock x[k] as mut v`, a `mut.` method called on it, and a change of a
+   part of it (`x[k].f = v`, `x[k][j] = v`). `x` must then be a mutable place itself; in `m[a][b] = v` both indexes go
+   through `IndexMut`. A type with `Index` but without the matching `IndexMut[K, V]` is an error there, which
+   labels the `Index` impl and shows the missing impl. A type that implements only `IndexMut` is indexed through it
+   everywhere, so even reading `x[k]` needs a mutable `x`.
+3. A type may implement `Index` for several key types (a matrix by `(usize, usize)` for a cell and by `usize` for a
+   row). With one impl the key converts to its `K` like an argument (`m[3]` with `K = u64`); with several, the impl
+   is the one whose `K` is the type of the key, without conversions (`m[1usize]`); an untyped literal that fits
+   several key types is an error that names them.
+4. `index` and `index_mut` are ordinary trait members that return a link into `this`: hybrid borrow checking
+   treats `x[k]` exactly like the call `x.index(k)`. A link to the element held across a change of `x` that may
+   relocate it is counted, and the check is listed in the [instrumentation report](../hbc/report.md) with the
+   index expression as the site that creates the link; uses that keep no link across such a change need no check.
+   Whether an element exists is the impl's business: the impls of the library panic where there is none (an index
+   past the end, a missing key).
+
+```oof
+struct Matrix([f64] cells, usize cols)
+
+impl Index[(usize, usize), f64] for Matrix {
+    &f64 .index((usize, usize) at) { &this.cells[at.0 * this.cols + at.1] }
+}
+
+impl IndexMut[(usize, usize), f64] for Matrix {
+    &mut f64 mut.index_mut((usize, usize) at) { &mut this.cells[at.0 * this.cols + at.1] }
+}
+
+mut m := Matrix([1.0, 2.0, 3.0, 4.0], 2)
+m[(1, 0)] += 0.5            // m.index_mut((1, 0))
+io::println(f"{m[(0, 1)]}") // m.index((0, 1))
+```
+
+The library implements both traits for `Map[K, V]` (`m[&k]`, a panic where the map has no entry for `k`; `get`
+returns `none` there) and `Deque[T]` (`q[i]`, counted from the front).
+
 ## The orphan rule
 
 To keep the program's set of trait impls consistent, an impl may only be written by one of the two parties that
