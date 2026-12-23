@@ -197,8 +197,7 @@ Why this is safe: a lent access concerns the root the lender's view is held on, 
 `lock` or arm view held on that root at the same time is compatible with the lender's: one that conflicts fails when
 it is registered (`a`). An exclusive lender therefore holds the root alone, and the links a shared lender lends are
 `&` links, which only read. What a lent access can still conflict with are the views of tasks; where those cannot
-be ruled out, the access keeps a check `A` that looks at them only (and at the lock state of `sync` storage, which an
-access through a link into it always holds, see below).
+be ruled out, the access keeps a check `A` that looks at them only.
 
 A function that is called with lent links by some calls and with other links by others keeps the checks of its
 accesses through the parameter, but they skip the views of `lock` blocks and match arms when the link is lent: the

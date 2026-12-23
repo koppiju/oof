@@ -446,11 +446,19 @@ fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
     files
 }
 
-/// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`) in both modes of hybrid
-/// borrow checking (only in the one its `//@ hbc` directive names, if any) and runs it. Returns the runs that fail
-/// otherwise than their `//@ panic` / `//@ exit` directives expect or whose stderr mentions `sanitizer`, or `None` if
-/// the C compiler cannot build with the sanitizer.
-fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(&str, &str)]) -> Option<Vec<String>> {
+/// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`, with the further
+/// arguments `build_args` and the environment `build_env` of the compiler, e.g. `--backend=c` and `CC`) in both modes of hybrid borrow checking (only in the one its `//@ hbc`
+/// directive names, if any) and runs it in the environment `run_env`. Returns the runs that fail otherwise than their
+/// `//@ panic` / `//@ exit` directives expect or whose stderr mentions `sanitizer`, or `None` if the C compiler cannot
+/// build with the sanitizer.
+fn sanitized_failures(
+    files: &[PathBuf],
+    cflags: &str,
+    sanitizer: &str,
+    build_args: &[&str],
+    build_env: &[(&str, &str)],
+    run_env: &[(&str, &str)],
+) -> Option<Vec<String>> {
     let out_dir = common::target_tmp().join(format!("programs-{}", sanitizer.to_lowercase()));
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut failures = Vec::new();
@@ -466,11 +474,13 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
             let exe = out_dir.join(format!("{name}.{mode}"));
             let built = common::command(env!("CARGO_BIN_EXE_oofc"))
                 .env("OOFC_CFLAGS", cflags)
+                .envs(build_env.iter().copied())
                 .arg("build")
                 .arg(f)
                 .arg("-o")
                 .arg(&exe)
                 .arg(format!("--hbc={mode}"))
+                .args(build_args)
                 .args(d.no_atomic_locks.then_some("--no-atomic-locks"))
                 .args(d.no_object_invariants.then_some("--no-object-invariants"))
                 .output()
@@ -481,7 +491,7 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
             }
             let cwd = ScratchDir::for_run(&exe);
             let run =
-                common::command(&exe).current_dir(&cwd.0).envs(env.iter().copied()).output().expect("run the program");
+                common::command(&exe).current_dir(&cwd.0).envs(run_env.iter().copied()).output().expect("run the program");
             let stderr = String::from_utf8_lossy(&run.stderr);
             // a program that is expected to panic or to exit with a status fails as expected
             let expected = match &d.panic {
@@ -503,9 +513,35 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
 fn concurrent_programs_are_race_free() {
     let concurrent = |src: &str| src.split(|c: char| !c.is_alphanumeric()).any(|w| w == "sync" || w == "spawn");
     let files = run_programs_where(|_, src| concurrent(src));
-    if let Some(failures) = sanitized_failures(&files, "-fsanitize=thread -g", "ThreadSanitizer", &[]) {
+    if let Some(failures) = sanitized_failures(&files, "-fsanitize=thread -g", "ThreadSanitizer", &[], &[], &[]) {
         assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));
     }
+}
+
+/// The routine ThreadSanitizer run (D-2026-12-21g): every `//@ run` program that starts threads or takes locks — the
+/// `concurrency_*` programs and every program mentioning `sync`, `spawn`, `context`, `lock`, `thread` or a task —
+/// built with the C backend by clang with `-fsanitize=thread` in both modes of hybrid borrow checking, runs without a report. The
+/// runtime does not check the lock discipline of `sync` storage (the compiler enforces it statically), so this run
+/// is the dynamic oracle for it and for the runtime's own synchronization. Slow, hence ignored by `cargo test`; run
+/// it with `cargo test --release --test programs -- --ignored tsan` (needs clang; `OOF_TSAN_CC` names another C
+/// compiler). The reports go to the standard error stream of each run, which is checked; the runs work in
+/// directories under `TMPDIR`.
+#[test]
+#[ignore = "slow: the routine ThreadSanitizer run, see the compiler reference (Testing)"]
+fn tsan_concurrent_programs_with_clang() {
+    const WORDS: [&str; 7] = ["sync", "spawn", "context", "lock", "thread", "task", "Task"];
+    let files = run_programs_where(|p, src| {
+        p.file_stem().is_some_and(|s| s.to_string_lossy().starts_with("concurrency_"))
+            || src.split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w))
+    });
+    let cc = std::env::var("OOF_TSAN_CC").unwrap_or_else(|_| "clang".into());
+    // a report fails the run itself as well (exit status 66), also in programs that are expected to panic
+    let run_env = [("TSAN_OPTIONS", "halt_on_error=1 second_deadlock_stack=1")];
+    let (flags, sanitizer) = ("-fsanitize=thread -g", "ThreadSanitizer");
+    let failures = sanitized_failures(&files, flags, sanitizer, &["--backend=c"], &[("CC", &cc)], &run_env)
+        .unwrap_or_else(|| panic!("`{cc}` cannot build with ThreadSanitizer"));
+    eprintln!("ThreadSanitizer ({cc}): {} programs, {} failing runs", files.len(), failures.len());
+    assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));
 }
 
 /// The temporary text of f-strings converted to slices and links (`implicit_fstring_*` programs) is destroyed:
@@ -533,7 +569,7 @@ fn optional_operators_are_leak_free() {
 /// asserts that they run without reports. Does nothing if the C compiler cannot build with AddressSanitizer.
 fn assert_leak_free(files: &[PathBuf]) {
     let env = [("ASAN_OPTIONS", if cfg!(target_os = "macos") { "" } else { "detect_leaks=1" })];
-    if let Some(failures) = sanitized_failures(files, "-fsanitize=address -g", "Sanitizer", &env) {
+    if let Some(failures) = sanitized_failures(files, "-fsanitize=address -g", "Sanitizer", &[], &[], &env) {
         assert!(failures.is_empty(), "leaks or failures:\n{}", failures.join("\n"));
     }
 }
@@ -548,7 +584,7 @@ fn raw_memory_programs_are_asan_clean() {
     let files = run_programs_where(|_, src| src.contains("malloc(") || src.contains("use cix.mem"));
     // leak detection is off: programs may keep raw blocks on purpose (macOS has no LeakSanitizer anyway)
     let env = [("ASAN_OPTIONS", "detect_leaks=0")];
-    if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "AddressSanitizer", &env) {
+    if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "AddressSanitizer", &[], &[], &env) {
         assert!(failures.is_empty(), "memory errors or failures:\n{}", failures.join("\n"));
     }
 }

@@ -567,27 +567,18 @@ static const char *oofrt_update_views(oofrt_header *root, bool atomic, oofrt_vie
     }
 }
 
-/* the number of inner write locks (D142) the running thread holds */
-static OOFPORT_TLS uint32_t oofrt_inner_writes;
-
+/* The thread half of shared-mutable (`sync`) storage is its lock, which is not checked here: every access to such
+ * storage holds the lock, which the compiler enforces in every mode (D-2026-12-21g; book: `concurrency.md`, "No
+ * checks for the lock"). */
 const char *oofrt_access_conflict(int64_t views, bool write) {
     int32_t lock = oofrt_lock_views(views), thread = oofrt_thread_views(views);
     if (lock != 0 && (write || lock == OOFRT_EXCLUSIVE)) {
         return "access conflicts with a held view";
     }
     if (thread >= OOFRT_SMU) {
-        if (thread & OOFRT_SMU_WRITER) {
-            if ((uint32_t)(thread & OOFRT_SMU_COUNT) != oofrt_thread_id()) {
-                return "access to `sync` storage locked by another thread";
-            }
-        } else if ((thread & OOFRT_SMU_COUNT) == 0) {
-            return "access to `sync` storage outside of a `lock` block";
-        } else if (write && !((thread & OOFRT_SMU_FRAME) && oofrt_inner_writes)) {
-            /* under a frame lock (D142) a thread writes inside the places it holds inner write locks on: links
-             * taken through their bindings cannot outlive the blocks */
-            return "write to `sync` storage that is only locked for reading";
-        }
-    } else if (thread < 0) {
+        return NULL;
+    }
+    if (thread < 0) {
         if ((uint32_t)-thread != oofrt_thread_id()) {
             return "access conflicts with the exclusive view of a running task";
         }
@@ -780,7 +771,7 @@ void oofrt_check_distinct_locks(oofrt_header *a, oofrt_header *b, const oofrt_si
 /* Fair reader-writer locks of shared-mutable roots (D183; the abstract protocol is proven in the concurrency
  * mechanisation of the research repository, `FairLock`: exclusion, no overtaking, every waiting thread gets the lock
  * after a bounded number of releases). The lock is the thread half of the root's view word: OOFRT_SMU, then either
- * OOFRT_SMU_WRITER plus the writer's id or the number of readers, and OOFRT_SMU_PARKED while threads wait.
+ * OOFRT_SMU_WRITER or the number of readers, and OOFRT_SMU_PARKED while threads wait.
  *
  * - Fast paths, one compare-and-swap: a thread takes the lock if nobody waits and the lock is compatible; a holder
  *   gives it up if nobody waits, or if it is a reader and other readers remain.
@@ -815,11 +806,11 @@ static bool oofrt_lock_free_for(int32_t held, oofrt_lock_mode mode) {
     }
 }
 
-/* the thread half of a lock in the state `held` after the thread `tid` took it in the mode `mode` */
-static int32_t oofrt_lock_taken(int32_t held, oofrt_lock_mode mode, uint32_t tid) {
+/* the thread half of a lock in the state `held` after a thread took it in the mode `mode` */
+static int32_t oofrt_lock_taken(int32_t held, oofrt_lock_mode mode) {
     switch (mode) {
     case OOFRT_LOCK_WRITE:
-        return OOFRT_SMU | OOFRT_SMU_WRITER | (int32_t)tid;
+        return OOFRT_SMU | OOFRT_SMU_WRITER;
     case OOFRT_LOCK_FRAME:
         return (held + 1) | OOFRT_SMU_FRAME;
     default:
@@ -852,7 +843,6 @@ static bool oofrt_lock_update(oofrt_header *root, int64_t *old, int32_t thread) 
 typedef struct oofrt_lock_waiter {
     oofrt_header *root;
     oofrt_lock_mode mode;
-    uint32_t tid;
     /* 0 while waiting, 1 once the lock has been handed over */
     uint32_t granted;
     struct oofrt_lock_waiter *next;
@@ -894,7 +884,7 @@ static void oofrt_hand_over(oofrt_lock_bucket *b, oofrt_header *root, oofrt_give
                 continue;
             }
             if (!rest && oofrt_lock_free_for(held, w->mode)) {
-                held = oofrt_lock_taken(held, w->mode, w->tid);
+                held = oofrt_lock_taken(held, w->mode);
                 take++;
             } else {
                 rest = true;
@@ -932,7 +922,6 @@ static void oofrt_hand_over(oofrt_lock_bucket *b, oofrt_header *root, oofrt_give
 #define OOFRT_LOCK_SPINS 64
 
 static void oofrt_acquire(oofrt_header *root, oofrt_lock_mode mode) {
-    uint32_t tid = oofrt_thread_id();
     int64_t old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_RELAXED);
     for (unsigned spins = 0; spins < OOFRT_LOCK_SPINS; spins++) {
         int32_t held = oofrt_thread_views(old);
@@ -940,7 +929,7 @@ static void oofrt_acquire(oofrt_header *root, oofrt_lock_mode mode) {
             break; /* threads wait already: queue behind them */
         }
         if (oofrt_lock_free_for(held, mode)) {
-            if (oofrt_lock_update(root, &old, oofrt_lock_taken(held, mode, tid))) {
+            if (oofrt_lock_update(root, &old, oofrt_lock_taken(held, mode))) {
                 return;
             }
         } else {
@@ -948,14 +937,14 @@ static void oofrt_acquire(oofrt_header *root, oofrt_lock_mode mode) {
         }
     }
     oofrt_lock_bucket *b = oofrt_lock_bucket_of(root);
-    oofrt_lock_waiter me = {root, mode, tid, 0, NULL};
+    oofrt_lock_waiter me = {root, mode, 0, NULL};
     oofrt_mutex_lock(&b->mutex);
     old = __atomic_load_n(oofrt_views_of(root), __ATOMIC_ACQUIRE);
     for (;;) {
         int32_t held = oofrt_thread_views(old);
         if (!(held & OOFRT_SMU_PARKED) && oofrt_lock_free_for(held, mode)) {
             /* the lock became free and nobody waits: take it (the queue of the root is empty) */
-            if (oofrt_lock_update(root, &old, oofrt_lock_taken(held, mode, tid))) {
+            if (oofrt_lock_update(root, &old, oofrt_lock_taken(held, mode))) {
                 oofrt_mutex_unlock(&b->mutex);
                 return;
             }
@@ -1185,9 +1174,6 @@ static void oofrt_inner_add(oofrt_inner_stripe *s, const oofrt_inner_entry *e) {
         s->items = oofrt_check_oom(oofport_realloc(s->items, s->cap * sizeof *s->items));
     }
     s->items[s->len++] = *e;
-    if (e->mode == OOFRT_INNER_X) {
-        oofrt_inner_writes++;
-    }
 }
 
 static oofrt_inner_entry oofrt_inner_entry_of(const void *root, const void *addr, size_t size, uint32_t depth,
@@ -1248,9 +1234,7 @@ void oofrt_inner_exit(const void *root) {
     size_t kept = 0;
     for (size_t i = 0; i < s->len; i++) {
         oofrt_inner_entry *e = &s->items[i];
-        if (e->tid == tid && e->scope == oofrt_inner_scope && e->root == (uintptr_t)root) {
-            oofrt_inner_writes -= e->mode == OOFRT_INNER_X;
-        } else {
+        if (e->tid != tid || e->scope != oofrt_inner_scope || e->root != (uintptr_t)root) {
             s->items[kept++] = *e;
         }
     }

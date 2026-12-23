@@ -647,7 +647,9 @@ into it would still be used after the inner block has given up its lock. The bin
 x, b as mut y { ... }`) hold their storage together, so values move between them freely.
 
 **No checks for the lock.** *Preview.* Because of these rules, every access to `sync` storage holds its lock, and the
-compiler inserts no runtime check for it, also not with `--hbc=full`. Such storage can only be reached through the binding of a `lock` block on
+compiler inserts no runtime check for it, also not with `--hbc=full`; the runtime does not record which thread
+holds a lock either. (The compiler's concurrent test programs run under ThreadSanitizer instead, see [Testing the
+compiler](../../compiler-reference/book/testing.html).) Such storage can only be reached through the binding of a `lock` block on
 it (a `sync` place or an `&sync` link offers nothing else), and every link derived from the binding ends in the block,
 in the thread that holds the lock. So an access through such a link — in the block itself, or in a function it
 calls, which cannot keep the link — runs while the lock is held, whoever else calls that function. A read lock only
@@ -674,8 +676,9 @@ relocation check unless a link of the block itself is in the way
 (see [Storage locked for writing](hbc/lifetime.md#storage-locked-for-writing)).
 
 An access that may conflict with another view — a `lock` block on ordinary storage, a match arm that binds in place,
-a running task — keeps its check; the check also reads the lock state of `sync` storage, and the blocks on storage
-it may reach keep their locks (see [Locks that cost nothing](#locks-that-cost-nothing)).
+a running task — keeps its check, which looks at those views only: it never reads the lock state of `sync` storage,
+so the blocks on storage it may reach can still lose their locks (see [Locks that cost
+nothing](#locks-that-cost-nothing)).
 
 ### Targets are distinct
 
@@ -1068,10 +1071,9 @@ function — returned, stored, moved into another task — may run at any time, 
 its locks.
 
 The block itself stays what it is for the language: the deadlock rule (D45) and the access rules are decided on
-the blocks as written, whether or not they acquire something. Two things keep a lock although nothing contends:
-an [access check](hbc/runtime-checks.md) that remains for another view on storage the block may lock (the check
-also reads the lock state),
-and, only as a counter of held locks, a deadlock check that remains in the program.
+the blocks as written, whether or not they acquire something. A block whose locks are erased still counts as a held
+lock for a deadlock check that remains in the program (as a counter only, it acquires nothing). Access checks and
+view registrations never read the lock state, so they keep no lock.
 
 With `--report=all` the summary says how the blocks are lowered, and every block that still acquires a lock names
 a block it contends with:

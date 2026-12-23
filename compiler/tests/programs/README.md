@@ -29,7 +29,10 @@ have a `*_refuted.oof` twin with `//@ compile-fail`. The report of `dlist.oof` i
 
 The concurrent programs (`//@ run` programs that start contexts or use `sync` storage) are additionally built with ThreadSanitizer
 (`OOFC_CFLAGS=-fsanitize=thread`) in both modes and must run without race reports (test
-`concurrent_programs_are_race_free`, skipped if the C compiler cannot build with ThreadSanitizer).
+`concurrent_programs_are_race_free`, skipped if the C compiler cannot build with ThreadSanitizer). The routine,
+broader ThreadSanitizer run builds every program that starts threads or takes locks with clang; it is ignored by
+`cargo test` (see the compiler reference, *Testing the compiler*):
+`cargo test --release --test programs -- --ignored tsan`.
 The programs that manage raw memory (`//@ run` programs calling `malloc` or using `cix.mem`) are built with AddressSanitizer
 (`OOFC_CFLAGS=-fsanitize=address`) in both modes and must run without reports (test
 `raw_memory_programs_are_asan_clean`); `sizeof_layouts.oof` fills blocks of exactly `sizeof(T)` bytes for many types.

@@ -21,6 +21,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   the functions into LLVM IR and compile it with clang (`OOFC_CLANG`), also without `-g`. Programs behave the same
   (output, exit status, panic messages, report and stack bounds; the test suite runs every program with both
   backends). `--backend=c` still selects the C backend, which is removed in the next version.
+- No run-time checks of the `sync` lock discipline (owner decision 2026-12-21, preview): the compiler enforces that
+  every access to `sync` storage holds its lock in every mode, so the runtime no longer re-checks it, also not with
+  `--hbc=full` (the access checks look only at the views of `lock` blocks, match arms and tasks, and the lock word
+  no longer records the writing thread). Access checks and view registrations therefore no longer keep the locks
+  of uncontended blocks. Instead, a routine ThreadSanitizer run builds every program of the test suite that starts
+  threads or takes locks with clang (`cargo test --release --test programs -- --ignored tsan`, see the compiler
+  reference, *Testing the compiler*).
 - Sums kept through updates (*since 0.2.8, preview*): `x += e` and `x -= e` (by a constant or by a value the update
   leaves unchanged) keep the equations about sums and differences of the old `x`, restated for the new one (Hoare's
   assignment rule), through joins and loops. The textbook invariants `while left > 0 ensure issued + left == count {

@@ -92,7 +92,10 @@ are errors), `--ownership-repr=label` (alternative runtime representation of the
 cd compiler
 cargo build
 cargo test        # needs a C compiler (cc) and clang for the runtime and end-to-end tests
+cargo test --release --test programs -- --ignored tsan   # the slow ThreadSanitizer run (C backend, clang)
 ```
+
+See [Testing the compiler](docs/compiler-reference/src/testing.md) for the other test commands.
 
 ## Repository layout
 

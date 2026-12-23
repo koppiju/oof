@@ -11,3 +11,4 @@
 - [Debugging](debugging.md)
 - [The build tool `poof`](poof.md)
 - [The WebAssembly build](webassembly.md)
+- [Testing the compiler](testing.md)

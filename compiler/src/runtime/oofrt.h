@@ -318,9 +318,8 @@ static inline oofrt_header *oofrt_header_of(void *payload) {
  * - high half, *thread views*: on ordinary storage, the views contexts hold on the roots they use by link for as long
  *   as they run: 0 = none, n > 0 = n shared views, -id = an exclusive view of the thread with id `id` (accesses from
  *   that thread pass). On shared-mutable (`sync`) storage, the reader-writer lock: OOFRT_SMU is always set, then
- *   either OOFRT_SMU_WRITER plus the id of the writing thread, or the number of readers, with OOFRT_SMU_FRAME if
- *   they hold it as frames of inner locks (D142); OOFRT_SMU_PARKED while threads wait for the lock (see
- *   `oofrt_lock`).
+ *   either OOFRT_SMU_WRITER or the number of readers, with OOFRT_SMU_FRAME if they hold it as frames of inner locks
+ *   (D142); OOFRT_SMU_PARKED while threads wait for the lock (see `oofrt_lock`).
  *
  * Roots that several threads may access (decided statically, see `docs/language-reference/src/concurrency.md`, "Atomic
  * bookkeeping") are updated with atomic operations; the `atomic` parameters below select them. */
@@ -733,7 +732,7 @@ void oofrt_exit_view(oofrt_header *root, bool exclusive, bool atomic);
 /* Why an access to a root with the view state `views` by the running thread conflicts (NULL: it does not). */
 const char *oofrt_access_conflict(int64_t views, bool write);
 
-/* A: an access conflicting with a held view, a context's view, or (on smu storage) made without holding the lock */
+/* A: an access conflicting with a held view or a context's view (the lock of `sync` storage is not checked) */
 static inline void oofrt_check_access(oofrt_header *root, bool write, bool atomic, const oofrt_site *site) {
     if (root) {
         int64_t views = oofrt_load_views(root, atomic);
@@ -746,9 +745,8 @@ static inline void oofrt_check_access(oofrt_header *root, bool write, bool atomi
 
 /* A through a link that may be lent by the holder of a held view (D193, book: `hbc/links-views.md`, "Lending the
  * binding"): if `lent`, every lock view that can be held on the root along with the holder's is the holder's own or
- * does not conflict with the access (a conflicting one fails when it is registered), so only the thread views are
- * checked: the views of contexts and the locks of shared-mutable storage. `lent` is a constant, or the lending flag
- * a caller passed with the parameter the link comes from. */
+ * does not conflict with the access (a conflicting one fails when it is registered), so only the views of contexts
+ * are checked. `lent` is a constant, or the lending flag a caller passed with the parameter the link comes from. */
 static inline void oofrt_check_access_lent(oofrt_header *root, bool write, bool lent, bool atomic,
                                            const oofrt_site *site) {
     if (root) {

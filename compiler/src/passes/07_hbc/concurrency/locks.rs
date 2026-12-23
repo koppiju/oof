@@ -16,9 +16,9 @@
 //! other analyses forget what they know about shared-mutable storage, and the deadlock rule (D45) is decided on
 //! the blocks as written, before this pass.
 //!
-//! A lock is also read by the access checks through links leaked from a `lock` block, and by the registration of
-//! views on places inside shared-mutable storage; blocks on storage that such a remaining operation may concern
-//! keep their locks. If a deadlock check remains in the program, erased blocks still count as held locks
+//! Nothing but the locks themselves reads the lock state: access checks and view registrations on shared-mutable
+//! storage look only at the views held on it (the compiler enforces the lock discipline statically, D-2026-12-21g).
+//! If a deadlock check remains in the program, erased blocks still count as held locks
 //! (`LockLowering::count_erased`), and erased targets keep their place in the lock order (`LockLowering::erased`):
 //! the check must fail exactly where it failed before.
 //!
@@ -108,7 +108,6 @@ pub(crate) fn lower(
     let alive = alive::analyze(rel, bodies);
     let targets: FxHashMap<InstrId, Vec<Target>> =
         alive.sites.iter().map(|s| (s.id, site_targets(rel, &bodies[&s.id.item], s))).collect();
-    let observed = lock_readers(rel, bodies);
     let locate = |id: InstrId| {
         let span = instrs.iter().find(|i| i.id == id).map(|i| i.origin.span.lo).unwrap_or(0);
         let (file, line, col) = short_location(program, def_module(program, id.item), span);
@@ -119,15 +118,9 @@ pub(crate) fn lower(
     for site in &alive.sites {
         let lowered = targets[&site.id]
             .iter()
-            .map(|t| {
-                if t.types.intersects(&observed) {
-                    let why = format!("a remaining access check or view registration reads the lock of {}", t.name);
-                    return Lowering::Kept(vec![Reason::new(ReasonKind::MetadataUse, why)]);
-                }
-                match contenders(&alive, &targets, site.id, t).as_slice() {
-                    [] => Lowering::Erased,
-                    others => Lowering::Kept(contention_reasons(t, site.id, others, &alive, &locate)),
-                }
+            .map(|t| match contenders(&alive, &targets, site.id, t).as_slice() {
+                [] => Lowering::Erased,
+                others => Lowering::Kept(contention_reasons(t, site.id, others, &alive, &locate)),
             })
             .collect();
         plan.insert(site.id, lowered);
@@ -225,26 +218,6 @@ fn site_targets(rel: &TypeRel, body: &Body, site: &LockSite) -> Vec<Target> {
             Target { root, types, exclusive: mode.writes(), name }
         })
         .collect()
-}
-
-/// The root types whose locks the remaining access checks and view registrations may read.
-fn lock_readers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
-    let mut out = TySet::default();
-    for body in bodies.values() {
-        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
-            if let StatementKind::Rt(op) = &st.kind
-                && let RtOpKind::CheckAccess { place, .. }
-                | RtOpKind::EnterView { place, .. }
-                | RtOpKind::ExitView { place, .. } = &op.kind
-            {
-                out.extend(&place_roots(rel, body, place));
-                if let Some(t) = rel.place_ty(&body.locals, place) {
-                    out.extend(&TySet::one(t));
-                }
-            }
-        }
-    }
-    out
 }
 
 /// The blocks that contend with the target `t` of the block `site`: they may overlap with it and lock storage that

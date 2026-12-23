@@ -38,7 +38,6 @@ static void count_up(void *p) {
         oofrt_check_no_locks(&site);
         oofrt_lock(&e->root, &exclusive, 1, NULL, &site);
         *e->value += 1;
-        oofrt_check_access(e->root, true, true, &site);
         oofrt_unlock(&e->root, &exclusive, 1);
     }
     e->result = oofrt_cancelled() ? -1 : 1;
@@ -77,7 +76,6 @@ static void write_once(void *p) {
     writer_env *e = p;
     oofrt_lock_mode exclusive = OOFRT_LOCK_WRITE;
     oofrt_lock(&e->root, &exclusive, 1, NULL, &site);
-    oofrt_check_access(e->root, true, true, &site);
     __atomic_store_n(e->written, 1, __ATOMIC_RELEASE);
     oofrt_unlock(&e->root, &exclusive, 1);
 }
@@ -96,7 +94,6 @@ static void mixed_locking(void *p) {
         bool write = rand_r(&e->seed) % 4 == 0;
         oofrt_lock_mode mode = write ? OOFRT_LOCK_WRITE : OOFRT_LOCK_READ;
         oofrt_lock(&e->root, &mode, 1, NULL, &site);
-        oofrt_check_access(e->root, write, true, &site);
         uint32_t *inside = write ? e->writers : e->readers;
         __atomic_add_fetch(inside, 1, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(e->writers, __ATOMIC_SEQ_CST) > (write ? 1u : 0u) ||
@@ -197,7 +194,6 @@ static void inner_writer(void *p) {
         uint32_t depth = e->whole ? 2 : 3;
         uint8_t x = OOFRT_INNER_X;
         oofrt_inner_lock(e->players, 1, &addr, &size, &depth, &x, &site);
-        oofrt_check_access(e->root, true, true, &site); /* a write under an inner write lock passes */
         if (__atomic_add_fetch(&e->inside[e->player], 1, __ATOMIC_SEQ_CST) > 1) {
             __atomic_add_fetch(e->violations, 1, __ATOMIC_SEQ_CST);
         }
@@ -231,9 +227,6 @@ static void inner_lock_tests(void) {
     oofrt_lock(&world, &frame, 1, NULL, &site);
     oofrt_lock(&world, &frame, 1, NULL, &site);
     assert(oofrt_thread_views(*oofrt_views_of(world)) == (OOFRT_SMU | OOFRT_SMU_FRAME | 2));
-    /* a write without an inner write lock fails, a read passes */
-    assert(oofrt_access_conflict(*oofrt_views_of(world), true) != NULL);
-    assert(oofrt_access_conflict(*oofrt_views_of(world), false) == NULL);
     oofrt_unlock(&world, &frame, 1);
     oofrt_unlock(&world, &frame, 1);
     oofrt_lock(&world, &read, 1, NULL, &site);
@@ -552,14 +545,15 @@ static void concurrency_tests(void) {
         oofrt_task_free(tasks[i]);
     }
     assert(value == 4000);
-    /* unlocked smu storage cannot be accessed; multi-target locks with duplicates lock each root once */
-    assert(oofrt_access_conflict(*oofrt_views_of(smu), false) != NULL);
+    /* multi-target locks with duplicates lock each root once, in the strongest mode named; the access checks do not
+     * look at the lock */
+    assert(oofrt_access_conflict(*oofrt_views_of(smu), true) == NULL);
     VARIABLE(smu2, true);
     oofrt_header *both[3] = {smu2, smu, smu2};
     oofrt_lock_mode modes[3] = {OOFRT_LOCK_READ, OOFRT_LOCK_WRITE, OOFRT_LOCK_WRITE};
     oofrt_lock(both, modes, 3, NULL, &site);
-    assert(oofrt_access_conflict(*oofrt_views_of(smu), true) == NULL);
-    assert(oofrt_access_conflict(*oofrt_views_of(smu2), true) == NULL);
+    assert(oofrt_thread_views(*oofrt_views_of(smu)) == (OOFRT_SMU | OOFRT_SMU_WRITER));
+    assert(oofrt_thread_views(*oofrt_views_of(smu2)) == (OOFRT_SMU | OOFRT_SMU_WRITER));
     oofrt_unlock(both, modes, 3);
     assert(oofrt_thread_views(*oofrt_views_of(smu)) == OOFRT_SMU);
     assert(oofrt_thread_views(*oofrt_views_of(smu2)) == OOFRT_SMU);

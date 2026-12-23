@@ -23,8 +23,8 @@
 //!   mode), is given to a task, or is kept by a callee. So an access through such a link runs in the thread that
 //!   holds the lock and before the block ends, whatever function makes it and whoever calls that function; writes
 //!   need a write lock or an inner write lock by the types of the bindings (`&` / `&mut`, D142 frames only
-//!   navigate). The runtime check of the lock state (`oofrt_access_conflict`) could therefore never fail; the access
-//!   checks that remain for other views still read it, and `concurrency::locks` keeps the locks they may read.
+//!   navigate). The runtime does not read the lock state in any check either (`oofrt_access_conflict`), also not
+//!   with `--hbc=full`.
 //!
 //! - **Foreign-free parameters** (D243, [`foreign`]): an access through the target of a link parameter that every
 //!   call passes a link no view of other code covers (a task's own link, say) is not checked against the views of
