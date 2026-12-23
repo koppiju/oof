@@ -79,6 +79,7 @@ used after the operation on every path is rejected nonetheless, also with optimi
 | Error | Meaning |
 |---|---|
 | ``` `push` onto `players` may relocate its buffer, but `leader` still links into its elements and is used afterwards ``` (also *`pop` from `players` removes an element of its buffer, ..*) | a local link variable definitely links into the elements of the array (an element link, or a slice that cannot be empty) and is used after the operation on every path; labels where the link was created, the operation and the later uses; the hint proposes an index (`players[0]`), a copy, or the operation before the link ([relocation checks](../../language-reference/book/hbc/runtime-checks.html#relocation-checks)) |
+| ``` `add` may push onto `players` and relocate its buffer, but `leader` still links into its elements and is used afterwards ``` (also *`f` may pop an element from `b`, ..*) | the same for a call that lends the array to a function that may `push` onto it or `pop` from it (directly or in a function it passes the link on to); labels the link, the call, the `push` or `pop` inside the callee and the later uses |
 
 ## Static obligations
 

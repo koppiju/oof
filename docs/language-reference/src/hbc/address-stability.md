@@ -17,7 +17,8 @@ while the link exists.
   io::println(f"{*first}")
   ```
 
-  A link that is used after the operation on every path is a compile error (D236, *preview*); where
+  A link that is used after the operation (or after a call that may perform it on the array) on every path is a
+  compile error (D236, *preview*); where
   the compiler cannot tell, the relocation check stays (see
   [Relocation checks](runtime-checks.md#relocation-checks)).
 

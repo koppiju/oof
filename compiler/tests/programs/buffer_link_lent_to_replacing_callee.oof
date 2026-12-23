@@ -1,0 +1,19 @@
+//@ run
+// A callee that gives the lent array a new buffer before it pushes does not relocate the buffer `leader` links into
+// (D236 through calls, "replaces"): the old buffer comes back as the result, so the program is accepted and `leader`
+// stays valid.
+use std.io
+struct Player([char] name, u32 score)
+[Player] restart(&mut [Player] players, [char] name) {
+    [Player] old = replace(players, new [Player])
+    players.push(Player(name, 0))
+    old
+}
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    &Player leader = &players[0]
+    [Player] veterans = restart(&mut players, "bob")
+    io::println(f"leader: {leader.name}, {veterans.len} veteran, {players.len} new")
+    0
+}

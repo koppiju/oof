@@ -17,6 +17,19 @@ use crate::passes::mir_build::{predecessors, successors};
 /// terminator).
 type Location = (usize, usize);
 
+/// The operation whose links are explained: a check, or the call that ends a block (D236 through calls).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Site {
+    Check(InstrId),
+    Call(usize),
+}
+
+impl From<InstrId> for Site {
+    fn from(id: InstrId) -> Site {
+        Site::Check(id)
+    }
+}
+
 /// At most this many uses of the holder are named.
 const MAX_USES: usize = 2;
 
@@ -30,10 +43,10 @@ pub(super) struct LinkSites {
     pub ends: Option<Span>,
 }
 
-/// The link sites of `holder` for the check `check` of `body` (empty if the check is not found).
-pub(super) fn link_sites(body: &Body, check: InstrId, holder: Local) -> LinkSites {
+/// The link sites of `holder` for the operation `site` of `body` (empty if the check is not found).
+pub(super) fn link_sites(body: &Body, site: Site, holder: Local) -> LinkSites {
     let mut sites = LinkSites { created: Vec::new(), used: Vec::new(), ends: None };
-    if let Some(at) = location_of(body, check) {
+    if let Some(at) = locate(body, site) {
         sites.created = last_assignments(body, at, &|kind| assigns(kind, holder));
         after(body, holder, at, &mut sites);
         // the end of an enclosing scope is shown at its closing brace
@@ -53,6 +66,14 @@ fn span_at(body: &Body, (b, k): Location) -> Span {
 fn add_use(used: &mut Vec<Span>, span: Span) {
     if used.len() < MAX_USES && !used.iter().any(|u| u.contains(span) || span.contains(*u)) {
         used.push(span);
+    }
+}
+
+/// The location of the operation `site` in `body`.
+fn locate(body: &Body, site: Site) -> Option<Location> {
+    match site {
+        Site::Check(id) => location_of(body, id),
+        Site::Call(b) => body.blocks.get(b).map(|bb| (b, bb.statements.len())),
     }
 }
 
@@ -185,13 +206,13 @@ fn after(body: &Body, holder: Local, at: Location, sites: &mut LinkSites) {
     sites.used.sort_by_key(|s| s.lo);
 }
 
-/// Whether every path from the check `check` of `body` uses the holder `holder` before it ends (D236): before its
+/// Whether every path from the operation `site` of `body` uses the holder `holder` before it ends (D236): before its
 /// storage ends, it is destroyed or a new value replaces it, and before the function returns or stops. A path
 /// that comes back to a block it already passed without a use is a loop that only exits through the paths that are
 /// followed from there, so it does not count against the holder (a greatest fixpoint: the uses ahead of every path
 /// that leaves the loop decide). `false` if the check is not found.
-pub(super) fn used_on_every_path(body: &Body, check: InstrId, holder: Local) -> bool {
-    let Some((b, k)) = location_of(body, check) else { return false };
+pub(super) fn used_on_every_path(body: &Body, site: Site, holder: Local) -> bool {
+    let Some((b, k)) = locate(body, site) else { return false };
     let mut seen = vec![false; body.blocks.len()];
     let mut work = vec![(b, k + 1)];
     while let Some((b, start)) = work.pop() {

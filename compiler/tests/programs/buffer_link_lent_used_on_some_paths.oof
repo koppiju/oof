@@ -1,0 +1,19 @@
+//@ run
+// D236 through a call rejects only links used after the call on every path: here the link is used on one path only,
+// so the relocation check in `add` stays (it does not fail: the array does not grow).
+use std.io
+struct Player([char] name, u32 score)
+u0 add(&mut [Player] players, [char] name) {
+    players.push(Player(name, 0))
+}
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    &Player leader = &players[0]
+    add(&mut players, "bob")
+    if players.len > 5 {
+        io::println(f"leader: {leader.name}")
+    }
+    io::println(f"{players.len} players")
+    0
+}
