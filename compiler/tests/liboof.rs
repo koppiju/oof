@@ -184,13 +184,12 @@ fn is_public_api(table: &SymbolTable, s: &Symbol, source: &str) -> bool {
     let declared_pub = |s: &Symbol| source.get(s.span.lo..s.name_span.lo).is_some_and(|d| d.contains("pub "));
     let parent = s.parent.map(|p| table.symbol(p));
     match s.kind {
-        SymbolKind::Variant | SymbolKind::ErrorId => parent.is_some_and(declared_pub),
+        SymbolKind::Variant => parent.is_some_and(declared_pub),
         SymbolKind::Method | SymbolKind::AssocFn if parent.is_some_and(|p| p.kind == SymbolKind::Trait) => {
             parent.is_some_and(declared_pub)
         }
         SymbolKind::Struct
         | SymbolKind::Enum
-        | SymbolKind::Errset
         | SymbolKind::Function
         | SymbolKind::Method
         | SymbolKind::AssocFn

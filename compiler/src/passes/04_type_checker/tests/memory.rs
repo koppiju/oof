@@ -21,7 +21,7 @@ fn optionals() {
     // D222: `else return none` is the idiom to give `none` back to the caller; the jump diverges
     ok("?u32 f(?u32 a) { x := a else return none\n x + 1 }\nu8 main() { 0 }");
     ok("?usize f(?[u32] a) { v := a else { return none }\n v.len }\nu8 main() { 0 }");
-    ok("?u32 f(?u32 a) !Bad { x := a else return none\n x }\nerrset Bad(X)\nu8 main() { 0 }");
+    ok("?u32 f(?u32 a) !Bad { x := a else return none\n x }\n@copy enum Bad(X)\nu8 main() { 0 }");
     err("u32 f(?u32 a) { a else return none }\nu8 main() { 0 }", "expected `u32`, found `?never`");
 }
 

@@ -133,15 +133,6 @@ impl Declarations<'_> {
                     self.declare(module, self.def(module.id, v.id), decl);
                 }
             }
-            ItemKind::Errset(e) => {
-                let id = self.declare(module, def, decl(&e.name, SymbolKind::Errset));
-                if let (ast::ErrsetBody::Enumeration(ids), Some(d)) = (&e.body, def) {
-                    for (i, (ident, id_def)) in ids.iter().zip(self.program.children(d)).enumerate() {
-                        let decl = Decl::new(ident, SymbolKind::ErrorId, ident.span, id, path.part(i));
-                        self.declare(module, Some(*id_def), decl);
-                    }
-                }
-            }
             ItemKind::Fn(f) => {
                 let kind = match (parent, f.sig.receiver) {
                     (Some(_), None) if f.constant => SymbolKind::AssocConst,

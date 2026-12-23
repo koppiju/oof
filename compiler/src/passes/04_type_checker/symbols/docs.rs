@@ -82,8 +82,6 @@ impl Item<'_> {
             }
             (ItemKind::Enum(e), None) => s.enum_(def, e),
             (ItemKind::Enum(e), Some(_)) => self.variant(&e.name.name, self.item_def(item)),
-            (ItemKind::Errset(e), None) => signatures::errset(e),
-            (ItemKind::Errset(e), Some(_)) => format!("{}::{}", e.name.name, self.name()),
             (ItemKind::Fn(f), _) if f.constant => s.constant(def, &f.sig.name.name, &self.constant_value(f)),
             (ItemKind::Fn(f), _) => s.function(def, &f.sig),
             (ItemKind::Static(st), _) => s.global(def, st),

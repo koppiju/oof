@@ -219,13 +219,6 @@ impl<'p> Checker<'p> {
             let Some(err) = self.lower_error_type(Some(err)) else { return self.common.error };
             return self.types.intern(TyKind::Enum { def: d, args: vec![ok, err] });
         }
-        if let Some(set) = self.errset_type_of(path, binding.as_ref()) {
-            if !args.is_empty() {
-                let hint = "write the error set without brackets";
-                self.error_hint(t.span, "an error set does not take type arguments", hint);
-            }
-            return set;
-        }
         match binding {
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Struct => {

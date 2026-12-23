@@ -472,12 +472,13 @@ impl<'p> Checker<'p> {
                     self.error_hint(
                         path.span,
                         format!("`{}` is not an error id", path_str(path)),
-                        "name an error id of an error set: `oof::Set::ID`",
+                        "name a variant of the error type through its enum: `oof::Enum::Variant`",
                     );
                     return None;
                 }
                 Err(msg) => {
-                    self.error_hint(path.span, msg, "name an error id of an error set: `oof::Set::ID`");
+                    let hint = "name a variant of the error type through its enum: `oof::Enum::Variant`";
+                    self.error_hint(path.span, msg, hint);
                     return None;
                 }
             }

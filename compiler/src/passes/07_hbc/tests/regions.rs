@@ -314,7 +314,7 @@ fn reads_through_found_links_keep_the_regions_apart() {
 
 /// A linear handle owning an `N` (with [`BOX`]): its error-path destructor destroys the `N`, a lifetime check on the
 /// region of its parameter.
-const RES: &str = "errset E(BAD)\n@linear struct Res(*mut N p)\nimpl Res { @implicit(on_error) pub u0 drop(Self self) {} }\n\
+const RES: &str = "@copy enum E(BAD)\n@linear struct Res(*mut N p)\nimpl Res { @implicit(on_error) pub u0 drop(Self self) {} }\n\
                    u0 fail(u1 b) !E { if b { oof::BAD } }\n";
 
 #[test]

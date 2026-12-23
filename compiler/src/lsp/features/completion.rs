@@ -42,7 +42,7 @@ const STATEMENT_KEYWORDS: [&str; 16] = [
 const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this", "new", "typeof", "sizeof"];
 
 /// The keywords and contextual keywords that start an item.
-const ITEM_KEYWORDS: [&str; 11] = ["struct", "enum", "errset", "trait", "impl", "extern", "use", "ext", "pub", "mut", "smu"];
+const ITEM_KEYWORDS: [&str; 10] = ["struct", "enum", "trait", "impl", "extern", "use", "ext", "pub", "mut", "smu"];
 
 
 /// The length of a sequence, a field that no declaration names.
@@ -225,24 +225,19 @@ impl FileView<'_> {
         }
     }
 
-    /// The error ids of the error sets whose names are visible in the module (declared or imported).
+    /// The variants of the plain enums whose names are visible in the module (declared or imported).
     fn visible_error_ids(&self, typed: &Typed) -> Vec<DefId> {
         let program = &self.analysis.program;
         let visible = |set: DefId| program.lookup(self.module, &program.def(set).name) == Some(Binding::Def(set));
-        let in_visible_set = |id: &DefId| program.def(*id).parent.is_some_and(visible);
-        let is_error_id = |id: &DefId| program.is_error_id(*id);
-        typed.variant_ids.ids.iter().copied().filter(is_error_id).filter(in_visible_set).collect()
+        let in_visible_enum = |id: &DefId| program.def(*id).parent.is_some_and(visible);
+        typed.variant_ids.ids.iter().copied().filter(in_visible_enum).collect()
     }
 
     /// The error ids and variants of the error type `ty`, an enum set type or an enum (see [`Self::ids_items`]).
     fn error_id_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
         let program = &self.analysis.program;
-        // the error ids of an error set, the variants of an enum
-        let members = |atom: &DefId| match typed.variant_ids.sets.get(atom) {
-            Some(ids) => ids.iter().copied().collect::<Vec<_>>(),
-            None => program.children(*atom).to_vec(),
-        };
+        let members = |atom: &DefId| program.children(*atom).to_vec();
         let ids: Vec<DefId> = match typed.types.kind(ty) {
             TyKind::EnumSet(EnumSetTy::All) => typed.variant_ids.ids.clone(),
             TyKind::EnumSet(EnumSetTy::Union(atoms)) => {
@@ -598,8 +593,8 @@ fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
         SymbolKind::Module => CompletionItemKind::MODULE,
         SymbolKind::Struct | SymbolKind::Extension => CompletionItemKind::STRUCT,
         SymbolKind::TypeAlias => CompletionItemKind::TYPE_PARAMETER,
-        SymbolKind::Enum | SymbolKind::Errset => CompletionItemKind::ENUM,
-        SymbolKind::Variant | SymbolKind::ErrorId => CompletionItemKind::ENUM_MEMBER,
+        SymbolKind::Enum => CompletionItemKind::ENUM,
+        SymbolKind::Variant => CompletionItemKind::ENUM_MEMBER,
         SymbolKind::Field => CompletionItemKind::FIELD,
         SymbolKind::Function | SymbolKind::AssocFn => CompletionItemKind::FUNCTION,
         SymbolKind::Method => CompletionItemKind::METHOD,

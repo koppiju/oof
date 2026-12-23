@@ -1,10 +1,10 @@
 # Error sets
 
-> **Deprecated (D228).** Errors are ordinary enum values now ([Enum sets](enums.md#enum-sets),
-> [Error types](../errors.md#error-types)). `errset` declarations are accepted with a warning whose fix rewrites
-> them: an enumeration `errset E ( A, B )` becomes `@copy enum E( A, B )`, a union `errset U = E | F` becomes the
-> set alias `use E | F as U`. The predeclared sets `all` and `empty` are deprecated too. `errset` will be removed
-> in a later version.
+> **Removed (D228).** Errors are ordinary enum values now ([Enum sets](enums.md#enum-sets),
+> [Error types](../errors.md#error-types)). An `errset` declaration is a compile error whose fix rewrites it: an
+> enumeration `errset E ( A, B )` becomes `@copy enum E( A, B )`, a union `errset U = E | F` becomes the set alias
+> `use E | F as U`. The predeclared sets `all` and `empty` were removed too; `errset`, `all` and `empty` are
+> ordinary identifiers. This page describes the former error sets for reference.
 
 An *error set* is a named, finite set of *error ids*. Functions declare the error set of the errors they can
 return. How errors are thrown and handled is described in [Error handling](../errors.md).
@@ -76,7 +76,7 @@ errset BA = B | A       // AB and BA are equal
 
 ## Built-in error sets
 
-Two error sets are predeclared in every module (both deprecated: name the error types instead of `all`, and leave out
+Two error sets were predeclared in every module (both removed: name the error types instead of `all`, and leave out
 the error clause instead of `!empty`):
 
 | Name | Contents |

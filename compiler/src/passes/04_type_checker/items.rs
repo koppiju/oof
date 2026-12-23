@@ -56,11 +56,6 @@ impl<'p> Checker<'p> {
                 }
             }
             ast::ItemKind::Ext(e) => self.collect_ext(module, item, e),
-            ast::ItemKind::Errset(e) => {
-                if let Some(d) = self.def_of(module, item.id) {
-                    self.errset_items.insert(d, (module, item, e));
-                }
-            }
             ast::ItemKind::Trait(t) => self.collect_trait(module, item, t),
             ast::ItemKind::Struct(s) => {
                 if s.opaque {

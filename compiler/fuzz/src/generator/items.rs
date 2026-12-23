@@ -57,7 +57,7 @@ impl Gen {
         if thread_local_runs > 0 {
             out.push(super::thread_locals::THREAD_LOCAL_IMPORT.to_string());
         }
-        out.push("errset Err ( BAD, WORSE )".to_string());
+        out.push("@copy enum Err( BAD, WORSE )".to_string());
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
         out.extend(super::conditions::CONDITION_HELPERS.iter().map(|s| s.to_string()));
         out.extend(super::tuples::TUPLE_HELPERS.iter().map(|s| s.to_string()));

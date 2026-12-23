@@ -11,7 +11,7 @@
 //! 1. item collection: structs, enums, traits, functions (including `impl`, trait and `extern` members), globals and
 //!    the type parameters of generic items (with the implicit `Copy` / `Affine` bounds) and the `@impl`
 //!    requests; then the self types of all impls,
-//! 2. signatures: error sets (their ids and the numbering of all error ids), struct fields, enum variants (payloads
+//! 2. signatures: the numbering of the variants of plain enums (variant ids), struct fields, enum variants (payloads
 //!    and discriminants), function signatures and overload sets, global types, then the enum and struct rules that
 //!    need all signatures (trait impls, self-containment, the rules of copy, affine and linear types), then the trait bounds
 //!    of the types written in signatures,
@@ -29,7 +29,8 @@
 //! - `affinity.rs`: affine and `linear` move types, provided and `@implicit` destructors, `Affine`,
 //! - `on_error.rs`: error-path destructors, the methods of linear types marked `@implicit(on_error)`,
 //! - `ctors.rs`: user-defined constructors (`Self init(..)`): their signatures and how they are found,
-//! - `errsets.rs`: error sets, error set types and clauses, error ids,
+//! - `variant_ids.rs`: the variant ids of plain enums and the lookup of variants through set aliases,
+//! - `enum_sets.rs`: enum set types (`A | B`) and error types,
 //! - `consts.rs`: constant evaluation (array lengths, discriminants) and constant initializers of globals,
 //! - `init_order.rs`: which global initializers run at run time, their order, and the destruction rule of globals,
 //! - `types.rs`: lowering of AST types, type display, type predicates (copy, numeric, ...),
@@ -66,7 +67,7 @@ mod consts;
 mod ctors;
 mod derived;
 mod enum_sets;
-mod errsets;
+mod variant_ids;
 mod expr;
 mod exts;
 mod generic_traits;
@@ -131,8 +132,8 @@ pub fn check_program(program: &Program, diags: &mut Diags) -> Typed {
 pub fn check_program_with(program: &Program, diags: &mut Diags, library: LibraryFns) -> Typed {
     let mut cx = Checker::new(program, diags);
     cx.collect_items();
-    // the variant ids and contents of error sets first: aliases may name set types (`use A | B as U`)
-    cx.errset_sigs();
+    // the variant ids first: aliases may name set types (`use A | B as U`)
+    cx.number_variants();
     cx.alias_sigs();
     cx.ext_sigs();
     cx.collect_impls();
@@ -229,7 +230,6 @@ pub(super) struct Checker<'p> {
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
     enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
-    errset_items: BTreeMap<DefId, ItemOf<'p, ast::ErrsetItem>>,
     fn_items: BTreeMap<DefId, FnInfo<'p>>,
     /// the methods of the inherent impls of built-in sequence types, which only `std` declares (`impl []char`,
     /// D198); found by [`Checker::lookup_method`] through their self types
@@ -321,7 +321,6 @@ impl<'p> Checker<'p> {
             tests: Vec::new(),
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
-            errset_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
             builtin_methods: Vec::new(),
             static_items: BTreeMap::new(),

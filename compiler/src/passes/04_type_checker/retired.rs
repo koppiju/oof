@@ -44,7 +44,7 @@ const RETIRED: &[Retired] = &[
         module: "sal.heap",
         name: "alloc",
         why: "`sal.heap` is typed: `alloc[T](usize count)` takes a number of elements of type `T` (no size and \
-              alignment in bytes), returns `#own T` and fails with `HeapErr::OUT_OF_MEMORY` instead of returning \
+              alignment in bytes), returns `#own T` and fails with `HeapErr::OutOfMemory` instead of returning \
               `none`",
         change: Change::Signature {
             hint: "allocate `count` elements with `unsafe heap::alloc[T](count)!` (or handle the error with `catch`)",
@@ -54,7 +54,7 @@ const RETIRED: &[Retired] = &[
         module: "sal.heap",
         name: "realloc",
         why: "`sal.heap` is typed: `realloc[T](&mut #own T p, usize count)` resizes the block in place through a \
-              link to the owning pointer and fails with `HeapErr::OUT_OF_MEMORY`, leaving `p` unchanged; it returns \
+              link to the owning pointer and fails with `HeapErr::OutOfMemory`, leaving `p` unchanged; it returns \
               no block and no flag",
         change: Change::Signature { hint: "resize with `unsafe heap::realloc(&mut p, count)!` and keep using `p`" },
     },

@@ -142,7 +142,7 @@ fn malformed_implicit_constructors_are_reported() {
         ("@implicit(on_error) pub Self init(f64 a) { Self(a) }", "`@implicit` on a constructor takes no argument"),
     ];
     for (init, msg) in cases {
-        let src = decl(init).replace("u8 main", "errset Bad { NO }\nu8 main");
+        let src = decl(init).replace("u8 main", "@copy enum Bad{ NO }\nu8 main");
         err_labeled(&src, msg, &["the constructor is declared implicit here"]);
     }
     // a trait member named `init` is an ordinary function

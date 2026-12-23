@@ -409,23 +409,10 @@ impl Parser {
         Ok(Path { segments, span: self.span_from(lo) })
     }
 
-    /// The error type after `!` of a function or function type: a type, usually an error set or an enum set type
-    /// (`!E`, `!A | B`; `all` and `empty` are ordinary names).
+    /// The error type after `!` of a function or function type: a type, usually an enum or an enum set type
+    /// (`!E`, `!A | B`).
     pub(super) fn error_type(&mut self) -> PResult<Type> {
         if self.at_type_start() { self.ty() } else { Err(self.unexpected("error type")) }
-    }
-
-    /// Error set references of an error set union, `E {| E}`.
-    pub(super) fn errset_paths(&mut self) -> PResult<Vec<Path>> {
-        let mut paths = vec![self.errset_path()?];
-        while self.eat(Punct::Or) {
-            paths.push(self.errset_path()?);
-        }
-        Ok(paths)
-    }
-
-    fn errset_path(&mut self) -> PResult<Path> {
-        if self.at_ident() || self.at_kw(Keyword::SelfType) { self.path() } else { Err(self.unexpected("error set")) }
     }
 }
 
@@ -480,7 +467,7 @@ enum Parenthesized {
 
 
 /// `ty` in source syntax, for messages (array lengths and function types are abbreviated).
-fn type_text(ty: &Type) -> String {
+pub(super) fn type_text(ty: &Type) -> String {
     let m = |mutable: bool| if mutable { "mut " } else { "" };
     match &ty.kind {
         TypeKind::Path { path, args } => {

@@ -1,6 +1,7 @@
-//! Items (`items/*.md`): modules, attributes, `use`, `ext`, structs, enums, error sets, functions, statics,
+//! Items (`items/*.md`): modules, attributes, `use`, `ext`, structs, enums, functions, statics,
 //! traits, impls and extern blocks.
 
+use super::types::type_text;
 use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
 use crate::datastructures::capabilities::Capability;
@@ -156,7 +157,7 @@ impl Parser {
             TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => {
                 self.type_item(lo, TypeModifiers::default())?
             }
-            TokenKind::Keyword(Keyword::Errset) => ItemKind::Errset(self.errset_item()?),
+            _ if self.at_removed_errset() => self.removed_errset_item(pub_span, is_pub)?,
             TokenKind::Keyword(Keyword::Static) => {
                 let span = self.span();
                 self.bump();
@@ -447,6 +448,11 @@ impl Parser {
 
     fn enum_item_inner(&mut self, modifiers: TypeModifiers) -> PResult<EnumItem> {
         self.expect_kw(Keyword::Enum)?;
+        self.enum_rest(modifiers)
+    }
+
+    /// An enum declaration after the keyword: its name, generics and variants.
+    fn enum_rest(&mut self, modifiers: TypeModifiers) -> PResult<EnumItem> {
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
         let braces = self.at(Punct::LBrace);
@@ -548,43 +554,48 @@ impl Parser {
         }
     }
 
-    /// `errset E(A, B)` or `errset S = E1 | E2;`
-    fn errset_item(&mut self) -> PResult<ErrsetItem> {
-        self.expect_kw(Keyword::Errset)?;
+    /// Whether the parser is at a declaration of an error set, which D228 removed: the word `errset` followed by a
+    /// name (`errset` is an ordinary identifier otherwise).
+    fn at_removed_errset(&self) -> bool {
+        let at_word = matches!(self.peek(), TokenKind::Ident(word) if word == "errset");
+        at_word && matches!(self.peek_at(1), TokenKind::Ident(_))
+    }
+
+    /// A declaration of an error set (removed by D228), reported with a fix and parsed as what replaces it: an
+    /// enumeration `errset E(A, B)` as the enum `@copy enum E(A, B)`, a union `errset U = A | B` as the set alias
+    /// `use A | B as U`, so that checking continues.
+    fn removed_errset_item(&mut self, pub_span: Span, is_pub: bool) -> PResult<ItemKind> {
+        let keyword = self.bump();
+        if !self.nth_is(1, Punct::Eq) {
+            let start = if is_pub { pub_span.lo } else { keyword.lo };
+            let text = if is_pub { "@copy pub enum" } else { "@copy enum" };
+            let edit = Edit { span: Span::new(start, keyword.hi), text: text.into() };
+            let name = match self.peek() {
+                TokenKind::Ident(name) => name.clone(),
+                _ => String::new(),
+            };
+            let title = format!("declare `{name}` as `{text} {name}(..)`");
+            self.removed_errset_error(keyword, Fix { title, edits: vec![edit] });
+            let modifiers = TypeModifiers { copy: Some(keyword), linear: None };
+            return Ok(ItemKind::Enum(self.enum_rest(modifiers)?));
+        }
         let name = self.expect_ident()?;
-        let body = if self.eat(Punct::Eq) {
-            let lo = self.span().lo;
-            let paths = self.errset_paths()?;
-            if paths.len() < 2 {
-                let span = self.span_from(lo);
-                self.error_hint(
-                    "an error set union needs at least two operands: `errset S = A | B`",
-                    span,
-                    "add another operand, or use the set itself instead of the union",
-                );
-            }
-            self.end_stmt()?;
-            ErrsetBody::Union(paths)
-        } else {
-            let braces = self.at(Punct::LBrace);
-            let open = self.span();
-            let close = if braces { Punct::RBrace } else { Punct::RParen };
-            self.expect(if braces { Punct::LBrace } else { Punct::LParen })?;
-            let mut ids = Vec::new();
-            while !self.at(close) {
-                ids.push(self.expect_ident()?);
-                if !self.eat(Punct::Comma) {
-                    break;
-                }
-            }
-            let close_span = self.span();
-            self.expect(close)?;
-            if braces {
-                self.braced_list_error("error ids", "errset IoErr(NOT_FOUND, DENIED)", open, close_span);
-            }
-            ErrsetBody::Enumeration(ids)
-        };
-        Ok(ErrsetItem { name, body })
+        self.expect(Punct::Eq)?;
+        let target = self.ty()?;
+        let text = format!("use {} as {}", type_text(&target), name.name);
+        let edit = Edit { span: Span::new(keyword.lo, target.span.hi), text };
+        let title = format!("declare `{}` as the set alias `use .. as {}`", name.name, name.name);
+        self.removed_errset_error(keyword, Fix { title, edits: vec![edit] });
+        self.end_stmt()?;
+        Ok(ItemKind::Alias(NamedType { target, name, generics: vec![] }))
+    }
+
+    /// Reports the removed declaration of an error set at its keyword, with the fix that rewrites it.
+    fn removed_errset_error(&mut self, keyword: Span, fix: Fix) {
+        let mut error = ParseError::new("`errset` declarations were removed: declare an enum or a set alias", keyword);
+        error.notes.push("errors are ordinary enum values (D228); a union of error sets is an enum set type".into());
+        error.fixes.push(fix);
+        self.push_error(error);
     }
 
     /// `[mut | smu] T name = value`: a global variable (D75).

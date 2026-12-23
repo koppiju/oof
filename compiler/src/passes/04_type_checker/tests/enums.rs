@@ -191,7 +191,7 @@ fn exhaustiveness_of_variant_patterns() {
 
 #[test]
 fn plain_enum_variants_have_program_wide_variant_ids() {
-    let src = "@copy enum A(X, Y)\nenum S(P(u8), Q)\nerrset E ( Z )\n@copy enum B(U = 7, V)\nenum G[T](M, N)\n\
+    let src = "@copy enum A(X, Y)\nenum S(P(u8), Q)\n@copy enum E( Z )\n@copy enum B(U = 7, V)\nenum G[T](M, N)\n\
                u8 main() { 0 }";
     let mut diags = Diags::default();
     let program = load_source(src, &mut diags);

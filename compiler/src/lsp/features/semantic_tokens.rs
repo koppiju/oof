@@ -189,10 +189,10 @@ fn token_type(kind: SymbolKind) -> Option<TokenType> {
     Some(match kind {
         SymbolKind::Module => TokenType::Namespace,
         SymbolKind::Struct => TokenType::Struct,
-        SymbolKind::Enum | SymbolKind::Errset => TokenType::Enum,
+        SymbolKind::Enum => TokenType::Enum,
         SymbolKind::Extension | SymbolKind::TypeAlias => TokenType::Type,
         SymbolKind::Trait => TokenType::Interface,
-        SymbolKind::Variant | SymbolKind::ErrorId => TokenType::EnumMember,
+        SymbolKind::Variant => TokenType::EnumMember,
         SymbolKind::Function | SymbolKind::AssocFn => TokenType::Function,
         SymbolKind::Method => TokenType::Method,
         SymbolKind::Field => TokenType::Property,
@@ -279,7 +279,7 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
         | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Ext | K::Unsafe | K::Discard => {
             TokenType::Keyword
         }
-        K::Struct | K::Enum | K::Trait | K::Impl | K::Errset | K::Extern | K::Fn => TokenType::DeclarationKeyword,
+        K::Struct | K::Enum | K::Trait | K::Impl | K::Extern | K::Fn => TokenType::DeclarationKeyword,
         K::Mut | K::Override | K::As => TokenType::ModifierKeyword,
         K::Pub => TokenType::VisibilityModifier,
         K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,

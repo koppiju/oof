@@ -66,7 +66,6 @@ impl Renumber {
                     }
                 }
             }
-            ItemKind::Errset(_) => {}
             ItemKind::Fn(f) => {
                 self.ty(&mut f.sig.ret);
                 self.params(&mut f.sig.params);

@@ -34,9 +34,9 @@ pub enum HttpStatus(Ok = 200, NotFound = 404, Teapot = 418,)
 enum Shape(Circle(f32), Rect(f32 w, f32 h), Empty)
 enum List[T](Cons(T, ?*List[T]), Nil)
 
-errset IoErr ( NOT_FOUND, DENIED, BROKEN_PIPE )
-errset ParseErr ( BAD_TOKEN, UNEXPECTED_EOF, )
-errset AppErr = IoErr | ParseErr;
+@copy enum IoErr( NOT_FOUND, DENIED, BROKEN_PIPE )
+@copy enum ParseErr( BAD_TOKEN, UNEXPECTED_EOF, )
+use IoErr | ParseErr as AppErr
 
 u32 MAX_USERS = 1_000;
 pub f64 TAU = 6.283185307179586;

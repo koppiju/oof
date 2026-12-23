@@ -219,7 +219,7 @@ impl<'p> Checker<'p> {
                 match self.error_id_by_path(path) {
                     Ok(Some(id)) => return self.error_id_pat(id, ty, span, origin),
                     Err(msg) => {
-                        let d = self.err(span, msg).hint("name the error id with its error set: `Set::ID`");
+                        let d = self.err(span, msg).hint("name the variant through its enum: `Enum::Variant`");
                         self.emit(d);
                         return self.add_pat(PatKind::Wild, ty, span, origin);
                     }

@@ -20,7 +20,7 @@ use crate::rng::Rng;
 
 /// The items every program with destructor scenarios declares.
 pub(super) const DESTRUCTOR_HELPERS: &[&str] = &[
-    "errset DtE(BAD)",
+    "@copy enum DtE(BAD)",
     "struct DtN(i32 v)",
     "struct DtKeep(?&DtN l)",
     "@tls mut ?&DtN dt_seen = none",

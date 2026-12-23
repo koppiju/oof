@@ -9,7 +9,7 @@
 //   optimized/label: invalid C: <work>/r-optimized-label.c.d/r-optimized-label.c:92:10: error: incompatible types when assigning to type 'oofrt_link' from type 'struct oof_T_27'
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
-errset Err ( BAD, WORSE )
+@copy enum Err( BAD, WORSE )
 struct S1(i32 v, *S2 f1)
 struct S2(i32 v, i32 f1, ?&mut i32 f2)
 ?&mut S1 f1() !Err {

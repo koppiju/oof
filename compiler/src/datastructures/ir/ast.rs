@@ -57,7 +57,6 @@ pub enum ItemKind {
     Ext(ExtItem),
     Struct(StructItem),
     Enum(EnumItem),
-    Errset(ErrsetItem),
     Fn(FnItem),
     Static(StaticItem),
     Trait(TraitItem),
@@ -167,20 +166,6 @@ pub enum VariantKind {
     Tuple(Vec<Type>),
     /// `A { T f, U g }`
     Record(Vec<FieldDef>),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ErrsetItem {
-    pub name: Ident,
-    pub body: ErrsetBody,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum ErrsetBody {
-    /// `errset E ( A, B )`
-    Enumeration(Vec<Ident>),
-    /// `errset S = E1 | E2;`
-    Union(Vec<Path>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

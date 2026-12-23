@@ -132,11 +132,6 @@ impl<'a> Walker<'a, '_> {
                     }
                 }
             }
-            ItemKind::Errset(e) => {
-                if let ast::ErrsetBody::Union(paths) = &e.body {
-                    paths.iter().for_each(|p| self.item_path(p));
-                }
-            }
             ItemKind::Fn(f) => self.fn_item(item, f),
             ItemKind::Static(s) => {
                 self.ty(&s.ty);

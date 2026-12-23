@@ -8,11 +8,11 @@
 
 use std::collections::BTreeSet;
 
-use super::Checker;
+use super::{Checker, path_str};
 use super::types::primitive;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
 
@@ -60,11 +60,6 @@ impl<'p> Checker<'p> {
             // an enum with payloads: its values are held by the set (D228)
             TyKind::Enum { def, args } if args.is_empty() && self.is_affine(ty) => return Some(vec![def]),
             TyKind::Error => return None,
-            TyKind::EnumSet(_) => (
-                format!("`{ts}` cannot be an operand of `{sym}`"),
-                "`all` absorbs every other set, and `empty` has no variants".to_string(),
-                "remove the operand (or use `all` on its own)".to_string(),
-            ),
             TyKind::Enum { args, .. } if args.is_empty() => (
                 format!("the linear enum `{ts}` cannot be an operand of `{sym}` yet"),
                 "a set holding values of a linear enum is not supported yet".to_string(),
@@ -86,30 +81,24 @@ impl<'p> Checker<'p> {
         None
     }
 
-    /// The set type of the `atoms` (in any order, possibly repeated): a single enum is the enum type itself, unless
-    /// it is an error set (whose name denotes the set of its error ids).
+    /// The set type of the `atoms` (in any order, possibly repeated): a single enum is the enum type itself.
     pub(super) fn set_of_atoms(&mut self, mut atoms: Vec<DefId>) -> TyId {
         atoms.sort();
         atoms.dedup();
         match atoms.as_slice() {
-            [def] if self.program.def(*def).kind == DefKind::Enum && !self.program.errset_enums.contains(def) => {
-                self.types.intern(TyKind::Enum { def: *def, args: vec![] })
-            }
+            [def] => self.types.intern(TyKind::Enum { def: *def, args: vec![] }),
             _ => self.types.intern(TyKind::EnumSet(EnumSetTy::Union(atoms))),
         }
     }
 
-    /// The variants and error ids of the `atoms`.
+    /// The variants of the `atoms`.
     fn atom_members(&self, atoms: &[DefId]) -> BTreeSet<DefId> {
         atoms.iter().flat_map(|a| self.members_of_atom(*a)).collect()
     }
 
-    /// The variants of an enum atom, the error ids of an error set atom.
+    /// The variants of the enum `atom`.
     fn members_of_atom(&self, atom: DefId) -> BTreeSet<DefId> {
-        match self.program.def(atom).kind {
-            DefKind::Enum => self.program.children(atom).iter().copied().collect(),
-            _ => self.variant_ids.sets.get(&atom).cloned().unwrap_or_default(),
-        }
+        self.program.children(atom).iter().copied().collect()
     }
 
     /// The atoms that declare the `members`: their enums and enumerations (a union of whole atoms has these as its
@@ -165,8 +154,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Whether a value of type `ty` is written by the name of its error id or variant (`NOT_FOUND`; `{e:#}`:
-    /// `IoErr::NOT_FOUND`) and padded like a string: a value of an enum set type, or of an enum without payloads
+    /// Whether a value of type `ty` is written by the name of its variant (`NotFound`; `{e:#}`:
+    /// `FsErr::NotFound`) and padded like a string: a value of an enum set type, or of an enum without payloads
     /// with the `Fmt` the compiler provides (D228).
     pub(super) fn writes_variant_name(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
@@ -321,15 +310,36 @@ impl<'p> Checker<'p> {
         (self.lower_ty(ok), self.lower_error_type(Some(err)))
     }
 
-    /// Reports a clause `!Name` whose name is not declared (as an unknown error set); whether it did.
+    /// Reports a clause `!Name` whose name is not declared (as an unknown error type); whether it did.
     fn unknown_error_type(&mut self, path: &ast::Path) -> bool {
-        let is_type = |name: &str| primitive(name).is_some() || name == "Self" || name == "all" || name == "empty";
+        let is_type = |name: &str| primitive(name).is_some() || name == "Self";
         let declared = self.lookup_path(path).is_some()
             || matches!(path.segments.as_slice(), [n] if is_type(&n.name) || self.lookup_param(&n.name).is_some());
         if !declared {
-            self.errset_ref(path);
+            self.report_unknown_error_type(path);
         }
         !declared
+    }
+
+    /// Reports the unknown error type `path`; the removed predeclared sets `all` and `empty` (D228) get a hint what
+    /// to write instead.
+    fn report_unknown_error_type(&mut self, path: &ast::Path) {
+        let name = path_str(path);
+        let d = self.err(path.span, format!("cannot find the error type `{name}` in this scope"));
+        let d = match name.as_str() {
+            "all" => d
+                .note("the predeclared error set `all` was removed: error types are ordinary types (D228)")
+                .hint("name the error types the function forwards (`!A | B`), or let a type parameter stand for them"),
+            "empty" => d
+                .note("the predeclared error set `empty` was removed (D228)")
+                .hint("remove the error clause: a function without one cannot fail"),
+            _ => {
+                let last = &path.segments[path.segments.len() - 1].name;
+                let otherwise = "declare the error type, e.g. `@copy enum E(A, B)`, or import it with `use`";
+                self.unknown_name_hint(d, last, otherwise)
+            }
+        };
+        self.emit(d);
     }
 
     /// The type of the outcome of a call that returns `value` and can fail with `errset`: `Result` if it can fail.

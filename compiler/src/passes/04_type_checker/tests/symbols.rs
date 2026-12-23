@@ -149,17 +149,17 @@ fn uses_in_generic_code_and_of_instances_refer_to_the_generic_definitions() {
 }
 
 #[test]
-fn variants_error_ids_modules_and_globals() {
+fn variants_errors_modules_and_globals() {
     let s = symbols(
-        "use std.io\n@copy enum Color(Red, Rgb(u8 r, u8 g, u8 b))\nerrset IoErr ( NOT_FOUND )\nmut u32 COUNT = 0\n\
+        "use std.io\n@copy enum Color(Red, Rgb(u8 r, u8 g, u8 b))\n@copy enum IoErr( NOT_FOUND )\nmut u32 COUNT = 0\n\
          u32 f(Color c) !IoErr {\n    match c {\n        Color::Rgb(r, _, _) => io::println(f\"{r}\"),\n        Color::Red => oof::NOT_FOUND,\n    }\n    COUNT += 1\n    return COUNT\n}\n",
     );
     assert_eq!(s.resolves("Rgb", 1, 0).signature, "Color::Rgb(u8 r, u8 g, u8 b)");
     assert_eq!(s.resolves("Red", 1, 0).signature, "Color::Red");
     s.resolves("Color", 2, 0);
     assert_eq!(s.at("Color", 0).signature, "@copy enum Color(Red, Rgb)");
-    assert_eq!(s.at("IoErr", 1).signature, "errset IoErr ( NOT_FOUND )");
-    assert_eq!(s.resolves("NOT_FOUND", 1, 0).signature, "IoErr::NOT_FOUND");
+    assert_eq!(s.at("IoErr", 1).signature, "@copy enum IoErr(NOT_FOUND)");
+    assert_eq!(s.resolves("NOT_FOUND", 1, 0).signature, "IoErr::NOT_FOUND = 0");
     assert_eq!(s.resolves("COUNT", 2, 0).signature, "mut u32 COUNT");
     let io = s.at("io", 1);
     assert_eq!((io.kind, io.name.as_str()), (SymbolKind::Module, "std.io"));
@@ -172,14 +172,14 @@ fn variants_error_ids_modules_and_globals() {
 fn signatures_show_the_kind_of_types_and_doc_comments() {
     let s = symbols(
         "/// A point.\n/// On a grid.\n@copy struct P(i32 x)\nstruct A(i32 a)\n@linear struct L(i32 l)\n\
-         /// Fails.\nunsafe u32 g(mut u32 n) !all { n }\n",
+         @copy enum E(A)\n/// Fails.\nunsafe u32 g(mut u32 n) !E { n }\n",
     );
     let p = s.at("P", 0);
     assert_eq!((p.signature.as_str(), p.docs.as_deref()), ("@copy struct P(i32 x)", Some("A point.\nOn a grid.")));
     assert_eq!(s.at("A", 1).signature, "struct A(i32 a)");
     assert_eq!(s.at("L", 0).signature, "@linear struct L(i32 l)");
     let g = s.at("g", 0);
-    assert_eq!((g.signature.as_str(), g.docs.as_deref()), ("unsafe u32 g(mut u32 n) !all", Some("Fails.")));
+    assert_eq!((g.signature.as_str(), g.docs.as_deref()), ("unsafe u32 g(mut u32 n) !E", Some("Fails.")));
     assert_eq!(s.at("x", 0).docs, None);
 }
 

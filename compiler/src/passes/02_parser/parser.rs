@@ -607,7 +607,7 @@ impl Parser {
         self.at_type_modifier().is_some()
             || matches!(
             self.peek(),
-            TokenKind::Keyword(Use | Ext | Struct | Class | Enum | Errset | Static | Trait | Impl | Extern | Pub)
+            TokenKind::Keyword(Use | Ext | Struct | Class | Enum | Static | Trait | Impl | Extern | Pub)
                 | TokenKind::Punct(Punct::At)
         )
     }
