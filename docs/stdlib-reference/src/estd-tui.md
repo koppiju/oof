@@ -48,13 +48,17 @@ not a terminal (NotTerminal): nothing to show
 ```
 
 The submodules hold the parts; `estd.tui` re-exports their types (`Buffer`, `Cell`, `Rect`, `Widget`, `Event`,
-`Key`, `Color`, `Style`, and `ConsoleErr` of `std.term`):
+`Key`, `Color`, `Style`, `Align`, `Line`, `Span`, `Constraint`, `Direction`, `Layout`, `Block`, `BorderType`,
+`Gauge`, `List`, `Paragraph`, and `ConsoleErr` of `std.term`):
 
 | Module | Contents |
 |---|---|
 | `estd.tui` | `Terminal`, `Frame` |
 | `estd.tui.style` | `Color`, `Style` and the attribute bits |
 | `estd.tui.buffer` | `Rect`, `Cell`, `Buffer`, the `Widget` trait |
+| `estd.tui.text` | `Span`, `Line`, `Align`: styled text |
+| `estd.tui.layout` | `Layout`, `Constraint`, `Direction`: splitting rectangles |
+| `estd.tui.widgets` | `Block`, `Paragraph`, `List`, `Gauge` |
 | `estd.tui.event` | `Key`, `Event`, the modifier bits and the input parser |
 | `estd.tui.render` | the escape sequences that turn buffers into terminal output |
 | `estd.tui.unicode` | how many cells a character takes, UTF-8 decoding and encoding |
@@ -99,7 +103,7 @@ drawing off screen and in tests. Everything drawn outside of its area is cut off
 | `pub Rect .area()` | The whole area of the frame. |
 | `pub u0 mut.set(u16 x, u16 y, char c, Style s)` | Draws the ASCII character `c` at column `x`, row `y` (0-based from the top left). |
 | `pub u0 mut.set(u16 x, u16 y, u32 code, Style s)` | Draws the character with the code point `code` (`0x2588` is a full block); a wide character takes two cells. |
-| `pub u16 mut.print(u16 x, u16 y, []char text, Style s)` | Draws UTF-8 text to the right, cut off at the edges; returns the column after it. |
+| `pub u16 mut.print(u16 x, u16 y, []char str, Style s)` | Draws UTF-8 text to the right, cut off at the edges; returns the column after it. |
 | `pub u0 mut.fill(Rect r, char c, Style s)` | Fills `r` with `c`: `f.fill(f.area(), ' ', Style().bg(Color::Blue))` paints the background. |
 | `pub u0 mut.render[W: Widget](&W w, Rect area)` | Draws the widget `w` into `area`. |
 | `pub u0 mut.set_cursor(u16 x, u16 y)` | Shows the cursor there after the frame is drawn; without a call it stays hidden. |
@@ -218,6 +222,153 @@ u8 main() {
 --------------
  score: 42  日
               
+```
+
+## Styled text: `Span`, `Line`, `Align` (`estd.tui.text`)
+
+```oof
+@impl(Fmt, Clone)
+pub struct Span(pub [char] text, pub Style style)
+
+@impl(Fmt, Clone)
+pub struct Line(pub [Span] spans, pub Align align)
+
+@copy
+@impl(Eq)
+pub enum Align( Left, Center, Right )
+```
+
+A span is UTF-8 text in one style, a line a row of spans with an alignment. A string converts to a line where a
+`Line` is expected (`List(["new game", "quit"])`).
+
+| Item | Description |
+|---|---|
+| `pub Self init([]char text)`, `pub Self init([]char text, Style s)` | A span, in the default style or in `s`. |
+| `pub usize .width()` | The cells a span or a line takes. |
+| `pub Self init()` | An empty line, aligned left. |
+| `@implicit pub Self init([]char text)` | A line of one span in the default style. |
+| `pub Line styled([]char text, Style s)` | A line of one span in style `s`. |
+| `pub Line with_align(Self self, Align a)` | The line with another alignment: `Line("paused")->with_align(Align::Center)`. |
+| `pub u0 mut.push([]char text, Style s)` | Appends a span. |
+| `pub [char] .text()` | The line as plain text. |
+| `pub u0 .render_row(&mut Buffer buf, Rect row, Style base)` | Draws the line into the first row of `row`, aligned, each span's style patched over `base`. |
+
+## Layout: `Layout`, `Constraint`, `Direction` (`estd.tui.layout`)
+
+```oof
+@copy
+@impl(Eq, Fmt)
+pub enum Constraint( Length(u16 n), Percent(u16 p), Fill(u16 weight), Min(u16 n) )
+
+@copy
+@impl(Eq)
+pub enum Direction( Vertical, Horizontal )
+
+@impl(Fmt)
+pub struct Layout(pub Direction direction, pub [Constraint] parts, pub u16 margin, pub u16 spacing)
+```
+
+A layout divides a rectangle into parts along one direction, one per constraint, with `margin` cells free around
+them and `spacing` cells between two of them. The constraints are met in a fixed order, without a solver: first the
+fixed sizes (`Length(n)`, and the `n` of `Min(n)`), then the percentages (`Percent(p)` of the space), then the free
+space goes to the `Fill(weight)` parts by weight (and to each `Min` part as if it were `Fill(1)`). When the space
+does not suffice, the parts that come first in that order keep their size and the later ones shrink, down to 0.
+
+| Method | Description |
+|---|---|
+| `pub Layout vertical([Constraint] parts)` | Parts stacked from top to bottom. |
+| `pub Layout horizontal([Constraint] parts)` | Parts from left to right. |
+| `pub Layout margin(Self self, u16 m)`, `pub Layout spacing(Self self, u16 s)` | With a margin or spacing: `Layout::vertical(..)->margin(1)`. |
+| `pub [Rect] .split(Rect area)` | The rectangles of the parts, in order. |
+| `pub (Rect, Rect) .split2(Rect area)`, `pub (Rect, Rect, Rect) .split3(Rect area)` | The first two or three parts, to unpack: `top, rest := layout.split2(area)` (empty rectangles for missing parts). |
+
+## Widgets: `Block`, `Paragraph`, `List`, `Gauge` (`estd.tui.widgets`)
+
+A widget is a value that draws itself into a rectangle (`Widget`): build it, set its public fields, draw it with
+`f.render(&w, area)`. Nothing is kept between frames: the program keeps its state (the selected item, the
+progress) and builds the widgets from it every frame.
+
+```oof
+@impl(Fmt)
+pub struct Block(pub [char] title, pub BorderType kind, pub Style style, pub Style border_style, pub Align title_align)
+
+@copy
+@impl(Eq)
+pub enum BorderType( Plain, Rounded, Double, Thick, Hidden )
+```
+
+A border around an area with a title in its top edge. `pub Self init()` has no title, `pub Self init([]char
+title)` the title at the left; the border is `Plain` (`┌─┐`), `Rounded` (`╭─╮`), `Double` (`╔═╗`), `Thick` (`┏━┓`)
+or `Hidden` (only the title, in the first row). `pub Rect .inner(Rect area)` is the area inside, for the content.
+
+```oof
+@impl(Fmt)
+pub struct Paragraph(pub [Line] lines, pub Style style, pub u1 wrap, pub u16 scroll)
+```
+
+Lines of styled text. Without `wrap` a line longer than the area is cut off; with `wrap` it is broken at spaces
+(runs of spaces become one, words longer than a row are broken anywhere). `scroll` rows are skipped at the top.
+
+| Method | Description |
+|---|---|
+| `pub Self init()` | An empty paragraph. |
+| `pub Self init([]char content)` | One line per line of `content` (separated by `\n`). |
+| `pub u0 mut.push(Line l)` | Appends a line. |
+| `pub u0 mut.align(Align a)` | Aligns every line. |
+| `pub usize .height(u16 width)` | The rows it takes when drawn `width` cells wide. |
+
+```oof
+@impl(Fmt)
+pub struct List(pub [Line] items, pub ?usize selected, pub Style style, pub Style highlight, pub [char] marker)
+```
+
+Lines with one selected, as in a menu: `pub Self init([Line] items)` selects none and draws the selected one
+`reversed` with the marker `"> "`; the others are indented by the marker's width. The list scrolls so that the
+selected item is visible: `pub usize .offset(u16 height)` is the first item shown in `height` rows.
+
+```oof
+@impl(Fmt)
+pub struct Gauge(pub u8 percent, pub [char] label, pub Style style, pub Style filled)
+```
+
+A progress bar: `pub Self init(u8 percent)` fills `percent` of its width (in eighths of a cell) in style `filled`,
+with `label` in the middle, or the percentage if the label is empty.
+
+A small screen of a game, drawn off screen:
+
+```oof
+use estd.tui::{ Align, Block, BorderType, Constraint, Frame, Gauge, Layout, List, Paragraph, Rect }
+use std.io
+
+u8 main() {
+    mut f := Frame(Rect(0, 0, 24, 9))
+    board, side := Layout::horizontal([Constraint::Fill(1), Constraint::Length(10)]).split2(f.area())
+    mut b := Block("Snake")
+    b.kind = BorderType::Rounded
+    f.render(&b, board)
+    mut p := Paragraph("Game over\nr: again")
+    p.align(Align::Center)
+    f.render(&p, b.inner(board).centered(12, 2))
+    menu, level := Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).split2(side)
+    mut l := List(["play", "scores", "quit"])
+    l.selected = some(0)
+    f.render(&l, menu)
+    f.render(&Gauge(50), level)
+    io::print(f.to_text())
+    0
+}
+```
+
+```text
+╭Snake───────╮> play    
+│            │  scores  
+│            │  quit    
+│ Game over  │          
+│  r: again  │          
+│            │          
+│            │          
+│            │          
+╰────────────╯███50%    
 ```
 
 ## Events: `Key`, `Event` (`estd.tui.event`)

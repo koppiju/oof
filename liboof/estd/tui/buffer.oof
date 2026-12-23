@@ -72,7 +72,8 @@ impl Cell {
     pub u1 .is_covered() { this.ch == 0 }
 }
 
-/// Something that draws itself into a rectangle of a buffer, such as a part of the program's screen. `render` must stay inside `area`; the buffer clips what lies outside of its own area anyway.
+/// Something that draws itself into a rectangle of a buffer: the widgets of `estd.tui.widgets`, and types of the
+/// program. `render` must stay inside `area`; the buffer clips what lies outside of its own area anyway.
 pub trait Widget {
     /// Draws the widget into `area` of `buf`.
     u0 .render(Rect area, &mut Buffer buf)

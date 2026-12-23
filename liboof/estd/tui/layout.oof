@@ -1,0 +1,163 @@
+// Splitting a rectangle into parts by constraints: `Layout::vertical([Length(3), Fill(1)]).split2(area)` gives a
+// header of three rows and the rest. The constraints are met in a fixed order, without a solver: first the fixed
+// sizes (`Length`, `Min`), then the percentages, then the free space goes to the `Fill` and `Min` parts by weight.
+// When the space does not suffice, the parts that come first in that order win and the later ones shrink, down to 0.
+
+use .buffer::{ Rect }
+
+/// How large one part of a `Layout` is, in cells along the layout's direction.
+@copy
+@impl(Eq, Fmt)
+pub enum Constraint(
+    /// Exactly `n` cells (fewer if the space runs out).
+    Length(u16 n),
+    /// `p` percent of the space (after margins and spacing), rounded down.
+    Percent(u16 p),
+    /// A share of the space left over by the other parts: `Fill(2)` gets twice as much as `Fill(1)`.
+    Fill(u16 weight),
+    /// At least `n` cells, and a share of the left-over space like `Fill(1)`.
+    Min(u16 n),
+)
+
+/// Whether a layout stacks its parts from top to bottom or places them from left to right.
+@copy
+@impl(Eq)
+pub enum Direction(
+    /// Parts stacked from top to bottom: rows.
+    Vertical,
+    /// Parts from left to right: columns.
+    Horizontal,
+)
+
+/// A division of a rectangle into parts along one direction, with `margin` cells kept free around all of them and
+/// `spacing` cells between two parts.
+///
+///     header, body, footer := Layout::vertical([Length(1), Fill(1), Length(1)]).split3(f.area())
+///     left, right := Layout::horizontal([Percent(30), Fill(1)]).split2(body)
+@impl(Fmt)
+pub struct Layout(pub Direction direction, pub [Constraint] parts, pub u16 margin, pub u16 spacing)
+
+impl Layout {
+    /// Parts stacked from top to bottom, sized by `parts`.
+    pub Layout vertical([Constraint] parts) { Layout(Direction::Vertical, parts, 0, 0) }
+
+    /// Parts from left to right, sized by `parts`.
+    pub Layout horizontal([Constraint] parts) { Layout(Direction::Horizontal, parts, 0, 0) }
+
+    /// The layout with `m` cells kept free around the parts: `Layout::vertical(..)->margin(1)`.
+    pub Layout margin(Self self, u16 m) {
+        mut l := self
+        l.margin = m
+        l
+    }
+
+    /// The layout with `s` cells between two parts.
+    pub Layout spacing(Self self, u16 s) {
+        mut l := self
+        l.spacing = s
+        l
+    }
+
+    /// The rectangles of the parts of `area`, one per constraint, in order.
+    pub [Rect] .split(Rect area) {
+        inner := area.inner(this.margin)
+        vertical := this.direction == Direction::Vertical
+        total := if vertical { inner.h } else { inner.w }
+        lengths := sizes(this.parts[..], total -| gaps(this.parts.len, this.spacing))
+        mut [Rect] out = new [Rect]
+        mut u16 pos = if vertical { inner.y } else { inner.x }
+        for size in lengths {
+            r := if vertical { Rect(inner.x, pos, inner.w, size) } else { Rect(pos, inner.y, size, inner.h) }
+            out.push(r)
+            pos = pos +| size +| this.spacing
+        }
+        out
+    }
+
+    /// The rectangles of the first two parts: `top, rest := layout.split2(area)` (empty rectangles for missing
+    /// parts).
+    pub (Rect, Rect) .split2(Rect area) {
+        parts := this.split(area)
+        (part(parts[..], 0), part(parts[..], 1))
+    }
+
+    /// The rectangles of the first three parts.
+    pub (Rect, Rect, Rect) .split3(Rect area) {
+        parts := this.split(area)
+        (part(parts[..], 0), part(parts[..], 1), part(parts[..], 2))
+    }
+}
+
+/// The rectangle `i` of `parts`, an empty one if there is none.
+Rect part([]Rect parts, usize i) {
+    if i < parts.len { return parts[i] }
+    Rect(0, 0, 0, 0)
+}
+
+/// The cells between `n` parts that are `spacing` apart.
+u16 gaps(usize n, u16 spacing) {
+    if n < 2 { return 0 }
+    between := (n -| 1).min(u16::MAX as usize) as u16
+    between.saturating_mul(spacing)
+}
+
+/// The sizes of the parts `parts` in `total` cells: fixed sizes first, then percentages, then the rest by weight.
+[u16] sizes([]Constraint parts, u16 total) {
+    mut [u16] out = new [u16]
+    mut u16 left = total
+    // fixed sizes and minimums, in order
+    for c in parts {
+        n := match c {
+            Length(n) => n,
+            Min(n) => n,
+            _ => 0,
+        }
+        given := n.min(left)
+        left -|= given
+        out.push(given)
+    }
+    // percentages of the whole
+    mut usize i = 0
+    for c in parts {
+        if Percent(p) = c {
+            given := ((total as u32).saturating_mul(p.min(100) as u32) / 100).min(left as u32) as u16
+            left -|= given
+            if some(slot) = out.get_mut(i) { *slot = given }
+        }
+        i +|= 1
+    }
+    share_rest(parts, &mut out, left)
+    out
+}
+
+/// Gives the `left` free cells to the `Fill` and `Min` parts by weight; the last of them gets what rounding leaves.
+u0 share_rest([]Constraint parts, &mut [u16] out, u16 left) {
+    mut u32 weights = 0
+    mut ?usize last = none
+    mut usize i = 0
+    for c in parts {
+        w := weight(c)
+        weights +|= w
+        if w > 0 { last = some(i) }
+        i +|= 1
+    }
+    if weights == 0 { return }
+    mut u16 given = 0
+    i = 0
+    for c in parts {
+        w := weight(c)
+        share := if last == some(i) { left -| given } else { ((left as u32).saturating_mul(w) / weights) as u16 }
+        given +|= share
+        if some(slot) = out.get_mut(i) { *slot +|= share }
+        i +|= 1
+    }
+}
+
+/// The weight of a part in the sharing of the free space: that of a `Fill`, 1 for a `Min`, 0 for the others.
+u32 weight(Constraint c) {
+    match c {
+        Fill(w) => w as u32,
+        Min(_) => 1,
+        _ => 0,
+    }
+}
