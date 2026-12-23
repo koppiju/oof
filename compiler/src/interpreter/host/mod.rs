@@ -113,6 +113,29 @@ impl Host for Captured {
     }
 }
 
+/// The host of compile-time evaluation (D238): no input and no output. The first attempt is recorded; the caller of
+/// [`super::evaluate`] reports it as the reason the evaluation failed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Sandbox {
+    /// what the evaluation tried first ("writing to standard output"), if anything
+    pub io: Option<&'static str>,
+}
+
+impl Host for Sandbox {
+    fn write(&mut self, stream: Stream, _bytes: &[u8]) {
+        let what = match stream {
+            Stream::Stdout => "writing to standard output",
+            Stream::Stderr => "writing to standard error",
+        };
+        self.io.get_or_insert(what);
+    }
+
+    fn read(&mut self, _buf: &mut [u8]) -> usize {
+        self.io.get_or_insert("reading standard input");
+        0
+    }
+}
+
 /// The text buffers of formatted output (`oofrt_text_new`, the sink of `.to_str()`), by the address of their handle.
 #[derive(Debug, Default)]
 pub(crate) struct TextBuffers {

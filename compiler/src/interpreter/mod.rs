@@ -23,6 +23,9 @@
 //!   a deterministic schedule that a seed varies.
 //!
 //! What the interpreter does not support yet stops the run with a clear message ([`Stop::Unsupported`]).
+//!
+//! [`evaluate`] is the entry point of compile-time evaluation (`@const`, D238, `passes::const_stages`): it runs one
+//! function without arguments with a [`Sandbox`] as the host and returns the bytes of its result.
 
 mod eval;
 pub mod host;
@@ -33,9 +36,11 @@ mod roots;
 mod values;
 mod views;
 
-pub use self::host::{Captured, Console, Host, Stream};
+pub use self::host::{Captured, Console, Host, Sandbox, Stream};
 pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop};
 
+use crate::datastructures::ir::mir::RETURN_PLACE;
+use crate::datastructures::types::def::DefId;
 use crate::driver::Checked;
 use crate::passes::codegen::{Cx, Diagnostics};
 
@@ -82,4 +87,27 @@ pub fn run(checked: &Checked, config: &Config, host: &mut dyn Host) -> Outcome {
         other => other,
     };
     Outcome { result, steps: machine.steps() }
+}
+
+/// Evaluates the function `def` of `checked`, which takes no arguments, at compile time (D238): deterministic,
+/// within `limits`, with `host` as the console (compile-time evaluation passes a [`Sandbox`], which records input
+/// and output instead of doing them; files, clock and random bytes are the interpreter's own deterministic system,
+/// never the real one). The globals are not initialized (the compile-time evaluable functions read only
+/// the globals whose values are constants). The result is the bytes of the returned value, as a native build lays
+/// it out (little-endian scalars).
+pub fn evaluate(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Host) -> Result<Vec<u8>, Stop> {
+    let Checked { program, typed, mir, hbc, .. } = checked;
+    let diagnostics = Diagnostics { stack: &hbc.stack, error_traces: false };
+    let plans = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
+    let cx = Cx::prepared(program, typed, &mir.bodies, plans, diagnostics);
+    let layouts = layout::TypeLayouts::new(cx);
+    let config = Config { limits, ..Config::default() };
+    let mut machine = eval::Machine::new(program, typed, &mir.bodies, layouts, &hbc.stack, host, &config);
+    let (value, _) = machine.call_nested(def, Vec::new(), None)?;
+    let ty = mir.bodies[&def].local(RETURN_PLACE).ty;
+    Ok(match value {
+        values::Val::Zst => Vec::new(),
+        values::Val::Scalar(bits) => bits.to_le_bytes()[..machine.layouts.size(ty) as usize].to_vec(),
+        values::Val::Bytes(bytes) => bytes,
+    })
 }
