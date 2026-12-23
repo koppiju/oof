@@ -308,6 +308,12 @@ The stored link covers the copy only as long as nothing can change it: a write t
 function that could, ends the cover, and the copy is counted as before. A test of `unlinked` reads the count
 itself, so it is never passed with a count left out.
 
+A local growable array of links that a function only pushes to, pops from, reads by index and destroys as a whole
+(a worklist, `mut [&Node] queue`) holds links the way a variable does (*preview*): the links pushed into it and
+popped from it need no count while nothing destroys or relocates what they may point to, and destroying it
+releases nothing. Moving it, passing it to another function, linking or slicing it, or writing an element counts
+its links as before.
+
 Counting that is removed this way disappears from the instrumentation report. Links into storage that several
 threads can reach at the same time (shared-mutable storage and the variables contexts use) are always counted.
 

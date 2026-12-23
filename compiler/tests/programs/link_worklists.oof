@@ -1,0 +1,56 @@
+//@ run
+// Local worklists of links (`hbc::uncounted`, containers): `sum_tree` and `deepest` keep links to the nodes in a
+// growable array that is only pushed, read and popped, and nothing destroys a node meanwhile, so the links in it are
+// not counted. `trim` destroys nodes while its worklist holds links: there they stay counted.
+use std.io
+
+struct Tree(i64 v, ?*mut Tree l, ?*mut Tree r)
+
+*mut Tree build(i64 d, i64 v) {
+    if d == 0 { return new Tree(v, none, none) }
+    new Tree(v, some(build(d - 1, v * 2)), some(build(d - 1, v * 2 + 1)))
+}
+
+// breadth first, by index
+i64 sum_tree(&Tree t) {
+    mut q := new [&Tree]
+    q.push(t)
+    mut i := 0usize
+    mut i64 s = 0
+    while i < q.len {
+        x := q[i]
+        i += 1
+        s += x.v
+        if some(a) = &x.l { q.push(&*a) }
+        if some(b) = &x.r { q.push(&*b) }
+    }
+    s
+}
+
+// depth first, by `pop`
+i64 deepest(&Tree t) {
+    mut stack := new [&Tree]
+    stack.push(t)
+    mut i64 best = 0
+    while some(x) = stack.pop() {
+        if x.v > best { best = x.v }
+        if some(a) = &x.l { stack.push(&*a) }
+        if some(b) = &x.r { stack.push(&*b) }
+    }
+    best
+}
+
+// cuts the leaves below the root's children, noting the children first
+i64 trim(&mut Tree t) {
+    mut seen := new [&Tree]
+    if some(a) = &t.l { seen.push(&*a) }
+    if some(a) = &mut t.l { a.l = none }
+    seen.len as i64
+}
+
+u8 main() {
+    t := build(10, 1)
+    io::println(f"{sum_tree(&*t)} {deepest(&*t)}")
+    io::println(f"{trim(&mut *t)} {sum_tree(&*t)}")
+    0
+}

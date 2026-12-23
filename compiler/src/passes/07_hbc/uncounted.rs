@@ -38,6 +38,19 @@
 //!   intrinsic, an unknown callee), or
 //! - has its address taken.
 //!
+//! # Link containers
+//!
+//! A local growable array of links (`[&T]`, `[?&T]`; not a parameter) is a holder of many values at once, a
+//! *container*. It holds values from its first `push` until it is destroyed (a `pop` may leave it non-empty), and
+//! it is a candidate under the same condition as a holder, by the targets of the holders pushed into it and by the
+//! root types destroyed while it may hold values. Its values move in by `push` (the pushed holder joins its class)
+//! and out by `pop` (so does the holder receiving the result); a copy of an element (`b[i]`) is a fresh link like
+//! any other copy. Every other use of the container makes it counted: moving or copying it as a whole, a link or
+//! slice of it or of an element slot, a write to an element, passing it to anything but `push` and `pop`, a `drop`
+//! of it. So its values only come from holders of its class and only leave by `pop` into one, and the elements it
+//! still holds when it is destroyed are the only other end of their contributions: destroying an uncounted
+//! container releases nothing (its storage is freed as before). The argument below applies unchanged.
+//!
 //! *Soundness.* Let `h` be uncounted. Its value has no contribution (its retains are erased, it only receives
 //! values from uncounted holders), and it releases nothing, so the counts of all roots are those of the fully
 //! instrumented program minus the contributions of uncounted values while they live. Every check that reads a
@@ -61,6 +74,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::union_find::UnionFind;
 
 /// A holder of some function.
@@ -81,20 +95,28 @@ pub(crate) fn compute(
     for d in &defs {
         let body = &bodies[d];
         let flow = LinkFlow::new(rel, body, summaries);
-        let exposed = exposure(rel, &flow, summaries, &links[d]);
-        let targets = flow.all_targets();
-        for h in (0..body.locals.len() as u32).map(Local).filter(|h| flow.holder(*h)) {
+        let containers = link_containers(rel, body);
+        let exposed = exposure(rel, &flow, &containers, summaries, &links[d]);
+        let mut targets = flow.all_targets();
+        let pushed = constraints(&flow, &containers, *d, bodies, &address_taken, &mut classes, &mut counted);
+        // a container may hold what any holder pushed into it held
+        for (b, hs) in pushed {
+            let held: BTreeSet<Tgt> = hs.iter().flat_map(|h| targets.get(h).into_iter().flatten().copied()).collect();
+            targets.insert(b, held);
+        }
+        let holders = (0..body.locals.len() as u32).map(Local).filter(|h| flow.holder(*h));
+        for h in holders.chain(containers.keys().copied()) {
             let destroyed = exposed.get(&h).cloned().unwrap_or_default();
+            let link_ty = containers.get(&h).copied().unwrap_or(body.local(h).ty);
             let ok = targets.get(&h).into_iter().flatten().all(|t| match t {
                 Tgt::Local(x) => links[d].header_free.contains(x),
-                _ => !link_target_roots(rel, Some(body.local(h).ty)).intersects(&destroyed),
+                _ => !link_target_roots(rel, Some(link_ty)).intersects(&destroyed),
             });
             let param = body.args().any(|a| a == h);
             if ok && !(param && address_taken.contains(d)) {
                 candidates.insert((*d, h));
             }
         }
-        constraints(&flow, *d, bodies, &address_taken, &mut classes, &mut counted);
     }
     // a class is uncounted iff all members are candidates and none must be counted
     let mut bad: HashSet<Holder> = HashSet::new();
@@ -124,9 +146,15 @@ type Holding = BTreeSet<Local>;
 /// (relocation of the buffer). A holder stops holding a value when it is moved out (in particular into a call
 /// argument: during the call, the value lives in the callee's parameter, which the callee accounts for), destroyed
 /// or dead.
-fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &LocalLinks) -> HashMap<Local, TySet> {
+fn exposure(
+    rel: &TypeRel,
+    flow: &LinkFlow,
+    containers: &Containers,
+    summaries: &Summaries,
+    links: &LocalLinks,
+) -> HashMap<Local, TySet> {
     let body = flow.body;
-    let holder = |p: &Place| p.whole_local().filter(|l| flow.holder(*l));
+    let holder = |p: &Place| p.whole_local().filter(|l| flow.holder(*l) || containers.contains_key(l));
     let release_moved = |s: &mut Holding, ops: &[&Operand]| {
         for o in ops {
             if let Operand::Move(p) = o
@@ -165,7 +193,10 @@ fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &Local
             match &st.kind {
                 StatementKind::Assign(dest, rv) => {
                     release_moved(s, &rv.operands());
-                    if let Some(h) = holder(dest) {
+                    // a new growable array is empty
+                    if let Some(h) = holder(dest)
+                        && !matches!(rv, Rvalue::NewBuffer)
+                    {
                         s.insert(h);
                     }
                 }
@@ -200,6 +231,10 @@ fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &Local
             if let Some(h) = holder(destination) {
                 s.insert(h);
             }
+            // a container holds values from its first `push` on
+            if let Some((b, Intrinsic::Push)) = container_call(containers, callee, args) {
+                s.insert(b);
+            }
         }
     };
     let entry: Holding = body.args().filter(|a| flow.holder(*a)).collect();
@@ -228,16 +263,20 @@ fn exposure(rel: &TypeRel, flow: &LinkFlow, summaries: &Summaries, links: &Local
     out
 }
 
-/// Records the move classes of one body and the holders that must stay counted.
+/// Records the move classes of one body and the holders that must stay counted. Returns, for every container,
+/// the holders pushed into it.
 fn constraints(
     flow: &LinkFlow,
+    containers: &Containers,
     d: DefId,
     bodies: &HashMap<DefId, Body>,
     address_taken: &HashSet<DefId>,
     classes: &mut UnionFind<Holder>,
     counted: &mut HashSet<Holder>,
-) {
+) -> HashMap<Local, BTreeSet<Local>> {
     let body = flow.body;
+    let mut pushed: HashMap<Local, BTreeSet<Local>> = HashMap::new();
+    counted.extend(misused_containers(body, containers).into_iter().map(|b| (d, b)));
     let holder = |p: &Place| p.whole_local().filter(|l| flow.holder(*l));
     // the holder whose value an operand moves (the whole holder or the payload of an optional one)
     let moved = |o: &Operand| match o {
@@ -283,6 +322,33 @@ fn constraints(
             }
         }
         let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
+        // the values of a container move in by `push` and out by `pop`
+        match container_call(containers, callee, args) {
+            Some((b, Intrinsic::Push)) => {
+                match args.get(1).and_then(&moved) {
+                    Some(h) => {
+                        classes.union((d, b), (d, h));
+                        pushed.entry(b).or_default().insert(h);
+                    }
+                    None => {
+                        counted.insert((d, b));
+                    }
+                }
+                continue;
+            }
+            Some((b, _)) => {
+                match holder(destination) {
+                    Some(t) => {
+                        classes.union((d, b), (d, t));
+                    }
+                    None => {
+                        counted.insert((d, b));
+                    }
+                }
+                continue;
+            }
+            None => {}
+        }
         if let Some(t) = holder(destination) {
             counted.insert((d, t));
         }
@@ -306,4 +372,120 @@ fn constraints(
             }
         }
     }
+    pushed
+}
+
+/// The containers of a body by local, with the type of their elements.
+type Containers = HashMap<Local, TyId>;
+
+/// The link containers of a body: its local growable arrays of links and optional links, other than parameters.
+fn link_containers(rel: &TypeRel, body: &Body) -> Containers {
+    let link = |t: TyId| match rel.kind(t) {
+        TyKind::Link { .. } => true,
+        TyKind::Optional(inner) => matches!(rel.kind(*inner), TyKind::Link { .. }),
+        _ => false,
+    };
+    let params: HashSet<Local> = body.args().collect();
+    (1..body.locals.len() as u32)
+        .map(Local)
+        .filter(|l| !params.contains(l))
+        .filter_map(|l| match rel.kind(body.local(l).ty) {
+            TyKind::Buffer(elem) if link(*elem) => Some((l, *elem)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The container and the intrinsic if the call is a `push` onto or a `pop` from a container.
+fn container_call(containers: &Containers, callee: &Callee, args: &[Operand]) -> Option<(Local, Intrinsic)> {
+    let Callee::Intrinsic { kind: kind @ (Intrinsic::Push | Intrinsic::Pop), .. } = callee else { return None };
+    let b = args.first()?.place()?.whole_local().filter(|b| containers.contains_key(b))?;
+    Some((b, *kind))
+}
+
+/// The containers of the body that are used other than by `push`, `pop`, reading their length and their elements
+/// (copies of element links, places reached through them), and being destroyed as a whole (see the module
+/// documentation): they stay counted.
+fn misused_containers(body: &Body, containers: &Containers) -> BTreeSet<Local> {
+    let mut out = BTreeSet::new();
+    let mut misuse = |p: &Place| {
+        if p.global.is_none() && containers.contains_key(&p.local) {
+            out.insert(p.local);
+        }
+    };
+    // a place in a container that only reads it: its length, or something reached through an element link
+    let reads = |p: &Place, whole_ok: bool| match p.projection.first() {
+        None => whole_ok,
+        Some(Projection::Index(_) | Projection::ConstIndex(_)) => true,
+        _ => false,
+    };
+    let through_element = |p: &Place| {
+        matches!(p.projection.first(), Some(Projection::Index(_) | Projection::ConstIndex(_)))
+            && p.projection[1..].contains(&Projection::Deref)
+    };
+    let operand = |o: &Operand, misuse: &mut dyn FnMut(&Place)| match o {
+        Operand::Copy(p) if reads(p, false) => {}
+        Operand::Copy(p) | Operand::Move(p) => misuse(p),
+        _ => {}
+    };
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            match &st.kind {
+                StatementKind::Assign(dest, rv) => {
+                    let new_container = dest.whole_local().is_some() && matches!(rv, Rvalue::NewBuffer);
+                    if !new_container && !through_element(dest) {
+                        misuse(dest);
+                    }
+                    rv.operands().into_iter().for_each(|o| operand(o, &mut misuse));
+                    match rv {
+                        Rvalue::Len(p) | Rvalue::IsSome(p) | Rvalue::Discriminant(p) if reads(p, true) => {}
+                        Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. }
+                            if through_element(place) => {}
+                        _ => rv.place().into_iter().for_each(&mut misuse),
+                    }
+                }
+                StatementKind::SetNone(p) | StatementKind::Drop(p) => misuse(p),
+                StatementKind::DestroyGroup { places, partial, .. } => {
+                    for (i, p) in places.iter().enumerate() {
+                        if p.whole_local().is_none() || partial.iter().any(|(k, _)| *k == i) {
+                            misuse(p);
+                        }
+                    }
+                }
+                StatementKind::Rt(op) => match &op.kind {
+                    RtOpKind::Retain { link } | RtOpKind::Release { link } => misuse(link),
+                    RtOpKind::Replace { new, old } => {
+                        misuse(new);
+                        misuse(old);
+                    }
+                    _ => {}
+                },
+                StatementKind::StorageLive(_)
+                | StatementKind::StorageDead(_)
+                | StatementKind::EmptyObligation(_)
+                | StatementKind::CondObligation(_)
+                | StatementKind::ReleaseLocks { .. }
+                | StatementKind::Nop => {}
+            }
+        }
+        match &bb.terminator.kind {
+            TerminatorKind::Call { callee, args, destination, .. } => {
+                let container_arg = container_call(containers, callee, args).is_some();
+                for (i, a) in args.iter().enumerate() {
+                    if !(container_arg && i == 0) {
+                        operand(a, &mut misuse);
+                    }
+                }
+                if let Callee::Indirect(o) = callee {
+                    operand(o, &mut misuse);
+                }
+                misuse(destination);
+            }
+            TerminatorKind::If { cond: o, .. }
+            | TerminatorKind::Switch { value: o, .. }
+            | TerminatorKind::PanicError { error: o, .. } => operand(o, &mut misuse),
+            TerminatorKind::Goto(_) | TerminatorKind::Return | TerminatorKind::Panic(_) | TerminatorKind::Unreachable => {}
+        }
+    }
+    out
 }
