@@ -774,7 +774,9 @@ fn bracket_arguments_that_are_not_types() {
     // literals and their arithmetic are values given for const parameters (D164), see `tests::const_generics`
     assert_eq!(expr_errors("x.m[1 + 2](3)").len(), 0);
     assert_eq!(expr_errors("a[x.y, 2]").len(), 1);
-    assert_eq!(expr_errors("a[1, f(2)]").len(), 1);
+    // a call with constant arguments is evaluated at compile time (D238), one with other arguments is no value
+    assert_eq!(expr_errors("a[1, f(2)]").len(), 0);
+    assert_eq!(expr_errors("a[1, f(x.y)]").len(), 1);
     assert_eq!(expr_errors("f()[u8, u1]").len(), 1);
 }
 
@@ -1526,6 +1528,23 @@ fn statement_errors_and_recovery() {
 // ------------------------------------------------------------------------------------------------
 // Items
 // ------------------------------------------------------------------------------------------------
+
+#[test]
+fn module_level_asserts_are_static_assertions() {
+    // D238: `assert(cond)` between the items, checked at compile time; no item
+    let module = m("usize f() { 3 }\nassert(f() == 3)\nu8 main() { 0 }\n");
+    assert_eq!(module.items.len(), 2);
+    assert_eq!(module.asserts.len(), 1);
+    assert!(matches!(module.asserts[0].cond.kind, ExprKind::Binary { .. }));
+}
+
+#[test]
+fn const_expressions_are_collected_with_their_positions() {
+    let module = m("struct S([u8; f(3)] a)\nu8 main() { x := [0; g(2)]\nr := R[h(1)](x)\n0 }\n");
+    let found: Vec<_> = super::const_exprs(&module).into_iter().map(|(p, _)| p).collect();
+    use super::ConstPosition as P;
+    assert_eq!(found, [P::ArrayLen, P::RepeatCount, P::ConstArg]);
+}
 
 fn only_item(src: &str) -> Item {
     let mut module = m(src);

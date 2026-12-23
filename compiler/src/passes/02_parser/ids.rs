@@ -1,32 +1,69 @@
 //! Assigns `NodeId`s in pre-order: a node gets its id before its children, children are visited in source order
-//! (attributes of an item after the item itself), and the counter starts at 0.
+//! (attributes of an item after the item itself, the static assertions of a module after its items), and the
+//! counter starts at 0.
 
 use crate::datastructures::ir::ast::*;
 
 /// Assigns the node ids of a whole module (again, after the compiler added items to it).
 pub fn renumber_module(module: &mut Module) {
-    let mut r = Renumber { next: 0 };
-    for attr in &mut module.attrs {
-        r.attr(attr);
-    }
-    for item in &mut module.items {
-        r.item(item);
-    }
+    Renumber { next: 0, found: None }.module(module);
+}
+
+/// Where an expression that must be a constant is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConstPosition {
+    /// the length of an array type (`[T; n]`)
+    ArrayLen,
+    /// the count of a repetition (`[x; n]`)
+    RepeatCount,
+    /// a value given for a const parameter (`Matrix[f64, 3]`)
+    ConstArg,
+}
+
+/// The expressions of `module` that must be constants (array lengths, repetition counts, values given for const
+/// parameters), in source order, with where each is written. The expressions are copies (`passes::const_stages`
+/// looks for the calls among them, which compile-time evaluation computes, D238).
+pub fn const_exprs(module: &Module) -> Vec<(ConstPosition, Expr)> {
+    let mut found = Vec::new();
+    Renumber { next: 0, found: Some(&mut found) }.module(&mut module.clone());
+    found
 }
 
 pub(super) fn renumber_expr(expr: &mut Expr) {
-    Renumber { next: 0 }.expr(expr);
+    Renumber { next: 0, found: None }.expr(expr);
 }
 
 pub(super) fn renumber_type(ty: &mut Type) {
-    Renumber { next: 0 }.ty(ty);
+    Renumber { next: 0, found: None }.ty(ty);
 }
 
-struct Renumber {
+/// The walk that numbers the nodes; it also collects the constant expressions if `found` is given.
+struct Renumber<'f> {
     next: u32,
+    found: Option<&'f mut Vec<(ConstPosition, Expr)>>,
 }
 
-impl Renumber {
+impl Renumber<'_> {
+    fn module(&mut self, module: &mut Module) {
+        for attr in &mut module.attrs {
+            self.attr(attr);
+        }
+        for item in &mut module.items {
+            self.item(item);
+        }
+        for a in &mut module.asserts {
+            self.expr(&mut a.cond);
+        }
+    }
+
+    /// Records the constant expression `e` written at `position`, if constant expressions are collected.
+    fn found(&mut self, position: ConstPosition, e: &Expr) {
+        if let Some(found) = &mut self.found {
+            found.push((position, e.clone()));
+        }
+    }
+
+
     fn id(&mut self) -> NodeId {
         let id = NodeId(self.next);
         self.next += 1;
@@ -139,6 +176,7 @@ impl Renumber {
             TypeKind::SelfType | TypeKind::InferredErrors => {}
             TypeKind::Array { elem, len } => {
                 self.ty(elem);
+                self.found(ConstPosition::ArrayLen, len);
                 self.expr(len);
             }
             TypeKind::Optional(t)
@@ -164,7 +202,10 @@ impl Renumber {
                 self.ty(lhs);
                 self.ty(rhs);
             }
-            TypeKind::Const(e) => self.expr(e),
+            TypeKind::Const(e) => {
+                self.found(ConstPosition::ConstArg, e);
+                self.expr(e)
+            }
         }
     }
 
@@ -222,6 +263,13 @@ impl Renumber {
 
     fn expr(&mut self, expr: &mut Expr) {
         expr.id = self.id();
+        // `f[size(2)](..)`, `Ring[size(2)](..)`: the index of a callee is a type argument
+        if let ExprKind::Call { callee, .. } = &expr.kind
+            && let ExprKind::Index { base, index } = &callee.kind
+            && matches!(base.kind, ExprKind::Path { .. })
+        {
+            self.found(ConstPosition::ConstArg, index);
+        }
         match &mut expr.kind {
             ExprKind::Lit(_) | ExprKind::This | ExprKind::None | ExprKind::Continue | ExprKind::Unreachable { .. } => {}
             ExprKind::FStr(parts) => {
@@ -254,6 +302,7 @@ impl Renumber {
             }
             ExprKind::Repeat { elem, count } => {
                 self.expr(elem);
+                self.found(ConstPosition::RepeatCount, count);
                 self.expr(count);
             }
             ExprKind::Block(b) => self.block(b),

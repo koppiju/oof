@@ -41,9 +41,15 @@ impl Parser {
                 }
             }
         }
-        let mut items = Vec::new();
+        let (mut items, mut asserts) = (Vec::new(), Vec::new());
         while !self.at_eof() {
             let start = self.pos;
+            if self.at_static_assert() {
+                if let Ok(a) = self.static_assert() {
+                    asserts.push(a);
+                }
+                continue;
+            }
             match self.item(Ctx::Module) {
                 Ok(item) => items.push(item),
                 Err(Fatal) => {
@@ -58,7 +64,21 @@ impl Parser {
                 self.bump();
             }
         }
-        Module { attrs, items }
+        Module { attrs, items, asserts }
+    }
+
+    /// Whether a static assertion `assert(cond)` starts here (only at module level: `assert` is no keyword).
+    fn at_static_assert(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if name == "assert") && self.nth_is(1, Punct::LParen)
+    }
+
+    /// `assert(cond)` at module level (D238).
+    fn static_assert(&mut self) -> PResult<StaticAssert> {
+        let lo = self.bump().lo;
+        self.expect(Punct::LParen)?;
+        let cond = self.expr()?;
+        let hi = self.expect(Punct::RParen)?.hi;
+        Ok(StaticAssert { cond, span: Span::new(lo, hi) })
     }
 
     /// `@name [( args )]` or (inner) `@!name [( args )]`

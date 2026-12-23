@@ -26,6 +26,17 @@ pub struct Path {
 pub struct Module {
     pub attrs: Vec<Attribute>, // inner attributes `@!name`
     pub items: Vec<Item>,
+    /// the static assertions `assert(cond)` between the items (D238), checked at compile time
+    pub asserts: Vec<StaticAssert>,
+}
+
+/// `assert(cond)` at module level (D238): `cond` is a `u1` expression evaluated at compile time; the program is
+/// rejected if it is false.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StaticAssert {
+    pub cond: Expr,
+    /// the whole `assert(..)`
+    pub span: Span,
 }
 
 /// `@name` or `@name(args)`; inner attributes `@!name` apply to the enclosing module.
@@ -500,6 +511,10 @@ impl Expr {
                     && rhs.is_const_operand()
             }
             ExprKind::Paren(inner) => inner.is_const_arg(),
+            // evaluated at compile time (D238)
+            ExprKind::Call { callee, args } => {
+                matches!(callee.kind, ExprKind::Path { .. }) && args.iter().all(|a| a.value.is_const_operand())
+            }
             _ => false,
         }
     }

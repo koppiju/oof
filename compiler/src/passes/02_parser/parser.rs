@@ -38,7 +38,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-pub use self::ids::renumber_module;
+pub use self::ids::{ConstPosition, const_exprs, renumber_module};
 pub use self::types::looks_like_type;
 
 use crate::datastructures::ir::ast;

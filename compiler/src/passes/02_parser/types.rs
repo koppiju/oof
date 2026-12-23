@@ -367,14 +367,17 @@ impl Parser {
     }
 
     /// Whether a value given for a const parameter (D164) starts here: a literal, a negation, or a name followed by an
-    /// arithmetic operator (`N + 1`). A plain name is parsed as a type; the type checker decides what it denotes.
+    /// arithmetic operator (`N + 1`) or by `(` (a call evaluated at compile time, D238). A plain name is parsed as a type; the type checker decides what it denotes.
     fn at_const_arg(&self) -> bool {
         match self.peek() {
             TokenKind::Int { .. } | TokenKind::Char(_) | TokenKind::Punct(Punct::Minus) => true,
             TokenKind::Keyword(Keyword::True | Keyword::False) => true,
+            // `N + 1`, or a call evaluated at compile time (`size(2)`, D238)
             TokenKind::Ident(_) => matches!(
                 self.peek_at(1),
-                TokenKind::Punct(Punct::Plus | Punct::Minus | Punct::Star | Punct::Slash | Punct::Percent)
+                TokenKind::Punct(
+                    Punct::Plus | Punct::Minus | Punct::Star | Punct::Slash | Punct::Percent | Punct::LParen
+                )
             ),
             _ => false,
         }
@@ -385,7 +388,8 @@ impl Parser {
         let e = self.expr()?;
         if !e.is_const_arg() {
             self.error_hint(
-                "a value given for a const parameter must be a literal or arithmetic of constants and const parameters",
+                "a value given for a const parameter must be a literal, arithmetic of constants and const parameters, or a \
+                 call with constant arguments",
                 e.span,
                 "write a literal (`3`), or an expression like `N + 1`",
             );
