@@ -134,8 +134,6 @@ pub struct LangItems {
     /// `Eq::eq`
     pub eq_fn: Option<DefId>,
     pub ord: Option<DefId>,
-    /// `Ord::cmp`
-    pub cmp_fn: Option<DefId>,
     /// the enum `std.cmp::Ordering` (`Less`, `Equal`, `Greater`)
     pub ordering: Option<DefId>,
     /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)

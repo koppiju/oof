@@ -576,7 +576,7 @@ struct MutableLink {
 
 impl Checker<'_> {
     /// Writes to variables with conditions (D148) must be visible, so that each one can be checked: a mutable link
-    /// to (a part of) such a variable — `&mut x`, a `mut` receiver, a mutable slice, `with` — is an error. A `lock`
+    /// to (a part of) such a variable — `&mut x`, a `mut` receiver, a mutable slice — is an error. A `lock`
     /// of the whole variable is allowed (MIR construction checks every write through its binding), but a mutable
     /// link to the binding's target is an error too.
     pub(super) fn check_condition_writes(&mut self, body: &hir::Body) {
@@ -599,7 +599,6 @@ impl Checker<'_> {
         for ex in &body.exprs {
             let (place, what) = match &ex.kind {
                 K::Link { mutable: true, place } => (*place, "takes a mutable link to"),
-                K::With { mutable: true, place, .. } => (*place, "binds a mutable link to"),
                 K::Coerce { kind: Coercion::ToSlice | Coercion::OwnerToLink | Coercion::OptionalOwnerToLink, expr }
                     if self.mutable_link_ty(ex.ty) =>
                 {

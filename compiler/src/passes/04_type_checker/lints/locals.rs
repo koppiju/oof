@@ -4,7 +4,7 @@
 //! A variable is *read* by every use except as the target of a plain assignment (`x = ..`); it *needs `mut`* if a
 //! use changes it or a part of it in place: an assignment to it, a field or an element of it, a mutable link or
 //! slice to it or a part of it (also the ones the compiler takes for a mutating method, `push` or a `for` loop
-//! over `&mut`), a mutable `with` or `lock` of it. Changes through an owner or a link held by the variable change the
+//! over `&mut`), a mutable `lock` of it. Changes through an owner or a link held by the variable change the
 //! target, not the variable, and need no `mut`.
 //!
 //! Each variable gets at most one of the warnings: lost changes before unused before unneeded `mut`. Lost changes are
@@ -235,7 +235,6 @@ fn changed_places(lints: &Lints<'_>, kind: &ExprKind, ty: TyId) -> Vec<ExprId> {
     let mutable_slice = || matches!(lints.typed.types.kind(ty), TyKind::Slice { mutable: true, .. });
     match kind {
         ExprKind::Assign { place, .. } | ExprKind::Link { mutable: true, place } => vec![*place],
-        ExprKind::With { mutable: true, place, .. } => vec![*place],
         ExprKind::Coerce { kind: Coercion::ToSlice, expr } if mutable_slice() => vec![*expr],
         ExprKind::Slice { base, .. } if mutable_slice() => vec![*base],
         ExprKind::For { iter: ForIter::Elements { seq, access: ElemAccess::Link { mutable: true } }, .. } => vec![*seq],
