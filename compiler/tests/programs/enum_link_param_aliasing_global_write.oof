@@ -1,0 +1,15 @@
+//@ compile-fail: moving out of `*G` may change the variant of an enum while `k` links into its payload
+// The parameter may point into a global (here it does): writing the global writes behind the parameter.
+use std.io
+struct P(*mut i64 o)
+@tls mut *mut ?P G = new some(P(new 7))
+u0 use_it(&mut ?P h) {
+    mut ?&P k = none
+    if some(p) = h { k = some(&p) }
+    *G = none
+    if some(p) = k { io::println(f"{*p.o}") }
+}
+u8 main() {
+    use_it(&mut *G)
+    0
+}

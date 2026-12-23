@@ -1,0 +1,13 @@
+//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+// A callee replaces the global by `replace`.
+use std.io
+struct P(*mut i64 o)
+@tls mut ?P H = some(P(new 7))
+u0 kill() { old := replace(&mut H, none) }
+u8 main() {
+    mut ?&P k = none
+    if some(p) = &H { k = some(&p) }
+    kill()
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

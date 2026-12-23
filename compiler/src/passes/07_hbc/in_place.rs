@@ -24,6 +24,20 @@
 //! type may contain the enum inline, and a call given a `&mut` link into the frozen region to such a type. Writes
 //! through the pinning link itself lie at or below the payload and change no frozen variant.
 //!
+//! **Writes the body does not see.** A call also writes what its callee reaches without being given it: globals,
+//! storage owned by globals, and storage behind the links read from there, which may be storage the parameters of
+//! the body point into as well (`f(&mut *G)` gives `f` a link into a global that a function `f` calls may write).
+//! The write summary of the callee ([`super::writes`]) lists the types of the places it may write in its callers'
+//! storage; a call whose summary may write a type containing a frozen enum inline is a conflict if the enum lies
+//! outside the frame storage of the body and what its locals own (a frozen region other than `Local`/`Owned`), or
+//! in a local a link into which has left the body other than by being returned (stored in a global, say). A
+//! callee that is not known (a call through a function pointer, a closure value) may write every type. The
+//! destructors a destruction runs are such calls too. Likewise a write of a global by the body itself, or through
+//! a link of unknown origin, may write the storage behind a parameter, and a write through a parameter may write a
+//! frozen global. A context start writes nothing of this kind: the context's code runs with its own instances of
+//! the `@tls` globals, reaches the starter's storage only through the links it is given (lent under a view) and
+//! writes `sync` storage only under its lock, whose blocks a pinning link cannot outlive.
+//!
 //! **Escapes.** A pinning link may be returned when the region it freezes is storage the parameters point into
 //! (the callers then hold the duty, through the summary). Every other escape (stored into a heap object or a
 //! parameter's storage, given to a context or to a function that may keep it) is rejected, as before: a stored
@@ -40,7 +54,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::lifetime::{Escape, Event, LinkFlow, PinnedResults, Point, Pts, Tgt};
-use crate::passes::hbc::summaries::{self, Summaries};
+use crate::passes::hbc::summaries::{self, Summaries, destroyed_values};
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
@@ -70,8 +84,18 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
         }
         let module = def_module(program, *d);
         let mut escapes: Vec<(Local, String)> = Vec::new();
+        // the locals whose storage other code may write without being given a link at the call: a link into it
+        // left the body other than by being returned (stored in a global, in a parameter's storage, kept by a
+        // callee or a context)
+        let mut exposed: BTreeSet<Local> = BTreeSet::new();
         flow.run(&mut |_, e| {
             if let Event::Escape(targets, how) = e {
+                if how != Escape::Returned {
+                    exposed.extend(targets.iter().filter_map(|t| match t {
+                        Tgt::Local(x) | Tgt::Owned(x) => Some(*x),
+                        _ => None,
+                    }));
+                }
                 for s in pins.hit(&targets) {
                     if !(how == Escape::Returned && pins.params(s).is_some()) {
                         escapes.push((s, escape_desc(program, &flow, &how)));
@@ -83,7 +107,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
         escapes.dedup();
         out.extend(escapes.into_iter().map(|(s, why)| escape_error(module, body, &pins.by_source[&s], s, &why)));
         let mut writes: Vec<Conflict> = Vec::new();
-        flow.before_each(&mut |s, point| writes.extend(pins.conflicts(program, &flow, s, point)));
+        flow.before_each(&mut |s, point| writes.extend(pins.conflicts(program, &flow, &exposed, s, point)));
         writes.sort_by_key(|c| (c.span.lo, c.source));
         writes.dedup_by_key(|c| (c.span, c.source));
         out.extend(writes.into_iter().map(|c| duty_error(module, body, &pins.by_source[&c.source], &c)));
@@ -218,6 +242,30 @@ impl Pins {
                 }
             }
         });
+        // a link derived from a binding that is itself bound through a pinning link (`if some(p) = &q.inner` inside
+        // `if some(q) = &h`) depends on the variants that one freezes as well: a write of `h` destroys `q.inner`
+        let sources: Vec<Local> = by_source.keys().copied().collect();
+        loop {
+            let mut changed = false;
+            for s in &sources {
+                let inner: Vec<Local> =
+                    by_source[s].region.iter().filter_map(|t| match t {
+                        Tgt::Local(l) if l != s && by_source.contains_key(l) => Some(*l),
+                        _ => None,
+                    }).collect();
+                for l in inner {
+                    let (region, enums) = (by_source[&l].region.clone(), by_source[&l].enums.clone());
+                    let pin = by_source.get_mut(s).expect("a pin source");
+                    let before = (pin.region.len(), pin.enums.len());
+                    pin.region.extend(region);
+                    pin.enums.extend(enums);
+                    changed |= before != (pin.region.len(), pin.enums.len());
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
         Pins { by_source }
     }
 
@@ -272,7 +320,14 @@ impl Pins {
     }
 
     /// The writes at `point` that may change the variant of an enum frozen by a live pin source.
-    fn conflicts(&self, program: &Program, flow: &LinkFlow, s: &Pts, point: Point) -> Vec<Conflict> {
+    fn conflicts(
+        &self,
+        program: &Program,
+        flow: &LinkFlow,
+        exposed: &BTreeSet<Local>,
+        s: &Pts,
+        point: Point,
+    ) -> Vec<Conflict> {
         let live = self.live(s);
         if live.is_empty() {
             return Vec::new();
@@ -285,7 +340,7 @@ impl Pins {
         for w in written {
             for (src, holders) in &live {
                 let pin = &self.by_source[src];
-                if w.reaches(flow.rel, pin) {
+                if w.reaches(flow.rel, pin, exposed) {
                     let (what, holders) = (w.what.clone(), holders.clone());
                     out.push(Conflict { source: *src, span, what, holders });
                 }
@@ -304,6 +359,9 @@ struct Written {
     /// whether the writer may also write in place into heap storage the written values own (a callee given a
     /// link): an assignment destroys owned storage instead, which the lifetime analysis judges
     deep: bool,
+    /// whether the write may reach every region outside the body's own storage (a callee's writes beyond its
+    /// arguments, a write of a global): the frozen regions behind parameters, globals and unknown links
+    outside: bool,
     /// the operation, as the message says it
     what: String,
 }
@@ -311,15 +369,41 @@ struct Written {
 impl Written {
     fn place(flow: &LinkFlow, s: &Pts, p: &Place, what: String) -> Option<Written> {
         let ty = flow.rel.place_ty(&flow.body.locals, p)?;
-        Some(Written { targets: flow.link_root(s, p), types: Some([ty].into()), deep: false, what })
+        let outside = p.global.is_some();
+        Some(Written { targets: flow.link_root(s, p), types: Some([ty].into()), deep: false, outside, what })
     }
 
-    /// Whether the write may change the variant of an enum the pin freezes.
-    fn reaches(&self, rel: &TypeRel, pin: &Pin) -> bool {
+    /// The writes a call of `callee` (or a destructor) may make beyond its arguments, from its write summary: `None`
+    /// if it writes nothing of its callers' storage.
+    fn beyond_arguments(rel: &TypeRel, callee: Option<DefId>, what: String) -> Option<Written> {
+        let types = match callee.map(|f| rel.writes_of(f)) {
+            Some(Some(w)) if w.values_any => None,
+            Some(Some(w)) if w.values.is_empty() => return None,
+            Some(Some(w)) => Some(w.values),
+            Some(None) | None => None,
+        };
+        Some(Written { targets: BTreeSet::new(), types, deep: false, outside: true, what })
+    }
+
+    /// Whether the write may change the variant of an enum the pin freezes (`exposed`: the locals whose storage
+    /// code outside the body may write).
+    fn reaches(&self, rel: &TypeRel, pin: &Pin, exposed: &BTreeSet<Local>) -> bool {
         let mut region = self.targets.clone();
         if self.deep {
             region.extend(self.targets.iter().map(|t| t.owned()));
         }
+        // storage outside the body's frame and what its locals own: behind a parameter, in or below a global, or of
+        // unknown origin, any of which may be the same storage as another; and a local's storage once a link into it
+        // has left the body
+        let outside = |t: &Tgt| match t {
+            Tgt::Local(x) | Tgt::Owned(x) => exposed.contains(x),
+            _ => true,
+        };
+        let frozen_outside = pin.region.iter().any(outside);
+        let aliased = frozen_outside
+            && (self.outside
+                || region.contains(&Tgt::Other)
+                || (pin.region.contains(&Tgt::Other) && region.iter().any(outside)));
         let holds = |ty: TyId, e: TyId| {
             ty == e || rel.inline_in(e, ty) || (self.deep && rel.stored_in_heap(ty).contains(&e))
         };
@@ -327,7 +411,7 @@ impl Written {
             None => true,
             Some(types) => types.iter().any(|ty| pin.enums.iter().any(|e| holds(*ty, *e))),
         };
-        contains && !region.is_disjoint(&pin.region)
+        contains && (aliased || !region.is_disjoint(&pin.region))
     }
 }
 
@@ -346,6 +430,18 @@ fn written_by_statement(flow: &LinkFlow, s: &Pts, st: &StatementKind) -> Vec<Wri
         }
         _ => {}
     }
+    // the destructors the destruction runs (a type that is not known may run any)
+    for p in destroyed_values(st) {
+        let what = || format!("destroying `{}` (whose destructor may write storage it is not given)", flow.desc(p));
+        match flow.rel.place_ty(&flow.body.locals, p) {
+            Some(t) => {
+                for d in flow.rel.destructors(t) {
+                    out.extend(Written::beyond_arguments(flow.rel, Some(d), what()));
+                }
+            }
+            None => out.extend(Written::beyond_arguments(flow.rel, None, what())),
+        }
+    }
     out
 }
 
@@ -355,6 +451,16 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
     let mut out = Vec::new();
     let what = format!("storing the result into `{}`", flow.desc(destination));
     out.extend(Written::place(flow, s, destination, what));
+    // what the callee writes beyond its arguments (a context start writes nothing the body can pin: see the module
+    // documentation)
+    let beyond = |f: Option<DefId>, name: String| {
+        Written::beyond_arguments(rel, f, format!("calling {name} (which may write storage it is not given)"))
+    };
+    match callee {
+        Callee::Fn(f) => out.extend(beyond(Some(*f), format!("`{}`", item_path(program, *f)))),
+        Callee::Indirect(_) => out.extend(beyond(None, "a function value".to_string())),
+        Callee::Intrinsic { .. } | Callee::Spawn(_) => {}
+    }
     for p in args.iter().filter_map(moved_part) {
         out.extend(Written::place(flow, s, p, format!("moving out of `{}`", flow.desc(p))));
     }
@@ -386,7 +492,7 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
             _ => format!("the call given {given}"),
         };
         let targets = flow.operand_targets(s, a).unwrap_or_default();
-        out.push(Written { targets, types, deep: true, what });
+        out.push(Written { targets, types, deep: true, outside: false, what });
     }
     out
 }

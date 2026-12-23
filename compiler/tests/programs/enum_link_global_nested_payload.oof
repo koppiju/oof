@@ -1,0 +1,14 @@
+//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+// The link points into a payload nested in the payload of the global: a write of the outer enum destroys it as well.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 tag, ?P inner)
+@tls mut ?Q H = some(Q(1, some(P(new 7))))
+u0 kill() { H = none }
+u8 main() {
+    mut ?&P k = none
+    if some(q) = &H { if some(p) = &q.inner { k = some(&p) } }
+    kill()
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

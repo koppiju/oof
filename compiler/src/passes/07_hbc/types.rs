@@ -346,6 +346,12 @@ impl<'a> TypeRel<'a> {
         matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(w)) if if raw { w.is_empty() } else { keeps(w) })
     }
 
+    /// The write summary of `f` ([`super::writes::Writes`]): what it may change of its callers' storage; `None` if it
+    /// is unknown (or the summaries are not computed yet).
+    pub fn writes_of(&self, f: DefId) -> Option<super::writes::Writes> {
+        read(&self.writes).as_ref().and_then(|m| m.get(&f).cloned().flatten())
+    }
+
     pub fn kind(&self, t: TyId) -> &'a TyKind {
         self.tcx.kind(t)
     }

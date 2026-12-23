@@ -1,0 +1,13 @@
+//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+// The enum is an element of a global growable array that a callee overwrites.
+use std.io
+struct P(*mut i64 o)
+@tls mut [?P] A = new [some(P(new 7))]
+u0 kill() { A[0] = none }
+u8 main() {
+    mut ?&P k = none
+    if some(p) = &A[0] { k = some(&p) }
+    kill()
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

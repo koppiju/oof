@@ -221,11 +221,15 @@ outlive the arm, so that accessors can be written as functions:
   still be used, the matched value keeps its variant (the *frozen-variant duty*): overwriting the value or a value
   containing it, moving out of it, `swap`, or calling a function that is given `&mut` access to it (also to an
   array holding it, or through a value that carries a `&mut` link to it) is a compile error that labels the write,
-  the link's creation and its variable. Writes through the link itself are allowed (they change the payload, not
-  the variant), and so are reads and writes elsewhere. A function that returns such a link passes the duty on to
-  its callers. The link may be kept in variables (and objects owned by them) of the function that holds the duty,
-  not stored elsewhere, and it must not outlive a `lock` block on a shared-mutable value it points into. No runtime
-  check is involved.
+  the link's creation and its variable. So is a call of a function that may write the value without being given
+  it: a value in or below a global, behind a parameter (which may point into a global), or in a variable a link to
+  which was stored elsewhere, is changed by a function that writes such a global or writes through links it finds
+  there; calls through function values and the destructors a destruction runs count as such calls. A link into a
+  payload nested in another payload depends on both variants. Writes through the link itself are allowed (they
+  change the payload, not the variant), and so are reads and writes elsewhere. A function that returns such a link
+  passes the duty on to its callers. The link may be kept in variables (and objects owned by them) of the function
+  that holds the duty, not stored elsewhere, and it must not outlive a `lock` block on a shared-mutable value it
+  points into. No runtime check is involved.
 
 ```oof
 ?&mut Point first(&mut ?Point o) {

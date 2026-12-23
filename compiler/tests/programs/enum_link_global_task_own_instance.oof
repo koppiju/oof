@@ -1,0 +1,14 @@
+//@ run
+// A task writes its own instance of the `@tls` global: the payload the main thread links into keeps its variant.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+@tls mut ?P H = some(P(new 7))
+u0 kill() { H = none }
+u8 main() {
+    mut ?&P k = none
+    if some(p) = &H { k = some(&p) }
+    thread::spawn { kill() }->join()
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

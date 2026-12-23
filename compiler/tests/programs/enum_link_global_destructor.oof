@@ -1,0 +1,18 @@
+//@ compile-fail: destroying `_d` (whose destructor may write storage it is not given) may change the variant of an enum while `k` links into its payload
+// A destructor run at the end of a scope is a call too: it sets the global to `none`.
+use std.io
+struct P(*mut i64 o)
+@tls mut ?P H = some(P(new 7))
+struct D(i64 x)
+impl D {
+    @implicit pub u0 drop(Self self) { H = none }
+}
+u8 main() {
+    mut ?&P k = none
+    {
+        _d := D(1)
+        if some(p) = &H { k = some(&p) }
+    }
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

@@ -1,0 +1,18 @@
+//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k2` links into its payload
+// A link into the payload of a `@tls` global kept in a heap object: a callee that sets the global to `none` breaks the duty.
+use std.io
+// Aside, independent of the rule (also fails with --no-unread-variables and --hbc=full): a link into the payload of an
+// optional @tls global is stored in a heap object; a callee sets the global to none, which frees the owner in the
+// payload; the stored link is then used. Expected: a compile error (as for a local: "overwriting H may change the
+// variant ... while k2 links into its payload") or a failing check. Actual: SIGSEGV in all three builds.
+struct P(*mut i64 o)
+struct Keep(?&P p)
+@tls mut ?P H = some(P(new 7))
+u0 kill() { H = none }
+u8 main() {
+    k2 := new Keep(none)
+    if some(p) = &H { k2.p = some(&p) }
+    kill()
+    if some(p) = k2.p { io::println(f"{*p.o}") }
+    0
+}

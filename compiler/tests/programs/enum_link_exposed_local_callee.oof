@@ -1,0 +1,15 @@
+//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+// A mutable link to the local is kept in a global: a callee may write the local through it.
+use std.io
+struct P(*mut i64 o)
+@tls mut ?&mut ?P L = none
+u0 kill() { if some(l) = L { *l = none } }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    L = some(&mut h)
+    mut ?&P k = none
+    if some(p) = &h { k = some(&p) }
+    kill()
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

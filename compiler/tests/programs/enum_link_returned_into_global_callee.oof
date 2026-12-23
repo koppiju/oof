@@ -1,0 +1,13 @@
+//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+// A link returned into the payload of a global: the caller holds the duty, and a callee writing the global breaks it.
+use std.io
+struct P(*mut i64 o)
+@tls mut ?P H = some(P(new 7))
+?&P peek(&?P h) { if some(p) = h { return some(&p) } none }
+u0 kill() { H = none }
+u8 main() {
+    k := peek(&H)
+    kill()
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

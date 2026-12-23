@@ -1,0 +1,14 @@
+//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+// The enum lies in a heap object a global owns: a callee writing it through the global breaks the duty.
+use std.io
+struct P(*mut i64 o)
+struct Box(?P v)
+@tls mut *mut Box G = new Box(some(P(new 7)))
+u0 kill() { G.v = none }
+u8 main() {
+    mut ?&P k = none
+    if some(p) = &G.v { k = some(&p) }
+    kill()
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

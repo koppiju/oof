@@ -1,0 +1,13 @@
+//@ compile-fail: a link into the storage locked as `h` outlives its `lock` block
+// A `sync` global is written only under its lock, whose block a payload link cannot outlive.
+use std.io
+struct P(*mut i64 o)
+sync ?P H = some(P(new 7))
+u0 kill() { lock H as mut h { h = none } }
+u8 main() {
+    mut ?&P k = none
+    lock H as h { if some(p) = &h { k = some(&p) } }
+    kill()
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}
