@@ -84,6 +84,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use super::sorted_defs;
+use crate::utils::cancel;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
@@ -281,6 +282,7 @@ fn summaries_with_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (Su
     for _ in 0..SUMMARY_ROUNDS {
         let mut next = Summaries { element_results: element_results.clone(), ..Summaries::default() };
         for (def, body) in bodies {
+            cancel::checkpoint();
             if results.get(def).is_none_or(|r| !r.reads.agree_with(&summaries)) {
                 results.insert(*def, BodyResults::of(rel, body, &summaries));
             }

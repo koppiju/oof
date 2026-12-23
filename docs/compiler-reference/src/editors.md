@@ -94,7 +94,10 @@ the last completed check.
 - the diagnostics are checked once the edits pause for the delay of the setting `diagnostics.delay` (200 ms by
   default, see below), so that a burst of keystrokes is checked once, for its last text;
 - an edit cancels the check of an older text: the passes stop at their next phase (or the next function of the
-  longest analyses) and the newest text is checked instead;
+  longest analyses) and the newest text is checked instead. *(preview)* The object invariants, the checks proven by
+  conditions, the overflow ranges and the call summaries stop at their next function too: on the generated
+  50,000-line program, an edit during the object invariants waited up to 8 s for the old check to stop, now about
+  1.5 s;
 - the diagnostics of the file edited last are published first, then those of the other open files.
 
 *(preview)* A module that is open next to the program that contains it is checked with that program only. Before,

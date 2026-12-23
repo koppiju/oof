@@ -79,7 +79,7 @@ use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, PartialMember, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
-use crate::utils::timing;
+use crate::utils::{cancel, timing};
 
 /// One way in which a function may store links it is given through a parameter behind a parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -447,6 +447,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summari
         rounds += 1;
         let mut changed = false;
         for d in &defs {
+            cancel::checkpoint();
             if let Some(last) = analysed.get(d) {
                 let stale = |f: &DefId| changed_in.get(f).is_some_and(|c| c >= last);
                 if !stale(d) && !reads[d].iter().any(stale) {
@@ -626,6 +627,7 @@ pub(crate) fn fixpoint_by_reads(
     loop {
         let mut changed = false;
         for d in defs {
+            cancel::checkpoint();
             step += 1;
             if let Some((last, reads)) = analysed.get(d)
                 && !reads.iter().any(|f| changed_in.get(f).is_some_and(|c| c >= last))

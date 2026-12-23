@@ -168,7 +168,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items;
-use crate::utils::timing;
+use crate::utils::{cancel, timing};
 
 /// A field of a struct type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -2183,6 +2183,7 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
     let windowless = proven.windowless.clone();
     let mut copied: FxHashMap<InstrId, Vec<(DefId, window::Premises)>> = FxHashMap::default();
     for d in super::sorted_defs(bodies).iter().filter(|d| !solved.exploded.contains(d) && !windowless.contains(d)) {
+        cancel::checkpoint();
         // (only a destruction check that is executed has an entry in the outcome)
         let executed = &solved.executed[d].body;
         if check_ids(executed).is_empty() && !asks_ownership(executed, &proven.ownership_asked) {
@@ -2378,10 +2379,13 @@ impl<'a, 't> Fixpoint<'a, 't> {
         // elements of arrays of owners; elsewhere only the searches a body calls directly are copied, and the call of
         // a callee that is executed with a copy of a search is a window end.)
         let searches = live.iter().any(Candidate::about_owned_elements);
-        let as_executed = |d: &DefId| match (through, searches) {
-            (true, true) => through::Through::of(rel, &bodies[d], bodies),
-            (true, false) => through::Through::without_loops(rel, &bodies[d], bodies),
-            (false, _) => through::Through::plain(&bodies[d]),
+        let as_executed = |d: &DefId| {
+            cancel::checkpoint();
+            match (through, searches) {
+                (true, true) => through::Through::of(rel, &bodies[d], bodies),
+                (true, false) => through::Through::without_loops(rel, &bodies[d], bodies),
+                (false, _) => through::Through::plain(&bodies[d]),
+            }
         };
         let executed: FxHashMap<DefId, through::Through> = all_defs.iter().map(|d| (*d, as_executed(d))).collect();
         let contracts = {
@@ -2447,6 +2451,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
         assumed.writes = writes.clone();
         assumed.indexes = indexes.clone();
         for d in defs.iter() {
+            cancel::checkpoint();
             if outcomes.contains_key(d) {
                 continue;
             }

@@ -11,6 +11,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The language server checks an open module only with its program (preview): a module opened next to the program
   that contains it, whose file name sorts first, was checked a second time as a program of its own. The diagnostics
   after an edit of a module of a 14,000-line program arrive after about 3.0 s instead of 4.1 s.
+- An edit stops the language server's check of the older text sooner (preview): the object invariants, the checks
+  proven by conditions, the overflow ranges and the call summaries stop at their next function, not at the end of
+  the analysis (on a 50,000-line program up to 8 s later).
 - Fixed (memory safety): a destructor that left a link into storage its value owns in the value itself
   (`self.own.at = some(&*self.r)`), which a destructor running after it in the same destruction moved on
   (`self.out.at = self.at`), left a dangling link without a check: the destruction gave every destructor the links

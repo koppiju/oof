@@ -53,6 +53,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
+use crate::utils::cancel;
 use crate::utils::fx_hash::FxHashMap;
 
 /// A check of a statement that the facts may prove.
@@ -216,6 +217,7 @@ pub(crate) fn elide_checks(
     let candidates: Vec<(DefId, Vec<Candidate>)> = super::super::sorted_defs(bodies)
         .into_iter()
         .map(|d| {
+            cancel::checkpoint();
             let solver = !program.module(rel.tcx.def_module(d)).is_library();
             let entry = || entry_of(&entries, rel, bodies, d);
             (d, proven_checks(rel, &bodies[&d], Some(results), Scope::All { solver }, entry))
@@ -226,6 +228,7 @@ pub(crate) fn elide_checks(
     let mut found = ProvenChecks::default();
     let mut proven: Vec<(DefId, Vec<Proven>)> = Vec::new();
     for (d, candidates) in &candidates {
+        cancel::checkpoint();
         let d = *d;
         let body = &bodies[&d];
         let module = rel.tcx.def_module(d);
