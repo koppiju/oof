@@ -57,6 +57,7 @@ fn classify(site: &Site) -> Option<(Group, &'static str)> {
             RtKind::Assumption => (Group::Assumptions, "assume"),
             RtKind::BoundsCheck => (Group::Panics, "bounds"),
             RtKind::MeasureCheck => (Group::Panics, "measure"),
+            RtKind::PreconditionCheck => (Group::Panics, "precondition"),
             _ => (Group::Panics, "memory check"),
         },
         (SiteKind::Unwrap, _) => (Group::Panics, "unwrap"),

@@ -23,9 +23,15 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::conditions::{CondExpr, Term};
 
 impl Builder<'_, '_> {
-    /// The check of the precondition `cond` of `callee` (`None`: a function pointer), written `text` in the terms of
-    /// the call; returns its site.
-    pub(super) fn precondition_check(&mut self, cond: &CondExpr<Place>, text: String, callee: Option<String>) -> InstrId {
+    /// The check of the precondition `cond` of the parameter `param` of `callee` (`None`: a function pointer), written
+    /// `text` in the terms of the call; returns its site.
+    pub(super) fn precondition_check(
+        &mut self,
+        cond: &CondExpr<Place>,
+        text: String,
+        callee: Option<String>,
+        param: String,
+    ) -> InstrId {
         let eval = self.new_block();
         self.goto(eval);
         self.cur = eval;
@@ -38,7 +44,7 @@ impl Builder<'_, '_> {
             None => format!("calling through a function pointer whose type requires `{text}`"),
         };
         let id = self.site(RtKind::PreconditionCheck, desc);
-        let op = RtOpKind::FailPrecondition { cond: value, text, callee };
+        let op = RtOpKind::FailPrecondition { cond: value, text, callee, param };
         self.push(StatementKind::Rt(RtOp { id, kind: op, test: None }));
         self.terminate(TerminatorKind::Unreachable);
         self.cur = ok;

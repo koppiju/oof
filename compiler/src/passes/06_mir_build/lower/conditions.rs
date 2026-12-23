@@ -268,12 +268,12 @@ impl Builder<'_, '_> {
         });
         let text = texts.iter().fold(text, |text, arg| through_link_as_written(&text, arg));
         let text = texts.iter().fold(text, |text, arg| call_argument_as_written(&text, arg));
-        let ObligationReason::Call { callee, declared, .. } = &reason else {
+        let ObligationReason::Call { callee, param, declared, .. } = &reason else {
             unreachable!("the obligation of a precondition")
         };
-        let callee = declared.is_some().then(|| callee.clone());
+        let (callee, param) = (declared.is_some().then(|| callee.clone()), param.clone());
         let at = self.push_obligation(CondObligation { cond: cond.clone(), text: text.clone(), reason, written: Vec::new() });
-        let site = self.precondition_check(&cond, text, callee);
+        let site = self.precondition_check(&cond, text, callee, param);
         let st = &mut self.body.blocks[at.0.0 as usize].statements[at.1];
         if let StatementKind::CondObligation(o) = &mut st.kind
             && let ObligationReason::Call { check, .. } = &mut o.reason

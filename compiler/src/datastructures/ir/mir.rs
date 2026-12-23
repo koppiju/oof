@@ -1091,12 +1091,12 @@ pub enum RtOpKind {
     /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
     /// branches to when its condition is false, so the analyses learn the condition from the branch.
     FailAssumption { cond: Local, text: String },
-    /// `C`: the precondition `text` (in the terms of the call) of the called function `callee` (`None`: a call through a
-    /// function pointer, whose type carries the condition), evaluated into the
+    /// `C`: the precondition `text` (in the terms of the call) of the parameter `param` of the called function `callee`
+    /// (`None`: a call through a function pointer, whose type carries the condition), evaluated into the
     /// `u1` local `cond`, is false: the program panics, naming the condition. The operation is the only statement of
     /// the block the check branches to when the condition is false, which ends with `TerminatorKind::Unreachable`:
     /// the analyses learn the condition from the branch, and a proven check leaves no code (D-2026-12-22l)
-    FailPrecondition { cond: Local, text: String, callee: Option<String> },
+    FailPrecondition { cond: Local, text: String, callee: Option<String>, param: String },
     /// `N`: an `unreachable` expression is reached: the program panics with the `reason` it gives. The operation is
     /// the last statement of its block, which ends with `TerminatorKind::Unreachable`, so a proven site leaves no code
     FailUnreachable { reason: Option<String> },

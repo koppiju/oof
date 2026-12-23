@@ -1,5 +1,6 @@
-//! The entries of the conditions of a body: the preconditions its calls must meet (each proven by the compiler at
-//! the call, or a compile error), its postcondition, the postconditions of the callees outside of the call tree that
+//! The entries of the conditions of a body: the preconditions its calls must meet and the compiler proved at the
+//! call (one it does not prove is checked at run time before the call, D-2026-12-22l: that check is an entry of its
+//! own, `precondition`, [`super::sites`]), its postcondition, the postconditions of the callees outside of the call tree that
 //! it relies on, and its loop invariants. A condition written with `assume` (D-2026-12-21j) is checked at run time
 //! instead of proven; its check is an entry of its own (`assume`, [`super::sites`]).
 
@@ -8,9 +9,10 @@ use super::super::tree::CallTree;
 use super::{Context, Entry, Group};
 use crate::datastructures::instrumentation::SolverProofKind;
 use crate::datastructures::ir::hir::{Claim, ExprKind};
-use crate::datastructures::ir::mir::{Callee, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::utils::fx_hash::FxHashSet;
 use crate::utils::items::item_path;
 
 /// The entries of the conditions of `f`.
@@ -25,15 +27,20 @@ pub(super) fn of_function(cx: &Context, tree: &CallTree, f: DefId) -> Vec<Entry>
     out
 }
 
-/// The entries of the calls of `f`: the preconditions of every callee, the postconditions of the callees outside of
-/// the call tree.
+/// The entries of the calls of `f`: the proven preconditions of every callee, the postconditions of the callees
+/// outside of the call tree.
 fn calls(cx: &Context, tree: &CallTree, f: DefId, out: &mut Vec<Entry>) {
-    for bb in &cx.bodies[&f].blocks {
+    let body = &cx.bodies[&f];
+    let checked = checked_preconditions(body);
+    for bb in &body.blocks {
         let TerminatorKind::Call { callee: Callee::Fn(g), .. } = &bb.terminator.kind else { continue };
         let Some(sig) = cx.typed.fns.get(g) else { continue };
         let span = bb.terminator.origin.span;
         let name = item_path(cx.program, *g);
         for (param, cond) in sig.params.iter().filter_map(|p| Some((p, p.cond.as_ref()?))) {
+            if checked.contains(&(span, param.name.as_str())) {
+                continue;
+            }
             let what = format!(
                 "the call of `{name}` must meet the precondition `{}` of its parameter `{}`",
                 cond.text, param.name
@@ -55,6 +62,20 @@ fn calls(cx: &Context, tree: &CallTree, f: DefId, out: &mut Vec<Entry>) {
             out.push(Entry { why: Some(why), ..Entry::new(Group::Assumptions, "postcondition", f, span, what) });
         }
     }
+}
+
+/// The preconditions of the calls of `body` that are checked at run time: the span of the call and the parameter.
+fn checked_preconditions(body: &Body) -> FxHashSet<(Span, &str)> {
+    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    statements
+        .filter_map(|st| match &st.kind {
+            StatementKind::Rt(op) => match &op.kind {
+                RtOpKind::FailPrecondition { param, .. } => Some((st.origin.span, param.as_str())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether a condition at the call at `span` in `f` is proven only by the solver.

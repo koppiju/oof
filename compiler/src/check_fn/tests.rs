@@ -128,6 +128,26 @@ fn conditions_are_listed_as_assumptions_and_proven_preconditions() {
     assert_eq!(pre.verdict, Some(Verdict::CannotFail(Proof::Compiler)), "{pre:?}");
 }
 
+/// A precondition the compiler does not prove at a call is checked at run time (D-2026-12-22l): the check is a
+/// site that may panic, kind `precondition`, and the call is not listed as meeting the precondition by proof.
+#[test]
+fn checked_preconditions_are_sites_that_may_panic() {
+    let src = "u32 div(u32 a, u32 b: b != 0) { a / b }\nu32 ratio(u32 n, u32 x) { div(n, x) }\n\
+               u32 safe(u32 n, u32 x) { if x != 0 { div(n, x) } else { 0 } }\nu8 main() { (ratio(4, 2) + safe(1, 0)) as u8 }";
+    let c = checked(src);
+    let r = report(&c, "ratio", false);
+    let ratio = lines(&c, &r);
+    let check = "Panics precondition (ratio): the runtime precondition check C0001 may fail: calling `div`, whose \
+                 precondition is `x != 0`";
+    assert!(has(&ratio, check), "{ratio:#?}");
+    assert!(!ratio.iter().any(|l| l.contains("must meet the precondition")), "{ratio:#?}");
+    let entry = r.entries.iter().find(|e| e.kind == "precondition").unwrap();
+    assert_ne!(entry.verdict, Some(Verdict::CannotFail(Proof::Compiler)), "{entry:?}");
+    let safe = lines(&c, &report(&c, "safe", false));
+    let proven = "Panics precondition (safe): the call of `div` must meet the precondition `b != 0`";
+    assert!(has(&safe, proven), "{safe:#?}");
+}
+
 /// `unsafe` code and foreign calls are trusted.
 #[test]
 fn unsafe_code_and_foreign_calls_are_trusted() {
