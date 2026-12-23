@@ -258,6 +258,7 @@ impl Builder<'_, '_> {
             TermBase::Var | TermBase::Result => String::new(),
         });
         let text = texts.iter().fold(text, |text, arg| through_link_as_written(&text, arg));
+        let text = texts.iter().fold(text, |text, arg| call_argument_as_written(&text, arg));
         self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text, reason, written: Vec::new() })));
     }
 
@@ -376,6 +377,24 @@ fn binop(op: CmpOp) -> BinOp {
         CmpOp::Gt => BinOp::Gt,
         CmpOp::Ge => BinOp::Ge,
     }
+}
+
+/// The condition text `text` with the parenthesized argument `arg` written without its parentheses where it is a
+/// whole argument of a call in the condition: `valid((&ticket))` is `valid(&ticket)`, `f(a, (x + 1))` is `f(a, x + 1)`.
+fn call_argument_as_written(text: &str, arg: &str) -> String {
+    let Some(inner) = arg.strip_prefix('(').and_then(|a| a.strip_suffix(')')) else { return text.to_string() };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(arg) {
+        let after = &rest[at + arg.len()..];
+        let opens = rest[..at].ends_with('(') || rest[..at].ends_with(", ");
+        let closes = after.starts_with(')') || after.starts_with(',');
+        out.push_str(&rest[..at]);
+        out.push_str(if opens && closes { inner } else { arg });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The condition text `text` with a member access through the argument `arg` written as the program would: a link

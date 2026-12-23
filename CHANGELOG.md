@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Facts about `@pure` calls across the conversion of an array or growable array to a slice (preview): two slices
+  of a whole array are the same argument, so `if valid(&ticket) { admit(&ticket) }` proves the precondition
+  `valid(ticket)` of `admit`; a write to the elements, a `push`, another array or a part (`ticket[1..]`) still end
+  or give no fact. Condition texts write link arguments of calls without doubled parentheses (`valid(&ticket)`, not
+  `valid((&ticket))`).
 - The error of a `@halts` function that waits for input points to `@halts(input)` (preview): a call of a function
   that only waits for input says "which waits for input" instead of "is not proven to halt", and the hint to prove
   such a function (which cannot be proven) is left out.

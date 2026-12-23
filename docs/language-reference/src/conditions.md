@@ -81,7 +81,11 @@ values of the arguments, and it knows such a value from
   `assume`, or a precondition of the caller; a test of the negated call counts too (*since 0.2.1*: after
   `if !is_sorted(xs) { return 0 }`, `is_sorted(xs)` holds);
 - calls with arguments that are the same values (after `ys := xs`, `is_sorted(ys)` is `is_sorted(xs)`; two links to
-  the same place are the same argument).
+  the same place are the same argument, and so are two slices of a whole array or growable array: after
+  `if valid(&ticket)`, `admit(&ticket)` with the precondition `valid(ticket)` of its slice parameter is proven,
+  although each `&ticket` makes a new slice; a part such as `ticket[1..]` is another argument). *Limit:* the last use
+  of a link parameter passed as a slice (`admit(t)` of `&[u8; 4] t`) ends the link before the call, and with it the
+  fact; a copy of the link (`s := t`) has the same limit.
 
 A call with constant arguments is not evaluated: `x = 4` does not show `even(x)`.
 

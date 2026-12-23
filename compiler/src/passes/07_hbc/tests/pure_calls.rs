@@ -147,3 +147,35 @@ fn calls_returning_links_are_no_facts() {
     let pick = "@copy\nstruct S(u32 v)\n@pure\n&u32 pick(&S s) { &s.v }\nu32 need(u1 c: c) { 1 }\n";
     rejected(&program(pick, "u32 f(u32 n) { S a = S(n)\n S b = a\n d := pick(&a)\n e := pick(&b)\n need(d == e) }"), UNPROVEN);
 }
+
+const TICKET: &str = "@pure\nu1 valid([]u8 t) { t.len == 4 && t[0] == 79 }\nu0 admit([]u8 t: valid(t)) { }\n\
+                      u0 spoil([]mut u8 t) { }\n";
+
+/// An array or growable array passed as a slice (`&a` as `[]T`, a new slice at every call) is the same argument at
+/// every call: a test of the call establishes the precondition, until the elements may change.
+#[test]
+fn whole_sequences_passed_as_slices_are_the_same_argument() {
+    proven(&program(TICKET, "u0 f() { t := [79u8, 1, 2, 3]\n if valid(&t) { admit(&t) } }"));
+    proven(&program(TICKET, "u0 f() { mut v := new [u8]\n v.push(79)\n if valid(&v) { admit(&v) } }"));
+    proven(&program(TICKET, "u0 f() { a := [79u8, 1, 2, 3]\n t := &a\n if valid(t) { admit(t) } }"));
+    // a write, a call that may write, another array and a part of the array end or give nothing
+    let changed = [
+        "u0 f() { mut t := [79u8, 1, 2, 3]\n if valid(&t) { t[0] = 5\n admit(&t) } }",
+        "u0 f() { mut t := [79u8, 1, 2, 3]\n if valid(&t) { spoil(&mut t)\n admit(&t) } }",
+        "u0 f() { mut t := [79u8, 1, 2, 3]\n if valid(&t) { t = [1u8, 2, 3, 4]\n admit(&t) } }",
+        "u0 f() { mut v := new [u8]\n v.push(79)\n if valid(&v) { v.push(1)\n admit(&v) } }",
+        "u0 f() { mut v := new [u8]\n v.push(79)\n if valid(&v) { v[0] = 3\n admit(&v) } }",
+        "u0 f() { a := [79u8, 1, 2, 3]\n b := [80u8, 1, 2, 3]\n if valid(&a) { admit(&b) } }",
+        "u0 f() { t := [79u8, 1, 2, 3, 4]\n if valid(&t) { admit(t[1..]) } }",
+    ];
+    for f in changed {
+        rejected(&program(TICKET, f), UNPROVEN);
+    }
+}
+
+/// The condition text names a link argument as written: `valid(&t)`, not `valid((&t))`.
+#[test]
+fn link_arguments_of_calls_are_written_without_parentheses() {
+    let errors = super::conditions::condition_errors(&program(TICKET, "u0 f() { t := [1u8, 1, 2, 3]\n admit(&t) }"));
+    assert!(errors.iter().any(|e| e.contains("`valid(&t)`")), "{errors:#?}");
+}

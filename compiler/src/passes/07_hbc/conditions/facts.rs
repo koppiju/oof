@@ -1164,12 +1164,32 @@ impl<'r> Facts<'r> {
 
     /// The value of the place `p` as an argument of a `@pure` call: a shared link is the link to its (normalized)
     /// target ([`Val::Ref`]), so that links to the same place are the same argument and a write to the link ends the
-    /// argument; any other value is the value at `p`.
+    /// argument. So is a shared slice of a whole array or growable array `P` (`&a` passed as `[]T`, which makes a new
+    /// slice at every call): every such slice reads the same elements, those of `P`, and a function that takes a
+    /// slice parameter cannot take a link at the same position. Any other value is the value at `p`.
     pub fn argument(&self, s: &State, p: &Place) -> Option<Val> {
         match self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.kind(t)) {
             Some(TyKind::Link { mutable: false, .. }) => self.ref_val(s, &p.project(Projection::Deref)),
+            Some(TyKind::Slice { mutable: false, .. }) if let Some(whole) = self.sliced_sequence(s, p) => {
+                self.ref_val(s, &whole)
+            }
             _ => self.place_val(s, p),
         }
+    }
+
+    /// The array or growable array whose elements the slice at `p` holds, all of them: `p` is a local made by a link
+    /// to the whole sequence (`Points(p, P)` from `p = &P` with `P` an array (also `*a` of a link `a`), or the
+    /// element storage `*v` of a growable array `v`, [`Lengths::sequence_of_link`]; a part of a sequence is taken with `SliceOf`, which gives no
+    /// such fact).
+    fn sliced_sequence(&self, s: &State, p: &Place) -> Option<Place> {
+        let l = p.whole_local()?;
+        let target = s.iter().find_map(|f| match f {
+            Fact::Points(m, q) if *m == l => Some(q.clone()),
+            _ => None,
+        })?;
+        let seq = self.lengths.sequence_of_link(&target).unwrap_or(target);
+        let kind = self.rel.place_ty(&self.body.locals, &seq).map(|t| self.rel.kind(t));
+        matches!(kind, Some(TyKind::Array { .. } | TyKind::Buffer(_))).then_some(seq)
     }
 
     /// The value of a shared link to `p` as an argument of a call.
