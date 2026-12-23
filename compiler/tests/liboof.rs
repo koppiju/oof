@@ -118,18 +118,19 @@ fn the_library_rule_requires_static_mode_for_every_category() {
     let typed = front.typed.as_ref().expect("type-checked");
     let off = (StaticMode::Off, StaticCategories::default());
     let requirements = Requirements::new(&front.program, typed, off, true);
-    let in_library = |library: bool| {
-        typed.fns.keys().copied().find(|f| front.program.module(front.program.def(*f).module).is_library() == library)
-    };
-    let std_fn = requirements.of(in_library(true).expect("a library function"));
+    // (functions of `std` and of the program: the runtime layer is static also without the rule, see below)
+    let module = |f: &DefId| front.program.module(front.program.def(*f).module);
+    let find = |wanted: &dyn Fn(&DefId) -> bool| typed.fns.keys().copied().find(wanted);
+    let library = find(&|f| Layer::of_module(&module(f).name) == Some(Layer::Std)).expect("a library function");
+    let std_fn = requirements.of(library);
     assert_eq!(std_fn.mode, StaticMode::Checks);
     for category in StaticCategory::ALL {
         assert_eq!(std_fn.category(category), Some(StaticOrigin::Library), "{category:?}");
     }
-    let own = in_library(false).expect("a function of the program");
+    let own = find(&|f| !module(f).is_library()).expect("a function of the program");
     assert_eq!(requirements.of(own), StaticDecl::default());
     let without_rule = Requirements::new(&front.program, typed, off, false);
-    assert_eq!(without_rule.of(in_library(true).expect("a library function")), StaticDecl::default());
+    assert_eq!(without_rule.of(library), StaticDecl::default());
 }
 
 /// D-2026-12-22j: the runtime written in oof (`rt`) is compiled in `@static(all)` mode also without the rule for the
