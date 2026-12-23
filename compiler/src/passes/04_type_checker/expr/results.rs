@@ -69,10 +69,19 @@ impl Checker<'_> {
                 TyKind::Result { ok: o, err: x } if self.eq_infer(o, ok, commit).is_some() && self.error_fits(x, err) => {
                     return Some((mk(self, Coercion::StoreResult), RANK_WIDEN));
                 }
+                // stored with its own error type, then widened into a set or union enum that holds values
+                TyKind::Result { ok: o, err: x } if self.eq_infer(o, ok, commit).is_some() && self.error_widens(x, err) => {
+                    if !commit {
+                        return Some((e, RANK_WIDEN));
+                    }
+                    let stored = self.store_outcome(e);
+                    let widened = ExprKind::Coerce { kind: Coercion::ResultWiden, expr: stored };
+                    return Some((self.add_derived_expr(widened, to, e), RANK_WIDEN));
+                }
                 _ => {}
             }
             if let Some((o, x)) = self.result_parts(from) {
-                let widens = self.eq_infer(o, ok, commit).is_some() && self.error_fits(x, err);
+                let widens = self.eq_infer(o, ok, commit).is_some() && self.error_widens(x, err);
                 return widens.then(|| (mk(self, Coercion::ResultWiden), RANK_WIDEN));
             }
             if !matches!(self.kind_of(from), TyKind::Result { .. }) && self.eq_infer(from, ok, commit).is_some() {
@@ -86,21 +95,27 @@ impl Checker<'_> {
     }
 
     /// A stored result `e` returned by a fallible function whose value type is `to` (the final expression or the
-    /// operand of `return`): its error is forwarded like with `e!`, its value returned.
+    /// operand of `return`): its error is forwarded like with `e!` (converted into the function's error type if that
+    /// is a set or union enum with more variants), its value returned.
     fn returned_result(&mut self, e: ExprId, from: TyId, to: TyId, commit: bool) -> Option<(ExprId, u8)> {
         let (ok, err) = self.result_parts(from)?;
         let own = self.b.error_ty?;
         let span = self.ex(e).span;
         let returned = self.b.lambda.is_none() && self.b.context_depth == 0 && self.expects_return_value(span);
-        if !returned || !self.error_fits(err, own) || self.eq_infer(ok, to, commit).is_none() {
+        let converts = !self.error_fits(err, own) && (self.error_widens(err, own) || self.set_subset(err, own));
+        if !returned || !(converts || self.error_fits(err, own)) || self.eq_infer(ok, to, commit).is_none() {
             return None;
         }
         if !commit {
             return Some((e, RANK_WIDEN));
         }
         let origin = self.ex(e).origin;
+        let handler = match converts {
+            true => self.forward_conversion(err, span, origin)?,
+            false => Handler::Forward,
+        };
         let value = self.add_expr(ExprKind::CallValue, ok, span, origin);
-        let handle = ExprKind::Handle { call: e, ok: value, handler: Handler::Forward };
+        let handle = ExprKind::Handle { call: e, ok: value, handler };
         Some((self.add_expr(handle, ok, span, origin), RANK_WIDEN))
     }
 

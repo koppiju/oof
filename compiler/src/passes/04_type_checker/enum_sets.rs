@@ -311,6 +311,13 @@ impl<'p> Checker<'p> {
         self.resolve(from) == self.resolve(to) || (self.set_subset(from, to) && !self.set_holds_values(to))
     }
 
+    /// Whether an error of type `from` converts to the error type `to` by a built-in conversion: it fits, or it is
+    /// an enum whose variants the set or union enum `to`, which holds values, contains (`Coercion::EnumToSet`).
+    pub(super) fn error_widens(&mut self, from: TyId, to: TyId) -> bool {
+        let enum_to_set = matches!(self.kind_of(from), TyKind::Enum { .. }) && matches!(self.kind_of(to), TyKind::EnumSet(_));
+        self.error_fits(from, to) || (enum_to_set && self.set_subset(from, to))
+    }
+
     /// The value type and error type of a function returning `ret` with the error clause `clause` (D228):
     /// `Result[T, E] f()` is the same signature as `T f() !E`, so a returned `Result[T, E]` is split into `T` and
     /// the error type `E` (which must be an error type as after `!`). A function cannot have both.

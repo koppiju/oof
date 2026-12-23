@@ -1,0 +1,53 @@
+//@ run
+// A stored result widens into a union enum that holds values (D228, D234), also where it is returned as the outcome
+// of a function failing with the union enum (`return r`): the error is wrapped like a member's value converted into
+// the union enum.
+use std.io
+
+struct Node(i32 v)
+
+@copy
+enum Level(Lo, Hi)
+
+enum Payload(Text([char] t), Owned(*mut Node n))
+
+enum Wide = Level | Payload
+
+i32 level(i32 x) !Level {
+    if x % 2 == 0 { oof::Lo }
+    if x % 3 == 0 { oof::Hi }
+    x
+}
+
+i32 payload(i32 x) !Payload {
+    if x % 2 == 0 { oof::Owned(new Node(x)) }
+    if x % 3 == 0 { oof::Text(f"t{x}".to_str()) }
+    x
+}
+
+i32 wide(i32 x) !Wide {
+    r := level(x)
+    if x > 4 { return r }
+    s := payload(x)
+    s
+}
+
+i32 describe(&Wide e) {
+    match *e {
+        Lo => 1,
+        Hi => 2,
+        Text(t) => t.len as i32,
+        Owned(n) => n.v * 10,
+    }
+}
+
+u8 main() {
+    for x in 0..9 {
+        r := level(x)
+        Result[i32, Wide] stored = r
+        v := stored catch e { describe(&e) }
+        w := wide(x) catch e { describe(&e) }
+        io::println(f"{x}: {v} {w}")
+    }
+    0
+}

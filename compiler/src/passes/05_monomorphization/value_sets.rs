@@ -5,7 +5,9 @@
 //!
 //! - an atom's value converted to the set (`Coercion::EnumToSet`) is wrapped in the atom's variant;
 //! - a set widened to a larger set (`Coercion::SetWiden`) is re-wrapped by a `match` over its variants;
-//! - a pattern `A::X(p)` (or `A::X`) matching a set becomes `Wrapper::A(A::X(p))`.
+//! - a pattern `A::X(p)` (or `A::X`) matching a set becomes `Wrapper::A(A::X(p))`;
+//! - a stored result widened to such a set as its error type (`Coercion::ResultWiden`, `Result[T, A]` →
+//!   `Result[T, A | B]`) is rebuilt by a `match` that wraps its error.
 //!
 //! Sets of enums without payloads keep their representation as variant ids.
 
@@ -81,9 +83,12 @@ impl Mono<'_> {
         body.pats[pat.0 as usize].kind = PatKind::Variant { def: variant, fields: vec![inner_id] };
     }
 
-    /// The expression of the conversion `kind` of `expr` to the wrapper enum type `ty`, if it is one (see the module
-    /// documentation); `None` for other conversions.
+    /// The expression of the conversion `kind` of `expr` to the wrapper enum type `ty`, or of a stored result to one
+    /// with such an error type, if it is one (see the module documentation); `None` for other conversions.
     pub(super) fn wrap_set_value(&mut self, body: &mut Body, kind: Coercion, expr: ExprId, ty: TyId) -> Option<ExprKind> {
+        if kind == Coercion::ResultWiden {
+            return self.widen_result_error(body, expr, ty);
+        }
         let wrapper = self.wrapper_of(ty)?;
         let from = body.exprs[expr.0 as usize].ty;
         match (kind, self.typed.types.kind(from).clone()) {
@@ -98,6 +103,51 @@ impl Mono<'_> {
             }
             _ => None,
         }
+    }
+
+    /// `match r { Ok(v) => Ok(v), Err(x) => Err(x as W) }`: the stored result `r` as a stored result of type `ty`,
+    /// whose error type is the wrapper `W` of a set holding values that contains the error type of `r`.
+    fn widen_result_error(&mut self, body: &mut Body, r: ExprId, ty: TyId) -> Option<ExprKind> {
+        let variants = |m: &Self, t: TyId| match m.typed.types.kind(t) {
+            TyKind::Enum { def, .. } => m.typed.enums.get(def).map(|e| e.variants.clone()),
+            _ => None,
+        };
+        let (from, to) = (variants(self, body.exprs[r.0 as usize].ty)?, variants(self, ty)?);
+        let (source_err, target_err) = (from[1].fields[0], to[1].fields[0]);
+        if source_err == target_err {
+            return None;
+        }
+        self.wrapper_of(target_err)?;
+        let (span, origin) = (body.exprs[r.0 as usize].span, body.exprs[r.0 as usize].origin);
+        let scrutinee_ty = body.exprs[r.0 as usize].ty;
+        let mut arms = Vec::new();
+        for (source, target) in from.iter().zip(&to) {
+            let field_ty = source.fields[0];
+            let local = LocalId(body.locals.len() as u32);
+            body.locals.push(LocalDecl {
+                name: "<value>".into(),
+                ty: field_ty,
+                mutable: false,
+                kind: LocalKind::Binding,
+                smu: false,
+                cond: None,
+                span,
+            });
+            let binding = push_pat(body, PatKind::Binding { local, mode: BindingMode::Value }, field_ty, span, origin);
+            let pat = push_pat(body, PatKind::Variant { def: source.def, fields: vec![binding] }, scrutinee_ty, span, origin);
+            let mut value = push_expr(body, ExprKind::Local(local), field_ty, span, origin);
+            if field_ty == source_err {
+                let kind = match self.typed.types.kind(source_err) {
+                    TyKind::Enum { .. } => Coercion::EnumToSet,
+                    _ => Coercion::SetWiden,
+                };
+                let wrapped = self.wrap_set_value(body, kind, value, target_err)?;
+                value = push_expr(body, wrapped, target_err, span, origin);
+            }
+            let init = push_expr(body, ExprKind::VariantInit { variant: target.def, fields: vec![value] }, ty, span, origin);
+            arms.push(Arm { pat, guard: None, body: init });
+        }
+        Some(ExprKind::Match { scrutinee: r, arms })
     }
 
     /// `match e { S::A(x) => T::A(x), .. }`: the value `e` of the wrapper `source` as one of the wrapper `target`,
