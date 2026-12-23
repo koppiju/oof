@@ -201,7 +201,7 @@ pub(crate) type Pts = BTreeMap<Local, BTreeSet<Tgt>>;
 pub(crate) enum Escape {
     /// stored into storage that belongs to no local of the function (a global, storage behind a parameter or a
     /// link of unknown origin), into a local that other code may read, or made a raw pointer
-    Stored(String),
+    Stored(Sink),
     /// stored into storage that a parameter gives access to (`p.f = l`, `p.items.push(l)`): the callers find it
     /// there, and the function's summary says which parameters' links end up behind which (`mixes`)
     IntoParam,
@@ -212,6 +212,21 @@ pub(crate) enum Escape {
     /// given to a context, which holds it until its promise is joined. `quiet`: the context neither keeps the link
     /// beyond that, nor creates links into heap storage owned by the target, nor opens its region
     Context { quiet: bool },
+}
+
+/// Where a link escaping by [`Escape::Stored`] is stored. The transfer functions only record it; it is named for
+/// messages by [`LinkFlow::sink_desc`], when a diagnostic or a reason is produced (naming a temporary searches the
+/// body, and the analysis stores far more often than links escape).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Sink {
+    /// the place, which belongs to no local of the function, or a local whose type is not known to carry links
+    Place(Place),
+    /// a local that other code may read (code it gave links to may store into it)
+    Readable(Local),
+    /// a raw pointer made from the link
+    RawPointer,
+    /// the storage the first argument of the intrinsic (`push`, `replace`, `swap`) names
+    IntrinsicArgument(&'static str),
 }
 
 /// What the analysis reports while it runs over the converged states.
@@ -543,6 +558,16 @@ impl<'r> LinkFlow<'r> {
         self.rel.tcx.place_ref_in(self.body, p)
     }
 
+    /// Where a [`Sink`] is, for messages.
+    pub fn sink_desc(&self, sink: &Sink) -> String {
+        match sink {
+            Sink::Place(p) => self.reference(p),
+            Sink::Readable(x) => format!("{}, which other code may read", self.reference(&Place::local(*x))),
+            Sink::RawPointer => "a raw pointer".to_string(),
+            Sink::IntrinsicArgument(what) => format!("the argument of `{what}`"),
+        }
+    }
+
     pub fn desc(&self, p: &Place) -> String {
         self.rel.tcx.place_desc(&self.body.locals, p)
     }
@@ -650,18 +675,16 @@ impl<'r> LinkFlow<'r> {
     /// Link values with the targets `tg` are stored into the tracked local `x` (`whole`: by an assignment of the
     /// whole local, which replaces what it contained).
     fn store_in(&self, s: &mut Pts, x: Local, tg: BTreeSet<Tgt>, whole: bool, ev: &mut dyn FnMut(Event)) {
-        // named only where the links escape: naming a temporary searches the body
-        let name = || self.reference(&Place::local(x));
         if !self.tracks(x) {
             // by its type the local contains no link: the type is not known
-            return self.escape(s, &tg, Escape::Stored(name()), ev);
+            return self.escape(s, &tg, Escape::Stored(Sink::Place(Place::local(x))), ev);
         }
         let heap: BTreeSet<Root> = tg.iter().filter(|t| t.in_heap()).filter_map(|t| t.root()).collect();
         if !heap.is_empty() {
             ev(Event::HeapLink(heap));
         }
         if s.get(&x).is_some_and(|t| t.contains(&Tgt::Exposed)) {
-            self.escape(s, &tg, Escape::Stored(format!("{}, which other code may read", name())), ev);
+            self.escape(s, &tg, Escape::Stored(Sink::Readable(x)), ev);
             s.entry(x).or_default().extend(tg);
         } else if whole {
             s.insert(x, tg);
@@ -733,11 +756,7 @@ impl<'r> LinkFlow<'r> {
                         ev(Event::Mixes { from: tg.clone(), into: outside });
                         self.escape(s, &tg, Escape::IntoParam, ev);
                     } else {
-                        let escape = match &into.outside {
-                            Outside::Escape(escape) => escape.clone(),
-                            Outside::Place(p) => Escape::Stored(self.reference(p)),
-                        };
-                        self.escape(s, &tg, escape, ev);
+                        self.escape(s, &tg, into.outside.clone(), ev);
                     }
                 }
             }
@@ -777,7 +796,7 @@ impl<'r> LinkFlow<'r> {
         let into = Stored {
             whole: dest.whole_local().is_some(),
             owning: self.owns(dest),
-            outside: Outside::Place(dest.clone()),
+            outside: Escape::Stored(Sink::Place(dest.clone())),
         };
         self.store(s, self.locate(s, dest), tg, &into, ev);
     }
@@ -832,7 +851,7 @@ impl<'r> LinkFlow<'r> {
             } else {
                 own.clone()
             };
-            let into = Stored { whole: false, owning: false, outside: Outside::Escape(kept.clone()) };
+            let into = Stored { whole: false, owning: false, outside: kept.clone() };
             self.store(s, Pos::At(self.behind(s, other, mix.reached)), stored, &into, ev);
         }
         if arg.link && sums.retains(f, i) == Some(true) {
@@ -887,8 +906,7 @@ impl<'r> LinkFlow<'r> {
             match lodge.behind.map(|j| given.get(j)) {
                 None => returned.extend(labels.iter().copied()),
                 Some(Some(arg)) => {
-                    let outside = Outside::Escape(Escape::Callee(Some(f)));
-                    let into = Stored { whole: false, owning: false, outside };
+                    let into = Stored { whole: false, owning: false, outside: Escape::Callee(Some(f)) };
                     self.store(s, Pos::At(self.behind(s, arg, lodge.reached)), labels.clone(), &into, ev);
                 }
                 Some(None) => {}
@@ -999,7 +1017,7 @@ impl<'r> LinkFlow<'r> {
                 if let Rvalue::RawAddr { place, .. } = rv
                     && !contained
                 {
-                    self.escape(s, &self.link_root(s, place), Escape::Stored("a raw pointer".into()), ev);
+                    self.escape(s, &self.link_root(s, place), Escape::Stored(Sink::RawPointer), ev);
                 }
                 for o in rv.operands() {
                     if let Operand::Move(p) = o
@@ -1110,10 +1128,10 @@ impl<'r> LinkFlow<'r> {
         let given = |s: &Pts, i: usize| args.get(i).and_then(|a| self.operand_targets(s, a)).unwrap_or_default();
         // the place a link argument points at
         let pointee = |i: usize| place(i).map(|p| p.project(Projection::Deref));
-        let into = |p: &Place, what: &str| Stored {
+        let into = |p: &Place, what: &'static str| Stored {
             whole: false,
             owning: self.owns(p),
-            outside: Outside::Escape(Escape::Stored(format!("the argument of `{what}`"))),
+            outside: Escape::Stored(Sink::IntrinsicArgument(what)),
         };
         match kind {
             Intrinsic::Push => {
@@ -1381,15 +1399,7 @@ struct Stored {
     /// as part of a value that owns heap storage
     owning: bool,
     /// the escape to report if the storage belongs to no local of the function
-    outside: Outside,
-}
-
-/// The escape of links stored into storage that belongs to no local of the function ([`Stored::outside`]).
-enum Outside {
-    Escape(Escape),
-    /// [`Escape::Stored`] into the place, which is named only when links do escape (naming a temporary searches the
-    /// body, and the analysis stores far more often than links escape)
-    Place(Place),
+    outside: Escape,
 }
 
 /// A point of a body for the region events, with its block.

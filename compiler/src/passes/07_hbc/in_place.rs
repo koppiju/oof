@@ -70,7 +70,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
             if let Event::Escape(targets, how) = e {
                 for s in pins.hit(&targets) {
                     if !(how == Escape::Returned && pins.params(s).is_some()) {
-                        escapes.push((s, escape_desc(program, &how)));
+                        escapes.push((s, escape_desc(program, &flow, &how)));
                     }
                 }
             }
@@ -401,9 +401,9 @@ fn inline_enums(rel: &TypeRel, body: &Body, place: &Place) -> BTreeSet<TyId> {
 }
 
 /// How a link escapes, for the message.
-fn escape_desc(program: &Program, how: &Escape) -> String {
+fn escape_desc(program: &Program, flow: &LinkFlow, how: &Escape) -> String {
     match how {
-        Escape::Stored(place) => format!("it is stored into {place}"),
+        Escape::Stored(sink) => format!("it is stored into {}", flow.sink_desc(sink)),
         Escape::IntoParam => "it is stored into storage a parameter gives access to".to_string(),
         Escape::Returned => "it is returned, but the enum it depends on is not reached through a parameter".to_string(),
         Escape::Callee(Some(f)) => format!("it is passed to `{}`, which may keep it", item_path(program, *f)),
