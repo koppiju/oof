@@ -121,12 +121,35 @@ fn links_between_objects_of_one_group_need_no_check() {
 }
 
 /// A `push` relocates the array only when it is full, which the analysis does not know: its relocation check is
-/// never refuted, although a link definitely points into the elements.
+/// never refuted, although a link definitely points into the elements. A link used after it on every path is an error
+/// all the same (D236); the check stays in the table.
 #[test]
-fn relocation_under_a_definite_link_is_not_refuted() {
+fn relocation_under_a_definite_live_link_is_rejected_but_not_refuted() {
     let o = run("u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n b.push(2)\n i32 x = *r\n 0 }");
-    assert!(o.hbc.diags.is_empty(), "{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+    assert_eq!(
+        o.errors(),
+        vec!["`push` onto `b` may relocate its buffer, but `r` still links into its elements and is used afterwards"]
+    );
     assert!(matches!(o.verdicts("main", RtKind::RelocationCheck)[1], Verdict::Residual(_)));
+}
+
+/// D236 rejects only links used after the `push` on every path: one used on some paths keeps the check, whose reason
+/// says that the link is there on every path (no path join).
+#[test]
+fn relocation_under_a_definite_link_used_on_some_paths_stays() {
+    let o = run("u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n b.push(2)\n \
+                 if b.len > 5 { i32 x = *r }\n 0 }");
+    assert!(o.hbc.diags.is_empty(), "{:?}", o.errors());
+    assert_eq!(o.reasons("main", RtKind::RelocationCheck), vec![ReasonKind::HeldLink]);
+}
+
+/// The link follows the array through the `push` (which returns only if its check passed), so in a loop that pushes
+/// and then uses the link, every iteration is a definite violation.
+#[test]
+fn relocation_in_a_loop_under_a_live_link_is_rejected() {
+    let o = run("u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n mut i := 0\n \
+                 while i < 3 { b.push(i)\n i = i + *r }\n 0 }");
+    assert_eq!(o.errors().len(), 1, "{:?}", o.errors());
 }
 
 #[test]

@@ -185,6 +185,43 @@ fn after(body: &Body, holder: Local, at: Location, sites: &mut LinkSites) {
     sites.used.sort_by_key(|s| s.lo);
 }
 
+/// Whether every path from the check `check` of `body` uses the holder `holder` before it ends (D236): before its
+/// storage ends, it is destroyed or a new value replaces it, and before the function returns or stops. A path
+/// that comes back to a block it already passed without a use is a loop that only exits through the paths that are
+/// followed from there, so it does not count against the holder (a greatest fixpoint: the uses ahead of every path
+/// that leaves the loop decide). `false` if the check is not found.
+pub(super) fn used_on_every_path(body: &Body, check: InstrId, holder: Local) -> bool {
+    let Some((b, k)) = location_of(body, check) else { return false };
+    let mut seen = vec![false; body.blocks.len()];
+    let mut work = vec![(b, k + 1)];
+    while let Some((b, start)) = work.pop() {
+        let bb = &body.blocks[b];
+        let mut used = false;
+        for st in bb.statements.iter().skip(start) {
+            if statement_uses(&st.kind, holder) {
+                used = true;
+                break;
+            }
+            if ends(&st.kind, holder) {
+                return false;
+            }
+        }
+        if used || (start <= bb.statements.len() && terminator_uses(&bb.terminator.kind, holder)) {
+            continue;
+        }
+        let succs = successors(&bb.terminator.kind);
+        if succs.is_empty() {
+            return false;
+        }
+        for s in succs {
+            if !std::mem::replace(&mut seen[s.0 as usize], true) {
+                work.push((s.0 as usize, 0));
+            }
+        }
+    }
+    true
+}
+
 /// The place whose value the temporary `l` holds: the source of its only assignment, a move out of a place of a
 /// named variable (`_t = move (*curr).next` for the old value of an overwritten `curr.next`).
 pub(crate) fn moved_from_place(body: &Body, l: Local) -> Option<Place> {

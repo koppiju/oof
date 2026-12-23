@@ -1,0 +1,19 @@
+//@ run
+//@ report: R0002
+//@ report: `leader` links into the elements on every path to this point, but it is not used afterwards on every path
+// D236 rejects only links used after the `push` on every path: here the link is used on one path only, so the
+// relocation check stays (it does not fail: the array does not grow), and the report says that the link is there on
+// every path (no path join rules it out).
+use std.io
+struct Player([char] name, u32 score)
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    &Player leader = &players[0]
+    players.push(Player("bob", 7))
+    if players.len > 5 {
+        io::println(f"leader: {leader.name}")
+    }
+    io::println(f"{players.len} players")
+    0
+}

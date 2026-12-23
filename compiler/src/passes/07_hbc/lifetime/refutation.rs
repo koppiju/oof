@@ -4,7 +4,10 @@
 //! object currently owned by the local owner `x` (`Owned(x)`), or into the element buffer of the local buffer `x`
 //! (`BufData(x)`)". A lifetime check that inspects such a target while the fact holds fails whenever it is executed
 //! (book: `hbc/lifetime.md`, "The rule": a program that definitely violates the rule is rejected). Relocation
-//! checks of `push` are not refuted: they run only when the array has to grow.
+//! checks of `push` are not refuted: they run only when the array has to grow. Instead the analysis lists the link
+//! variables that definitely link into the elements at each relocation check ([`BufferLinks`]); one of them that is
+//! also used after the check on every path makes the program wrong whenever the array grows there (D236), which
+//! the caller reports, and the others let the report say that the link is there on every path.
 //!
 //! **Stored links (D158).** A holder is a local link variable (or a temporary optional link), or a place inside an
 //! object that a link was stored into (`this.tail = some(&mut *head)`): a field path from a local, possibly through
@@ -18,12 +21,14 @@
 //! elements is therefore definitely counted only if its creation proves that the storage exists: it links an
 //! element (`&b[i]`, which passed its bounds check, so `len > 0`), or it is a slice `b[lo..hi]` with a constant
 //! `hi > 0` (or a constant `lo > 0` and no `hi`), since `lo <= hi <= len` is checked. Other slices (`&b`,
-//! `b[0..0]`, `b[i..j]`) may be links into an empty buffer and generate no `BufData` fact.
+//! `b[0..0]`, `b[i..j]`) may be links into an empty buffer: they generate the weaker `BufView` fact, which refutes
+//! nothing and only tells the report that the link is there.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
@@ -37,14 +42,22 @@ enum MustTgt {
     Owned(Local),
     /// the element buffer of the growable array in the local
     BufData(Local),
+    /// the elements of the growable array in the local, whose element storage may not exist yet (a slice of a
+    /// possibly empty array): the link may carry a null root, so it refutes nothing (see "Empty buffers")
+    BufView(Local),
 }
 
 impl MustTgt {
     /// The local the target is defined by.
     fn base(self) -> Local {
         match self {
-            MustTgt::LocalRoot(l) | MustTgt::Owned(l) | MustTgt::BufData(l) => l,
+            MustTgt::LocalRoot(l) | MustTgt::Owned(l) | MustTgt::BufData(l) | MustTgt::BufView(l) => l,
         }
+    }
+
+    /// Whether the target lies in the contents of a local (its owned object or the elements of its buffer).
+    fn in_contents_of(self, x: Local) -> bool {
+        matches!(self, MustTgt::Owned(l) | MustTgt::BufData(l) | MustTgt::BufView(l) if l == x)
     }
 }
 
@@ -65,6 +78,36 @@ pub(crate) struct Refutation {
     pub target: Local,
 }
 
+/// A link variable that definitely links into the elements of a buffer at its relocation check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ElementLink {
+    pub holder: Local,
+    /// the creation of the link proves that the element storage exists (`BufData`): the link is counted, so the
+    /// check fails whenever the array has to grow (or, for `pop`, whenever it removes an element) while the link
+    /// lives; otherwise the array may be empty and the link a null one (`BufView`)
+    pub counted: bool,
+}
+
+/// The relocation check of a `push` or `pop` on the growable array in the local `buffer`, with the link variables
+/// that definitely link into its elements there.
+#[derive(Debug, Clone)]
+pub(crate) struct BufferLinks {
+    pub check: InstrId,
+    /// the operation: `Intrinsic::Push` or `Intrinsic::Pop`
+    pub op: Intrinsic,
+    pub buffer: Local,
+    pub links: Vec<ElementLink>,
+}
+
+/// The results of the must analysis of a body.
+#[derive(Debug, Default)]
+pub(crate) struct MustFindings {
+    /// the checks that fail whenever they are executed
+    pub refutations: Vec<Refutation>,
+    /// the relocation checks that link variables definitely link into
+    pub relocations: Vec<BufferLinks>,
+}
+
 /// The definite links at a program point: of the local holders, and of the places links were stored into.
 #[derive(Debug, Clone, Default)]
 struct Must {
@@ -81,7 +124,7 @@ impl Must {
 
     /// Kills the facts about the contents of `x` (its owned object / buffer).
     fn kill_contents(&mut self, x: Local) {
-        self.retain_targets(|t| !matches!(t, MustTgt::Owned(l) | MustTgt::BufData(l) if l == x));
+        self.retain_targets(|t| !t.in_contents_of(x));
     }
 
     /// Kills the facts about targets defined by `x`.
@@ -94,7 +137,7 @@ impl Must {
         let targets = self.locals.values_mut().chain(self.stored.iter_mut().map(|(_, t)| t));
         for t in targets {
             match t {
-                MustTgt::Owned(l) | MustTgt::BufData(l) if *l == x => *l = d,
+                MustTgt::Owned(l) | MustTgt::BufData(l) | MustTgt::BufView(l) if *l == x => *l = d,
                 _ => {}
             }
         }
@@ -105,11 +148,12 @@ impl Must {
         self.stored.iter().find(|(q, _)| q == p).map(|(_, t)| *t)
     }
 
-    /// The first holder that definitely links to a target defined by `x`, among the local holders and the stored
-    /// holders for which `outside` holds.
+    /// The first holder that definitely contains a counted link to a target defined by `x`, among the local
+    /// holders and the stored holders for which `outside` holds.
     fn holder_of(&self, x: Local, outside: impl Fn(&Place) -> bool) -> Option<Holder> {
-        let local = self.locals.iter().find(|(_, t)| t.base() == x).map(|(h, _)| Holder::Local(*h));
-        let stored = || self.stored.iter().find(|(p, t)| t.base() == x && outside(p));
+        let counted_into = |t: &MustTgt| t.base() == x && !matches!(t, MustTgt::BufView(_));
+        let local = self.locals.iter().find(|(_, t)| counted_into(t)).map(|(h, _)| Holder::Local(*h));
+        let stored = || self.stored.iter().find(|(p, t)| counted_into(t) && outside(p));
         local.or_else(|| stored().map(|(p, _)| Holder::Stored(p.clone())))
     }
 
@@ -240,9 +284,10 @@ impl<'r> MustLinks<'r> {
     /// The target `rv` assigns a definite link to, if any.
     fn generated(&self, s: &Must, rv: &Rvalue) -> Option<MustTgt> {
         match rv {
-            Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
-                self.classify(place).filter(|t| !matches!(t, MustTgt::BufData(_)) || proves_storage(rv))
-            }
+            Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => match self.classify(place) {
+                Some(MustTgt::BufData(x)) if !proves_storage(rv) => Some(MustTgt::BufView(x)),
+                t => t,
+            },
             Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) | Rvalue::Some(Operand::Copy(q) | Operand::Move(q)) => {
                 match q.whole_local() {
                     Some(h) => s.locals.get(&h).copied(),
@@ -336,9 +381,19 @@ impl<'r> MustLinks<'r> {
     /// The relocation check of a `push` is never refuted: it runs only when the array is full, which the analysis
     /// does not know, so a `push` under a definite link need not fail. A call may write anything reachable through
     /// links, so the facts of the stored holders end at it.
+    ///
+    /// The links into the elements of the array a `push` or `pop` with a relocation check works on stay where they
+    /// are: the call returns only if its check passed, so it either left the element storage in place or found no
+    /// counted link into it (which contradicts the fact, so the state is unreachable and any fact holds in it).
     fn terminator(&self, s: &mut Must, t: &TerminatorKind) {
-        let TerminatorKind::Call { args, destination, .. } = t else { return };
+        let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         s.stored.clear();
+        let checked_buffer = match callee {
+            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(_) } => {
+                args.first().and_then(Operand::place).and_then(Place::whole_local)
+            }
+            _ => None,
+        };
         for a in args {
             if let Some(q) = a.place()
                 && q.global.is_none()
@@ -346,36 +401,66 @@ impl<'r> MustLinks<'r> {
                 if let (Operand::Move(_), Some(h)) = (a, q.whole_local()) {
                     s.locals.remove(&h);
                 }
-                s.kill_contents(q.local);
+                if q.whole_local() != checked_buffer || matches!(a, Operand::Move(_)) {
+                    s.kill_contents(q.local);
+                }
             }
         }
         self.overwritten(s, destination);
     }
 
-    fn block(&self, b: usize, s: &mut Must, refuted: &mut dyn FnMut(Refutation)) -> bool {
+    /// The relocation check of the `push` or `pop` `t` on a local growable array, with the link variables that
+    /// definitely link into its elements in the state `s` before the call (`None` if there is no such check or
+    /// link).
+    fn buffer_links(&self, s: &Must, t: &TerminatorKind) -> Option<BufferLinks> {
+        let TerminatorKind::Call {
+            callee: Callee::Intrinsic { kind: op @ (Intrinsic::Push | Intrinsic::Pop), site: Some(check) }, args, ..
+        } = t
+        else {
+            return None;
+        };
+        let buffer = args.first().and_then(Operand::place).and_then(Place::whole_local)?;
+        let links: Vec<ElementLink> = s
+            .locals
+            .iter()
+            .filter_map(|(h, t)| match t {
+                MustTgt::BufData(x) if *x == buffer => Some(ElementLink { holder: *h, counted: true }),
+                MustTgt::BufView(x) if *x == buffer => Some(ElementLink { holder: *h, counted: false }),
+                _ => None,
+            })
+            .collect();
+        (!links.is_empty()).then_some(BufferLinks { check: *check, op: *op, buffer, links })
+    }
+
+    fn block(&self, b: usize, s: &mut Must, found: &mut Option<&mut MustFindings>) -> bool {
         let bb = &self.body.blocks[b];
         for st in &bb.statements {
-            if !self.statement(s, &st.kind, refuted) {
+            let mut refuted = |r| found.as_mut().map_or((), |f| f.refutations.push(r));
+            if !self.statement(s, &st.kind, &mut refuted) {
                 return false;
             }
+        }
+        if let Some(f) = found.as_mut() {
+            f.relocations.extend(self.buffer_links(s, &bb.terminator.kind));
         }
         self.terminator(s, &bb.terminator.kind);
         true
     }
 
-    /// All checks that fail whenever they are executed.
-    pub fn refutations(&self) -> Vec<Refutation> {
+    /// The checks that fail whenever they are executed, and the relocation checks that link variables definitely
+    /// link into.
+    pub fn analyze(&self) -> MustFindings {
         let join = |acc: &mut Must, new: &Must| acc.meet(new);
         let transfer = |b: usize, s: &Must| {
             let mut s = s.clone();
-            let live = self.block(b, &mut s, &mut |_| {});
+            let live = self.block(b, &mut s, &mut None);
             same_on_all_edges(self.body, b, live.then_some(s))
         };
         let ins = forward(self.body, Must::default(), &join, &transfer);
-        let mut out = Vec::new();
+        let mut out = MustFindings::default();
         for (b, s) in ins.into_iter().enumerate() {
             if let Some(mut s) = s {
-                self.block(b, &mut s, &mut |r| out.push(r));
+                self.block(b, &mut s, &mut Some(&mut out));
             }
         }
         out

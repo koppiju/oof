@@ -1,0 +1,20 @@
+//@ run
+//@ report: R0003
+//@ report: `leader` may still link into the checked value here, and the compiler can rule this out on some of the paths to this point, but not on all of them
+// The link points into `players` on one path only, so whether the relocation check can fail depends on the path:
+// D236 does not reject the program, and the report names the path join.
+use std.io
+struct Player([char] name, u32 score)
+u8 main() {
+    mut players := new [Player]
+    mut others := new [Player]
+    players.push(Player("ada", 12))
+    others.push(Player("cy", 1))
+    mut &Player leader = &others[0]
+    if players.len > 5 {
+        leader = &players[0]
+    }
+    players.push(Player("bob", 7))
+    io::println(f"leader: {leader.name}")
+    0
+}

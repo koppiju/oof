@@ -73,6 +73,13 @@ With optimized hybrid borrow checking, a runtime check that would fail whenever 
 | ``` lifetime check L0001 always fails: overwriting `p` destroys its old value, but `r` still links into it ``` | a local link variable definitely links into the destroyed value; labels where the link was created, its uses afterwards and its end |
 | ``` lifetime check L0002 always fails: destroying `head` at the end of the scope, but the link stored in `this.tail` still points into it ``` | *since 0.0.7 (D158)*: a link stored in a field definitely points into the destroyed value; labels the move that brought the value into the variable, the store of the link and the destruction; for a value moved out of an optional by `if some(x) = p` (or `while`), the fix *bind by link: `if some(x) = &mut p`* |
 
+*Preview* (D236). A relocation check fails only when the array has to grow, so it is never refuted; a link that is
+used after the operation on every path is rejected nonetheless, also with optimized instrumentation only:
+
+| Error | Meaning |
+|---|---|
+| ``` `push` onto `players` may relocate its buffer, but `leader` still links into its elements and is used afterwards ``` (also *`pop` from `players` removes an element of its buffer, ..*) | a local link variable definitely links into the elements of the array (an element link, or a slice that cannot be empty) and is used after the operation on every path; labels where the link was created, the operation and the later uses; the hint proposes an index (`players[0]`), a copy, or the operation before the link ([relocation checks](../../language-reference/book/hbc/runtime-checks.html#relocation-checks)) |
+
 ## Static obligations
 
 Some errors are *static obligations* of hybrid borrow checking: properties the compiler must prove, reported in

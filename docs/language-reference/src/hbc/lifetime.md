@@ -218,7 +218,8 @@ destructors never have tracked parameter regions.
 A link variable that may still point into a tracked region at a lifetime check is used afterwards (it would have
 ended otherwise), so the program is rejected (see [How long a link lives](#how-long-a-link-lives)). Other checks
 that such a variable makes stay — a relocation check of `push`, which fails only if the array has to grow, or an
-isolation check — and name it:
+isolation check — and name it. (A link that definitely points into the elements and is used after the `push` on
+every path is rejected too, see [Relocation checks](runtime-checks.md#relocation-checks).)
 
 ```text
 R0002  check  relocation  `push` onto `items` may relocate its buffer

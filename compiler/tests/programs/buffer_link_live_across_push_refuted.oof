@@ -1,0 +1,14 @@
+//@ compile-fail: `push` onto `players` may relocate its buffer, but `leader` still links into its elements and is used afterwards
+// D236: a link into the elements of a growable array that is used after a `push` on every path would dangle whenever
+// the array has to grow there, so the program is rejected instead of getting a relocation check that fails only when
+// the capacity runs out (the twin `buffer_link_live_across_push.oof` shows the check failing at run time).
+use std.io
+struct Player([char] name, u32 score)
+u8 main() {
+    mut players := new [Player]
+    players.push(Player("ada", 12))
+    &Player leader = &players[0]        // a link into the array
+    players.push(Player("bob", 7))      // may move the array's buffer
+    io::println(f"leader: {leader.name}")
+    0
+}
