@@ -163,24 +163,9 @@ impl B {
         for p in params {
             locals.push(LocalDecl { ty: *p, mutable: false, smu: false, name: None, span: Span::default(), cond: None });
         }
-        let body = Body {
-            owner,
-            locals,
-            arg_count: params.len(),
-            blocks: vec![BasicBlock {
-                statements: vec![],
-                terminator: Terminator { kind: TerminatorKind::Unreachable, origin: origin(Span::default()) },
-            }],
-            span: Span::default(),
-            uncounted_roots: Default::default(),
-            uncounted_links: Default::default(),
-            unpacked: Default::default(),
-            in_place: Default::default(),
-            lenders: Default::default(),
-            lending_flags: Default::default(),
-            locks: Default::default(),
-            pinned: Vec::new(),
-        };
+        let terminator = Terminator { kind: TerminatorKind::Unreachable, origin: origin(Span::default()) };
+        let entry = BasicBlock { statements: vec![], terminator };
+        let body = Body::new(owner, locals, params.len(), vec![entry], Span::default());
         B { body, cur: BlockId(0), span: Span::default() }
     }
 

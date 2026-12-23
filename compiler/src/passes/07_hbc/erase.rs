@@ -62,40 +62,28 @@ mod tests {
         let origin = Origin { span: Span::default(), node: crate::datastructures::ir::ast::NodeId(0) };
         let id = |kind, ordinal| InstrId { item: DefId(0), kind, ordinal };
         let st = |kind| Statement { kind, origin };
-        let mut body = Body {
-            owner: DefId(0),
-            locals: vec![LocalDecl { ty: TyId(0), mutable: true, smu: false, name: None, span: Span::default(), cond: None }],
-            arg_count: 0,
-            blocks: vec![BasicBlock {
-                statements: vec![
-                    st(StatementKind::Rt(RtOp {
-                        id: id(RtKind::LinkCount, 0),
-                        kind: RtOpKind::Retain { link: Place::local(Local(0)) },
-                        test: None,
-                    })),
-                    st(StatementKind::Rt(RtOp {
-                        id: id(RtKind::LinkCount, 1),
-                        kind: RtOpKind::Retain { link: Place::local(Local(0)) },
-                        test: None,
-                    })),
-                    st(StatementKind::DestroyGroup {
-                        places: vec![Place::local(Local(0))],
-                        partial: vec![],
-                        check: Some(id(RtKind::LifetimeCheck, 0)),
-                    }),
-                ],
-                terminator: Terminator { kind: TerminatorKind::Return, origin },
-            }],
-            span: Span::default(),
-            uncounted_roots: Default::default(),
-            uncounted_links: Default::default(),
-            unpacked: Default::default(),
-            in_place: Default::default(),
-            lenders: Default::default(),
-            lending_flags: Default::default(),
-            locks: Default::default(),
-            pinned: Vec::new(),
+        let decl = LocalDecl { ty: TyId(0), mutable: true, smu: false, name: None, span: Span::default(), cond: None };
+        let block = BasicBlock {
+            statements: vec![
+                st(StatementKind::Rt(RtOp {
+                    id: id(RtKind::LinkCount, 0),
+                    kind: RtOpKind::Retain { link: Place::local(Local(0)) },
+                    test: None,
+                })),
+                st(StatementKind::Rt(RtOp {
+                    id: id(RtKind::LinkCount, 1),
+                    kind: RtOpKind::Retain { link: Place::local(Local(0)) },
+                    test: None,
+                })),
+                st(StatementKind::DestroyGroup {
+                    places: vec![Place::local(Local(0))],
+                    partial: vec![],
+                    check: Some(id(RtKind::LifetimeCheck, 0)),
+                }),
+            ],
+            terminator: Terminator { kind: TerminatorKind::Return, origin },
         };
+        let mut body = Body::new(DefId(0), vec![decl], 0, vec![block], Span::default());
         let ids: HashSet<InstrId> = [id(RtKind::LinkCount, 0), id(RtKind::LifetimeCheck, 0)].into();
         remove(&mut body, &ids);
         let stmts = &body.blocks[0].statements;
@@ -114,24 +102,11 @@ mod tests {
             test: Some(Place::local(Local(0))),
         };
         let decl = LocalDecl { ty: TyId(0), mutable: true, smu: false, name: None, span: Span::default(), cond: None };
-        let mut body = Body {
-            owner: DefId(0),
-            locals: vec![decl.clone(), decl],
-            arg_count: 0,
-            blocks: vec![BasicBlock {
-                statements: vec![Statement { kind: StatementKind::Rt(test), origin }],
-                terminator: Terminator { kind: TerminatorKind::Return, origin },
-            }],
-            span: Span::default(),
-            uncounted_roots: Default::default(),
-            uncounted_links: Default::default(),
-            unpacked: Default::default(),
-            in_place: Default::default(),
-            lenders: Default::default(),
-            lending_flags: Default::default(),
-            locks: Default::default(),
-            pinned: Vec::new(),
+        let block = BasicBlock {
+            statements: vec![Statement { kind: StatementKind::Rt(test), origin }],
+            terminator: Terminator { kind: TerminatorKind::Return, origin },
         };
+        let mut body = Body::new(DefId(0), vec![decl.clone(), decl], 0, vec![block], Span::default());
         remove(&mut body, &HashSet::from([id]));
         let [st] = body.blocks[0].statements.as_slice() else { panic!("the test is replaced") };
         assert!(matches!(
