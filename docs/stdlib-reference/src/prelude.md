@@ -90,6 +90,57 @@ u8 main() {
 
 The collections of [`std.collections`](collections.md) implement them.
 
+### Indexing
+
+*Preview (D-2026-12-21h).* The indexing traits are generic traits that give `x[k]` its meaning for every type that
+is not an array, a growable array or a slice
+([Indexing traits](../../language-reference/book/items/traits.html#indexing-traits)): `x[k]` is `*x.index(k)`, and
+`*x.index_mut(k)` where the element is changed.
+
+```oof
+pub trait Index[K, V] {
+    &V .index(K key)
+}
+pub trait IndexMut[K, V] {
+    &mut V mut.index_mut(K key)
+}
+```
+
+| Item | Description |
+|---|---|
+| `pub trait Index[K, V]` | A container whose elements `x[k]` reads. A type may implement it for several key types; `x[k]` takes the impl for the type of `k`. |
+| `&V .index(K key)` | A link to the element at `key`; panics if there is none. |
+| `pub trait IndexMut[K, V]` | A container whose elements `x[k]` changes: assignments to `x[k]`, `&mut x[k]` and `mut.` methods on it. |
+| `&mut V mut.index_mut(K key)` | A mutable link to the element at `key`; panics if there is none. |
+
+```oof
+use std.io
+
+struct Grid([u32] cells, usize width)
+
+impl Index[(usize, usize), u32] for Grid {
+    &u32 .index((usize, usize) at) { &this.cells[at.1 * this.width + at.0] }
+}
+
+impl IndexMut[(usize, usize), u32] for Grid {
+    &mut u32 mut.index_mut((usize, usize) at) { &mut this.cells[at.1 * this.width + at.0] }
+}
+
+u8 main() {
+    mut g := Grid([0, 0, 0, 0], 2)
+    g[(1, 0)] = 5
+    g[(1, 0)] += 2
+    io::println(f"{g[(1, 0)]} {g[(0, 1)]}")
+    0
+}
+```
+
+```text
+7 0
+```
+
+`Map` and `Deque` of [`std.collections`](collections.md) implement both traits.
+
 ## Results and errors
 
 *Since 0.0.9-preview (D228).* A function that can fail returns a `Result`: `T f() !E` is the same signature as

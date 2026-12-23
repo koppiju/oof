@@ -43,6 +43,7 @@ mod trait_bounds;
 mod traits;
 mod tuples;
 mod union_enums;
+mod user_index;
 mod whole_slices;
 
 use std::collections::HashSet;

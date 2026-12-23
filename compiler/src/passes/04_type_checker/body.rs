@@ -116,6 +116,9 @@ pub(super) struct BodyCx {
     /// (`*s.get(7) catch ..`, `a + f() catch ..`): its unhandled calls explain that the `catch` applies to the whole
     /// operand (D241)
     pub catch_operand: Option<CatchOperand>,
+    /// the calls of `Index::index` that stand for `x[k]` on a user type: a change of the element turns them into
+    /// calls of `IndexMut::index_mut` (`expr/user_index.rs`)
+    pub index_calls: FxHashSet<ExprId>,
 }
 
 /// What the outermost expression being checked does with the outcome of a fallible call (D228).

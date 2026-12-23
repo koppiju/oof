@@ -533,6 +533,9 @@ impl<'p> Checker<'p> {
     /// may be assigned (once, which the later passes check) by a plain assignment. `span` is the place,
     /// `assignment` the whole assignment.
     pub(super) fn check_assign_target(&mut self, p: ExprId, pt: TyId, span: Span, assignment: Span, plain: bool) {
+        if !self.make_index_mutable(p) {
+            return;
+        }
         match self.place_mut(p) {
             None if matches!(self.kind_of(pt), TyKind::Raw { .. }) => {
                 let ts = self.ty_str(pt);

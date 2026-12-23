@@ -217,6 +217,27 @@ impl Map[K: Hash + Eq + Copy, V] {
     }
 }
 
+// `m[&k]` (D-2026-12-21h): the value of `k`; panics if the map has no entry for `k` (`get` returns `none` there).
+// `m[&k] = v` changes an existing entry; `insert` adds one.
+
+impl Index[&K, V] for Map[K: Hash + Eq, V] {
+    &V .index(&K key) {
+        k := this.position(key) else oof::MissingKey!!
+        []Entry[K, V] entries = this.entries[..]
+        if k < entries.len { return &entries[k].value }
+        oof::MissingKey!!
+    }
+}
+
+impl IndexMut[&K, V] for Map[K: Hash + Eq, V] {
+    &mut V mut.index_mut(&K key) {
+        k := this.position(key) else oof::MissingKey!!
+        []mut Entry[K, V] entries = this.entries[..]
+        if k < entries.len { return &mut entries[k].value }
+        oof::MissingKey!!
+    }
+}
+
 // The iterators of a map (D225): `for (k, v) in &m` links to the entries in their order, `for (k, v) in &mut m`
 // links to the values mutably, `for (k, v) in m` consumes the map.
 
@@ -488,6 +509,31 @@ impl Deque[T: Copy] {
         n := this.len()
         if n == 0 { return none }
         this.get_copy(n -% 1)
+    }
+}
+
+// `q[i]` (D-2026-12-21h): the element at position `i` from the front; panics if `i` is not below `len`
+// (`get_copy` returns `none` there).
+
+impl Index[usize, T] for Deque[T] {
+    &T .index(usize i) {
+        []T front = this.front[..]
+        if i < front.len {
+            // `i < len`: no wrap
+            return &front[front.len -% 1 -% i]
+        }
+        &this.back[i -% front.len]
+    }
+}
+
+impl IndexMut[usize, T] for Deque[T] {
+    &mut T mut.index_mut(usize i) {
+        []mut T front = this.front[..]
+        if i < front.len {
+            // `i < len`: no wrap
+            return &mut front[front.len -% 1 -% i]
+        }
+        &mut this.back[i -% front.len]
     }
 }
 

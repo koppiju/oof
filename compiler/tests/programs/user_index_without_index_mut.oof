@@ -1,0 +1,13 @@
+//@ compile-fail: implements `Index[usize, u32]` but not `IndexMut[usize, u32]`
+// Changing `x[k]` needs `IndexMut`: a type with `Index` alone is read-only through `x[k]`.
+struct Grid([u32] cells)
+
+impl Index[usize, u32] for Grid {
+    &u32 .index(usize i) { &this.cells[i] }
+}
+
+u8 main() {
+    mut g := Grid([1, 2, 3])
+    g[1] = 5
+    0
+}

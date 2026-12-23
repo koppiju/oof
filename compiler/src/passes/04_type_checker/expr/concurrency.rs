@@ -150,9 +150,11 @@ impl<'p> Checker<'p> {
                 self.check_inner_write(i, p, t.place.span);
             }
         }
+        // `lock m[k] as mut v` changes the element through `IndexMut` (false: that was reported)
+        let indexed = !t.mutable || sync || inner.is_some() || self.make_index_mutable(p);
         match self.place_mut(p) {
             // an inner lock writes its place under its own lock (D142)
-            _ if inner.is_some() => {}
+            _ if inner.is_some() || !indexed => {}
             None => {
                 let pt = self.ety(p);
                 if !self.is_error_or_never(pt) {

@@ -39,6 +39,7 @@ mod string_patterns;
 mod tuples;
 mod type_patterns;
 mod unpacking;
+mod user_index;
 
 use super::infer::{InferTable, beyond_float_range};
 use super::types::{int_suffix_ty, primitive};

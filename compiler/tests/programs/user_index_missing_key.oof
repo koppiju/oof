@@ -1,0 +1,11 @@
+//@ panic: MissingKey
+// `m[&k]` panics where the map has no entry for `k` (`get` returns `none` instead).
+use std.io
+use std.collections::Map
+
+u8 main() {
+    Map[u32, u32] m = [(1, 10)]
+    io::println(f"{m[&1]}")
+    io::println(f"{m[&2]}")
+    0
+}

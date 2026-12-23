@@ -179,7 +179,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the arguments `got` of an impl are `want` (the hidden arguments of `got` are not compared).
-    fn same_args(&mut self, got: &[TyId], want: &[TyId]) -> bool {
+    pub(super) fn same_args(&mut self, got: &[TyId], want: &[TyId]) -> bool {
         want.iter().zip(got).all(|(w, g)| self.eq_infer(*w, *g, false).is_some())
     }
 

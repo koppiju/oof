@@ -1,0 +1,62 @@
+//@ run
+// User-defined indexing (D-2026-12-21h): `x[k]` on a type that implements `Index[K, V]` reads `*x.index(k)`;
+// assignments, compound assignments, `&mut x[k]` and `mut.` methods go through `IndexMut[K, V]`.
+use std.io
+use std.collections::{Map, Deque}
+
+/// A matrix of `f64`, indexed by `(row, column)` and by row.
+struct Matrix([f64] cells, usize cols)
+
+impl Index[(usize, usize), f64] for Matrix {
+    &f64 .index((usize, usize) at) {
+        r, c := at
+        &this.cells[r * this.cols + c]
+    }
+}
+
+impl IndexMut[(usize, usize), f64] for Matrix {
+    &mut f64 mut.index_mut((usize, usize) at) {
+        r, c := at
+        &mut this.cells[r * this.cols + c]
+    }
+}
+
+/// The cells in row order: a second impl, selected by the key type `usize`.
+impl Index[usize, f64] for Matrix {
+    &f64 .index(usize i) { &this.cells[i] }
+}
+
+/// A counter of words that only changes its values: indexing goes through `IndexMut` alone.
+struct Tally([u32] counts)
+
+impl IndexMut[usize, u32] for Tally {
+    &mut u32 mut.index_mut(usize i) { &mut this.counts[i] }
+}
+
+u8 main() {
+    mut m := Matrix([1.0, 2.0, 3.0, 4.0], 2)
+    m[(1, 0)] = 7.5
+    m[(0, 1)] += 1.0
+    io::println(f"{m[(0, 0)]} {m[(0, 1)]} {m[(1, 0)]} {m[(1, 1)]}")
+    io::println(f"cell 2 in row order is {m[2usize]}")
+    x := &mut m[(1, 1)]
+    *x = 0.5
+    io::println(f"{m[(1, 1)]}")
+
+    mut Map[u32, [u32]] lists = [(1, [1, 2]), (2, [3])]
+    lists[&1].push(9)
+    lists[&2][0] = 4
+    io::println(f"{lists[&1].len} {lists[&2][0]}")
+
+    mut Deque[u32] q = [1, 2, 3]
+    q.push_front(0)
+    q[3] *= 10
+    lock q[0] as mut v { v += 5 }
+    io::println(f"{q[0]} {q[1]} {q[3]}")
+
+    mut t := Tally([0, 0, 0])
+    t[1] += 2
+    t[1] += 1
+    io::println(f"{t[1]} {t[2]}")
+    0
+}

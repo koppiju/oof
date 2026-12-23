@@ -1,0 +1,43 @@
+//@ compile-fail: implements `Index[usize, u32]` but not `IndexMut[usize, u32]`
+//@ compile-fail: cannot change an element of this place: `c` is not declared `mut`
+//@ compile-fail: `Board` cannot be indexed with a key of type `u8`
+//@ compile-fail: cannot index a value of type `Plain`
+// The errors of user-defined indexing (D-2026-12-21h), rendered in `tests/snapshots/user_index_errors.errors`.
+struct Grid([u32] cells)
+
+impl Index[usize, u32] for Grid {
+    &u32 .index(usize i) { &this.cells[i] }
+}
+
+struct Board([u32] cells, usize cols)
+
+impl Index[usize, u32] for Board {
+    &u32 .index(usize i) { &this.cells[i] }
+}
+
+impl Index[(usize, usize), u32] for Board {
+    &u32 .index((usize, usize) at) { &this.cells[at.0 * this.cols + at.1] }
+}
+
+struct Plain(u32 x)
+
+struct Cells([u32] cells)
+
+impl Index[usize, u32] for Cells {
+    &u32 .index(usize i) { &this.cells[i] }
+}
+
+impl IndexMut[usize, u32] for Cells {
+    &mut u32 mut.index_mut(usize i) { &mut this.cells[i] }
+}
+
+u8 main() {
+    mut g := Grid([1, 2, 3])
+    g[0] += 1
+    c := Cells([4])
+    c[0] = 1
+    b := Board([1, 2], 2)
+    discard b[1u8]
+    discard Plain(1)[0]
+    0
+}

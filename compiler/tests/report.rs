@@ -103,6 +103,15 @@ fn check_output_with(program: &str, args: &[&str], env: &[(&str, &str)]) -> (Str
     (text(&out.stdout), text(&out.stderr))
 }
 
+/// The errors of user-defined indexing (D-2026-12-21h) as rendered: a change through a type without `IndexMut`, an
+/// immutable place indexed mutably, a key that selects no impl and a type without `Index`.
+#[test]
+fn user_index_errors_are_rendered_with_their_impls() {
+    let (_, errors) = check_output("user_index_errors.oof", &[]);
+    assert_eq!(errors.matches("Error:").count(), 4, "{errors}");
+    compare("user_index_errors.errors", &errors);
+}
+
 /// The values given up by error-path destructors are listed in the JSON report (and are no entries of the text
 /// report: they are no runtime checks).
 #[test]

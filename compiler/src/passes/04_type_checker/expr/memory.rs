@@ -203,6 +203,9 @@ impl<'p> Checker<'p> {
         if self.points_into_inline_payload(v) {
             self.report_link_into_payload(span);
         }
+        if let Some(link) = self.index_call_link(v, mutable) {
+            return link;
+        }
         let ty = self.types.link(mutable, t);
         self.add_expr(ExprKind::Link { mutable, place: v }, ty, span, origin)
     }
@@ -532,6 +535,9 @@ impl<'p> Checker<'p> {
         if matches!(self.kind_of(self.ety(b)), TyKind::Raw { .. }) {
             return self.check_raw_index(b, index, span, origin);
         }
+        if let Some(element) = self.user_index(b, index, span, origin) {
+            return element;
+        }
         let usize = self.common.usize;
         // `check_coerce` in two steps: a `Range` value slices
         let i = self.check_expr_kind(index, Expect::Coerce(usize));
@@ -565,8 +571,12 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(span, format!("cannot index a value of type `{}`", ts))
                     .local_label(base.span, format!("this has type `{ts}`"))
-                    .note("arrays, growable arrays and slices can be indexed, and raw pointers (giving an address)")
-                    .hint("index an array, a growable array or a slice; access a struct's parts as fields (`x.f`)");
+                    .note("arrays, growable arrays and slices can be indexed, raw pointers (giving an address), and \
+                           values of types that implement `Index[K, V]`")
+                    .hint(format!(
+                        "index an array, a growable array or a slice, or implement `Index[K, V]` for `{ts}`; access a \
+                         struct's parts as fields (`x.f`)"
+                    ));
                 return self.reject(d, origin);
             }
         };

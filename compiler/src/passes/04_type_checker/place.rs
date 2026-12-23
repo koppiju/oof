@@ -43,6 +43,9 @@ impl<'a> Change<'a> {
 impl<'p> Checker<'p> {
     /// Reports `what` ("cannot assign to this place", ...) with the reason if the place `e` is immutable.
     pub(super) fn require_mutable_place(&mut self, e: ExprId, span: Span, what: &str) {
+        if !self.make_index_mutable(e) {
+            return;
+        }
         if let Some(PlaceMut::Immutable(why)) = self.place_mut(e) {
             self.report_immutable(e, span, Change::Other(what), &why);
         }

@@ -202,6 +202,8 @@ pub struct LangItems {
     pub num: NumMarkers,
     /// the iterator traits of `std.prelude`, which `for` loops use (D225)
     pub iter: IterItems,
+    /// the indexing traits of `std.prelude`, which `x[k]` on a user type calls (D-2026-12-21h)
+    pub index: IndexItems,
 }
 
 /// The positions of the fields of `std.range::Range[T](T lo, T hi, u1 inclusive)`, which the compiler reads to
@@ -228,6 +230,18 @@ pub struct IterItems {
     /// `IntoIterator[T]` and its `Iterator[T] into_iter(Self c)`
     pub into_iterator: Option<DefId>,
     pub into_iter: Option<DefId>,
+}
+
+/// The indexing traits of `std.prelude` and their members: `x[k]` on a value of a type that is not a built-in
+/// sequence is `*x.index(k)`, and `*x.index_mut(k)` where the element is changed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct IndexItems {
+    /// `Index[K, V]` and its `&V .index(K key)`
+    pub index: Option<DefId>,
+    pub index_fn: Option<DefId>,
+    /// `IndexMut[K, V]` and its `&mut V mut.index_mut(K key)`
+    pub index_mut: Option<DefId>,
+    pub index_mut_fn: Option<DefId>,
 }
 
 impl LangItems {

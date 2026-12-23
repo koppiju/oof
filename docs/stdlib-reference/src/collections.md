@@ -73,6 +73,8 @@ entry into the gap; an open-addressing index over them is at most half full. The
 | `pub ?V .get_copy(&K key)` | A copy of the value of `key`, or `none`. Needs `V: Copy`. |
 | `pub [V] .values()` | Copies of the values, in the order of the entries. Needs `V: Copy`. |
 | `pub [K] .keys()` | Copies of the keys, in the order of the entries. Needs `K: Copy`. |
+| `&V .index(&K key)` | `m[&k]` (`Index[&K, V]`): the value of `key`; panics if the map has no entry for it (`get` returns `none` there). |
+| `&mut V mut.index_mut(&K key)` | `m[&k] = v`, `m[&k] += 1`, `m[&k].push(x)` (`IndexMut[&K, V]`): changes the value of an existing entry; panics if there is none (`insert` adds entries). |
 | `MapIter[K, V] .iter()` | An iterator over the entries `(&K, &V)` (`Iterable`): `for (k, v) in &m`. |
 | `MapIterMut[K, V] mut.iter_mut()` | An iterator over the entries with mutable values `(&K, &mut V)` (`IterableMut`): `for (k, v) in &mut m`. |
 | `MapDrain[K, V] into_iter(Self m)` | Consumes the map: an iterator over the entries `(K, V)` (`IntoIterator`): `for (k, v) in m`. |
@@ -123,6 +125,8 @@ time (amortized), and every element is an element of a growable array that an it
 | `pub ?T .get_copy(usize i)` | A copy of the element at position `i` from the front, `none` if `i` is not below `len()`. Needs `T: Copy`. |
 | `pub ?T .front_copy()` | A copy of the front element, `none` if the queue is empty. Needs `T: Copy`. |
 | `pub ?T .back_copy()` | A copy of the back element, `none` if the queue is empty. Needs `T: Copy`. |
+| `&T .index(usize i)` | `q[i]` (`Index[usize, T]`): the element at position `i` from the front; panics if `i` is not below `len()`. |
+| `&mut T mut.index_mut(usize i)` | `q[i] = x` (`IndexMut[usize, T]`): changes the element at position `i` from the front; panics if `i` is not below `len()`. |
 | `DequeIter[T] .iter()` | An iterator over links to the elements, front to back (`Iterable`): `for x in &q`. |
 | `DequeIterMut[T] mut.iter_mut()` | An iterator over mutable links to the elements, front to back (`IterableMut`): `for x in &mut q`. |
 | `DequeDrain[T] into_iter(Self q)` | Consumes the queue: an iterator over the elements, front to back (`IntoIterator`): `for x in q`. |

@@ -4,7 +4,7 @@
 // (`docs/language-reference/src/hbc/assume.md`).
 //
 // The iterator traits (`Iterator`, `Iterable`, `IterableMut`, `IntoIterator`) are declared here: `for` loops call
-// them (D225).
+// them (D225); so are the indexing traits `Index` and `IndexMut`, which `x[k]` calls on user types.
 // The `pub use` items re-export the traits and types the compiler knows (`Eq`, `Ord`, `Fmt`, `Range`, ..) and the byte stream traits
 // `Read` and `Write` (so that `f.read_to_end(&mut out)` needs no `use`, Q97); nothing in the prelude names them.
 // The modules of the compiler's traits are loaded into every program, the others (here and below) only into
@@ -111,6 +111,23 @@ pub trait IterableMut[T] {
 pub trait IntoIterator[T] {
     /// An iterator that owns the elements of `c`.
     Iterator[T] into_iter(Self c)
+}
+
+/// A container whose elements `x[k]` reads (D-2026-12-21h): on a value of a type that is not an array, a growable
+/// array or a slice, `x[k]` is the element `*x.index(k)`. `index` returns a link into `this`, an ordinary link for
+/// hybrid borrow checking, and panics where there is no element for `k` (like an index out of bounds). A type may
+/// implement it for several key types (`Index[usize, Row]` and `Index[(usize, usize), f64]`); `x[k]` takes the impl
+/// for the type of `k`.
+pub trait Index[K, V] {
+    /// A link to the element at `key`; panics if there is none.
+    &V .index(K key)
+}
+
+/// A container whose elements `x[k]` changes: where `x[k]` is assigned (`x[k] = v`, `x[k] += 1`), linked to mutably
+/// (`&mut x[k]`) or the receiver of a `mut.` method, it is `*x.index_mut(k)`, which needs `x` to be a mutable place.
+pub trait IndexMut[K, V] {
+    /// A mutable link to the element at `key`; panics if there is none.
+    &mut V mut.index_mut(K key)
 }
 
 /// `v.swap_remove(i)` of a growable array: removes the element at `i` and puts the last element in its place (the

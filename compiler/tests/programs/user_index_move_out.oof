@@ -1,0 +1,12 @@
+//@ compile-fail: or take the value out of its container with a method that moves it out (e.g. `remove` of a map)
+// A move value cannot be moved out of `m[&k]`: the element is reached through the link `index` returns, and the
+// hint names what works instead (a link, a clone, `remove`).
+use std.io
+use std.collections::Map
+
+u8 main() {
+    Map[u32, [u32]] m = [(1, [1, 2])]
+    x := m[&1]
+    io::println(f"{x.len}")
+    0
+}

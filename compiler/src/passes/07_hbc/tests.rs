@@ -49,6 +49,7 @@ mod transient_links;
 mod types;
 mod uncounted;
 mod unread_counts;
+mod user_index;
 mod versioning;
 
 use super::summaries;

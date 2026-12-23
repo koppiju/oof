@@ -13,7 +13,7 @@ use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
-use crate::datastructures::types::generics::{IterItems, LangItems, OpaqueRet, TraitImpl, TraitSig};
+use crate::datastructures::types::generics::{IndexItems, IterItems, LangItems, OpaqueRet, TraitImpl, TraitSig};
 use crate::datastructures::types::numeric::NumMarkers;
 use crate::passes::resolver::{FINISH_TRY_PRINT, NUM_MODULE};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -111,6 +111,7 @@ impl<'p> Checker<'p> {
         let hasher = find("std.hash", "Hasher");
         let (iterator, iterable) = (find("std.prelude", "Iterator"), find("std.prelude", "Iterable"));
         let (iterable_mut, into_iterator) = (find("std.prelude", "IterableMut"), find("std.prelude", "IntoIterator"));
+        let (index, index_mut) = (find("std.prelude", "Index"), find("std.prelude", "IndexMut"));
         self.lang = LangItems {
             result: find("std.prelude", "Result"),
             fallible: find("std.prelude", "Fallible"),
@@ -159,6 +160,12 @@ impl<'p> Checker<'p> {
                 iter_mut: member(iterable_mut, "iter_mut"),
                 into_iterator,
                 into_iter: member(into_iterator, "into_iter"),
+            },
+            index: IndexItems {
+                index,
+                index_fn: member(index, "index"),
+                index_mut,
+                index_mut_fn: member(index_mut, "index_mut"),
             },
         };
     }

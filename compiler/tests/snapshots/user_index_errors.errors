@@ -1,0 +1,71 @@
+Error: cannot change this element: `Grid` implements `Index[usize, u32]` but not `IndexMut[usize, u32]`
+    ╭─[ tests/programs/user_index_errors.oof:36:5 ]
+    │
+  8 │ ╭─▶ impl Index[usize, u32] for Grid {
+    ┆ ┆   
+ 10 │ ├─▶ }
+    │ │       
+    │ ╰─────── `Grid` implements `Index[usize, u32]` here
+    │ 
+ 36 │         g[0] += 1
+    │         ──┬─  
+    │           ╰─── this element is changed here, which needs `IndexMut[usize, u32]`
+    │     
+    │     Help: implement it: `impl IndexMut[usize, u32] for Grid { &mut u32 mut.index_mut(usize key) { .. } }`, or change the element through a method of `Grid`
+    │     
+    │     Note: `x[k]` reads through `Index[usize, u32]`; assigning to it, `&mut x[k]` and `mut.` methods need `IndexMut[usize, u32]`
+────╯
+
+Error: cannot change an element of this place: `c` is not declared `mut`
+    ╭─[ tests/programs/user_index_errors.oof:38:5 ]
+    │
+ 37 │     c := Cells([4])
+    │     ┬  
+    │     ╰── `c` is declared here without `mut`
+ 38 │     c[0] = 1
+    │     ┬  
+    │     ╰── cannot change an element of this place: `c` is not declared `mut`
+    │ 
+    │ Help: declare the variable `mut`: `mut c`
+────╯
+
+Error: `Board` cannot be indexed with a key of type `u8`
+    ╭─[ tests/programs/user_index_errors.oof:40:15 ]
+    │
+ 14 │   ╭─▶ impl Index[usize, u32] for Board {
+    ┆   ┆   
+ 16 │   ├─▶ }
+    │   │       
+    │   ╰─────── `Board` implements `Index[usize, u32]` here
+    │ 
+ 18 │ ╭───▶ impl Index[(usize, usize), u32] for Board {
+    ┆ ┆     
+ 20 │ ├───▶ }
+    │ │         
+    │ ╰───────── `Board` implements `Index[(usize, usize), u32]` here
+    │ 
+ 40 │           discard b[1u8]
+    │                   ───┬──  
+    │                      ╰──── `Board` cannot be indexed with a key of type `u8`
+    │                      │    
+    │                      ╰──── `Board` implements `Index` for the key types `usize`, `(usize, usize)`; the key's type selects the impl
+    │       
+    │       Help: give the key the type of one of the impls (with a suffix or `as`, e.g. `x[i as usize]`)
+    │       
+    │       Note: with several impls, `x[k]` takes the impl whose key type is the type of `k`, without converting it
+────╯
+
+Error: cannot index a value of type `Plain`
+    ╭─[ tests/programs/user_index_errors.oof:41:13 ]
+    │
+ 41 │     discard Plain(1)[0]
+    │             ────┬┬─────  
+    │                 ╰──────── this has type `Plain`
+    │                  │       
+    │                  ╰─────── cannot index a value of type `Plain`
+    │ 
+    │ Help: index an array, a growable array or a slice, or implement `Index[K, V]` for `Plain`; access a struct's parts as fields (`x.f`)
+    │ 
+    │ Note: arrays, growable arrays and slices can be indexed, raw pointers (giving an address), and values of types that implement `Index[K, V]`
+────╯
+
