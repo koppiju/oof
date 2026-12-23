@@ -159,10 +159,23 @@ pub fn summary(sum: &ReportSummary) -> String {
         plural(sum.functions, "function", "functions"),
         sum.eliminated,
         sum.instrumented,
-        disabled_note(sum) + &locks_note(sum) + &solver_note(sum),
+        disabled_note(sum) + &locks_note(sum) + &solver_note(sum) + &runtime_note(sum),
     )
 }
 
+
+/// `; the runtime in oof: 2 functions, 2 unsafe contexts, no checks` if the program compiles functions of the runtime
+/// layer `rt` (D-2026-12-22j), else empty. The layer is always static, so it never has checks.
+fn runtime_note(sum: &ReportSummary) -> String {
+    match sum.runtime_functions {
+        0 => String::new(),
+        n => format!(
+            "; the runtime in oof: {}, {}, no checks",
+            plural(n, "function", "functions"),
+            plural(sum.runtime_unsafe, "unsafe context", "unsafe contexts"),
+        ),
+    }
+}
 
 /// `; 2 conditions and 1 check proven by the solver` if the solver proved any, else empty.
 fn solver_note(sum: &ReportSummary) -> String {

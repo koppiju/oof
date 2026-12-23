@@ -4,13 +4,14 @@
 > version. Planned parts are marked as such.
 
 The compiler ships with *liboof*, the library every oof program can use without installing anything. It is
-embedded in the compiler: an installed `oofc` needs no other files. It is organized into three layers, each named
+embedded in the compiler: an installed `oofc` needs no other files. It is organized into four layers, each named
 by a path root of [`use`](../items/modules.md#module-paths):
 
 | Root | Layer | Contents |
 |---|---|---|
 | `std` | the standard library | portable, safe modules written once for every target: `std.io`, `std.cmp`, `std.fmt`, … |
 | `sal` | the system abstraction layer | the minimal interface to the operating system or board (`sal.rt`, `sal.fs`, …), implemented by one *port* per target |
+| `rt` | the language runtime | the parts of the runtime written in oof (*preview, 0.0.21*, see [below](#the-runtime-in-oof)); `std` builds on it |
 | `cix` | the compiler intrinsics | machine-level operations the compiler lowers directly (bit operations, overflow-aware arithmetic, …) |
 
 A further root, `dep`, names the modules of the package's [dependencies](../items/modules.md#dependencies)
@@ -62,13 +63,29 @@ The layers build on each other only downwards. The compiler enforces these rules
 | Layer | May use | Must not use |
 |---|---|---|
 | `cix` | other `cix` modules | `sal`, `std`, `extern` blocks |
-| `sal` | `cix`, other `sal` modules, `extern "C"` | `std` |
-| `std` | `cix`, `sal`, other `std` modules | `extern "C"`, except functions of the language runtime (`oofrt_…`) |
+| `rt` | `cix`, other `rt` modules, `extern "C"` | `sal`, `std` |
+| `sal` | `cix`, `rt`, other `sal` modules, `extern "C"` | `std` |
+| `std` | `cix`, `rt`, `sal`, other `std` modules | `extern "C"`, except functions of the language runtime (`oofrt_…`) |
 | user code | everything | — |
 
 `std` reaches the operating system only through `sal`, so that it is written and tested once for all targets.
 The language runtime that the compiler links into every program is part of the compiler, not of the operating
 system, so `std` may call it directly (the formatting machinery of `std.fmt` does).
+
+## The runtime in oof
+
+*Preview, planned for 0.0.21 (D-2026-12-19a).* The language runtime, written in C so far (`oofrt`), moves into oof
+module by module, starting with the parts that are pure logic. Its modules form the layer `rt` and are compiled with
+every program that needs them, by the program's backend for the program's target, so no runtime is precompiled per
+target. Two rules keep the runtime from depending on itself:
+
+- **Always static.** The layer is compiled in `@static(all)` mode, whatever the program asks for: a runtime check,
+  bounds check, arithmetic that may panic or stack check left in a runtime function is a compile error. So the
+  runtime never calls the runtime's checks, and adds none to a program.
+- **Unchecked code is visible.** What the runtime cannot prove it writes in ordinary [`unsafe`](../unsafe.md)
+  contexts, as the rest of liboof does; there is no attribute for it, and no other code can mark itself so. Its
+  `unsafe` contexts are trusted like the library's, but the summary of the [report](../hbc/report.md) counts them,
+  e.g. `…; the runtime in oof: 7 functions, 2 unsafe contexts, no checks`.
 
 ## The extended standard library
 

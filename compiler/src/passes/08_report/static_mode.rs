@@ -8,7 +8,8 @@
 //!
 //! An entry belongs to the item that contains the operation, so the requirements of that item decide
 //! ([`Requirements`]): the declarations with `@static` or `@strict` on the function, its `impl` block or its module,
-//! the flags for the whole program, and the rule that the standard library is compiled in `@static(all)` mode.
+//! the flags for the whole program, and the rule that the standard library is compiled in `@static(all)` mode (always
+//! in force for the runtime layer `rt`, whose code must not call checks of the runtime it implements).
 //! Items without a declaration of their own inherit the mode of the code they belong to:
 //! - a generic instance has the mode of its generic function (monomorphization copies the signature),
 //! - a lifted `context` block has the mode of its enclosing function (MIR construction copies it),
@@ -30,7 +31,7 @@ use crate::passes::hbc::HbcOutput;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Severity};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
-use crate::utils::items::{def_module, item_path};
+use crate::utils::items::{def_module, in_runtime, item_path};
 
 use super::held_views::Registrations;
 use super::{checked_operations, entry_diag, with_fixes};
@@ -59,9 +60,10 @@ impl<'a> Requirements<'a> {
     }
 
     /// What is required of the function `item`: its own declaration, then the library's rule (if it is in force and
-    /// `item` belongs to the library), then the program's.
+    /// `item` belongs to the library, and always for the runtime layer `rt`, D-2026-12-22j: the runtime's operations
+    /// cannot call checks of the runtime), then the program's.
     pub fn of(&self, item: DefId) -> StaticDecl {
-        if !self.library_rule || !self.in_library(item) {
+        if !(self.library_rule && self.in_library(item) || in_runtime(self.program, item)) {
             return self.without_library_rule(item);
         }
         let library = StaticDecl::new(StaticMode::Checks, StaticCategories::all(), StaticOrigin::Library);

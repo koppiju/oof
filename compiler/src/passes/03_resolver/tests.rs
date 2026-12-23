@@ -298,13 +298,28 @@ fn layers_use_only_lower_layers() {
     let d = load_with_library_module("use sal.probe\n", "sal.probe", "use std.io\n");
     let e = d.errors().next().expect("an error");
     assert_eq!(e.msg, "a module of 'sal' cannot use 'std.io'");
-    assert_eq!(e.hints(), vec!["use only modules under cix, sal"]);
+    assert_eq!(e.hints(), vec!["use only modules under cix, rt, sal"]);
     let d = load_with_library_module("use cix.probe\n", "cix.probe", "use sal.x\n");
     assert_eq!(d.errors().next().expect("an error").msg, "a module of 'cix' cannot use 'sal.x'");
     let d = load_with_library_module("use std.probe\n", "std.probe", "use src.main\n");
     assert_eq!(d.errors().next().expect("an error").msg, "a module of 'std' cannot use 'src.main'");
     let d = load_with_library_module("use std.probe\n", "std.probe", "use std.cmp\n");
     assert!(!d.has_errors(), "{:?}", d.list);
+}
+
+/// The runtime written in oof (`rt`, D-2026-12-22j) stands on `cix` and the C library only: `sal` and `std` build on
+/// it, not the other way round.
+#[test]
+fn the_runtime_layer_lies_below_sal() {
+    let d = load_with_library_module("use rt.probe\n", "rt.probe", "use sal.fs\n");
+    let e = d.errors().next().expect("an error");
+    assert_eq!(e.msg, "a module of 'rt' cannot use 'sal.fs'");
+    assert_eq!(e.hints(), vec!["use only modules under cix, rt"]);
+    let foreign = "use cix.arith\nextern \"C\" {\n    f64 strtod(#char text, #mut usize end)\n}\n";
+    let d = load_with_library_module("use rt.probe\n", "rt.probe", foreign);
+    assert!(!d.has_errors(), "{:?}", d.list);
+    let d = load_with_library_module("use sal.probe\n", "sal.probe", "use rt.probe2\n");
+    assert_eq!(d.errors().next().expect("an error").msg, "there is no module 'rt.probe2'");
 }
 
 /// `estd` left the compiler (D237): its libraries are dependencies from their own repository now.

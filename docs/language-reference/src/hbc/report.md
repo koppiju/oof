@@ -597,6 +597,12 @@ the number of remaining checks (except the [arithmetic checks](#arithmetic-check
 of hybrid borrow checking), bookkeeping operations, tests and blocking operations. `--hbc=full` appends
 `[full instrumentation]`.
 
+*Preview (0.0.21).* A program that compiles functions of the [runtime written in
+oof](../stdlib/index.md#the-runtime-in-oof) gets one more part, e.g. `; the runtime in oof: 7 functions, 2 unsafe
+contexts, no checks` (JSON: `runtime_functions`, `runtime_unsafe`). The runtime's `unsafe` contexts are trusted like
+the rest of the library and not listed as entries, but counted, so the unchecked code a program contains stays
+visible; the runtime never has checks.
+
 The compiler prints the same line, prefixed with `hbc:`, after every build or check on standard error, except when
 it prints the text report, which already ends with it (`--report=json` keeps the line: the JSON object has the
 numbers in `summary`, with the checks by category in `by_category`).

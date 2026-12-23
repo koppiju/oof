@@ -883,6 +883,13 @@ pub struct ReportSummary {
     /// `unsafe` contexts (`U` entries)
     #[serde(rename = "unsafe")]
     pub unsafe_contexts: usize,
+    /// `unsafe` contexts of the runtime written in oof (the layer `rt`, D-2026-12-22j) that the program compiles:
+    /// trusted like the rest of liboof, so not listed as entries, but counted
+    #[serde(skip_serializing_if = "is_zero")]
+    pub runtime_unsafe: usize,
+    /// the functions of the runtime written in oof that the program compiles
+    #[serde(skip_serializing_if = "is_zero")]
+    pub runtime_functions: usize,
     /// operations that may wait for another thread
     pub blocking: usize,
     /// tests of memory predicates (outside of `assume` statements)

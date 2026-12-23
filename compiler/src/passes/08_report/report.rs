@@ -42,7 +42,7 @@ use crate::passes::mir_build::pretty::instr_id;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Severity};
 use crate::utils::fx_hash::FxHashMap;
-use crate::utils::items::{def_module, item_path, short_location};
+use crate::utils::items::{def_module, in_runtime, item_path, short_location};
 
 /// Output format of `--report`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +133,7 @@ pub fn build(
               FFI').",
     };
     summary.unsafe_contexts = add_source_entries(program, &mut items, unsafe_contexts(program, typed), &unsafe_entry);
+    count_runtime_unsafe(program, typed, &mut summary);
     add_stack_entries(program, stack_plan, &mut summary, &mut items);
     // the checks of integer operations are no instrumentation sites: they are counted among the checks only
     if contents.arithmetic {
@@ -735,17 +736,46 @@ fn add_source_entries(
     count
 }
 
-/// The bodies of the program outside of liboof (whose unsafe code is trusted, not listed):
-/// functions and initializers of globals.
-fn bodies<'t>(program: &'t Program, typed: &'t Typed) -> impl Iterator<Item = (&'t DefId, &'t hir::Body)> {
-    let all = typed.bodies.iter().chain(typed.statics.iter().map(|(d, (_, b))| (d, b)));
-    all.filter(move |(d, _)| !program.module(def_module(program, **d)).is_library())
+/// Whose bodies a pass over the bodies visits: the program's own, or those of the runtime layer `rt`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyOwner {
+    /// the program outside of liboof (whose unsafe code is trusted, not listed)
+    Program,
+    /// the runtime written in oof (D-2026-12-22j), whose unsafe code is counted in the summary
+    Runtime,
 }
 
-/// The `unsafe` contexts of all bodies (outermost ones only).
+/// The bodies of `owner` that the program compiles: functions and initializers of globals.
+fn bodies<'t>(
+    program: &'t Program,
+    typed: &'t Typed,
+    owner: BodyOwner,
+) -> impl Iterator<Item = (&'t DefId, &'t hir::Body)> {
+    let all = typed.bodies.iter().chain(typed.statics.iter().map(|(d, (_, b))| (d, b)));
+    all.filter(move |(d, _)| match owner {
+        BodyOwner::Program => !program.module(def_module(program, **d)).is_library(),
+        BodyOwner::Runtime => in_runtime(program, **d),
+    })
+}
+
+/// Counts the `unsafe` contexts of the runtime functions the program compiles, and those functions, into the
+/// summary: the runtime's unchecked code is trusted like the rest of liboof but stays visible (D-2026-12-22j). Its
+/// code has no checks: the runtime layer is always compiled in `@static(all)` mode.
+fn count_runtime_unsafe(program: &Program, typed: &Typed, summary: &mut ReportSummary) {
+    let contexts = unsafe_contexts_of(program, typed, BodyOwner::Runtime);
+    summary.runtime_unsafe = contexts.len();
+    summary.runtime_functions = typed.bodies.keys().filter(|d| in_runtime(program, **d)).count();
+}
+
+/// The `unsafe` contexts of the program's own bodies (outermost ones only).
 pub(crate) fn unsafe_contexts(program: &Program, typed: &Typed) -> Vec<SourceEntry> {
+    unsafe_contexts_of(program, typed, BodyOwner::Program)
+}
+
+/// The `unsafe` contexts of the bodies of `owner` (outermost ones only).
+fn unsafe_contexts_of(program: &Program, typed: &Typed, owner: BodyOwner) -> Vec<SourceEntry> {
     let mut out = Vec::new();
-    for (def, body) in bodies(program, typed) {
+    for (def, body) in bodies(program, typed, owner) {
         let unsafes: Vec<(Span, &hir::Expr)> = body
             .exprs
             .iter()

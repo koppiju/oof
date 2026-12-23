@@ -5,6 +5,7 @@
 //! | `liboof/std/a/b.oof` | `std.a.b` | the standard library: portable code, no `extern "C"` |
 //! | `liboof/sal/ports/<port>/a.oof` | `sal.a` | the system abstraction layer as implemented by the port `<port>` |
 //! | `liboof/sal/api/a.oof` | | the SAL interface: the reference module of `sal.a`, which every port conforms to |
+//! | `liboof/rt/a.oof` | `rt.a` | the language runtime written in oof (D-2026-12-19a), compiled with every program |
 //! | `liboof/cix/a.oof` | `cix.a` | compiler intrinsics: declarations the compiler implements |
 //!
 //! Only one port exists so far, `posix` (Linux, macOS and other Unix systems through libc), and it is the port of
@@ -31,6 +32,8 @@ const INTERFACE_DIR: &str = "api";
 pub enum Layer {
     /// `cix`: compiler intrinsics, the lowest layer
     Cix,
+    /// `rt`: the language runtime written in oof, which reaches the C library through its system table `rt.sys`
+    Rt,
     /// `sal`: the system abstraction layer, one implementation (port) per target
     Sal,
     /// `std`: the standard library
@@ -50,7 +53,7 @@ pub enum ExternRule {
 
 impl Layer {
     /// All layers, from the lowest to the highest.
-    pub const ALL: [Layer; 3] = [Layer::Cix, Layer::Sal, Layer::Std];
+    pub const ALL: [Layer; 4] = [Layer::Cix, Layer::Rt, Layer::Sal, Layer::Std];
 
     /// The layer of the module with the dotted name `module` (`std.io` → `Std`); `None` for the program's own
     /// modules.
@@ -63,6 +66,7 @@ impl Layer {
     pub fn root(self) -> &'static str {
         match self {
             Layer::Cix => "cix",
+            Layer::Rt => "rt",
             Layer::Sal => "sal",
             Layer::Std => "std",
         }
@@ -72,6 +76,7 @@ impl Layer {
     pub fn description(self) -> &'static str {
         match self {
             Layer::Cix => "the compiler intrinsics",
+            Layer::Rt => "the language runtime",
             Layer::Sal => "the system abstraction layer",
             Layer::Std => "the standard library",
         }
@@ -87,11 +92,12 @@ impl Layer {
     }
 
     /// What modules of this layer may declare in `extern` blocks: `std` reaches the operating system only through
-    /// `sal`, and `cix` consists of declarations the compiler implements.
+    /// `sal`, `cix` consists of declarations the compiler implements, and `rt` declares the C library functions it
+    /// stands on in its system table `rt.sys`.
     pub fn extern_rule(self) -> ExternRule {
         match self {
             Layer::Cix => ExternRule::None,
-            Layer::Sal => ExternRule::Any,
+            Layer::Rt | Layer::Sal => ExternRule::Any,
             Layer::Std => ExternRule::RuntimeOnly,
         }
     }
@@ -109,7 +115,7 @@ pub fn module_file(name: &str, port: &str) -> Option<String> {
     let rest = rest.replace('.', "/");
     match Layer::of_module(name)? {
         Layer::Sal => Some(format!("{root}/{PORTS_DIR}/{port}/{rest}.oof")),
-        Layer::Cix | Layer::Std => Some(format!("{root}/{rest}.oof")),
+        Layer::Cix | Layer::Rt | Layer::Std => Some(format!("{root}/{rest}.oof")),
     }
 }
 
@@ -148,6 +154,7 @@ mod tests {
         assert_eq!(module_name("sal/api/fs.oof", "posix"), None);
         assert_eq!(module_name("sal/api/fs.oof", "api"), None);
         assert_eq!(module_name("cix/bits.oof", "posix").as_deref(), Some("cix.bits"));
+        assert_eq!(module_name("rt/parse.oof", "posix").as_deref(), Some("rt.parse"));
         assert_eq!(module_name("notes/x.oof", "posix"), None);
     }
 
@@ -163,7 +170,8 @@ mod tests {
         use Layer::*;
         assert!(Std.may_use(Some(Sal)) && Std.may_use(Some(Cix)) && Std.may_use(Some(Std)));
         assert!(Sal.may_use(Some(Cix)) && !Sal.may_use(Some(Std)));
-        assert!(Cix.may_use(Some(Cix)) && !Cix.may_use(Some(Sal)) && !Cix.may_use(Some(Std)));
+        assert!(Cix.may_use(Some(Cix)) && !Cix.may_use(Some(Rt)) && !Cix.may_use(Some(Sal)) && !Cix.may_use(Some(Std)));
+        assert!(Rt.may_use(Some(Cix)) && !Rt.may_use(Some(Sal)) && Sal.may_use(Some(Rt)) && Std.may_use(Some(Rt)));
         assert!(!Std.may_use(None), "library modules cannot use the program's modules");
         assert_eq!(Layer::of_module("sal.fs"), Some(Sal));
         assert_eq!(Layer::of_module("src.main"), None);

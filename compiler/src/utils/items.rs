@@ -3,7 +3,7 @@
 
 use crate::datastructures::ir::ast;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
-use crate::passes::resolver::Program;
+use crate::passes::resolver::{Layer, Program};
 
 /// Path of an item as used in the instrumentation report and in runtime failures, e.g. `List::push_back` or
 /// `main`.
@@ -47,6 +47,11 @@ pub fn item_path(program: &Program, def: DefId) -> String {
 /// The module an item belongs to.
 pub fn def_module(program: &Program, def: DefId) -> ModuleId {
     if (def.0 as usize) < program.defs.len() { program.defs.get(def).module } else { program.root }
+}
+
+/// Whether `def` belongs to the runtime written in oof, the liboof layer `rt` (D-2026-12-22j).
+pub fn in_runtime(program: &Program, def: DefId) -> bool {
+    Layer::of_module(&program.module(def_module(program, def)).name) == Some(Layer::Rt)
 }
 
 /// The file of a module as given when the program was loaded (`<unknown>` for an unknown module).
