@@ -5,16 +5,15 @@
 //!
 //! The copies live in `<cache>/oof/liboof-<version>-<fingerprint>/`, laid out like `liboof/` in the repository
 //! (`std/io.oof`, `sal/posix/fs.oof`, `sal-api/fs.oof`, ..). The fingerprint is a hash of the embedded files, so
-//! every build of the compiler gets a directory of its own and a stale copy is never shown. `<cache>` is
-//! `$XDG_CACHE_HOME` if it is set to an absolute path, otherwise `~/Library/Caches` on macOS and `~/.cache` on other
-//! systems.
+//! every build of the compiler gets a directory of its own and a stale copy is never shown. `<cache>` is the user's
+//! cache directory ([`user_cache::dir`]).
 
-use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::passes::resolver::{DEFAULT_PORT, ModuleData, embedded_files, module_file};
+use crate::utils::user_cache;
 
 /// The directory holding the copy of the embedded library.
 #[derive(Debug)]
@@ -27,7 +26,7 @@ impl LibraryFiles {
     /// if there is no cache directory or it cannot be written. Then library modules have no file, as before.
     pub fn get() -> Option<&'static LibraryFiles> {
         static FILES: OnceLock<Option<LibraryFiles>> = OnceLock::new();
-        FILES.get_or_init(|| LibraryFiles::write_into(&cache_dir()?.join("oof"), embedded_files()).ok()).as_ref()
+        FILES.get_or_init(|| LibraryFiles::write_into(&user_cache::dir()?.join("oof"), embedded_files()).ok()).as_ref()
     }
 
     /// Writes the library `files` (paths relative to `liboof/` and contents) below `cache`, into the directory
@@ -40,7 +39,7 @@ impl LibraryFiles {
         for (path, contents) in files {
             let file = root.join(path);
             if !file.is_file() {
-                write_read_only(&file, contents)?;
+                user_cache::write_read_only(&file, contents)?;
             }
         }
         Ok(LibraryFiles { root })
@@ -68,43 +67,16 @@ pub fn is_library_file(path: &Path) -> bool {
     LibraryFiles::get().is_some_and(|l| l.contains(path))
 }
 
-/// The user's cache directory (see the module documentation).
-fn cache_dir() -> Option<PathBuf> {
-    let absolute = |var: &str| std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute());
-    if let Some(dir) = absolute("XDG_CACHE_HOME") {
-        return Some(dir);
-    }
-    let home = absolute("HOME")?;
-    Some(if cfg!(target_os = "macos") { home.join("Library/Caches") } else { home.join(".cache") })
-}
-
 /// A hash of the library files (FNV-1a over paths and contents), stable across builds of the compiler.
 fn fingerprint(files: &[(&str, &str)]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for (path, contents) in files {
-        for byte in path.bytes().chain([0]).chain(contents.bytes()).chain([0]) {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    hash
-}
-
-/// Writes `contents` to the new read-only file `file`, creating its directory.
-fn write_read_only(file: &Path, contents: &str) -> io::Result<()> {
-    let dir = file.parent().expect("a library file is inside the cache directory");
-    fs::create_dir_all(dir)?;
-    let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
-    let mut out = fs::File::create(&temporary)?;
-    out.write_all(contents.as_bytes())?;
-    let mut permissions = out.metadata()?.permissions();
-    permissions.set_readonly(true);
-    out.set_permissions(permissions)?;
-    drop(out);
-    fs::rename(&temporary, file)
+    let parts: Vec<&[u8]> = files.iter().flat_map(|(path, contents)| [path.as_bytes(), contents.as_bytes()]).collect();
+    user_cache::fnv1a(user_cache::FNV_BASIS, &parts)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     /// A fresh directory for one test, below the temporary directory.

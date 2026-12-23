@@ -115,7 +115,7 @@ keys of them:
 
 | Mode | Settings |
 |---|---|
-| `dev` (the default) | `debug-info = true` |
+| `dev` (the default) | `debug-info = true`; *preview*: `opt-level = 0`, which compiles the generated C code about twice as fast and keeps it easy to follow in the C debugger |
 | `release` | `opt-level = 2`, `error-traces = false` (*preview*; `poof build --release --error-traces` or `error-traces = true` in `[mode.release]` keeps them) |
 
 Every other `[mode.<name>]` table defines a mode of the project. The settings of a command are built in layers, each

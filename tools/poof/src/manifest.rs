@@ -23,12 +23,13 @@ pub const DEFAULT_ROOT: &str = "main.oof";
 /// The mode of commands without `--mode`.
 pub const DEFAULT_MODE: &str = "dev";
 
-/// The modes every project has, with their settings: `dev` builds with debug information for the C debugger (and,
-/// like `oofc`, records error traces, D227), `release` optimizes the generated C code and records no error traces. A `[mode.dev]` or
+/// The modes every project has, with their settings: `dev` builds fast, without optimizing the generated C code
+/// (`-O0`, which also keeps it easy to follow in the C debugger), with debug information (and, like `oofc`, records
+/// error traces, D227), `release` optimizes the generated C code and records no error traces. A `[mode.dev]` or
 /// `[mode.release]` table overrides keys of them.
 pub fn builtin_mode(name: &str) -> Option<Settings> {
     match name {
-        "dev" => Some(Settings { debug_info: Some(true), ..Settings::default() }),
+        "dev" => Some(Settings { opt_level: Some(0), debug_info: Some(true), ..Settings::default() }),
         "release" => Some(Settings { opt_level: Some(2), error_traces: Some(false), ..Settings::default() }),
         _ => None,
     }
@@ -289,7 +290,7 @@ mod tests {
         )
         .unwrap();
         let dev = m.mode("dev").unwrap();
-        assert_eq!((dev.opt_level, dev.debug_info), (Some(1), Some(true)));
+        assert_eq!((dev.opt_level, dev.debug_info), (Some(0), Some(true)), "the built-in mode overrides the settings");
         assert_eq!(m.mode("release").unwrap().opt_level, Some(3));
     }
 
