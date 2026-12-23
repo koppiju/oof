@@ -14,18 +14,24 @@ pub struct Args {
     /// `--own`: list only the function's own body, and each call by what the callee may do (instead of the whole
     /// call tree)
     pub own: bool,
+    /// `--reaching`: also run the tests whose systems under test reach the function through calls
+    pub reaching: bool,
+    /// `--no-tests`: run no tests
+    pub no_tests: bool,
 }
 
 impl Args {
     /// The arguments after `check-fn`; a usage error as its message.
     pub fn parse(args: &[String]) -> Result<Args, String> {
-        let (mut json, mut own) = (false, false);
+        let (mut json, mut own, mut reaching, mut no_tests) = (false, false, false, false);
         let mut positional = Vec::new();
         let mut rest = Vec::new();
         for a in args {
             match a.as_str() {
                 "--json" => json = true,
                 "--own" => own = true,
+                "--reaching" => reaching = true,
+                "--no-tests" => no_tests = true,
                 _ if !a.starts_with('-') && !rest.last().is_some_and(|p: &String| takes_value(p)) => {
                     positional.push(a.clone())
                 }
@@ -35,7 +41,7 @@ impl Args {
         let [file, function] = <[String; 2]>::try_from(positional).map_err(|_| usage())?;
         rest.insert(0, file);
         let job = parse_build_args(&rest, true)?;
-        Ok(Args { job, function, json, own })
+        Ok(Args { job, function, json, own, reaching, no_tests })
     }
 }
 
@@ -62,12 +68,12 @@ mod tests {
 
     #[test]
     fn the_file_and_the_function_are_the_positional_arguments() {
-        let a = args(&["main.oof", "--json", "stats::mean", "--own", "--dep", "lib=../lib"]).unwrap();
+        let a = args(&["main.oof", "--json", "stats::mean", "--own", "--dep", "lib=../lib", "--reaching"]).unwrap();
         assert_eq!(a.job.file.to_str(), Some("main.oof"));
         assert_eq!(a.function, "stats::mean");
-        assert!(a.json && a.own);
-        let a = args(&["--hbc=full", "main.oof", "f"]).unwrap();
-        assert!(!a.json && !a.own);
+        assert!(a.json && a.own && a.reaching && !a.no_tests);
+        let a = args(&["--hbc=full", "main.oof", "f", "--no-tests"]).unwrap();
+        assert!(!a.json && !a.own && !a.reaching && a.no_tests);
     }
 
     #[test]

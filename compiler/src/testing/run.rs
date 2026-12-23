@@ -88,9 +88,10 @@ fn parse_duration(text: &str) -> Option<Duration> {
 }
 
 /// The outcome of one test: a note for its line if it passed, or why it failed.
-struct TestResult {
-    note: String,
-    failure: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestResult {
+    pub note: String,
+    pub failure: Option<String>,
 }
 
 impl TestResult {
@@ -128,6 +129,36 @@ pub fn run_tests(exe: &Path, program: &Program, typed: &Typed, claims: &[Unprove
     }
     println!("running {} test{}", tests.len(), if tests.len() == 1 { "" } else { "s" });
     let mut failures = Vec::new();
+    let mut print = |name: &str, result: &TestResult| match &result.failure {
+        None if result.note.is_empty() => println!("test {name} ... ok"),
+        None => println!("test {name} ... ok ({})", result.note),
+        Some(why) => {
+            println!("test {name} ... FAILED");
+            failures.push((name.to_string(), why.clone()));
+        }
+    };
+    let results = run_selected(exe, (program, typed), claims, &tests, selection, &mut print);
+    for (name, why) in &failures {
+        print!("\n---- {name} ----\n{why}");
+    }
+    let verdict = if failures.is_empty() { "ok" } else { "FAILED" };
+    println!("\ntest result: {verdict}. {} passed; {} failed", results.len() - failures.len(), failures.len());
+    i32::from(!failures.is_empty())
+}
+
+/// Runs the tests `tests` (each with its number in `Typed::tests`) of the program built for testing at `exe`, as
+/// `selection` says (its `case` and `budget`); `claims` are the `ensure` statements of tests that are not proven,
+/// which make their tests fail. Hands each test's name and result to `each` when it has run; returns them all, in
+/// order. Prints nothing.
+pub fn run_selected(
+    exe: &Path,
+    (program, typed): (&Program, &Typed),
+    claims: &[UnprovenClaim],
+    tests: &[(usize, DefId)],
+    selection: &Selection,
+    each: &mut dyn FnMut(&str, &TestResult),
+) -> Vec<(String, TestResult)> {
+    let mut out = Vec::new();
     for (index, t) in tests.iter().copied() {
         let name = item_path(program, t);
         let mut result = run_test(exe, program, typed, (index, t), selection);
@@ -137,21 +168,10 @@ pub fn run_tests(exe: &Path, program: &Program, typed: &Typed, claims: &[Unprove
             why.extend(unproven.iter().map(|l| format!("{l}\n")));
             result.failure = Some(why);
         }
-        match result.failure {
-            None if result.note.is_empty() => println!("test {name} ... ok"),
-            None => println!("test {name} ... ok ({})", result.note),
-            Some(why) => {
-                println!("test {name} ... FAILED");
-                failures.push((name, why));
-            }
-        }
+        each(&name, &result);
+        out.push((name, result));
     }
-    for (name, why) in &failures {
-        print!("\n---- {name} ----\n{why}");
-    }
-    let verdict = if failures.is_empty() { "ok" } else { "FAILED" };
-    println!("\ntest result: {verdict}. {} passed; {} failed", tests.len() - failures.len(), failures.len());
-    i32::from(!failures.is_empty())
+    out
 }
 
 /// Runs the test `t` (number `index` in `Typed::tests`).

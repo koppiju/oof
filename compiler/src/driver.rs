@@ -155,6 +155,11 @@ impl Options {
         self.static_categories = self.static_categories.union(categories);
     }
 
+    /// These options for a build for testing: with the `@test` functions, producing an executable.
+    pub fn for_tests(self) -> Options {
+        Options { tests: true, binary: true, ..self }
+    }
+
     /// What the termination inference takes for granted with these options.
     pub fn termination_assumptions(&self) -> report::termination::Assumptions {
         report::termination::Assumptions { cycle_checks: !self.no_cycle_checks }
@@ -597,7 +602,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
                      (build, check and test take --dep <name>=<dir> once per dependency; build and test link native libraries\n       \
                      with --link-lib <name> and search them in --link-search <dir>, each repeatable)\n       \
-                     oofc check-fn <file.oof> <fn> [--json] [--own] [check options]\n       \
+                     oofc check-fn <file.oof> <fn> [--json] [--own] [--reaching] [--no-tests] [build options]\n       \
                      oofc run <file.oof> [--interpret [--schedule-seed=<n>]] [check options] [-- <args>]\n       \
                      oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
                      oofc lsp";
@@ -1040,24 +1045,33 @@ fn takes_value(option: &str) -> bool {
 /// a summary to stdout. Returns 0 if every test passed, 1 if one failed or the program has errors, 2 if the
 /// selection names no test.
 pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
-    let options = Options { tests: true, binary: true, ..job.options };
-    let Some(checked) = check_job(job, options) else { return 1 };
+    let Some(checked) = check_job(job, job.options.for_tests()) else { return 1 };
+    let exe = match build_tests(&checked, job) {
+        Ok(exe) => exe,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    testing::run_tests(&exe, &checked.program, &checked.typed, &checked.hbc.unproven_claims, selection)
+}
+
+/// Builds the program checked for testing (`checked`, with [`Options::for_tests`] of `job`) into the test executable
+/// of `job` (`job.out`, by default the root file with the extension `.test`); returns its absolute path, or the error
+/// of the compiler backend.
+pub(crate) fn build_tests(checked: &Checked, job: &Job) -> Result<PathBuf, String> {
     let exe = job.out.clone().unwrap_or_else(|| job.file.with_extension("test"));
     // without tests there is nothing to build (a library without `main` would not even link)
-    if !checked.typed.tests.is_empty()
-        && let Err(e) = emit(&checked, Some(&exe), &job.cflags, &job.native, options)
-    {
-        eprintln!("{e}");
-        return 1;
+    if !checked.typed.tests.is_empty() {
+        emit(checked, Some(&exe), &job.cflags, &job.native, job.options.for_tests())?;
     }
     // a bare file name would be looked up in `PATH`
-    let exe = std::path::absolute(&exe).unwrap_or(exe);
-    testing::run_tests(&exe, &checked.program, &checked.typed, &checked.hbc.unproven_claims, selection)
+    Ok(std::path::absolute(&exe).unwrap_or(exe))
 }
 
 /// Checks the program of `job` with `options` and prints its diagnostics (errors or warnings) to stderr; `None` if
 /// the program has errors.
-fn check_job(job: &Job, options: Options) -> Option<Checked> {
+pub(crate) fn check_job(job: &Job, options: Options) -> Option<Checked> {
     match check(&job.file, &job.deps, &DiskSources, options) {
         Ok(checked) => {
             print_diags(&checked.program, &checked.warnings, job);
@@ -1071,7 +1085,7 @@ fn check_job(job: &Job, options: Options) -> Option<Checked> {
 }
 
 /// Prints `diags` (each once) to stderr in the style of `job`.
-pub(crate) fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
+fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
     let mut renderer = Renderer::new(program, job.color.colors(&std::io::stderr()));
     for d in unique(diags) {
         match job.style {

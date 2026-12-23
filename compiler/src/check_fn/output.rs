@@ -4,20 +4,53 @@ use serde::Serialize;
 
 use super::FnReport;
 use super::listing::{Entry, Group};
+use super::test_runs::Tests;
 use super::tree::Call;
+use crate::testing::TestResult;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Program;
 use crate::utils::items::{def_module, item_path, short_location};
 
-/// The text form: per checked function a heading, then every group with its entries, then the counts.
-pub fn text(program: &Program, reports: &[FnReport]) -> String {
-    let mut out = String::new();
-    for (i, r) in reports.iter().enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
+/// The text form: the tests and how they went, then per checked function a heading and every group with its
+/// entries.
+pub fn text(program: &Program, tests: &Tests, reports: &[FnReport]) -> String {
+    let mut out = tests_text(tests);
+    for r in reports {
+        out.push('\n');
         out += &function_text(program, r);
+    }
+    out
+}
+
+/// The tests: one line per test as `oofc test` prints it, a failure's reason indented below its line.
+fn tests_text(tests: &Tests) -> String {
+    let which = match tests.reaching {
+        true => "its system under test covers or reaches the function",
+        false => "`@test(sut = ..)` covers the function",
+    };
+    let results = match &tests.results {
+        None => return "tests: not run (`--no-tests`)\n".into(),
+        Some(results) if results.is_empty() && tests.reaching => {
+            return "tests: none (no system under test of a test covers or reaches the function)\n".into();
+        }
+        Some(results) if results.is_empty() => {
+            return "tests: none (no `@test(sut = ..)` names the function, its type or its module)\n  hint: \
+                    `--reaching` also runs the tests whose systems under test call the function\n"
+                .into();
+        }
+        Some(results) => results,
+    };
+    let mut out = format!("tests: {} ran ({which})\n", results.len());
+    for (name, r) in results {
+        match (&r.failure, r.note.is_empty()) {
+            (None, true) => out += &format!("  test {name} ... ok\n"),
+            (None, false) => out += &format!("  test {name} ... ok ({})\n", r.note),
+            (Some(why), _) => {
+                out += &format!("  test {name} ... FAILED\n");
+                out.extend(why.lines().map(|l| format!("    {l}\n")));
+            }
+        }
     }
     out
 }
@@ -69,15 +102,53 @@ fn path_text(program: &Program, r: &FnReport, f: DefId) -> String {
     steps.chain([format!("`{}`", item_path(program, f))]).collect::<Vec<_>>().join(" → ")
 }
 
-/// The JSON form ([`JsonFunction`] per checked function).
-pub fn json(program: &Program, reports: &[FnReport]) -> String {
+/// The JSON form: the tests ([`JsonTests`]) and a [`JsonFunction`] per checked function.
+pub fn json(program: &Program, tests: &Tests, reports: &[FnReport]) -> String {
     let functions: Vec<JsonFunction> = reports.iter().map(|r| JsonFunction::new(program, r)).collect();
-    serde_json::to_string_pretty(&JsonResult { functions }).unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"))
+    let result = JsonResult { tests: JsonTests::new(tests), functions };
+    serde_json::to_string_pretty(&result).unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"))
 }
 
 #[derive(Serialize)]
 struct JsonResult {
+    tests: JsonTests,
     functions: Vec<JsonFunction>,
+}
+
+/// The tests in the JSON form.
+#[derive(Serialize)]
+struct JsonTests {
+    /// whether the tests whose systems under test reach the function ran too (`--reaching`)
+    reaching: bool,
+    /// whether tests ran (not with `--no-tests`)
+    ran: bool,
+    results: Vec<JsonTest>,
+}
+
+impl JsonTests {
+    fn new(tests: &Tests) -> JsonTests {
+        let results = tests.results.iter().flatten().map(|(name, r)| JsonTest::new(name, r)).collect();
+        JsonTests { reaching: tests.reaching, ran: tests.results.is_some(), results }
+    }
+}
+
+/// A test and how it went.
+#[derive(Serialize)]
+struct JsonTest {
+    name: String,
+    passed: bool,
+    /// e.g. `92 cases, every input`
+    #[serde(skip_serializing_if = "String::is_empty")]
+    note: String,
+    /// why it failed, as `oofc test` prints it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<String>,
+}
+
+impl JsonTest {
+    fn new(name: &str, r: &TestResult) -> JsonTest {
+        JsonTest { name: name.into(), passed: r.failure.is_none(), note: r.note.clone(), failure: r.failure.clone() }
+    }
 }
 
 /// A checked function in the JSON form.

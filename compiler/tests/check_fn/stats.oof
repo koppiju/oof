@@ -1,4 +1,5 @@
-// The program of the tests of `oofc check-fn`: `run` reaches an overflow in `step` and a division in `mean`.
+// The program of the tests of `oofc check-fn`: `run` reaches an overflow in `step` and a division in `mean`; the
+// test of `mean` fails.
 use std.io
 
 u32 step(u32 a, u32 b) => a + b
@@ -10,4 +11,19 @@ u32 run(u32 n) => mean(step(n, n), n)
 u8 main() {
     io::println(run(4))
     0
+}
+
+@test(sut = run)
+u0 runs_small() {
+    assume run(4) == 2
+}
+
+@test(sut = step)
+u0 steps() {
+    assume step(1, 2) == 3
+}
+
+@test(sut = mean)
+u0 rounds_up() {
+    assume mean(7, 2) == 4
 }

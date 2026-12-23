@@ -17,4 +17,4 @@ pub(crate) mod shrink;
 pub(crate) mod space;
 pub(crate) mod sut;
 
-pub use self::run::{DEFAULT_BUDGET, Selection, run_tests};
+pub use self::run::{DEFAULT_BUDGET, Selection, TestResult, run_selected, run_tests};

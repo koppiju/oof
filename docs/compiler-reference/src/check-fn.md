@@ -3,17 +3,36 @@
 *Since 0.2.9 (preview).*
 
 ```text
-oofc check-fn <file.oof> <fn> [--json] [--own] [options]
+oofc check-fn <file.oof> <fn> [--json] [--own] [--reaching] [--no-tests] [options]
 ```
 
 `check-fn` answers one question about one function: **what can go wrong in it?** It checks the program like
-`oofc check` (and accepts its options), then lists everything in the function and in the functions it calls that may
-panic, that the compiler assumes or trusts, that may not halt, or that waits — each with its place, the chain of
-calls that reaches it, why the compiler does not exclude it and how to change that.
+`oofc check` (and accepts the options of `oofc build` except `-o`), runs the tests of the function, then lists
+everything in the function and in the functions it calls that may panic, that the compiler assumes or trusts, that
+may not halt, or that waits — each with its place, the chain of calls that reaches it, why the compiler does not
+exclude it and how to change that.
 
 `<fn>` is the path of a function or method as the root module writes it, private items included: `mean`,
 `stats::mean`, `Stack::push`. Every overload of the name is checked, and a generic function in each of its
 instances.
+
+## Tests
+
+First the tests of the function run: those whose
+[systems under test](../../language-reference/book/items/functions.html#systems-under-test) (`@test(sut = ..)`)
+cover it — the function itself, its type or its module, as for `oofc test --sut`. With **`--reaching`**, also the
+tests whose systems under test reach the function through calls. They are built and run as `oofc test` does it (the
+test executable is `<file>.test`), one line per test, with the reason of a failure below it:
+
+```text
+tests: 1 ran (`@test(sut = ..)` covers the function)
+  test rounds_up ... FAILED
+    panic: runtime check S0001 in rounds_up failed: the assumed condition `mean(7, 2) == 4` does not hold
+      at stats.oof:28:12
+```
+
+**`--no-tests`** skips them. A test that passes shows behaviour for its inputs; it proves nothing, and nothing
+below depends on it.
 
 ## What it lists
 
@@ -52,6 +71,9 @@ u32 run(u32 n) => mean(step(n, n), n)
 
 ```text
 $ oofc check-fn stats.oof run
+tests: 1 ran (`@test(sut = ..)` covers the function)
+  test runs_small ... ok
+
 check-fn `run` (stats.oof:8): it reaches 2 other functions of the program
 
 may panic (2)
@@ -76,6 +98,11 @@ With **`--json`** the result is one JSON document on standard output:
 
 ```json
 {
+  "tests": {
+    "reaching": false,
+    "ran": true,
+    "results": [{ "name": "runs_small", "passed": true }]
+  },
   "functions": [
     {
       "function": "run",
@@ -99,12 +126,13 @@ With **`--json`** the result is one JSON document on standard output:
 ```
 
 `group` is one of `panics`, `assumptions`, `trusted`, `halting`, `input` and `waits`; `why` and `hint` are left out
-where there is nothing to say.
+where there is nothing to say. A test that failed has `"passed": false` and its `failure`, the text `oofc test`
+prints; a parameterized test has a `note` such as `"92 cases, every input"`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | the listing was printed |
-| 1 | the program has errors |
+| 0 | the listing was printed, and every test passed |
+| 1 | the program has errors, its tests do not build, or a test failed |
 | 2 | wrong usage, or `<fn>` names no function with a body |
