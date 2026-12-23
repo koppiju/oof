@@ -429,9 +429,8 @@ trait Clone {
    have an error clause. A clone that cannot complete must panic.
 
 The compiler calls `clone` implicitly for array repetition `[e; N]` when the element type is not `Copy`. In that
-case `e` is cloned `N - 1` times.
-
-> **Status:** the implicit `clone` of array repetitions is not implemented yet.
+case `e` is cloned `N - 1` times and moved into the last element (*since 0.0.10, preview*; see
+[Arrays](../types/arrays.md#arrays)).
 
 ## Compiler-implemented traits
 

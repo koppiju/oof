@@ -157,6 +157,29 @@ fn computed_lengths_and_repetitions_are_folded() {
     assert!(padded.exprs.iter().any(|e| matches!(e.kind, ExprKind::Repeat { count: ArrayLen::Known(3), .. })));
 }
 
+/// `[x; 3]` of a move type becomes a block binding `x` once and a list of two clones and `x` itself; in the instance
+/// of a generic function for a copy type the repetition stays.
+#[test]
+fn repetitions_of_move_types_become_clones() {
+    let (p, t) = mono(
+        "@impl(Clone) struct N([char] t)\n\
+         [T; 3] three[T: Clone](T x) { [x; 3] }\n\
+         u8 main() { a := three(N(\"x\"))\n b := three(1u8)\n 0 }",
+    );
+    let body = |name: &str| t.bodies.iter().find(|(d, _)| p.def(**d).name == name).map(|(_, b)| b).expect(name);
+    let moved = body("three[N]");
+    assert!(!moved.exprs.iter().any(|e| matches!(e.kind, ExprKind::Repeat { .. })));
+    let list = moved.exprs.iter().find_map(|e| match &e.kind {
+        ExprKind::List(xs) => Some(xs.clone()),
+        _ => None,
+    });
+    let list = list.expect("the repetition becomes a list");
+    assert_eq!(list.len(), 3);
+    let calls = list.iter().filter(|x| matches!(moved.exprs[x.0 as usize].kind, ExprKind::Call { .. })).count();
+    assert_eq!(calls, 2, "two clones, then the value itself");
+    assert!(body("three[u8]").exprs.iter().any(|e| matches!(e.kind, ExprKind::Repeat { .. })));
+}
+
 #[test]
 fn instances_of_generic_items_are_checked_against_bounds_and_lengths() {
     let errs = mono_errors(

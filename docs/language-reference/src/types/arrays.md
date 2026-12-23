@@ -7,8 +7,14 @@
 
 ```oof
 [u32; 3] a = [1, 2, 3]
-[u8; 64] buf = [0; 64]        // repetition: the element is copied (Copy) N-1 times; cloning (Clone) is planned
+[u8; 64] buf = [0; 64]        // repetition: the element is copied N-1 times
 ```
+
+A repetition `[x; N]` evaluates `x` once. A copy value is copied into every element. *Since 0.0.10, preview*, a
+value of a move type that implements [`Clone`](../items/traits.md#clone) is cloned `N - 1` times and moved into the
+last element (for `N = 0` it is destroyed), so `[Name("anon"); 3]` holds three names of their own; `new [x; N]`
+fills a growable array the same way. A move type without `Clone` cannot be repeated: the error proposes
+`@impl(Clone)` (or the bound `T: Clone` on a type parameter).
 
 The brackets come first: `T[]` (as in C or Java) is an error that names the element type and proposes `[T; N]` or
 `[T]` (*since 0.0.12, preview*; `[]char[] names` is written `[[]char; N] names`).

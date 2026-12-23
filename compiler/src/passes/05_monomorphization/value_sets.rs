@@ -246,7 +246,7 @@ fn push_pat(body: &mut Body, kind: PatKind, ty: TyId, span: Span, origin: NodeId
 }
 
 /// Adds the expression `kind` of type `ty` to `body`.
-fn push_expr(body: &mut Body, kind: ExprKind, ty: TyId, span: Span, origin: NodeId) -> ExprId {
+pub(super) fn push_expr(body: &mut Body, kind: ExprKind, ty: TyId, span: Span, origin: NodeId) -> ExprId {
     body.exprs.push(Expr { kind, ty, span, origin });
     ExprId(body.exprs.len() as u32 - 1)
 }

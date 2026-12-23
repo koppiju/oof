@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Repetition of `Clone` values (*since 0.0.10, preview*): `[x; N]` and `new [x; N]` accept a value of a move type
+  implementing `Clone`. `x` is evaluated once, cloned `N - 1` times and moved into the last element (destroyed for
+  `N = 0`), also in generic code bounded by `T: Clone`. A move type without `Clone` is an error that proposes
+  `@impl(Clone)` or the bound, instead of "not supported yet".
 - Supertraits and bounds on trait parameters (the rest of D162, *since 0.0.10, preview*): `trait Ranked: Named`
   makes every ranked type a named one. Each impl of `Ranked` needs an impl of `Named` for the same type, a bound
   `T: Ranked` includes `T: Named` (transitively), and the provided functions of `Ranked` call the members of `Named`

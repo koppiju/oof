@@ -202,3 +202,16 @@ fn place_and_field_errors_name_the_declarations() {
     let src = "u8 main() {\n count := 1\n y := cuont + 1\n 0 }";
     assert_eq!(error_with(src, "cannot find value `cuont`").hints(), vec!["a similar name exists: `count`"]);
 }
+
+/// `[x; n]` of a move type clones `x` if its type implements `Clone` (also through a bound); otherwise the error
+/// says why and proposes `@impl(Clone)` or the bound.
+#[test]
+fn repetitions_of_move_types_need_clone() {
+    ok("@impl(Clone) struct N([char] t)\nu8 main() { a := [N(\"x\"); 3]\n b := new [N(\"y\"); 2]\n 0 }");
+    ok("[T; 2] two[T: Clone](T x) { [x; 2] }\nu8 main() { 0 }");
+    let src = "struct N([char] t)\nu8 main() { a := [N(\"x\"); 3]\n 0 }";
+    let d = error_with(src, "cannot repeat a value of the move type `N`");
+    assert!(d.hints().iter().any(|h| h.contains("@impl(Clone)")), "{d:?}");
+    let d = error_with("[T; 2] two[T](T x) { [x; 2] }\nu8 main() { 0 }", "cannot repeat");
+    assert!(d.hints().iter().any(|h| h.contains("`T: Clone`")), "{d:?}");
+}

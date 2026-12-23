@@ -1,7 +1,6 @@
-//@ compile-fail: repeating a value of the move type `Item` is not supported yet
-// A repetition copies its element; a move type cannot be repeated, not even one implementing `Clone` (cloning the
-// element is planned).
-@impl(Clone)
+//@ compile-fail: cannot repeat a value of the move type `Item`: it does not implement `Clone`
+// A repetition copies its element, or clones it if its type is a move type implementing `Clone`; a move type without
+// `Clone` cannot be repeated.
 struct Item(u32 v)
 
 u8 main() {

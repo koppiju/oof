@@ -653,7 +653,9 @@ impl<'p> Checker<'p> {
         (ids, elem)
     }
 
-    /// `[e; n]` with a constant `n`; only copy values can be repeated.
+    /// `[e; n]` with a constant `n`: a copy value is copied `n` times; a value of a move type implementing `Clone`
+    /// is cloned `n - 1` times and moved into the last element (monomorphization expands it, see
+    /// `passes::monomorphization::repeat`).
     fn check_repeat(
         &mut self,
         elem: &ast::Expr,
@@ -669,12 +671,29 @@ impl<'p> Checker<'p> {
         let v = self.check_expr(elem, elem_ex);
         let n = self.array_len(count, "the length of a repetition cannot be negative");
         let et = self.ety(v);
-        if !self.is_copy(et) {
-            let t = self.ty_str(et);
-            self.unsupported(elem.span, &format!("repeating a value of the move type `{}` is", t));
+        if !self.is_copy(et) && !self.lang.clone.is_some_and(|c| self.implements(et, c)) {
+            self.report_unrepeatable(elem.span, et);
         }
         let ty = self.types.intern(TyKind::Array { elem: et, len: n });
         self.add_expr(ExprKind::Repeat { elem: v, count: n }, ty, span, origin)
+    }
+
+    /// Reports the element of the repetition at `span`, of the move type `ty`, which does not implement `Clone`.
+    fn report_unrepeatable(&mut self, span: Span, ty: TyId) {
+        let ts = self.ty_str(ty);
+        let hint = match self.kind_of(ty) {
+            TyKind::Param { name, .. } => format!("add the bound `Clone` to the type parameter: `{name}: Clone`"),
+            TyKind::Struct { .. } | TyKind::Enum { .. } => {
+                format!("declare the type `@impl(Clone)`, or implement `Clone` for `{ts}`")
+            }
+            _ => "build the elements one by one, or repeat a value of a copy type".to_string(),
+        };
+        let d = self
+            .err(span, format!("cannot repeat a value of the move type `{ts}`: it does not implement `Clone`"))
+            .note("`[x; n]` fills the array with copies of `x`; a move type is cloned `n - 1` times and moved into the \
+                   last element, which needs `Clone`")
+            .hint(hint);
+        self.emit(d);
     }
 
     /// Reports the elements `ids` of the list literal at `span`, which have no common type.

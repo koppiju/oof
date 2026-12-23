@@ -88,6 +88,7 @@ impl Mono<'_> {
             }
             body.exprs[i].kind = kind;
         }
+        self.expand_clone_repeats(body);
     }
 
     /// The literal of the value of the const argument `c` (a const parameter or arithmetic of them, D164) in the

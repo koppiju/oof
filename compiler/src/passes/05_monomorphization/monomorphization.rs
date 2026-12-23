@@ -20,7 +20,8 @@
 //! created by `ext` (D150) select their own impls and are then replaced by their representations, so that the later
 //! passes never see them. Functions
 //! the language implements (`clone` of owners, arrays and structs declared `@impl(Clone)`, `eq` and `cmp` of
-//! primitive types) get synthesized bodies ([`glue`]). Instances are created only for what is reachable from concrete code,
+//! primitive types) get synthesized bodies ([`glue`]). A repetition `[x; n]` of a move type becomes `n - 1` clones
+//! and the value itself ([`repeat`]). Instances are created only for what is reachable from concrete code,
 //! and the concrete functions and globals of the library only if the program reaches them ([`reach`]).
 //!
 //! Instantiation must terminate: a generic function that calls itself with ever larger type arguments
@@ -33,6 +34,7 @@ mod fmt_glue;
 mod glue;
 mod instances;
 mod reach;
+mod repeat;
 mod resolve;
 mod rewrite;
 mod sequence_glue;

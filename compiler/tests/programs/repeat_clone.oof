@@ -1,0 +1,55 @@
+//@ run
+// Repetition of a move type implementing `Clone`: `x` is evaluated once, cloned N-1 times and moved into the last
+// element, so every element is a value of its own. Works for arrays, `new [x; n]`, written `Clone` impls and
+// generic code bounded by `Clone`; with no element (`new [x; 0]`) the value is destroyed.
+use std.io
+
+@impl(Clone)
+struct Name([char] text)
+
+struct Counter(u32 n)
+
+impl Clone for Counter {
+    Self .clone() {
+        io::println(f"clone of {this.n}")
+        Counter(this.n)
+    }
+}
+
+struct Loud(u32 n)
+
+impl Clone for Loud {
+    Self .clone() { Loud(this.n) }
+}
+
+impl Loud {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.n}") }
+}
+
+Name make(u32 i) {
+    io::println(f"make {i}")
+    Name(f"name{i}".to_str())
+}
+
+[T; 3] three[T: Clone](T x) { [x; 3] }
+
+u8 main() {
+    mut names := [make(1); 3]
+    names[0].text.push('!')
+    for &n in names {
+        io::println(n.text)
+    }
+    counters := [Counter(7); 3]
+    io::println(f"{counters[0].n} {counters[1].n} {counters[2].n}")
+    mut growable := new [Name("g"); 2]
+    growable.push(Name("h"))
+    io::println(f"{growable.len} names, last {growable[2].text}")
+    words := three(Name("w"))
+    io::println(f"{words[0].text}{words[1].text}{words[2].text}")
+    nums := three(5u32)
+    io::println(f"{nums[0] + nums[1] + nums[2]}")
+    none_kept := new [Loud(4); 0]
+    io::println(f"{none_kept.len} kept")
+    0
+}
