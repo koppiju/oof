@@ -1,0 +1,30 @@
+//@ run
+// The window check knows a sum `x + 1` when `x` is a known constant. A negative constant is kept in two's complement,
+// so `-1 + 1` leaves the range of the constants: the sum is then not named (debug builds of the compiler panicked
+// on the overflow here).
+
+use std.io
+
+struct Elem(i32 v, ?&mut Elem older)
+
+?i32 find([]*mut Elem es, i32 key) {
+    for i in 0..es.len { if es[i].v == key { return some(es[i].v) } }
+    none
+}
+
+u0 link(&mut Elem e, &mut Elem m) { e.older = some(m) }
+
+i32 run() {
+    mut es := new [*mut Elem]
+    for i in 0..3 { es.push(new Elem(i, none)) }
+    next := (find(&es, 7) else -1) + 1
+    if es.len > 2 { link(&mut *es[1], &mut *es[2]) }
+    mut sum := next
+    for i in 0..es.len { sum += es[i].v }
+    sum
+}
+
+u8 main() {
+    io::println(f"{run()}")
+    0
+}

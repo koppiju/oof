@@ -467,7 +467,8 @@ pub(super) struct Scalars {
     parent: Vec<u32>,
     /// pairs of classes that are known to differ
     differ: BTreeSet<(u32, u32)>,
-    /// the classes with a known value
+    /// the classes with a known value. A negative value of a signed type is kept in two's complement (`-1` is
+    /// `u128::MAX`), as constants are in the MIR
     constant: BTreeMap<u32, u128>,
     /// `(operation, arguments, result)`: scalars that are terms of other scalars. Terms of equal arguments are
     /// equal ([`Scalars::close`])
@@ -584,10 +585,13 @@ impl Scalars {
             return r;
         }
         let r = self.fresh();
+        // (the successor of a constant is known unless the sum leaves `u128`, as `-1 + 1` does in two's complement:
+        // its value is then not named, which is always sound)
         if op == Op::Succ
             && let Some(value) = args.first().and_then(|a| self.constant.get(&self.class(*a)).copied())
+            && let Some(next) = value.checked_add(1)
         {
-            self.constant.insert(r, value + 1);
+            self.constant.insert(r, next);
         }
         self.terms.push((op, args, r));
         r
@@ -1761,5 +1765,15 @@ mod tests {
         let y = nums.fresh();
         assert!(nums.equate(y, two));
         assert_eq!(nums.equal(y, x), Some(false));
+    }
+
+    #[test]
+    fn the_successor_of_the_largest_constant_has_no_value() {
+        let mut nums = Nums::default();
+        let (top, zero, one) = (nums.constant(u128::MAX), nums.constant(0), nums.constant(1));
+        let (next, two) = (nums.term(super::Op::Succ, vec![top]), nums.term(super::Op::Succ, vec![one]));
+        assert!(nums.is(two, 2));
+        // (`-1 + 1` of a signed type: neither a wrapped `0` nor anything else is assumed)
+        assert_eq!((nums.equal(next, zero), nums.equal(next, two)), (None, None));
     }
 }
