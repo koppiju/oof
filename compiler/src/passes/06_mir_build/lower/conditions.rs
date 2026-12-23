@@ -380,9 +380,12 @@ fn binop(op: CmpOp) -> BinOp {
 }
 
 /// The condition text `text` with the parenthesized argument `arg` written without its parentheses where it is a
-/// whole argument of a call in the condition: `valid((&ticket))` is `valid(&ticket)`, `f(a, (x + 1))` is `f(a, x + 1)`.
+/// whole argument of a call in the condition: `valid((&ticket))` is `valid(&ticket)`, `f(a, (x + 1))` is `f(a, x + 1)`;
+/// a tuple argument keeps them.
 fn call_argument_as_written(text: &str, arg: &str) -> String {
-    let Some(inner) = arg.strip_prefix('(').and_then(|a| a.strip_suffix(')')) else { return text.to_string() };
+    // (a tuple `(a, b)` keeps its parentheses)
+    let inner = arg.strip_prefix('(').and_then(|a| a.strip_suffix(')')).filter(|a| !a.contains(','));
+    let Some(inner) = inner else { return text.to_string() };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(arg) {
