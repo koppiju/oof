@@ -2237,87 +2237,177 @@ struct Solved {
 /// first, then without what fails, until nothing fails. `through`: small callees are executed through
 /// ([`through`]); without it every body is executed as it is. `None` if nothing can be claimed.
 fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: bool, trace: bool) -> Option<Solved> {
-    let mut live = candidates(rel, bodies);
-    let mut dropped_all: Vec<Dropped> = Vec::new();
-    let mut drop = |live: &mut BTreeSet<Candidate>, failed: Vec<(Candidate, String)>, at: &FxHashMap<Candidate, (DefId, Span)>, round: usize| {
-        for (candidate, why) in failed {
-            if live.remove(&candidate) {
-                if trace {
-                    eprintln!("invariant dropped: {} ({why})", describe(rel, &candidate));
-                }
-                dropped_all.push(Dropped { candidate, why, write: at.get(&candidate).copied(), round });
+    let mut fixpoint = Fixpoint::new(rel, bodies, through, rescue, trace);
+    let mut proven = loop {
+        match fixpoint.round() {
+            Round::Again => {}
+            Round::Done(proven) => break *proven,
+            Round::Failed => return None,
+        }
+    };
+    let Fixpoint { dropped, executed, exploded, rounds, windowless_wanted, .. } = fixpoint;
+    proven.dropped = dropped;
+    Some(Solved { proven, executed, exploded, rounds, windowless_wanted })
+}
+
+/// The state of the fixpoint of [`solve`] between its rounds.
+struct Fixpoint<'a, 't> {
+    rel: &'a TypeRel<'t>,
+    bodies: &'a FxHashMap<DefId, Body>,
+    /// whether functions that every caller executes through may lose their windows ([`solve`]'s `rescue`)
+    rescue: bool,
+    trace: bool,
+    /// the candidates that are left
+    live: BTreeSet<Candidate>,
+    /// the candidates dropped so far, for the report
+    dropped: Vec<Dropped>,
+    holders: std::rc::Rc<Holders>,
+    indexes: std::rc::Rc<index::Indexes>,
+    /// the functions that take part (those that can run)
+    defs: Vec<DefId>,
+    slots: std::rc::Rc<FxHashMap<TyId, Vec<FieldRef>>>,
+    types: std::rc::Rc<TypeMemo>,
+    writes: std::rc::Rc<writes::Writes>,
+    /// the bodies as they are executed: with the callees that are executed through, or — once such a body was
+    /// given up — as they are
+    executed: FxHashMap<DefId, through::Through>,
+    /// the facts that are left
+    contracts: Contracts,
+    dependencies: Dependencies,
+    /// the outcomes of the bodies that nothing they depend on has changed for since their check
+    outcomes: FxHashMap<DefId, window::Outcome>,
+    /// what holds when every body is executed as it is, once a decision needs it: executing callees through must
+    /// not lose any of that
+    baseline: Option<Baseline<'a, 't>>,
+    /// the bodies that were given up for their size
+    exploded: BTreeSet<DefId>,
+    /// the bodies that are executed with the copies of the searches they call directly only
+    direct_only: BTreeSet<DefId>,
+    rounds: usize,
+    entries: Option<BTreeSet<DefId>>,
+    /// the functions every call of which is executed through
+    inlined: std::rc::Rc<BTreeSet<DefId>>,
+    /// the functions that have no window of their own
+    windowless: std::rc::Rc<BTreeSet<DefId>>,
+    /// a candidate failed only before calls of functions that could do without a window of their own
+    windowless_wanted: bool,
+}
+
+/// What a round of the fixpoint ends with.
+enum Round {
+    /// something was dropped, or the bodies are executed differently: another round
+    Again,
+    /// nothing fails: the candidates and facts that are left
+    Done(Box<Candidates>),
+    /// nothing can be claimed
+    Failed,
+}
+
+impl<'a, 't> Fixpoint<'a, 't> {
+    /// The fixpoint before its first round: all candidates but those [`scan`] poisons, every body executed as
+    /// `through` says.
+    fn new(
+        rel: &'a TypeRel<'t>,
+        bodies: &'a FxHashMap<DefId, Body>,
+        through: bool,
+        rescue: bool,
+        trace: bool,
+    ) -> Fixpoint<'a, 't> {
+        let mut live = candidates(rel, bodies);
+        let mut dropped: Vec<Dropped> = Vec::new();
+        let holders = std::rc::Rc::new(holder_fields(rel, bodies));
+        let indexes = std::rc::Rc::new(index::Indexes::of(rel, bodies, entries(rel, bodies).as_ref()));
+        live.extend(indexes.candidates(rel, bodies));
+        let poisoned = scan::poisoned(rel, bodies, &Candidates::new(rel, live.clone(), &holders));
+        drop_failed(rel, trace, &mut live, &mut dropped, poisoned, &FxHashMap::default(), 0);
+        // Functions that cannot run take no part in the fixpoint: no sync point of theirs occurs in an execution, so
+        // what they would break is not broken, and what they would have to establish is not needed. (Their destruction
+        // checks are judged with the result like all others: the claim is true of every execution that reaches them.)
+        let running = running(rel, bodies);
+        let runs = |d: &DefId| running.as_ref().is_none_or(|r| r.contains(d));
+        let all_defs = super::sorted_defs(bodies);
+        let defs: Vec<DefId> = all_defs.iter().copied().filter(|d| runs(d)).collect();
+        let slots = std::rc::Rc::new(slot_fields(rel, bodies));
+        let types = std::rc::Rc::new(TypeMemo::default());
+        let writes = std::rc::Rc::new(writes::Writes::of(rel, bodies, &slots));
+
+        if trace {
+            for f in &indexes.fields {
+                let placements: Vec<&str> = f.placements.iter().map(|(d, ..)| rel.tcx.program.def(*d).name.as_str()).collect();
+                eprintln!("index field {}.{} (keys {:?}, placements {placements:?})", rel.name(f.field.strukt), field_name(rel, f.field), f.keys);
+            }
+            let names = |set: &BTreeSet<DefId>| set.iter().map(|d| rel.tcx.program.def(*d).name.clone()).collect::<Vec<String>>();
+            if !indexes.fields.is_empty() {
+                eprintln!("stable functions {:?}, swap_remove {:?}", names(&indexes.stable), names(&indexes.swap_remove));
             }
         }
-    };
-    let holders = std::rc::Rc::new(holder_fields(rel, bodies));
-    let indexes = std::rc::Rc::new(index::Indexes::of(rel, bodies, entries(rel, bodies).as_ref()));
-    live.extend(indexes.candidates(rel, bodies));
-    let poisoned = scan::poisoned(rel, bodies, &Candidates::new(rel, live.clone(), &holders));
-    drop(&mut live, poisoned, &FxHashMap::default(), 0);
-    // Functions that cannot run take no part in the fixpoint: no sync point of theirs occurs in an execution, so
-    // what they would break is not broken, and what they would have to establish is not needed. (Their destruction
-    // checks are judged with the result like all others: the claim is true of every execution that reaches them.)
-    let running = running(rel, bodies);
-    let runs = |d: &DefId| running.as_ref().is_none_or(|r| r.contains(d));
-    let all_defs = super::sorted_defs(bodies);
-    let defs: Vec<DefId> = all_defs.iter().copied().filter(|d| runs(d)).collect();
-    let slots = std::rc::Rc::new(slot_fields(rel, bodies));
-    let types = std::rc::Rc::new(TypeMemo::default());
-    let writes = std::rc::Rc::new(writes::Writes::of(rel, bodies, &slots));
+        // The check of a body is repeated only after something it may depend on was dropped ([`Dependencies`]).
+        // The bodies as they are executed: with the callees that are executed through, or — once such a body was
+        // given up — as they are.
+        // (Copies of searches pay where a candidate speaks about what a search finds, the keys and edges of the
+        // elements of arrays of owners; elsewhere only the searches a body calls directly are copied, and the call of
+        // a callee that is executed with a copy of a search is a window end.)
+        let searches = live.iter().any(Candidate::about_owned_elements);
+        let as_executed = |d: &DefId| match (through, searches) {
+            (true, true) => through::Through::of(rel, &bodies[d], bodies),
+            (true, false) => through::Through::without_loops(rel, &bodies[d], bodies),
+            (false, _) => through::Through::plain(&bodies[d]),
+        };
+        let executed: FxHashMap<DefId, through::Through> = all_defs.iter().map(|d| (*d, as_executed(d))).collect();
+        let contracts = {
+            let mut known = Candidates::new(rel, live.clone(), &holders);
+            known.indexes = indexes.clone();
+            Contracts::candidates(rel, bodies, &executed, &runs, &known)
+        };
+        if trace {
+            for d in &defs {
+                let names: Vec<String> = executed[d].calls.keys().filter_map(|b| match &executed[d].body.blocks[*b].terminator.kind {
+                    TerminatorKind::Call { callee: Callee::Fn(f), .. } => Some(rel.tcx.program.def(*f).name.clone()),
+                    _ => None,
+                }).collect();
+                eprintln!("{} executes through: {names:?}", rel.tcx.program.def(*d).name);
+            }
+        }
+        let dependencies = Dependencies::of(rel, bodies, &executed, &slots);
+        let entries = entries(rel, bodies);
+        let inlined = std::rc::Rc::new(inlined_callees(&defs, &executed, entries.as_ref()));
+        Fixpoint {
+            rel,
+            bodies,
+            rescue,
+            trace,
+            live,
+            dropped,
+            holders,
+            indexes,
+            defs,
+            slots,
+            types,
+            writes,
+            executed,
+            contracts,
+            dependencies,
+            outcomes: FxHashMap::default(),
+            baseline: None,
+            exploded: BTreeSet::new(),
+            direct_only: BTreeSet::new(),
+            rounds: 0,
+            entries,
+            inlined,
+            windowless: std::rc::Rc::default(),
+            windowless_wanted: false,
+        }
+    }
 
-    if trace {
-        for f in &indexes.fields {
-            let placements: Vec<&str> = f.placements.iter().map(|(d, ..)| rel.tcx.program.def(*d).name.as_str()).collect();
-            eprintln!("index field {}.{} (keys {:?}, placements {placements:?})", rel.name(f.field.strukt), field_name(rel, f.field), f.keys);
-        }
-        let names = |set: &BTreeSet<DefId>| set.iter().map(|d| rel.tcx.program.def(*d).name.clone()).collect::<Vec<String>>();
-        if !indexes.fields.is_empty() {
-            eprintln!("stable functions {:?}, swap_remove {:?}", names(&indexes.stable), names(&indexes.swap_remove));
-        }
-    }
-    // The check of a body is repeated only after something it may depend on was dropped ([`Dependencies`]).
-    // The bodies as they are executed: with the callees that are executed through, or — once such a body was given
-    // up — as they are.
-    // (Copies of searches pay where a candidate speaks about what a search finds, the keys and edges of the elements
-    // of arrays of owners; elsewhere only the searches a body calls directly are copied, and the call of a callee
-    // that is executed with a copy of a search is a window end.)
-    let searches = live.iter().any(Candidate::about_owned_elements);
-    let as_executed = |d: &DefId| match (through, searches) {
-        (true, true) => through::Through::of(rel, &bodies[d], bodies),
-        (true, false) => through::Through::without_loops(rel, &bodies[d], bodies),
-        (false, _) => through::Through::plain(&bodies[d]),
-    };
-    let mut executed: FxHashMap<DefId, through::Through> = all_defs.iter().map(|d| (*d, as_executed(d))).collect();
-    let mut contracts = {
-        let mut known = Candidates::new(rel, live.clone(), &holders);
-        known.indexes = indexes.clone();
-        Contracts::candidates(rel, bodies, &executed, &runs, &known)
-    };
-    if trace {
-        for d in &defs {
-            let names: Vec<String> = executed[d].calls.keys().filter_map(|b| match &executed[d].body.blocks[*b].terminator.kind {
-                TerminatorKind::Call { callee: Callee::Fn(f), .. } => Some(rel.tcx.program.def(*f).name.clone()),
-                _ => None,
-            }).collect();
-            eprintln!("{} executes through: {names:?}", rel.tcx.program.def(*d).name);
-        }
-    }
-    let mut dependencies = Dependencies::of(rel, bodies, &executed, &slots);
-    let mut outcomes: FxHashMap<DefId, window::Outcome> = FxHashMap::default();
-    // what holds when every body is executed as it is, once a decision needs it: executing callees through must
-    // not lose any of that
-    let mut baseline: Option<Option<(BTreeSet<Candidate>, Contracts)>> = None;
-    let mut exploded: BTreeSet<DefId> = BTreeSet::new();
-    // the bodies that are executed with the copies of the searches they call directly only
-    let mut direct_only: BTreeSet<DefId> = BTreeSet::new();
-    let mut rounds = 0;
-    let entries = entries(rel, bodies);
-    let mut inlined = std::rc::Rc::new(inlined_callees(&defs, &executed, entries.as_ref()));
-    let mut windowless: std::rc::Rc<BTreeSet<DefId>> = std::rc::Rc::default();
-    let mut windowless_wanted = false;
-    let mut proven = loop {
-        rounds += 1;
-        let mut assumed = Candidates::new(rel, live.clone(), &holders);
+    /// One round: every body whose outcome is not known for what is left is checked; then what fails is dropped.
+    fn round(&mut self) -> Round {
+        let (rel, bodies, rescue, trace) = (self.rel, self.bodies, self.rescue, self.trace);
+        let Fixpoint {
+            live, dropped: dropped_all, holders, indexes, defs, slots, types, writes, executed, contracts, dependencies,
+            outcomes, baseline, exploded, direct_only, rounds, entries, inlined, windowless, windowless_wanted, ..
+        } = self;
+        *rounds += 1;
+        let mut assumed = Candidates::new(rel, live.clone(), holders);
         assumed.contracts = contracts.clone();
         assumed.slots = slots.clone();
         assumed.types = types.clone();
@@ -2326,7 +2416,7 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
         assumed.rescue = rescue;
         assumed.writes = writes.clone();
         assumed.indexes = indexes.clone();
-        for d in &defs {
+        for d in defs.iter() {
             if outcomes.contains_key(d) {
                 continue;
             }
@@ -2362,13 +2452,13 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
                     }
                     if no_more {
                         direct_only.remove(d);
-                        dependencies.follow(rel, &plain.body, &slots);
+                        dependencies.follow(rel, &plain.body, slots);
                         executed.insert(*d, plain);
                         outcome = plainly;
                     } else {
                         if let Some(fewer) = built {
                             direct_only.insert(*d);
-                            dependencies.follow(rel, &fewer.body, &slots);
+                            dependencies.follow(rel, &fewer.body, slots);
                             executed.insert(*d, fewer);
                         }
                         outcome = checked;
@@ -2393,21 +2483,15 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
                     outcome.failed.iter().map(|(c, _)| *c).filter(|c| !as_it_is.failed.iter().any(|(x, _)| x == c)).collect();
                 let lost_facts: Vec<Fact> =
                     outcome.failed_facts.iter().copied().filter(|f| !as_it_is.failed_facts.contains(f)).collect();
-                let less = (!lost.is_empty() || !lost_facts.is_empty()) && {
-                    let baseline = baseline.get_or_insert_with(|| {
-                        solve(rel, bodies, false, false, false).map(|s| (s.proven.set, s.proven.contracts))
-                    });
-                    baseline.as_ref().is_some_and(|(set, facts)| {
-                        lost.iter().any(|c| set.contains(c)) || lost_facts.iter().any(|f| facts.of(f.function()).any(|x| x == f))
-                    })
-                };
+                let less = (!lost.is_empty() || !lost_facts.is_empty())
+                    && Baseline::keeps(baseline, rel, bodies, &lost, &lost_facts);
                 if outcome.given_up || less {
                     if trace {
                         let why = if outcome.given_up { "given up" } else { "establishes less" };
                         eprintln!("{}: executed as it is ({why} with its callees executed through)", rel.tcx.program.def(*d).name);
                     }
                     direct_only.remove(d);
-                    dependencies.follow(rel, &plain.body, &slots);
+                    dependencies.follow(rel, &plain.body, slots);
                     executed.insert(*d, plain);
                     outcome = as_it_is;
                 }
@@ -2431,13 +2515,13 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
         // invariants there: its return is a sync point again, and it is checked again.
         // (Its callers no longer go on through its copies without a sync point either: they are checked again
         // too. No other check asks whether the function has a window, [`through::Through::executes`].)
-        let still = inlined_callees(&defs, &executed, entries.as_ref());
-        if still != *inlined {
-            let changed: BTreeSet<DefId> = still.symmetric_difference(&inlined).copied().collect();
+        let still = inlined_callees(defs, executed, entries.as_ref());
+        if still != **inlined {
+            let changed: BTreeSet<DefId> = still.symmetric_difference(inlined).copied().collect();
             outcomes.retain(|d, _| !executed[d].executes(&changed));
-            windowless = std::rc::Rc::new(windowless.intersection(&still).copied().collect());
-            inlined = std::rc::Rc::new(still);
-            continue;
+            *windowless = std::rc::Rc::new(windowless.intersection(&still).copied().collect());
+            *inlined = std::rc::Rc::new(still);
+            return Round::Again;
         }
         let all = || defs.iter().map(|d| &outcomes[d]);
         let mut failed: Vec<(Candidate, String)> = all().flat_map(|o| o.failed.iter().cloned()).collect();
@@ -2451,7 +2535,7 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
             .filter(|(c, f)| !failing.contains(c) && inlined.contains(f) && !windowless.contains(f))
             .map(|(_, f)| *f)
             .collect();
-        windowless_wanted |= all().any(|o| o.rescuable);
+        *windowless_wanted |= all().any(|o| o.rescuable);
         if rescue && failed.is_empty() && failed_facts.is_empty() && !wanted.is_empty() {
             if trace {
                 let names: Vec<&str> = wanted.iter().map(|f| rel.tcx.program.def(*f).name.as_str()).collect();
@@ -2459,8 +2543,8 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
                 eprintln!("without a window of their own: {names:?}, for {saved:?}");
             }
             outcomes.retain(|d, _| !executed[d].executes(&wanted));
-            windowless = std::rc::Rc::new(windowless.union(&wanted).copied().collect());
-            continue;
+            *windowless = std::rc::Rc::new(windowless.union(&wanted).copied().collect());
+            return Round::Again;
         }
         // What fails behind a view is judged when nothing else fails any more: first the facts about locals, then
         // the view itself (without it, its loop head is a sync point like every other, and what the loop breaks
@@ -2481,7 +2565,7 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
             failed = all().flat_map(|o| o.viewed.candidates.iter().cloned()).collect();
         }
         if failed.is_empty() && failed_facts.is_empty() {
-            break assumed;
+            return Round::Done(Box::new(assumed));
         }
         let mut dropped_facts = Vec::new();
         for fact in failed_facts {
@@ -2495,20 +2579,86 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
         let dropped: Vec<Candidate> = failed.iter().map(|(c, _)| *c).filter(|c| live.contains(c)).collect();
         let at: FxHashMap<Candidate, (DefId, Span)> =
             defs.iter().flat_map(|d| outcomes[d].failed_at.iter().map(|(c, span)| (*c, (written_in(bodies, *d, *span), *span)))).collect();
-        drop(&mut live, failed, &at, rounds);
+        drop_failed(rel, trace, live, dropped_all, failed, &at, *rounds);
         // (Every failure of a round is the failure of something that is assumed, so each round drops something.
         // Should a kept outcome ever name only what is gone already, nothing is claimed.)
         if dropped.is_empty() && dropped_facts.is_empty() {
             debug_assert!(false, "a round of the invariant inference dropped nothing");
-            return None;
+            return Round::Failed;
         }
         // (An outcome that names what is dropped goes in any case: a body can fail a candidate about structs its
         // locals do not mention, by a write the check does not follow, and its outcome would name the candidate
         // for good.)
         outcomes.retain(|d, o| !o.names(&dropped, &dropped_facts) && !dependencies.concerned(&executed[d].body, &dropped, &dropped_facts));
-    };
-    proven.dropped = dropped_all;
-    Some(Solved { proven, executed, exploded, rounds, windowless_wanted })
+        Round::Again
+    }
+}
+
+/// The fixpoint with every body executed as it is (the `baseline` of a [`Fixpoint`]), run only as far as the
+/// questions asked so far have needed.
+enum Baseline<'a, 't> {
+    Running(Box<Fixpoint<'a, 't>>),
+    /// its result: the candidates and facts that are left; `None` if nothing can be claimed
+    Done(Option<(BTreeSet<Candidate>, Contracts)>),
+}
+
+impl<'a, 't> Baseline<'a, 't> {
+    /// Whether the baseline (started in `baseline` if it was not) keeps any of the candidates `lost` or the facts
+    /// `lost_facts`. A round only ever drops candidates and facts, so once all of them are dropped the answer is no,
+    /// without running the remaining rounds.
+    fn keeps(
+        baseline: &mut Option<Baseline<'a, 't>>,
+        rel: &'a TypeRel<'t>,
+        bodies: &'a FxHashMap<DefId, Body>,
+        lost: &[Candidate],
+        lost_facts: &[Fact],
+    ) -> bool {
+        let baseline = baseline
+            .get_or_insert_with(|| Baseline::Running(Box::new(Fixpoint::new(rel, bodies, false, false, false))));
+        loop {
+            match baseline {
+                Baseline::Running(fixpoint) => {
+                    let has = |c: &Candidate| fixpoint.live.contains(c);
+                    let has_fact = |f: &Fact| fixpoint.contracts.of(f.function()).any(|x| x == f);
+                    if !lost.iter().any(has) && !lost_facts.iter().any(has_fact) {
+                        return false;
+                    }
+                    *baseline = match fixpoint.round() {
+                        Round::Again => continue,
+                        Round::Done(proven) => Baseline::Done(Some((proven.set, proven.contracts))),
+                        Round::Failed => Baseline::Done(None),
+                    };
+                }
+                Baseline::Done(result) => {
+                    return result.as_ref().is_some_and(|(set, facts)| {
+                        let has_fact = |f: &Fact| facts.of(f.function()).any(|x| x == f);
+                        lost.iter().any(|c| set.contains(c)) || lost_facts.iter().any(has_fact)
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Drops the candidates `failed` (each with why it fails) from `live`, those that are still there, and notes them in
+/// `dropped` with the writes `at` that break them and the round `round`.
+fn drop_failed(
+    rel: &TypeRel,
+    trace: bool,
+    live: &mut BTreeSet<Candidate>,
+    dropped: &mut Vec<Dropped>,
+    failed: Vec<(Candidate, String)>,
+    at: &FxHashMap<Candidate, (DefId, Span)>,
+    round: usize,
+) {
+    for (candidate, why) in failed {
+        if live.remove(&candidate) {
+            if trace {
+                eprintln!("invariant dropped: {} ({why})", describe(rel, &candidate));
+            }
+            dropped.push(Dropped { candidate, why, write: at.get(&candidate).copied(), round });
+        }
+    }
 }
 
 /// The function a write at `span` belongs to, found while the body of `d` was executed: `d`, or the callee that was
