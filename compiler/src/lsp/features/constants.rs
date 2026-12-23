@@ -20,7 +20,7 @@ pub(super) struct ConstantView {
 }
 
 impl ConstantView {
-    /// What the constant is, in markdown: `*associated constant* of `u8``.
+    /// What the constant is, in markdown: "*associated constant* of `u8`".
     pub fn kind_text(&self) -> String {
         format!("*associated constant* of `{}`", self.owner)
     }

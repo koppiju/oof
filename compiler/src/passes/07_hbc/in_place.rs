@@ -147,7 +147,7 @@ struct Pin {
 struct Conflict {
     source: Local,
     span: Span,
-    /// the operation, as the message says it (`overwriting `doc``)
+    /// the operation, as the message says it ("overwriting `doc`")
     what: String,
     /// the holders of the source's links at the write
     holders: Vec<Local>,

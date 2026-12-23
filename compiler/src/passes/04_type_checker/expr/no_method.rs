@@ -1,4 +1,4 @@
-//! The error of a method call that finds no method on its receiver: `no method `m` on type `T``, with the hint that
+//! The error of a method call that finds no method on its receiver: "no method `m` on type `T`", with the hint that
 //! fits the receiver. `len` of a sequence is a field; the methods of a built-in type come from the standard library;
 //! and text may convert to an `@implicit` `ext` type of text that has the method (`"a/b".parent()` and
 //! `@implicit ext []char as Path`). A method call is looked up on the receiver's own type only, never on the types it
