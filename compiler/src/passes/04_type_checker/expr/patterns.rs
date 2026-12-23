@@ -124,29 +124,7 @@ impl<'p> Checker<'p> {
         }
         let pk = match &p.kind {
             ast::PatKind::Wild => PatKind::Wild,
-            ast::PatKind::Binding { is_mut, name } => {
-                if let Some((_, first)) = bound.iter().find(|(n, _)| *n == name.name) {
-                    let d = self
-                        .err(name.span, format!("`{}` is bound more than once in this pattern", name.name))
-                        .local_label(*first, format!("`{}` is first bound here", name.name))
-                        .hint("give the bindings different names, or match the second part with `_`");
-                    self.emit(d);
-                }
-                bound.push((name.name.clone(), name.span));
-                let (mode, lty) = self.binding_mode(name, *is_mut, ty, cx);
-                let l = self.b.add_local(&name.name, lty, *is_mut, LocalKind::Binding, name.span);
-                if let (BindingMode::Value, Some(place)) = (mode, cx.place)
-                    && !self.is_copy(lty)
-                {
-                    self.b.moved_out_bindings.push((l, place));
-                }
-                if let BindingMode::Link { in_place: true, .. } = mode {
-                    // the binding denotes the matched part itself
-                    self.b.info_mut(l).lock_alias = true;
-                }
-                self.declare_local(&name.name, l, name.span);
-                PatKind::Binding { local: l, mode }
-            }
+            ast::PatKind::Binding { is_mut, name } => self.check_binding_pat(name, *is_mut, ty, cx, bound),
             ast::PatKind::Lit { negative: false, lit: ast::Lit::Str(text) } => {
                 self.string_pattern(vec![text.clone()], ty, (span, origin))
             }
@@ -155,46 +133,7 @@ impl<'p> Checker<'p> {
                 Some(Err(b)) => PatKind::Bool(b),
                 None => PatKind::Wild,
             },
-            ast::PatKind::Range { lo, hi, inclusive } => {
-                let bound_of = |this: &mut Self, q: &ast::Pat| -> Option<i128> {
-                    match &q.kind {
-                        ast::PatKind::Lit { negative, lit } => match this.lit_pat_value(*negative, lit, ty, q.span) {
-                            Some(Ok(v)) => Some(v),
-                            Some(Err(_)) => {
-                                this.error_hint(
-                                    q.span,
-                                    "range patterns are not allowed for `u1`",
-                                    "match `true` and `false` separately",
-                                );
-                                None
-                            }
-                            None => None,
-                        },
-                        _ => {
-                            let d = this
-                                .err(q.span, "the bounds of a range pattern must be literals")
-                                .note("the values a pattern matches are known at compile time")
-                                .hint("write an integer or character literal, or test the value in a guard (`if ..`)");
-                            this.emit(d);
-                            None
-                        }
-                    }
-                };
-                let (l, h) = (bound_of(self, lo), bound_of(self, hi));
-                match (l, h) {
-                    (Some(l), Some(h)) => {
-                        if (*inclusive && l > h) || (!*inclusive && l >= h) {
-                            let d = self
-                                .err(span, "this range pattern is empty")
-                                .note(format!("no value lies in the range from {l} to {h}"))
-                                .hint("swap the bounds, or use `..=` to include the upper bound");
-                            self.emit(d);
-                        }
-                        PatKind::Range { lo: l, hi: h, inclusive: *inclusive }
-                    }
-                    _ => PatKind::Wild,
-                }
-            }
+            ast::PatKind::Range { lo, hi, inclusive } => self.check_range_pat(lo, hi, *inclusive, ty, span),
             ast::PatKind::None => match kind {
                 TyKind::Optional(_) => PatKind::None,
                 _ => {
@@ -215,7 +154,6 @@ impl<'p> Checker<'p> {
                 }
             },
             ast::PatKind::Path(path) => {
-                let name = path_str(path);
                 match self.variant_by_path(path, "", span) {
                     Ok(Some((id, _))) => return self.variant_pat(id, ty, span, origin),
                     Err(()) => return self.add_pat(PatKind::Wild, ty, span, origin),
@@ -224,89 +162,178 @@ impl<'p> Checker<'p> {
                 if let Some(v) = self.set_variant_by_path(path, ty) {
                     return self.variant_pat(v, ty, span, origin);
                 }
-                match self.pat_variant(path, ty, span) {
-                    Some((_, v)) if !v.fields.is_empty() => {
-                        let n = vec!["_"; v.fields.len()].join(", ");
-                        let d = self
-                            .err(span, format!("the variant `{}` has a payload", name))
-                            .with_label_opt(self.variant_label(path, ty))
-                            .note("a variant with a payload is matched with one pattern per payload field")
-                            .hint(format!("list one pattern per payload field: `{}({})`", name, n));
-                        self.emit(d);
-                        PatKind::Wild
-                    }
-                    Some((d, _)) => PatKind::Const(d),
-                    None => PatKind::Wild,
-                }
+                self.check_const_pat(path, ty, span)
             }
-            ast::PatKind::Variant { path, fields } => match self.pat_variant(path, ty, span) {
-                Some((d, v)) => {
-                    if v.fields.is_empty() {
-                        let d = self
-                            .err(span, format!("the variant `{}` has no payload", path_str(path)))
-                            .with_label_opt(self.variant_label(path, ty))
-                            .hint(format!("match it without parentheses: `{}`", path_str(path)));
-                        self.emit(d);
-                    } else if v.fields.len() != fields.len() {
-                        let msg = format!(
-                            "the variant `{}` has {}, but the pattern has {}",
-                            path_str(path),
-                            plural(v.fields.len(), "payload field"),
-                            plural(fields.len(), "sub-pattern")
-                        );
-                        let d = self
-                            .err(span, msg)
-                            .with_label_opt(self.variant_label(path, ty))
-                            .hint("write one sub-pattern per payload field (`_` for the fields you do not need)");
-                        self.emit(d);
-                    }
-                    let error = self.common.error;
-                    let subs = fields
-                        .iter()
-                        .enumerate()
-                        .map(|(i, f)| self.check_pat(f, v.fields.get(i).copied().unwrap_or(error), &cx.payload(), bound))
-                        .collect();
-                    let arity_ok = v.fields.len() == fields.len();
-                    if arity_ok { PatKind::Variant { def: d, fields: subs } } else { PatKind::Wild }
-                }
-                None => {
-                    let error = self.common.error;
-                    for f in fields {
-                        self.check_pat(f, error, cx, bound);
-                    }
-                    PatKind::Wild
-                }
-            },
+            ast::PatKind::Variant { path, fields } => self.check_variant_payload_pat(path, fields, ty, cx, bound, span),
             ast::PatKind::Tuple(elems) => self.check_tuple_pat(elems, ty, cx, bound, span),
             ast::PatKind::Or(alts) if string_alternatives(alts).is_some() => {
                 self.string_pattern(string_alternatives(alts).unwrap_or_default(), ty, (span, origin))
             }
-            ast::PatKind::Or(alts) => {
-                let strings_before = self.b.string_patterns.len();
-                let mut ids = Vec::new();
-                for a in alts {
-                    let mut inner_bound = Vec::new();
-                    ids.push(self.check_pat(a, ty, cx, &mut inner_bound));
-                    if !inner_bound.is_empty() {
-                        let d = self
-                            .err(a.span, "the alternatives of `|` cannot bind variables")
-                            .note("only one alternative matches, so the bindings of the others would have no value")
-                            .hint("match the alternatives in separate arms, or replace the bindings by `_`");
-                        self.emit(d);
-                    }
-                }
-                if self.b.string_patterns.len() > strings_before {
-                    self.b.string_patterns.truncate(strings_before);
-                    let d = self
-                        .err(span, "string patterns can be alternatives of `|` only with other string literals")
-                        .note("a string pattern is tested after the rest of the pattern has matched")
-                        .hint("write the alternatives as separate arms");
-                    self.emit(d);
-                }
-                PatKind::Or(ids)
-            }
+            ast::PatKind::Or(alts) => self.check_or_pat(alts, ty, cx, span),
         };
         self.add_pat(pk, ty, span, origin)
+    }
+
+    /// The binding `name` (`mut` if `is_mut`) of a part of type `ty`: declares its local; reports a name bound twice
+    /// in the pattern (`bound` holds the names bound so far).
+    fn check_binding_pat(
+        &mut self,
+        name: &ast::Ident,
+        is_mut: bool,
+        ty: TyId,
+        cx: &PatCtx,
+        bound: &mut Vec<(String, Span)>,
+    ) -> PatKind {
+        if let Some((_, first)) = bound.iter().find(|(n, _)| *n == name.name) {
+            let d = self
+                .err(name.span, format!("`{}` is bound more than once in this pattern", name.name))
+                .local_label(*first, format!("`{}` is first bound here", name.name))
+                .hint("give the bindings different names, or match the second part with `_`");
+            self.emit(d);
+        }
+        bound.push((name.name.clone(), name.span));
+        let (mode, lty) = self.binding_mode(name, is_mut, ty, cx);
+        let l = self.b.add_local(&name.name, lty, is_mut, LocalKind::Binding, name.span);
+        if let (BindingMode::Value, Some(place)) = (mode, cx.place)
+            && !self.is_copy(lty)
+        {
+            self.b.moved_out_bindings.push((l, place));
+        }
+        if let BindingMode::Link { in_place: true, .. } = mode {
+            // the binding denotes the matched part itself
+            self.b.info_mut(l).lock_alias = true;
+        }
+        self.declare_local(&name.name, l, name.span);
+        PatKind::Binding { local: l, mode }
+    }
+
+    /// The range pattern `lo..hi` (`lo..=hi` if `inclusive`) against a scrutinee of type `ty`: its bounds must be
+    /// literals and the range must not be empty.
+    fn check_range_pat(&mut self, lo: &ast::Pat, hi: &ast::Pat, inclusive: bool, ty: TyId, span: Span) -> PatKind {
+        let (Some(l), Some(h)) = (self.range_pat_bound(lo, ty), self.range_pat_bound(hi, ty)) else {
+            return PatKind::Wild;
+        };
+        if (inclusive && l > h) || (!inclusive && l >= h) {
+            let d = self
+                .err(span, "this range pattern is empty")
+                .note(format!("no value lies in the range from {l} to {h}"))
+                .hint("swap the bounds, or use `..=` to include the upper bound");
+            self.emit(d);
+        }
+        PatKind::Range { lo: l, hi: h, inclusive }
+    }
+
+    /// The value of the bound `q` of a range pattern against a scrutinee of type `ty`; `None` after an error.
+    fn range_pat_bound(&mut self, q: &ast::Pat, ty: TyId) -> Option<i128> {
+        match &q.kind {
+            ast::PatKind::Lit { negative, lit } => match self.lit_pat_value(*negative, lit, ty, q.span)? {
+                Ok(v) => Some(v),
+                Err(_) => {
+                    self.error_hint(q.span, "range patterns are not allowed for `u1`", "match `true` and `false` separately");
+                    None
+                }
+            },
+            _ => {
+                let d = self
+                    .err(q.span, "the bounds of a range pattern must be literals")
+                    .note("the values a pattern matches are known at compile time")
+                    .hint("write an integer or character literal, or test the value in a guard (`if ..`)");
+                self.emit(d);
+                None
+            }
+        }
+    }
+
+    /// The path `path` in a pattern that names no variant directly: a variant of the scrutinee's enum without a
+    /// payload (matched as a constant).
+    fn check_const_pat(&mut self, path: &ast::Path, ty: TyId, span: Span) -> PatKind {
+        match self.pat_variant(path, ty, span) {
+            Some((_, v)) if !v.fields.is_empty() => {
+                let name = path_str(path);
+                let n = vec!["_"; v.fields.len()].join(", ");
+                let d = self
+                    .err(span, format!("the variant `{}` has a payload", name))
+                    .with_label_opt(self.variant_label(path, ty))
+                    .note("a variant with a payload is matched with one pattern per payload field")
+                    .hint(format!("list one pattern per payload field: `{}({})`", name, n));
+                self.emit(d);
+                PatKind::Wild
+            }
+            Some((d, _)) => PatKind::Const(d),
+            None => PatKind::Wild,
+        }
+    }
+
+    /// The variant pattern `path(fields)`: one sub-pattern per payload field.
+    fn check_variant_payload_pat(
+        &mut self,
+        path: &ast::Path,
+        fields: &[ast::Pat],
+        ty: TyId,
+        cx: &PatCtx,
+        bound: &mut Vec<(String, Span)>,
+        span: Span,
+    ) -> PatKind {
+        let error = self.common.error;
+        let Some((d, v)) = self.pat_variant(path, ty, span) else {
+            for f in fields {
+                self.check_pat(f, error, cx, bound);
+            }
+            return PatKind::Wild;
+        };
+        if v.fields.is_empty() {
+            let d = self
+                .err(span, format!("the variant `{}` has no payload", path_str(path)))
+                .with_label_opt(self.variant_label(path, ty))
+                .hint(format!("match it without parentheses: `{}`", path_str(path)));
+            self.emit(d);
+        } else if v.fields.len() != fields.len() {
+            let msg = format!(
+                "the variant `{}` has {}, but the pattern has {}",
+                path_str(path),
+                plural(v.fields.len(), "payload field"),
+                plural(fields.len(), "sub-pattern")
+            );
+            let d = self
+                .err(span, msg)
+                .with_label_opt(self.variant_label(path, ty))
+                .hint("write one sub-pattern per payload field (`_` for the fields you do not need)");
+            self.emit(d);
+        }
+        let subs = fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| self.check_pat(f, v.fields.get(i).copied().unwrap_or(error), &cx.payload(), bound))
+            .collect();
+        let arity_ok = v.fields.len() == fields.len();
+        if arity_ok { PatKind::Variant { def: d, fields: subs } } else { PatKind::Wild }
+    }
+
+    /// The alternatives `alts` of `|`: they cannot bind variables, and string literals can only be alternatives of
+    /// each other (handled by the caller).
+    fn check_or_pat(&mut self, alts: &[ast::Pat], ty: TyId, cx: &PatCtx, span: Span) -> PatKind {
+        let strings_before = self.b.string_patterns.len();
+        let mut ids = Vec::new();
+        for a in alts {
+            let mut inner_bound = Vec::new();
+            ids.push(self.check_pat(a, ty, cx, &mut inner_bound));
+            if !inner_bound.is_empty() {
+                let d = self
+                    .err(a.span, "the alternatives of `|` cannot bind variables")
+                    .note("only one alternative matches, so the bindings of the others would have no value")
+                    .hint("match the alternatives in separate arms, or replace the bindings by `_`");
+                self.emit(d);
+            }
+        }
+        if self.b.string_patterns.len() > strings_before {
+            self.b.string_patterns.truncate(strings_before);
+            let d = self
+                .err(span, "string patterns can be alternatives of `|` only with other string literals")
+                .note("a string pattern is tested after the rest of the pattern has matched")
+                .hint("write the alternatives as separate arms");
+            self.emit(d);
+        }
+        PatKind::Or(ids)
     }
 
     /// The variant named `name` of the enum that a scrutinee of type `ty` holds (directly, or through an owner or a
