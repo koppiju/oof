@@ -12,7 +12,7 @@
 //! own. Its calls are no sync points, and its destruction checks are judged in its copies, each in the state of its
 //! caller ([`Through::copied_from`]; a check is proven if it is proven in every copy).
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::mir::{
@@ -45,9 +45,9 @@ pub(super) struct Through {
     /// blocks
     pub copied_from: Vec<Option<DefId>>,
     /// the loop heads, once they were asked for ([`Through::heads`])
-    heads: OnceCell<Vec<bool>>,
+    heads: OnceLock<Vec<bool>>,
     /// the quiet loops, once they were asked for ([`Through::quiet_loops`])
-    quiet: OnceCell<BTreeMap<usize, Vec<usize>>>,
+    quiet: OnceLock<BTreeMap<usize, Vec<usize>>>,
     /// the body is executed in pieces ([`Through::cut_at_joins`])
     in_pieces: bool,
 }
@@ -146,8 +146,8 @@ impl Through {
             body: body.clone(),
             calls: BTreeMap::new(),
             copied_from: vec![None; body.blocks.len()],
-            heads: OnceCell::new(),
-            quiet: OnceCell::new(),
+            heads: OnceLock::new(),
+            quiet: OnceLock::new(),
             in_pieces: false,
         }
     }
@@ -223,7 +223,7 @@ impl Through {
     /// at `target`. Returns its first block.
     fn splice(&mut self, callee: &Through, args: &[Operand], destination: &Place, target: BlockId, call: &Terminator) -> usize {
         // (the body has other loops now)
-        (self.heads, self.quiet) = (OnceCell::new(), OnceCell::new());
+        (self.heads, self.quiet) = (OnceLock::new(), OnceLock::new());
         let locals = self.body.locals.len() as u32;
         // the first block of the copy takes the arguments; the callee's blocks follow it
         let entry = self.body.blocks.len();

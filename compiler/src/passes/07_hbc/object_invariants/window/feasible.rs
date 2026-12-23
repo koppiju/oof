@@ -166,12 +166,12 @@ impl Window<'_> {
 
     /// The fields of the struct type `ty` through which it may own an object of struct type `below`: owner fields,
     /// and fields that store a struct inline that is or may own one (its value is no pointer).
-    pub(super) fn relevant(&self, ty: TyId, below: TyId) -> std::rc::Rc<Vec<u32>> {
+    pub(super) fn relevant(&self, ty: TyId, below: TyId) -> std::sync::Arc<Vec<u32>> {
         self.inv.types.relevant(self.rel, ty, below)
     }
 
     /// The struct types of the objects an object of struct type `s` owns (`owned_structs`).
-    pub(super) fn owned(&self, s: TyId) -> std::rc::Rc<std::collections::BTreeSet<TyId>> {
+    pub(super) fn owned(&self, s: TyId) -> std::sync::Arc<std::collections::BTreeSet<TyId>> {
         self.inv.types.owned(self.rel, s)
     }
 

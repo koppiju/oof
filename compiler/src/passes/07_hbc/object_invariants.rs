@@ -170,7 +170,8 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items;
-use crate::utils::{cancel, timing};
+use crate::utils::memo::Memo;
+use crate::utils::{cancel, parallel, timing};
 
 /// A field of a struct type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -344,6 +345,13 @@ impl Candidate {
     }
 }
 
+// The window checks of different bodies may share the candidates and the bodies as executed between threads.
+const _: fn() = || {
+    fn shared<T: Sync>() {}
+    shared::<Candidates>();
+    shared::<through::Through>();
+};
+
 /// A set of candidates (while they are checked) or of proven invariants (the result of [`infer`]).
 #[derive(Debug, Default)]
 pub(crate) struct Candidates {
@@ -362,14 +370,14 @@ pub(crate) struct Candidates {
     /// where the program stores links
     links: LinkClasses,
     /// the fields of all structs of the program by their type: what a link to storage of that type may point to
-    slots: std::rc::Rc<FxHashMap<TyId, Vec<FieldRef>>>,
+    slots: std::sync::Arc<FxHashMap<TyId, Vec<FieldRef>>>,
     /// the types of the fields the candidates speak about
     slot_types: BTreeSet<TyId>,
-    types: std::rc::Rc<TypeMemo>,
+    types: std::sync::Arc<TypeMemo>,
     /// the assumed facts about locals
     contracts: Contracts,
     /// the fields that hold objects of each struct ([`holder_fields`])
-    holder_fields: std::rc::Rc<Holders>,
+    holder_fields: std::sync::Arc<Holders>,
     /// the structs with an `Up` or a `Detached` candidate
     up: BTreeSet<TyId>,
     /// the structs with a `Detached` candidate
@@ -397,21 +405,21 @@ pub(crate) struct Candidates {
     /// whether a candidate speaks about the elements of arrays ([`Candidate::is_about_elements`])
     about_elements: bool,
     /// the functions every call of which is executed through ([`inlined_callees`]): their return is no sync point
-    inlined: std::rc::Rc<BTreeSet<DefId>>,
+    inlined: std::sync::Arc<BTreeSet<DefId>>,
     /// the functions among `inlined` that have no window of their own: their calls are no sync points either, and
     /// their destruction checks are judged in their copies ([`through::Through::copied_from`]). A function becomes
     /// one when a candidate fails at the sync point before one of its calls (a structure is mended by the callee)
-    windowless: std::rc::Rc<BTreeSet<DefId>>,
+    windowless: std::sync::Arc<BTreeSet<DefId>>,
     /// whether a candidate that fails before a call of a function in `inlined` may make that function windowless
     /// instead of failing
     rescue: bool,
     /// the fields a call of each function may write
-    writes: std::rc::Rc<writes::Writes>,
+    writes: std::sync::Arc<writes::Writes>,
     /// the index fields the window check follows ([`index`])
-    indexes: std::rc::Rc<index::Indexes>,
+    indexes: std::sync::Arc<index::Indexes>,
     /// the ownership checks the window check is asked to judge: those no other analysis proves. Empty while the
     /// fixpoint is solved (the proof uses the invariants of the solution)
-    ownership_asked: std::rc::Rc<FxHashSet<InstrId>>,
+    ownership_asked: std::sync::Arc<FxHashSet<InstrId>>,
     /// the ownership checks among them that close no cycle, as the window check has shown
     /// ([`Candidates::proven_ownership`])
     ownership: Vec<InstrId>,
@@ -607,7 +615,7 @@ impl Fact {
 #[derive(Debug, Default, Clone)]
 struct Contracts {
     /// the facts of each function ([`Fact::function`])
-    facts: FxHashMap<DefId, std::rc::Rc<BTreeSet<Fact>>>,
+    facts: FxHashMap<DefId, std::sync::Arc<BTreeSet<Fact>>>,
 }
 
 impl Contracts {
@@ -617,11 +625,11 @@ impl Contracts {
     }
 
     fn insert(&mut self, fact: Fact) {
-        std::rc::Rc::make_mut(self.facts.entry(fact.function()).or_default()).insert(fact);
+        std::sync::Arc::make_mut(self.facts.entry(fact.function()).or_default()).insert(fact);
     }
 
     fn remove(&mut self, fact: &Fact) -> bool {
-        self.facts.get_mut(&fact.function()).is_some_and(|facts| std::rc::Rc::make_mut(facts).remove(fact))
+        self.facts.get_mut(&fact.function()).is_some_and(|facts| std::sync::Arc::make_mut(facts).remove(fact))
     }
 
     fn at_entry(&self, f: DefId) -> Vec<Rel> {
@@ -1039,76 +1047,62 @@ impl LinkClasses {
     }
 }
 
-/// A memo table.
-type Memo<K, V> = std::cell::RefCell<crate::utils::fx_hash::FxHashMap<K, V>>;
-
 /// Answers to questions about struct types that the window check asks again and again.
 #[derive(Debug, Default)]
 struct TypeMemo {
-    owned: Memo<TyId, std::rc::Rc<BTreeSet<TyId>>>,
+    owned: Memo<TyId, std::sync::Arc<BTreeSet<TyId>>>,
     owner: Memo<(TyId, u32), bool>,
     optional_owner: Memo<(TyId, u32), bool>,
     target: Memo<(TyId, u32), Option<TyId>>,
-    relevant: Memo<(TyId, TyId), std::rc::Rc<Vec<u32>>>,
-    above: Memo<TyId, std::rc::Rc<BTreeSet<TyId>>>,
-    free: Memo<TyId, std::rc::Rc<FreeStructs>>,
+    relevant: Memo<(TyId, TyId), std::sync::Arc<Vec<u32>>>,
+    above: Memo<TyId, std::sync::Arc<BTreeSet<TyId>>>,
+    free: Memo<TyId, std::sync::Arc<FreeStructs>>,
 }
 
 impl TypeMemo {
     /// [`owned_structs`]
-    fn owned(&self, rel: &TypeRel, s: TyId) -> std::rc::Rc<BTreeSet<TyId>> {
-        if let Some(known) = self.owned.borrow().get(&s) {
-            return known.clone();
-        }
-        let owned = std::rc::Rc::new(owned_structs(rel, s));
-        self.owned.borrow_mut().insert(s, owned.clone());
-        owned
+    fn owned(&self, rel: &TypeRel, s: TyId) -> std::sync::Arc<BTreeSet<TyId>> {
+        self.owned.get(s, || std::sync::Arc::new(owned_structs(rel, s)))
     }
 
     /// [`held_by`]
-    fn above(&self, holders: &Holders, s: TyId) -> std::rc::Rc<BTreeSet<TyId>> {
-        self.above.borrow_mut().entry(s).or_insert_with(|| std::rc::Rc::new(held_by(holders, s))).clone()
+    fn above(&self, holders: &Holders, s: TyId) -> std::sync::Arc<BTreeSet<TyId>> {
+        self.above.get(s, || std::sync::Arc::new(held_by(holders, s)))
     }
 
     /// [`free_structs`]
-    fn free(&self, rel: &TypeRel, t: TyId) -> std::rc::Rc<FreeStructs> {
-        self.free.borrow_mut().entry(t).or_insert_with(|| std::rc::Rc::new(free_structs(rel, t))).clone()
+    fn free(&self, rel: &TypeRel, t: TyId) -> std::sync::Arc<FreeStructs> {
+        self.free.get(t, || std::sync::Arc::new(free_structs(rel, t)))
     }
 
     /// Whether field `i` of the struct type `ty` holds an owner.
     fn owner(&self, rel: &TypeRel, ty: TyId, i: u32) -> bool {
-        *self.owner.borrow_mut().entry((ty, i)).or_insert_with(|| is_owner(rel, field_ty(rel, ty, i)))
+        self.owner.get((ty, i), || is_owner(rel, field_ty(rel, ty, i)))
     }
 
     /// Whether field `i` of the struct type `ty` holds an optional owner.
     fn optional_owner(&self, rel: &TypeRel, ty: TyId, i: u32) -> bool {
-        if let Some(known) = self.optional_owner.borrow().get(&(ty, i)) {
-            return *known;
-        }
-        let optional = self.owner(rel, ty, i) && field_ty(rel, ty, i).is_some_and(|t| is_optional(rel, t));
-        self.optional_owner.borrow_mut().insert((ty, i), optional);
-        optional
+        self.optional_owner.get((ty, i), || {
+            self.owner(rel, ty, i) && field_ty(rel, ty, i).is_some_and(|t| is_optional(rel, t))
+        })
     }
 
     /// The struct type the pointer in field `i` of the struct type `ty` points to, if it holds one.
     fn target(&self, rel: &TypeRel, ty: TyId, i: u32) -> Option<TyId> {
-        *self.target.borrow_mut().entry((ty, i)).or_insert_with(|| field_ty(rel, ty, i).and_then(|t| pointee(rel, t)))
+        self.target.get((ty, i), || field_ty(rel, ty, i).and_then(|t| pointee(rel, t)))
     }
 
     /// The fields of the struct type `ty` through which it may own an object of struct type `below`: owner fields,
     /// and fields that store a struct inline that is or may own one (its value is no pointer).
-    fn relevant(&self, rel: &TypeRel, ty: TyId, below: TyId) -> std::rc::Rc<Vec<u32>> {
-        if let Some(known) = self.relevant.borrow().get(&(ty, below)) {
-            return known.clone();
-        }
-        let leads = |child: Option<TyId>| child.is_some_and(|c| c == below || self.owned(rel, c).contains(&below));
-        let target = |f: &FieldRef| field_ty(rel, ty, f.field).and_then(|t| pointee(rel, t));
-        let owners = owner_fields(rel, ty).into_iter().filter(|f| leads(target(f)));
-        // (a struct stored inline may own one through its own owner fields)
-        let inline = inline_fields(rel, ty).into_iter().filter(|f| leads(inline_struct(rel, ty, f.field)));
-        let fields = std::rc::Rc::new(owners.chain(inline).map(|f| f.field).collect::<Vec<u32>>());
-        self.relevant.borrow_mut().insert((ty, below), fields.clone());
-        fields
+    fn relevant(&self, rel: &TypeRel, ty: TyId, below: TyId) -> std::sync::Arc<Vec<u32>> {
+        self.relevant.get((ty, below), || {
+            let leads = |child: Option<TyId>| child.is_some_and(|c| c == below || self.owned(rel, c).contains(&below));
+            let target = |f: &FieldRef| field_ty(rel, ty, f.field).and_then(|t| pointee(rel, t));
+            let owners = owner_fields(rel, ty).into_iter().filter(|f| leads(target(f)));
+            // (a struct stored inline may own one through its own owner fields)
+            let inline = inline_fields(rel, ty).into_iter().filter(|f| leads(inline_struct(rel, ty, f.field)));
+            std::sync::Arc::new(owners.chain(inline).map(|f| f.field).collect::<Vec<u32>>())
+        })
     }
 }
 
@@ -1294,7 +1288,7 @@ fn free_structs(rel: &TypeRel, t: TyId) -> FreeStructs {
 pub(crate) type Invariants = Candidates;
 
 impl Candidates {
-    fn new(rel: &TypeRel, set: BTreeSet<Candidate>, holder_fields: &std::rc::Rc<Holders>) -> Candidates {
+    fn new(rel: &TypeRel, set: BTreeSet<Candidate>, holder_fields: &std::sync::Arc<Holders>) -> Candidates {
         let mut by_field: FxHashMap<FieldRef, Vec<Candidate>> = FxHashMap::default();
         let mut paths = BTreeSet::new();
         for c in &set {
@@ -2117,7 +2111,7 @@ fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
 /// ownership checks to judge. `OOFC_TRACE_INVARIANTS` prints the candidates that are dropped, with the reason, and
 /// those that are proven.
 pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownership: FxHashSet<InstrId>) -> Invariants {
-    let ownership = std::rc::Rc::new(ownership);
+    let ownership = std::sync::Arc::new(ownership);
     // (the inference sees a `replace` on a slot as the moves it is, the bodies are unchanged behind it: [`lower`])
     let lowered = timing::time("lower", || lower::Lowered::of(rel, bodies));
     let bodies = lowered.bodies();
@@ -2184,14 +2178,21 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
     proven.links = LinkClasses::of(rel, bodies, &proven.indexes);
     let windowless = proven.windowless.clone();
     let mut copied: FxHashMap<InstrId, Vec<(DefId, window::Premises)>> = FxHashMap::default();
-    for d in super::sorted_defs(bodies).iter().filter(|d| !solved.exploded.contains(d) && !windowless.contains(d)) {
-        cancel::checkpoint();
-        // (only a destruction check that is executed has an entry in the outcome)
-        let executed = &solved.executed[d].body;
-        if check_ids(executed).is_empty() && !asks_ownership(executed, &proven.ownership_asked) {
-            continue;
-        }
-        let outcome = window::check(rel, &solved.executed[d], proven);
+    // (only a destruction check that is executed has an entry in the outcome)
+    let judged = |d: &&DefId| {
+        let executed = &solved.executed[*d].body;
+        !solved.exploded.contains(*d)
+            && !windowless.contains(*d)
+            && (!check_ids(executed).is_empty() || asks_ownership(executed, &proven.ownership_asked))
+    };
+    let defs: Vec<DefId> = super::sorted_defs(bodies).iter().filter(judged).copied().collect();
+    // (the checks only read the invariants; what they show is added below, in the order of the functions)
+    let outcomes: Vec<window::Outcome> = if trace {
+        defs.iter().map(|d| window::check(rel, &solved.executed[d], proven)).collect()
+    } else {
+        parallel::map(&defs, |d| window::check(rel, &solved.executed[d], proven))
+    };
+    for (d, outcome) in defs.iter().zip(outcomes) {
         let is_ownership = |id: &InstrId| id.kind == RtKind::OwnershipCheck;
         let (ownership, destructions): (Vec<_>, Vec<_>) = outcome.proven.into_iter().partition(|(id, _)| is_ownership(id));
         proven.ownership.extend(ownership.into_iter().map(|(id, _)| id));
@@ -2294,13 +2295,13 @@ struct Fixpoint<'a, 't> {
     live: BTreeSet<Candidate>,
     /// the candidates dropped so far, for the report
     dropped: Vec<Dropped>,
-    holders: std::rc::Rc<Holders>,
-    indexes: std::rc::Rc<index::Indexes>,
+    holders: std::sync::Arc<Holders>,
+    indexes: std::sync::Arc<index::Indexes>,
     /// the functions that take part (those that can run)
     defs: Vec<DefId>,
-    slots: std::rc::Rc<FxHashMap<TyId, Vec<FieldRef>>>,
-    types: std::rc::Rc<TypeMemo>,
-    writes: std::rc::Rc<writes::Writes>,
+    slots: std::sync::Arc<FxHashMap<TyId, Vec<FieldRef>>>,
+    types: std::sync::Arc<TypeMemo>,
+    writes: std::sync::Arc<writes::Writes>,
     /// the bodies as they are executed: with the callees that are executed through, or — once such a body was
     /// given up — as they are
     executed: FxHashMap<DefId, through::Through>,
@@ -2319,9 +2320,9 @@ struct Fixpoint<'a, 't> {
     rounds: usize,
     entries: Option<BTreeSet<DefId>>,
     /// the functions every call of which is executed through
-    inlined: std::rc::Rc<BTreeSet<DefId>>,
+    inlined: std::sync::Arc<BTreeSet<DefId>>,
     /// the functions that have no window of their own
-    windowless: std::rc::Rc<BTreeSet<DefId>>,
+    windowless: std::sync::Arc<BTreeSet<DefId>>,
     /// a candidate failed only before calls of functions that could do without a window of their own
     windowless_wanted: bool,
 }
@@ -2348,8 +2349,8 @@ impl<'a, 't> Fixpoint<'a, 't> {
     ) -> Fixpoint<'a, 't> {
         let mut live = candidates(rel, bodies);
         let mut dropped: Vec<Dropped> = Vec::new();
-        let holders = std::rc::Rc::new(holder_fields(rel, bodies));
-        let indexes = std::rc::Rc::new(index::Indexes::of(rel, bodies, entries(rel, bodies).as_ref()));
+        let holders = std::sync::Arc::new(holder_fields(rel, bodies));
+        let indexes = std::sync::Arc::new(index::Indexes::of(rel, bodies, entries(rel, bodies).as_ref()));
         live.extend(indexes.candidates(rel, bodies));
         let poisoned = scan::poisoned(rel, bodies, &Candidates::new(rel, live.clone(), &holders));
         drop_failed(rel, trace, &mut live, &mut dropped, poisoned, &FxHashMap::default(), 0);
@@ -2360,9 +2361,9 @@ impl<'a, 't> Fixpoint<'a, 't> {
         let runs = |d: &DefId| running.as_ref().is_none_or(|r| r.contains(d));
         let all_defs = super::sorted_defs(bodies);
         let defs: Vec<DefId> = all_defs.iter().copied().filter(|d| runs(d)).collect();
-        let slots = std::rc::Rc::new(slot_fields(rel, bodies));
-        let types = std::rc::Rc::new(TypeMemo::default());
-        let writes = std::rc::Rc::new(writes::Writes::of(rel, bodies, &slots));
+        let slots = std::sync::Arc::new(slot_fields(rel, bodies));
+        let types = std::sync::Arc::new(TypeMemo::default());
+        let writes = std::sync::Arc::new(writes::Writes::of(rel, bodies, &slots));
 
         if trace {
             for f in &indexes.fields {
@@ -2406,7 +2407,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
         }
         let dependencies = Dependencies::of(rel, bodies, &executed, &slots);
         let entries = entries(rel, bodies);
-        let inlined = std::rc::Rc::new(inlined_callees(&defs, &executed, entries.as_ref()));
+        let inlined = std::sync::Arc::new(inlined_callees(&defs, &executed, entries.as_ref()));
         Fixpoint {
             rel,
             bodies,
@@ -2430,7 +2431,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
             rounds: 0,
             entries,
             inlined,
-            windowless: std::rc::Rc::default(),
+            windowless: std::sync::Arc::default(),
             windowless_wanted: false,
         }
     }
@@ -2452,6 +2453,15 @@ impl<'a, 't> Fixpoint<'a, 't> {
         assumed.rescue = rescue;
         assumed.writes = writes.clone();
         assumed.indexes = indexes.clone();
+        // The first check of every body that is checked again, done at the same time: it reads only the candidates
+        // assumed and the body as it is executed, and the bodies below change only their own (when the trace is on,
+        // the bodies are checked one by one, so that what the checks print stays in order).
+        let checked_anew = |d: &&DefId| {
+            !outcomes.contains_key(*d) && !windowless.contains(*d) && !exploded.contains(*d) && !executed[*d].has_many_loops()
+        };
+        let anew: Vec<DefId> = if trace { Vec::new() } else { defs.iter().filter(checked_anew).copied().collect() };
+        let checks = parallel::map(&anew, |d| window::check(rel, &executed[d], &assumed));
+        let mut first: FxHashMap<DefId, window::Outcome> = anew.into_iter().zip(checks).collect();
         for d in defs.iter() {
             cancel::checkpoint();
             if outcomes.contains_key(d) {
@@ -2468,7 +2478,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
             let mut outcome = match (exploded.contains(d), executed[d].has_many_loops()) {
                 (true, _) => window::given_up(rel, &bodies[d], &assumed, window::TOO_MANY_PATHS),
                 (false, true) => window::given_up(rel, &bodies[d], &assumed, "too many copies of searches"),
-                (false, false) => window::check(rel, &executed[d], &assumed),
+                (false, false) => first.remove(d).unwrap_or_else(|| window::check(rel, &executed[d], &assumed)),
             };
             // the body as it is with its check, where this round has it already
             let mut as_it_is: Option<(through::Through, window::Outcome)> = None;
@@ -2556,8 +2566,8 @@ impl<'a, 't> Fixpoint<'a, 't> {
         if still != **inlined {
             let changed: BTreeSet<DefId> = still.symmetric_difference(inlined).copied().collect();
             outcomes.retain(|d, _| !executed[d].executes(&changed));
-            *windowless = std::rc::Rc::new(windowless.intersection(&still).copied().collect());
-            *inlined = std::rc::Rc::new(still);
+            *windowless = std::sync::Arc::new(windowless.intersection(&still).copied().collect());
+            *inlined = std::sync::Arc::new(still);
             return Round::Again;
         }
         let all = || defs.iter().map(|d| &outcomes[d]);
@@ -2580,7 +2590,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
                 eprintln!("without a window of their own: {names:?}, for {saved:?}");
             }
             outcomes.retain(|d, _| !executed[d].executes(&wanted));
-            *windowless = std::rc::Rc::new(windowless.union(&wanted).copied().collect());
+            *windowless = std::sync::Arc::new(windowless.union(&wanted).copied().collect());
             return Round::Again;
         }
         // What fails behind a view is judged when nothing else fails any more: first the facts about locals, then

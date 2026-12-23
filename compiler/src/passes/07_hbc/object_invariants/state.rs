@@ -1600,7 +1600,7 @@ impl State {
     pub(super) fn sharpen(
         &mut self,
         owner: &dyn Fn(TyId, u32) -> bool,
-        relevant: &dyn Fn(TyId, TyId) -> std::rc::Rc<Vec<u32>>,
+        relevant: &dyn Fn(TyId, TyId) -> std::sync::Arc<Vec<u32>>,
     ) {
         let mut i = 0;
         while let Some(&w) = self.rare.within.get(i) {
