@@ -147,7 +147,7 @@ impl Ll<'_, '_> {
         })
     }
 
-    /// A string literal in static storage (the C backend's data): the slice `[]char` of it, or the link
+    /// A string literal in static storage (the data of the C parts): the slice `[]char` of it, or the link
     /// `&[char; N]` to it, without root.
     fn string(&mut self, f: &mut FnLl, bytes: &[u8], ty: TyId) -> Op {
         let name = self.cx.string_literal(bytes);

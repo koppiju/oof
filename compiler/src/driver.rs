@@ -38,35 +38,10 @@ use crate::utils::items::item_path;
 use crate::testing;
 use crate::utils::timing;
 
-/// The code generator that builds the executable (`--backend`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Backend {
-    /// none named: the LLVM backend (D72; since 0.0.19 the default, also of builds with debug information, D245)
-    #[default]
-    Auto,
-    /// C, compiled by `$CC` (`codegen`)
-    C,
-    /// textual LLVM IR, compiled by clang, with the C parts of the C backend (`passes::llvm`, D72)
-    Llvm,
-}
-
-impl Backend {
-    /// The backend named `c` or `llvm`.
-    pub fn from_name(name: &str) -> Option<Backend> {
-        match name {
-            "c" => Some(Backend::C),
-            "llvm" => Some(Backend::Llvm),
-            _ => None,
-        }
-    }
-}
-
 /// Options of the pipeline.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
-    /// the code generator (`--backend=c|llvm`)
-    pub backend: Backend,
-    /// `-g` / `--debug-info`: build for a debugger (D245) with the LLVM backend: debug information that maps the code
+    /// `-g` / `--debug-info`: build for a debugger (D245): debug information that maps the code
     /// to the `.oof` lines and shows the variables, without optimizing (unless the C flags ask for it). Changes no
     /// behaviour and no report.
     pub debug_info: bool,
@@ -158,18 +133,6 @@ impl Options {
     /// What the termination inference takes for granted with these options.
     pub fn termination_assumptions(&self) -> report::termination::Assumptions {
         report::termination::Assumptions { cycle_checks: !self.no_cycle_checks }
-    }
-
-    /// The backend that builds the executable: the one named, or LLVM ([`Backend::Auto`]); an error for a build
-    /// with debug information by the C backend, which emits none.
-    pub fn codegen_backend(&self) -> Result<Backend, String> {
-        match (self.backend, self.debug_info) {
-            (Backend::C, true) => Err("error: debugging needs the LLVM backend: debug information (`-g`, `--debug-info`) \
-                                       is only emitted by `--backend=llvm` (drop `--backend=c`)"
-                .to_string()),
-            (Backend::Auto, _) => Ok(Backend::Llvm),
-            (backend, _) => Ok(backend),
-        }
     }
 }
 
@@ -493,7 +456,6 @@ fn emit(
     });
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
-        let backend = options.codegen_backend()?;
         let diagnostics = codegen::Diagnostics { stack: &hbc.stack, error_traces: !options.no_error_traces };
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
@@ -503,31 +465,18 @@ fn emit(
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
         let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(debug_flags).chain(user_flags).collect();
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
-        let mut stack = match backend {
-            Backend::C => {
-                let c = timing::time("C codegen", || {
-                    let c = codegen::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
-                    let sources = c.sources(unit_count(c.size(), &flags));
-                    let lines: usize = sources.units.iter().chain(&sources.header).map(|s| s.lines().count()).sum();
-                    timing::note(|| format!("{lines} lines, {} bytes of C, {} units", c.size(), sources.units.len()));
-                    sources
-                });
-                timing::time("C build", || codegen::build_with_stack_bounds(&c, out, &flags, native, &symbols))?
-            }
-            Backend::Llvm | Backend::Auto => {
-                let generated = timing::time("LLVM codegen", || {
-                    let debug_info = options.debug_info;
-                    llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics, debug_info)
-                });
-                let generated = generated.map_err(|e| e.to_string())?;
-                let units = unit_count(generated.c.size(), &flags);
-                let modules = unit_count(generated.ir_size() / llvm::build::IR_BYTES_PER_C_BYTE, &flags);
-                timing::note(|| {
-                    format!("{} bytes of IR in {modules} modules, {} bytes of bridge", generated.ir_size(), generated.bridge_size())
-                });
-                timing::time("LLVM build", || llvm::build::build(&generated, units, modules, out, &flags, native, &symbols))?
-            }
-        };
+        let generated = timing::time("LLVM codegen", || {
+            let debug_info = options.debug_info;
+            llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics, debug_info)
+        });
+        let generated = generated.map_err(|e| e.to_string())?;
+        let units = unit_count(generated.c.size(), &flags);
+        let modules = unit_count(generated.ir_size() / llvm::build::IR_BYTES_PER_C_BYTE, &flags);
+        timing::note(|| {
+            format!("{} bytes of IR in {modules} modules, {} bytes of bridge", generated.ir_size(), generated.bridge_size())
+        });
+        let mut stack =
+            timing::time("LLVM build", || llvm::build::build(&generated, units, modules, out, &flags, native, &symbols))?;
         report::stack::name_functions(program, &mut stack);
         let proven_stack = options.static_categories.contains(StaticCategory::Stack);
         if proven_stack && let Some(error) = report::stack::missing_bound(&stack) {
@@ -577,11 +526,23 @@ fn dump_mir(checked: &Checked) {
     }
 }
 
+/// The error of `--backend=<name>` for another backend than LLVM: the C backend was removed (D72), and there is no
+/// other.
+fn removed_backend(name: &str) -> String {
+    let what = match name {
+        "c" => "the C backend was removed: the LLVM backend builds every program, with the same runtime checks, report \
+                and stack bounds"
+            .to_string(),
+        _ => format!("unknown backend `{name}`: the LLVM backend builds every program"),
+    };
+    format!("error: {what}\n  hint: drop `--backend={name}`")
+}
+
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs|termination|termination-json]] [--report-file=<path>] [--hbc=full|optimized] \
                      [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
-                     [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
+                     [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs|termination|termination-json]] [--report-file=<path>] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
@@ -805,10 +766,9 @@ impl Job {
                     format!("error: unknown mode in `{flag}` (expected one of {names})")
                 })?;
             }
-            _ if let Some(name) = flag.strip_prefix("--backend=") => {
-                options.backend =
-                    Backend::from_name(name).ok_or_else(|| format!("error: unknown backend `{name}` (c, llvm)"))?;
-            }
+            // the only backend, named by scripts written for 0.0.19, when there were two
+            "--backend=llvm" => {}
+            _ if let Some(name) = flag.strip_prefix("--backend=") => return Err(removed_backend(name)),
             _ if let Some(name) = flag.strip_prefix("--metadata=") => {
                 options.metadata = Metadata::from_name(name).ok_or_else(|| {
                     let names = quoted_names(Metadata::names());

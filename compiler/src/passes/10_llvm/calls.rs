@@ -1,4 +1,4 @@
-//! Calls of the C parts from the IR: the runtime (through its wrappers in the bridge), the glue of the C backend and
+//! Calls of the C parts from the IR: the runtime (through its wrappers in the bridge), the glue of the C parts and
 //! the helpers of the bridge. All of them take and return scalars and pointers only.
 
 use super::Ll;
@@ -41,7 +41,7 @@ impl Ll<'_, '_> {
         emit(b, &wrapper, &callee, args)
     }
 
-    /// Calls the glue function `name` of the C backend, which takes pointers (`T *p`, a site) and returns nothing.
+    /// Calls the glue function `name` of the C parts, which takes pointers (`T *p`, a site) and returns nothing.
     pub(crate) fn call_glue(&mut self, b: &mut FnBuilder, name: &str, args: &[Value]) {
         let params = args.iter().map(|_| super::ir::AbiScalar::PTR).collect();
         let callee = Callee { ret: None, params, noreturn: false };

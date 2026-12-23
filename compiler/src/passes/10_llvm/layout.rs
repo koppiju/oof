@@ -1,4 +1,4 @@
-//! The memory layout of oof values: the layout of the C representation the C backend gives them (see the table in
+//! The memory layout of oof values: the layout of the C representation the C parts give them (see the table in
 //! the module documentation of `codegen`), computed here by the rules of the C ABI of the target (x86-64 System V:
 //! natural alignment, fields in declaration order, unions as large as their largest member).
 //!
@@ -60,7 +60,7 @@ impl Repr {
 }
 
 /// The members of a C struct in order, laid out: their offsets and the struct's layout (an empty struct holds the
-/// `char _dummy` the C backend gives it).
+/// `char _dummy` the C parts give it).
 fn c_struct(members: &[Layout]) -> (Layout, Vec<u64>) {
     let mut offsets = Vec::with_capacity(members.len());
     let (mut size, mut align) = (0u64, 1u64);

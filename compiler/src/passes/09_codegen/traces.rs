@@ -21,21 +21,6 @@ pub(crate) struct TraceSites {
 }
 
 impl Cx<'_> {
-    /// The C statement that records the exit `exit` of the error `error` (a C expression) at `origin` in the
-    /// function `func` of `module`, with a leading space; empty without error traces.
-    pub(super) fn trace_exit(
-        &mut self,
-        exit: ErrorExit,
-        error: &str,
-        func: DefId,
-        module: ModuleId,
-        origin: Origin,
-    ) -> String {
-        match self.trace_site(exit, func, module, origin) {
-            Some((record, site)) => format!(" {record}({error}, {site});"),
-            None => String::new(),
-        }
-    }
 
     /// The runtime function that records the exit `exit` at `origin` in the function `func` of `module`, and the
     /// number of the new trace site it records; `None` without error traces.

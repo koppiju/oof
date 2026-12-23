@@ -1,8 +1,7 @@
 //! The IR of MIR bodies: one function per body, one block per basic block.
 //!
 //! Every local with a value has stack storage (an `alloca`); a local that is the storage root of a linked place
-//! (the C backend decides which, `Cx::headered_locals`) is stored as a root with its metadata, like the C backend's
-//! `_N_r` ([`frame_storage`]). Every place is translated into its address together with the storage root it lies in
+//! (`Cx::headered_locals` decides which) is stored as a root with its metadata ([`frame_storage`]). Every place is translated into its address together with the storage root it lies in
 //! (`places.rs`).
 //!
 //! **Files** (sub-modules in `body/`, each an `impl Ll` block): `places` (addresses and storage roots), `operands`

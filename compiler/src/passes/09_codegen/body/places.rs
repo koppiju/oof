@@ -197,11 +197,6 @@ impl Cx<'_> {
     }
 
 
-    /// The C expression of the header of the storage root containing a place.
-    pub(super) fn root_of(&mut self, f: &FnCx, place: &Place) -> String {
-        self.place(f, place).root
-    }
-
     /// The type of a sized C place.
     pub(super) fn place_ty(&self, pc: &PlaceC) -> Option<TyId> {
         match pc.ty {
@@ -210,62 +205,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Dereferences links, owners and raw pointers to sequences, buffers and slices.
-    pub(super) fn autoderef(&mut self, f: &FnCx, mut pc: PlaceC) -> PlaceC {
-        for _ in 0..8 {
-            match pc.ty {
-                PlaceTy::Ty(t)
-                    if matches!(self.kind(t), TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. }) =>
-                {
-                    pc = self.project(f, pc, &Projection::Deref);
-                }
-                _ => break,
-            }
-        }
-        pc
-    }
-
-    /// C lvalue of the `oofrt_buffer` of a (possibly linked) buffer place.
-    pub(super) fn buffer_lvalue(&mut self, f: &FnCx, pc: PlaceC) -> Option<(String, TyId)> {
-        self.buffer_handle(f, pc).map(|(buf, elem, _)| (buf, elem))
-    }
-
-    /// [`Self::buffer_lvalue`] plus the header expression of the root holding the handle.
-    pub(super) fn buffer_handle(&mut self, f: &FnCx, pc: PlaceC) -> Option<(String, TyId, String)> {
-        let pc = self.autoderef(f, pc);
-        match &pc.ty {
-            PlaceTy::BufferTarget { elem, buf } => Some((buf.clone(), *elem, pc.root)),
-            PlaceTy::Ty(t) => match self.kind(*t) {
-                TyKind::Buffer(elem) => Some((pc.expr.clone(), *elem, pc.root)),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// Length of an array, slice or buffer place.
-    pub(super) fn len_expr(&mut self, f: &FnCx, pc: PlaceC) -> String {
-        let pc = self.autoderef(f, pc);
-        match &pc.ty {
-            PlaceTy::SliceTarget { fat, .. } => format!("({fat}).len"),
-            PlaceTy::BufferTarget { buf, .. } => format!("({buf}).len"),
-            PlaceTy::Ty(t) => match self.kind(*t) {
-                TyKind::Array { len, .. } => format!("((uint64_t){})", len.value()),
-                TyKind::Slice { .. } | TyKind::Buffer(_) => format!("({}).len", pc.expr),
-                _ => "oof_unsupported_len".to_string(),
-            },
-            PlaceTy::Variant { .. } => "oof_unsupported_len".to_string(),
-        }
-    }
-
-    /// Dereferences links, owners and raw pointers until the place is an array, slice or buffer.
-    pub(super) fn autoderef_to_seq(&mut self, f: &FnCx, pc: PlaceC) -> PlaceC {
-        match pc.ty {
-            PlaceTy::Ty(t) if matches!(self.kind(t), TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_)) => pc,
-            PlaceTy::Ty(_) => self.autoderef(f, pc),
-            _ => pc,
-        }
-    }
 }
 
 /// A place the code generator does not support: a C expression that fails to compile, naming the reason.

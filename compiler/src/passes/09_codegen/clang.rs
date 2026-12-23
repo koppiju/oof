@@ -76,16 +76,10 @@ impl Job {
         cmd
     }
 
-    /// Compiles the source into the object with the flags of the build `flags`; with `frames`, also reads the
-    /// frames and calls of its functions ([`module_frames`]), through the optimized IR.
-    pub fn compile(&self, flags: &[&str], frames: bool) -> Result<Frames, String> {
+    /// Compiles the source into the object with the flags of the build `flags` and reads the frames and calls of
+    /// its functions ([`module_frames`]), through the optimized IR.
+    pub fn compile(&self, flags: &[&str]) -> Result<Frames, String> {
         let name = self.source.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-        if !frames {
-            let mut cmd = self.command(&self.args, flags);
-            cmd.arg("-c").arg(&self.source).arg("-o").arg(&self.object);
-            timing::time(&format!("clang {name}"), || run(&mut cmd))?;
-            return Ok(Frames::default());
-        }
         let mut cmd = self.command(&self.args, flags);
         // the names keep the printed IR valid (clang 21 may print two values of a function under one discarded name)
         cmd.args(["-S", "-emit-llvm", "-fno-discard-value-names"]).arg(&self.source).arg("-o").arg(&self.optimized);

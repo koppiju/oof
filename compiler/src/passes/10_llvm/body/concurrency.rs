@@ -1,5 +1,5 @@
-//! Context starts, joins and the locks of shared-mutable storage (`codegen::body::concurrency`). Each operation is
-//! the C backend's runtime calls, made by a helper of the bridge from the values and headers the IR computes.
+//! Context starts, joins and the locks of shared-mutable storage. Each operation is a sequence of runtime calls, made
+//! by a helper of the bridge from the values and headers the IR computes.
 
 use std::fmt::Write as _;
 
@@ -313,7 +313,7 @@ fn cell_of(p: &Place) -> Option<Local> {
 
 impl Ll<'_, '_> {
     /// The code of an assignment in a `lock` block that is one atomic access to a shared-mutable global
-    /// (`mir::LockLowering::atomic`, the C backend's `atomic_access`); `false` for every other assignment, which the
+    /// (`mir::LockLowering::atomic`); `false` for every other assignment, which the
     /// caller generates. `rest` are the statements of the basic block after the assignment.
     ///
     /// The binding links to a private cell instead of the global (a read block loads the cell once, here); the

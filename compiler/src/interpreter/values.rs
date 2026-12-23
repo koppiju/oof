@@ -79,7 +79,7 @@ pub fn float_bits(v: f64, ty: ScalarTy) -> u64 {
 
 /// Converts the scalar `bits` of type `from` to the scalar type `to` as a C conversion does (integers are truncated
 /// or extended by the signedness of `from`, a conversion to `u1` tests for zero). Float to integer conversions
-/// saturate (oof's `as`, `oof_sat_*` of the C backend); a NaN becomes 0.
+/// saturate (oof's `as`, `llvm.fptosi.sat` in the LLVM backend); a NaN becomes 0.
 pub fn convert(bits: u64, from: ScalarTy, to: ScalarTy) -> u64 {
     if to.class == Class::Bool {
         return u64::from(match from.class {

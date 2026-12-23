@@ -1,6 +1,6 @@
 //! Sizes of types that do not depend on the code generator's representation choices.
 //!
-//! The C backend decides the layout of aggregates, links, slices, optionals and owners (e.g. whether a link carries
+//! The code generator decides the layout of aggregates, links, slices, optionals and owners (e.g. whether a link carries
 //! its root, D121), so `sizeof` of those types is only known once the C type is emitted: the code generator writes
 //! `sizeof(<C type>)` for them. The sizes here are the ones that are the same for every representation choice on
 //! all supported (64-bit) targets, so passes before the code generator may fold them (constant expressions, MIR).

@@ -55,7 +55,7 @@ impl Ll<'_, '_> {
         }
     }
 
-    /// The `cix` intrinsic call `call(args)` storing its result into `dest`: the C backend's statement for it
+    /// The `cix` intrinsic call `call(args)` storing its result into `dest`: the C statement for it
     /// (`Cx::cix_code`), run in a helper on the arguments (each in memory) and the destination.
     fn cix(&mut self, f: &mut FnLl, call: CixCall, args: &[Operand], dest: &Place) -> Gen<()> {
         let mut tys = Vec::new();

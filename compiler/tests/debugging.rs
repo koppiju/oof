@@ -137,7 +137,7 @@ fn debug_information_changes_neither_the_program_nor_the_report() {
             let out = common::command(&exe).output().unwrap();
             (without_stack_bytes(&report), out.status.code(), out.stdout)
         };
-        let plain = run(&["--backend=llvm"], "llvm");
+        let plain = run(&[], "plain");
         let debug = run(&["-g"], "g");
         assert!(plain == debug, "{program}: debug information changed the program or its report");
     }
@@ -159,13 +159,6 @@ fn without_stack_bytes(report: &str) -> serde_json::Value {
     let mut value = serde_json::from_str(report).expect("a JSON report");
     strip(&mut value);
     value
-}
-
-#[test]
-fn debugging_needs_the_llvm_backend() {
-    let (code, _, stderr) = oofc(&["build", "tests/debugging/locals.oof", "-g", "--backend=c", "-o", "/dev/null"]);
-    assert_eq!(code, Some(1));
-    assert!(stderr.contains("debugging needs the LLVM backend"), "{stderr}");
 }
 
 #[test]

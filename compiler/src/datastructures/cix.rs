@@ -1,8 +1,8 @@
 //! The compiler intrinsics of `cix` (`docs/language-reference/src/stdlib/cix.md`): one table, keyed by the name in
 //! `@intrinsic("name")`, that says what each intrinsic computes. The type checker accepts an `@intrinsic`
 //! declaration only for a name in the table and with its number of parameters; the backends lower each [`CixOp`]
-//! (the C backend in `passes::codegen::body::cix`; an LLVM backend maps the same operations to the LLVM intrinsics
-//! named in the table).
+//! (the LLVM backend runs the C code of `passes::codegen::body::cix` in a helper of its bridge, which clang lowers
+//! to the LLVM intrinsics named in the table).
 //!
 //! Names that start with `llvm.` are the LLVM intrinsic itself, overloaded on the operand type. Other names are
 //! families that LLVM spells per signedness (`add.with.overflow` is `llvm.sadd.with.overflow` for signed and

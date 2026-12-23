@@ -115,6 +115,23 @@ fn build_accepts_the_ownership_representations() {
     assert_eq!(build("pointer").code(), Some(2));
 }
 
+/// `--backend=llvm` names the only backend; `--backend=c` names the removed C backend: a usage error with a hint.
+#[test]
+fn the_c_backend_is_a_usage_error_with_a_hint() {
+    let build = |backend: &str| {
+        let out = common::command(env!("CARGO_BIN_EXE_oofc"))
+            .args(["check", "tests/programs/ownership_parents.oof"])
+            .arg(format!("--backend={backend}"))
+            .output()
+            .expect("failed to run the compiler");
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    assert_eq!(build("llvm").0, Some(0));
+    let (code, stderr) = build("c");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("the C backend was removed") && stderr.contains("hint: drop `--backend=c`"), "{stderr}");
+}
+
 /// `oofc check --static` makes the whole program static; `--static=bounds` forbids bounds checks too
 /// (docs/language-reference/src/hbc/static-mode.md).
 #[test]

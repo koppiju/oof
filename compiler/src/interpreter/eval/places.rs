@@ -1,4 +1,4 @@
-//! The addresses of MIR places, following the C backend's representation (`passes::llvm::body::places` computes the
+//! The addresses of MIR places, following the representation of the code generator (`passes::llvm::body::places` computes the
 //! same addresses as IR).
 
 use super::{Machine, OrFault};

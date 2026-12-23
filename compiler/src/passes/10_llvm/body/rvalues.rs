@@ -1,6 +1,5 @@
 //! Assignments of rvalues. An rvalue that builds an aggregate from parts builds it in a temporary first, so that
-//! reading its operands never sees a part of the destination already written (the C backend's compound literals
-//! have the same semantics).
+//! reading its operands never sees a part of the destination already written.
 
 use super::operands::Op;
 use super::{FnLl, PlaceLl, PlaceTy, Root};

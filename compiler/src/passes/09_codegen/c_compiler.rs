@@ -42,38 +42,25 @@ const SAL_NET_HELPER_PREFIX: &str = "oofsal_net_";
 /// The entry of the probe runner: [`OOFRT_PROBE_C`] is compiled only into the programs whose `main` calls it.
 pub(super) const PROBE_MAIN: &str = "oofrt_probe_main";
 
-/// Builds the executable `out_path` from the program's C code in the units `sources`, compiled at the same time in a
-/// directory next to `out_path` (`<out>.c.d`: `<out>.c` for unit 0, `<out>.<k>.c` for unit `k` and [`HEADER_FILE`] if
-/// there are several) with the runtime; links the native libraries `native` after the program's objects; computes
-/// the stack bounds of the program with the functions `symbols` ([`stack_usage::analyze`]) and links them into the
-/// executable, where the runtime sizes the stacks of the contexts
-/// and the reserve of the stack checks by them. The runtime's units come from the cache of compiled runtimes when it
-/// is on ([`rt_cache`]).
-pub fn build_with_stack_bounds(
-    sources: &CSources,
-    out_path: &Path,
-    extra_flags: &[&str],
-    native: &NativeLibs,
-    symbols: &Symbols,
-) -> Result<StackUse, String> {
-    build_with_foreign(sources, out_path, extra_flags, native, symbols, &|_, _| Ok(Foreign::default()))
-}
-
-/// Object files of the program that another compiler builds (the LLVM backend's module, `passes::llvm::build`), with
-/// the frames and calls of their functions.
+/// Object files of the program that are built besides the C units (the LLVM backend's modules and bridge,
+/// `passes::llvm::build`), with the frames and calls of their functions.
 #[derive(Debug, Default)]
 pub struct Foreign {
     pub objects: Vec<PathBuf>,
     pub frames: Frames,
 }
 
-/// Builds the foreign objects of a program in the build directory (the first argument, which holds the C sources
-/// and the runtime's headers); the second argument tells whether their frames and calls are needed for the stack
-/// bounds.
-pub type ForeignBuild<'f> = dyn Fn(&Path, bool) -> Result<Foreign, String> + Sync + 'f;
+/// Builds the foreign objects of a program in the build directory (the argument, which holds the C sources and the
+/// runtime's headers).
+pub type ForeignBuild<'f> = dyn Fn(&Path) -> Result<Foreign, String> + Sync + 'f;
 
-/// Like [`build_with_stack_bounds`], linking the objects `foreign` builds, at the same time as the C units are
-/// compiled, into the executable; their frames and calls take part in the stack bounds.
+/// Builds the executable `out_path` from the C parts of the program in the units `sources` and the objects `foreign`
+/// builds, all compiled at the same time in a directory next to `out_path` (`<out>.c.d`: `<out>.c` for unit 0,
+/// `<out>.<k>.c` for unit `k`, [`HEADER_FILE`]), with the runtime and the native libraries `native` after the
+/// program's objects. Computes the stack bounds of the program with the functions `symbols` from the frames and
+/// calls of all of them ([`stack_usage::analyze`]) and links them into the executable, where the runtime sizes the
+/// stacks of the contexts and the reserve of the stack checks by them. The runtime's units come from the cache of
+/// compiled runtimes when it is on ([`rt_cache`]).
 pub fn build_with_foreign(
     sources: &CSources,
     out_path: &Path,
@@ -110,7 +97,7 @@ pub fn build_with_foreign(
         timing::note(|| format!("{} runtime units from the cache", runtime.cached.len()));
     }
     let (frames, foreign) = std::thread::scope(|scope| {
-        let other = scope.spawn(|| foreign(&dir, true));
+        let other = scope.spawn(|| foreign(&dir));
         let frames = timing::time("compile", || cc.compile(&units));
         (frames, other.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
     });
@@ -145,20 +132,14 @@ fn link_with(program: &str, output: std::io::Result<Output>, native: &NativeLibs
 }
 
 /// Writes the program's units `sources` into the build directory `dir` and returns their paths: unit 0 is
-/// `<name>.c`, unit `k` is `<name>.<k>.c`, the shared header [`HEADER_FILE`]. Removes the units and the header a
-/// build of the program with more units left there, so that the directory shows only the code of this build.
+/// `<name>.c`, unit `k` is `<name>.<k>.c`, the shared header [`HEADER_FILE`]. Removes the units a build of the
+/// program with more units left there, so that the directory shows only the code of this build.
 fn write_program(sources: &CSources, dir: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
     let unit_path = |k: usize| match k {
         0 => dir.join(format!("{name}.c")),
         _ => dir.join(format!("{name}.{k}.c")),
     };
-    let header = dir.join(HEADER_FILE);
-    match &sources.header {
-        Some(text) => write_file(&header, text)?,
-        None => {
-            let _ = std::fs::remove_file(&header);
-        }
-    }
+    write_file(&dir.join(HEADER_FILE), &sources.header)?;
     let mut paths = Vec::new();
     for (k, text) in sources.units.iter().enumerate() {
         paths.push(unit_path(k));
@@ -374,7 +355,7 @@ impl CCompiler<'_> {
 
     /// Compiles one unit and reads its frames and calls.
     fn compile_unit(&self, unit: &Unit) -> Result<Frames, String> {
-        let frames = unit.job.compile(self.flags, true)?;
+        let frames = unit.job.compile(self.flags)?;
         if unit.cached() {
             let path = unit.job.in_cwd(&unit.job.object.with_extension(FRAMES_EXTENSION));
             write_file(&path, &frames.text())?;

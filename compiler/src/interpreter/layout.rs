@@ -1,7 +1,7 @@
 //! The layouts of values in the interpreter's memory: exactly those of a native build.
 //!
 //! The sizes, alignments and offsets come from the layout computation of the LLVM backend
-//! (`passes::llvm::layout`), which computes the C backend's representation by the rules of the target's C ABI and
+//! (`passes::llvm::layout`), which computes the C representation by the rules of the target's C ABI and
 //! is checked against the C compiler on every LLVM build. So `sizeof`, field offsets, enum tags and the encodings
 //! of optionals are the native ones. The interpreter asks for offsets on every field access, so they are cached
 //! here by number instead of by the C member name.

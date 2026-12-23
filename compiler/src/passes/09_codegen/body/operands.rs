@@ -1,60 +1,12 @@
-//! C expressions of operands and constants, and of optional values.
-
-use super::{FnCx, PlaceTy};
-use crate::datastructures::ir::mir::{Const, Operand};
+//! C expressions of constants, of optional values and of format specifications.
+use crate::datastructures::ir::mir::Const;
 use crate::datastructures::types::def::DefKind;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
-use crate::passes::codegen::{Cx, EMPTY_BUFFER};
 use crate::passes::codegen::types::OptRepr;
+use crate::passes::codegen::{Cx, EMPTY_BUFFER};
+use crate::utils::format_spec::{Align, FormatSpec, Radix};
 
 impl Cx<'_> {
-    /// The type of an operand, if known (`None` for function and payload-free variant constants and unsized places).
-    pub(super) fn operand_ty(&mut self, f: &FnCx, op: &Operand) -> Option<TyId> {
-        match op {
-            Operand::Copy(p) | Operand::Move(p) => {
-                let pc = self.place(f, p);
-                self.place_ty(&pc)
-            }
-            Operand::Const(c) => match c {
-                Const::Int { ty, .. } | Const::Float { ty, .. } => Some(*ty),
-                Const::Bool(_) => Some(self.typed.common.bool),
-                Const::Char(_) => Some(self.typed.common.char),
-                Const::Unit => Some(self.typed.common.unit),
-                Const::Str { ty, .. } | Const::EmptySequence { ty } => Some(*ty),
-                Const::None { ty } => match self.kind(*ty) {
-                    TyKind::Optional(_) => Some(*ty),
-                    _ => None,
-                },
-                Const::VariantId(_) => Some(self.typed.common.u32),
-                Const::Fn(_) | Const::Def(_) => None,
-            },
-        }
-    }
-
-    /// Whether the operand has no C value.
-    pub(super) fn is_zst_operand(&mut self, f: &FnCx, op: &Operand) -> bool {
-        match op {
-            Operand::Const(Const::Unit) => true,
-            Operand::Const(_) => false,
-            _ => self.operand_ty(f, op).map(|t| self.is_zst(t)).unwrap_or(false),
-        }
-    }
-
-    /// C expression of an operand; `expected` is the type of the destination if known.
-    pub(super) fn operand(&mut self, f: &FnCx, op: &Operand, expected: Option<TyId>) -> String {
-        match op {
-            Operand::Copy(p) | Operand::Move(p) => {
-                let pc = self.place(f, p);
-                match &pc.ty {
-                    PlaceTy::Ty(_) => pc.expr,
-                    PlaceTy::SliceTarget { fat, .. } => fat.clone(),
-                    PlaceTy::BufferTarget { buf, .. } => buf.clone(),
-                    PlaceTy::Variant { .. } => pc.expr,
-                }
-            }
-            Operand::Const(c) => self.constant(c, expected),
-        }
-    }
 
     /// C expression of a constant (`expected`: the type of the destination, for `none`).
     pub(crate) fn constant(&mut self, c: &Const, expected: Option<TyId>) -> String {
@@ -142,44 +94,32 @@ impl Cx<'_> {
         }
     }
 
-    /// C expression of `some(val)` of the optional type `opt`.
-    pub(super) fn some_expr(&mut self, opt: TyId, val: &str) -> String {
-        match self.kind(opt).clone() {
-            TyKind::Optional(inner) => match self.opt_repr(inner) {
-                OptRepr::Ptr | OptRepr::Fat => val.to_string(),
-                OptRepr::Tagged => {
-                    let cty = self.cty(opt);
-                    if self.is_zst(inner) {
-                        format!("(({cty}){{true}})")
-                    } else {
-                        format!("(({cty}){{true, {val}}})")
-                    }
-                }
-            },
-            _ => val.to_string(),
-        }
-    }
+}
 
-    /// C condition testing whether an optional value expression holds `some`.
-    pub(super) fn is_some_expr(&mut self, opt: TyId, e: &str) -> String {
-        match self.kind(opt).clone() {
-            TyKind::Optional(inner) => match self.opt_repr(inner) {
-                OptRepr::Ptr => format!("({e} != NULL)"),
-                OptRepr::Fat => format!("(({e}).ptr != NULL)"),
-                OptRepr::Tagged => format!("({e}).some"),
-            },
-            _ => "true".to_string(),
-        }
+/// The C expression of the format specification `spec`: `NULL` for the default one.
+pub(crate) fn c_spec(spec: &FormatSpec) -> String {
+    if *spec == FormatSpec::default() {
+        return "NULL".into();
     }
-
-    /// C expression of the payload of an optional value expression known to be `some`.
-    pub(super) fn payload_expr(&mut self, opt: TyId, e: &str) -> String {
-        match self.kind(opt).clone() {
-            TyKind::Optional(inner) => match self.opt_repr(inner) {
-                OptRepr::Ptr | OptRepr::Fat => e.to_string(),
-                OptRepr::Tagged => format!("({e}).val"),
-            },
-            _ => e.to_string(),
-        }
-    }
+    let align = match spec.align {
+        Align::Auto => "OOFRT_ALIGN_AUTO",
+        Align::Left => "OOFRT_ALIGN_LEFT",
+        Align::Right => "OOFRT_ALIGN_RIGHT",
+        Align::Center => "OOFRT_ALIGN_CENTER",
+    };
+    let radix = match spec.radix {
+        Radix::Decimal => "OOFRT_RADIX_DECIMAL",
+        Radix::Hex => "OOFRT_RADIX_HEX",
+        Radix::HexUpper => "OOFRT_RADIX_HEX_UPPER",
+        Radix::Octal => "OOFRT_RADIX_OCTAL",
+        Radix::Binary => "OOFRT_RADIX_BINARY",
+    };
+    let precision = spec.precision.map_or(-1, |p| p as i64);
+    format!(
+        "&(oofrt_spec){{{}, {align}, {}, {radix}, {}, {}, {precision}}}",
+        spec.fill,
+        u8::from(spec.zero),
+        u8::from(spec.alternate && spec.has_radix()),
+        spec.width
+    )
 }

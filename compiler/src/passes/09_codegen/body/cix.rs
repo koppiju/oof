@@ -6,11 +6,8 @@
 //! input yields the width; narrow types are widened to `unsigned long long` and the result is corrected by the
 //! extra width; shift amounts are taken modulo the width. Arithmetic on narrow unsigned types is done in a type at
 //! least as wide as `unsigned int`, so that C's promotion to the signed `int` cannot overflow (`uint16_t * uint16_t`).
-
-use super::{FnCx, PlaceC};
 use crate::datastructures::cix::{AtomicOrdering, CixCall, CixOp};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::mir::Operand;
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 use crate::passes::codegen::Cx;
 use crate::passes::codegen::types::int_cty;
@@ -87,15 +84,6 @@ fn libm(name: &str, f: FloatTy) -> String {
 }
 
 impl Cx<'_> {
-    /// The C statement of the intrinsic call `call` with the arguments `args`, storing its result into `d`.
-    pub(super) fn cix(&mut self, f: &mut FnCx, call: CixCall, args: &[Operand], d: &PlaceC) -> String {
-        let tys: Vec<Option<TyId>> = args.iter().map(|a| self.operand_ty(f, a)).collect();
-        let dty = self.place_ty(d);
-        // an operand of unknown type (a constant) takes the type of the first typed operand, or of the result
-        let common = tys.iter().flatten().next().copied().or(dty);
-        let vals: Vec<String> = args.iter().zip(&tys).map(|(a, t)| self.operand(f, a, t.or(common))).collect();
-        self.cix_code(call, &tys, dty, &vals, &d.expr)
-    }
 
     /// The C statement of the intrinsic call `call` with the arguments `vals` (C expressions that may be evaluated
     /// more than once) of the types `tys` (`None`: unknown, a constant), storing its result into the C lvalue `dst`

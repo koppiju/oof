@@ -1,6 +1,6 @@
 //! Signatures and calls.
 //!
-//! C sees every function of the program with the prototype the C backend gives it (`R oof_f_N(T1 p1, ...)`), and the
+//! C sees every function of the program with the prototype the C parts declare (`R oof_f_N(T1 p1, ...)`), and the
 //! C parts call them so: the glue calls destructors, the entry calls `main`, function values are C function
 //! pointers. Matching the C ABI's lowering of structs passed by value (x86-64 System V classifies them into
 //! registers by their fields) in the IR would be error-prone, so the IR never passes an aggregate across the C ABI:
@@ -195,7 +195,7 @@ impl Ll<'_, '_> {
         self.extern_call(def)
     }
 
-    /// The ABI of a call of the function `def` without a MIR body (an `extern` function, declared by the C backend
+    /// The ABI of a call of the function `def` without a MIR body (an `extern` function, declared by the C parts
     /// under its private C name with the symbol of the function).
     fn extern_call(&mut self, def: DefId) -> Gen<FnAbi> {
         let sig = self.cx.typed.fns.get(&def).ok_or("a call of a function without signature")?.clone();
@@ -212,7 +212,7 @@ impl Ll<'_, '_> {
             self.module.declare(&symbol, callee_of(&abi));
             return Ok(abi);
         }
-        // the adapter calls the private C name, which the C backend has declared
+        // the adapter calls the private C name, which the C parts have declared
         let adapter = format!("oofll_c_{}", def.0);
         let call = |args: &str| format!("{c_name}({args})");
         self.define_call_adapter(&adapter, sig.result, &params, None, call);

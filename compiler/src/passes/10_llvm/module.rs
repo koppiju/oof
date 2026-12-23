@@ -120,7 +120,7 @@ impl Module {
     }
 
     /// The text of the module split into `count` modules (at least one): the functions are distributed in
-    /// contiguous runs of about equal size (as the C backend splits its units, `codegen::partition`); every part
+    /// contiguous runs of about equal size (as the C parts are split into units, `codegen::partition`); every part
     /// declares what it uses of the C parts and the functions defined in the other parts.
     pub(crate) fn parts(&self, count: usize) -> Vec<String> {
         let sizes: Vec<usize> = self.functions.iter().map(|f| f.text.len()).collect();

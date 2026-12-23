@@ -1,4 +1,4 @@
-//! Variables stored as roots (the C backend's `_N_r`, `headers.rs`): their storage, their metadata when their
+//! Variables stored as roots (`codegen::headers`): their storage, their metadata when their
 //! storage starts and ends, and the stack check of a function.
 
 use super::FnLl;
@@ -64,8 +64,7 @@ impl Ll<'_, '_> {
         frame_storage(self.cx.headers.metadata(), layout).0.size
     }
 
-    /// Takes the storage of the local `l` out of the exposed objects when it ends, if the program exposes any
-    /// (the C backend's `forget_frame`).
+    /// Takes the storage of the local `l` out of the exposed objects when it ends, if the program exposes any.
     pub(crate) fn forget_frame(&mut self, f: &mut FnLl, l: Local) {
         if !(self.cx.exposes && self.cx.headers.metadata() == Metadata::Header) || !f.frames.contains_key(&l) {
             return;

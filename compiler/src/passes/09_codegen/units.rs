@@ -1,27 +1,18 @@
-//! The translation units of the generated C code.
+//! The translation units of the C parts of a program.
 //!
 //! Code generation produces a [`CProgram`]: the declarations every unit needs (prelude, types, prototypes), the
-//! global data, the functions (glue and bodies, in emission order) and the entry part (initialization of the
-//! globals, the C `main`, the table of error trace sites). A build turns it into [`CSources`]:
-//!
-//! - **one unit** ([`CProgram::single_unit`]): everything in one file, all program symbols with internal linkage
-//!   ([`INTERNAL`] is `static`), so that the C compiler may inline any function and drop the ones it inlined
-//!   everywhere;
-//! - **several units** ([`CProgram::split`]): the declarations go into a shared header ([`HEADER_FILE`]) that every
-//!   unit includes; unit 0 holds the definitions of the data and the entry part; the functions are distributed
-//!   over all units in emission order, in contiguous runs of about equal size ([`partition`]). The program symbols
-//!   are external but hidden ([`INTERNAL`] is `visibility("hidden")`): they link across the units, never with a
-//!   library. The units are compiled at the same time.
-//!
-//! The text of a function does not depend on the choice: its linkage is the macro [`INTERNAL`], defined at the top
-//! of the (shared) declarations. Splitting costs only the inlining across units, so a build splits only when the C
-//! code is large and the build does not optimize for speed (`release`, [`unit_count`]).
+//! global data, the glue functions (in emission order) and the entry part (initialization of the globals, the C
+//! `main`, the table of error trace sites). A build turns it into [`CSources`] ([`CProgram::sources`]): the
+//! declarations go into a header ([`HEADER_FILE`]) that every unit includes, and that the bridge of the LLVM backend
+//! includes as well; unit 0 holds the definitions of the data and the entry part; the functions are distributed over
+//! all units in emission order, in contiguous runs of about equal size ([`partition`]). The program symbols are
+//! external but hidden ([`INTERNAL`] is `visibility("hidden")`): they link across the units and with the IR, never
+//! with a library. The units are compiled at the same time; a build splits the code only when it is large and the
+//! build does not optimize for speed (`release`, [`unit_count`]).
 
 use std::fmt::Write as _;
 
-use crate::datastructures::types::def::DefId;
-
-/// The macro that gives a program symbol its linkage: internal (`static`) in one unit, hidden in several.
+/// The macro that gives a program symbol its linkage: hidden, so that it links within the program only.
 pub(crate) const INTERNAL: &str = "OOF_INTERNAL";
 
 /// The file name of the header shared by the units of a split program.
@@ -84,22 +75,6 @@ impl DataDef {
     }
 }
 
-/// The definition of a function of the generated code: a glue function (or another function the generated code
-/// needs), or the function of a MIR body.
-#[derive(Debug, Clone)]
-pub(crate) struct CFunction {
-    /// the function whose MIR body this is the C code of (`None` for glue)
-    pub(crate) body: Option<DefId>,
-    pub(crate) text: String,
-}
-
-impl CFunction {
-    /// A glue function (or another function the generated code needs) with the definition `text`.
-    pub(crate) fn glue(text: String) -> CFunction {
-        CFunction { body: None, text }
-    }
-}
-
 /// The C code of a program, in the parts a build distributes over translation units.
 #[derive(Debug, Clone, Default)]
 pub struct CProgram {
@@ -111,30 +86,25 @@ pub struct CProgram {
     pub(crate) declarations: String,
     /// the global data: globals, instrumentation sites, string literals, tables
     pub(crate) data: Vec<DataDef>,
-    /// the definitions of the glue and of the functions, in emission order
-    pub(crate) functions: Vec<CFunction>,
+    /// the definitions of the glue functions (and of other functions the C parts need), in emission order
+    pub(crate) functions: Vec<String>,
     /// what only the entry of the program uses: the initialization and destruction of the globals, the C `main`, the
     /// table of error trace sites
     pub(crate) entry: String,
 }
 
-/// The C sources of a program: a header shared by the units if there are several, and the units, unit 0 first.
+/// The C sources of a program: the header the units share, and the units, unit 0 first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CSources {
-    /// the text of [`HEADER_FILE`] (`None` for one unit)
-    pub header: Option<String>,
+    /// the text of [`HEADER_FILE`]
+    pub header: String,
     pub units: Vec<String>,
 }
 
 impl CSources {
-    /// The program in the one unit `c_source`.
-    pub fn single(c_source: String) -> CSources {
-        CSources { header: None, units: vec![c_source] }
-    }
-
     /// Whether any of the files contains `text`.
     pub fn contains(&self, text: &str) -> bool {
-        self.header.iter().chain(&self.units).any(|s| s.contains(text))
+        std::iter::once(&self.header).chain(&self.units).any(|s| s.contains(text))
     }
 }
 
@@ -142,62 +112,34 @@ impl CProgram {
     /// The size of the C code in bytes (in one unit, about).
     pub fn size(&self) -> usize {
         let data: usize = self.data.iter().map(|d| d.definition().len()).sum();
-        let functions: usize = self.functions.iter().map(|f| f.text.len()).sum();
+        let functions: usize = self.functions.iter().map(String::len).sum();
         self.runtime.len() + self.helpers.len() + self.declarations.len() + data + functions + self.entry.len()
     }
 
-    /// The sources of the program in `count` units (one unit if `count` is at most 1).
+    /// The sources of the program in `count` units (at least one) and the header they share.
     pub fn sources(&self, count: usize) -> CSources {
-        match count {
-            0 | 1 => CSources::single(self.single_unit()),
-            _ => self.split(count),
-        }
-    }
-
-    /// The program in one translation unit.
-    pub fn single_unit(&self) -> String {
-        let mut out = self.shared_part("static");
-        out.push_str("\n/* data */\n");
-        out.extend(self.data.iter().map(DataDef::definition));
-        out.push('\n');
-        for function in &self.functions {
-            out.push_str(&function.text);
-        }
-        out.push_str(&self.entry);
-        out
-    }
-
-    /// The sources of the program without the functions of the MIR bodies, which another backend defines (the
-    /// LLVM backend, `passes::llvm`): the shared header and `count` units (at least one), with the program's symbols
-    /// linked as in a split program (hidden, not `static`), so that the other backend's object links with them.
-    pub fn without_bodies(&self, count: usize) -> CSources {
-        let glue = self.functions.iter().filter(|f| f.body.is_none()).cloned().collect();
-        CProgram { functions: glue, ..self.clone() }.split(count.max(1))
-    }
-
-    /// The program in `count` units and the header they share.
-    fn split(&self, count: usize) -> CSources {
-        let mut header = self.shared_part("__attribute__((visibility(\"hidden\")))");
+        let count = count.max(1);
+        let mut header = self.shared_part();
         header.push_str("\n/* data */\n");
         header.extend(self.data.iter().map(DataDef::declaration));
         let mut units: Vec<String> =
             (0..count).map(|k| format!("/* generated by oofc: unit {k} of {count} */\n#include \"{HEADER_FILE}\"\n\n")).collect();
         units[0].extend(self.data.iter().map(DataDef::definition));
         let data_size = units[0].len();
-        let sizes: Vec<usize> = self.functions.iter().map(|f| f.text.len()).collect();
+        let sizes: Vec<usize> = self.functions.iter().map(String::len).collect();
         for (function, unit) in self.functions.iter().zip(partition(&sizes, data_size + self.entry.len(), count)) {
-            units[unit].push_str(&function.text);
+            units[unit].push_str(function);
         }
         units[0].push_str(&self.entry);
-        CSources { header: Some(header), units }
+        CSources { header, units }
     }
 
-    /// The part every unit starts with, with program symbols linked by `linkage` ([`INTERNAL`]).
-    fn shared_part(&self, linkage: &str) -> String {
+    /// The part every unit starts with.
+    fn shared_part(&self) -> String {
         let mut out = String::from("/* generated by oofc */\n");
         out.push_str(&self.runtime);
         let _ = writeln!(out, "/* the linkage of the program's functions and data */");
-        let _ = writeln!(out, "#define {INTERNAL} {linkage}\n");
+        let _ = writeln!(out, "#define {INTERNAL} __attribute__((visibility(\"hidden\")))\n");
         out.push_str(&self.helpers);
         out.push_str(&self.declarations);
         out
@@ -263,29 +205,28 @@ mod tests {
                 DataDef::internal("const oofrt_site oof_site_0".into(), Some("{0}".into())),
                 DataDef { decl: "const size_t oof_stack_ctx_1".into(), init: Some("0".into()), linkage: DataLinkage::Weak },
             ],
-            functions: vec![
-                CFunction { body: Some(DefId(1)), text: "OOF_INTERNAL void oof_f_1(void) {}\n".into() },
-                CFunction::glue("OOF_INTERNAL void oof_f_2(void) {}\n".into()),
-            ],
+            functions: vec!["OOF_INTERNAL void oof_f_1(void) {}\n".into(), "OOF_INTERNAL void oof_f_2(void) {}\n".into()],
             entry: "int main(void) { oof_f_1(); return 0; }\n".into(),
         }
     }
 
     #[test]
-    fn one_unit_links_the_program_symbols_internally() {
-        let c = program().single_unit();
-        assert!(c.contains("#define OOF_INTERNAL static\n"), "{c}");
+    fn one_unit_includes_the_header_and_holds_everything() {
+        let sources = program().sources(1);
+        assert!(sources.header.contains("#define OOF_INTERNAL __attribute__((visibility(\"hidden\")))\n"), "{}", sources.header);
+        assert!(sources.header.contains("extern const size_t oof_stack_ctx_1;\n"), "{}", sources.header);
+        assert_eq!(sources.units.len(), 1);
+        let c = &sources.units[0];
         assert!(c.contains("OOF_INTERNAL const oofrt_site oof_site_0 = {0};\n"), "{c}");
         assert!(c.contains("__attribute__((weak)) const size_t oof_stack_ctx_1 = 0;\n"), "{c}");
         assert!(c.find("oof_site_0 = ").unwrap() < c.find("void oof_f_1(void) {}").unwrap(), "data before the code: {c}");
         assert!(c.ends_with("int main(void) { oof_f_1(); return 0; }\n"), "{c}");
-        assert_eq!(program().sources(1), CSources::single(c));
     }
 
     #[test]
     fn split_units_share_a_header_with_the_declarations() {
         let sources = program().sources(2);
-        let header = sources.header.as_deref().expect("a header");
+        let header = &sources.header;
         assert!(header.contains("#define OOF_INTERNAL __attribute__((visibility(\"hidden\")))\n"), "{header}");
         assert!(header.contains("extern OOF_INTERNAL const oofrt_site oof_site_0;\n"), "{header}");
         assert!(header.contains("extern const size_t oof_stack_ctx_1;\n"), "{header}");
@@ -299,17 +240,6 @@ mod tests {
         assert!(!second.contains("oof_site_0 =") && !second.contains("main"), "{second}");
         let defined = |f: &str| sources.units.iter().filter(|u| u.contains(&format!("void {f}(void) {{}}"))).count();
         assert_eq!((defined("oof_f_1"), defined("oof_f_2")), (1, 1), "each function is defined once");
-    }
-
-    #[test]
-    fn without_bodies_keeps_the_glue_and_links_like_a_split_program() {
-        let sources = program().without_bodies(1);
-        let header = sources.header.as_deref().expect("a header");
-        assert!(header.contains("#define OOF_INTERNAL __attribute__((visibility(\"hidden\")))\n"), "{header}");
-        assert_eq!(sources.units.len(), 1);
-        let unit = &sources.units[0];
-        assert!(!unit.contains("void oof_f_1(void) {}"), "the body is left to the other backend: {unit}");
-        assert!(unit.contains("void oof_f_2(void) {}") && unit.contains("int main(void)"), "{unit}");
     }
 
     #[test]

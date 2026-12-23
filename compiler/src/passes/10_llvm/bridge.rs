@@ -4,8 +4,8 @@
 //!
 //! - *runtime wrappers* `oofll_rt_<name>`: the runtime's functions and inline functions with a C signature of
 //!   scalars and pointers only, callable from IR ([`RUNTIME`]);
-//! - *helpers* `oofll_h_<n>`: functions whose body is a statement the C backend generates for a type (the counting
-//!   of a link, the walk of an ownership check), so that the IR runs exactly the C backend's operation;
+//! - *helpers* `oofll_h_<n>`: functions whose body is a statement the C parts generate for a type (the counting of
+//!   a link, the walk of an ownership check), so that the IR runs exactly the operation of the glue;
 //! - *adapters*: the C-ABI entry points of IR functions that take or return aggregates (`abi.rs`), and the calls of
 //!   C functions with aggregates from IR;
 //! - the checks of the layouts the IR relies on (`layout.rs`).
@@ -80,8 +80,8 @@ const RUNTIME: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// The linkage of the functions of the bridge that the IR calls: inlined wherever they are called, like the code the
-/// C backend generates in place (an out-of-line copy remains, which nothing calls).
+/// The linkage of the functions of the bridge that the IR calls: inlined wherever they are called (an out-of-line
+/// copy remains, which nothing calls).
 pub(crate) const INLINE: &str = "OOF_INTERNAL __attribute__((always_inline))";
 
 /// The runtime functions that do not return.

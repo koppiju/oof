@@ -1,13 +1,16 @@
-//! C code generation (pass 9): translates MIR bodies into C11 code that is compiled together with the runtime
-//! `oofrt` (`src/runtime/`), in one translation unit or, for a large program, in several (`units.rs`).
+//! The C parts of a program (pass 9): everything but the code of the MIR bodies, which the LLVM backend generates
+//! (`passes::llvm`), as C11 code that is compiled together with the runtime `oofrt` (`src/runtime/`), in one
+//! translation unit or, for a large program, in several (`units.rs`): the type definitions, the glue (destruction,
+//! ownership walks, retains, isolation), the global data and the entry. The C representation of the values defines
+//! their layout, which the IR computes (`passes::llvm::layout`).
 //!
 //! **Input:** the program, its types and the MIR bodies after hybrid borrow checking (pass 7): the runtime
 //! operations that remain, the decisions recorded in the bodies (`Body::uncounted_roots`: locals that need
 //! no header; `Body::uncounted_links`: link holders whose links are not counted), the header layouts of the heap
 //! root types ([`RootHeaders`]) and the lowering of the ownership checks ([`OwnershipPlan`]).
 //!
-//! **Output:** the C code in parts ([`emit_program`], [`CProgram`]), which a build turns into one or several
-//! translation units ([`CProgram::sources`]); [`build_with_stack_bounds`] compiles it with clang and links it.
+//! **Output:** the C code in parts (`emit_program_with`, [`CProgram`]), which a build turns into translation units
+//! ([`CProgram::sources`]) and compiles together with the IR ([`build_with_foreign`]).
 //!
 //! Representation of oof values in C:
 //!
@@ -34,17 +37,18 @@
 //! | other `?T` | `struct oof_T_<ty> { bool some; T val; }` |
 //!
 //! Locals that are the root of a place that is linked (or inspected by a runtime operation) are stored
-//! together with a full header (`struct { oofrt_frame_header h; T v; } _N_r`), so that links to them can be
-//! counted like links into heap roots (book: `hbc/runtime-checks.md`, "Metadata").
+//! together with a full header (`Cx::headered_locals`), so that links to them can be counted like links into heap
+//! roots (book: `hbc/runtime-checks.md`, "Metadata").
 //!
-//! **Phases** (see `Cx::run`): the program's own functions (prototype and body), globals and their
-//! initialization; then the glue functions and type definitions requested on the way (`Cx::drain`) and the library
-//! functions and generic instances the emitted code names, until nothing is pending; then `main`. Library functions
-//! that nothing names are not emitted. The sections go into a [`CProgram`] (declarations, data, functions, entry).
+//! **Phases** (see `Cx::generate`): the program's own functions (prototype, and body by the backend, `Bodies`),
+//! globals and their initialization; then the glue functions and type definitions requested on the way and the
+//! library functions and generic instances the generated code names, until nothing is pending; then `main`. Library
+//! functions that nothing names are not generated. The sections go into a [`CProgram`] (declarations, data,
+//! functions, entry).
 //!
 //! **Files:**
-//! - `body.rs`: C code of MIR bodies, with the sub-modules in `body/`: `places`, `operands`, `rvalues`,
-//!   `arith`, `runtime_ops`, `terminators` and `intrinsics`,
+//! - `body.rs`: what the C parts know about MIR bodies (the locals stored as roots, the C expressions of places
+//!   and constants that the bridge of the LLVM backend uses), with the sub-modules in `body/`,
 //! - `types.rs`: C types and type definitions,
 //! - `destruction.rs`: destroy glue and the glue of the destruction-group phases,
 //! - `work_list.rs`: the phase glue of recursive types, which defers nested values to the runtime work list,
@@ -60,9 +64,10 @@
 //! - `glue.rs`: the traversal of the parts of a value shared by the glue functions,
 //! - `symbols.rs`: function names and prototypes, string literals, instrumentation sites, source locations,
 //! - `traces.rs`: the sites of error traces and their table,
-//! - `stack_usage.rs`: the stack bounds of the generated code (frame sizes and calls reported by the C compiler),
+//! - `stack_usage.rs`: the stack bounds of the program (frame sizes and calls reported by clang),
 //! - `units.rs`: the translation units: one, or several with a shared header (linkage, partition),
-//! - `c_compiler.rs`: compiling the C code and the runtime into an executable, with the stack bounds linked in,
+//! - `c_compiler.rs`: compiling the C parts and the runtime and linking them with the IR into an executable, with the
+//!   stack bounds linked in,
 //! - `clang.rs`: compiling with clang and reading the frames and calls of the compiled functions.
 
 mod body;
@@ -104,7 +109,7 @@ use crate::passes::mir_build::{TyCx, viewed_globals};
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 
-pub use self::c_compiler::{Foreign, ForeignBuild, build_with_foreign, build_with_stack_bounds};
+pub use self::c_compiler::{Foreign, ForeignBuild, build_with_foreign};
 pub(crate) use self::body::c_spec;
 pub(crate) use self::destruction::{Phase, avail_bit};
 pub(crate) use self::link_repr::EMPTY_BUFFER;
@@ -113,7 +118,6 @@ pub(crate) use self::symbols::{AVAIL_PARAM, ORIGINAL_PARAM, UNPACKED_PARAM, c_st
 pub(crate) use self::types::OptRepr;
 pub use self::units::{CProgram, CSources, UNITS_VAR, optimizes_across_functions, unit_count};
 pub(crate) use self::units::partition;
-pub(crate) use self::units::CFunction;
 use self::units::DataDef;
 
 /// What the generated code adds to the program for diagnosing failures at run time.
@@ -125,41 +129,38 @@ pub struct Diagnostics<'s> {
     pub error_traces: bool,
 }
 
-/// The C code of the program in parts, to be put into one or several translation units ([`CProgram::sources`]), with
-/// the ownership checks lowered as `ownership` says, the heap roots laid out as `headers` says, the back links of
-/// `mirrors` found through their mirrors, and the stack checks and the error traces `diagnostics` asks for.
-pub fn emit_program(
-    program: &Program,
-    typed: &Typed,
-    bodies: &FxHashMap<DefId, mir::Body>,
-    ownership: &OwnershipPlan,
-    headers: &RootHeaders,
-    mirrors: &MirrorPlan,
-    diagnostics: Diagnostics,
-) -> CProgram {
-    emit_program_with(program, typed, bodies, (ownership, headers, mirrors), diagnostics, &[], |_, _| ()).0
+/// The code generator of the function bodies (`passes::llvm`). [`emit_program_with`] hands it every body the program
+/// needs, once, in the order they are found; the functions, glue, data and types its code names it requests from the
+/// context, which generates the C parts for them.
+pub(crate) trait Bodies<'a> {
+    /// Translates `body`.
+    fn translate(&mut self, cx: &mut Cx<'a>, body: &'a mir::Body);
+
+    /// Called once every body is translated, before the C parts are assembled: may request type definitions (not
+    /// functions or glue).
+    fn finish(&mut self, cx: &mut Cx<'a>);
 }
 
-/// Like [`emit_program`], where another code generator (`passes::llvm`) translates the bodies as well: `backend` runs
-/// on the context after the C code of all functions has been generated (it is given them), before the C program is
-/// assembled, so that the glue, data and type definitions it requests become part of it. With `probes`, the entry is
-/// the C `main` of the test runs of preconditions instead of the program's own, which runs the functions `probes`
-/// (by their index) for the inputs on its command line (`probe_main.rs`; every probe is a function of the program
-/// with a body and integer parameters only).
-pub(crate) fn emit_program_with<'a, R>(
+/// The C parts of the program whose bodies `backend` translates: the type definitions, the glue, the global data
+/// and the entry, with the stack checks and the error traces `diagnostics` asks for. With `probes`, the entry is the
+/// C `main` of the test runs of preconditions instead of the program's own, which runs the functions `probes` (by
+/// their index) for the inputs on its command line (`probe_main.rs`; every probe is a function of the program with a
+/// body and integer parameters only).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_program_with<'a>(
     program: &'a Program,
     typed: &'a Typed,
     bodies: &'a FxHashMap<DefId, mir::Body>,
     plans: (&'a OwnershipPlan, &'a RootHeaders, &'a MirrorPlan),
     diagnostics: Diagnostics,
     probes: &[DefId],
-    backend: impl FnOnce(&mut Cx<'a>, &[CFunction]) -> R,
-) -> (CProgram, R) {
+    backend: &mut impl Bodies<'a>,
+) -> CProgram {
     let mut cx = Cx::prepared(program, typed, bodies, plans, diagnostics);
     cx.probes = probes.to_vec();
-    let generated = cx.generate();
-    let result = backend(&mut cx, &generated.functions);
-    (cx.assemble(generated), result)
+    let entry = cx.generate(backend);
+    backend.finish(&mut cx);
+    cx.assemble(entry)
 }
 
 /// Whether `body` converts a link to a raw pointer whose target it records (`RtOpKind::Expose`).
@@ -167,13 +168,6 @@ fn exposes(body: &mir::Body) -> bool {
     body.blocks.iter().flat_map(|b| &b.statements).any(|st| {
         matches!(&st.kind, mir::StatementKind::Rt(op) if matches!(op.kind, mir::RtOpKind::Expose { .. }))
     })
-}
-
-/// The functions and the entry part of a program, generated but not assembled into a [`CProgram`] yet
-/// ([`Cx::generate`]).
-pub(crate) struct Generated {
-    pub(crate) functions: Vec<CFunction>,
-    entry: String,
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -371,10 +365,9 @@ impl<'a> Cx<'a> {
         TyCx::new(self.program, self.typed)
     }
 
-    /// Generates the functions of the program (its own, the library functions and instances they name, the glue
-    /// they request) and its entry part. Another backend may generate code for the same bodies between this and
-    /// [`Cx::assemble`] (`passes::llvm`), requesting more glue, data and type definitions.
-    pub(crate) fn generate(&mut self) -> Generated {
+    /// Has `backend` translate the functions of the program (its own, the library functions and instances they
+    /// name) and generates the glue they request and the entry part, which it returns.
+    fn generate(&mut self, backend: &mut impl Bodies<'a>) -> String {
         self.shared = shared_types(&self.tcx(), self.bodies);
         let mut owners: Vec<DefId> = self.bodies.keys().copied().collect();
         owners.sort();
@@ -383,11 +376,10 @@ impl<'a> Cx<'a> {
         // the program's own functions are emitted; library functions and instances only where they are named
         owners.retain(|d| !self.prunable(*d));
 
-        let mut functions = Vec::new();
-        self.emit_functions(owners, &mut functions);
+        self.translate(owners, backend);
         let mut entry = self.globals_and_lifecycle();
         // glue may define more types, request more glue and name more functions
-        self.emit_pending(&mut functions);
+        self.emit_pending(backend);
 
         // a program built for testing may have no `main`
         let has_main = self.typed.main.is_some() || !self.typed.tests.is_empty();
@@ -399,15 +391,15 @@ impl<'a> Cx<'a> {
             };
             entry.push_str(&main);
             // the hooks and what they call
-            self.emit_pending(&mut functions);
+            self.emit_pending(backend);
         }
-        Generated { functions, entry }
+        entry
     }
 
-    /// The C program of the generated parts, with the glue and type definitions requested since then.
-    pub(crate) fn assemble(&mut self, generated: Generated) -> CProgram {
-        let Generated { mut functions, mut entry } = generated;
-        self.emit_pending(&mut functions);
+    /// The C program of the generated parts and the entry `entry`, with the type definitions requested since then.
+    fn assemble(&mut self, mut entry: String) -> CProgram {
+        self.drain();
+        assert!(self.referenced.is_subset(&self.emitted), "a function named after the bodies were translated");
         entry.push_str(&self.trace_table());
 
         let mut runtime = String::new();
@@ -424,16 +416,16 @@ impl<'a> Cx<'a> {
             "\n/* forward declarations */\n{}\n/* types */\n{}\n/* glue */\n{}\n/* functions */\n{}",
             self.fwd, self.defs, self.glue_protos, self.fn_protos
         );
-        let mut glue: Vec<CFunction> = self.glue_defs.drain(..).map(CFunction::glue).collect();
-        glue.append(&mut functions);
-        CProgram { runtime, helpers, declarations, data: std::mem::take(&mut self.data), functions: glue, entry }
+        let functions = std::mem::take(&mut self.glue_defs);
+        CProgram { runtime, helpers, declarations, data: std::mem::take(&mut self.data), functions, entry }
     }
 
-    /// Emits pending glue and type definitions and the functions they name into `functions`, until nothing is left.
-    fn emit_pending(&mut self, functions: &mut Vec<CFunction>) {
+    /// Generates pending glue and type definitions and has `backend` translate the functions they name, until
+    /// nothing is left.
+    fn emit_pending(&mut self, backend: &mut impl Bodies<'a>) {
         loop {
             self.drain();
-            if !self.emit_referenced(functions) {
+            if !self.translate_referenced(backend) {
                 break;
             }
         }
@@ -460,26 +452,26 @@ impl<'a> Cx<'a> {
         (def.0 as usize) >= self.program.defs.len() || self.program.module(self.program.def(def).module).is_library()
     }
 
-    /// Emits the prototypes and bodies of `defs` (those not emitted yet) into `out`. A prototype goes to the
-    /// prototype section, so that bodies may call each other in any order (and live in different units).
-    fn emit_functions(&mut self, defs: Vec<DefId>, out: &mut Vec<CFunction>) {
+    /// Has `backend` translate the bodies of `defs` (those not translated yet) and declares them in C, so that the C
+    /// parts may call them.
+    fn translate(&mut self, defs: Vec<DefId>, backend: &mut impl Bodies<'a>) {
+        let bodies = self.bodies;
         for def in defs {
             if !self.emitted.insert(def) {
                 continue;
             }
-            let body = &self.bodies[&def];
+            let body = &bodies[&def];
             if self.protos_done.insert(def) {
                 let proto = self.body_prototype(body);
                 let _ = writeln!(self.fn_protos, "{proto};");
             }
-            let mut text = self.gen_body(body);
-            text.push('\n');
-            out.push(CFunction { body: Some(def), text });
+            backend.translate(self, body);
         }
     }
 
-    /// Emits the functions named so far but not emitted yet, until all named ones are; whether there were any.
-    fn emit_referenced(&mut self, out: &mut Vec<CFunction>) -> bool {
+    /// Has `backend` translate the functions named so far but not translated yet, until all named ones are; whether
+    /// there were any.
+    fn translate_referenced(&mut self, backend: &mut impl Bodies<'a>) -> bool {
         let mut any = false;
         loop {
             let mut pending: Vec<DefId> = self.referenced.difference(&self.emitted).copied().collect();
@@ -488,7 +480,7 @@ impl<'a> Cx<'a> {
             }
             pending.sort();
             any = true;
-            self.emit_functions(pending, out);
+            self.translate(pending, backend);
         }
     }
 
@@ -532,28 +524,10 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// Helpers used by the generated code: null-safe header access and saturating float to integer conversions (`as`
-/// casts).
+/// The helper of the C parts for null-safe header access.
 const PRELUDE: &str = r#"static inline oofrt_header *oof_hdr(void *p, unsigned words) {
     return p ? oofrt_header_at(p, words) : NULL;
 }
-#define OOF_SAT(name, T, MIN, MAX) \
-    static inline T oof_sat_##name(double x) { \
-        if (x != x) return 0; \
-        if (x <= (double)(MIN)) return (MIN); \
-        if (x >= (double)(MAX)) return (MAX); \
-        return (T)x; \
-    }
-OOF_SAT(u8, uint8_t, 0, UINT8_MAX)
-OOF_SAT(u16, uint16_t, 0, UINT16_MAX)
-OOF_SAT(u32, uint32_t, 0, UINT32_MAX)
-OOF_SAT(u64, uint64_t, 0, UINT64_MAX)
-OOF_SAT(usize, uint64_t, 0, UINT64_MAX)
-OOF_SAT(i8, int8_t, INT8_MIN, INT8_MAX)
-OOF_SAT(i16, int16_t, INT16_MIN, INT16_MAX)
-OOF_SAT(i32, int32_t, INT32_MIN, INT32_MAX)
-OOF_SAT(i64, int64_t, INT64_MIN, INT64_MAX)
-OOF_SAT(isize, int64_t, INT64_MIN, INT64_MAX)
 "#;
 
 /// The construction of links that carry their root, emitted if the generated code builds one ([`Cx::new_link`]).

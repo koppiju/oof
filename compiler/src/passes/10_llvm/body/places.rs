@@ -1,5 +1,5 @@
-//! Addresses of MIR places and the storage roots (header addresses) they lie in, as the C backend's
-//! `body/places.rs` and `headers.rs` define them.
+//! Addresses of MIR places and the storage roots (header addresses) they lie in, as `codegen::headers` defines
+//! them.
 
 use super::FnLl;
 use crate::datastructures::ir::mir::{Place, Projection};
@@ -24,7 +24,7 @@ pub(crate) enum PlaceTy {
 }
 
 /// The header of the storage root containing a place (`NULL` if it has none), computed when an operation needs it
-/// from what the place was reached through, like the C backend's header expressions.
+/// from what the place was reached through.
 #[derive(Debug, Clone)]
 pub(crate) enum Root {
     Null,
@@ -282,7 +282,7 @@ impl Ll<'_, '_> {
         self.load_member(f, addr, ty, "ptr", Scalar::Ptr)
     }
 
-    /// The root of the object the owner stored at `owner` points to (the C backend's `object_root`).
+    /// The root of the object the owner stored at `owner` points to (`Cx::object_root`).
     pub(crate) fn object_root(&self, target: TyId, owner: Value) -> Root {
         match self.cx.headers.object(target).words() {
             0 => Root::Null,

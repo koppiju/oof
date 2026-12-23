@@ -1,6 +1,5 @@
 //! Runtime operations of hybrid borrow checking and destruction groups: the runtime calls with their site records,
-//! exactly as the C backend makes them (`codegen::body::runtime_ops`). Operations whose C code the C backend
-//! generates per type (counting the links stored in a value, the walks of the ownership checks) run that code in a
+//! as the report describes them. Operations whose C code the C parts generate per type (counting the links stored in a value, the walks of the ownership checks) run that code in a
 //! helper of the bridge.
 
 use super::{FnLl, PlaceLl, PlaceTy};
@@ -30,7 +29,7 @@ enum Member {
 const SITE_BYTES: u64 = 64;
 
 impl Ll<'_, '_> {
-    /// The site record `site` of the C backend's data, as a pointer.
+    /// The site record `site` of the C parts' data, as a pointer.
     fn site_value(&mut self, site: &str) -> Value {
         Value::ptr(self.module.data(site, false))
     }
@@ -331,7 +330,7 @@ impl Ll<'_, '_> {
     }
 
     /// Applies the ownership walk `walk` to the owners stored in the value of type `ty` at `addr`, with the header
-    /// `h` and the site `site`, in a helper running the C backend's walk.
+    /// `h` and the site `site`, in a helper running the walk of the glue.
     fn owner_walk(&mut self, f: &mut FnLl, walk: OwnerWalk, ty: TyId, addr: &Value, h: &Value, site: &Value) {
         let code = self.cx.owner_walk(walk, ty, "p", "h", "site");
         if code.trim().is_empty() {
