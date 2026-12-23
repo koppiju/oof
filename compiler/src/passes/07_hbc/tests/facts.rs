@@ -445,3 +445,58 @@ fn a_write_to_a_linked_variable_ends_the_none_facts_behind_links() {
         assert_eq!(overwrite_checks(&run(&store_through_link(write)), "main", "p.f"), 1, "{write}");
     }
 }
+
+/// Predicates on an optional behind a link: `empty` and `full` say whether it is `none`, `lying` says so without
+/// looking, `refilling` fills it after the test, `moving` and `turning` test another optional than the one they
+/// were given (`turning` through its own parameter).
+const PREDICATES: &str = "u1 empty(&?*mut Node s) { if some(_x) = &*s { false } else { true } }\n\
+                          u1 full(&?*mut Node s) { if some(_x) = &*s { return true }\n false }\n\
+                          u1 lying(&?*mut Node s) { if some(x) = &*s { x.v > 0 } else { true } }\n\
+                          u1 refilling(&mut ?*mut Node s) { if some(_x) = &*s { return false }\n \
+                          *s = some(leaf(3))\n true }\n\
+                          u1 moving(&?*mut Node s, &?*mut Node other) { mut &?*mut Node t = s\n t = other\n \
+                          if some(_x) = &*t { false } else { true } }\n\
+                          u1 turning(mut &?*mut Node s, &?*mut Node other) { s = other\n \
+                          if some(_x) = &*s { false } else { true } }\n";
+
+/// [`owned_slot`] and [`linked_slot`] with the store guarded by `test` instead of a `some(..)` test.
+fn tested_slots(test: &str) -> [String; 2] {
+    let guard = |src: String, exit: &str, field: &str| {
+        let unguarded = src.replace("if some(_c) = &n.left { return n }\n \n n.left", "n.left");
+        let unguarded = unguarded.replace("if some(_h) = &s.head { return }\n \n s.head", "s.head");
+        let store = format!("{field} = some(leaf(1))");
+        assert!(unguarded.contains(&store) && !unguarded.contains(exit), "{unguarded}");
+        format!("{PREDICATES}{}", unguarded.replace(&store, &format!("if {test} {{ {store} }}")))
+    };
+    [guard(owned_slot(""), "return n }", "n.left"), guard(linked_slot(""), "return }", "s.head")]
+}
+
+/// A function that returns a `u1` constant only where an optional behind its link parameter is `none` tells its
+/// callers so: the branch on its result knows the optional the argument points to.
+#[test]
+fn a_predicate_on_a_link_parameter_makes_its_target_none() {
+    for (test, field) in [("empty(&n.left)", "n.left"), ("empty(&s.head)", "s.head")] {
+        let [owned, linked] = tested_slots(test);
+        let src = if field == "n.left" { owned } else { linked };
+        assert_eq!(slot_checks(&src, field), (0, 1), "{test}");
+    }
+    // the result may be the other constant: the `else` branch knows the optional
+    let [owned, _] = tested_slots("full(&n.left)");
+    let negated = owned.replace("if full(&n.left) { n.left = some(leaf(1)) }", "if full(&n.left) { } else { n.left = some(leaf(1)) }");
+    assert_eq!(slot_checks(&negated, "n.left"), (0, 1), "{negated}");
+}
+
+/// No such fact from a function that returns the value on a path where the optional may hold something, that
+/// writes the optional after testing it, or that tests another optional than its argument's; nor for the wrong
+/// branch of the result.
+#[test]
+fn a_predicate_that_does_not_show_none_proves_nothing() {
+    for test in ["lying(&n.left)", "refilling(&mut n.left)", "moving(&n.left, slot)", "turning(&n.left, slot)", "full(&n.left)"] {
+        let [owned, _] = tested_slots(test);
+        assert_eq!(slot_checks(&owned, "n.left").0, 1, "{test}");
+    }
+    // a write between the call and the branch ends the fact
+    let [owned, _] = tested_slots("empty(&n.left)");
+    let written = owned.replace("if empty(&n.left) {", "e := empty(&n.left)\n graft(&mut *n, leaf(3))\n if e {");
+    assert_eq!(slot_checks(&written, "n.left").0, 1, "{written}");
+}

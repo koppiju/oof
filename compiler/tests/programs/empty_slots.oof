@@ -4,14 +4,19 @@
 // and calls that cannot reach it by type, so overwriting it destroys nothing and needs no lifetime check.
 // `rotate_right` empties `y.right` and calls `adopt_left`, which writes only `parent` fields through its link;
 // `insert` empties `n.left` and calls itself, which writes `left` and `right` only in nodes it owns; `push_front`
-// empties `this.head` and then writes `prev` and `next` of nodes and `this.tail`. No lifetime check is left; the two
-// checks of the report are the stack probes of the recursive functions.
+// empties `this.head` and then writes `prev` and `next` of nodes and `this.tail`. `empty` returns `true` only if the
+// optional behind its link is `none`, so `tt` is known to be `none` where `insert` returns the new node. No lifetime
+// check is left; the two checks of the report are the stack probes of the recursive functions.
 use std.io
 
 struct Node(i64 key, u64 prio, ?*mut Node left, ?*mut Node right, ?&mut Node parent)
 
 u64 prio(&?*mut Node s) {
     if some(x) = &*s { x.prio } else { 0 }
+}
+
+u1 empty(&?*mut Node s) {
+    if some(_x) = &*s { false } else { true }
 }
 
 u0 adopt_left(&mut Node n) {
@@ -48,7 +53,7 @@ u0 adopt_right(&mut Node n) {
 
 *mut Node insert(?*mut Node t, i64 key, u64 p) {
     ?*mut Node tt = t
-    if some(_x) = &tt { } else {
+    if empty(&tt) {
         return new Node(key, p, none, none, none)
     }
     mut n := tt?!
