@@ -136,7 +136,10 @@ impl<'a> Mono<'a> {
     /// Rewrites the signatures and bodies of the concrete items: they may mention instances of generic types and
     /// call generic functions.
     fn rewrite_concrete_items(&mut self) {
-        let structs: Vec<DefId> = self.typed.structs.keys().copied().collect();
+        // in the order of the definitions: instances get their ids (and their types theirs) on first use, and the
+        // generated code names them by these ids, so it is the same in every build
+        let mut structs: Vec<DefId> = self.typed.structs.keys().copied().collect();
+        structs.sort();
         for d in structs {
             let mut sig = self.typed.structs[&d].clone();
             for f in &mut sig.fields {
@@ -144,7 +147,8 @@ impl<'a> Mono<'a> {
             }
             self.typed.structs.insert(d, sig);
         }
-        let enums: Vec<DefId> = self.typed.enums.keys().copied().collect();
+        let mut enums: Vec<DefId> = self.typed.enums.keys().copied().collect();
+        enums.sort();
         for d in enums {
             let mut sig = self.typed.enums[&d].clone();
             for v in &mut sig.variants {
@@ -154,7 +158,8 @@ impl<'a> Mono<'a> {
             }
             self.typed.enums.insert(d, sig);
         }
-        let fns: Vec<DefId> = self.typed.fns.keys().copied().filter(|d| !self.deferred.contains_key(d)).collect();
+        let mut fns: Vec<DefId> = self.typed.fns.keys().copied().filter(|d| !self.deferred.contains_key(d)).collect();
+        fns.sort();
         for d in fns {
             self.rewrite_concrete_sig(d);
         }

@@ -186,7 +186,9 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn fn_sigs(&mut self) {
-        let defs: Vec<DefId> = self.fn_items.keys().copied().collect();
+        let mut defs: Vec<DefId> = self.fn_items.keys().copied().collect();
+        // in the order of the definitions: the types are interned in a fixed order
+        defs.sort();
         let mut sets = OverloadSets::new();
         for def in defs {
             let fsig = self.fn_sig(def);
@@ -561,7 +563,9 @@ impl<'p> Checker<'p> {
     /// Enum rules that need all signatures: self-containment, the rules of copy types and of affinity
     /// (`docs/language-reference/src/items/enums.md`).
     pub(super) fn enum_rules(&mut self) {
-        let defs: Vec<DefId> = self.enum_items.keys().copied().collect();
+        let mut defs: Vec<DefId> = self.enum_items.keys().copied().collect();
+        // in the order of the definitions: the types are interned in a fixed order
+        defs.sort();
         for def in defs {
             let (module, _, e) = self.enum_items[&def];
             self.enter_module(module);
@@ -578,7 +582,9 @@ impl<'p> Checker<'p> {
     /// Struct rules that need all signatures: self-containment, the rules of copy types and of affinity, and
     /// `@impl(Clone)` (`docs/language-reference/src/items/structs.md`).
     pub(super) fn struct_rules(&mut self) {
-        let defs: Vec<DefId> = self.struct_items.keys().copied().collect();
+        let mut defs: Vec<DefId> = self.struct_items.keys().copied().collect();
+        // in the order of the definitions: the types are interned in a fixed order
+        defs.sort();
         for def in defs {
             let (module, _, s) = self.struct_items[&def];
             self.enter_module(module);

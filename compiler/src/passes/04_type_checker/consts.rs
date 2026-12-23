@@ -174,7 +174,9 @@ impl<'p> Checker<'p> {
         if self.diags.has_errors() {
             return;
         }
-        let globals: Vec<DefId> = self.static_items.keys().copied().collect();
+        let mut globals: Vec<DefId> = self.static_items.keys().copied().collect();
+        // in the order of the definitions: the types are interned in a fixed order
+        globals.sort();
         for d in globals {
             let range = match self.types.kind(self.static_tys[&d]) {
                 TyKind::Int(it) => it.range(),
