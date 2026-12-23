@@ -6,6 +6,7 @@ use super::{DestructorArgs, Machine, OrFault, ReturnTo};
 use crate::datastructures::ir::mir::{
     BlockId, Callee, Const, Lent, Operand, Place, RETURN_PLACE, Terminator, TerminatorKind,
 };
+use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -68,12 +69,23 @@ impl<'a> Machine<'a> {
                 let fp = self.operand(op, None)?;
                 self.mem.function(Addr(fp.bits())).or_fault(self)?
             }
+            Callee::Intrinsic { kind: kind @ (Intrinsic::Join | Intrinsic::Cancel), .. } => {
+                // a join that waits keeps the call: it runs again on the task's next turn
+                if self.join(*kind == Intrinsic::Cancel, args, return_to.destination)? {
+                    self.goto(return_to.target);
+                }
+                return Ok(());
+            }
             Callee::Intrinsic { kind, site } => {
                 self.intrinsic(*kind, *site, args, return_to.destination)?;
                 self.goto(return_to.target);
                 return Ok(());
             }
-            Callee::Spawn(_) => return Err(self.unsupported("starting a task (`thread::spawn`, executors)")),
+            Callee::Spawn(s) => {
+                self.spawn(s, args, return_to.destination)?;
+                self.goto(return_to.target);
+                return Ok(());
+            }
         };
         if self.typed.implicit_destructor_owner(def).is_some() {
             return Err(self.unsupported("a direct call of an implicit destructor"));
@@ -104,7 +116,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The values of the arguments of a call of `def`, each converted to its parameter's type.
-    fn arguments(&mut self, def: DefId, args: &[Operand]) -> Run<Vec<Val>> {
+    pub(crate) fn arguments(&mut self, def: DefId, args: &[Operand]) -> Run<Vec<Val>> {
         let params = self.param_types(def);
         let mut values = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
@@ -128,7 +140,7 @@ impl<'a> Machine<'a> {
 
     /// Enters `body` with the argument values `args` (the result goes to `return_to`, or for a frame the runtime
     /// started, to [`Machine::returned`]).
-    fn enter(&mut self, body: &'a crate::datastructures::ir::mir::Body, args: Vec<Val>, return_to: Option<ReturnTo<'a>>) -> Run<()> {
+    pub(crate) fn enter(&mut self, body: &'a crate::datastructures::ir::mir::Body, args: Vec<Val>, return_to: Option<ReturnTo<'a>>) -> Run<()> {
         self.push_frame(body, return_to)?;
         for (arg, v) in body.args().zip(args) {
             let ty = body.local(arg).ty;
@@ -172,12 +184,16 @@ impl<'a> Machine<'a> {
         if let Some(f) = self.frames.last_mut() {
             f.destructor = destructor;
         }
-        self.run_until(depth)?;
+        let task = self.current;
+        self.tasks[task].nested += 1;
+        let result = self.run_until(depth);
+        self.tasks[task].nested -= 1;
+        result?;
         Ok(self.returned.take().expect("the frame returned"))
     }
 
-    /// Runs the program: initializes the globals, runs the entry hooks in use and `main`, and destroys the globals.
-    /// Returns the exit status (`main`'s result, 0 for a `main` without one).
+    /// Runs the program: initializes the globals, runs the entry hooks in use and `main` (with the tasks it starts),
+    /// and destroys the globals. Returns the exit status (`main`'s result, 0 for a `main` without one).
     pub(crate) fn run_program(&mut self) -> Run<i32> {
         let Some(main) = self.typed.main else { return Err(Stop::Unsupported("a program without `main`".into())) };
         self.init_globals()?;
@@ -189,7 +205,10 @@ impl<'a> Machine<'a> {
             };
             self.call_nested(hook, args, None)?;
         }
-        let (status, _) = self.call_nested(main, Vec::new(), None)?;
+        let Some(body) = self.bodies.get(&main) else { return Err(Stop::Unsupported("`main` without a body".into())) };
+        self.enter(body, Vec::new(), None)?;
+        self.run_tasks(&|m: &Self| m.tasks[0].state == super::scheduler::TaskState::Done)?;
+        let (status, _) = self.returned.take().expect("`main` returned");
         self.drop_globals()?;
         Ok(match status {
             Val::Scalar(bits) => i32::from(bits as u8),
@@ -200,17 +219,26 @@ impl<'a> Machine<'a> {
     /// Runs the initializers of the globals in their initialization order (`@tls` ones after the others, as the main
     /// thread runs them).
     fn init_globals(&mut self) -> Run<()> {
-        for tls in [false, true] {
-            for def in self.globals_in_order(tls) {
-                if self.typed.static_consts.contains_key(&def) || !self.bodies.contains_key(&def) {
-                    continue;
-                }
-                let (v, _) = self.call_nested(def, Vec::new(), None)?;
-                let ty = self.global_ty(def);
-                if !self.layouts.is_zst(ty) {
-                    let addr = self.global_addr(def)?;
-                    self.write(addr, ty, &v)?;
-                }
+        self.init_globals_of(false)?;
+        self.init_globals_of(true)
+    }
+
+    /// Initializes the `@tls` globals of a task that starts.
+    pub(crate) fn init_tls_globals(&mut self) -> Run<()> {
+        self.init_globals_of(true)
+    }
+
+    /// Runs the initializers of one group of globals: the `@tls` ones (`tls`, of the running task) or the others.
+    fn init_globals_of(&mut self, tls: bool) -> Run<()> {
+        for def in self.globals_in_order(tls) {
+            if self.typed.static_consts.contains_key(&def) || !self.bodies.contains_key(&def) {
+                continue;
+            }
+            let (v, _) = self.call_nested(def, Vec::new(), None)?;
+            let ty = self.global_ty(def);
+            if !self.layouts.is_zst(ty) {
+                let addr = self.global_addr(def)?;
+                self.write(addr, ty, &v)?;
             }
         }
         Ok(())
@@ -218,13 +246,22 @@ impl<'a> Machine<'a> {
 
     /// Destroys the globals in the reverse initialization order (`@tls` ones first).
     fn drop_globals(&mut self) -> Run<()> {
-        for tls in [true, false] {
-            for def in self.globals_in_order(tls).into_iter().rev() {
-                let ty = self.global_ty(def);
-                if self.layouts.cx.needs_drop(ty) {
-                    let addr = self.global_addr(def)?;
-                    self.destroy_value(addr, ty)?;
-                }
+        self.drop_globals_of(true)?;
+        self.drop_globals_of(false)
+    }
+
+    /// Destroys the `@tls` globals of a task that ends.
+    pub(crate) fn drop_tls_globals(&mut self) -> Run<()> {
+        self.drop_globals_of(true)
+    }
+
+    /// Destroys one group of globals in the reverse initialization order.
+    fn drop_globals_of(&mut self, tls: bool) -> Run<()> {
+        for def in self.globals_in_order(tls).into_iter().rev() {
+            let ty = self.global_ty(def);
+            if self.layouts.cx.needs_drop(ty) {
+                let addr = self.global_addr(def)?;
+                self.destroy_value(addr, ty)?;
             }
         }
         Ok(())

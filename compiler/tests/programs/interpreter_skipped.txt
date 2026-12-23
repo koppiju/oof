@@ -1,171 +1,15 @@
 # The programs the interpreter cannot run yet (`tests/interpreter.rs`), with what it lacks; regenerate
 # with `OOF_INTERPRETER_SKIPPED=update cargo test --test interpreter`.
-affine_optional_fields_taken
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-assume_empty_linear_array
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-assume_unlocked_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-bounds_transient_spawn
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 capabilities_accepted
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
+# panic: `oofsal_clock` is not available when interpreting
 check_deep_walks
 # error: stopped after 50,000,000 steps: the program may not terminate
 cix_float_memory_atomic
 # error: not yet supported by the interpreter: the `cix` intrinsic `atomic.cmpxchg` (in `atomics`)
-concurrency_cancel
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_cancel_join
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_cancel_with_check
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_cancel_without_check
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_cancel_without_check_allowed
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_collected_futures
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_context_mixes_link
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_context_returns_link
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_copied_sync_link_joined
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_copy_capture
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `worker`)
-concurrency_deadlock_check
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-concurrency_future_array_conflict
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_future_arrays
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_generic_sync_array
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_generic_sync_lock
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_isolated_list
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_isolated_without_objects
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_isolation_in_callee_fails
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `run`)
-concurrency_isolation_reads_counts
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `peek`)
-concurrency_join_all
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_join_bounded_array
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_join_bounded_cancel
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `run`)
-concurrency_join_bounded_generic
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_join_bounded_panic
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_join_bounded_pool
-# panic: `oofrt_executor_new` is not available when interpreting
-concurrency_join_bounded_result_panics
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_join_bounded_tls_panics
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_joined_by_callee
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_joined_context_static
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_lock_binding_methods
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_lock_contention
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_lock_through_link
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_may_wait_assumed
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-concurrency_multi_lock_through_link
-# error: not yet supported by the interpreter: the runtime operation `A0001` (the distinct-locks check) (in `add`)
-concurrency_nested_joined
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_nested_lock_erased
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `add`)
-concurrency_nested_lock_erased_inner
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_nested_lock_through_links
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_nested_lock_through_links_direct
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_nested_locks
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_not_isolated
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_optional_future
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `start`)
-concurrency_own_view
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_own_view_mixed
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_own_view_nested
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_own_view_owner
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_own_view_pointer
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_parallel_sum
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_predicate_reads_capture
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_readers_link_across
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_readers_only_parent_link
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `run`)
-concurrency_readers_only_writer_after
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_readers_only_writer_mixed
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_readers_overlap
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_readers_overlap_loop
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_sealed_foreign_tail
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_sealed_kept_link
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_sealed_node_left
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_sealed_workers
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `worker`)
-concurrency_shared_read
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_shared_view_owned_objects
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_sync_counter
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 concurrency_sync_destructors_after_check
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
+# error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `kill`)
 concurrency_sync_destructors_after_check_group_links
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_sync_lend
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_sync_local_stashed
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-concurrency_sync_local_static
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_sync_owner_destroyed_while_linked
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_task_link_counted_from_spawn
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_task_link_counted_killer_task
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_task_views
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_tls_globals
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_transfer
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_view_conditional_conflict
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-concurrency_write_conflict
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-context_view_on_open_frame_covers_parameter
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `f`)
+# error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `kill`)
 destroy_chains
 # error: stopped after 50,000,000 steps: the program may not terminate
 destroy_deep_destructors
@@ -180,12 +24,6 @@ destruction_sync_precheck_own_links
 # error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `finish`)
 destructor_facts_raw_ffi_panics
 # panic: foreign code cannot run in the interpreter: `memmove`
-destructor_facts_sync_field_install_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-destructor_facts_sync_global_at_exit
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-destructor_facts_sync_install_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 destructor_facts_sync_object_install_panics
 # error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `main`)
 enum_error_abort
@@ -205,7 +43,7 @@ errors_oof_panic
 errors_trace_abort
 # error: not yet supported by the interpreter: the error trace of a panic (in `main`)
 errors_trace_context
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
+# error: not yet supported by the interpreter: the error trace of a panic (in `main::task#1`)
 errors_trace_enum_sets
 # panic: `oofrt_trace_copy` is not available when interpreting
 errors_trace_raise_sites
@@ -224,8 +62,6 @@ extern_writes_exposed_handle
 # panic: foreign code cannot run in the interpreter: `memset`
 extern_writes_only_exposed_memory
 # panic: foreign code cannot run in the interpreter: `memset`
-field_conditions_kinds
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 float_parse
 # panic: `oofrt_parse_f64` is not available when interpreting
 float_roundtrip
@@ -242,36 +78,12 @@ fs_open_options_default_read
 # panic: `oofsal_open` is not available when interpreting
 fs_permissions
 # panic: `oofsal_open` is not available when interpreting
-future_join
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-global_runtime_initializers
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `SLOTS`)
-global_view_immutable_shared
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-global_view_threads
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-hierlocks_disjoint_writers
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-hierlocks_readers
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-hierlocks_root_write_lock
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-hierlocks_siblings
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `shift`)
-hierlocks_structure
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-hierlocks_writable_root
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-hierlocks_write_inner_part
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 io_bufwriter_finish_error_closes
 # panic: `oofsal_open` is not available when interpreting
 io_try_println_write_error
 # panic: foreign code cannot run in the interpreter: `close`
 known_results_extern
 # panic: foreign code cannot run in the interpreter: `abs`
-lexically_free_task_checked
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 liboof_capabilities
 # panic: `oofsal_clock` is not available when interpreting
 liboof_core
@@ -298,98 +110,20 @@ liboof_sal_net
 # panic: `oofsal_net_socket` is not available when interpreting
 liboof_term
 # panic: `oofrt_term_is_terminal` is not available when interpreting
-linear_global_context_assume
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-linear_global_context_writer
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-linear_globals_emptied
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-linear_types
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 link_converted_to_raw_pointer
 # panic: foreign code cannot run in the interpreter: `strlen`
-lock_aliased_read_write_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-lock_aliased_targets_fail
-# error: not yet supported by the interpreter: the runtime operation `A0001` (the distinct-locks check) (in `transfer`)
-lock_aliased_write_read_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-lock_distinct_targets
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-lock_region_handlers
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-lock_region_link_in_block_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `grow`)
-lock_region_link_read_beside_writer_panics
-# error: not yet supported by the interpreter: the runtime operation `T0001` (the isolation check) (in `main`)
-lock_region_linked_value_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `store`)
-lock_region_object_behind_link_destroyed_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `go`)
-lock_region_owner_array_cleared_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-lock_region_owner_overwritten_by_callee_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-lock_region_relock_through_link_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-lock_region_result_of_call_panics
-# error: not yet supported by the interpreter: the runtime operation `T0001` (the isolation check) (in `main`)
-lock_region_result_of_replace_panics
-# error: not yet supported by the interpreter: the runtime operation `T0001` (the isolation check) (in `main`)
-lock_region_result_through_pointer_panics
-# error: not yet supported by the interpreter: the runtime operation `T0001` (the isolation check) (in `main`)
-lock_region_sync_local_stashed
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-lock_region_sync_local_task_stash
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-lock_region_sync_local_workers
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-lock_region_value_behind_stored_link_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `work`)
-lock_value_copied_out_of_block
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-locks_atomic
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-locks_atomic_off
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-locks_atomic_overflow
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-locks_atomic_update
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-locks_escape
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `start`)
-locks_kept
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-locks_local
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-locks_phases
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-locks_readers
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-memory_predicates
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-move_calls
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 net_and_dirs_close_themselves
 # panic: `oofsal_open_dir` is not available when interpreting
 net_poll_wait_retries_interrupted
 # panic: foreign code cannot run in the interpreter: `dlsym`
 noescape_pointer_pairs
 # panic: foreign code cannot run in the interpreter: `memcmp`
-ownership_cycle_shared_graft
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-ownership_cycle_shared_storage
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `put`)
 owning_raw_vector
 # panic: foreign code cannot run in the interpreter: `malloc`
-param_roots_encoder_beside_task
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 raw_pointer_fmt
 # panic: foreign code cannot run in the interpreter: `malloc`
 raw_pointer_write_keeps_old
 # panic: foreign code cannot run in the interpreter: `malloc`
-relocation_after_uncounted_release
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 shared_write_foreign_identity
 # panic: foreign code cannot run in the interpreter: `memchr`
 shared_write_foreign_out_address
@@ -404,77 +138,11 @@ sizeof_layouts
 # panic: foreign code cannot run in the interpreter: `malloc`
 slice_to_raw_pointer
 # panic: foreign code cannot run in the interpreter: `memcmp`
-stack_bounded_recursion
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 stack_check_fails
 # error: stopped: the interpreter's stack (64 MiB) is exhausted after 1398100 nested calls
 stack_measure_exhausted
 # error: stopped: the interpreter's stack (64 MiB) is exhausted after 838859 nested calls
-static_mode
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `sum_parallel`)
-strict_mode_assume
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
 string_literal_arrays
 # panic: foreign code cannot run in the interpreter: `strlen`
-sync_converted_link_local_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_converted_link_locked
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `both`)
-sync_converted_link_stored_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_inner_view_on_buffer_element
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-sync_link_made_read_only
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_move_behind_stored_link_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `store`)
-sync_move_between_lock_blocks_by_callee_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-sync_move_between_lock_blocks_element_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-sync_move_between_lock_blocks_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-sync_move_between_lock_blocks_handler_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `handler`)
-sync_move_between_lock_blocks_race_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-sync_move_elements_behind_stored_link_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `store`)
-sync_move_linked_value_fails
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `store`)
-sync_moves_proven
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `main`)
-sync_roots_group_with_tallied_link
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_roots_local_linked_beside_checked_type_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_roots_local_linked_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_roots_local_released
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_roots_local_released_beside_checked_type
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_roots_read_only_and_writable_links_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_roots_read_only_link_panics
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `keep`)
-sync_runtime_globals
-# error: not yet supported by the interpreter: the runtime operation `K0001` (locks) (in `initial_tasks`)
-thread_executor_global
-# panic: `oofrt_executor_new` is not available when interpreting
-thread_pool
-# panic: `oofrt_executor_new` is not available when interpreting
-thread_serial
-# panic: `oofrt_executor_new` is not available when interpreting
-thread_spawn_call_form
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-tls_context_instances
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
 try_functions_nopanic
 # panic: `oofrt_term_wait_input` is not available when interpreting
-tuples_patterns_lifted
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-variable_conditions
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)
-view_conflict_own_context
-# error: not yet supported by the interpreter: starting a task (`thread::spawn`, executors) (in `main`)

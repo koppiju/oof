@@ -5,7 +5,7 @@ oofc build <file.oof> [options]     compile the program into an executable
 oofc check <file.oof> [options]     check the program without producing an executable
 oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [options]
                                     build the program with its tests and run them (or the one named)
-oofc run <file.oof> [--interpret] [options] [-- <args>]
+oofc run <file.oof> [--interpret [--schedule-seed=<n>]] [options] [-- <args>]
                                     run the program, natively or in the interpreter
 oofc lsp                            run the language server on standard input and output
 ```
@@ -93,10 +93,11 @@ message that says so, and exit status 125:
 
 | Message | Meaning |
 |---|---|
-| `error: not yet supported by the interpreter: …` | the program uses something the interpreter lacks yet: locks, tasks (`thread::spawn`, `join`), the isolation check, the error trace of a panic |
+| `error: not yet supported by the interpreter: …` | the program uses something the interpreter lacks yet, such as the error trace of a panic |
 | `` panic: `<name>` is not available when interpreting `` | the program calls a system function of the library the interpreter does not offer (files, time, processes, …); the console and the command-line arguments are available |
 | `panic: foreign code cannot run in the interpreter: …` | the program calls its own `extern "C"` function |
 | `error: undefined behaviour in unsafe code: …` | an access outside of an object or to freed memory (through raw pointers), which a native build would not notice |
+| `error: deadlock: every task waits, and none can go on: …` | the tasks wait for each other (listed with what each waits for); a native run would hang |
 | `error: stopped after 50,000,000 steps: the program may not terminate` | the program ran too long; the stack (64 MiB) and the heap (1 GiB) are limited too |
 
 The interpreter keeps the metadata of hybrid borrow checking like a native build with the metadata in a table
@@ -104,6 +105,14 @@ The interpreter keeps the metadata of hybrid borrow checking like a native build
 The lifetime and relocation checks (`L`, `R`) and the access checks (`A`) therefore fail where they fail natively, with
 the same message and site. The ownership check (`O`) is decided by a descent of the moved value, as with
 `--ownership-repr=descent`. Bounds, measures, assumptions, `unreachable` and the checks of arithmetic run as natively.
+
+Tasks (`thread::spawn`, the executors of `std.thread`) run in the interpreter too, all on one thread: they take turns
+in a deterministic schedule. A task runs for a slice of steps, or until it waits for another task (`join`) or for a
+lock, and keeps its turn inside a `lock` block. The locks, the views of tasks and the checks `T`, `K`, `D` and `A` of
+concurrency are those of a native run. The schedule is round robin by default; `--schedule-seed=<n>` draws the
+order of the tasks and the lengths of the slices from the seed `n` instead, so different seeds run other
+interleavings and the same seed always the same one. A program whose output depends on the interleaving shows it
+under a few seeds.
 
 ## `oofc lsp`
 

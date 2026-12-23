@@ -574,7 +574,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
                      (build, check and test take --dep <name>=<dir> once per dependency; build and test link native libraries\n       \
                      with --link-lib <name> and search them in --link-search <dir>, each repeatable)\n       \
-                     oofc run <file.oof> [--interpret] [check options] [-- <args>]\n       \
+                     oofc run <file.oof> [--interpret [--schedule-seed=<n>]] [check options] [-- <args>]\n       \
                      oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
                      oofc lsp";
 
@@ -878,14 +878,25 @@ fn test_runs(checked: &Checked, cap: Capability) -> Vec<report::probe::Finding> 
     timing::time("test runs", || report::probe::findings(program, typed, &mir.bodies, hbc, flags))
 }
 
-/// `oofc run <file> [--interpret] [build options] [-- <args>]`: runs the program with the arguments after `--`;
-/// natively (built into a temporary executable) or, with `--interpret` and always in the WebAssembly build of the
-/// compiler, in the MIR interpreter ([`crate::interpreter`]). Returns the program's exit status, or 1 (2) if the
-/// program (the command line) has errors.
+/// `oofc run <file> [--interpret [--schedule-seed=<n>]] [build options] [-- <args>]`: runs the program with the
+/// arguments after `--`; natively (built into a temporary executable) or, with `--interpret` and always in the
+/// WebAssembly build of the compiler, in the MIR interpreter ([`crate::interpreter`]), whose tasks take turns in the
+/// schedule the seed chooses. Returns the program's exit status, or 1 (2) if the program (the command line) has
+/// errors.
 pub fn main_run(args: &[String]) -> i32 {
     let (options, program_args) = args.split_at(args.iter().position(|a| a == "--").unwrap_or(args.len()));
     let interpret = cfg!(target_os = "wasi") || options.iter().any(|a| a == "--interpret");
-    let options: Vec<String> = options.iter().filter(|a| *a != "--interpret").cloned().collect();
+    let seed = options.iter().find_map(|a| a.strip_prefix("--schedule-seed="));
+    let schedule_seed = match seed.map(str::parse::<u64>) {
+        None => 0,
+        Some(Ok(seed)) => seed,
+        Some(Err(_)) => {
+            eprintln!("error: `--schedule-seed` takes a number, e.g. `--schedule-seed=7`");
+            return 2;
+        }
+    };
+    let options: Vec<String> =
+        options.iter().filter(|a| *a != "--interpret" && !a.starts_with("--schedule-seed=")).cloned().collect();
     let mut job = match parse_build_args(&options, true) {
         Ok(job) => job,
         Err(msg) => {
@@ -896,7 +907,7 @@ pub fn main_run(args: &[String]) -> i32 {
     let mut argv = vec![job.file.display().to_string()];
     argv.extend(program_args.iter().skip(1).cloned());
     if interpret {
-        return interpret_job(&job, argv);
+        return interpret_job(&job, argv, schedule_seed);
     }
     let exe = std::env::temp_dir().join(format!("oofc-run-{}", std::process::id()));
     job.out = Some(exe.clone());
@@ -926,13 +937,14 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-/// Checks the program of `job` and runs it in the interpreter with the command-line arguments `args`.
-fn interpret_job(job: &Job, args: Vec<String>) -> i32 {
+/// Checks the program of `job` and runs it in the interpreter with the command-line arguments `args`, its tasks in
+/// the schedule of `schedule_seed`.
+fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64) -> i32 {
     let Some(checked) = check_job(job, job.options) else { return 1 };
     // the playground (the WebAssembly build) must stop a runaway program; on the command line, Ctrl-C does
     let limits = crate::interpreter::Limits::default();
     let limits = if cfg!(target_os = "wasi") { limits } else { limits.unlimited_steps() };
-    let config = crate::interpreter::Config { limits, args };
+    let config = crate::interpreter::Config { limits, args, schedule_seed };
     let mut console = crate::interpreter::Console::default();
     let outcome = crate::interpreter::run(&checked, &config, &mut console);
     if let Err(stop) = &outcome.result {

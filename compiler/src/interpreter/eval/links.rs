@@ -111,6 +111,12 @@ impl<'a> Machine<'a> {
         (!unread && !addr.is_null()).then_some(addr)
     }
 
+    /// The root the counted link or slice value `v` of type `ty` points into, if any (`codegen`'s `link_root`).
+    pub(crate) fn link_root(&mut self, ty: TyId, v: &Val) -> Option<Addr> {
+        let addr = self.counted_address(ty, v, 1)?;
+        self.roots.root_at(addr)
+    }
+
     /// Adds `delta` to the count of the root the link or slice value `v` of type `ty` points into, if the link is
     /// counted (`oofrt_retain_at`, `oofrt_release_at`).
     pub(crate) fn count_link(&mut self, ty: TyId, v: &Val, delta: i64) -> Run<()> {

@@ -40,6 +40,8 @@ pub enum Stop {
     Fault(String),
     /// a limit of [`Limits`] was hit
     Limit(String),
+    /// every task waits and none can go on (a native run would hang)
+    Deadlock(String),
 }
 
 impl Stop {
@@ -49,7 +51,7 @@ impl Stop {
         match self {
             Stop::Exit(code) => *code,
             Stop::Panic(_) => PANIC_STATUS,
-            Stop::Unsupported(_) | Stop::Fault(_) | Stop::Limit(_) => INTERPRETER_ERROR,
+            Stop::Unsupported(_) | Stop::Fault(_) | Stop::Limit(_) | Stop::Deadlock(_) => INTERPRETER_ERROR,
         }
     }
 
@@ -61,6 +63,7 @@ impl Stop {
             Stop::Unsupported(what) => format!("error: not yet supported by the interpreter: {what}\n"),
             Stop::Fault(what) => format!("error: undefined behaviour in unsafe code: {what}\n"),
             Stop::Limit(what) => format!("error: {what}\n"),
+            Stop::Deadlock(what) => format!("error: deadlock: {what}\n"),
         }
     }
 }

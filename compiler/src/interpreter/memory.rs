@@ -8,8 +8,9 @@
 //! into a freed one or into no allocation at all is a [`Fault`], which the interpreter reports as undefined
 //! behaviour instead of corrupting memory as a native build would.
 //!
-//! The interpreter's stack is one allocation that grows and shrinks with the frames ([`Memory::STACK`]), like a
-//! native stack: an address into a frame that has returned is not detected (unit 1 keeps no liveness per frame).
+//! Every task has a stack of its own, one allocation that grows and shrinks with its frames (the main task's is
+//! [`Memory::STACK`]), like a native stack: an address into a frame that has returned is not detected (no liveness
+//! is kept per frame).
 //! Freed heap allocations keep their id, so a later access through a dangling address is a fault, never an access to
 //! a newer object.
 
@@ -85,6 +86,8 @@ pub struct Memory {
     allocs: Vec<Alloc>,
     /// the bytes of the live heap allocations, for the memory limit
     heap_bytes: u64,
+    /// the stack of the running task
+    stack: u32,
 }
 
 impl Default for Memory {
@@ -94,14 +97,14 @@ impl Default for Memory {
 }
 
 impl Memory {
-    /// The id of the stack allocation.
+    /// The id of the stack allocation of the main task.
     pub const STACK: u32 = 1;
 
     /// Memory with the (empty) stack allocation and nothing else.
     pub fn new() -> Memory {
         let null = Alloc { bytes: Vec::new(), kind: AllocKind::Literal, live: false };
         let stack = Alloc { bytes: Vec::new(), kind: AllocKind::Stack, live: true };
-        Memory { allocs: vec![null, stack], heap_bytes: 0 }
+        Memory { allocs: vec![null, stack], heap_bytes: 0, stack: Memory::STACK }
     }
 
     /// A new zeroed allocation of `size` bytes holding `kind`.
@@ -247,14 +250,37 @@ impl Memory {
         }
     }
 
-    /// The bytes of the stack (frames grow it, returns shrink it).
-    pub fn stack_len(&self) -> u64 {
-        self.allocs[Memory::STACK as usize].bytes.len() as u64
+    /// The id of the stack of the running task.
+    pub fn stack(&self) -> u32 {
+        self.stack
     }
 
-    /// Grows or shrinks the stack to `len` bytes; new bytes are zero.
+    /// Makes the stack `id` the stack of the running task.
+    pub fn set_stack(&mut self, id: u32) {
+        self.stack = id;
+    }
+
+    /// A new, empty stack (for a task).
+    pub fn new_stack(&mut self) -> u32 {
+        self.allocs.push(Alloc { bytes: Vec::new(), kind: AllocKind::Stack, live: true });
+        (self.allocs.len() - 1) as u32
+    }
+
+    /// Ends the stack `id` of a task that finished.
+    pub fn free_stack(&mut self, id: u32) {
+        let a = &mut self.allocs[id as usize];
+        a.bytes = Vec::new();
+        a.live = false;
+    }
+
+    /// The bytes of the running task's stack (frames grow it, returns shrink it).
+    pub fn stack_len(&self) -> u64 {
+        self.allocs[self.stack as usize].bytes.len() as u64
+    }
+
+    /// Grows or shrinks the running task's stack to `len` bytes; new bytes are zero.
     pub fn resize_stack(&mut self, len: u64) {
-        self.allocs[Memory::STACK as usize].bytes.resize(len as usize, 0);
+        self.allocs[self.stack as usize].bytes.resize(len as usize, 0);
     }
 }
 

@@ -259,9 +259,12 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The storage of the global `def`, allocated (zeroed, or holding its folded constant) when first named.
+    /// The storage of the global `def`, allocated (zeroed, or holding its folded constant) when first named; a
+    /// `@tls` global has storage per task.
     pub(crate) fn global_addr(&mut self, def: DefId) -> Run<Addr> {
-        if let Some(a) = self.globals.get(&def) {
+        let tls = self.typed.tls_statics.contains(&def);
+        let known = if tls { self.task().tls.get(&def) } else { self.globals.get(&def) };
+        if let Some(a) = known {
             return Ok(*a);
         }
         let ty = self.global_ty(def);
@@ -270,7 +273,10 @@ impl<'a> Machine<'a> {
             let v = self.constant(&Const::Int { value: value as u128, ty }, Some(ty))?;
             self.write(addr, ty, &v)?;
         }
-        self.globals.insert(def, addr);
+        match tls {
+            true => self.task_mut().tls.insert(def, addr),
+            false => self.globals.insert(def, addr),
+        };
         if self.layouts.cx.rooted_global(def) {
             let sync = self.typed.sync_statics.contains(&def);
             self.roots.enter_alloc(addr, if sync { super::SMU_UNLOCKED } else { 0 });

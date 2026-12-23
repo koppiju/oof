@@ -12,7 +12,9 @@
 //! **Files:** `places` (addresses of places), `operands` (reading and writing values, constants, links, slices,
 //! optionals), `rvalues` (assignments), `arith` (operators and casts), `calls` (calls, returns, the entry), `drops`
 //! (destruction), `intrinsics` (printing, growable arrays, `replace`, `swap`), `format` (the runtime's formatting of
-//! numbers), `cix` (the `cix` intrinsics), `checks` (runtime operations and check failures).
+//! numbers), `cix` (the `cix` intrinsics), `checks` (runtime operations and check failures), `links` (link counts and
+//! roots), `parts` (the parts of values), `scheduler` (tasks and their turns), `tasks` (starting and joining tasks),
+//! `locks` (`lock` blocks), `isolation` (the isolation check).
 
 mod arith;
 mod calls;
@@ -21,11 +23,15 @@ mod cix;
 mod drops;
 mod format;
 mod intrinsics;
+mod isolation;
 mod links;
+mod locks;
 mod operands;
 mod parts;
 mod places;
 mod rvalues;
+mod scheduler;
+mod tasks;
 
 use std::rc::Rc;
 
@@ -109,7 +115,17 @@ pub struct Machine<'a> {
     pub(crate) texts: TextBuffers,
     /// the storage roots and their link counts and views
     pub(crate) roots: Roots,
+    /// the frames of the running task
     frames: Vec<Frame<'a>>,
+    /// the tasks of the program (`main` first)
+    pub(crate) tasks: Vec<scheduler::Task<'a>>,
+    /// the running task
+    pub(crate) current: scheduler::TaskId,
+    pub(crate) scheduler: scheduler::Scheduler,
+    /// the executors of `std.thread`
+    pub(crate) executors: Vec<scheduler::Executor>,
+    /// the running task gave up its turn in the last step (it waits)
+    pub(crate) yielded: bool,
     frame_layouts: FxHashMap<DefId, Rc<FrameLayout>>,
     limits: Limits,
     /// the command-line arguments, the program's name first
@@ -148,6 +164,11 @@ impl<'a> Machine<'a> {
             texts: TextBuffers::default(),
             roots: Roots::default(),
             frames: Vec::new(),
+            tasks: vec![scheduler::Task::main()],
+            current: 0,
+            scheduler: scheduler::Scheduler::new(config.schedule_seed),
+            executors: Vec::new(),
+            yielded: false,
             frame_layouts: FxHashMap::default(),
             limits: config.limits,
             args: config.args.clone(),
@@ -174,7 +195,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn local_addr(&self, l: Local) -> Addr {
         let f = self.frame();
         let offset = f.layout.offsets.get(l.0 as usize).copied().flatten().unwrap_or(0);
-        Addr::new(Memory::STACK, f.base + offset)
+        Addr::new(self.mem.stack(), f.base + offset)
     }
 
     /// The frame layout of `body`, computed once.
@@ -219,7 +240,7 @@ impl<'a> Machine<'a> {
         }
         self.mem.resize_stack(end);
         for (l, offset, size) in &layout.roots {
-            self.roots.enter_local(base + offset, *size, self.local_views(body, *l));
+            self.roots.enter_local(Addr::new(self.mem.stack(), base + offset), *size, self.local_views(body, *l));
         }
         let module = items::def_module(self.program, body.owner);
         let lending = Vec::new();
@@ -237,14 +258,14 @@ impl<'a> Machine<'a> {
         let f = self.frame();
         if let Some((_, offset, size)) = f.layout.roots.iter().find(|(r, ..)| *r == l) {
             let (at, size, views) = (f.base + offset, *size, self.local_views(f.body, l));
-            self.roots.enter_local(at, size, views);
+            self.roots.enter_local(Addr::new(self.mem.stack(), at), size, views);
         }
     }
 
     /// Pops the current frame and releases its stack.
     fn pop_frame(&mut self) -> Frame<'a> {
         let frame = self.frames.pop().expect("a frame");
-        self.roots.leave_frames_from(frame.base);
+        self.roots.leave_frames_from(Addr::new(self.mem.stack(), frame.base));
         self.mem.resize_stack(frame.base);
         frame
     }
@@ -297,9 +318,10 @@ impl<'a> Machine<'a> {
             StatementKind::Drop(place) => self.drop_place(place),
             StatementKind::DestroyGroup { places, partial, check } => self.destroy_group(places, partial, *check),
             StatementKind::Rt(op) => self.rt_op(op, span),
-            StatementKind::ReleaseLocks { targets } if targets.is_empty() => Ok(()),
-            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => {
-                Err(self.unsupported("the locks of `lock` blocks on shared-mutable storage"))
+            StatementKind::ReleaseLocks { targets } => self.release_locks(targets),
+            StatementKind::ReleaseInner { .. } => {
+                self.release_inner();
+                Ok(())
             }
             StatementKind::StorageLive(l) => {
                 self.storage_live(*l);
@@ -349,7 +371,12 @@ impl<'a> Machine<'a> {
 
     /// The panic of the runtime when no memory is left (`oofrt_check_oom`).
     pub(crate) fn out_of_memory(&self) -> Stop {
-        Stop::Panic("panic: out of memory\n  at <runtime>:0:0\n".to_string())
+        self.runtime_panic("out of memory")
+    }
+
+    /// A panic of the runtime itself (`oofrt_panic` with the location `<runtime>`).
+    pub(crate) fn runtime_panic(&self, msg: &str) -> Stop {
+        Stop::Panic(format!("panic: {msg}\n  at <runtime>:0:0\n"))
     }
 
     /// The steps executed so far.

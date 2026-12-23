@@ -1,10 +1,10 @@
 //! Runtime operations of hybrid borrow checking (`RtOpKind`) and the failures of runtime checks.
 //!
-//! Link counting, lifetime checks (`L`, `R`), held views and access checks (`a`, `A`) and the ownership check (`O`)
-//! run as in the C runtime with the metadata in a table. The ownership check is decided by a descent of the moved
-//! value (as `--ownership-repr=descent` lowers it), which needs no ownership parents: their bookkeeping (`o`) has
-//! nothing to do. Exposing a link (`Expose`) records nothing either, as with the table. Locks, the isolation check
-//! (`T`) and the deadlock checks (`D`) belong to tasks, which the interpreter does not run yet.
+//! Link counting, lifetime checks (`L`, `R`), held views and access checks (`a`, `A`), the isolation check (`T`),
+//! locks (`K`) and the deadlock checks (`D`) run as in the C runtime with the metadata in a table. The ownership
+//! check (`O`) is decided by a descent of the moved value (as `--ownership-repr=descent` lowers it), which needs no
+//! ownership parents: their bookkeeping (`o`) has nothing to do. Exposing a link (`Expose`) records nothing either,
+//! as with the table.
 
 use super::Machine;
 use crate::datastructures::ir::mir::{InstrId, Place, Projection, RtOp, RtOpKind};
@@ -16,9 +16,6 @@ use crate::interpreter::values::Val;
 use crate::interpreter::views;
 use crate::passes::codegen::Phase;
 use crate::utils::items;
-
-/// The id of the main thread in the view state of a task's exclusive view or a write lock.
-pub(crate) const MAIN_THREAD: u32 = 1;
 
 impl<'a> Machine<'a> {
     /// Executes the runtime operation `op` at `span`.
@@ -44,8 +41,9 @@ impl<'a> Machine<'a> {
             }
             RtOpKind::EnterView { place, mutable, .. } => {
                 let Some(root) = self.place_root(place)? else { return Ok(()) };
+                let thread = self.task().thread;
                 let meta = self.roots.meta(root);
-                match views::add_lock_view(meta.views, *mutable, MAIN_THREAD) {
+                match views::add_lock_view(meta.views, *mutable, thread) {
                     Ok(v) => {
                         meta.views = v;
                         Ok(())
@@ -92,9 +90,23 @@ impl<'a> Machine<'a> {
             RtOpKind::FailUnreachable { reason } => {
                 Err(self.check_failed(site, &RtOpKind::unreachable_message(reason.as_deref()), span))
             }
-            // no lock is held and no task runs (module documentation)
-            RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => Ok(()),
-            kind => Err(self.unsupported(&format!("the runtime operation `{}` ({})", op.id, operation_name(kind)))),
+            RtOpKind::AcquireLocks { targets } => {
+                // a task that waits for a lock acquires again on its next turn
+                if !self.acquire_locks(site, targets)? {
+                    self.frame_mut().stmt -= 1;
+                }
+                Ok(())
+            }
+            // no other block runs between the inner locks of one (`locks.rs`)
+            RtOpKind::InnerMark { .. } => Ok(()),
+            RtOpKind::InnerLock { targets, .. } => self.inner_lock(targets, site),
+            RtOpKind::CheckNoLocksHeld => match self.locks_held_conflict() {
+                Some(why) => Err(self.check_failed(site, why, span)),
+                None => Ok(()),
+            },
+            RtOpKind::CheckLockOrder { targets } => self.check_lock_order(targets, site),
+            RtOpKind::CheckDistinctLocks { pairs } => self.check_distinct_locks(pairs, site),
+            RtOpKind::CheckIsolated { place } => self.check_isolated(place, site),
         }
     }
 
@@ -111,9 +123,9 @@ impl<'a> Machine<'a> {
                 }
             }
             RtOpKind::CheckAccess { place, write, .. } => Ok(self.access_conflict(place, *write, false)?.is_none()),
-            RtOpKind::CheckNoLocksHeld => Ok(true),
+            RtOpKind::CheckNoLocksHeld => Ok(self.locks_held_conflict().is_none()),
             RtOpKind::CheckNotAncestor { owner, destination } => Ok(!self.owns_destination(owner, destination)?),
-            kind => Err(self.unsupported(&format!("the test of {}", operation_name(kind)))),
+            _ => Err(self.unsupported("the test of a runtime check that has none natively")),
         }
     }
 
@@ -156,7 +168,7 @@ impl<'a> Machine<'a> {
         if lent {
             state = views::views(0, views::thread_views(state));
         }
-        Ok(views::access_conflict(state, write, MAIN_THREAD, false))
+        Ok(views::access_conflict(state, write, self.task().thread, self.has_inner_writes()))
     }
 
     /// Whether the value at `owner` owns (transitively) the storage that `destination` lies in: installing the value
@@ -185,15 +197,5 @@ impl<'a> Machine<'a> {
         let item = items::item_path(self.program, id.item);
         let (file, line, col) = items::location(self.program, self.frame().module, span.lo);
         Stop::Panic(format!("panic: runtime check {id} in {item} failed: {msg}\n  at {file}:{line}:{col}\n"))
-    }
-}
-
-/// What a runtime operation does, for the message of an unsupported one.
-fn operation_name(kind: &RtOpKind) -> &'static str {
-    match kind {
-        RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => "locks",
-        RtOpKind::CheckDistinctLocks { .. } => "the distinct-locks check",
-        RtOpKind::CheckIsolated { .. } => "the isolation check",
-        _ => "a runtime check",
     }
 }

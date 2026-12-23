@@ -19,8 +19,10 @@
 //! - **Metadata** (`roots.rs`, `views.rs`): the link counts and views of the roots a native build registers, so the
 //!   runtime checks of hybrid borrow checking fail where they fail natively.
 //!
-//! The preview (0.0.17) runs single-threaded programs; what it does not support yet stops the run with a clear
-//! message ([`Stop::Unsupported`]).
+//! - **Tasks** (`eval/scheduler.rs`): every task has its own call stack; all run on one host thread, taking turns in
+//!   a deterministic schedule that a seed varies.
+//!
+//! What the interpreter does not support yet stops the run with a clear message ([`Stop::Unsupported`]).
 
 mod eval;
 pub mod host;
@@ -43,6 +45,8 @@ pub struct Config {
     pub limits: Limits,
     /// the command-line arguments, the program's name first
     pub args: Vec<String>,
+    /// the seed of the schedule of the tasks: 0 for round robin, another seed for another interleaving
+    pub schedule_seed: u64,
 }
 
 /// How a run ended, with the steps it executed.

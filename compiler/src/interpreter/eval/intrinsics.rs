@@ -43,10 +43,11 @@ impl<'a> Machine<'a> {
             Intrinsic::Replace => self.replace(args, dest),
             Intrinsic::Swap => self.swap(args),
             // the only task is the main thread, which nothing cancels
-            Intrinsic::Cancelled => self.store_result(dest, Val::bool(false)),
+            Intrinsic::Cancelled => self.store_result(dest, Val::bool(self.cancelled())),
+            // the call itself runs them (`calls.rs`): a join may wait
+            Intrinsic::Join | Intrinsic::Cancel => unreachable!("joins are calls of their own"),
             // MIR construction lowers them to tests of checks (runtime operations); `ignore` to a leak
             Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked | Intrinsic::Ignore => Ok(()),
-            Intrinsic::Join | Intrinsic::Cancel => Err(self.unsupported("waiting for a task (`join`, `cancel`)")),
             Intrinsic::Cix(call) => self.cix(call, args, dest),
         }
     }

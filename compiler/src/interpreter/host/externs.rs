@@ -30,6 +30,10 @@ impl<'a> Machine<'a> {
             "oofsal_arg_count" => Ok(Val::Scalar(self.args.len() as u64)),
             "oofsal_arg" => self.arg(arg(0), Addr(arg(1))),
             "exit" => Err(Stop::Exit(i32::from(arg(0) as u8))),
+            "oofrt_executor_new" => self.executor_new(arg(0), arg(1) & 1 != 0),
+            // the queued tasks still run; the interpreter frees nothing
+            "oofrt_executor_release" => Ok(Val::Zst),
+            "oofrt_cancelled" => Ok(Val::bool(self.cancelled())),
             _ if self.is_library(def) => {
                 Err(self.panic_at(&format!("`{name}` is not available when interpreting"), span))
             }

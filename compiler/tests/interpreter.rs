@@ -212,13 +212,18 @@ fn corpus_programs_behave_as_natively() {
 
 /// Interprets the program `src` and returns its standard output and exit status.
 fn run_source(name: &str, src: &str) -> (String, String, i32) {
+    run_source_with(name, src, &Config::default())
+}
+
+/// [`run_source`] with the configuration `config`.
+fn run_source_with(name: &str, src: &str, config: &Config) -> (String, String, i32) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("interpreter-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory for the test");
     let path = dir.join(format!("{name}.oof"));
     std::fs::write(&path, src).expect("the source");
     let checked = check(&path, &Dependencies::default(), &DiskSources, Options::default()).expect("compiles");
     let mut host = Captured::default();
-    let outcome = interpreter::run(&checked, &Config::default(), &mut host);
+    let outcome = interpreter::run(&checked, config, &mut host);
     if let Err(stop) = &outcome.result {
         host.stderr.extend_from_slice(stop.message().as_bytes());
     }
@@ -259,4 +264,28 @@ fn a_runaway_loop_stops_at_the_step_limit() {
     let outcome = interpreter::run(&checked, &config, &mut Captured::default());
     assert!(matches!(&outcome.result, Err(Stop::Limit(m)) if m.contains("may not terminate")), "{:?}", outcome.result);
     assert_eq!(outcome.exit_code(), INTERPRETER_ERROR);
+}
+
+/// Two tasks that print while they run: the order of their lines is the schedule's.
+const TWO_PRINTERS: &str = "use std.io\nuse std.thread\n\n\
+    u64 count(u8 name) {\n    mut u64 sum = 0\n    for i in 0..20 {\n        io::println(f\"{name} {i}\")\n        sum += i as u64\n    }\n    sum\n}\n\n\
+    u8 main() {\n    a := thread::spawn count(1)\n    b := thread::spawn count(2)\n    \
+    total := a->join() + b->join()\n    io::println(f\"total {total}\")\n    0\n}\n";
+
+#[test]
+fn tasks_run_in_the_schedule_of_the_seed() {
+    let run = |seed: u64| {
+        let config = Config { schedule_seed: seed, ..Config::default() };
+        let (out, err, code) = run_source_with("printers", TWO_PRINTERS, &config);
+        assert_eq!(code, 0, "{err}");
+        out
+    };
+    let first = run(0);
+    assert!(first.ends_with("total 380\n"), "{first}");
+    assert_eq!(first.lines().count(), 41);
+    // a schedule is deterministic, and the seeds explore other interleavings
+    assert_eq!(run(0), first);
+    assert_eq!(run(7), run(7));
+    let orders: std::collections::BTreeSet<String> = (1..8).map(run).collect();
+    assert!(orders.len() > 1, "every seed gave the same interleaving");
 }

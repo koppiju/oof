@@ -2,6 +2,8 @@
 //! `oofrt_access_conflict`): the low half of a root's view state counts the views of `lock` blocks and match arms
 //! (or holds [`EXCLUSIVE`]), the high half the views of running tasks or, on shared-mutable storage, its lock.
 
+use crate::datastructures::ir::mir::LockMode;
+
 /// One exclusive lock view (`OOFRT_EXCLUSIVE`).
 pub(crate) const EXCLUSIVE: i32 = -1;
 /// Shared-mutable storage (`OOFRT_SMU`): its lock is in the high half.
@@ -80,6 +82,62 @@ pub(crate) fn remove_lock_view(old: i64, exclusive: bool) -> i64 {
     views(lock, thread_views(old))
 }
 
+/// The view state after a task takes a view (`exclusive` or shared) as the thread `thread`, or why it conflicts
+/// (`oofrt_add_thread_view`).
+pub(crate) fn add_thread_view(old: i64, exclusive: bool, thread: u32) -> Result<i64, &'static str> {
+    let (lock, task) = (lock_views(old), thread_views(old));
+    if task >= SMU {
+        return Err("a task cannot hold a view on `sync` storage");
+    }
+    if lock != 0 && (exclusive || lock == EXCLUSIVE) {
+        return Err("the task's view conflicts with a held view");
+    }
+    if exclusive {
+        if task != 0 {
+            return Err("the task's exclusive view conflicts with the view of another task");
+        }
+        Ok(views(lock, -(thread as i32)))
+    } else if task < 0 {
+        Err("the task's shared view conflicts with the exclusive view of another task")
+    } else {
+        Ok(views(lock, task + 1))
+    }
+}
+
+/// The view state after a task's view ends (`oofrt_remove_thread_view`).
+pub(crate) fn remove_thread_view(old: i64, exclusive: bool) -> i64 {
+    let task = if exclusive { 0 } else { thread_views(old) - 1 };
+    views(lock_views(old), task)
+}
+
+/// Whether the lock of shared-mutable storage in the state `held` (its thread half) can be taken in the mode `mode`
+/// (`oofrt_lock_free_for`): readers share it with readers, frames with frames, a writer is alone.
+pub(crate) fn lock_free_for(held: i32, mode: LockMode) -> bool {
+    let count = held & SMU_COUNT;
+    if held & SMU_WRITER != 0 {
+        return false;
+    }
+    match mode {
+        LockMode::Write => count == 0,
+        LockMode::Frame => count == 0 || (held & SMU_FRAME != 0 && count < SMU_COUNT),
+        LockMode::Read => held & SMU_FRAME == 0 && count < SMU_COUNT,
+    }
+}
+
+/// The thread half of a lock after the thread `thread` took it in the mode `mode` (`oofrt_lock_taken`).
+pub(crate) fn lock_taken(held: i32, mode: LockMode, thread: u32) -> i32 {
+    match mode {
+        LockMode::Write => SMU | SMU_WRITER | thread as i32,
+        LockMode::Frame => (held + 1) | SMU_FRAME,
+        LockMode::Read => held + 1,
+    }
+}
+
+/// The thread half of a lock after a holder in the mode `mode` left it (`oofrt_lock_left`).
+pub(crate) fn lock_left(held: i32, mode: LockMode) -> i32 {
+    if mode == LockMode::Write || held & SMU_COUNT == 1 { SMU } else { held - 1 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +153,27 @@ mod tests {
         assert_eq!(access_conflict(exclusive, false, 1, false), Some("access conflicts with a held view"));
         assert_eq!(add_lock_view(exclusive, false, 1), Err("shared view conflicts with a held exclusive view"));
         assert_eq!(remove_lock_view(exclusive, true), 0);
+    }
+
+    #[test]
+    fn readers_share_a_lock_and_a_writer_is_alone() {
+        let unlocked = SMU;
+        let read = lock_taken(unlocked, LockMode::Read, 2);
+        assert!(lock_free_for(read, LockMode::Read));
+        assert!(!lock_free_for(read, LockMode::Write));
+        assert_eq!(lock_left(read, LockMode::Read), unlocked);
+        let written = lock_taken(unlocked, LockMode::Write, 2);
+        assert!(!lock_free_for(written, LockMode::Read));
+        assert_eq!(access_conflict(views(0, written), true, 2, false), None);
+        assert_eq!(access_conflict(views(0, written), false, 3, false), Some("access to `sync` storage locked by another thread"));
+    }
+
+    #[test]
+    fn a_task_view_excludes_other_writers() {
+        let shared = add_thread_view(0, false, 2).unwrap();
+        assert_eq!(access_conflict(shared, true, 1, false), Some("write conflicts with the shared view of a running task"));
+        assert_eq!(add_thread_view(shared, true, 3), Err("the task's exclusive view conflicts with the view of another task"));
+        assert_eq!(remove_thread_view(shared, false), 0);
     }
 
     #[test]
