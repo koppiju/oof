@@ -1,6 +1,7 @@
 //@ compile-fail: static mode forbids the runtime lifetime check L0002 in `build::task#1`
 // A lifted context block is static with its enclosing function; the unmarked callee `link` is not. (`a.next` holds a
-// node when it is overwritten: a `none` there would be known and need no check.)
+// node when it is overwritten, and `c.prev` may still link to it: the task's nodes are its own, so without that
+// link the object invariants would prove the overwrite.)
 use std.thread
 struct Node(i32 value, ?*Node next, ?&mut Node prev)
 
@@ -13,7 +14,9 @@ u0 link(*mut Node a, *mut Node b) {
 i32 build() {
     p := thread::spawn {
         link(new Node(1, none, none), new Node(2, none, none))
-        mut a := new Node(1, some(new Node(3, none, none)), none)
+        n := new Node(3, none, none)
+        c := new Node(4, none, some(&mut *n))
+        mut a := new Node(1, some(n), none)
         mut b := new Node(2, none, none)
         b.prev = some(&mut *a)
         a.next = some(b)

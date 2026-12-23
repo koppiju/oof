@@ -330,11 +330,52 @@ fn a_node_parameter_is_a_node_of_the_list_if_every_call_passes_one() {
     assert!(checks(&other, "clear") >= 1, "the tail of `m` may link into the chain of `l`");
 }
 
-/// Threads are not covered: nothing is inferred in a program that starts a context.
+/// A task that shares nothing with the list leaves its invariants alone: no other thread reaches a node.
 #[test]
-fn a_program_with_contexts_has_no_object_invariants() {
+fn tasks_that_share_nothing_with_a_structure_keep_its_invariants() {
     let src = list("", "p := thread::spawn { 1 }\ndiscard p->join()");
-    assert_eq!(checks(&run(&src), "push"), 2);
+    assert_eq!(checks(&run(&src), "push"), 0);
+}
+
+/// A list that is moved into a task changes threads as a whole, at a sync point of both: it is isolated (check
+/// `T`), so no link connects its nodes with those that stay.
+#[test]
+fn a_structure_moved_into_a_task_keeps_its_invariants() {
+    let main = "mut k := List::empty()\nk.push(3)\np := thread::spawn {\nmut m := l\nm.push(4)\n1\n}\ndiscard p->join()";
+    assert_eq!(checks(&run(&list("", main)), "push"), 0);
+}
+
+/// A task that uses the list by link or returns one may be in the middle of a window of its own on the nodes while
+/// this thread is at a sync point: the invariants about nodes are dropped. (`sync` storage holds no links, so a
+/// list cannot be shared that way.)
+#[test]
+fn a_structure_another_thread_reaches_loses_its_invariants() {
+    let by_link = "p := thread::spawn {\nl.push(4)\n1\n}\ndiscard p->join()";
+    let read = "p := thread::spawn { if some(t) = l.tail { t.value } else { 0 } }\ndiscard p->join()";
+    let result = "p := thread::spawn {\nmut m := List::empty()\nm.push(4)\nm\n}\ndiscard p->join()";
+    for main in [by_link, read, result] {
+        assert_eq!(checks(&run(&list("", main)), "push"), 2, "{main}");
+    }
+}
+
+/// A closure is no value at run time: a closure in a task takes its captures from the task's variables, which the
+/// task start shares, so the list is shared as if the task used it directly, also through a function the closure
+/// is passed to.
+#[test]
+fn a_closure_in_a_task_shares_what_it_captures() {
+    let called = "p := thread::spawn {\nadd := (i64 v) => l.push(v)\nadd(4)\n1\n}\ndiscard p->join()";
+    let passed = "p := thread::spawn {\napply((i64 v) => l.push(v), 4)\n1\n}\ndiscard p->join()";
+    let program = |main: &str| list("", main) + "u0 apply(fn u0 (i64) f, i64 v) { f(v) }\n";
+    for main in [called, passed] {
+        assert_eq!(checks(&run(&program(main)), "push"), 2, "{main}");
+    }
+}
+
+/// The rule is about types: once a task reaches one list, the nodes of every list may be reached.
+#[test]
+fn one_shared_structure_shares_its_type() {
+    let main = "mut k := List::empty()\nk.push(3)\np := thread::spawn {\nk.push(4)\n1\n}\ndiscard p->join()";
+    assert_eq!(checks(&run(&list("", main)), "push"), 2);
 }
 
 /// A singly linked list with a tail link (no `prev`): `methods` are further methods, `main` the statements of

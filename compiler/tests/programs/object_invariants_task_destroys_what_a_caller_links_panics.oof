@@ -1,0 +1,25 @@
+//@ panic: runtime check T0001 in s failed: the value is not isolated: a link from outside points into it
+// A task that overwrites a value destroys what it held. The callers of the function that starts the task may hold
+// links into it (`r` in `main`); object invariants know nothing about the frames above the task, but no task needs
+// to: every value a task may change is isolated when the task starts (check `T`), which sees the link here.
+use std.io
+use std.thread
+
+struct B(i64 v)
+
+u0 s(*mut B o) {
+    mut k := o
+    p := thread::spawn {
+        k = new B(2)
+        k.v
+    }
+    discard p->join()
+}
+
+u8 main() {
+    o := new B(1)
+    r := &*o
+    s(o)
+    io::println(f"{r.v}")
+    0
+}

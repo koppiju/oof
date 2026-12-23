@@ -32,13 +32,26 @@
 //! ([`Fact`]) holds. Between two sync points (a *window*) a function may break them.
 //!
 //! All shapes over all fields are candidates. [`scan`] drops those the check cannot follow (writes that reach a
-//! field without naming it, copies of the struct, raw pointers, globals, foreign code; any thread construct turns
-//! the inference off). [`window`] executes every path of every function symbolically from sync point to sync
+//! field without naming it, copies of the struct, raw pointers, globals, foreign code, structs other threads may
+//! reach: below). [`window`] executes every path of every function symbolically from sync point to sync
 //! point, assuming all remaining candidates at the start of each window, and reports the candidates it cannot
 //! re-establish at the end. Those are dropped and the check is repeated until nothing fails: every candidate left
 //! is proven assuming the candidates left, which is the induction step of the claim. The program starts with no
 //! objects. The induction also assumes that no stored pointer dangles, which is what the lifetime checks ensure:
 //! those that stay at run time, and those proven here from the state at the start of the same window.
+//!
+//! # Threads
+//!
+//! The claim is made per thread, about the objects of the structs that only one thread can reach. A struct is
+//! *shared* if a value another thread may reach mentions it (through every type constructor, [`scan`]): a value a
+//! task start passes by link or copy, together with what the variables it passes were made of, the result of a
+//! task, a `sync` value, a global. A value that is moved into a task is not shared: it must be isolated (check `T`),
+//! so no link connects it with what stays, and it changes threads as a whole at the start, a sync point of both
+//! threads. The candidates about a struct are dropped if it mentions a shared type that holds a pointer, a struct
+//! or an enum with fields. Every other object is created, used and destroyed by one thread, and so are the objects
+//! its fields lead to; no object of another thread links to it (that object's struct would mention it). The
+//! windows of that thread are all that changes it, so the induction above holds for each thread on its own, while
+//! another thread is anywhere in a window of its own. A body that takes a lock gives up its window ([`window`]).
 //!
 //! # Bodies with many paths
 //!

@@ -1,0 +1,61 @@
+//@ run
+//@ report: 5 lifetime
+// The list of `object_invariants_beside_tasks`, read by a task while it runs: the task holds a view of `l`, and the
+// type `List` (with `Node`) is shared with another thread, so the invariants about nodes are not inferred and the
+// lifetime checks of the list stay (a thread may be in the middle of a window on a node while this one destroys).
+use std.io
+use std.thread
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    Self empty() { List(none, none) }
+
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail {
+            t.next = new Node(value, none, t)
+            this.tail = t.next
+        } else {
+            this.head = new Node(value, none, none)
+            this.tail = this.head
+        }
+    }
+
+    ?i64 mut.pop() {
+        if some(last) = this.tail {
+            v := last.value
+            if some(pre) = last.prev {
+                this.tail = some(pre)
+                pre.next = none
+            } else {
+                this.tail = none
+                this.head = none
+            }
+            some(v)
+        } else {
+            none
+        }
+    }
+
+    i64 .sum() {
+        mut s := 0i64
+        mut cur := this.tail
+        while some(n) = cur {
+            s += n.value % 1000
+            cur = n.prev
+        }
+        s
+    }
+}
+
+u8 main() {
+    mut l := List::empty()
+    for i in 0..10 { l.push(i) }
+    sums := thread::spawn { l.sum() }
+    s := sums->join()
+    discard l.pop()
+    io::println(f"{s} {l.sum()}")
+    0
+}

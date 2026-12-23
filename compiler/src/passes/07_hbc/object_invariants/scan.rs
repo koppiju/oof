@@ -1,11 +1,11 @@
 //! What the window check ([`super::window`]) cannot follow, found by one pass over all bodies: the candidates about
 //! fields that may be written without being named, about structs that are copied, reached by raw pointers or
-//! foreign code, or stored in globals.
+//! foreign code, stored in globals, or reached by other threads.
 
 use std::collections::BTreeSet;
 
 use super::{Candidate, Candidates, FieldRef, Written, field_ty, written};
-use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
     Body, Callee, Local, LocalDecl, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
@@ -82,29 +82,89 @@ pub(super) fn structs(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<TyI
     types(rel, bodies).into_iter().filter(|t| matches!(rel.kind(*t), TyKind::Struct { .. })).collect()
 }
 
-/// Whether the program uses something the claim of the module does not cover: threads (another thread's window
-/// could be open at this thread's sync point), or types that are not known (generic code that was not
-/// monomorphized).
+/// Whether the program uses something the claim of the module does not cover: types that are not known (generic
+/// code that was not monomorphized).
 pub(super) fn unsupported(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> bool {
     let mut seen = BTreeSet::new();
-    bodies.values().any(|body| {
-        let threads = body.blocks.iter().any(|bb| {
-            let locks = bb.statements.iter().any(|st| match &st.kind {
-                StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => true,
-                StatementKind::Rt(op) => matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }),
-                _ => false,
-            });
-            let starts = matches!(
-                &bb.terminator.kind,
-                TerminatorKind::Call {
-                    callee: Callee::Spawn(_)
-                        | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. },
-                    ..
+    bodies.values().any(|body| body.locals.iter().any(|l| mentioned(rel, l.ty, &mut seen)))
+}
+
+/// The types of the values that more than one thread may reach (module documentation, "Threads"): what a task
+/// start passes to the task and what the variables it passes by link were made of, the result of every task, every
+/// `sync` value and every global, with all types they mention. None in a program that starts no task.
+fn shared_with_tasks(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<TyId> {
+    let starts = |body: &Body| {
+        body.blocks.iter().any(|bb| matches!(bb.terminator.kind, TerminatorKind::Call { callee: Callee::Spawn(_), .. }))
+    };
+    if !bodies.values().any(starts) {
+        return BTreeSet::new();
+    }
+    let mut roots: BTreeSet<TyId> = rel.tcx.typed.statics.values().map(|(ty, _)| *ty).collect();
+    roots.extend(types(rel, bodies).into_iter().filter(|t| matches!(rel.kind(*t), TyKind::Sync { .. })));
+    for body in bodies.values() {
+        roots.extend(body.locals.iter().filter(|l| l.sync).map(|l| l.ty));
+        roots.extend(passed_to_tasks(body).into_iter().map(|l| body.local(l).ty));
+    }
+    let mut seen = BTreeSet::new();
+    for t in roots {
+        mentioned(rel, t, &mut seen);
+    }
+    seen
+}
+
+/// The locals of `body` whose values its task starts share with other threads: the arguments and the future of
+/// every start, and, transitively, every local a value assigned to one of them was made of (a link taken of a
+/// variable shares the variable, a call result what the call was given). A value that is moved into the task is
+/// not shared: it is isolated (check `T`), so it changes threads as a whole, at a sync point of both.
+fn passed_to_tasks(body: &Body) -> BTreeSet<Local> {
+    let locals = |places: Vec<&Place>| -> Vec<Local> {
+        places.into_iter().filter(|p| p.global.is_none()).map(|p| p.local).collect()
+    };
+    let mut out = BTreeSet::new();
+    for bb in &body.blocks {
+        if let TerminatorKind::Call { callee: Callee::Spawn(spawn), args, destination, .. } = &bb.terminator.kind {
+            // (an executor's handle follows the arguments of the task: it has no mode)
+            let moved = |i: usize| spawn.args.get(i).is_some_and(|a| a.mode == CaptureMode::Move);
+            let shared = args.iter().enumerate().filter(|(i, _)| !moved(*i)).filter_map(|(_, a)| a.place());
+            out.extend(locals(shared.chain([destination]).collect()));
+        }
+    }
+    let mut grew = !out.is_empty();
+    while grew {
+        let before = out.len();
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                if let StatementKind::Assign(dest, rv) = &st.kind
+                    && dest.global.is_none()
+                    && out.contains(&dest.local)
+                {
+                    out.extend(locals(rv.operands().iter().filter_map(Operand::place).chain(rv.place()).collect()));
                 }
-            );
-            locks || starts
-        });
-        threads || body.locals.iter().any(|l| l.sync || mentioned(rel, l.ty, &mut seen))
+            }
+            // (a future is made of the task's result, which its type names, not of what the start passes)
+            if let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind
+                && !matches!(callee, Callee::Spawn(_))
+                && destination.global.is_none()
+                && out.contains(&destination.local)
+            {
+                out.extend(locals(args.iter().filter_map(Operand::place).collect()));
+            }
+        }
+        grew = out.len() > before;
+    }
+    out
+}
+
+/// Whether no value of type `t` holds a pointer, a struct or an enum with fields: such a value can be reached by
+/// another thread only through the storage that holds it.
+fn plain(rel: &TypeRel, t: TyId) -> bool {
+    mentioned_types(rel, t).into_iter().all(|x| match rel.kind(x) {
+        TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) | TyKind::Never => true,
+        TyKind::Array { .. } | TyKind::Buffer(_) | TyKind::Tuple(_) | TyKind::Optional(_) | TyKind::Result { .. } => true,
+        TyKind::Enum { def, .. } => {
+            rel.tcx.typed.enums.get(def).is_some_and(|e| e.variants.iter().all(|v| v.fields.is_empty()))
+        }
+        _ => false,
     })
 }
 
@@ -463,6 +523,16 @@ pub(super) fn poisoned(
         for s in stored {
             scan.drop_struct(s, "a value of the struct is stored in a global");
         }
+    }
+    // (an object another thread may reach may be in the middle of that thread's window at a sync point of this
+    // one; the other objects are reached by one thread only, and that thread's windows are all there is to them)
+    scan.at = "a task".to_string();
+    let shared = shared_with_tasks(rel, bodies);
+    let reached: Vec<TyId> = (scan.structs.iter().copied())
+        .filter(|s| mentioned_types(rel, *s).into_iter().any(|t| shared.contains(&t) && !plain(rel, t)))
+        .collect();
+    for s in reached {
+        scan.drop_struct(s, "another thread may reach a value of the struct, or what it links to");
     }
     scan.out
 }

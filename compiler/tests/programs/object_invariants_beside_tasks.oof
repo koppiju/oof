@@ -1,0 +1,79 @@
+//@ run
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations
+// Doubly linked lists in a program that starts tasks: no task shares a list with another thread (one task sums
+// numbers, the other gets a whole list moved in), so no other thread reaches a node while this one uses it, and the
+// invariants of the list prove its pushes, pops and destructions as in a program without threads.
+use std.io
+use std.thread
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    Self empty() { List(none, none) }
+
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail {
+            t.next = new Node(value, none, t)
+            this.tail = t.next
+        } else {
+            this.head = new Node(value, none, none)
+            this.tail = this.head
+        }
+    }
+
+    ?i64 mut.pop() {
+        if some(last) = this.tail {
+            v := last.value
+            if some(pre) = last.prev {
+                this.tail = some(pre)
+                pre.next = none
+            } else {
+                this.tail = none
+                this.head = none
+            }
+            some(v)
+        } else {
+            none
+        }
+    }
+
+    i64 .sum() {
+        mut s := 0i64
+        mut cur := this.tail
+        while some(n) = cur {
+            s += n.value % 1000
+            cur = n.prev
+        }
+        s
+    }
+}
+
+i64 count_to(i64 n) {
+    mut s := 0i64
+    for i in 0..n { s += i % 7 }
+    s
+}
+
+/// A list built here and moved into a task as a whole.
+i64 summed_in_a_task() {
+    mut moved := List::empty()
+    for i in 0..5 { moved.push(i) }
+    sums := thread::spawn {
+        mut m := moved
+        m.push(100)
+        discard m.pop()
+        m.sum()
+    }
+    sums->join()
+}
+
+u8 main() {
+    numbers := thread::spawn { count_to(1000) }
+    mut l := List::empty()
+    for i in 0..10 { l.push(i) }
+    discard l.pop()
+    io::println(f"{l.sum()} {numbers->join()} {summed_in_a_task()}")
+    0
+}

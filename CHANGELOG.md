@@ -135,6 +135,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   of uncontended blocks. Instead, a routine ThreadSanitizer run builds every program of the test suite that starts
   threads or takes locks with clang (`cargo test --release --test programs -- --ignored tsan`, see the compiler
   reference, *Testing the compiler*).
+- Object invariants beside tasks (preview): a program that starts a task no longer loses every inferred object
+  invariant. A struct keeps its invariants if no value another thread may reach (what a task uses by link or copy,
+  a task's result, `sync` storage, globals) can hold or lead to it; a value moved into a task counts as staying, since
+  it is isolated (check `T`). A doubly linked list, an LRU cache or a tree with parent links beside an unrelated
+  `thread::spawn` is back at zero lifetime checks (eight structure programs: 74 checks and 73 counting operations
+  fewer), and a list moved into a task needs none either. A list a task reads by link keeps its checks.
 - Sums kept through updates (*since 0.2.8, preview*): `x += e` and `x -= e` (by a constant or by a value the update
   leaves unchanged) keep the equations about sums and differences of the old `x`, restated for the new one (Hoare's
   assignment rule), through joins and loops. The textbook invariants `while left > 0 ensure issued + left == count {

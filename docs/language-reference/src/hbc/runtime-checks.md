@@ -609,8 +609,14 @@ The inference is a whole-program analysis and rests on two assumptions:
   of a type whose values are exposed as raw pointers lose their invariants, but pointer arithmetic from one value
   into another is not followed (see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)).
 
-The inference is off in programs that use threads (`context`, `lock`, shared-mutable storage) and for generic code
-that is not instantiated. Struct copies, writes the analysis does not follow (of a whole struct, or through a link
+The inference is off for generic code that is not instantiated. In a program that starts tasks, invariants are
+inferred for the structs that only one thread can reach (*preview*): a struct loses its invariants if it can hold or
+lead to a value that another thread may reach — a value a task uses by link or copy (with what the variable was
+made of), the result of a task, `sync` storage, a global — unless that value holds no pointer, struct or enum with
+fields. A value that is moved into a task does not count: it is isolated (check `T`), so it changes threads as a
+whole. A list that stays in one thread therefore keeps its invariants beside tasks that compute something else or
+get lists of their own moved in, while a list a task reads by link keeps its checks; the rule goes by types, so it
+holds for every list once one of them is shared. A function with a `lock` block is not followed. Struct copies, writes the analysis does not follow (of a whole struct, or through a link
 to a field), objects in globals and calls of foreign or unresolved functions drop the invariants of the types they
 may reach. Nothing is generated for an invariant: a proven check is removed together with the counting only it
 read, and a program behaves the same with and without the inference (`--no-object-invariants` turns it off, for
