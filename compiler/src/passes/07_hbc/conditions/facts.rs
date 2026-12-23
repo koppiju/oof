@@ -148,6 +148,10 @@ pub(crate) enum Fact {
     /// (the arithmetic of a condition evaluated at entry) is exact where it is defined, which a proof of the
     /// condition shows, but the solver does not assume it (D216)
     Op { d: Val, op: ArithOp, a: Val, b: Val, checked: bool },
+    /// `d` holds the IEEE 754 result of the float operation `a op b` (`+`, `-`, `*`, `/`; rounded to nearest, never
+    /// panicking). Only the solver's search for counterexamples reads it ([`super::examples`]): the fact engine and
+    /// the solver's proofs know nothing about floats
+    FloatOp { d: Val, op: ArithOp, a: Val, b: Val },
     /// the linear equation `c1 * v1 + .. + cn * vn + k == 0` over the exact values of integers ([`linear`]: the
     /// terms in order with nonzero coefficients, the first positive, built by [`linear::equation`]); `checked` as
     /// for [`Fact::Op`] (every operation it was derived from is checked)
@@ -191,7 +195,7 @@ impl Fact {
             Fact::Same(a, b) | Fact::Le { a, b, .. } | Fact::Ne(a, b) | Fact::Cmp { a, b, .. } => {
                 FactVals::Fixed([Some(a), Some(b), None], 0)
             }
-            Fact::Op { d, a, b, .. } => FactVals::Fixed([Some(d), Some(a), Some(b)], 0),
+            Fact::Op { d, a, b, .. } | Fact::FloatOp { d, a, b, .. } => FactVals::Fixed([Some(d), Some(a), Some(b)], 0),
             Fact::Lin { terms, .. } => FactVals::Terms(terms.iter()),
             Fact::Points(..) | Fact::Implied { .. } => FactVals::Fixed([None, None, None], 0),
         }
@@ -205,6 +209,7 @@ impl Fact {
             Fact::Le { a, b, k, strict } => Fact::Le { a: f(a), b: f(b), k: *k, strict: *strict },
             Fact::Ne(a, b) => Fact::ne(f(a), f(b)),
             Fact::Op { d, op, a, b, checked } => Fact::op(f(d), *op, f(a), f(b), *checked),
+            Fact::FloatOp { d, op, a, b } => Fact::FloatOp { d: f(d), op: *op, a: f(a), b: f(b) },
             Fact::Lin { terms, k, checked } => {
                 linear::equation(terms.iter().map(|(v, c)| (f(v), *c)).collect(), *k, *checked)?
             }
@@ -224,7 +229,7 @@ impl Fact {
             Fact::Op { op, a, b, .. } => !(op.commutative() && b < a),
             Fact::Lin { terms, k, checked } => linear::equation(terms.clone(), *k, *checked).as_ref() == Some(self),
             Fact::Implied { fact, .. } => fact.in_order(),
-            Fact::Le { .. } | Fact::Cmp { .. } | Fact::Points(..) => true,
+            Fact::Le { .. } | Fact::Cmp { .. } | Fact::Points(..) | Fact::FloatOp { .. } => true,
         }
     }
 
@@ -1067,15 +1072,25 @@ impl<'r> Facts<'r> {
         matches!(self.rel.kind(self.body.local(l).ty), TyKind::Bool)
     }
 
-    /// The fact `Op(d, op, a, b)` of the integer `d = a op b` (`rv`, a binary operation of the values `a` and `b`),
-    /// unless it is a sum or difference with a constant (which the order facts describe exactly) or of two constants;
+    /// The fact `Op(d, op, a, b)` of the integer `d = a op b` (`rv`, a binary operation of the values `a` and `b`;
+    /// [`Fact::FloatOp`] for floats), unless it is a sum or difference with a constant (which the order facts describe exactly) or of two constants;
     /// and `d` is the same as the results of the same computation before (value numbering: the products of two
     /// preconditions `n * n <= a.len` and `n * n <= c.len` are one value).
     fn computed(&self, s: &State, d: Val, rv: &Rvalue, a: Val, b: Val) -> Vec<Fact> {
         let (Rvalue::Binary(op, left, _) | Rvalue::UncheckedBinary(op, left, _)) = rv else { return Vec::new() };
         let Some(op) = ArithOp::of(*op) else { return Vec::new() };
+        if a.is_const() && b.is_const() {
+            return Vec::new();
+        }
+        if self.is_float(left) {
+            // (`%` truncates like C's `fmod`; SMT-LIB's `fp.rem` rounds to nearest: it is left out)
+            return match op {
+                ArithOp::Rem => Vec::new(),
+                _ => vec![Fact::FloatOp { d, op, a, b }],
+            };
+        }
         let offset = matches!(op, ArithOp::Add | ArithOp::Sub) && b.is_const() || op == ArithOp::Add && a.is_const();
-        if self.is_float(left) || offset || (a.is_const() && b.is_const()) {
+        if offset {
             return Vec::new();
         }
         let fact = Fact::op(d.clone(), op, a, b, matches!(rv, Rvalue::Binary(..)));

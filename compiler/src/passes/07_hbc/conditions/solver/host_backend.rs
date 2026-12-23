@@ -11,6 +11,7 @@
 //! [`backend.rs`]: super::backend
 
 use super::super::entail::Truth;
+use super::ModelConst;
 #[cfg(target_family = "wasm")]
 use super::translate::GOAL;
 
@@ -19,8 +20,8 @@ use super::translate::GOAL;
 unsafe extern "C" {
     /// `decide` ([`truth`]).
     fn z3_decide(text: *const u8, text_len: usize, goal: *const u8, goal_len: usize, rlimit: u32) -> i32;
-    /// `refuting_model`: the values of the integer constants `names` (separated by `\n`) as decimal numbers separated
-    /// by `\n` in `out` (capacity `cap`) ([`model_values`]).
+    /// `refuting_model`: the values of the constants `names` (separated by `\n`; a bit-vector constant written
+    /// `name:width`, [`const_names`]) as decimal numbers separated by `\n` in `out` (capacity `cap`) ([`model_values`]).
     fn z3_model(
         text: *const u8, text_len: usize, goal: *const u8, goal_len: usize, rlimit: u32,
         names: *const u8, names_len: usize, out: *mut u8, cap: usize,
@@ -37,16 +38,26 @@ pub(super) fn decide(text: &str, rlimit: u32) -> Truth {
 
 /// See the native `refuting_model`.
 #[cfg(target_family = "wasm")]
-pub(super) fn refuting_model(text: &str, rlimit: u32, names: &[String]) -> Option<Vec<i128>> {
-    let joined = names.join("\n");
-    let mut out = vec![0u8; MODEL_VALUE_LEN * names.len()];
+pub(super) fn refuting_model(text: &str, rlimit: u32, consts: &[ModelConst]) -> Option<Vec<i128>> {
+    let joined = const_names(consts);
+    let mut out = vec![0u8; MODEL_VALUE_LEN * consts.len()];
     let written = unsafe {
         z3_model(
             text.as_ptr(), text.len(), GOAL.as_ptr(), GOAL.len(), rlimit,
             joined.as_ptr(), joined.len(), out.as_mut_ptr(), out.len(),
         )
     };
-    model_values(written, &out, names.len())
+    model_values(written, &out, consts.len())
+}
+
+/// The names of the constants for `z3_model`, separated by `\n`: an integer by its name, a bit-vector as
+/// `name:width`.
+fn const_names(consts: &[ModelConst]) -> String {
+    let name = |c: &ModelConst| match c.width {
+        Some(w) => format!("{}:{w}", c.name),
+        None => c.name.clone(),
+    };
+    consts.iter().map(name).collect::<Vec<_>>().join("\n")
 }
 
 /// See the native `unsatisfiable`.
@@ -119,6 +130,12 @@ mod tests {
         assert!(is_unsat(1));
         assert!(!is_unsat(2));
         assert_eq!([None, Some(false), Some(true)].map(assumption), [0, 1, 2]);
+    }
+
+    #[test]
+    fn bit_vectors_are_named_with_their_width() {
+        let consts = [ModelConst { name: "v0".into(), width: None }, ModelConst { name: "v1".into(), width: Some(32) }];
+        assert_eq!(const_names(&consts), "v0\nv1:32");
     }
 
     #[test]

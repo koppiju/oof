@@ -90,9 +90,10 @@ int oofz3_decide(const char *text, unsigned rlimit, const char *goal_name) {
     return r;
 }
 
-/// backend.rs `refuting_model`: the values of the integer constants `names` (separated by '\n') in a model with the
-/// goal false, written as decimal numbers separated by '\n' into `out` (capacity `cap`). Returns the number of bytes
-/// written plus one, or 0 if there is no such model (or a value is not an integer numeral or does not fit).
+/// backend.rs `refuting_model`: the values of the constants `names` (separated by '\n'; an integer by its name, a
+/// bit-vector as `name:width`) in a model with the goal false, written as decimal numbers separated by '\n' into `out`
+/// (capacity `cap`). Returns the number of bytes written plus one, or 0 if there is no such model (or a value is not
+/// a numeral or does not fit).
 int oofz3_model(const char *text, unsigned rlimit, const char *goal_name, const char *names, char *out, int cap) {
     Z3_context ctx = fresh_context(1);
     int r = 0;
@@ -110,7 +111,9 @@ int oofz3_model(const char *text, unsigned rlimit, const char *goal_name, const 
                     const char *end = strchr(n, '\n');
                     size_t k = end ? (size_t)(end - n) : strlen(n);
                     char *name = strndup(n, k);
-                    Z3_sort sort = Z3_mk_int_sort(ctx);
+                    char *colon = strchr(name, ':');
+                    Z3_sort sort = colon ? Z3_mk_bv_sort(ctx, (unsigned)atoi(colon + 1)) : Z3_mk_int_sort(ctx);
+                    if (colon) *colon = '\0';
                     Z3_ast c = Z3_mk_const(ctx, Z3_mk_string_symbol(ctx, name), sort);
                     Z3_inc_ref(ctx, c);
                     Z3_ast v = NULL;

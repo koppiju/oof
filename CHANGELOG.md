@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Float counterexamples (0.2.8 preview): an unproven condition that compares floats is searched for inputs that
+  break it like an integer one, with the IEEE 754 semantics of floats (rounding, underflow to 0, overflow to infinity,
+  infinities and NaN), and the error shows them exactly and briefly: ``the postcondition `div != 0` of `div` does not
+  hold``, *for a = 1e-45, b = 2.0 (allowed by the preconditions) the result is 0.0*. Special values are tried first,
+  which keeps the search cheap even for an `f64` division. Every error of such a condition also gets a note that
+  float arithmetic rounds and that float conditions are never proven from arithmetic. Proofs still never use floats.
 - `poof run` and `poof build` summarize the runtime checks (D-2026-12-22m, 0.0.22 preview): after a build, one
   line counts the checks per category with the change since the last build of the mode (`runtime checks: 2 (2
   bounds); +1 / -0 since the last build`), followed by the checks that are new, with location and reason, on

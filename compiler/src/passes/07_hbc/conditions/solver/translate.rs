@@ -19,16 +19,22 @@
 //!
 //! Only the facts connected to the values of the obligation (through shared values, transitively) are sent: the
 //! others cannot matter, and leaving them out keeps the query small and its text, the key of the cache, stable.
+//!
+//! *Floats in counterexamples.* The query of a counterexample ([`query_showing`]) also translates floats, with their
+//! IEEE 754 semantics ([`float`]): a float is then the bit-vector constant of its bits, and its comparisons, the facts
+//! about it and the results of float operations ([`Fact::FloatOp`]) are translated too. The queries of proofs never
+//! do, so that no obligation and no check is proven from floats.
 
 use std::fmt::Write as _;
 
 use super::super::facts::{Fact, Facts, State, Val};
 use super::super::query_val;
+use super::{ModelConst, float};
 use super::smt::{self, Int, Repr};
 use crate::datastructures::ir::mir::{Local, Place};
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// The name of the proposition that is the obligation in a query.
@@ -40,7 +46,7 @@ pub(super) const GOAL: &str = "goal";
 /// or nothing is known about its values (no fact and no arithmetic, whose definedness alone may need the types'
 /// ranges). With `needs_facts` also if no fact relates to its values (the fact engine knows the types' ranges).
 pub(super) fn query(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Place>, needs_facts: bool) -> Option<String> {
-    let mut t = Translation::new(cx, s);
+    let mut t = Translation::new(cx, s, false);
     let goal = t.cond(cond);
     if t.translated == 0 {
         return None;
@@ -48,15 +54,16 @@ pub(super) fn query(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Place
     t.assemble(facts, goal, needs_facts)
 }
 
-/// A value of a query that a counterexample shows: a constant, or the integer constant of the query that holds it.
+/// A value of a query that a counterexample shows: a constant, or the constant of the query that holds it (the bits
+/// of a float).
 pub(super) enum Shown {
     Const(i128),
-    Name(String),
+    Name(ModelConst),
 }
 
-/// The query of the obligation `cond` (as [`query`], also without facts: the types' ranges may refute it) together with the values of the terms
-/// `shown` in it, which the facts relate to the obligation like its own values (`None` for a term without an
-/// integer value of its own).
+/// The query of the obligation `cond` (as [`query`], also without facts: the types' ranges may refute it, and with
+/// floats) together with the values of the terms `shown` in it, which the facts relate to the obligation like its
+/// own values (`None` for a term without an integer or float value of its own).
 pub(super) fn query_showing(
     cx: &Facts,
     s: &State,
@@ -64,35 +71,34 @@ pub(super) fn query_showing(
     cond: &CondExpr<Place>,
     shown: &[Term<Place>],
 ) -> Option<(String, Vec<Option<Shown>>)> {
-    let mut t = Translation::new(cx, s);
+    let mut t = Translation::new(cx, s, true);
     let goal = t.cond(cond);
     if t.translated == 0 {
         return None;
     }
-    let values = shown
-        .iter()
-        .map(|term| match t.term(term)? {
-            Int::Const(c) => Some(Shown::Const(c)),
-            // (only a constant of its own: an application of a function has no value of its own in a model)
-            Int::Term(name, _) => name.starts_with('v').then_some(Shown::Name(name)),
-        })
-        .collect();
-    let relevant = relevant_facts(facts, &t.mentioned);
+    let values = shown.iter().map(|term| t.shown(term)).collect();
+    let relevant = relevant_facts(facts, &t.mentioned, true);
     Some((t.assemble_with(&relevant, goal), values))
 }
 
 /// The query whether the arithmetic of the term `term` is defined (none of its checked operations panics) under the
 /// facts `facts` at the point with the state `s`; `None` if it cannot be translated or no fact relates to its values.
 pub(super) fn definedness_query(cx: &Facts, s: &State, facts: &[Fact], term: &Term<Place>) -> Option<String> {
-    let mut t = Translation::new(cx, s);
+    let mut t = Translation::new(cx, s, false);
     t.term(term)?;
     t.assemble(facts, "true".to_string(), true)
 }
 
 /// The facts that share a value with the obligation (whose values are `mentioned`), directly or through other such
-/// facts, in their order.
-fn relevant_facts<'f>(facts: &'f [Fact], mentioned: &FxHashSet<Val>) -> Vec<&'f Fact> {
-    let keys: Vec<Vec<Val>> = facts.iter().map(fact_keys).collect();
+/// facts, in their order; the results of float operations only with `floats`.
+fn relevant_facts<'f>(facts: &'f [Fact], mentioned: &FxHashSet<Val>, floats: bool) -> Vec<&'f Fact> {
+    let keys: Vec<Vec<Val>> = facts
+        .iter()
+        .map(|f| match f {
+            Fact::FloatOp { .. } if !floats => Vec::new(),
+            f => fact_keys(f),
+        })
+        .collect();
     let mut reached = mentioned.clone();
     let mut taken = vec![false; facts.len()];
     loop {
@@ -149,17 +155,20 @@ fn keys_of(v: &Val, out: &mut Vec<Val>) {
     }
 }
 
-/// A translated value: an integer, or a constant of the uninterpreted sort `Obj`.
+/// A translated value: an integer, the bit-vector constant of the bits of a float, or a constant of the
+/// uninterpreted sort `Obj`.
 #[derive(Debug, Clone)]
 enum Expr {
     Int(Int),
+    Float(String, FloatTy),
     Obj(String),
 }
 
-/// The sort of a value: an integer of a type, or `Obj`.
+/// The sort of a value: an integer of a type, the bits of a float (only in the queries of counterexamples), or `Obj`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Sort {
     Int(Repr),
+    Float(FloatTy),
     Obj,
 }
 
@@ -167,6 +176,7 @@ impl Sort {
     fn smt(self) -> &'static str {
         match self {
             Sort::Int(_) => "Int",
+            Sort::Float(f) => float::sort(f),
             Sort::Obj => "Obj",
         }
     }
@@ -195,10 +205,12 @@ struct Translation<'a, 'r> {
     defined: Vec<String>,
     /// the values the obligation reads
     mentioned: FxHashSet<Val>,
+    /// whether floats are translated (a counterexample's query)
+    floats: bool,
 }
 
 impl<'a, 'r> Translation<'a, 'r> {
-    fn new(cx: &'a Facts<'r>, s: &'a State) -> Translation<'a, 'r> {
+    fn new(cx: &'a Facts<'r>, s: &'a State, floats: bool) -> Translation<'a, 'r> {
         Translation {
             cx,
             s,
@@ -212,6 +224,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             arithmetic: false,
             defined: Vec::new(),
             mentioned: FxHashSet::default(),
+            floats,
         }
     }
 
@@ -219,7 +232,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// `facts` that relate to the values translated; `None` if there are none and the goal has no arithmetic, or
     /// `needs_facts`.
     fn assemble(self, facts: &[Fact], goal: String, needs_facts: bool) -> Option<String> {
-        let relevant = relevant_facts(facts, &self.mentioned);
+        let relevant = relevant_facts(facts, &self.mentioned, self.floats);
         if relevant.is_empty() && (needs_facts || !self.arithmetic) {
             return None;
         }
@@ -265,12 +278,20 @@ impl<'a, 'r> Translation<'a, 'r> {
 
     /// `a op b`, or a fresh proposition if it cannot be translated.
     fn comparison(&mut self, op: CmpOp, a: &Term<Place>, b: &Term<Place>) -> String {
-        let float = |t: &Term<Place>| matches!(t, Term::Float { .. }) || self.is_float(t);
-        if !float(a) && !float(b)
-            && let (Some(x), Some(y)) = (self.term(a), self.term(b))
-        {
-            self.translated += 1;
-            return smt::compare(op, &x, &y, 0);
+        match self.term_format(a).or(self.term_format(b)) {
+            None => {
+                if let (Some(x), Some(y)) = (self.term(a), self.term(b)) {
+                    self.translated += 1;
+                    return smt::compare(op, &x, &y, 0);
+                }
+            }
+            Some(f) if self.floats => {
+                if let (Some(x), Some(y)) = (self.float_term(a, f), self.float_term(b, f)) {
+                    self.translated += 1;
+                    return float::compare(op, &x, &y);
+                }
+            }
+            Some(_) => {}
         }
         let atom = format!("atom{}", self.atoms);
         self.atoms += 1;
@@ -278,11 +299,61 @@ impl<'a, 'r> Translation<'a, 'r> {
         atom
     }
 
-    fn is_float(&self, t: &Term<Place>) -> bool {
+    /// The float format of the term `t`, if it is a float.
+    fn term_format(&self, t: &Term<Place>) -> Option<FloatTy> {
         match t {
-            Term::Place { ty, .. } | Term::Call { ty, .. } => matches!(self.cx.rel.kind(*ty), TyKind::Float(_)),
-            _ => false,
+            Term::Float { ty, .. } | Term::Place { ty, .. } | Term::Call { ty, .. } | Term::Arith { ty, .. } => {
+                match self.cx.rel.kind(*ty) {
+                    TyKind::Float(f) => Some(*f),
+                    // (a float literal whose type is not decided: an `f64`)
+                    _ if matches!(t, Term::Float { .. }) => Some(FloatTy::F64),
+                    _ => None,
+                }
+            }
+            _ => None,
         }
+    }
+
+    /// The float of the format `f` that the term `t` of the obligation computes (a counterexample's query).
+    fn float_term(&mut self, t: &Term<Place>, f: FloatTy) -> Option<String> {
+        match t {
+            Term::Float { bits, .. } => Some(float::constant(*bits, f)),
+            Term::Int { value, .. } => Some(float::integer(*value, f)),
+            Term::Arith { op, lhs, rhs, .. } => {
+                self.arithmetic = true;
+                let (a, b) = (self.float_term(lhs, f)?, self.float_term(rhs, f)?);
+                float::arith(*op, &a, &b)
+            }
+            _ => {
+                let v = self.mention(t)?;
+                self.float_val(&v, f)
+            }
+        }
+    }
+
+    /// The value of a term that a counterexample shows: an integer, or the bits of a float variable.
+    fn shown(&mut self, t: &Term<Place>) -> Option<Shown> {
+        if self.term_format(t).is_some() {
+            let v = self.mention(t)?;
+            return match self.val(&v)? {
+                Expr::Float(name, f) => Some(Shown::Name(ModelConst { name, width: Some(float::width(f)) })),
+                _ => None,
+            };
+        }
+        match self.term(t)? {
+            Int::Const(c) => Some(Shown::Const(c)),
+            // (only a constant of its own: an application of a function has no value of its own in a model)
+            Int::Term(name, _) => name.starts_with('v').then_some(Shown::Name(ModelConst { name, width: None })),
+        }
+    }
+
+    /// The value of the term `t`, which the obligation reads.
+    fn mention(&mut self, t: &Term<Place>) -> Option<Val> {
+        let v = query_val(self.cx, self.s, t)?;
+        let mut keys = Vec::new();
+        keys_of(&v, &mut keys);
+        self.mentioned.extend(keys);
+        Some(v)
     }
 
     /// The integer value of a term of the obligation.
@@ -295,18 +366,17 @@ impl<'a, 'r> Translation<'a, 'r> {
             self.defined.push(defined);
             return Some(Int::Term(value, r));
         }
-        let v = query_val(self.cx, self.s, t)?;
-        let mut keys = Vec::new();
-        keys_of(&v, &mut keys);
-        self.mentioned.extend(keys);
-        match self.val(&v)? {
-            Expr::Int(i) => Some(i),
-            Expr::Obj(_) => None,
-        }
+        let v = self.mention(t)?;
+        self.int(&v)
     }
 
     /// The assertion of a fact, if it can be translated.
     fn fact(&mut self, f: &Fact) -> Option<String> {
+        if self.floats
+            && let Some(assertion) = self.float_fact(f)
+        {
+            return Some(assertion);
+        }
         match f {
             Fact::Same(a, b) => match (self.val(a)?, self.val(b)?) {
                 (Expr::Int(x), Expr::Int(y)) => Some(smt::compare(CmpOp::Eq, &x, &y, 0)),
@@ -342,6 +412,64 @@ impl<'a, 'r> Translation<'a, 'r> {
         }
     }
 
+    /// The assertion of a fact about floats (a counterexample's query); `None` for other facts.
+    fn float_fact(&mut self, f: &Fact) -> Option<String> {
+        match f {
+            Fact::Same(a, b) => {
+                let (x, y) = self.float_pair(a, b)?;
+                Some(format!("(= {x} {y})"))
+            }
+            // (float facts have no offsets)
+            Fact::Le { a, b, k: 0, strict } => {
+                let (x, y) = self.float_pair(a, b)?;
+                Some(float::compare(if *strict { CmpOp::Lt } else { CmpOp::Le }, &x, &y))
+            }
+            Fact::Ne(a, b) => {
+                let (x, y) = self.float_pair(a, b)?;
+                Some(float::compare(CmpOp::Ne, &x, &y))
+            }
+            Fact::Cmp { c, op, a, b, float: true } => {
+                let (x, y) = self.float_pair(a, b)?;
+                Some(format!("(= {} {})", self.flag(*c, true)?, float::compare(*op, &x, &y)))
+            }
+            Fact::FloatOp { d, op, a, b } => {
+                let f = self.float_format(d)?;
+                let (d, a, b) = (self.float_val(d, f)?, self.float_val(a, f)?, self.float_val(b, f)?);
+                Some(format!("(= {d} {})", float::arith(*op, &a, &b)?))
+            }
+            _ => None,
+        }
+    }
+
+    /// The floats `a` and `b`, in the format of whichever is a variable (the other may be a constant).
+    fn float_pair(&mut self, a: &Val, b: &Val) -> Option<(String, String)> {
+        let f = self.float_format(a).or_else(|| self.float_format(b))?;
+        Some((self.float_val(a, f)?, self.float_val(b, f)?))
+    }
+
+    /// The format of the value `v`, if it is a float variable.
+    fn float_format(&mut self, v: &Val) -> Option<FloatTy> {
+        match v {
+            Val::Int(_) | Val::Float(_) => None,
+            v => match self.val(v)? {
+                Expr::Float(_, f) => Some(f),
+                _ => None,
+            },
+        }
+    }
+
+    /// The value `v` as a float of the format `f`: a constant rounded to it, or a float variable of that format.
+    fn float_val(&mut self, v: &Val, f: FloatTy) -> Option<String> {
+        match v {
+            Val::Float(bits) => Some(float::constant(*bits, f)),
+            Val::Int(c) => Some(float::integer(*c, f)),
+            v => match self.val(v)? {
+                Expr::Float(name, g) if g == f => Some(float::of_bits(&name, f)),
+                _ => None,
+            },
+        }
+    }
+
     /// The proposition that the `u1` local `c` has the value `value`.
     fn flag(&mut self, c: Local, value: bool) -> Option<String> {
         let Int::Term(name, Repr::BOOL) = self.int(&Val::At(Place::local(c)))? else { return None };
@@ -352,7 +480,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     fn int(&mut self, v: &Val) -> Option<Int> {
         match self.val(v)? {
             Expr::Int(i) => Some(i),
-            Expr::Obj(_) => None,
+            Expr::Float(..) | Expr::Obj(_) => None,
         }
     }
 
@@ -395,6 +523,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                 (Expr::Int(Int::Const(_)), _) => return None,
                 (Expr::Int(Int::Term(t, r)), _) => (t, Sort::Int(r)),
                 (Expr::Obj(o), _) => (o, Sort::Obj),
+                (Expr::Float(name, f), _) => (name, Sort::Float(f)),
             };
             terms.push(term);
             sorts.push(sort);
@@ -425,7 +554,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         self.decls.push(decl);
     }
 
-    /// Asserts that the integer term `t` of the sort lies in the range of its type (nothing for an `Obj`).
+    /// Asserts that the integer term `t` of the sort lies in the range of its type (nothing for another sort).
     fn assert_range(&mut self, t: &str, sort: Sort) {
         if let Sort::Int(r) = sort {
             self.decls.push(format!("(assert {})", r.range_of(t)));
@@ -438,6 +567,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             TyKind::Int(it) => Sort::Int(Repr::of(*it)),
             TyKind::Bool => Sort::Int(Repr::BOOL),
             TyKind::Char => Sort::Int(Repr::CHAR),
+            TyKind::Float(f) if self.floats => Sort::Float(*f),
             _ => Sort::Obj,
         }
     }
@@ -447,6 +577,7 @@ impl<'a, 'r> Translation<'a, 'r> {
 fn expr(name: String, sort: Sort) -> Expr {
     match sort {
         Sort::Int(r) => Expr::Int(Int::Term(name, r)),
+        Sort::Float(f) => Expr::Float(name, f),
         Sort::Obj => Expr::Obj(name),
     }
 }

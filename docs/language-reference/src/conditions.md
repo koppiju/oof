@@ -692,8 +692,24 @@ the function, so that the inputs really reach it; it is then an error that *does
 values they determine (*for a = 11, b = 11 (allowed by the preconditions) the result is 22*, *it fails for x = 0*),
 and hints to change the code or the condition rather than to `assume` it. Everything else is *not known to hold*:
 the solver found no such inputs (an obligation on one of several paths, a value the inputs do not determine), or it
-ran out of its resource limit. Floats are never sent to the solver;
-a comparison of floats is an unknown proposition there.
+ran out of its resource limit.
+
+**Floats.** No obligation is proven from floats: in the queries of proofs a comparison of floats is an unknown
+proposition, and float arithmetic gives no facts. The search for inputs (*since 0.2.8, preview*) does take floats,
+with their IEEE 754 semantics: every operation rounds to the nearest value, so a quotient of two nonzero floats can
+underflow to 0, a product can overflow to infinity, and infinities and NaN are inputs like any other. The search tries
+special values first (the smallest subnormal, the largest value, the infinities, NaN, between ordinary ones) and then
+asks the solver; the values are written exactly, in the fewest digits that read back as them:
+
+```oof
+f32 div(f32 a: a != 0, f32 b: b != 0) ensure div != 0 {   // error: does not hold
+    a / b                                                // (for a = 1e-45, b = 2.0 the result is 0.0)
+}
+```
+
+A precondition that negates a float order (`!(x < 1.0)`, which NaN also satisfies) is no fact, so a function with
+one shows no inputs. Every error of a condition that compares floats has a note on why float arithmetic breaks
+such conditions.
 
 **Determinism.** The limit is z3's resource limit (`rlimit`), counted in the solver's own steps, not a time limit:
 whether a program compiles never depends on how busy the machine is. The default is 1 000 000 steps (a fraction of a

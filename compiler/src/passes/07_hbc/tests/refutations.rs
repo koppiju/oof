@@ -93,3 +93,48 @@ fn an_invariant_error_is_at_the_invariant() {
     assert_eq!(d.span.lo, src.find("d > 0").unwrap(), "{d:#?}");
     assert!(d.labels.iter().any(|l| l.msg == "an iteration ends here"), "{:#?}", d.labels);
 }
+
+const DIV: &str = "f32 div(f32 a: a != 0, f32 b: b != 0) ensure div != 0 {\n    a / b\n}\nu8 main() { 0 }";
+
+/// The owner's example: a quotient of two nonzero floats can round to 0. The solver finds the inputs with their
+/// IEEE 754 semantics, shows them exactly and briefly, and a note says why float arithmetic breaks such conditions.
+#[test]
+fn a_float_postcondition_shows_the_rounding_input() {
+    let d = error(&run_solver(DIV, true), "postcondition");
+    assert_eq!(d.msg, "the postcondition `div != 0` of `div` does not hold");
+    let example = "for a = 1e-45, b = 2.0 (allowed by the preconditions) the result is 0.0";
+    assert!(d.notes.contains(&example.to_string()), "{:#?}", d.notes);
+    assert!(d.notes.iter().any(|n| n.starts_with("float arithmetic rounds: a tiny result becomes 0")), "{:#?}", d.notes);
+    assert!(hints(&d).iter().any(|h| h.contains("strengthen the preconditions")), "{:#?}", d.notes);
+    assert!(d.notes.iter().all(|n| n.len() < 200), "{:#?}", d.notes);
+}
+
+/// Without the solver (or without a counterexample) the error keeps its words and hints, with the float note.
+#[test]
+fn an_unknown_float_condition_explains_the_rounding() {
+    let d = error(&run_solver(DIV, false), "postcondition");
+    assert_eq!(d.msg, "the postcondition `div != 0` of `div` is not known to hold");
+    assert!(hints(&d).iter().any(|h| h.starts_with("compute the result into a variable first")), "{:#?}", d.notes);
+    assert!(d.notes.iter().any(|n| n.starts_with("float arithmetic rounds")), "{:#?}", d.notes);
+    // the product of two floats above 1 is above 1, but floats are never proven from their arithmetic; a negated
+    // order in a precondition also admits NaN, which the facts do not state: no inputs are shown
+    let src = "f32 mul(f32 a: a > 1, f32 b: !(b < 1)) ensure mul > 1 {\n    a * b\n}\nu8 main() { 0 }";
+    let d = error(&run_solver(src, true), "postcondition");
+    assert_eq!(d.msg, "the postcondition `mul > 1` of `mul` is not known to hold");
+    assert!(d.notes.iter().any(|n| n.starts_with("float arithmetic rounds")), "{:#?}", d.notes);
+}
+
+/// An `ensure` statement and a precondition at a call, refuted by an overflow to infinity and an underflow to 0;
+/// every value is written as the source would write it.
+#[test]
+fn float_statements_and_calls_show_the_overflowing_input() {
+    let src = "pub u0 h(f64 a: a > 1, f64 b: b > 1) {\n    c := a * b\n    ensure c < 1e300\n}\nu8 main() { 0 }";
+    let d = error(&run_solver(src, true), "ensure");
+    assert_eq!(d.msg, "the condition `c < 1e300` of `ensure` does not hold here");
+    let example = "it fails for a = 2.0, b = 1.7976931348623157e308, c = inf (allowed by the preconditions)";
+    assert!(d.notes.contains(&example.to_string()), "{:#?}", d.notes);
+    let src = "f32 half(f32 x: x != 0) { x }\npub f32 g(f32 y: y > 0) {\n    half(y / 2.0)\n}\nu8 main() { 0 }";
+    let d = error(&run_solver(src, true), "precondition");
+    assert!(d.msg.ends_with("does not hold here"), "{}", d.msg);
+    assert!(d.notes.contains(&"it fails for y = 1e-45 (allowed by the preconditions)".to_string()), "{:#?}", d.notes);
+}

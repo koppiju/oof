@@ -8,7 +8,9 @@
 //! of the function returns without passing it. Only parameters that the function does not assign count as inputs
 //! (their values at the point are those of the call), and only functions whose preconditions the facts describe
 //! exactly — without calls, and without arithmetic, which the function computes unchecked at its start, so that
-//! the facts say nothing about a result that wrapped — so that the inputs are admitted by the preconditions.
+//! the facts say nothing about a result that wrapped — so that the inputs are admitted by the preconditions. A float
+//! comparison in a precondition must be one the facts state (not a negated order: `!(x < 1.0)` also admits NaN, which
+//! no fact says). Floats take part with their IEEE 754 semantics (the solver's [`super::solver`] float terms).
 
 use super::diagnostics::Example;
 use super::facts::{Facts, State};
@@ -17,8 +19,8 @@ use crate::datastructures::instrumentation::SolverSettings;
 use crate::datastructures::ir::mir::{
     Body, CondObligation, Local, ObligationReason, Place, RETURN_PLACE, TerminatorKind,
 };
-use crate::datastructures::types::conditions::{CondExpr, Condition, Term};
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, Term};
+use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::mir_build::successors;
 
 /// Inputs for which the obligation `o` in the block `block` fails, in the state `s` before it, if the solver
@@ -31,14 +33,14 @@ pub(super) fn example(
     settings: SolverSettings,
 ) -> Option<Example> {
     let sig = cx.rel.tcx.typed.fns.get(&cx.body.owner)?;
-    let opaque = |c: &Condition| c.expr.has_calls() || c.expr.has_arithmetic();
+    let opaque = |c: &Condition| c.expr.has_calls() || c.expr.has_arithmetic() || !floats_stated(cx, &c.expr);
     if sig.params.iter().any(|p| p.cond.as_ref().is_some_and(opaque)) || !unavoidable(cx.body, block) {
         return None;
     }
     let inputs: Vec<(String, Term<Place>)> = (1..=cx.body.arg_count)
         .filter_map(|i| {
             let decl = &cx.body.locals[i];
-            let name = decl.name.clone().filter(|_| !decl.mutable && integral(cx, decl.ty))?;
+            let name = decl.name.clone().filter(|_| !decl.mutable && shown_type(cx, decl.ty))?;
             Some((name, Term::Place { base: Place::local(Local(i as u32)), path: Vec::new(), ty: decl.ty }))
         })
         .collect();
@@ -82,7 +84,7 @@ fn shown_terms(cx: &Facts, o: &CondObligation) -> Vec<(String, Term<Place>)> {
     places(&o.cond, &mut terms);
     let mut shown: Vec<(String, Term<Place>)> = Vec::new();
     for (place, ty) in terms {
-        if !place.projection.is_empty() || place.global.is_some() || !integral(cx, ty) {
+        if !place.projection.is_empty() || place.global.is_some() || !shown_type(cx, ty) {
             continue;
         }
         let name = match (place.local == RETURN_PLACE, &o.reason) {
@@ -133,19 +135,72 @@ fn term_ty(t: &Term<Place>) -> Option<TyId> {
     }
 }
 
-/// Whether values of the type `ty` are integers in the queries (also `u1` and `char`).
-fn integral(cx: &Facts, ty: TyId) -> bool {
-    matches!(cx.rel.kind(ty), TyKind::Int(_) | TyKind::Bool | TyKind::Char)
+/// Whether the facts state the float comparisons of the condition `c` (a precondition) exactly: those of its
+/// conjuncts that compare floats are comparisons or negated equalities (the negation of an order also admits NaN).
+fn floats_stated(cx: &Facts, c: &CondExpr) -> bool {
+    match c {
+        CondExpr::And(a, b) => floats_stated(cx, a) && floats_stated(cx, b),
+        CondExpr::Cmp(..) | CondExpr::Lit(_) => true,
+        CondExpr::Not(x) if matches!(&**x, CondExpr::Cmp(CmpOp::Eq | CmpOp::Ne, ..)) => true,
+        c => !c.any_comparand(&|t| cx.rel.is_float_term(t)),
+    }
 }
 
-/// The value `v` of the type `ty` as the source writes it: `true`, `'a'`, `11`.
+/// Whether a counterexample can show values of the type `ty`: integers (also `u1` and `char`) and floats.
+fn shown_type(cx: &Facts, ty: TyId) -> bool {
+    matches!(cx.rel.kind(ty), TyKind::Int(_) | TyKind::Bool | TyKind::Char | TyKind::Float(_))
+}
+
+/// The value `v` of the type `ty` as the source writes it: `true`, `'a'`, `11`, `1e-45` (the bits of a float).
 fn literal(cx: &Facts, ty: Option<TyId>, v: i128) -> String {
     match ty.map(|t| cx.rel.kind(t)) {
+        Some(TyKind::Float(f)) => float_literal(*f, v),
         Some(TyKind::Bool) => (v != 0).to_string(),
         Some(TyKind::Char) => match u8::try_from(v).map(char::from) {
             Ok(c) if c.is_ascii_graphic() || c == ' ' => format!("'{c}'"),
             _ => format!("'\\x{v:02x}'"),
         },
         _ => v.to_string(),
+    }
+}
+
+/// The float with the bits `bits` of the format `f`, exactly and in the fewest digits that read back as it: `4.0`,
+/// `0.1`, `1e-45`, `3.4028235e38`, `inf`, `NaN` (an exponent below `1e-4` and from `1e16` on).
+fn float_literal(f: FloatTy, bits: i128) -> String {
+    let (value, plain, exponent) = match f {
+        FloatTy::F32 => {
+            let x = f32::from_bits(bits as u32);
+            (f64::from(x), x.to_string(), format!("{x:e}"))
+        }
+        FloatTy::F64 => {
+            let x = f64::from_bits(bits as u64);
+            (x, x.to_string(), format!("{x:e}"))
+        }
+    };
+    match value {
+        _ if value.is_nan() => "NaN".to_string(),
+        _ if value.is_infinite() => (if value > 0.0 { "inf" } else { "-inf" }).to_string(),
+        _ if value != 0.0 && !(1e-4..1e16).contains(&value.abs()) => exponent,
+        _ if plain.contains('.') => plain,
+        _ => format!("{plain}.0"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floats_are_written_exactly_and_short() {
+        let f32_bits = |x: f32| i128::from(x.to_bits());
+        let f64_bits = |x: f64| i128::from(x.to_bits());
+        assert_eq!(float_literal(FloatTy::F32, f32_bits(4.0)), "4.0");
+        assert_eq!(float_literal(FloatTy::F32, f32_bits(0.1)), "0.1");
+        assert_eq!(float_literal(FloatTy::F32, f32_bits(-0.0)), "-0.0");
+        assert_eq!(float_literal(FloatTy::F32, 1), "1e-45");
+        assert_eq!(float_literal(FloatTy::F32, f32_bits(f32::MAX)), "3.4028235e38");
+        assert_eq!(float_literal(FloatTy::F64, f64_bits(f64::NEG_INFINITY)), "-inf");
+        assert_eq!(float_literal(FloatTy::F64, f64_bits(f64::NAN)), "NaN");
+        assert_eq!(float_literal(FloatTy::F64, f64_bits(123456.5)), "123456.5");
     }
 }

@@ -286,6 +286,17 @@ impl<B: Clone + PartialEq> CondExpr<B> {
         }
     }
 
+    /// Whether `f` holds for one of the comparands of the condition (the terms it compares or tests, not their parts).
+    pub fn any_comparand(&self, f: &dyn Fn(&Term<B>) -> bool) -> bool {
+        match self {
+            CondExpr::Lit(_) => false,
+            CondExpr::Not(c) => c.any_comparand(f),
+            CondExpr::And(a, b) | CondExpr::Or(a, b) => a.any_comparand(f) || b.any_comparand(f),
+            CondExpr::Cmp(_, a, b) => f(a) || f(b),
+            CondExpr::Test(t) => f(t),
+        }
+    }
+
     /// Calls `f` on every term of the condition, the parts of a term before the term.
     pub fn visit_terms_mut(&mut self, f: &mut dyn FnMut(&mut Term<B>)) {
         match self {

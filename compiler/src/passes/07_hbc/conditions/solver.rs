@@ -16,6 +16,9 @@
 //! on the load of the machine. Verdicts are cached by the query's text (within the process: the language server
 //! checks the same bodies again and again).
 //!
+//! *Floats.* Only the search for counterexamples translates floats ([`float`], with their IEEE 754 semantics): a
+//! counterexample is shown, never trusted for a proof, so no obligation or check is proven from floats.
+//!
 //! *Trust.* A proof by the solver relies on z3 and on this translation; the report lists every obligation and every
 //! check proven this way as its own class ([`crate::datastructures::instrumentation::SolverProof`]).
 
@@ -27,6 +30,7 @@ mod backend;
 mod host_backend;
 #[cfg(target_family = "wasm")]
 use host_backend as backend;
+mod float;
 mod smt;
 mod translate;
 
@@ -57,7 +61,8 @@ pub(super) fn decide(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Plac
 /// Inputs for which an obligation fails ([`counterexample`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Counterexample {
-    /// the inputs (by name) with the values the solver chose; only those the obligation depends on
+    /// the inputs (by name) with the values the solver chose (the bits of a float); only those the obligation
+    /// depends on
     pub inputs: Vec<(String, i128)>,
     /// other values (by name) that these inputs determine at the obligation: the result, the variables it reads
     pub determined: Vec<(String, i128)>,
@@ -82,17 +87,23 @@ pub(super) fn counterexample(
     }
     let terms: Vec<Term<Place>> = inputs.iter().chain(shown).map(|(_, t)| t.clone()).collect();
     let (text, values) = translate::query_showing(cx, s, facts, cond, &terms)?;
-    let consts: Vec<String> = values.iter().filter_map(|v| match v {
-        Some(translate::Shown::Name(n)) => Some(n.clone()),
+    let consts: Vec<ModelConst> = values.iter().filter_map(|v| match v {
+        Some(translate::Shown::Name(c)) => Some(c.clone()),
         _ => None,
     }).collect();
-    let model = backend::refuting_model(&text, settings.rlimit, &consts)?;
+    let input_consts = values[..inputs.len()].iter().filter_map(|v| match v {
+        Some(translate::Shown::Name(c)) => Some(c),
+        _ => None,
+    });
+    let float_inputs: Vec<&ModelConst> = input_consts.filter(|c| c.width.is_some()).collect();
+    let model = special_floats_model(&text, settings, &consts, &float_inputs)
+        .or_else(|| backend::refuting_model(&text, settings.rlimit, &consts))?;
     let value = |v: &Option<translate::Shown>| match v {
         Some(translate::Shown::Const(c)) => Some((None, *c)),
         Some(translate::Shown::Name(n)) => consts.iter().position(|c| c == n).map(|i| (Some(n.clone()), model[i])),
         None => None,
     };
-    let equal = |n: &str, v: i128| format!("(= {n} {})", smt::literal(v));
+    let equal = |c: &ModelConst, v: i128| format!("(= {} {})", c.name, c.literal(v));
     let mut chosen = Vec::new();
     let mut fixed = Vec::new();
     for ((name, _), v) in inputs.iter().zip(&values) {
@@ -118,6 +129,49 @@ pub(super) fn counterexample(
         determined.extend(known.map(|v| (name.clone(), v)));
     }
     Some(Counterexample { inputs: chosen, determined })
+}
+
+/// How many combinations of special values [`special_floats_model`] tries at most.
+const SPECIAL_FLOAT_TRIES: usize = 32;
+
+/// A model of the query `text` (its goal false, as [`backend::refuting_model`] for the constants `consts`) in which
+/// the float inputs `floats` have special values ([`float::special_values`]), tried in a fixed order up to
+/// [`SPECIAL_FLOAT_TRIES`] combinations. With the floats fixed, z3 computes the float operations instead of searching
+/// through their circuits, which costs it a few thousand steps instead of millions (an `f64` division); and the
+/// values that break float conditions are mostly these anyway. `None` without float inputs or such a model.
+fn special_floats_model(text: &str, settings: SolverSettings, consts: &[ModelConst], floats: &[&ModelConst]) -> Option<Vec<i128>> {
+    if floats.is_empty() {
+        return None;
+    }
+    let values: Vec<Vec<i128>> = floats.iter().map(|c| float::special_values(c.width?)).collect::<Option<_>>()?;
+    let lens: Vec<usize> = values.iter().map(Vec::len).collect();
+    float::combinations(&lens).take(SPECIAL_FLOAT_TRIES).find_map(|picks| {
+        let fixed: String = floats
+            .iter()
+            .zip(&picks)
+            .zip(&values)
+            .map(|((c, &i), vs)| format!("(assert (= {} {}))\n", c.name, c.literal(vs[i])))
+            .collect();
+        backend::refuting_model(&format!("{text}{fixed}"), settings.rlimit, consts)
+    })
+}
+
+/// A constant of a query whose value a model gives: an integer, or a bit-vector of the width `width` (the bits of a
+/// float, see [`float`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ModelConst {
+    pub name: String,
+    pub width: Option<u32>,
+}
+
+impl ModelConst {
+    /// The value `v` of the constant as a literal of its sort.
+    fn literal(&self, v: i128) -> String {
+        match self.width {
+            Some(w) => float::bits_literal(v, w),
+            None => smt::literal(v),
+        }
+    }
 }
 
 /// What a runtime check needs ([`proves_check`]).

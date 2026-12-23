@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::datastructures::ir::mir::{Body, Callee, Local, LocalDecl, Place, Projection};
+use crate::datastructures::types::conditions::Term;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
@@ -348,6 +349,15 @@ impl<'a> TypeRel<'a> {
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {
         self.tcx.kind(t)
+    }
+
+    /// Whether the term of a condition is a float: a float literal, or a place or call of a float type.
+    pub fn is_float_term<B>(&self, t: &Term<B>) -> bool {
+        match t {
+            Term::Float { .. } => true,
+            Term::Place { ty, .. } | Term::Call { ty, .. } => matches!(self.kind(*ty), TyKind::Float(_)),
+            _ => false,
+        }
     }
 
     /// The value of `p` if it names a whole immutable global with a constant initializer (`usize N = 1000`): no call

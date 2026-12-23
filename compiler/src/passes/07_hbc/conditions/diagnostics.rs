@@ -22,6 +22,11 @@ use crate::utils::items::def_module;
 const HOW_PROVEN: &str = "what the compiler proves conditions from: the language reference, `conditions.md` \
                           (\"Preconditions\"); conditions are never checked implicitly at run time";
 
+/// The note of a condition that compares floats: why float arithmetic rarely establishes one.
+const FLOAT_NOTE: &str = "float arithmetic rounds: a tiny result becomes 0 (underflow), a huge one infinity \
+                          (overflow), and infinity and NaN pass through (`x / inf` is 0); float conditions are never \
+                          proven from arithmetic";
+
 /// Inputs for which a condition fails, as an error shows them: the names with the values written as in the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Example {
@@ -92,6 +97,9 @@ pub(super) fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, failed:
     }
     if let Some(note) = example.as_ref().and_then(Example::note) {
         d = d.note(note);
+    }
+    if o.cond.any_comparand(&|t| rel.is_float_term(t)) {
+        d = d.note(FLOAT_NOTE);
     }
     if truth == Truth::Fails || example.is_some() {
         return d.hint(refuted_hint(&o.reason, owner_name(program, owner), example.as_ref()));

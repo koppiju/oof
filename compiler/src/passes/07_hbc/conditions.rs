@@ -92,7 +92,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase, TermStep};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
@@ -215,8 +215,10 @@ fn decide_body<'b>(cx: &Facts<'b>, entry: State, solver: Option<SolverSettings>)
                     (Truth::Holds, false) => {}
                     (Truth::Holds, true) => decided.by_solver.push((st.origin.span, &**o)),
                     (truth, _) => {
+                        // (an assumed condition is checked at run time, never an error: it needs no inputs)
+                        let assumed = matches!(o.reason, ObligationReason::Assumed { .. });
                         let example = match (truth, solver) {
-                            (Truth::Unknown, Some(settings)) => examples::example(cx, &s, o, b, settings),
+                            (Truth::Unknown, Some(settings)) if !assumed => examples::example(cx, &s, o, b, settings),
                             _ => None,
                         };
                         decided.failed.push(Failed { span: st.origin.span, o, truth, example });
@@ -700,9 +702,5 @@ fn term_val(cx: &Facts, s: &State, t: &Term<Place>) -> Option<Val> {
 }
 
 fn is_float(cx: &Facts, t: &Term<Place>) -> bool {
-    match t {
-        Term::Float { .. } => true,
-        Term::Place { ty, .. } | Term::Call { ty, .. } => matches!(cx.rel.kind(*ty), TyKind::Float(_)),
-        _ => false,
-    }
+    cx.rel.is_float_term(t)
 }

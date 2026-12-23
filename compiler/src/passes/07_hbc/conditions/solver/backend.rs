@@ -5,10 +5,11 @@
 //!
 //! The WebAssembly build runs the same calls through its host (`host_backend.rs`, `z3wrap.c`): keep the three in step.
 
-use z3::ast::{Bool, Int};
+use z3::ast::{BV, Bool, Int};
 use z3::{Config, Params, SatResult, Solver, with_z3_config};
 
 use super::super::entail::Truth;
+use super::ModelConst;
 use super::translate::GOAL;
 
 /// Whether the obligation of the query `text` (the proposition [`GOAL`]) holds under its facts, fails under them, or
@@ -30,9 +31,10 @@ pub(super) fn decide(text: &str, rlimit: u32) -> Truth {
     })
 }
 
-/// A model of the facts of the query `text` in which its goal is false, as the values of the integer constants
-/// `names`; `None` if there is none within `rlimit` steps (or a constant has no integer value in it).
-pub(super) fn refuting_model(text: &str, rlimit: u32, names: &[String]) -> Option<Vec<i128>> {
+/// A model of the facts of the query `text` in which its goal is false, as the values of the constants `consts` (a
+/// bit-vector as its unsigned value); `None` if there is none within `rlimit` steps (or a constant has no numeral
+/// value in it).
+pub(super) fn refuting_model(text: &str, rlimit: u32, consts: &[ModelConst]) -> Option<Vec<i128>> {
     let mut config = Config::new();
     config.set_model_generation(true);
     with_z3_config(&config, || {
@@ -42,7 +44,11 @@ pub(super) fn refuting_model(text: &str, rlimit: u32, names: &[String]) -> Optio
             return None;
         }
         let model = solver.get_model()?;
-        names.iter().map(|n| model.eval(&Int::new_const(n.as_str()), true)?.as_i128()).collect()
+        let value = |c: &ModelConst| match c.width {
+            Some(w) => model.eval(&BV::new_const(c.name.as_str(), w), true)?.as_u64().map(i128::from),
+            None => model.eval(&Int::new_const(c.name.as_str()), true)?.as_i128(),
+        };
+        consts.iter().map(value).collect()
     })
 }
 
