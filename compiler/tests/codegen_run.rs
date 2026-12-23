@@ -45,6 +45,7 @@ impl World {
             globs: vec![],
             uses: vec![],
             exports: Default::default(),
+            line_starts: Default::default(),
         });
         program.root = ModuleId(0);
         let (types, common) = Types::new();

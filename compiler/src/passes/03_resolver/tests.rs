@@ -377,3 +377,16 @@ fn prelude_modules_are_loaded_when_used() {
     let all = load_program_with(FsPath::new("/p/main.oof"), &Dependencies::default(), &files, PreludeModules::All, &mut diags);
     assert!(all.deferred_prelude.is_empty() && io.iter().all(|m| all.module_named(m).is_some()));
 }
+
+#[test]
+fn line_col_counts_lines_and_columns_from_one() {
+    let (p, d) = load("u8 a() { 0 }\n\nu8 b() { 1 }\n");
+    assert!(!d.has_errors(), "{:?}", d.list);
+    let m = p.module(p.root);
+    // the start, the newline that ends the first line, the empty line, the next line, and past the end
+    assert_eq!(m.line_col(0), (1, 1));
+    assert_eq!(m.line_col(12), (1, 13));
+    assert_eq!(m.line_col(13), (2, 1));
+    assert_eq!(m.line_col(17), (3, 4));
+    assert_eq!(m.line_col(10_000), (4, 1));
+}

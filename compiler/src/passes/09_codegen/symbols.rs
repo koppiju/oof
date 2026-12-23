@@ -201,23 +201,13 @@ impl Cx<'_> {
         self.define_data(DataDef::internal(format!("const oofrt_site {name}"), Some(init)));
     }
 
-    /// File name, 1-based line and column of a byte offset in a module (like [`items::location`], with the line
-    /// starts of every module computed once).
-    pub(crate) fn location(&mut self, module: ModuleId, offset: usize) -> (String, u32, u32) {
+    /// File name, 1-based line and column of a byte offset in a module (as [`items::location`]).
+    pub(crate) fn location(&self, module: ModuleId, offset: usize) -> (String, u32, u32) {
         let Some(m) = self.program.modules.get(module.0 as usize) else {
             return ("<unknown>".to_string(), 0, 0);
         };
-        let starts = self.line_cache.entry(module).or_insert_with(|| {
-            let newlines = m.source.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1);
-            std::iter::once(0).chain(newlines).collect()
-        });
-        let offset = offset.min(m.source.len());
-        let line = match starts.binary_search(&offset) {
-            Ok(i) => i,
-            Err(i) => i - 1,
-        };
-        let col = offset - starts[line];
-        (m.file.display().to_string(), line as u32 + 1, col as u32 + 1)
+        let (line, col) = m.line_col(offset);
+        (m.file.display().to_string(), line as u32, col as u32)
     }
 }
 

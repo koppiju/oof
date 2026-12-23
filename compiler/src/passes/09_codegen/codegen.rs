@@ -95,7 +95,7 @@ use crate::datastructures::ir::mir::{self, InstrId};
 use crate::datastructures::layout::{DescentScope, MirrorPlan, OwnershipPlan, RootHeaders};
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::{NeedCheck, StackPlan};
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::hbc::concurrency::shared_types;
@@ -306,8 +306,6 @@ pub(crate) struct Cx<'a> {
     /// whether the tables of variant names have been emitted, indexed by whether the names are qualified: the names
     /// alone (`oof_error_ids`, `V`), the qualified names (`oof_error_names`, `Enum::V`)
     error_names_done: [bool; 2],
-
-    line_cache: HashMap<ModuleId, Vec<usize>>,
 }
 
 impl<'a> Cx<'a> {
@@ -396,7 +394,6 @@ impl<'a> Cx<'a> {
             stack_needs: HashMap::new(),
             strings: HashMap::new(),
             error_names_done: [false; 2],
-            line_cache: HashMap::new(),
         }
     }
 

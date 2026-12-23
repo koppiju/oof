@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::datastructures::dependencies::{DEPENDENCY_ROOT, Dependencies, dependency_module_name, package_of};
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
@@ -75,6 +75,9 @@ pub struct ModuleData {
     /// the names bound by its `pub use` items: re-exported, part of the module's interface (a private `use`
     /// binds a name only inside the module)
     pub exports: FxHashSet<String>,
+    /// the byte offsets at which the lines of `source` start, computed on the first [`ModuleData::line_col`]
+    /// (`source` never changes once the module is loaded)
+    pub line_starts: OnceLock<Vec<usize>>,
 }
 
 impl ModuleData {
@@ -87,6 +90,19 @@ impl ModuleData {
     /// Whether the module belongs to liboof, the library shipped with the compiler (`std`, `sal` or `cix`).
     pub fn is_library(&self) -> bool {
         Layer::of_module(&self.name).is_some()
+    }
+
+    /// The 1-based line and column (in bytes) of a byte offset in the source (the end of the source for an offset
+    /// past it), in time logarithmic in the number of lines.
+    pub fn line_col(&self, offset: usize) -> (usize, usize) {
+        let starts = self.line_starts.get_or_init(|| {
+            let newlines = self.source.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1);
+            std::iter::once(0).chain(newlines).collect()
+        });
+        let offset = offset.min(self.source.len());
+        // (the last line that starts at or before the offset)
+        let line = starts.partition_point(|start| *start <= offset) - 1;
+        (line + 1, offset - starts[line] + 1)
     }
 }
 
@@ -748,6 +764,7 @@ impl<'a> Loader<'a> {
             globs: Vec::new(),
             uses: Vec::new(),
             exports: FxHashSet::default(),
+            line_starts: OnceLock::new(),
         });
         id
     }

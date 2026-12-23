@@ -60,10 +60,7 @@ pub fn file_name(program: &Program, module: ModuleId) -> String {
 /// `(file, line, column)` of a byte offset in a module; `file` as in [`file_name`].
 pub fn location(program: &Program, module: ModuleId, offset: usize) -> (String, usize, usize) {
     let Some(m) = program.modules.get(module.0 as usize) else { return (file_name(program, module), 0, 0) };
-    let offset = offset.min(m.source.len());
-    let before = &m.source.as_bytes()[..offset];
-    let line = before.iter().filter(|b| **b == b'\n').count() + 1;
-    let col = offset - before.iter().rposition(|b| *b == b'\n').map(|i| i + 1).unwrap_or(0) + 1;
+    let (line, col) = m.line_col(offset);
     (file_name(program, module), line, col)
 }
 
