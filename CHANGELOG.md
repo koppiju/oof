@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `oofc run` checks and reports in the same invocation (preview): the diagnostics follow `--diagnostics` and
+  `--color`, and the report that `--report` requests goes to standard error (standard output is the program's), so
+  `oofc run --interpret --report` shows the report and then runs the program, as `oofc check` and a run did in two.
+  `--report-file=<path>` (`build`, `check`, `run`) writes the report to a file instead, JSON unless `--report` names
+  another form; it is written only for an accepted program, after the diagnostics and the summary and before the
+  program runs, so a tool that watches it can tell the compiler's output from the program's. A program with errors
+  is not run (exit code 1, no report file).
 - Checked preconditions (D-2026-12-22l, *since 0.2.10, preview*): a call whose precondition the compiler cannot
   prove is no longer an error. The compiler checks the condition at run time right before the call and lists the
   check in the report, category *precondition* (`C0001`), with why it is not proven (the failing inputs, where the

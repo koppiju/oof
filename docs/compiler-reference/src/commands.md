@@ -89,6 +89,15 @@ functions it calls, and searches for inputs that make it fail: see [`oofc check-
 *Since 0.0.17 (preview).* Runs the program with the arguments after `--` (`oofc run main.oof -- input.txt`) and
 exits with the program's exit status. It accepts the options of `check`.
 
+*Preview*, the check before the run is the one of `oofc check`, in one invocation: the diagnostics go
+to standard error in the style of `--diagnostics` and `--color`, then the report that `--report` requests (to
+standard error, since standard output belongs to the program, or to the file of
+[`--report-file`](options.md#report-file), which is written after the summary line, as the last output of the
+compiler), then the summary line; then the program starts. A program with errors (or
+with warnings and `--warnings=error`) is not run: `oofc run` exits with code 1 and writes no report file, so a
+tool that needs to tell this from a program that exits with 1 passes `--report-file` and looks whether the file
+exists. `oofc run main.oof --interpret --report-file=report.json` thus checks, reports and runs with one compilation.
+
 - Without `--interpret`, the program is built like with `oofc build` into a temporary executable, which is run and
   removed. A program that ends by a signal (a panic aborts) gives the shell's code: 128 plus the signal, 134 for a
   panic.
@@ -174,4 +183,5 @@ the interpreter could not run the program (see [`oofc run`](#oofc-run)).
 
 Errors and warnings go to standard error. The report requested with `--report` goes to standard output, followed by
 a one-line summary of it on standard error, so `oofc check main.oof --report=json > report.json` captures exactly
-the JSON document.
+the JSON document. `oofc run` prints the report to standard error instead (standard output is the program's), and
+`--report-file=<path>` writes it to a file with every command.

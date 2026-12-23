@@ -592,11 +592,11 @@ fn dump_mir(checked: &Checked) {
 }
 
 /// The command line synopsis, printed on usage errors.
-pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs|termination|termination-json]] [--hbc=full|optimized] \
+pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs|termination|termination-json]] [--report-file=<path>] [--hbc=full|optimized] \
                      [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--backend=c|llvm] [-g|--debug-info] [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs|termination|termination-json]] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs|termination|termination-json]] [--report-file=<path>] [--hbc=full|optimized] [--strict|--static[=all|bounds,arith,stack]] [--no-arith-report] [--halts=all|advice|off] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-unread-counts] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] [--solver=z3|none] [--solver-rlimit=<n>] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
@@ -639,8 +639,12 @@ pub struct Job {
     /// the executable to write (`None`: only check the program)
     pub out: Option<PathBuf>,
     pub options: Options,
-    /// the report to print to standard output, if any
+    /// the report to print, if any (to standard output, unless `report_file` or `report_to_stderr` say otherwise)
     pub report: Option<report::Format>,
+    /// `--report-file=<path>`: the report goes to this file instead (JSON unless `--report` names a format)
+    pub report_file: Option<PathBuf>,
+    /// the report goes to stderr instead of stdout (`oofc run`: standard output belongs to the program)
+    pub report_to_stderr: bool,
     pub style: DiagStyle,
     pub color: ColorChoice,
     /// extra flags of the C compiler; those of the environment variable `OOFC_CFLAGS` follow them
@@ -666,6 +670,8 @@ impl Job {
             out,
             options: Options::default(),
             report: None,
+            report_file: None,
+            report_to_stderr: false,
             style: DiagStyle::default(),
             color: ColorChoice::default(),
             cflags: Vec::new(),
@@ -690,6 +696,35 @@ impl Job {
             return Ok(true);
         }
         self.apply_valued_flag(flag)
+    }
+
+    /// The report to print: the one `--report` names, or JSON for a `--report-file` without it.
+    pub fn requested_report(&self) -> Option<report::Format> {
+        self.report.or(self.report_file.is_some().then_some(report::Format::Json))
+    }
+
+    /// Whether the report is printed in colour: as for the stream it goes to, and into a file only with
+    /// `--color=always`.
+    fn report_colors(&self) -> bool {
+        match (&self.report_file, self.report_to_stderr) {
+            (Some(_), _) => self.color == ColorChoice::Always,
+            (None, true) => self.color.colors(&std::io::stderr()),
+            (None, false) => self.color.colors(&std::io::stdout()),
+        }
+    }
+
+    /// Writes the rendered report `text` where the job sends it: the report file, stderr or stdout. On failure,
+    /// returns the error message.
+    fn write_report(&self, text: &str) -> Result<(), String> {
+        match &self.report_file {
+            Some(path) => {
+                return std::fs::write(path, text)
+                    .map_err(|e| format!("error: cannot write the report to `{}`: {e}", path.display()));
+            }
+            None if self.report_to_stderr => eprint!("{text}"),
+            None => print!("{text}"),
+        }
+        Ok(())
     }
 
     /// Applies an option without a value of its own (`--strict`, `--no-pins`, `--solver=z3`); whether `flag` is one.
@@ -750,6 +785,12 @@ impl Job {
                 self.native.add_lib(name, Origin::CommandLine).map_err(|e| format!("error: {e}"))?;
             }
             _ if let Some(dir) = flag.strip_prefix("--link-search=") => self.native.add_search(PathBuf::from(dir)),
+            _ if let Some(path) = flag.strip_prefix("--report-file=") => {
+                if path.is_empty() {
+                    return Err("error: `--report-file` needs a path: `--report-file=<path>`".to_string());
+                }
+                self.report_file = Some(PathBuf::from(path));
+            }
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")
@@ -859,8 +900,9 @@ pub fn main_build(args: &[String], check_only: bool) -> i32 {
     }
 }
 
-/// Runs `job`: prints the diagnostics to stderr, the report (if requested) to stdout and a one-line summary of it to
-/// stderr. Returns the exit code: 0 on success, 1 if the program has errors or the C compiler failed.
+/// Runs `job`: prints the diagnostics to stderr, the report (if requested) to stdout (or where the job sends it) and a
+/// one-line summary of it to stderr. Returns the exit code: 0 on success, 1 if the program has errors or the C
+/// compiler failed.
 pub fn run(job: &Job) -> i32 {
     run_with_report(job).map_or_else(|code| code, |_| 0)
 }
@@ -881,29 +923,56 @@ pub fn run_with_report(job: &Job) -> Result<Report, i32> {
 /// [`run_with_report`], whose passes are timed if timing is on ([`Job::time_passes`]).
 fn run_timed(job: &Job) -> Result<Report, i32> {
     let options = Options { binary: job.out.is_some(), ..job.options };
-    let Some(checked) = check_job(job, options) else { return Err(1) };
-    if job.deny_warnings && checked.warnings.iter().any(|d| d.severity == Severity::Warning) {
-        eprintln!("error: the program has warnings, and `--warnings=error` makes them errors");
-        return Err(1);
-    }
-    match emit(&checked, job.out.as_deref(), &job.cflags, &job.native, options) {
-        Ok(report) => {
-            if let Some(report::Format::Sites(cap)) = job.report {
-                let findings = test_runs(&checked, cap);
-                let Checked { program, typed, mir, hbc, .. } = &checked;
-                print!("{}", report::capabilities::sites_text(program, typed, &mir.bodies, hbc, cap, &findings));
-            }
-            if let Some(report::Format::Termination { json }) = job.report {
-                timing::time("termination report", || print_termination(&checked, job, json));
-            }
-            print_report(&checked.program, &report, job);
-            Ok(report)
-        }
+    check_and_report(job, options).map(|(_, report)| report)
+}
+
+/// Checks the program of `job` with `options` and finishes the job ([`finish_checked`]), printing the diagnostics,
+/// the report and any error; returns the checked program and its report, or the exit code of a failure. `oofc run
+/// --interpret` then runs the checked program.
+fn check_and_report(job: &Job, options: Options) -> Result<(Checked, Report), i32> {
+    let checked = check_job(job, options).ok_or(1)?;
+    match finish_checked(&checked, job, options) {
+        Ok(report) => Ok((checked, report)),
         Err(e) => {
             eprintln!("{e}");
             Err(1)
         }
     }
+}
+
+/// The steps of `job` after a successful check of its program: rejects warnings under `--warnings=error`, runs the
+/// passes after the check ([`emit`]: the report, and the executable if the job writes one) and prints the requested
+/// report and its summary. Returns the report, or on failure the error message.
+fn finish_checked(checked: &Checked, job: &Job, options: Options) -> Result<Report, String> {
+    if job.deny_warnings && checked.warnings.iter().any(|d| d.severity == Severity::Warning) {
+        return Err("error: the program has warnings, and `--warnings=error` makes them errors".to_string());
+    }
+    let instr_report = emit(checked, job.out.as_deref(), &job.cflags, &job.native, options)?;
+    let colors = job.report_colors();
+    let mut text = String::new();
+    match job.requested_report() {
+        Some(report::Format::Sites(cap)) => {
+            let findings = test_runs(checked, cap);
+            let Checked { program, typed, mir, hbc, .. } = checked;
+            text += &report::capabilities::sites_text(program, typed, &mir.bodies, hbc, cap, &findings);
+        }
+        Some(report::Format::Termination { json }) => {
+            text += &timing::time("termination report", || termination_text(checked, job, json, colors));
+        }
+        Some(report::Format::Text | report::Format::Json) | None => {}
+    }
+    text += &render_report(&checked.program, &instr_report, job, colors);
+    if job.report_file.is_some() {
+        // the file comes last: for `oofc run`, its writing marks the end of the compiler's output
+        print_summary(&instr_report, job);
+        job.write_report(&text)?;
+    } else {
+        if job.requested_report().is_some() {
+            job.write_report(&text)?;
+        }
+        print_summary(&instr_report, job);
+    }
+    Ok(instr_report)
 }
 
 /// The findings of the test runs of preconditions (D212, [`report::probe`]) for the site report of `cap`: only
@@ -943,6 +1012,7 @@ pub fn main_run(args: &[String]) -> i32 {
             return 2;
         }
     };
+    job.report_to_stderr = true;   // standard output belongs to the program
     let mut argv = vec![job.file.display().to_string()];
     argv.extend(program_args.iter().skip(1).cloned());
     if interpret {
@@ -976,10 +1046,10 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-/// Checks the program of `job` and runs it in the interpreter with the command-line arguments `args`, its tasks in
-/// the schedule of `schedule_seed`.
+/// Checks the program of `job`, prints its report like `oofc check` (to stderr or the report file) and runs it in
+/// the interpreter with the command-line arguments `args`, its tasks in the schedule of `schedule_seed`.
 fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64) -> i32 {
-    let Some(checked) = check_job(job, job.options) else { return 1 };
+    let Ok((checked, _)) = check_and_report(job, job.options) else { return 1 };
     // the playground (the WebAssembly build) must stop a runaway program; on the command line, Ctrl-C does
     let limits = crate::interpreter::Limits::default();
     let limits = if cfg!(target_os = "wasi") { limits } else { limits.unlimited_steps() };
@@ -1096,41 +1166,44 @@ fn print_diags(program: &Program, diags: &[Diag], job: &Job) {
     }
 }
 
-/// Prints the termination report to stdout (`--report=termination`): in the plain style, every site of the whole
-/// program with its explanation, one entry each; otherwise the advice on the program itself, as the editor shows
-/// it. Then the counts. With `json`, the report as JSON instead.
-fn print_termination(checked: &Checked, job: &Job, json: bool) {
+/// The termination report (`--report=termination`): in the plain style, every site of the whole program with its
+/// explanation, one entry each; otherwise the advice on the program itself, as the editor shows it (in colour if
+/// `colors`). Then the counts. With `json`, the report as JSON instead.
+fn termination_text(checked: &Checked, job: &Job, json: bool, colors: bool) -> String {
     let Checked { program, typed, mir, hbc, .. } = checked;
     let code = (&mir.bodies, &hbc.stack);
     let assumptions = job.options.termination_assumptions();
     if json {
-        println!("{}", report::termination::json(program, typed, code, assumptions));
-        return;
+        return format!("{}\n", report::termination::json(program, typed, code, assumptions));
     }
     let plain = job.style == DiagStyle::Plain;
+    let mut text = String::new();
     if !plain && job.options.halts == HaltsMode::Advice {
-        let mut renderer = Renderer::new(program, job.color.colors(&std::io::stdout()));
+        let mut renderer = Renderer::new(program, colors);
         for d in report::termination::advice(program, typed, code, assumptions) {
-            println!("{}", renderer.render(&d));
+            text += &format!("{}\n", renderer.render(&d));
         }
     }
-    print!("{}", report::termination::text(program, typed, code, assumptions, plain));
+    text + &report::termination::text(program, typed, code, assumptions, plain)
 }
 
-/// Prints the report requested by `job` (if any) to stdout, and its summary line to stderr unless the text report
-/// (which ends with the summary) was printed or `job` asks for no summary line ([`Job::summary_line`]).
-fn print_report(program: &Program, instr_report: &Report, job: &Job) {
-    match (job.report, job.style) {
+/// The instrumentation report in the text or JSON form `job` requests (in colour if `colors`); empty for the other
+/// forms, which [`finish_checked`] renders from the bodies.
+fn render_report(program: &Program, instr_report: &Report, job: &Job, colors: bool) -> String {
+    match (job.requested_report(), job.style) {
         (Some(report::Format::Text), DiagStyle::Pretty) => {
-            let mut renderer = Renderer::new(program, job.color.colors(&std::io::stdout()));
-            print!("{}", report::pretty::render(instr_report, &mut renderer));
+            report::pretty::render(instr_report, &mut Renderer::new(program, colors))
         }
-        (Some(report::Format::Text), DiagStyle::Plain) => print!("{}", report::text::render(instr_report)),
-        (Some(report::Format::Json), _) => println!("{}", report::json::render(instr_report)),
-        // printed by `run`, from the bodies
-        (Some(report::Format::Sites(_) | report::Format::Termination { .. }) | None, _) => {}
+        (Some(report::Format::Text), DiagStyle::Plain) => report::text::render(instr_report),
+        (Some(report::Format::Json), _) => format!("{}\n", report::json::render(instr_report)),
+        (Some(report::Format::Sites(_) | report::Format::Termination { .. }) | None, _) => String::new(),
     }
-    if job.summary_line && job.report != Some(report::Format::Text) {
+}
+
+/// Prints the summary line of the report to stderr unless the text report (which ends with the summary) was printed
+/// there or to stdout, or `job` asks for no summary line ([`Job::summary_line`]); and the summary of the stack bounds.
+fn print_summary(instr_report: &Report, job: &Job) {
+    if job.summary_line && (job.report != Some(report::Format::Text) || job.report_file.is_some()) {
         eprintln!("{}", report::summary_line(instr_report));
     }
     if let Some(stack) = &instr_report.stack {
@@ -1203,6 +1276,19 @@ mod tests {
         assert_eq!(job.apply_flag("--no-arith-report"), Ok(true));
         assert!(job.options.no_arith_report);
         assert!(job.apply_flag("--static=overflow").unwrap_err().contains("`all` or a comma-separated list"));
+    }
+
+    /// `--report-file=<path>` sends the report to a file, as JSON unless `--report` names another form.
+    #[test]
+    fn report_file_selects_json_unless_a_report_is_named() {
+        let mut job = Job::new(PathBuf::from("main.oof"), None);
+        assert_eq!(job.requested_report(), None);
+        assert_eq!(job.apply_flag("--report-file=out/report.json"), Ok(true));
+        assert_eq!(job.report_file, Some(PathBuf::from("out/report.json")));
+        assert_eq!(job.requested_report(), Some(report::Format::Json));
+        assert_eq!(job.apply_flag("--report"), Ok(true));
+        assert_eq!(job.requested_report(), Some(report::Format::Text));
+        assert!(job.apply_flag("--report-file=").unwrap_err().contains("needs a path"));
     }
 
     /// D216: the solver tier is on with the default resource limit; `--solver=none` turns it off.

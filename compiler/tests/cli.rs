@@ -41,6 +41,61 @@ fn run_interprets_or_builds_and_passes_the_arguments() {
     assert_eq!(run(false), run(true));
 }
 
+/// `oofc run` checks like `oofc check` in the same invocation: the diagnostics in the requested style, then the
+/// report on stderr (stdout is the program's) or in the `--report-file`, then the program runs. A program with
+/// errors is not run and writes no report file.
+#[test]
+fn run_prints_the_check_and_the_report_before_running() {
+    let dir = common::target_tmp().join("cli-run-report");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("best.oof");
+    // a warning (`spare` is never changed) and a bounds check in `best`
+    let src = "use std.io\n\nstruct Player([char] name, u32 score)\n\n&Player best([]Player players) {\n    \
+               mut usize top = 0\n    for i in 1..players.len {\n        \
+               if players[i].score > players[top].score { top = i }\n    }\n    &players[top]\n}\n\n\
+               u8 main() {\n    mut u32 spare = 0\n    mut players := new [Player]\n    \
+               players.push(Player(\"ada\", 12))\n    players.push(Player(\"bob\", 30))\n    \
+               io::println(f\"best: {best(&players).name} {spare}\")\n    0\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let oofc = |args: &[&str]| {
+        let out = common::command(env!("CARGO_BIN_EXE_oofc"))
+            .args(args)
+            .arg(&file)
+            .args(["--diagnostics=plain", "--color=never"])
+            .output()
+            .expect("failed to run the compiler");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let (code, report, warnings) = oofc(&["check", "--report"]);
+    assert_eq!(code, Some(0));
+    assert!(warnings.contains("warning: "), "{warnings}");
+    assert!(report.contains("check           bounds"), "{report}");
+
+    // the report on stderr, after the diagnostics
+    let (code, stdout, stderr) = oofc(&["run", "--interpret", "--report"]);
+    assert_eq!((code, stdout.as_str()), (Some(0), "best: bob 0\n"));
+    assert_eq!(stderr, format!("{warnings}{report}"));
+
+    // the report in a file: JSON by default; the summary stays on stderr
+    let json = dir.join("report.json");
+    let _ = std::fs::remove_file(&json);
+    let (_, check_json, _) = oofc(&["check", "--report=json"]);
+    let report_file = format!("--report-file={}", json.display());
+    let (code, stdout, stderr) = oofc(&["run", "--interpret", &report_file]);
+    assert_eq!((code, stdout.as_str()), (Some(0), "best: bob 0\n"));
+    assert_eq!(std::fs::read_to_string(&json).unwrap(), check_json);
+    assert!(stderr.starts_with(&warnings) && stderr[warnings.len()..].starts_with("hbc: "), "{stderr}");
+
+    // a program with errors is not run
+    std::fs::remove_file(&json).unwrap();
+    std::fs::write(&file, src.replace("0\n}\n", "nope\n}\n")).unwrap();
+    let (code, stdout, stderr) = oofc(&["run", "--interpret", &report_file]);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""));
+    assert!(stderr.contains("error: "), "{stderr}");
+    assert!(!json.exists());
+}
+
 /// `oofc build` with each ownership representation, and an unknown representation as a usage error.
 #[test]
 fn build_accepts_the_ownership_representations() {
