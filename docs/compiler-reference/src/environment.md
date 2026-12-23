@@ -9,5 +9,6 @@
 | `OOFC_CFLAGS` | additional flags for clang and the link, separated by whitespace, appended after the default flags (e.g. `OOFC_CFLAGS="-O2 -march=native"`, or `-fsanitize=address,undefined` when testing the runtime) |
 | `NO_COLOR` | when set to a non-empty value, `--color=auto` prints no colours |
 | `OOFC_PROBE_MS` | *since 0.2.2 (preview)*: the time budget, in milliseconds, of all [test runs of preconditions](../../language-reference/book/items/capabilities.html#test-runs-of-preconditions) of `--report=panics` (default 500; `0` turns them off) |
+| `OOFC_THREADS` | *preview*: the number of threads the analyses of `oofc check` and `oofc build` use for work that is independent: the solver queries of the conditions. By default one per core; `1` does all of it on one thread. The output is the same with any number |
 | `OOFC_DUMP_MIR` | when set, `oofc build` and `oofc check` print the MIR of every function and the chosen object header layouts to standard error (for debugging the compiler) |
 | `XDG_CACHE_HOME` | *since 0.0.12 (preview)*: the cache directory of the language server, which writes read-only copies of the library sources there for [navigating into the library](editors.md#navigating-into-the-library) (default `~/.cache`, on macOS `~/Library/Caches`) |

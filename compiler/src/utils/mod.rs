@@ -9,6 +9,7 @@ pub mod fx_hash;
 pub mod graph;
 pub mod items;
 pub mod memo;
+pub mod parallel;
 pub mod suggest;
 pub mod timing;
 #[cfg(test)]

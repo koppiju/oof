@@ -15,7 +15,7 @@
 //! [`SolverSettings::rlimit`]), never with a time limit: the verdict depends on the query and the limit only, never
 //! on the load of the machine. Verdicts are cached by the query's text (within the process: the language server
 //! checks the same bodies again and again). As no verdict depends on another query, the queries of the runtime checks
-//! are decided at the same time, on a thread per core ([`decide_all`]).
+//! are decided at the same time, on a thread per core ([`decide_all`], `OOFC_THREADS`).
 //!
 //! *Floats.* Only the search for counterexamples translates floats ([`float`], with their IEEE 754 semantics): a
 //! counterexample is shown, never trusted for a proof, so no obligation or check is proven from floats.
@@ -35,7 +35,6 @@ mod float;
 mod smt;
 mod translate;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use super::entail::Truth;
@@ -44,6 +43,7 @@ use crate::datastructures::instrumentation::SolverSettings;
 use crate::datastructures::ir::mir::Place;
 use crate::datastructures::types::conditions::{CondExpr, Term};
 use crate::utils::fx_hash::FxHashMap;
+use crate::utils::parallel;
 
 /// The verdicts of the queries decided so far, by resource limit and query text.
 static CACHE: LazyLock<Mutex<FxHashMap<u32, FxHashMap<String, Truth>>>> = LazyLock::new(Default::default);
@@ -222,37 +222,10 @@ pub(super) fn decide_all(queries: &[&str], settings: SolverSettings) -> Vec<Trut
     queries.iter().map(|q| verdicts[q]).collect()
 }
 
-/// z3's verdicts on the queries `queries` in their order, decided by up to one thread per core, each taking the next
-/// query until none is left (on the current thread in the WebAssembly build: its host runs the solver).
+/// z3's verdicts on the queries `queries` in their order, decided at the same time ([`parallel::map`]; on one
+/// thread in the WebAssembly build: its host runs the solver).
 fn decide_each(queries: &[&str], rlimit: u32) -> Vec<Truth> {
-    let threads = if cfg!(target_family = "wasm") {
-        1
-    } else {
-        std::thread::available_parallelism().map_or(1, usize::from).min(queries.len())
-    };
-    if threads <= 1 {
-        return queries.iter().map(|q| backend::decide(q, rlimit)).collect();
-    }
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let mut done = Vec::new();
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            let Some(q) = queries.get(i) else { return done };
-            done.push((i, backend::decide(q, rlimit)));
-        }
-    };
-    let mut verdicts = vec![Truth::Unknown; queries.len()];
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
-        for worker in workers {
-            let done = worker.join().unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-            for (i, truth) in done {
-                verdicts[i] = truth;
-            }
-        }
-    });
-    verdicts
+    parallel::map(queries, |q| backend::decide(q, rlimit))
 }
 
 /// The verdict of the query (unknown without one), from the cache or from z3.

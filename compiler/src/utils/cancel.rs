@@ -8,8 +8,10 @@
 //! own (the language server checks copies). Without a token, as in `oofc build`, a checkpoint costs one
 //! thread-local read and never stops.
 //!
-//! Threads that the pipeline starts for a part of its work (the parser threads) have no token: their part runs to
-//! its end, and the next checkpoint of the thread that waits for them stops.
+//! Threads that the pipeline starts for a part of its work either have no token (the parser threads: their part runs
+//! to its end, and the next checkpoint of the thread that waits for them stops) or [`adopt`] the token of the
+//! pipeline (the threads of [`crate::utils::parallel::map`]: they stop at their own checkpoints, and the unwinding
+//! reaches the pipeline's thread when it joins them).
 
 use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe};
@@ -51,6 +53,17 @@ pub fn run<T>(token: Token, f: impl FnOnce() -> T) -> Result<T, Cancelled> {
         Err(payload) if payload.is::<Cancelled>() => Err(Cancelled),
         Err(payload) => panic::resume_unwind(payload),
     }
+}
+
+/// The token of the pipeline running on the current thread, for the threads it starts ([`adopt`]).
+pub fn current() -> Option<Token> {
+    CURRENT.with_borrow(Clone::clone)
+}
+
+/// Makes `token` the token of the current thread, a thread started by a pipeline for a part of its work. A checkpoint
+/// of the thread that stops unwinds it to where the pipeline joins it, which passes the unwinding on.
+pub fn adopt(token: Option<Token>) {
+    CURRENT.set(token);
 }
 
 /// Stops the pipeline (unwinds to [`run`]) if the token of the current thread is cancelled.
