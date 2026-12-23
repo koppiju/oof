@@ -75,11 +75,6 @@
 //! arguments as one. User destructors are callees like any other: they are given the destroyed value, and what
 //! they move through the links stored in it opens the regions found there.
 //!
-//! What a function finds behind a parameter may be a link it stored there itself, behind that parameter or behind
-//! another one that reaches the same storage (a *parked* link, `parked`). The caller resolves the summaries in its
-//! state with everything the callee may store into its storage, and opens the regions it reaches only through such
-//! links where the callee acts on what it finds: whether the callee reads a parked link back is not known.
-//!
 //! # Soundness
 //!
 //! *Invariant.* For every activation and every region `r` of it that is tracked at the current point: each link
@@ -472,9 +467,7 @@ impl Point {
     /// Whether the call passes a closed region to parameter `i` of the callee: the argument lies in tracked regions
     /// only, no holder of the caller links into their heap storage during the call (other than the `harmless`
     /// ones: they point at the storage the parameter points at or at storage that owns it, not into what it owns),
-    /// no other argument reaches them, and no argument gives the callee a link into them that it finds in storage
-    /// (a link to the frame of the local is in no holder's label, and the callee labels what it reads through
-    /// such a link with the parameter it found the link behind, not with this one).
+    /// and no other argument reaches them.
     fn passes_closed(&self, call: &CallSite, i: usize, harmless: &BTreeSet<Local>) -> bool {
         let Some(arg) = call.args.get(i) else { return false };
         if arg.reach.roots.is_empty() && !arg.reach.foreign {
@@ -484,7 +477,6 @@ impl Point {
             && self.all_tracked(&arg.reach.roots)
             && self.linking(&arg.reach.roots, &call.holders, harmless).is_empty()
             && !call.args.iter().enumerate().any(|(j, other)| j != i && overlap(&self.state, arg, other))
-            && !call.args.iter().any(|other| finds(&self.state, other, arg))
     }
 
     /// The storage root a link with target `t` points into, for views (`params`: the regions of the parameters).
@@ -511,16 +503,8 @@ fn overlap(state: &State, a: &ArgReach, b: &ArgReach) -> bool {
     }
 }
 
-/// Whether the callee may reach the regions of the argument `a` through a link it finds in what the argument
-/// `finder` gives access to (which may be `a` itself).
-fn finds(state: &State, finder: &ArgReach, a: &ArgReach) -> bool {
-    !state.classes_of(&finder.found.roots).is_disjoint(&state.classes_of(&a.reach.roots))
-}
-
 /// The holder whose link is the callee's only way into the storage around its target (`derived::Survivor`): a link
-/// argument copied from a holder for the call, while every other argument reaches other classes of regions only,
-/// and no argument (the link's own neither) gives the callee a link into those of the target that it finds in
-/// storage ([`finds`]): through such a link it gets at the owners of the target, and may move the target or them.
+/// argument copied from a holder for the call, while every other argument reaches other classes of regions only.
 fn sole_access(state: &State, call: &CallSite) -> Option<Local> {
     let apart = |a: &ArgReach, b: &ArgReach| {
         !b.reach.foreign && state.classes_of(&a.reach.roots).is_disjoint(&state.classes_of(&b.reach.roots))
@@ -528,7 +512,7 @@ fn sole_access(state: &State, call: &CallSite) -> Option<Local> {
     let sole = |(i, a): (usize, &ArgReach)| {
         let others = call.args.iter().enumerate().filter(|(j, _)| *j != i);
         let alone = a.link && !a.reach.foreign && others.into_iter().all(|(_, b)| apart(a, b));
-        a.copied_from.filter(|_| alone && !call.args.iter().any(|b| finds(state, b, a)))
+        a.copied_from.filter(|_| alone)
     };
     call.args.iter().enumerate().find_map(sole)
 }

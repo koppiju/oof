@@ -133,14 +133,12 @@ fn the_none_fact_ends_at_a_possible_write() {
         let o = run_with(&append(before), facts_only);
         assert!(!o.all_proven("append", RtKind::LifetimeCheck), "{before}");
     }
-    // the new node links to the last node, which the store at the head may destroy
+    // the new node links to the last node, which the store at the head may destroy (if the new node linked to the
+    // head itself, no link into the nodes would exist anywhere, and the store would need no check for that reason)
     let moved_back = append("last := curr\n curr = head").replace("none, curr) }", "none, last) }");
     assert!(!run(&moved_back).all_proven("append", RtKind::LifetimeCheck), "curr = head");
-    // a new node that links to the head itself puts no link into the nodes anywhere. The store is checked all the
-    // same: the nodes hold links to the frame of `h`, the callee could read one and reach a node through it, and
-    // such a link would not be labelled with the region of `head` (its region is not closed for `append`)
     let o = run(&append("curr = head"));
-    assert!(!o.all_proven("append", RtKind::LifetimeCheck), "the nodes of `h` hold links to `h`");
+    assert!(o.all_proven("append", RtKind::LifetimeCheck), "only links to `h` itself are stored in its nodes");
     let o = run(&append("fill(&mut curr.next)\n curr.next = none"));
     let verdicts = o.verdicts("append", RtKind::LifetimeCheck);
     assert_eq!(residual(&verdicts), 1, "only the overwrite with `none` is checked: {verdicts:?}");

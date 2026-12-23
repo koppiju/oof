@@ -109,7 +109,6 @@
 //! # Files
 //!
 //! - `link_flow.rs`: the link-flow analysis (holders and the targets of their links),
-//! - `parked.rs`: links a callee stores behind one parameter and may read back through another one,
 //! - `header_free.rs`: header-free locals,
 //! - `derived.rs`: holders whose links are derived from one another (which cannot point below one another),
 //! - `region_flow.rs`, `regions.rs`: links into heap storage owned by locals (regions), their summaries and the
@@ -129,7 +128,6 @@ mod header_free;
 mod link_counts;
 mod link_flow;
 mod linkable;
-mod parked;
 mod places;
 mod refutation;
 mod region_flow;

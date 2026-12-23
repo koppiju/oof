@@ -209,12 +209,6 @@ gives access to (`child := node.parent?!.detach(name)`) does not know which vari
 storage. The caller does: it treats the regions it finds behind the argument and the region of the other
 argument (or of the result) as one from the call on.
 
-What a function finds behind an argument may be a link it stored there itself during the call
-(`s.spot = some(p.here)`, read back through `s` or through another argument that reaches the same shelf). The
-caller therefore looks for these links in its storage as the function may leave it, not only as it was before the
-call. Whether the function reads such a link back is not known, so a region the caller reaches only through it
-is opened rather than merged: its checks stay at run time instead of being proven or turned into errors.
-
 What a parameter gives access to was built by the callers. The region of an owner parameter, and the region a link
 parameter points into, are tracked only if every call passes a tracked region into which no link variable of the
 caller points during the call (other than the passed link itself and the links it was derived from) and that no

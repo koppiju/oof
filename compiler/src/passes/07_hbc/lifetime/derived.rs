@@ -14,10 +14,9 @@
 //!
 //! **Calls.** The pairs `(h, g)` survive a call to which a copy of the link in `g` is the only way into the storage
 //! around its target (decided by the region analysis, [`Survivor`]: every other argument reaches other classes of
-//! regions only, and none finds a link into those of the target in storage): the callee reaches the forest of the
-//! target only at the target and below (the pairs are only used for closed regions, see `regions`, so there is no
-//! other way in), and no owner of the target or of one of its ancestors lies there, so it can neither detach the
-//! target from the root `h` points into nor move that root.
+//! regions only): the callee reaches the forest of the target only at the target and below (the pairs are only
+//! used for closed regions, see `regions`, so there is no other way in), and no owner of the target or of one of
+//! its ancestors lies there, so it can neither detach the target from the root `h` points into nor move that root.
 //!
 //! **Holders whose address is taken** are in no pair: the link in them may be replaced through the link to the
 //! holder, by this function or by any code that was given that link, without an assignment to the holder.
