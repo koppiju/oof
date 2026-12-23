@@ -167,6 +167,12 @@ point of a function:
   (`ok := x != 0 && y != 0; if ok { .. }`, also negated: `bad := x == 0; if !bad { .. }`);
 - copies (`y := x`), lengths (of arrays: their constant length), whole slices (`xs[..].len` is `xs.len`) and
   checked arithmetic with constants (`n - 1` is exactly one less than `n`; it would panic otherwise);
+- casts between integer types (*since 0.2.8, preview*) that keep the value: a widening cast always
+  (`k as u64` of a `u32 k`, `x as i64` of an `i32 x`, `b as u8` of a `u1 b`), a narrowing or sign-changing one
+  where the facts bound the value to the target's range (after `n <= 1000`, `n as u32` of a `usize n` is `n`; after
+  `x > 100`, `x as u64` of an `i32 x` is `x`). Such a cast wraps a value outside the range (`256 as u8` is 0, `-1 as
+  u64` is the largest `u64`), so without these bounds nothing is known about its result: after `k > 0`,
+  `t / (k as u8)` keeps its check. Casts from and to floats give no fact;
 - the bounds of loop counters (since 0.0.9, in the preview): a counter that a loop only increments keeps its start
   as a lower bound, so the body of `for d in lo..hi` knows `lo <= d < hi` (also with `..=`, and for a `while` loop
   with `i += 1`); `for d in 2..n { x / d }` divides without a check. A counter that the loop decreases or assigns

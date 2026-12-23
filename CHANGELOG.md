@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Casts keep facts (*since 0.2.8*, preview): `d = x as T` of integers is `x` where every value `x` may have fits
+  `T`: always for a widening cast (`sold.len as u64` keeps `sold.len > 0`, so `total / sold.len as u64` needs no
+  division check), for a narrowing or sign-changing cast only where the facts bound `x` to the range of `T`
+  (`len <= 1000` before `len as u32`; `x >= 0` before `x as u64` of an `i32`). A cast that may wrap gives no fact.
 - Facts about `@pure` calls across the conversion of an array or growable array to a slice (preview): two slices
   of a whole array are the same argument, so `if valid(&ticket) { admit(&ticket) }` proves the precondition
   `valid(ticket)` of `admit`; a write to the elements, a `push`, another array or a part (`ticket[1..]`) still end

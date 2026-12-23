@@ -967,6 +967,7 @@ impl<'r> Facts<'r> {
                 out
             }
             Rvalue::Len(p) => self.len_val(s, p).map(|v| vec![Fact::same(d, v)]).unwrap_or_default(),
+            Rvalue::Cast(o, to) => self.cast_fact(s, d, o, *to).into_iter().collect(),
             // a new growable array is empty
             Rvalue::NewBuffer => {
                 self.len_val(s, dest).map(|len| vec![Fact::same(len, Val::Int(0))]).unwrap_or_default()
@@ -1032,6 +1033,40 @@ impl<'r> Facts<'r> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The fact `d = o` about the integer cast `d = o as T` (`T` an integer type, `o` an integer, `u1` or `char`) if
+    /// it keeps the value: a cast changes a value only where it lies outside the range of `T` (it wraps, a negative
+    /// value becomes a large unsigned one). So the fact holds if every value of the type of `o` fits `T` (a
+    /// widening cast, `u32 as u64`, `u8 as i16`), or if the facts at the cast bound `o` to the range of `T` (after
+    /// `len <= 1000`, `len as u32`; after `x >= 0`, `x as u64` of an `i32`). Otherwise nothing is known about `d`
+    /// beyond its type. (Float sources and targets and other casts, enum values and sets, give no fact.)
+    fn cast_fact(&self, s: &State, d: Val, o: &Operand, to: TyId) -> Option<Fact> {
+        let TyKind::Int(target) = self.rel.kind(to) else { return None };
+        let source = match o {
+            Operand::Const(c) => matches!(c, Const::Int { .. } | Const::Bool(_) | Const::Char(_)),
+            Operand::Copy(p) | Operand::Move(p) => self
+                .rel
+                .place_ty(&self.body.locals, p)
+                .is_some_and(|t| matches!(self.rel.kind(t), TyKind::Int(_) | TyKind::Bool | TyKind::Char)),
+        };
+        let v = self.val(s, o).filter(|_| source)?;
+        let (lo, hi) = target.range();
+        let fits = |(l, h): (i128, i128)| lo <= l && h <= hi;
+        let typed = match self.num(&v) {
+            Some(Num::Int(l, h)) => fits((l, h)),
+            _ => false,
+        };
+        let constant = matches!(v, Val::Int(c) if fits((c, c)));
+        // (contradictory facts, an unreachable point: no fact, which is always sound)
+        let bounded = || {
+            let bounds = super::known(self, s, &[&v], &[]).bounds(&[&v])?;
+            match bounds.first()? {
+                (Some(l), Some(h)) => Some(fits((*l, *h))),
+                _ => None,
+            }
+        };
+        (typed || constant || bounded() == Some(true)).then(|| Fact::same(d, v))
     }
 
     /// The facts about the `u1` local `q` (the comparison it holds, the facts its values imply), restated for the

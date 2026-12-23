@@ -153,6 +153,38 @@ fn differences_from_the_ends_of_a_range_are_orders() {
     assert!(!facts_only(add("126")).all_unchecked("f"));
 }
 
+/// A cast keeps the value, and with it the facts, where the value fits the target type: always for a widening cast,
+/// for a narrowing or sign-changing one where the facts bound the value to the target's range. A value that may wrap
+/// keeps nothing.
+#[test]
+fn casts_keep_facts_where_the_value_fits() {
+    let needs = "u32 need(u32 n: n > 0) { n }\nu8 need8(u8 n: n > 0) { n }\nu64 big(u64 n: n > 100) { n }\n";
+    let with = |f: &str| format!("{needs}{f}\nu8 main() {{ 0 }}");
+    proven(&with("u64 f(u32 k) { if k > 200 { big(k as u64) } else { 101 } }"));
+    proven(&with("u32 f([]u32 xs: xs.len > 0 && xs.len <= 1000) { need(xs.len as u32) }"));
+    proven(&with("u64 f(i32 x) { if x > 100 { big(x as u64) } else { 101 } }"));
+    proven(&with("u8 f(u32 k) { if k > 0 && k < 256 { need8(k as u8) } else { 1 } }"));
+    proven(&with("u8 f(u1 b) { if b { need8(b as u8) } else { 1 } }"));
+    let unknown = "is not known to hold";
+    // the value may wrap: 256 as u8 is 0, a negative i32 is a large u64, 2^32 as u32 is 0
+    rejected(&with("u8 f(u32 k) { if k > 0 { need8(k as u8) } else { 1 } }"), unknown);
+    rejected(&with("u8 f(u32 k: k == 256) { need8(k as u8) }"), unknown);
+    rejected(&with("u64 f(i32 x) { if x != 0 { big(x as u64) } else { 101 } }"), unknown);
+    rejected(&with("u32 f(i64 x: x > 0) { need(x as u32) }"), unknown);
+    rejected(&with("u32 f([]u32 xs: xs.len > 0) { need(xs.len as u32) }"), unknown);
+    // the divisor of a division, also through a copy (without the solver)
+    let facts_only = |src: String| {
+        let solver = SolverSettings { enabled: false, ..SolverSettings::default() };
+        run_with(&format!("{src}\nu8 main() {{ 0 }}"), Settings { solver, ..HbcMode::Optimized.into() })
+    };
+    let out = facts_only("u64 f([]u32 xs: xs.len > 0, u64 t) { t / xs.len as u64 }\n\
+                          u64 g(u32 k, u64 t) { if k > 0 { d := k as u64\n t / d } else { 0 } }\n\
+                          u32 h(u64 k, u32 t) { if k > 0 { t / k as u32 } else { 0 } }".to_string());
+    assert_eq!(divisions(&out, "f"), vec![false]);
+    assert_eq!(divisions(&out, "g"), vec![false]);
+    assert_eq!(divisions(&out, "h"), vec![true]);
+}
+
 /// A branch that the facts show not to be taken leads to no state (the joins after it would lose what the other
 /// paths know); its divisions are never run.
 #[test]
