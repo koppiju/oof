@@ -3,6 +3,7 @@
 //! them, in the program built for testing; a test run shows behaviour, it proves nothing (D-2026-12-21h).
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use crate::datastructures::types::def::DefId;
 use crate::driver::{Checked, Job, build_tests};
@@ -68,13 +69,20 @@ fn callers(checked: &Checked, functions: &[DefId]) -> FxHashSet<DefId> {
     seen
 }
 
-/// Builds the program checked for testing and runs `tests`; the results by test name, or the error of the build.
-pub fn run(checked: &Checked, job: &Job, tests: &[(usize, DefId)]) -> Result<Vec<(String, TestResult)>, String> {
+/// Builds the program checked for testing and runs `tests`, the cases of each within `budget` if given; the results
+/// by test name, or the error of the build.
+pub fn run(
+    checked: &Checked,
+    job: &Job,
+    tests: &[(usize, DefId)],
+    budget: Option<Duration>,
+) -> Result<Vec<(String, TestResult)>, String> {
     if tests.is_empty() {
         return Ok(Vec::new());
     }
     let exe = build_tests(checked, job)?;
-    let selection = Selection { command: format!("oofc test {}", job.file.display()), ..Selection::default() };
+    let command = format!("oofc test {}", job.file.display());
+    let selection = Selection { command, budget, ..Selection::default() };
     let pieces = (&checked.program, &checked.typed);
     Ok(run_selected(&exe, pieces, &checked.hbc.unproven_claims, tests, &selection, &mut |_, _| {}))
 }

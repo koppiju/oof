@@ -73,7 +73,7 @@ mod fields;
 mod solver;
 mod terms;
 
-pub(crate) use self::checks::{ProvenChecks, elide_checks, proves_division};
+pub(crate) use self::checks::{CheckSearch, ProvenChecks, elide_checks, proves_division, search_checks};
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};

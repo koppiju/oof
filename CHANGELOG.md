@@ -13,8 +13,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   everything that can go wrong in the function and the functions it calls, in groups — what may panic (the checks that remain, allocations, the stack,
   the preconditions of calls), what is assumed (`assume`, postconditions, loop invariants), what is trusted
   (`unsafe`, foreign calls, calls through pointers, proofs by the solver), what may not halt and what waits for input
-  or other threads — each with its place, the chain of calls that reaches it, why and a hint. `--own` lists only the
-  function's body and its calls by what the callees may do; `--json` prints the result as JSON. See the compiler
+  or other threads — each with its place, the chain of calls that reaches it, why and a hint. For everything that may
+  panic, a search tells whether it fails (for an input, shrunk to the boundary), cannot fail or stays open: the facts
+  of the conditions and z3 decide the arithmetic, bounds and measure checks of the whole call tree, and the MIR
+  interpreter runs the function with the inputs its preconditions admit (every one up to 65536; pure functions
+  only, unless `--allow-effects`; within `--budget`). Nothing is removed: a site that cannot fail gets a suggestion
+  that lets the normal build prove it. `--own` lists only the function's body and its calls by what the callees may
+  do; `--json` prints the result as JSON; `--require-proof` makes an open entry exit code 3. See the compiler
   reference, "`oofc check-fn`".
 - Compile-time evaluation, `@const` (D238, *since 0.0.17, preview*): where a constant is needed, calls with constant
   arguments are evaluated by the compiler on the MIR interpreter: array lengths and repetition counts (`[T; f(3)]`),

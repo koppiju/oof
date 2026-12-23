@@ -255,7 +255,7 @@ impl<'a> Machine<'a> {
 
     /// Runs the initializers of the globals in their initialization order (`@tls` ones after the others, as the main
     /// thread runs them).
-    fn init_globals(&mut self) -> Run<()> {
+    pub(super) fn init_globals(&mut self) -> Run<()> {
         self.init_globals_of(false)?;
         self.init_globals_of(true)
     }

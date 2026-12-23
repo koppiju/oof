@@ -17,6 +17,7 @@ mod trusted;
 
 use serde::Serialize;
 
+use super::search::Verdict;
 use super::tree::CallTree;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::mir::Body;
@@ -26,7 +27,7 @@ use crate::datastructures::types::sigs::Typed;
 use crate::passes::hbc::HbcOutput;
 use crate::passes::hbc::call_summaries::{self, Summary};
 use crate::passes::hbc::types::TypeRel;
-use crate::passes::report::capabilities::sites::Sites;
+use crate::passes::report::capabilities::sites::{At, Sites};
 use crate::passes::report::termination::{self, Termination};
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
@@ -82,11 +83,19 @@ pub struct Entry {
     pub why: Option<String>,
     /// how to remove it or make it safe
     pub hint: Option<String>,
+    /// for an entry that may panic: the statement or terminator of the function's body that panics, by which the
+    /// runs of the search find it
+    pub(crate) at: Option<At>,
+    /// whether it fails, for which input, or cannot ([`super::search`]); `None` for an entry that does not panic
+    pub verdict: Option<Verdict>,
+    /// for an entry that cannot fail but whose check remains: what to write so that the normal build proves it
+    pub suggestion: Option<String>,
 }
 
 impl Entry {
-    fn new(group: Group, kind: &'static str, function: DefId, span: Span, what: impl Into<String>) -> Entry {
-        Entry { group, kind, function, span, what: what.into(), why: None, hint: None }
+    pub(super) fn new(group: Group, kind: &'static str, f: DefId, span: Span, what: impl Into<String>) -> Entry {
+        let what = what.into();
+        Entry { group, kind, function: f, span, what, why: None, hint: None, at: None, verdict: None, suggestion: None }
     }
 
     fn with_hint(self, hint: impl Into<String>) -> Entry {

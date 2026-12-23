@@ -18,3 +18,4 @@ pub(crate) mod space;
 pub(crate) mod sut;
 
 pub use self::run::{DEFAULT_BUDGET, Selection, TestResult, run_selected, run_tests};
+pub(crate) use self::run::parse_duration;

@@ -50,7 +50,23 @@ impl<'t> Space<'t> {
     /// The input space of the test `test`, if it has inputs (a plan).
     pub fn of(program: &Program, typed: &'t Typed, test: DefId) -> Option<Space<'t>> {
         let plan = typed.test_plans.get(&test)?;
-        let sig = typed.fns.get(&test)?;
+        let mut space = Space::of_params(typed, test, plan.mode)?;
+        for g in &plan.globals {
+            let (kind, range) = kind(typed, typed.statics.get(g)?.0)?;
+            let cond = typed.static_conds.get(g).map(|c| &c.expr);
+            let interval = domain::interval(&Vec::from_iter(cond), TermBase::Var, range);
+            if let Some(cond) = cond {
+                space.global_conds.push((space.inputs.len(), cond));
+            }
+            space.inputs.push(Input { name: program.def(*g).name.clone(), kind, interval });
+        }
+        Some(space)
+    }
+
+    /// The space of the parameters of the function `f` under its preconditions, with the cases of `mode`, if every
+    /// parameter is an input (an integer, `bool`, `char` or plain enum); also for `oofc check-fn`.
+    pub fn of_params(typed: &'t Typed, f: DefId, mode: TestMode) -> Option<Space<'t>> {
+        let sig = typed.fns.get(&f)?;
         let preconditions: Vec<&CondExpr> = sig.params.iter().filter_map(|p| Some(&p.cond.as_ref()?.expr)).collect();
         let mut inputs = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {
@@ -58,17 +74,7 @@ impl<'t> Space<'t> {
             let interval = domain::interval(&preconditions, TermBase::Arg(i as u32), range);
             inputs.push(Input { name: p.name.clone(), kind, interval });
         }
-        let mut global_conds = Vec::new();
-        for g in &plan.globals {
-            let (kind, range) = kind(typed, typed.statics.get(g)?.0)?;
-            let cond = typed.static_conds.get(g).map(|c| &c.expr);
-            let interval = domain::interval(&Vec::from_iter(cond), TermBase::Var, range);
-            if let Some(cond) = cond {
-                global_conds.push((inputs.len(), cond));
-            }
-            inputs.push(Input { name: program.def(*g).name.clone(), kind, interval });
-        }
-        Some(Space { inputs, preconditions, global_conds, mode: plan.mode })
+        Some(Space { inputs, preconditions, global_conds: Vec::new(), mode })
     }
 
     /// The space of `inputs` without conditions, for tests of the code that uses spaces.

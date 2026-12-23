@@ -3,7 +3,7 @@
 //! final bodies, after hybrid borrow checking erased what it proved, so a check that the analysis removed or a
 //! `lock` block that it erased or lowered to an atomic access is no site.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use super::super::operation_text;
 use super::super::wording::hints;
@@ -39,6 +39,16 @@ pub(crate) struct Site {
     /// for an integer operation or a slice that may panic: its check and its position in the body, for
     /// [`Sites::advice`] and the notes of the language server (`report::checked_operations`)
     pub checked: Option<CheckedOperation>,
+    /// the statement or terminator of the body that is the site (`None` for the stack check at the function's entry
+    /// and before calls), by which `oofc check-fn` finds the site where a run stopped
+    pub at: Option<At>,
+}
+
+/// A position in a body: the statement `statement` of the block `block`, or its terminator (`statement: None`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct At {
+    pub block: usize,
+    pub statement: Option<usize>,
 }
 
 /// What a [`Site`] does, as far as the remedy depends on it: one kind per way to remove the site.
@@ -192,8 +202,11 @@ impl<'a> Sites<'a> {
         // an implicit allocation is one site, however many pushes fill its growable array
         let mut reported = FxHashSet::default();
         let out = RefCell::new(Vec::new());
-        let mut add =
-            |cap, span, kind, what: String| out.borrow_mut().push(Site { cap, span, what, kind, checked: None });
+        // (the position of the statement or terminator being visited, which every site it adds is at)
+        let here = Cell::new(None);
+        let mut add = |cap, span, kind, what: String| {
+            out.borrow_mut().push(Site { cap, span, what, kind, checked: None, at: here.get() })
+        };
         if self.stack_checks.contains(&body.owner) {
             let what = "checks the stack when it is entered: it is part of a recursion whose depth is not proven bounded";
             add(NoPanic, body.span, SiteKind::StackCheck, what.into());
@@ -205,6 +218,7 @@ impl<'a> Sites<'a> {
         for (b, bb) in body.blocks.iter().enumerate() {
             for (i, st) in bb.statements.iter().enumerate() {
                 let span = st.origin.span;
+                here.set(Some(At { block: b, statement: Some(i) }));
                 match &st.kind {
                     StatementKind::Assign(dest, rv) => match self.operation_check(body, dest, rv) {
                         Some(check) => out.borrow_mut().push(checked_site(check, b, i, operation_span(body, span, rv))),
@@ -229,6 +243,7 @@ impl<'a> Sites<'a> {
                 }
             }
             let span = bb.terminator.origin.span;
+            here.set(Some(At { block: b, statement: None }));
             match &bb.terminator.kind {
                 TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, site: None }, .. }
                     if let Some(&(kind, ty)) = implicit.get(&span) =>
@@ -463,7 +478,8 @@ impl<'a> Sites<'a> {
 /// The site of the statement `statement` of the block `block`, an operation whose check `check` remains.
 fn checked_site(check: OperationCheck, block: usize, statement: usize, span: Span) -> Site {
     let checked = Some(CheckedOperation { check, block, statement });
-    Site { cap: NoPanic, span, what: check.what().into(), kind: SiteKind::Operation(check), checked }
+    let at = Some(At { block, statement: Some(statement) });
+    Site { cap: NoPanic, span, what: check.what().into(), kind: SiteKind::Operation(check), checked, at }
 }
 
 /// Where the operation `rv` of an assignment statement at `span` is: the operation itself for an arithmetic one

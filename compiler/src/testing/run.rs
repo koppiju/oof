@@ -79,7 +79,7 @@ impl Selection {
 }
 
 /// A time as `--budget` takes it: `10s`, `500ms`, or milliseconds without a unit.
-fn parse_duration(text: &str) -> Option<Duration> {
+pub(crate) fn parse_duration(text: &str) -> Option<Duration> {
     let (digits, unit) = match text.strip_suffix("ms") {
         Some(ms) => (ms, 1),
         None => text.strip_suffix('s').map_or((text, 1), |s| (s, 1000)),

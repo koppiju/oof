@@ -21,6 +21,7 @@ mod calls;
 mod checks;
 mod cix;
 mod drops;
+mod entry;
 mod fast;
 mod format;
 mod intrinsics;
@@ -172,6 +173,8 @@ pub struct Machine<'a> {
     returned: Option<(super::values::Val, Option<DestructorArgs>)>,
     /// the span of the statement or terminator being executed
     span: Span,
+    /// whether the current frame executes its block's terminator (else the statement before `Frame::stmt`)
+    at_terminator: bool,
 }
 
 impl<'a> Machine<'a> {
@@ -219,6 +222,7 @@ impl<'a> Machine<'a> {
             empty_buffer: None,
             returned: None,
             span: Span::default(),
+            at_terminator: false,
         }
     }
 
@@ -344,6 +348,7 @@ impl<'a> Machine<'a> {
         match bb.statements.get(stmt) {
             Some(st) => {
                 self.span = st.origin.span;
+                self.at_terminator = false;
                 self.frame_mut().stmt = stmt + 1;
                 match &fast[stmt] {
                     op @ (Fast::Copy { .. } | Fast::Int { .. }) if self.fast(op, st)? => Ok(()),
@@ -353,6 +358,7 @@ impl<'a> Machine<'a> {
             None => {
                 self.frame_mut().stmt = stmt;
                 self.span = bb.terminator.origin.span;
+                self.at_terminator = true;
                 self.terminator(&bb.terminator)
             }
         }

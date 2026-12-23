@@ -37,13 +37,7 @@ pub(super) fn example(
     if sig.params.iter().any(|p| p.cond.as_ref().is_some_and(opaque)) || !unavoidable(cx.body, block) {
         return None;
     }
-    let inputs: Vec<(String, Term<Place>)> = (1..=cx.body.arg_count)
-        .filter_map(|i| {
-            let decl = &cx.body.locals[i];
-            let name = decl.name.clone().filter(|_| !decl.mutable && shown_type(cx, decl.ty))?;
-            Some((name, Term::Place { base: Place::local(Local(i as u32)), path: Vec::new(), ty: decl.ty }))
-        })
-        .collect();
+    let inputs = parameter_inputs(cx);
     let shown = shown_terms(cx, o);
     let leaves = cond_leaves(cx, s, &o.cond);
     let mut facts = query_facts(cx, s, &leaves.iter().collect::<Vec<_>>(), &o.written);
@@ -55,8 +49,22 @@ pub(super) fn example(
         values.into_iter().map(|(n, v)| (n.clone(), literal(cx, ty_of(&n), v))).collect()
     };
     let inputs = written(found.inputs);
-    let determined = written(found.determined).into_iter().filter(|(n, _)| !inputs.iter().any(|(i, _)| i == n)).collect();
+    let determined =
+        written(found.determined).into_iter().filter(|(n, _)| !inputs.iter().any(|(i, _)| i == n)).collect();
     Some(Example { inputs, determined, preconditions: sig.params.iter().any(|p| p.cond.is_some()) })
+}
+
+/// The inputs a counterexample chooses: the parameters of the function that it does not assign and whose values
+/// the queries hold (integers, `bool`, `char` and floats), by name, as terms. The search for failing checks of
+/// `oofc check-fn` ([`super::checks::search_checks`]) chooses the same.
+pub(super) fn parameter_inputs(cx: &Facts) -> Vec<(String, Term<Place>)> {
+    (1..=cx.body.arg_count)
+        .filter_map(|i| {
+            let decl = &cx.body.locals[i];
+            let name = decl.name.clone().filter(|_| !decl.mutable && shown_type(cx, decl.ty))?;
+            Some((name, Term::Place { base: Place::local(Local(i as u32)), path: Vec::new(), ty: decl.ty }))
+        })
+        .collect()
 }
 
 /// Whether every path from the start of `body` to a return passes the block `block`: a path that avoids it ends in a

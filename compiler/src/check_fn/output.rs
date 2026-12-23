@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use super::FnReport;
 use super::listing::{Entry, Group};
+use super::search::{Proof, Summary, Verdict};
 use super::test_runs::Tests;
 use super::tree::Call;
 use crate::testing::TestResult;
@@ -65,6 +66,9 @@ fn function_text(program: &Program, r: &FnReport) -> String {
     };
     let (name, place) = (item_path(program, root), def_location(program, root));
     let mut out = format!("check-fn `{name}` ({place}): it reaches {reached}\n");
+    if let Some(search) = &r.search {
+        out += &search_text(&name, search, r);
+    }
     for group in Group::ALL {
         let entries: Vec<&Entry> = r.entries.iter().filter(|e| e.group == group).collect();
         if entries.is_empty() {
@@ -91,7 +95,43 @@ fn entry_text(program: &Program, r: &FnReport, e: &Entry) -> String {
     if let Some(hint) = &e.hint {
         out += &format!("    hint: {hint}\n");
     }
+    if let Some(verdict) = &e.verdict {
+        out += &format!("    search: {}\n", verdict_text(verdict));
+    }
+    if let Some(suggestion) = &e.suggestion {
+        out += &format!("    suggestion: {suggestion}\n");
+    }
     out
+}
+
+/// The line of the search: how the function ran, what the solver decided, and the verdicts.
+fn search_text(name: &str, s: &Summary, r: &FnReport) -> String {
+    let runs = match (&s.not_run, s.every_input) {
+        (Some(why), _) => format!("`{name}` did not run: {why}"),
+        (None, true) => format!("{} runs of `{name}`, every input its preconditions admit", s.runs),
+        (None, false) => format!("{} runs of `{name}` with inputs its preconditions admit", s.runs),
+    };
+    let count = |p: fn(&Verdict) -> bool| r.verdicts().filter(|v| p(v)).count();
+    let fails = count(|v| matches!(v, Verdict::Fails { .. }));
+    let safe = count(|v| matches!(v, Verdict::CannotFail(_)));
+    let open = count(|v| matches!(v, Verdict::Open(_)));
+    let checks = if s.decided == 1 { "check" } else { "checks" };
+    let decided = s.decided;
+    format!("search: {runs}; the solver decided {decided} {checks}; {fails} fail, {safe} cannot fail, {open} open\n")
+}
+
+/// A verdict as the text shows it.
+fn verdict_text(v: &Verdict) -> String {
+    match v {
+        Verdict::Fails { input, message } => format!("fails for {input}: {message}"),
+        Verdict::CannotFail(Proof::Compiler) => "cannot fail: the compiler proved it".into(),
+        Verdict::CannotFail(Proof::Facts) => "cannot fail: the facts of the conditions show it".into(),
+        Verdict::CannotFail(Proof::Solver) => "cannot fail: z3 shows it".into(),
+        Verdict::CannotFail(Proof::EveryInput(n)) => {
+            format!("cannot fail: all {n} inputs the preconditions admit ran without failing here")
+        }
+        Verdict::Open(why) => format!("open: {why}"),
+    }
 }
 
 /// The chain of calls from the checked function to `f`: "`main` at a.oof:4:5 → `step` at a.oof:9:3 → `f`".
@@ -160,7 +200,55 @@ struct JsonFunction {
     location: String,
     /// the functions of the call tree, the checked one first
     call_tree: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    search: Option<JsonSearch>,
     entries: Vec<JsonEntry>,
+}
+
+/// What the search did, in the JSON form.
+#[derive(Serialize)]
+struct JsonSearch {
+    /// the runs of the checked function
+    runs: usize,
+    /// whether they were every input its preconditions admit, each run to its end
+    every_input: bool,
+    /// why the function did not run
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_run: Option<String>,
+    /// the checks the solver decided
+    decided: usize,
+}
+
+/// A verdict in the JSON form: `{"result": "fails", "input": .., "message": ..}`, `{"result": "cannot fail", "by":
+/// "compiler" | "facts" | "solver" | "every input"}` or `{"result": "open", "why": ..}`.
+#[derive(Serialize)]
+#[serde(tag = "result")]
+enum JsonVerdict {
+    #[serde(rename = "fails")]
+    Fails { input: String, message: String },
+    #[serde(rename = "cannot fail")]
+    CannotFail {
+        by: &'static str,
+        /// with `"every input"`: how many ran
+        #[serde(skip_serializing_if = "Option::is_none")]
+        inputs: Option<usize>,
+    },
+    #[serde(rename = "open")]
+    Open { why: String },
+}
+
+impl JsonVerdict {
+    fn new(v: &Verdict) -> JsonVerdict {
+        let cannot_fail = |by, inputs| JsonVerdict::CannotFail { by, inputs };
+        match v {
+            Verdict::Fails { input, message } => JsonVerdict::Fails { input: input.clone(), message: message.clone() },
+            Verdict::CannotFail(Proof::Compiler) => cannot_fail("compiler", None),
+            Verdict::CannotFail(Proof::Facts) => cannot_fail("facts", None),
+            Verdict::CannotFail(Proof::Solver) => cannot_fail("solver", None),
+            Verdict::CannotFail(Proof::EveryInput(n)) => cannot_fail("every input", Some(*n)),
+            Verdict::Open(why) => JsonVerdict::Open { why: why.clone() },
+        }
+    }
 }
 
 impl JsonFunction {
@@ -170,6 +258,12 @@ impl JsonFunction {
             function: item_path(program, r.tree.root()),
             location: def_location(program, r.tree.root()),
             call_tree: r.tree.functions.iter().map(|f| item_path(program, *f)).collect(),
+            search: r.search.as_ref().map(|s| JsonSearch {
+                runs: s.runs,
+                every_input: s.every_input,
+                not_run: s.not_run.clone(),
+                decided: s.decided,
+            }),
             entries,
         }
     }
@@ -191,6 +285,10 @@ struct JsonEntry {
     hint: Option<String>,
     /// the calls from the checked function to `function`, outermost first
     call_path: Vec<JsonCall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verdict: Option<JsonVerdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggestion: Option<String>,
 }
 
 impl JsonEntry {
@@ -208,6 +306,8 @@ impl JsonEntry {
             why: e.why.clone(),
             hint: e.hint.clone(),
             call_path: call_path.collect(),
+            verdict: e.verdict.as_ref().map(JsonVerdict::new),
+            suggestion: e.suggestion.clone(),
         }
     }
 }

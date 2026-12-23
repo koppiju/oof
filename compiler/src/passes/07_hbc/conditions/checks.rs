@@ -31,6 +31,9 @@
 //! analysis, or here).
 
 mod measures;
+mod search;
+
+pub(crate) use self::search::{CheckSearch, search_checks};
 
 use std::cell::OnceCell;
 

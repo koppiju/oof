@@ -21,6 +21,8 @@ mod bisect;
 mod candidates;
 mod verdict;
 
+pub(crate) use self::candidates::{directly_callable, globals_pure};
+
 use std::time::{Duration, Instant};
 
 use crate::testing::runner::Executable;

@@ -1,0 +1,43 @@
+// The program of the tests of the search of `oofc check-fn`: checks that fail for some inputs, checks that cannot
+// fail although the build keeps them, and functions that do not run.
+use std.io
+
+// the overflow check of `s += i` stays, but no input makes it fail
+pub u32 triangle(u32 n: n < 100) {
+    mut s := 0 as u32
+    mut i := 0 as u32
+    while i < n {
+        s += i
+        i += 1
+    }
+    s
+}
+
+// `b - a + 1` overflows for `a = 0, b = 4294967295`
+pub u32 distance(u32 a, u32 b) {
+    if a > b {
+        a - b
+    } else {
+        b - a + 1
+    }
+}
+
+// the assumption always holds, but the compiler does not know why
+pub u8 even(u8 x) {
+    y := x / 2 * 2
+    assume y % 2 == 0
+    y
+}
+
+pub struct Point(u32 x, u32 y)
+
+// a struct parameter: the function does not run
+pub u32 sum(Point p) => p.x + p.y
+
+// output is a side effect: the function runs only with `--allow-effects`
+pub u8 shout(u8 x) {
+    io::println(x)
+    x + 1
+}
+
+u8 main() { 0 }

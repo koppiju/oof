@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use super::{FnReport, check_functions, target};
+use super::{FnReport, Scope, check_functions, target};
+use super::search::{Proof, Verdict};
 use crate::driver::{Checked, Options, check};
 use crate::passes::resolver::Overlay;
 
@@ -60,8 +61,8 @@ fn checked(src: &str) -> Checked {
 /// The report of the function at `path` in `checked`.
 fn report(checked: &Checked, path: &str, own: bool) -> FnReport {
     let functions = target::resolve(checked, path).unwrap();
-    let assumptions = Options::default().termination_assumptions();
-    check_functions(checked, &functions, own, assumptions).remove(0)
+    let scope = Scope { own, assumptions: Options::default().termination_assumptions(), search: None };
+    check_functions(checked, &functions, scope).remove(0)
 }
 
 /// The entries as `group kind (function): what`, in their order.
@@ -124,7 +125,7 @@ fn conditions_are_listed_as_assumptions_and_proven_preconditions() {
     let precondition = "Panics precondition (count_up): the call of `pos` must meet the precondition `x > 0`";
     assert!(has(&lines, precondition), "{lines:#?}");
     let pre = r.entries.iter().find(|e| e.kind == "precondition").unwrap();
-    assert!(pre.why.as_deref().is_some_and(|w| w.ends_with("it cannot fail")), "{pre:?}");
+    assert_eq!(pre.verdict, Some(Verdict::CannotFail(Proof::Compiler)), "{pre:?}");
 }
 
 /// `unsafe` code and foreign calls are trusted.
@@ -144,4 +145,24 @@ fn a_path_must_name_a_function() {
     assert!(target::resolve(&c, "nothing").unwrap_err().contains("the program has no function `nothing`"));
     assert!(target::resolve(&c, "P").unwrap_err().contains("`P` is a struct, not a function"));
     assert!(target::resolve(&c, "main").is_ok());
+}
+
+/// The search on the program checked in memory: the overflow in `step` fails for the smallest input that makes it
+/// fail when `run` is called, the division in `mean` for `n = 0`.
+#[test]
+fn the_search_finds_the_smallest_failing_inputs() {
+    let c = checked(PROGRAM);
+    let functions = target::resolve(&c, "run").unwrap();
+    let search = super::search::Settings {
+        budget: std::time::Duration::from_secs(60),
+        allow_effects: false,
+        solver: Options::default().solver,
+    };
+    let scope = Scope { own: false, assumptions: Options::default().termination_assumptions(), search: Some(search) };
+    let r = check_functions(&c, &functions, scope).remove(0);
+    let verdict = |kind: &str| r.entries.iter().find(|e| e.kind == kind).and_then(|e| e.verdict.clone());
+    let fails = |input: &str, message: &str| Some(Verdict::Fails { input: input.into(), message: message.into() });
+    assert_eq!(verdict("overflow"), fails("n = 2147483648", "panic: integer overflow"));
+    assert_eq!(verdict("division"), fails("n = 0", "panic: division by zero"));
+    assert!(r.search.is_some_and(|s| !s.every_input && s.not_run.is_none()));
 }

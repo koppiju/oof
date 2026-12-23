@@ -602,7 +602,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
                      (build, check and test take --dep <name>=<dir> once per dependency; build and test link native libraries\n       \
                      with --link-lib <name> and search them in --link-search <dir>, each repeatable)\n       \
-                     oofc check-fn <file.oof> <fn> [--json] [--own] [--reaching] [--no-tests] [build options]\n       \
+                     oofc check-fn <file.oof> <fn> [--json] [--own] [--reaching] [--no-tests] [--budget=<time>] [--allow-effects] [--require-proof] [build options]\n       \
                      oofc run <file.oof> [--interpret [--schedule-seed=<n>]] [check options] [-- <args>]\n       \
                      oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
                      oofc lsp";

@@ -24,7 +24,7 @@ pub(super) fn of_function(cx: &Context, f: DefId) -> Vec<Entry> {
         if group == Group::Trusted && !trusted_calls.insert(site.span) {
             continue;
         }
-        let mut entry = Entry::new(group, kind, f, site.span, what(&site));
+        let mut entry = Entry { at: site.at, ..Entry::new(group, kind, f, site.span, what(&site)) };
         match cx.sites.advice(body, &site) {
             Some(advice) => {
                 entry.why = Some(advice.why);
@@ -34,6 +34,9 @@ pub(super) fn of_function(cx: &Context, f: DefId) -> Vec<Entry> {
         }
         out.push(entry);
     }
+    // (an `assume` is a check and the panic it branches to: one entry)
+    let assumed: FxHashSet<Span> = out.iter().filter(|e| e.kind == "assume").map(|e| e.span).collect();
+    out.retain(|e| e.kind != "panic" || !assumed.contains(&e.span));
     out
 }
 

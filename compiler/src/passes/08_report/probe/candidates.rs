@@ -60,8 +60,7 @@ pub(super) fn select<'t>(
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
 ) -> Vec<Candidate<'t>> {
-    let globals_pure = typed.statics.keys().filter(|g| bodies.contains_key(g)).all(|g| typed.pure_fns.contains(g));
-    if !globals_pure {
+    if !globals_pure(typed, bodies) {
         return Vec::new();
     }
     let tcx = TyCx::new(program, typed);
@@ -76,6 +75,12 @@ pub(super) fn select<'t>(
         out.retain(|c| panics.contains_key(&c.def));
     }
     out
+}
+
+/// Whether the initializers of the globals (with `bodies`) are pure: then a run of a pure function sees the same
+/// globals whatever ran before it (also for `oofc check-fn`).
+pub(crate) fn globals_pure(typed: &Typed, bodies: &FxHashMap<DefId, Body>) -> bool {
+    typed.statics.keys().filter(|g| bodies.contains_key(g)).all(|g| typed.pure_fns.contains(g))
 }
 
 /// The functions that may panic, themselves or through what they call (a function that declares `@nopanic` is
@@ -117,14 +122,19 @@ fn candidate<'t>(program: &Program, typed: &'t Typed, rel: &TypeRel, body: &Body
     (!inputs.values.is_empty()).then_some(Candidate { def: f, params, conds, inputs })
 }
 
-/// Whether `f` is an ordinary function the probe can call directly: not `main`, a test, an entry hook, `unsafe`,
-/// foreign or a destructor, with 1 to [`MAX_ARITY`] parameters and no hidden ones.
+/// Whether `f` is an ordinary function the probe can call directly ([`directly_callable`]) with 1 to [`MAX_ARITY`]
+/// parameters.
 fn plain_function(typed: &Typed, sig: &FnSig, f: DefId, body: &Body) -> bool {
+    directly_callable(typed, sig, f, body) && (1..=MAX_ARITY).contains(&sig.params.len())
+}
+
+/// Whether `f` (with the signature `sig` and the body `body`) is an ordinary function that can be called directly
+/// with the values of its parameters: not `main`, a test, an entry hook, `unsafe`, foreign or a destructor, and
+/// without hidden parameters (also for `oofc check-fn`).
+pub(crate) fn directly_callable(typed: &Typed, sig: &FnSig, f: DefId, body: &Body) -> bool {
     let special = typed.main == Some(f) || typed.tests.contains(&f) || sig.entry_hook || sig.is_unsafe || sig.is_extern;
-    let arity = sig.params.len();
     !special
         && typed.implicit_destructor_owner(f).is_none()
         && body.lending_flags.is_empty()
-        && (1..=MAX_ARITY).contains(&arity)
-        && body.arg_count == arity
+        && body.arg_count == sig.params.len()
 }

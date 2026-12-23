@@ -3,6 +3,7 @@
 //! it relies on, and its loop invariants. A condition written with `assume` (D-2026-12-21j) is checked at run time
 //! instead of proven; its check is an entry of its own (`assume`, [`super::sites`]).
 
+use super::super::search::{Proof, Verdict};
 use super::super::tree::CallTree;
 use super::{Context, Entry, Group};
 use crate::datastructures::instrumentation::SolverProofKind;
@@ -37,11 +38,13 @@ fn calls(cx: &Context, tree: &CallTree, f: DefId, out: &mut Vec<Entry>) {
                 "the call of `{name}` must meet the precondition `{}` of its parameter `{}`",
                 cond.text, param.name
             );
-            let why = match by_solver(cx, f, span) {
-                true => "the compiler proved it at this call, but only with the solver (see what is trusted)",
-                false => "the compiler proved it at this call: it cannot fail",
-            };
-            out.push(Entry { why: Some(why.into()), ..Entry::new(Group::Panics, "precondition", f, span, what) });
+            let mut entry = Entry::new(Group::Panics, "precondition", f, span, what);
+            entry.verdict = Some(Verdict::CannotFail(Proof::Compiler));
+            if by_solver(cx, f, span) {
+                let why = "the compiler proved it at this call only with the solver (see what is trusted)";
+                entry.why = Some(why.into());
+            }
+            out.push(entry);
         }
         if let Some(post) = sig.postcondition.as_ref().filter(|_| !tree.contains(*g)) {
             let what = format!("relies on the postcondition `{}` of `{name}`", post.text);
