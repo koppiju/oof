@@ -7,10 +7,13 @@
 //! parameter per opaque return type ([`TraitSig`]). An impl names the arguments in its header, `impl Iterator[u32]
 //! for Counter`; the hidden ones are the return types of its functions.
 //!
-//! A type implements a trait at most once, whatever the arguments (the conflict rule of non-generic traits), so the
-//! arguments are a function of the implementing type, as associated types would be: a call of a member on a known
-//! type takes them from the impl ([`Checker::trait_member_args`]). Several impls of one trait for a type with
-//! different arguments and bounds naming a generic trait (`T: Iterator[u32]`) are planned (D162).
+//! A type implements a generic trait once per set of declared arguments (`impl FromError[FsErr] for Response` and
+//! `impl FromError[NetErr] for Response` are two traits for `Response`); the hidden arguments are chosen by the impl.
+//! Where a type has a single impl of the trait, the arguments are a function of the implementing type, as
+//! associated types would be: a call of a member on a known type takes them from the impl
+//! ([`Checker::trait_member_args`]). Where it has several, a call infers them from its arguments and must match one
+//! of the impls ([`Checker::check_trait_call_args`]); `x!` picks the `FromError` impl by the error type of `x`
+//! (`expr/errors.rs`). Bounds naming a generic trait (`T: Iterator[u32]`) are planned (D162).
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -200,12 +203,54 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
-    /// The arguments of the trait `tr` as implemented by the type `ty` (declared, then hidden ones), from the impl
-    /// that covers `ty`; `None` if `ty` does not implement `tr` through an impl. Empty for a non-generic trait.
+    /// The arguments of the trait `tr` as implemented by the type `ty` (declared, then hidden ones), from the one
+    /// impl that covers `ty`; `None` if `ty` does not implement `tr` through an impl, or through several (with
+    /// different arguments, [`Self::covering_impls`]). Empty for a non-generic trait.
     pub(super) fn trait_args_of(&mut self, ty: TyId, tr: DefId) -> Option<Vec<TyId>> {
-        let (i, impl_args) = self.find_impl(ty, tr)?;
-        let args = self.trait_impls[i].trait_args.clone();
-        Some(args.into_iter().map(|a| self.types.subst(a, &impl_args)).collect())
+        let mut all = self.covering_impls(ty, tr);
+        if all.len() == 1 { all.pop().map(|(_, args)| args) } else { None }
+    }
+
+    /// The `impl` items of the trait `tr` that cover `ty`, in their order, each with its arguments of the trait
+    /// (declared, then hidden ones).
+    pub(super) fn covering_impls(&mut self, ty: TyId, tr: DefId) -> Vec<(DefId, Vec<TyId>)> {
+        let impls = self.find_impls(ty, tr);
+        impls
+            .into_iter()
+            .map(|(i, impl_args)| {
+                let args = self.trait_impls[i].trait_args.clone();
+                (self.trait_impls[i].def, args.into_iter().map(|a| self.types.subst(a, &impl_args)).collect())
+            })
+            .collect()
+    }
+
+    /// The arguments of the trait `tr` as implemented by `ty`, for a use of the trait at `span` that has nothing
+    /// but the type to go by (a `for` loop, `catch` on a `Fallible` value): if `ty` implements the trait several
+    /// times, an error labels the impls (and the first one is used to go on). `None` if `ty` has no impl of `tr`.
+    pub(super) fn single_impl_args(&mut self, ty: TyId, tr: DefId, span: Span) -> Option<Vec<TyId>> {
+        let all = self.covering_impls(ty, tr);
+        if all.len() > 1 {
+            let (ts, tn) = (self.ty_str(ty), self.program.def(tr).name.clone());
+            let mut d = self
+                .err(span, format!("`{ts}` implements `{tn}` several times, so this use cannot tell which impl it means"))
+                .note(format!("here the arguments of `{tn}` follow from the type `{ts}` alone"))
+                .hint(format!("keep one impl of `{tn}` for `{ts}`: a type may implement it once per set of arguments, but this use needs one"));
+            for (def, a) in &all {
+                let implemented = self.trait_str(tr, a);
+                let label = self.def_label(*def, format!("`{ts}` implements `{implemented}` here"));
+                d = d.with_label(label);
+            }
+            self.emit(d);
+        }
+        all.into_iter().next().map(|(_, args)| args)
+    }
+
+    /// The trait `tr` with the arguments `args`, as written: `FromError[FsErr]`.
+    pub(super) fn trait_str(&mut self, tr: DefId, args: &[TyId]) -> String {
+        let name = self.program.def(tr).name.clone();
+        let declared = self.traits.get(&tr).map_or(0, |t| t.params);
+        let args: Vec<String> = args.iter().take(declared).map(|a| self.ty_str(*a)).collect();
+        if args.is_empty() { name } else { format!("{name}[{}]", args.join(", ")) }
     }
 
     /// The known type arguments of a call of the trait member `member` with the `Self` type `self_ty`: `Self`, then
@@ -237,7 +282,11 @@ impl<'p> Checker<'p> {
                 self.unsupported(span, &format!("calls of the generic trait `{tn}` through a type parameter are"))
             }
             _ => {
-                let Some(args) = self.trait_args_of(self_ty, tr) else { return };
+                let all = self.covering_impls(self_ty, tr);
+                if all.len() > 1 {
+                    return self.check_args_of_one_impl(tr, self_ty, &all, &ty_args[1..], span);
+                }
+                let Some((_, args)) = all.into_iter().next() else { return };
                 if !self.same_args(&args, &ty_args[1..]) {
                     let ts = self.ty_str(self_ty);
                     let d = self
@@ -248,5 +297,40 @@ impl<'p> Checker<'p> {
                 }
             }
         }
+    }
+
+    /// For a call (at `span`) of a member of the trait `tr`, which `self_ty` implements several times (`all`: the
+    /// arguments of each impl): the arguments `args` inferred from the call must be those of one of the impls.
+    fn check_args_of_one_impl(
+        &mut self,
+        tr: DefId,
+        self_ty: TyId,
+        all: &[(DefId, Vec<TyId>)],
+        args: &[TyId],
+        span: Span,
+    ) {
+        let declared = self.traits.get(&tr).map_or(0, |t| t.params);
+        let matches = |c: &mut Self, impl_args: &Vec<TyId>| {
+            let n = declared.min(args.len()).min(impl_args.len());
+            c.same_args(&impl_args[..n], &args[..n])
+        };
+        if all.iter().any(|(_, a)| matches(self, a)) {
+            return;
+        }
+        let ts = self.ty_str(self_ty);
+        let wanted = self.trait_str(tr, args);
+        let mut d = self
+            .err(span, format!("`{ts}` does not implement `{wanted}`"))
+            .note(format!("a call of a member of `{}` needs the impl for its arguments", self.program.def(tr).name))
+            .hint(
+                "pass arguments of the types one of the impls takes: with several impls, a call takes the impl for the \
+                 types of its arguments and does not convert them",
+            );
+        for (def, a) in all {
+            let implemented = self.trait_str(tr, a);
+            let label = self.def_label(*def, format!("`{ts}` implements `{implemented}` here"));
+            d = d.with_label(label);
+        }
+        self.emit(d);
     }
 }

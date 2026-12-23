@@ -368,24 +368,66 @@ impl<'p> Checker<'p> {
     }
 
     /// The handler of `call!` in a function that cannot fail but returns a type `R` implementing `FromError[E]`
-    /// (D228): it returns `R::from_error(e)`, with the error converted to `E` (as an error is when forwarded). `None`
-    /// in other functions, or if `R` does not implement `FromError`.
+    /// (D228): it returns `R::from_error(e)`, with the error converted to `E` (as an error is when forwarded). `R`
+    /// may implement `FromError` for several error types: [`Self::chosen_from_error_impl`] chooses the impl. `None`
+    /// in other functions, or if `R` does not implement `FromError` for an error type the error converts to.
     fn return_from_error(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
         let (tr, member, ret) = (self.lang.from_error?, self.lang.from_error_fn?, self.b.ret?);
         if self.b.error_ty.is_some() || self.b.context_depth > 0 || self.b.lambda.is_some() || !self.implements(ret, tr) {
             return None;
         }
-        let target = *self.trait_args_of(ret, tr)?.first()?;
         self.b.push_scope();
         let binding = self.b.add_local("<error>", error_ty, false, LocalKind::Binding, span);
         let error = self.local_expr(binding, span, origin);
-        let converts = self.error_fits(error_ty, target) || !self.fitting_implicit_inits(error, target).is_empty();
-        let value = converts.then(|| {
+        let target = self.chosen_from_error_impl(ret, error, span);
+        let value = target.map(|target| {
             let error = self.coerce(error, target);
-            self.trait_call(member, (ret, tr), vec![error], span, origin)
+            self.trait_call_with(member, ret, vec![target], vec![error], span, origin)
         });
         self.b.pop_scope();
         Some(Handler::ReturnFromError { binding, value: value? })
+    }
+
+    /// The argument `E` of the impl `FromError[E]` of `ret` that `x!` uses for the error `error` (at `span`): the
+    /// impl for the error's own type; else the one impl for a type it widens into without a conversion function
+    /// (an enum into a set containing it, a set into a larger one); else the one impl for a type an `@implicit`
+    /// constructor converts it to. Several impls on the first of these levels that has any are ambiguous: an error
+    /// lists them (and the first is used to go on). `None` if no impl takes the error.
+    fn chosen_from_error_impl(&mut self, ret: TyId, error: ExprId, span: Span) -> Option<TyId> {
+        let tr = self.lang.from_error?;
+        let error_ty = self.ety(error);
+        let targets: Vec<(DefId, TyId)> =
+            self.covering_impls(ret, tr).into_iter().filter_map(|(d, a)| Some((d, *a.first()?))).collect();
+        let own: Vec<(DefId, TyId)> =
+            targets.iter().copied().filter(|(_, t)| self.resolve(*t) == self.resolve(error_ty)).collect();
+        let widened: Vec<(DefId, TyId)> = targets
+            .iter()
+            .copied()
+            .filter(|(_, t)| {
+                self.error_fits(error_ty, *t) || self.builtin_coercion(error, *t, false, Allocating::Allowed).is_some()
+            })
+            .collect();
+        let converted: Vec<(DefId, TyId)> =
+            targets.iter().copied().filter(|(_, t)| !self.fitting_implicit_inits(error, *t).is_empty()).collect();
+        let level = [own, widened, converted].into_iter().find(|l| !l.is_empty())?;
+        if level.len() > 1 {
+            let (es, rs) = (self.ty_str(error_ty), self.ty_str(ret));
+            let mut d = self
+                .err(span, format!("`!` cannot choose how `{rs}` takes the error of type `{es}`"))
+                .note(format!("`{rs}` implements `FromError` for several types the error converts to equally well"))
+                .note(
+                    "`!` uses the impl for the error's own type, else the one for a type it widens into, else the one \
+                     for a type it is converted to; on the first of these levels that has an impl, there must be one",
+                )
+                .hint(format!("implement `FromError[{es}]` for `{rs}`, or handle the error with `catch e {{ .. }}`"));
+            for (def, t) in &level {
+                let ts = self.ty_str(*t);
+                let label = self.def_label(*def, format!("`{rs}` implements `FromError[{ts}]` here"));
+                d = d.with_label(label);
+            }
+            self.emit(d);
+        }
+        level.first().map(|(_, t)| *t)
     }
 
     /// The handler of `call!!` for an error held as a value whose type implements `Fmt` (D228): the panic prints the

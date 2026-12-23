@@ -89,6 +89,19 @@ fn orphan_rule_and_conflicting_impls() {
         "conflicting implementations",
     );
     err("impl Ord for i32 { Ordering .cmp(&i32 o) { Ordering::Equal } }\nu8 main() { 0 }", "foreign trait `Ord` for the foreign type `i32`");
+    // a generic trait with other declared arguments is another trait for the type; the same ones conflict
+    let from = |arg: &str| format!("impl FromError[{arg}] for S {{ Self from_error({arg} e) {{ S() }} }}\n");
+    let src = format!("@copy enum A(X)\n@copy enum B(Y)\n@copy struct S()\n{}{}u8 main() {{ 0 }}", from("A"), from("B"));
+    ok(&src);
+    let src = format!("@copy enum A(X)\n@copy struct S()\n{}{}u8 main() {{ 0 }}", from("A"), from("A"));
+    err(&src, "conflicting implementations of `FromError[A]` for `S`");
+    // a use that has only the type to go by cannot choose between several impls
+    let iters = "@copy struct C(u32 n)\nimpl Iterator[u32] for C { ?u32 mut.next() { none } }\n\
+                 impl Iterator[u8] for C { ?u8 mut.next() { none } }\n";
+    err(
+        &format!("{iters}u8 main() {{ for x in C(0) {{ u32 y = x }}\n 0 }}"),
+        "`C` implements `Iterator` several times, so this use cannot tell which impl it means",
+    );
     // a local trait may be implemented for any type
     ok("trait T { u8 .v(); }\nimpl T for i32 { u8 .v() { 1 } }\nimpl T for *u1 { u8 .v() { 2 } }\nu8 main() { 3.v() }");
 }

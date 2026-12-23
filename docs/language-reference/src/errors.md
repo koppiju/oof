@@ -138,6 +138,18 @@ Response serve(Path p) {
 }
 ```
 
+A type may implement `FromError` once per error type (*since 0.0.9-preview*): `impl FromError[FsErr] for Response`
+and `impl FromError[NetErr] for Response` both exist, and `x!` picks the impl by the error type `E` of `x`:
+
+1. the impl for `E` itself;
+2. else the impl for a type `E` widens into without a conversion function (an enum into a set containing it,
+   `DnsErr` into `NetErr | DnsErr`, a set into a larger set);
+3. else the impl for a type an `@implicit` constructor converts `E` to.
+
+On the first of these levels that has an impl, there must be exactly one; several are an error that labels them
+(`!` cannot choose how `Response` takes the error of type `DnsErr`), fixed by an impl for `E` itself or by handling
+the error with `catch`. An explicit call `Response::from_error(e)` takes the impl for the type of `e` as it is.
+
 ## Throwing errors
 
 ```text

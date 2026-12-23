@@ -134,8 +134,23 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        let trait_args = self.single_impl_args(self_ty, tr, span).unwrap_or_default();
+        self.trait_call_with(member, self_ty, trait_args, args, span, origin)
+    }
+
+    /// A call of the member `member` of a trait implemented by `self_ty` with the trait arguments `trait_args`,
+    /// with the arguments `args`.
+    pub(super) fn trait_call_with(
+        &mut self,
+        member: DefId,
+        self_ty: TyId,
+        trait_args: Vec<TyId>,
+        args: Vec<ExprId>,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
         let mut ty_args = vec![self_ty];
-        ty_args.extend(self.trait_args_of(self_ty, tr).unwrap_or_default());
+        ty_args.extend(trait_args);
         let result = self.fns[&member].result;
         let result = self.types.subst(result, &ty_args);
         self.add_expr(ExprKind::Call { callee: member, ty_args, args }, result, span, origin)
@@ -151,16 +166,17 @@ impl<'p> Checker<'p> {
         let (Some(iterator), Some(next_fn)) = (self.lang.iter.iterator, self.lang.iter.next) else {
             return (ForIter::Consume { seq: init }, self.common.error);
         };
-        let Some(&elem) = self.trait_args_of(iter_ty, iterator).as_ref().and_then(|a| a.first()) else {
+        let Some(args) = self.single_impl_args(iter_ty, iterator, span).filter(|a| !a.is_empty()) else {
             return (ForIter::Consume { seq: init }, self.common.error);
         };
+        let elem = args[0];
         let state = self.b.add_local("<iterator>", state_ty, true, LocalKind::Binding, span);
         let mut recv = self.local_expr(state, span, origin);
         if iter_ty != state_ty {
             recv = self.deref_expr(recv, iter_ty);
         }
         let this = self.link_to(recv, iter_ty, true);
-        let next = self.trait_call(next_fn, (iter_ty, iterator), vec![this], span, origin);
+        let next = self.trait_call_with(next_fn, iter_ty, args, vec![this], span, origin);
         let opt = self.ety(next);
         let inner = self.add_pat(PatKind::Wild, elem, span, origin);
         let pat = self.add_pat(PatKind::Some(inner), opt, span, origin);

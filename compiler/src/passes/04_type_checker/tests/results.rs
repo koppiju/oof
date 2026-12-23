@@ -187,3 +187,22 @@ fn fallible_and_from_error_types() {
     err("@copy enum FsErr(NotFound)\nu32 open() !FsErr { oof::NotFound }\nu32 serve() { open()! }\nu8 main() { 0 }",
         "this function has no error clause");
 }
+
+/// A type may implement `FromError` once per error type: `x!` takes the impl for the error's own type, else the one
+/// for a type it widens into; several on that level are ambiguous, and an explicit call needs the impl for the types
+/// of its arguments.
+#[test]
+fn from_error_impls_per_error_type() {
+    let impls = "@copy enum A(X)\n@copy enum B(Y)\n@copy enum C(Z)\n@copy struct R(u8 v)\n\
+                 impl FromError[A] for R { Self from_error(A e) { R(1) } }\n\
+                 impl FromError[B | C] for R { Self from_error(B | C e) { R(2) } }\n\
+                 u32 a() !A { oof::X }\nu32 b() !B { oof::Y }\n";
+    ok(&format!("{impls}R f() {{ x := a()!\n y := b()!\n R::from_error(A::X) }}\nu8 main() {{ 0 }}"));
+    err(&format!("{impls}R f() {{ R::from_error(B::Y) }}\nu8 main() {{ 0 }}"), "`R` does not implement `FromError[B]`");
+    let ambiguous = "@copy enum A(X)\n@copy enum B(Y)\n@copy enum C(Z)\n@copy struct R(u8 v)\n\
+                     impl FromError[A | B] for R { Self from_error(A | B e) { R(1) } }\n\
+                     impl FromError[A | C] for R { Self from_error(A | C e) { R(2) } }\n\
+                     u32 a() !A { oof::X }\nR f() { x := a()!\n R(0) }\nu8 main() { 0 }";
+    err(ambiguous, "`!` cannot choose how `R` takes the error of type `A`");
+    err(ambiguous, "hint: implement `FromError[A]` for `R`");
+}
