@@ -238,7 +238,7 @@ impl Mono<'_> {
     /// The clone of `*this` of type `self_ty`.
     fn clone_value(&mut self, b: &mut Builder, self_ty: TyId, ret: TyId) -> ExprId {
         let recv = self.receiver_place(b, self_ty);
-        if self.is_copy(self_ty) {
+        if self.typed.is_copy(self_ty) {
             return recv;
         }
         match self.typed.types.kind(self_ty).clone() {

@@ -107,7 +107,7 @@ impl Mono<'_> {
             fields.push(FieldSig { def, name, ty, is_pub: true });
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
-        let is_copy = elems.iter().all(|e| self.is_copy(*e));
+        let is_copy = elems.iter().all(|e| self.typed.is_copy(*e));
         self.typed.structs.insert(inst, StructSig { fields, is_copy, destructor: None, is_tuple: true });
         inst
     }
@@ -201,7 +201,7 @@ impl Mono<'_> {
         } else if let Some(sig) = self.generic_enums.get(&def).cloned() {
             self.enum_instance(inst, &sig, &args);
             // a result of copy types is a copy type itself (D228), without the provided destructor
-            if Some(def) == self.generic.lang.result && args.iter().all(|a| self.is_copy(*a)) {
+            if Some(def) == self.generic.lang.result && args.iter().all(|a| self.typed.is_copy(*a)) {
                 let sig = self.typed.enums.get_mut(&inst).expect("the instance");
                 (sig.is_copy, sig.destructor) = (true, None);
             }
@@ -317,23 +317,4 @@ impl Mono<'_> {
         name
     }
 
-    /// Whether values of the concrete type are copied on transfer (as `mir_build::TyCx::is_copy`).
-    pub(super) fn is_copy(&self, ty: TyId) -> bool {
-        match self.typed.types.kind(ty) {
-            TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => true,
-            TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
-            TyKind::Raw { own: true, .. } => false,
-            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Result { ok: t, .. } => self.is_copy(*t),
-            TyKind::Struct { def, .. } => self.typed.structs.get(def).is_some_and(|s| s.is_copy),
-            TyKind::Enum { def, .. } => self.typed.enums.get(def).is_none_or(|e| e.is_copy),
-            TyKind::Owner { .. }
-            | TyKind::Buffer(_)
-            | TyKind::Promise(_)
-            | TyKind::Smu(_)
-            | TyKind::Param { .. } => false,
-            TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
-            TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),
-            TyKind::Tuple(_) => unreachable!("tuple types are replaced by structs before their values are used"),
-        }
-    }
 }
