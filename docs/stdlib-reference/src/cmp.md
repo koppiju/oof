@@ -14,7 +14,13 @@ The numbers, `u1` and `char` have these operators built in, and so do enums with
 compared element by element, lexicographically for `<` (a prefix comes before the longer sequence); *since 0.0.16*
 they implement `Eq` and `Ord` in the same way when their elements do, so text (`[char]`, `[]char`) and bytes satisfy
 the bounds `T: Eq` and `T: Ord` and can be fields of a struct declared `@impl(Eq, Ord)`. The trait functions call
-the same code as the operators, and these implementations cannot be written by hand. `@impl(Eq)` lets the compiler implement `Eq` for a struct or enum, field by field,
+the same code as the operators, and these implementations cannot be written by hand.
+
+Text is compared by its bytes: `char` is a byte, so `"Zoe" < "ann"` (upper-case ASCII letters come before
+lower-case ones) and text in UTF-8 orders by code point. There is no locale-aware collation in `std`; compare
+`s.to_lower()` copies, or write an `Ord` implementation, for another order. These comparisons need no runtime
+check: the library loops are proven within bounds, so sorting a list of names or comparing nested arrays adds
+nothing to the report. `@impl(Eq)` lets the compiler implement `Eq` for a struct or enum, field by field,
 and `@impl(Ord)` (*since 0.0.16*) `Ord`, lexicographically by the fields in declaration order (an enum by its
 variant first).
 
@@ -52,7 +58,31 @@ instead.
 Values of other types (classes, linear types) are compared with the operators: `if a > b { a } else { b }` moves the
 chosen one.
 
-## Example
+## Examples
+
+Text and other sequences:
+
+```oof
+use std.io
+
+@impl(Eq, Ord)
+struct Person([char] name, u32 age)
+
+u8 main() {
+    mut [[char]] names = ["mia", "Bob", "ann"]
+    names.sort()
+    io::println(f"{names} {"be" < "bee"} {[[1, 2], [3, 4]] == [[1, 2], [3, 4]]} {[1, 2][..] < [1, 3][..]}")
+    io::println(f"{Person("Ann", 40) < Person("Ann", 41)} {Person("Bob", 1) > Person("Ann", 99)}")
+    0
+}
+```
+
+```text
+[Bob, ann, mia] true true true
+true true
+```
+
+A user type:
 
 ```oof
 use std.io

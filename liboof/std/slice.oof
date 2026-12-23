@@ -76,14 +76,15 @@ impl []T: Ord + Copy {
     pub ?T .max() { max(*this) }
 }
 
-/// Rearranging the elements in place.
-impl []mut T: Copy {
+/// Rearranging the elements in place: they are exchanged, never copied, so this works for elements of any type.
+impl []mut T {
     /// Reverses the order of the elements: `a.reverse()`.
     pub u0 mut.reverse() { reverse(*this) }
 }
 
-/// Sorting in place.
-impl []mut T: Ord + Copy {
+/// Sorting in place. The elements are exchanged, never copied, so any ordered element type can be sorted: numbers,
+/// text slices (`[]char`) and owned text (`[char]`) alike.
+impl []mut T: Ord {
     /// Sorts the elements in ascending order: insertion sort, stable and without allocation, but quadratic, so meant
     /// for short or nearly sorted slices.
     pub u0 mut.sort() { sort(*this) }
@@ -153,7 +154,7 @@ usize count[T: Eq]([]T s, &T x) {
 }
 
 /// Reverses the order of the elements.
-u0 reverse[T: Copy]([]mut T s) {
+u0 reverse[T]([]mut T s) {
     for lo in 0..s.len / 2 {
         swap_at(s, lo, arith::sub_wrap(arith::sub_wrap(s.len, lo), 1))
     }
@@ -171,7 +172,7 @@ u1 is_sorted[T: Ord]([]T s) {
 
 /// Sorts the elements in ascending order, in place: insertion sort, stable, no allocation. Quadratic: meant for short
 /// or nearly sorted slices. Pass an array or growable array as `&mut a`.
-u0 sort[T: Ord + Copy]([]mut T s) {
+u0 sort[T: Ord]([]mut T s) {
     for i in 1..s.len {
         // moves `s[i]` down while it is smaller than its left neighbour
         mut usize j = i
@@ -234,13 +235,12 @@ u0 sort[T: Ord + Copy]([]mut T s) {
     m
 }
 
-/// Exchanges `s[a]` and `s[b]` (nothing if either is out of range).
-u0 swap_at[T: Copy]([]mut T s, usize a, usize b) {
+/// Exchanges `s[a]` and `s[b]` (nothing if either is out of range or `a == b`). The elements change places without
+/// being copied, so this works for elements of any type.
+u0 swap_at[T]([]mut T s, usize a, usize b) {
     if a < s.len {
         if b < s.len {
-            t := s[a]
-            s[a] = s[b]
-            s[b] = t
+            if a != b { swap(&mut s[a], &mut s[b]) }
         }
     }
 }

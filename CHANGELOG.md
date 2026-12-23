@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Sorting any ordered elements (Q118 c, preview): `sort()` and `reverse()` of slices, arrays and growable arrays
+  exchange the elements in place instead of copying them, so they need `T: Ord` (`sort`) or nothing (`reverse`)
+  rather than also `T: Copy`. A list of owned names (`[[char]]`) or of move structs declared `@impl(Eq, Ord)` sorts
+  directly. Text, slices, arrays and growable arrays implement `Eq` and `Ord` element by element (text by its bytes,
+  so `"Zoe" < "ann"`), and these comparisons and the sort get no runtime checks.
 - The LLVM backend is the default (D72, *since 0.0.19*): `oofc build`, `oofc test`, `oofc run` and `poof` translate
   the functions into LLVM IR and compile it with clang (`OOFC_CLANG`), also without `-g`. Programs behave the same
   (output, exit status, panic messages, report and stack bounds; the test suite runs every program with both

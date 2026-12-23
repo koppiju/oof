@@ -1,0 +1,42 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// Q118 (c): text and other sequences implement `Eq` and `Ord`, so lists of names sort, slices compare
+// lexicographically (text by its bytes, so upper case before lower case) and nested arrays compare element by
+// element. Sorting and reversing exchange the elements, so owned text and move structs sort as well as copy types.
+use std.io
+
+@impl(Eq, Ord)
+struct Entry([char] name, u32 rank)
+
+u8 main() {
+    // owned text: `[char]` is not a copy type
+    mut [[char]] names = ["mia", "Bob", "ann", "bo", "Zoe", "mi"]
+    names.sort()
+    io::println(f"{names} {names[..].is_sorted()}")
+    names.reverse()
+    io::println(f"{names}")
+
+    // text slices
+    mut [[]char; 3] words = ["pear", "apple", "fig"]
+    words.sort()
+    []char fig = "fig"
+    io::println(f"{words} {words[..].binary_search(&fig)}")
+
+    // slices compare lexicographically, a prefix first
+    [i32] p = [1, 2, 3]
+    [i32] q = [1, 3]
+    io::println(f"{p[..] < q[..]} {p[..1] == q[..1]} {p[..2] < p[..]} {p[1..] > q[..]}")
+
+    // nested arrays
+    [[i32]] m = [[1, 2], [3]]
+    [[i32]] n = [[1, 2], [3]]
+    [[i32]] o = [[1, 2], [3, 0]]
+    io::println(f"{m == n} {m != o} {m < o} {[[[1u8]], [[2]]] == [[[1u8]], [[2]]]}")
+
+    // move structs ordered by their fields
+    mut [Entry] board = [Entry("kim", 2), Entry("al", 9), Entry("kim", 1)]
+    board.sort()
+    for &e in board[..] { io::print(f"{e.name}:{e.rank} ") }
+    io::println("")
+    0
+}
