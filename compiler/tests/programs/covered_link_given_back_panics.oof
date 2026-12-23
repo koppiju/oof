@@ -1,0 +1,23 @@
+//@ panic: L0001 in drop_all failed: the object is destroyed or relocated while links to it still exist
+// A copy of a stored link is covered by the stored link only while that link stays where it is. Here the stored
+// link is given back through another name of the same list before the nodes are destroyed, so the copy is the
+// only link left and its count is what makes the check fail.
+struct Node(i64 v, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+u0 drop_all(&mut List l, &mut List same) {
+    if some(t) = &mut l.tail {
+        same.tail = none
+        l.head = none
+        t.v = 1
+    }
+}
+
+u8 main() {
+    mut x := List(none, none)
+    x.head = some(new Node(1, none, none))
+    if some(h) = &mut x.head { x.tail = some(&mut *h) }
+    drop_all(&mut x, &mut x)
+    0
+}

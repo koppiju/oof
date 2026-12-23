@@ -5,6 +5,13 @@
 //! one of them may run; it asks here, for the operations that remain after the other analyses have erased what
 //! they proved. A count is also exact when control passes to another thread or may wait for one: at context
 //! starts and joins, and where locks are acquired or released.
+//!
+//! Two kinds of reads are told apart ([`Observed`]). A *zero test* only asks whether the count is zero: the
+//! lifetime check of a destruction group and the relocation check of an element buffer. Every other read needs
+//! the *exact* count: the test of `unlinked` (which compares the count with the links of its access path), the
+//! isolation check, and whatever another thread does. A count that is too low by a known number of links passes
+//! a zero test exactly when the true count does, as long as one more counted link exists (`fusion`, "Covered
+//! links").
 
 use std::collections::HashMap;
 
@@ -16,11 +23,42 @@ use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::callees;
 use crate::passes::hbc::types::{TySet, TypeRel};
 
+/// The root types whose link counts some operations may read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Observed {
+    /// read by operations that only test whether the count is zero
+    pub tests: TySet,
+    /// read by operations that need the exact count
+    pub exact: TySet,
+}
+
+impl Observed {
+    fn tests(roots: TySet) -> Observed {
+        Observed { tests: roots, exact: TySet::default() }
+    }
+
+    fn exact(roots: TySet) -> Observed {
+        Observed { tests: TySet::default(), exact: roots }
+    }
+
+    fn extend(&mut self, o: &Observed) {
+        self.tests.extend(&o.tests);
+        self.exact.extend(&o.exact);
+    }
+
+    /// The root types read in either way.
+    pub fn any(&self) -> TySet {
+        let mut out = self.tests.clone();
+        out.extend(&self.exact);
+        out
+    }
+}
+
 /// Per function with a body: the root types whose link counts it may read, including in its callees and the
 /// destructors it runs.
 #[derive(Debug, Default)]
 pub(crate) struct Observers {
-    of_fn: HashMap<DefId, TySet>,
+    of_fn: HashMap<DefId, Observed>,
 }
 
 impl Observers {
@@ -37,7 +75,7 @@ impl Observers {
             for d in &defs {
                 let mut observed = out.of_fn[d].clone();
                 for callee in &calls[d] {
-                    observed.extend(&callee.map_or_else(TySet::all, |c| out.of(c)));
+                    observed.extend(&callee.map_or_else(|| Observed::exact(TySet::all()), |c| out.of(c)));
                 }
                 if observed != out.of_fn[d] {
                     out.of_fn.insert(*d, observed);
@@ -50,19 +88,19 @@ impl Observers {
         }
     }
 
-    /// The root types whose counts a call of `f` may read (all types for a function without a body).
-    pub fn of(&self, f: DefId) -> TySet {
-        self.of_fn.get(&f).cloned().unwrap_or_else(TySet::all)
+    /// The root types whose counts a call of `f` may read (all types, exactly, for a function without a body).
+    pub fn of(&self, f: DefId) -> Observed {
+        self.of_fn.get(&f).cloned().unwrap_or_else(|| Observed::exact(TySet::all()))
     }
 
     /// The reads of the statements and intrinsic calls of a body itself.
-    fn of_body(&self, rel: &TypeRel, body: &Body) -> TySet {
-        let mut out = TySet::default();
+    fn of_body(&self, rel: &TypeRel, body: &Body) -> Observed {
+        let mut out = Observed::default();
         for bb in &body.blocks {
             for st in &bb.statements {
                 match &st.kind {
                     StatementKind::DestroyGroup { places, check: Some(_), .. } => out.extend(&self.of_group(rel, body, places)),
-                    StatementKind::Drop(_) | StatementKind::ReleaseLocks { .. } => out.extend(&TySet::all()),
+                    StatementKind::Drop(_) | StatementKind::ReleaseLocks { .. } => out.extend(&Observed::exact(TySet::all())),
                     StatementKind::Rt(op) => out.extend(&self.of_runtime_op(rel, body, &op.kind)),
                     _ => {}
                 }
@@ -76,35 +114,36 @@ impl Observers {
         out
     }
 
-    /// The reads of the lifetime check of a destruction group.
-    pub fn of_group(&self, rel: &TypeRel, body: &Body, places: &[Place]) -> TySet {
-        group_inspected(rel, body, places)
+    /// The reads of the lifetime check of a destruction group: zero tests of the roots it destroys.
+    pub fn of_group(&self, rel: &TypeRel, body: &Body, places: &[Place]) -> Observed {
+        Observed::tests(group_inspected(rel, body, places))
     }
 
     /// The reads of the user destructors that destroying the places runs; `None` if it runs none.
-    pub fn of_destructors(&self, rel: &TypeRel, body: &Body, places: &[Place]) -> Option<TySet> {
+    pub fn of_destructors(&self, rel: &TypeRel, body: &Body, places: &[Place]) -> Option<Observed> {
         let mut out = None;
         for place in places {
-            let observed: Vec<TySet> = match rel.place_ty(&body.locals, place) {
+            let observed: Vec<Observed> = match rel.place_ty(&body.locals, place) {
                 Some(t) => rel.destructors(t).into_iter().map(|d| self.of(d)).collect(),
-                None => vec![TySet::all()],
+                None => vec![Observed::exact(TySet::all())],
             };
             for o in observed {
-                out.get_or_insert_with(TySet::default).extend(&o);
+                out.get_or_insert_with(Observed::default).extend(&o);
             }
         }
         out
     }
 
     /// The reads of a runtime operation.
-    pub fn of_runtime_op(&self, rel: &TypeRel, body: &Body, op: &RtOpKind) -> TySet {
+    pub fn of_runtime_op(&self, rel: &TypeRel, body: &Body, op: &RtOpKind) -> Observed {
         match op {
+            // compares the count with the number of links of the access path
             RtOpKind::CheckUnlinked { place } => {
-                unlinked_test_roots(rel, body, place, &|l| !body.uncounted_roots.contains(&l))
+                Observed::exact(unlinked_test_roots(rel, body, place, &|l| !body.uncounted_roots.contains(&l)))
             }
-            RtOpKind::CheckBufferUnlinked { buffer } => buffer_roots(rel, body, Some(buffer)),
+            RtOpKind::CheckBufferUnlinked { buffer } => Observed::tests(buffer_roots(rel, body, Some(buffer))),
             // other threads may run while this one waits for the locks
-            RtOpKind::AcquireLocks { .. } => TySet::all(),
+            RtOpKind::AcquireLocks { .. } => Observed::exact(TySet::all()),
             RtOpKind::Retain { .. }
             | RtOpKind::Release { .. }
             | RtOpKind::Replace { .. }
@@ -117,22 +156,23 @@ impl Observers {
             | RtOpKind::CheckBounds { .. }
             | RtOpKind::CheckNoLocksHeld
             | RtOpKind::CheckLockOrder { .. }
-            | RtOpKind::FailAssumption { .. } => TySet::default(),
+            | RtOpKind::FailAssumption { .. } => Observed::default(),
         }
     }
 
     /// The reads of a call: those of the callee; of a context start or join, anything (the isolation check reads
     /// counts, and the other thread runs checks of its own); of `push` and `pop`, the element storage.
-    pub fn of_call(&self, rel: &TypeRel, body: &Body, callee: &Callee, args: &[Operand]) -> TySet {
+    pub fn of_call(&self, rel: &TypeRel, body: &Body, callee: &Callee, args: &[Operand]) -> Observed {
         match callee {
             Callee::Fn(f) => self.of(*f),
             Callee::Indirect(_)
             | Callee::Spawn(_)
-            | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => TySet::all(),
+            | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => Observed::exact(TySet::all()),
+            // the relocation check of the element storage is a zero test
             Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => {
-                buffer_roots(rel, body, args.first().and_then(Operand::place))
+                Observed::tests(buffer_roots(rel, body, args.first().and_then(Operand::place)))
             }
-            Callee::Intrinsic { .. } => TySet::default(),
+            Callee::Intrinsic { .. } => Observed::default(),
         }
     }
 }
