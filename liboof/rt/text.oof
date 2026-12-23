@@ -1,0 +1,76 @@
+// Text buffers: the sink of formatted text that becomes a string (`.to_str()`, `std.fmt`), the port of
+// `oofrt_text_*` of the C runtime (D-2026-12-22j). Writing never panics: when no memory is left the buffer is
+// marked failed, later writes are dropped, and `oofrt_text_len` panics, so that the incomplete text is never seen
+// (the `try_` prints are free of panics also when a value's `Fmt` writes to a text buffer of its own).
+//
+// The functions are exported: `std.fmt` calls them by their symbols, and so does the C runtime's `oofrt_out` for a
+// sink that is a text buffer. Those given a buffer are `unsafe`: it must be one that `create` made and `free` did
+// not free yet, and `write`'s bytes must be readable.
+
+use cix.arith
+use cix.mem
+use rt.sys
+
+/// The most bytes a text holds: its length is the length of the array it becomes (`PTRDIFF_MAX`).
+usize MAX_BYTES = 0x7fff_ffff_ffff_ffff
+
+/// A text buffer: its bytes (`data`, of `cap` bytes, `len` of them written) and whether a write ran out of memory.
+struct Text(#mut u8 data, usize len, usize cap, u1 failed)
+
+/// A new, empty text buffer. Panics if no memory is left.
+@export("oofrt_text_new")
+pub #mut u8 create() {
+    unsafe sys::oofrt_check_oom(sys::oofport_zalloc(sizeof(Text)))
+}
+
+/// The number of bytes written to the buffer `text`. Panics if a write ran out of memory.
+@export("oofrt_text_len")
+pub unsafe usize len(#mut u8 text) {
+    t := unsafe *(text as #mut Text)
+    unsafe {
+        if t.failed { discard sys::oofrt_check_oom(0usize as #mut u8) }
+    }
+    t.len
+}
+
+/// The bytes of the buffer `text` (`len` of them; null while it is empty).
+@export("oofrt_text_data")
+pub unsafe #mut u8 data(#mut u8 text) {
+    unsafe (*(text as #mut Text)).data
+}
+
+/// Frees the buffer `text` and its bytes.
+@export("oofrt_text_free")
+pub unsafe u0 free(#mut u8 text) {
+    unsafe {
+        sys::oofport_free((*(text as #mut Text)).data)
+        sys::oofport_free(text)
+    }
+}
+
+/// Appends the `count` bytes at `bytes` to the buffer `text`, growing it to at least twice the length it needs;
+/// marks it failed instead when no memory is left or the text would exceed `MAX_BYTES`.
+@export("oofrt_text_write")
+pub unsafe u0 write(#mut u8 text, #u8 bytes, usize count) {
+    p := text as #mut Text
+    mut t := unsafe *p
+    if t.failed { return }
+    need := arith::add_overflow(t.len, count)
+    if need.overflowed || need.value > MAX_BYTES {
+        t.failed = true
+    } else if need.value > t.cap {
+        cap := if need.value <= (MAX_BYTES -% 16) / 2 { need.value *% 2 +% 16 } else { MAX_BYTES }
+        grown := unsafe sys::oofport_realloc(t.data, cap)
+        // the old bytes stay the buffer's when no memory is left: `free` frees them
+        t.failed = grown == 0usize as #mut u8
+        if !t.failed {
+            t.data = grown
+            t.cap = cap
+        }
+    }
+    if !t.failed {
+        unsafe mem::copy[u8](t.data + t.len, bytes, count)
+        t.len = need.value
+    }
+    unsafe { *p = t }
+}

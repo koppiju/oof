@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Text buffers in oof (D-2026-12-22j, 0.0.21 preview): the runtime module `rt.text` holds the buffers behind
+  `.to_str()` and `std.fmt`, exported as `oofrt_text_*`; the C runtime keeps weak definitions, which programs link
+  until the compiled runtime layer is cached (a differential test compares both versions on 200 sequences of
+  writes). The stack bounds count an exported function's frame like that of the weak C definition it replaces.
 - Exported runtime functions (D-2026-12-22j, 0.0.21 preview): a function of the runtime written in oof becomes
   callable from C with `@export("oofrt_x")` (only in modules of `rt`; a C signature, a symbol starting with
   `oofrt_`). The LLVM backend defines the symbol as an alias of the function, every program using the module

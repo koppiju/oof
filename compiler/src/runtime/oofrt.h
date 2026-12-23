@@ -73,6 +73,9 @@ static inline uint64_t oofrt_bitreverse64(uint64_t x) {
 #define OOFRT_STR_(x) #x
 #define OOFRT_STR(x) OOFRT_STR_(x)
 #define OOFRT_SYMBOL(name) OOFRT_STR(__USER_LABEL_PREFIX__) name
+/* A definition of the runtime that the program replaces with the export of its port to oof (`@export`,
+ * D-2026-12-22j) while the C runtime is ported module by module. */
+#define OOFRT_WEAK __attribute__((weak))
 
 /* --------------------------------------------------------------------------------------------- */
 /* panics                                                                                        */
@@ -1146,11 +1149,19 @@ void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spe
 /* a NUL-terminated name, e.g. of a variant */
 void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec);
 
-/* text buffers (`.to_str()`, used by `std.fmt`); `oofrt_text_len` panics if memory ran out while writing */
+/* text buffers (`.to_str()`, used by `std.fmt`); `oofrt_text_len` panics if memory ran out while writing; writing
+ * appends `len` bytes and never panics. Defined by the program (`rt.text`) or weakly by the runtime (`oofrt.c`); the
+ * `oofrt_c_text_*` functions are the runtime's reference versions. */
 void *oofrt_text_new(void);
 size_t oofrt_text_len(void *text);
 const char *oofrt_text_data(void *text);
 void oofrt_text_free(void *text);
+void oofrt_text_write(void *text, const char *bytes, size_t len);
+void *oofrt_c_text_new(void);
+size_t oofrt_c_text_len(void *text);
+const char *oofrt_c_text_data(void *text);
+void oofrt_c_text_free(void *text);
+void oofrt_c_text_write(void *text, const char *bytes, size_t len);
 
 /* the inputs of a case of a parameterized test for its globals (`test::any()` of `std.test`): the test runner stores
  * the value of the `k`-th in its type at `oofrt_test_slot(k)` before the case runs; each `test::any()` takes the next

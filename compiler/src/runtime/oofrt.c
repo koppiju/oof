@@ -1983,7 +1983,11 @@ const void *oofrt_test_any(void) {
 
 /* A text buffer. Writing to it never panics: when no memory is left it is marked `failed`, later writes are dropped,
  * and `oofrt_text_len` panics, so that the incomplete text is never seen (the `try_` prints are free of panics also
- * when a value's `Fmt` writes to a text buffer of its own, and so is every write of formatted text). */
+ * when a value's `Fmt` writes to a text buffer of its own, and so is every write of formatted text).
+ *
+ * Ported to oof (`liboof/rt/text.oof`, D-2026-12-22j): the program's export of each `oofrt_text_*` replaces the weak
+ * definition here, which serves programs that do not compile the port and calls the reference version
+ * `oofrt_c_text_*`, against which the differential test `tests/programs/liboof_rt_text.oof` runs the port. */
 typedef struct oofrt_text {
     char *data;
     size_t len;
@@ -1991,21 +1995,51 @@ typedef struct oofrt_text {
     bool failed;
 } oofrt_text;
 
-void *oofrt_text_new(void) { return oofrt_check_oom(oofport_zalloc(sizeof(oofrt_text))); }
+void *oofrt_c_text_new(void) { return oofrt_check_oom(oofport_zalloc(sizeof(oofrt_text))); }
 
-size_t oofrt_text_len(void *text) {
+size_t oofrt_c_text_len(void *text) {
     oofrt_text *t = text;
     if (t->failed) {
         oofrt_check_oom(NULL);
     }
     return t->len;
 }
-const char *oofrt_text_data(void *text) { return ((oofrt_text *)text)->data; }
+const char *oofrt_c_text_data(void *text) { return ((oofrt_text *)text)->data; }
 
-void oofrt_text_free(void *text) {
+void oofrt_c_text_free(void *text) {
     oofport_free(((oofrt_text *)text)->data);
     oofport_free(text);
 }
+
+void oofrt_c_text_write(void *text, const char *bytes, size_t len) {
+    oofrt_text *t = text;
+    if (t->failed) {
+        return;
+    }
+    if (t->len + len > t->cap) {
+        /* a text, like a buffer, holds at most PTRDIFF_MAX bytes: its length is the length of the array it becomes.
+           Callers pass the length of an existing object (at most PTRDIFF_MAX bytes: obligation 10 of the unsafe
+           chapter for handles made by unsafe code), so `t->len + len` does not wrap; a larger `len` could make it
+           wrap and pass the test below */
+        size_t need = t->len + len;
+        size_t cap = need <= ((size_t)PTRDIFF_MAX - 16) / 2 ? need * 2 + 16 : (size_t)PTRDIFF_MAX;
+        char *data = need > (size_t)PTRDIFF_MAX ? NULL : oofport_realloc(t->data, cap);
+        if (!data) {
+            t->failed = true; /* `oofrt_text_len` panics */
+            return;
+        }
+        t->data = data;
+        t->cap = cap;
+    }
+    memcpy(t->data + t->len, bytes, len);
+    t->len += len;
+}
+
+OOFRT_WEAK void *oofrt_text_new(void) { return oofrt_c_text_new(); }
+OOFRT_WEAK size_t oofrt_text_len(void *text) { return oofrt_c_text_len(text); }
+OOFRT_WEAK const char *oofrt_text_data(void *text) { return oofrt_c_text_data(text); }
+OOFRT_WEAK void oofrt_text_free(void *text) { oofrt_c_text_free(text); }
+OOFRT_WEAK void oofrt_text_write(void *text, const char *bytes, size_t len) { oofrt_c_text_write(text, bytes, len); }
 
 /* The first write error of the `try_` prints of this thread (a negative portable code) since the last call of
  * `oofrt_console_print_error`, 0 if there was none. Once set, the `try_` prints write nothing more. */
@@ -2048,27 +2082,7 @@ void oofrt_out(void *sink, const char *bytes, size_t len) {
         oofrt_out_try(sink == OOFRT_STDERR_TRY_SINK ? 2 : 1, bytes, len);
         return;
     }
-    oofrt_text *t = sink;
-    if (t->failed) {
-        return;
-    }
-    if (t->len + len > t->cap) {
-        /* a text, like a buffer, holds at most PTRDIFF_MAX bytes: its length is the length of the array it becomes.
-           Callers pass the length of an existing object (at most PTRDIFF_MAX bytes: obligation 10 of the unsafe
-           chapter for handles made by unsafe code), so `t->len + len` does not wrap; a larger `len` could make it
-           wrap and pass the test below */
-        size_t need = t->len + len;
-        size_t cap = need <= ((size_t)PTRDIFF_MAX - 16) / 2 ? need * 2 + 16 : (size_t)PTRDIFF_MAX;
-        char *data = need > (size_t)PTRDIFF_MAX ? NULL : oofport_realloc(t->data, cap);
-        if (!data) {
-            t->failed = true; /* `oofrt_text_len` panics */
-            return;
-        }
-        t->data = data;
-        t->cap = cap;
-    }
-    memcpy(t->data + t->len, bytes, len);
-    t->len += len;
+    oofrt_text_write(sink, bytes, len);
 }
 
 static void oofrt_fill(void *sink, uint8_t fill, size_t n) {

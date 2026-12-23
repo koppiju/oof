@@ -12,3 +12,16 @@ extern "C" {
     /// The float nearest to the decimal number in `text`, rounded once (C99 `strtof`); `end` as for `strtod`.
     @readonly @nowait @nopanic @noalloc @noescape pub f32 strtof(#char text, #mut usize end)
 }
+
+// The parts of the C runtime that the runtime in oof still stands on, until they are ported too: the heap of the
+// port (`oofrt_port_posix.c`) and the panic for exhausted memory.
+extern "C" {
+    /// A new zeroed block of `size` bytes (at least one), or null if no memory is left.
+    @nowait @nopanic pub #mut u8 oofport_zalloc(usize size)
+    /// The block `p` (null: none) moved into one of `size` bytes, or null (and `p` unchanged) if no memory is left.
+    @nowait @nopanic pub #mut u8 oofport_realloc(#mut u8 p, usize size)
+    /// Frees the block `p` (null: nothing).
+    @nowait @nopanic @noalloc pub u0 oofport_free(#mut u8 p)
+    /// `block`, or a panic "out of memory" if it is null.
+    @nowait @noalloc pub #mut u8 oofrt_check_oom(#mut u8 block)
+}

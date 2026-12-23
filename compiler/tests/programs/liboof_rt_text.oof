@@ -1,0 +1,49 @@
+//@ run
+// Differential test of the runtime module `rt.text` (D-2026-12-22j) against the C runtime's reference version
+// (`oofrt_c_text_*` of `oofrt.c`): the same pseudo-random sequences of writes (empty ones, single bytes, runs that
+// cross the growth steps) to a buffer of each, then the same length and bytes.
+use std.io
+use std.random
+use rt.text
+
+extern "C" {
+    #mut u8 oofrt_c_text_new()
+    @noescape usize oofrt_c_text_len(#mut u8 t)
+    #u8 oofrt_c_text_data(#mut u8 t)
+    u0 oofrt_c_text_free(#mut u8 t)
+    @noescape u0 oofrt_c_text_write(#mut u8 t, #u8 bytes, usize len)
+}
+
+/// Whether the two buffers hold the same bytes.
+u1 same(#mut u8 c, #mut u8 o) {
+    n := unsafe oofrt_c_text_len(c)
+    if unsafe text::len(o) != n { return false }
+    cd := unsafe oofrt_c_text_data(c) as usize
+    od := unsafe text::data(o) as usize
+    for i in 0..n {
+        if unsafe *((cd +% i) as #u8) != unsafe *((od +% i) as #u8) { return false }
+    }
+    true
+}
+
+u8 main() {
+    mut rng := random::Rng::seeded(2026_12_22)
+    mut [u8; 300] chunk = [0; 300]
+    mut u32 alike = 0
+    for round in 0..200u32 {
+        c := unsafe oofrt_c_text_new()
+        o := text::create()
+        for _ in 0..rng.below(40) {
+            count := if rng.below(4) == 0 { 0 } else { rng.below(300) } as usize
+            for i in 0..count { chunk[i] = rng.below(256) as u8 }
+            p := &chunk as #u8
+            unsafe oofrt_c_text_write(c, p, count)
+            unsafe text::write(o, p, count)
+        }
+        if same(c, o) { alike += 1 } else { io::println(f"round {round}: the buffers differ") }
+        unsafe oofrt_c_text_free(c)
+        unsafe text::free(o)
+    }
+    io::println(f"{alike} of 200 write sequences alike")
+    0
+}

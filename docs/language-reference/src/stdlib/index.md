@@ -101,6 +101,12 @@ symbol starts with `oofrt_`, and a program using its module compiles it even if 
 Hybrid borrow checking assumes nothing about its arguments: C may pass any. `@export` is allowed only in modules of
 `rt`; a program passes function pointers to C instead.
 
+The C runtime keeps a weak definition of each exported symbol, which calls its reference version (`oofrt_c_…`): a
+program that compiles the export replaces it. For now that is a program using the module, such as the differential
+tests that compare both versions; every program will link the exports once the compiled runtime layer is cached
+per target, so that compiling them with each program costs no build time (D-2026-12-22j: building them with every
+program made the build of a hello world a third slower in a measurement, 237 ms → 326 ms of CPU time).
+
 The runtime reaches the C library through its *system table* `rt.sys`: the few functions, constants and struct
 layouts it needs, declared in oof types (`f64 strtod(#char text, #mut usize end)`) instead of through C headers.
 
@@ -108,6 +114,7 @@ layouts it needs, declared in oof types (`f64 strtod(#char text, #mut usize end)
 |---|---|---|
 | `rt.sys` | the system table | the C headers of the runtime |
 | `rt.decimal` | decimal text to `f64`/`f32` (`f64::parse`) | `oofrt_parse_f64`, `oofrt_parse_f32` |
+| `rt.text` | text buffers (`.to_str()`, `std.fmt`), exported | `oofrt_text_*` |
 
 ## The extended standard library
 
