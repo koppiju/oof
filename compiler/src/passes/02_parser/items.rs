@@ -138,14 +138,6 @@ impl Parser {
         Ok(attrs)
     }
 
-    /// Attributes where none are allowed (struct fields, enum variants): parsed and reported.
-    fn no_attrs(&mut self, what: &str) -> PResult<()> {
-        for attr in self.outer_attrs()? {
-            self.error_hint(format!("attributes are not allowed on {}", what), attr.span, "remove the attribute");
-        }
-        Ok(())
-    }
-
     /// An item; its column is recorded while it is parsed (see `at_item_after_unclosed_block`).
     fn item(&mut self, ctx: Ctx) -> PResult<Item> {
         let column = self.column(self.span().lo);
@@ -163,6 +155,7 @@ impl Parser {
         let kind = match self.peek() {
             _ if ctx == Ctx::Member => self.fn_or_global_item()?,
             TokenKind::Keyword(Keyword::Use) => self.use_item()?,
+            _ if self.at_attr_decl() => ItemKind::Attr(self.attr_decl()?),
             TokenKind::Keyword(Keyword::Ext) => {
                 self.bump();
                 ItemKind::Ext(self.ext_item()?)
@@ -204,6 +197,52 @@ impl Parser {
         };
         let kind = self.type_kind_attrs(kind, &attrs);
         Ok(Item { id: DUMMY_ID, attrs, is_pub, kind, span: self.span_from(lo) })
+    }
+
+    /// Whether an attribute declaration starts here: `attr` (no keyword, D239) followed by `(`.
+    fn at_attr_decl(&self) -> bool {
+        matches!(self.peek(), TokenKind::Ident(name) if name == "attr") && self.nth_is(1, Punct::LParen)
+    }
+
+    /// `attr ( target {, target} ) for Trait name ( [T name {, T name} [,]] )`.
+    fn attr_decl(&mut self) -> PResult<AttrDecl> {
+        self.bump();
+        let targets = self.delimited(false, |p| {
+            p.expect(Punct::LParen)?;
+            let mut targets = vec![];
+            while !p.at(Punct::RParen) {
+                // `struct`, `enum` and `fn` are keywords
+                let target = match p.peek().clone() {
+                    TokenKind::Keyword(k) => Ident { name: super::keyword_str(k), span: p.bump() },
+                    _ => p.expect_ident()?,
+                };
+                targets.push(target);
+                if !p.eat(Punct::Comma) {
+                    break;
+                }
+            }
+            p.expect(Punct::RParen)?;
+            Ok(targets)
+        })?;
+        self.expect_kw(Keyword::For)?;
+        let trait_ = self.path()?;
+        let name = self.expect_ident()?;
+        let params = self.delimited(false, |p| {
+            p.expect(Punct::LParen)?;
+            let mut params = vec![];
+            while !p.at(Punct::RParen) {
+                let lo = p.span().lo;
+                let ty = p.ty()?;
+                let name = p.expect_ident()?;
+                params.push(AttrParam { ty, name, span: p.span_from(lo) });
+                if !p.eat(Punct::Comma) {
+                    break;
+                }
+            }
+            p.expect(Punct::RParen)?;
+            Ok(params)
+        })?;
+        Ok(AttrDecl { targets, trait_, name, params })
     }
 
     /// Items between `{` and `}` of a trait, impl or extern block.
@@ -310,12 +349,13 @@ impl Parser {
         self.expect(Punct::LParen)?;
         let mut params = Vec::new();
         while !self.at(Punct::RParen) {
+            let attrs = self.outer_attrs()?;
             let lo = self.span().lo;
             let is_mut = self.eat_kw(Keyword::Mut);
             let ty = self.ty()?;
             let name = self.expect_ident()?;
             let cond = self.condition()?;
-            params.push(Param { id: DUMMY_ID, is_mut, ty, name, cond, span: self.span_from(lo) });
+            params.push(Param { id: DUMMY_ID, attrs, is_mut, ty, name, cond, span: self.span_from(lo) });
             if !self.eat(Punct::Comma) {
                 break;
             }
@@ -541,13 +581,13 @@ impl Parser {
         self.expect(Punct::LParen)?;
         let mut fields = Vec::new();
         while !self.at(Punct::RParen) {
-            self.no_attrs("fields")?;
+            let attrs = self.outer_attrs()?;
             let lo = self.span().lo;
             let is_pub = self.eat_kw(Keyword::Pub);
             let ty = self.ty()?;
             let name = self.expect_ident()?;
             let cond = self.condition()?;
-            fields.push(FieldDef { id: DUMMY_ID, is_pub, ty, name, cond, span: self.span_from(lo) });
+            fields.push(FieldDef { id: DUMMY_ID, attrs, is_pub, ty, name, cond, span: self.span_from(lo) });
             if !self.eat(Punct::Comma) {
                 break;
             }
@@ -592,7 +632,7 @@ impl Parser {
 
     /// One variant of an enum: `Name [= discriminant]`, `Name(T, ..)` or `Name(T name, ..)`.
     fn variant(&mut self) -> PResult<Variant> {
-        self.no_attrs("enum variants")?;
+        let attrs = self.outer_attrs()?;
         let lo = self.span().lo;
         let name = self.expect_ident()?;
         let kind = if self.eat(Punct::Eq) {
@@ -610,7 +650,7 @@ impl Parser {
         } else {
             VariantKind::Unit { discriminant: None }
         };
-        Ok(Variant { id: DUMMY_ID, name, kind, span: self.span_from(lo) })
+        Ok(Variant { id: DUMMY_ID, attrs, name, kind, span: self.span_from(lo) })
     }
 
     /// Reports the list of `what` (enum variants, error ids) written in braces, the form before D96 and D118, at
@@ -646,7 +686,7 @@ impl Parser {
             let ty = self.ty()?;
             if is_pub || self.at_ident() {
                 let name = self.expect_ident()?;
-                fields.push(FieldDef { id: DUMMY_ID, is_pub, ty, name, cond: None, span: self.span_from(field_lo) });
+                fields.push(FieldDef { id: DUMMY_ID, attrs: vec![], is_pub, ty, name, cond: None, span: self.span_from(field_lo) });
             } else {
                 types.push(ty);
             }

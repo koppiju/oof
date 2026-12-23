@@ -1,13 +1,15 @@
 //! Annotations written as library code (D239, `docs/language-reference/src/items/annotations.md`): the generators a
-//! program declares (`@implements(Trait)`) and the `@impl(Trait)` requests that ask them for an impl.
+//! program declares (`@implements(Trait)`), the `@impl(Trait)` requests that ask them for an impl, and the helper
+//! attributes (`attr(field) for Trait name(..)`) with their checked uses, the data a generator reads.
 //!
-//! The type checker records and checks both; running a generator needs compile-time evaluation and is not part of
-//! the front end, so a request produces no impl yet.
+//! The type checker records and checks all of them; running a generator needs compile-time evaluation and is not
+//! part of the front end, so a request produces no impl yet.
 
 use std::collections::BTreeMap;
 
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::ty::TyId;
 
 /// What a generator takes: the description of a struct, of an enum or of either (`std.meta::Item`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,105 @@ pub struct GeneratorRequest {
     pub is_struct: bool,
 }
 
+/// A kind of place a helper attribute may be written on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperTarget {
+    Struct,
+    Enum,
+    Field,
+    Variant,
+    Fn,
+    Param,
+}
+
+impl HelperTarget {
+    pub const ALL: [HelperTarget; 6] = [
+        HelperTarget::Struct,
+        HelperTarget::Enum,
+        HelperTarget::Field,
+        HelperTarget::Variant,
+        HelperTarget::Fn,
+        HelperTarget::Param,
+    ];
+
+    /// The name written in a declaration: `attr(field, variant) for ..`.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            HelperTarget::Struct => "struct",
+            HelperTarget::Enum => "enum",
+            HelperTarget::Field => "field",
+            HelperTarget::Variant => "variant",
+            HelperTarget::Fn => "fn",
+            HelperTarget::Param => "param",
+        }
+    }
+
+    /// "structs", "fields", ..., for messages.
+    pub fn describe(self) -> &'static str {
+        match self {
+            HelperTarget::Struct => "structs",
+            HelperTarget::Enum => "enums",
+            HelperTarget::Field => "fields",
+            HelperTarget::Variant => "enum variants",
+            HelperTarget::Fn => "methods",
+            HelperTarget::Param => "parameters",
+        }
+    }
+
+    pub fn from_keyword(name: &str) -> Option<HelperTarget> {
+        HelperTarget::ALL.into_iter().find(|t| t.keyword() == name)
+    }
+}
+
+/// A helper attribute `attr(targets) for Trait name(params)`: data for the generator of `Trait`, written on the
+/// items of a type declared `@impl(Trait)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HelperAttr {
+    pub trait_: DefId,
+    pub name: String,
+    pub targets: Vec<HelperTarget>,
+    /// the parameters with their types; an optional one (`?T`) may be left out
+    pub params: Vec<(String, TyId)>,
+    pub module: ModuleId,
+    /// the declaration's name
+    pub span: Span,
+}
+
+/// A place a helper attribute is written on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HelperSite {
+    /// a struct, enum, field, variant or method
+    Def(DefId),
+    /// a parameter of a method, by its position among the declared parameters (the receiver `this` is none)
+    Param(DefId, usize),
+}
+
+/// A constant argument of a helper attribute.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AttrValue {
+    Int(i128),
+    Float(f64),
+    Bool(bool),
+    Char(u8),
+    Text(String),
+    /// `none` for an optional parameter, also when the argument is left out
+    None,
+    Some(Box<AttrValue>),
+    List(Vec<AttrValue>),
+}
+
+/// A checked use `@name(args)` of a helper attribute.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HelperUse {
+    /// the attribute, an index into [`Annotations::helpers`]
+    pub helper: usize,
+    pub site: HelperSite,
+    pub module: ModuleId,
+    pub span: Span,
+    /// the value of each parameter, in declaration order
+    pub args: Vec<AttrValue>,
+}
+
 /// The library-defined annotations of a program.
 #[derive(Debug, Clone, Default)]
 pub struct Annotations {
@@ -69,4 +170,8 @@ pub struct Annotations {
     pub generators: BTreeMap<DefId, Generator>,
     /// the requests, by `(type, trait)`
     pub requests: BTreeMap<(DefId, DefId), GeneratorRequest>,
+    /// the declared helper attributes
+    pub helpers: Vec<HelperAttr>,
+    /// the uses of helper attributes
+    pub helper_uses: Vec<HelperUse>,
 }

@@ -92,6 +92,7 @@ impl Renumber<'_> {
             ItemKind::Enum(e) => {
                 for v in &mut e.variants {
                     v.id = self.id();
+                    v.attrs.iter_mut().for_each(|a| self.attr(a));
                     match &mut v.kind {
                         VariantKind::Unit { discriminant } => {
                             if let Some(d) = discriminant {
@@ -126,6 +127,7 @@ impl Renumber<'_> {
                 self.items(&mut i.items);
             }
             ItemKind::Extern(e) => self.items(&mut e.items),
+            ItemKind::Attr(a) => a.params.iter_mut().for_each(|p| self.ty(&mut p.ty)),
         }
     }
 
@@ -146,6 +148,7 @@ impl Renumber<'_> {
     fn fields(&mut self, fields: &mut [FieldDef]) {
         for f in fields {
             f.id = self.id();
+            f.attrs.iter_mut().for_each(|a| self.attr(a));
             self.ty(&mut f.ty);
             if let Some(c) = &mut f.cond {
                 self.expr(c);
@@ -156,6 +159,7 @@ impl Renumber<'_> {
     fn params(&mut self, params: &mut [Param]) {
         for p in params {
             p.id = self.id();
+            p.attrs.iter_mut().for_each(|a| self.attr(a));
             self.ty(&mut p.ty);
             if let Some(c) = &mut p.cond {
                 self.expr(c);

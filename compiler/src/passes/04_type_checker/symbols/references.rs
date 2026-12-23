@@ -167,6 +167,10 @@ impl<'a> Walker<'a, '_> {
             }
             ItemKind::Impl(_) => {}
             ItemKind::Extern(ext) => self.items(&ext.items),
+            ItemKind::Attr(a) => {
+                self.item_path(&a.trait_);
+                a.params.iter().for_each(|p| self.ty(&p.ty));
+            }
         }
     }
 

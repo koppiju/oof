@@ -52,7 +52,8 @@ impl<'p> Checker<'p> {
                 _ => (false, arg),
             };
             let ast::ExprKind::Path { path, type_args } = &path.kind else {
-                self.error_hint(arg.span, "the argument of `@implements` must be a trait name", "write `@implements(Trait)`");
+                let msg = "the argument of `@implements` must be a trait name";
+                self.error_hint(arg.span, msg, "write `@implements(Trait)`");
                 continue;
             };
             if !type_args.is_empty() {
@@ -64,7 +65,7 @@ impl<'p> Checker<'p> {
                 let name = &self.program.def(tr).name;
                 let d = self
                     .err(arg.span, format!("the compiler implements `{name}` itself"))
-                    .note(format!("`@impl({name})` makes the compiler implement `{name}`; a generator would compete with it"))
+                    .note(format!("`@impl({name})` makes the compiler implement `{name}`; a generator would compete"))
                     .hint("declare a trait of your own for the generator");
                 self.emit(d);
                 continue;

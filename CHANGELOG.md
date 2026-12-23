@@ -62,6 +62,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that lets the normal build prove it. `--own` lists only the function's body and its calls by what the callees may
   do; `--json` prints the result as JSON; `--require-proof` makes an open entry exit code 3. See the compiler
   reference, "`oofc check-fn`".
+- Helper attributes of generators (D239, 0.0.18 preview): `attr(field) for Parser arg(?char short, [char] help)`
+  declares `@arg(..)`, data for the generator of `Parser`, written on a type declared `@impl(Parser)`, its fields,
+  variants, methods or their parameters. Fields, enum variants and parameters take attributes now (only helper
+  attributes). The compiler checks every declaration and use (unknown name, missing `@impl`, wrong place, argument
+  names, types and constants) and keeps the values for the generator.
 - Generators (D239, 0.0.18 preview, first part): a library declares a free function `@implements(Trait)`
   (`Code derive(&Struct s)`, with the descriptions of `std.meta`) the generator of its trait, and `@impl(Trait)` on a
   struct or enum requests the impl from it. The compiler checks the declarations (one generator per trait, its

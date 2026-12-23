@@ -1279,8 +1279,10 @@ fn capability_qualifiers_of_function_types() {
     assert_eq!(ty_str(&f.sig.ret), "fn u0 ()");
     let errs = module_errors("@nowait(x) u0 run() {}");
     assert_eq!(errs[0].0, "`@nowait` takes no arguments");
-    let errs = module_errors("u0 run(@static fn u0 () f) {}");
-    assert!(!errs.is_empty(), "only capabilities qualify function types");
+    // another attribute before a parameter is an attribute of the parameter (D239), not of its type
+    let ItemKind::Fn(f) = only_item("u0 run(@static fn u0 () f) {}").kind else { panic!() };
+    assert_eq!(f.sig.params[0].attrs[0].name.name, "static");
+    assert_eq!(ty_str(&f.sig.params[0].ty), "fn u0 ()");
 }
 
 #[test]
@@ -1605,8 +1607,9 @@ fn structs_and_fields() {
     let tys: Vec<_> = s.fields.iter().map(|f| ty_str(&f.ty)).collect();
     assert_eq!(tys, vec!["sync i32", "sync &Node"]);
 
-    let errs = module_errors("@copy struct S(@implicit_discardable u32 x)");
-    assert_eq!(errs, vec![("attributes are not allowed on fields".into(), "@implicit_discardable".into())]);
+    let ItemKind::Struct(s) = only_item("struct S(@arg(help = \"h\") u32 x, pub u8 y)").kind else { panic!() };
+    assert_eq!(s.fields[0].attrs[0].args.len(), 1);
+    assert!(s.fields[1].attrs.is_empty());
 }
 
 #[test]
@@ -1687,7 +1690,9 @@ fn enums() {
     assert!(matches!(&en.variants[3].kind, VariantKind::Record(fs) if fs.len() == 2));
     let ItemKind::Enum(en) = only_item("enum List[T](Cons(T, ?*List[T]), Nil)").kind else { panic!() };
     assert_eq!(en.generics.len(), 1);
-    assert_eq!(module_errors("@copy enum E(@x A)")[0].0, "attributes are not allowed on enum variants");
+    // helper attributes of generators (D239), checked by the type checker
+    let ItemKind::Enum(en) = only_item("@copy enum E(@x A, @y(1) B)").kind else { panic!() };
+    assert_eq!(en.variants[1].attrs[0].name.name, "y");
 }
 
 /// D96: the brace form of a variant list is an error at both braces, but the enum is still parsed (with all variants)
@@ -2036,6 +2041,24 @@ fn attributes() {
 
     let errs = module_errors("u0 a() {}\n@!static u0 b() {}");
     assert_eq!(errs, vec![("inner attributes `@!` are only allowed at the start of a module".into(), "@!static".into())]);
+}
+
+/// D239: `attr(targets) for Trait name(params)` declares a helper attribute; `attr` stays an ordinary name elsewhere.
+#[test]
+fn attribute_declarations() {
+    let item = only_item("pub attr(field, struct, fn) for clap::Parser arg(?char short, [char] help,)");
+    assert!(item.is_pub);
+    let ItemKind::Attr(a) = item.kind else { panic!("an attribute declaration") };
+    let targets: Vec<&str> = a.targets.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(targets, ["field", "struct", "fn"]);
+    assert_eq!(a.trait_.segments.len(), 2);
+    assert_eq!(a.name.name, "arg");
+    let params: Vec<String> = a.params.iter().map(|p| format!("{} {}", ty_str(&p.ty), p.name.name)).collect();
+    assert_eq!(params, ["?char short", "[char] help"]);
+    let ItemKind::Attr(a) = only_item("attr(param) for P hidden()").kind else { panic!() };
+    assert!(a.params.is_empty());
+    assert!(matches!(only_item("u32 attr(u32 x) { x }").kind, ItemKind::Fn(_)));
+    assert!(!module_errors("attr(field) P x()").is_empty(), "`for` is required");
 }
 
 #[test]

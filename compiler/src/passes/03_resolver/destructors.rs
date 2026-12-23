@@ -77,6 +77,7 @@ fn provided_destructor(name: &ast::Ident, generics: &[ast::GenericParam]) -> Ite
     let args = generics.iter().map(|g| path_ty(&g.name, vec![])).collect();
     let param = Param {
         id: UNNUMBERED,
+        attrs: vec![],
         is_mut: false,
         ty: Type { kind: TypeKind::SelfType, span },
         name: ident("self"),

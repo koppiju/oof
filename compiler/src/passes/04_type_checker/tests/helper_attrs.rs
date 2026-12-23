@@ -1,0 +1,97 @@
+//! Helper attributes of generators (D239): `attr(targets) for Trait name(params)` and their uses.
+
+use super::*;
+use crate::datastructures::types::annotations::{AttrValue, HelperSite, HelperTarget};
+
+/// A generator of `Parser` with helper attributes for fields, the struct and parameters.
+const LIB: &str = "use std.meta::{Code, Struct}\n\
+                   trait Parser { u32 count(); }\n\
+                   @implements(Parser) Code derive_parser(&Struct s) { Code::Empty }\n\
+                   attr(field) for Parser arg(?char short, [char] help, u32 level)\n\
+                   attr(struct) for Parser about([char] text)\n\
+                   attr(param, fn) for Parser hidden()\n";
+
+/// `src` after `LIB`, with `main`; the uses must check without errors.
+#[track_caller]
+fn uses(src: &str) -> Vec<crate::datastructures::types::annotations::HelperUse> {
+    let src = format!("{LIB}{src}\nu8 main() {{ 0 }}");
+    let mut diags = Diags::default();
+    let program = load_source(&src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}\nin:\n{src}");
+    typed.annotations.helper_uses
+}
+
+#[track_caller]
+fn lib_err(src: &str, needle: &str) {
+    err(&format!("{LIB}{src}\nu8 main() {{ 0 }}"), needle);
+}
+
+#[test]
+fn uses_are_checked_and_recorded_with_their_values() {
+    let found = uses(
+        "@impl(Parser) @about(\"a tool\")\n\
+         struct Opts(@arg('v', \"talk more\", 2) u1 verbose, @arg(help = \"output\", level = 1) [char] out)\n\
+         impl Opts { @hidden u0 .f(@hidden u32 x) {} }",
+    );
+    assert_eq!(found.len(), 5, "{found:#?}");
+    let args: Vec<&Vec<AttrValue>> = found.iter().map(|u| &u.args).collect();
+    assert!(args.contains(&&vec![AttrValue::Text("a tool".into())]));
+    let verbose = vec![
+        AttrValue::Some(Box::new(AttrValue::Char(b'v'))),
+        AttrValue::Text("talk more".into()),
+        AttrValue::Int(2),
+    ];
+    assert!(args.contains(&&verbose), "{args:#?}");
+    let out = vec![AttrValue::None, AttrValue::Text("output".into()), AttrValue::Int(1)];
+    assert!(args.contains(&&out), "{args:#?}");
+    assert!(found.iter().any(|u| matches!(u.site, HelperSite::Param(_, 0))));
+}
+
+#[test]
+fn declarations_are_checked() {
+    lib_err("attr(feld) for Parser x()", "unknown target `feld` [a helper attribute may be written on");
+    lib_err("attr(field, field) for Parser x()", "the target `field` is listed twice");
+    lib_err("attr() for Parser x()", "`@x` can be written nowhere");
+    lib_err("trait Q { u32 n(); }\nattr(field) for Q x()", "the trait `Q` has no generator");
+    lib_err("attr(field) for Parser copy()", "`@copy` is an attribute of the language");
+    lib_err("attr(field) for Parser arg()", "`@arg` is declared twice for `Parser`");
+    lib_err("attr(field) for Parser x(u32 a, u32 a)", "the parameter `a` is declared twice");
+    lib_err("attr(field) for Parser x(&u32 a)", "a helper attribute cannot take a `&u32`");
+    lib_err("attr(field) for Nope x()", "cannot find trait `Nope`");
+    assert!(HelperTarget::from_keyword("variant") == Some(HelperTarget::Variant));
+}
+
+#[test]
+fn uses_need_the_request_of_the_trait() {
+    err_labeled(
+        &format!("{LIB}struct Opts(@arg(help = \"h\", level = 1) u1 v)\nu8 main() {{ 0 }}"),
+        "`@arg` needs `@impl(Parser)`",
+        &["`@arg` is data for the generator of `Parser`", "`Opts` does not request `Parser`"],
+    );
+    lib_err("@hidden u0 free() {}", "`@hidden` needs `@impl(Parser)`");
+}
+
+#[test]
+fn uses_are_checked_against_the_declaration() {
+    lib_err("@impl(Parser) @arg(help = \"h\", level = 1) struct S(u1 v)", "`@arg` cannot be written on structs");
+    lib_err("@impl(Parser) struct S(@argh u1 v)", "unknown attribute `@argh` [hint: did you mean `@arg`?");
+    lib_err("@impl(Parser) struct S(@copy u1 v)", "`@copy` cannot be written on fields");
+    lib_err("@impl(Parser) struct S(@arg(level = 1) u1 v)", "`@arg` needs `help`");
+    lib_err("@impl(Parser) struct S(@arg(help = 3, level = 1) u1 v)", "`help` takes a `[char]` constant");
+    lib_err("@impl(Parser) struct S(@arg(help = \"h\", level = -1) u1 v)", "`level` takes a `u32` constant");
+    lib_err("@impl(Parser) struct S(@arg(help = \"h\", levl = 1) u1 v)", "`@arg` has no parameter `levl`");
+    lib_err("@impl(Parser) struct S(@arg(help = \"h\", 1) u1 v)", "a positional argument after a named one");
+    lib_err("@impl(Parser) struct S(@arg(none, \"h\", 1, 2) u1 v)", "`@arg` takes 3 arguments");
+    lib_err("@impl(Parser) struct S(@arg(none, \"h\", 1, level = 2) u1 v)", "the parameter `level` is given twice");
+    lib_err("@impl(Parser) struct S(@hidden @hidden u1 v)", "`@hidden` cannot be written on fields");
+    lib_err("@impl(Parser) struct S(u1 v)\nimpl S { @hidden @hidden u0 .f() {} }", "`@hidden` is written twice here");
+}
+
+#[test]
+fn variants_and_free_items_take_no_language_attributes() {
+    err("enum E(@copy A, B)\nu8 main() { 0 }", "`@copy` cannot be written on enum variants");
+    err("u0 f(@tls u32 x) {}\nu8 main() { 0 }", "`@tls` cannot be written on parameters");
+    err("struct S(@nope u32 x)\nu8 main() { 0 }", "unknown attribute `@nope`");
+}

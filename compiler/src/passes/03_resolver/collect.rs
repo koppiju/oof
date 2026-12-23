@@ -49,6 +49,8 @@ impl Loader<'_> {
     fn collect_item(&mut self, module: ModuleId, item: &ast::Item) {
         let def = match &item.kind {
             ItemKind::Use(u) => return self.collect_use(module, u, item.span),
+            // checked by the type checker, which looks helper attributes up by name (`helper_attrs.rs`)
+            ItemKind::Attr(_) => return,
             ItemKind::Alias(a) => self.declare_named_type(DefKind::TypeAlias, module, item, a),
             ItemKind::UnionEnum(u) => self.declare_named_type(DefKind::UnionEnum, module, item, u),
             ItemKind::Ext(ast::ExtItem::Type(e)) => self.declare_named_type(DefKind::Extension, module, item, e),

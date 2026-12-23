@@ -270,7 +270,11 @@ fn item_name(item: &Item) -> String {
         ItemKind::Fn(f) => &f.sig.name,
         ItemKind::Static(s) => &s.name,
         ItemKind::Trait(t) => &t.name,
-        ItemKind::Ext(ast::ExtItem::Entries { .. }) | ItemKind::Use(_) | ItemKind::Impl(_) | ItemKind::Extern(_) => {
+        ItemKind::Ext(ast::ExtItem::Entries { .. })
+        | ItemKind::Use(_)
+        | ItemKind::Impl(_)
+        | ItemKind::Extern(_)
+        | ItemKind::Attr(_) => {
             return String::new();
         }
     };

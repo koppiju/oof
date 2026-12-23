@@ -89,7 +89,7 @@ impl Item<'_> {
             (ItemKind::Trait(t), _) => signatures::trait_(&self.module.source, t),
             (ItemKind::Impl(imp), _) => signatures::impl_(&self.module.source, imp),
             // they declare no symbols
-            (ItemKind::Use(_) | ItemKind::Extern(_), _) => self.name(),
+            (ItemKind::Use(_) | ItemKind::Extern(_) | ItemKind::Attr(_), _) => self.name(),
         }
     }
 

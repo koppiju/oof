@@ -75,6 +75,28 @@ pub enum ItemKind {
     Trait(TraitItem),
     Impl(ImplItem),
     Extern(ExternItem),
+    /// `attr(targets) for Trait name(params)`: a helper attribute of a generator (D239)
+    Attr(AttrDecl),
+}
+
+/// `attr(field, variant) for Parser arg(?char short, [char] help)` (D239,
+/// `docs/language-reference/src/items/annotations.md#helper-attributes`): an attribute `@arg(..)` that the generator
+/// of `Parser` reads, written on the items of a type declared `@impl(Parser)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttrDecl {
+    /// the kinds of places it may be written (`struct`, `enum`, `field`, `variant`, `fn`, `param`), as written
+    pub targets: Vec<Ident>,
+    pub trait_: Path,
+    pub name: Ident,
+    pub params: Vec<AttrParam>,
+}
+
+/// A parameter `T name` of a helper attribute.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttrParam {
+    pub ty: Type,
+    pub name: Ident,
+    pub span: Span,
 }
 
 /// `use .a.b::c as d;`, `use a.b::{c, d as e};`, `use a.b::*;`, `use a.b as m;`
@@ -158,6 +180,8 @@ pub struct StructItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldDef {
     pub id: NodeId,
+    /// helper attributes of generators (D239); the language's own attributes do not apply to fields
+    pub attrs: Vec<Attribute>,
     pub is_pub: bool,
     pub ty: Type,
     pub name: Ident,
@@ -182,6 +206,8 @@ pub struct EnumItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variant {
     pub id: NodeId,
+    /// helper attributes of generators (D239)
+    pub attrs: Vec<Attribute>,
     pub name: Ident,
     pub kind: VariantKind,
     pub span: Span,
@@ -238,6 +264,8 @@ pub struct Receiver {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     pub id: NodeId,
+    /// helper attributes of generators (D239)
+    pub attrs: Vec<Attribute>,
     pub is_mut: bool,
     pub ty: Type,
     pub name: Ident,

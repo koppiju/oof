@@ -23,6 +23,7 @@ mod error_unions;
 mod errors;
 mod generators;
 mod generic_traits;
+mod helper_attrs;
 mod generics;
 mod growable;
 mod inferred_errors;

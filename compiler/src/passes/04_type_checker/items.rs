@@ -25,6 +25,7 @@ impl<'p> Checker<'p> {
 
     pub(super) fn collect_items(&mut self) {
         let program = self.program;
+        self.collect_helper_names();
         for m in &program.modules {
             self.enter_module(m.id);
             self.check_module_attrs(&m.ast.attrs);
@@ -53,6 +54,7 @@ impl<'p> Checker<'p> {
         self.check_item_attrs(item);
         match &item.kind {
             ast::ItemKind::Use(_) => {}
+            ast::ItemKind::Attr(a) => self.helper_decls.push((module, a)),
             ast::ItemKind::Alias(a) | ast::ItemKind::UnionEnum(a) => {
                 if let Some(d) = self.def_of(module, item.id) {
                     self.declare_named_type(d, a, "alias");

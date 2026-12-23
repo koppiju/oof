@@ -79,6 +79,7 @@ mod exts;
 mod generic_traits;
 mod generators;
 mod generics;
+mod helper_attrs;
 mod growable;
 mod impl_headers;
 mod implicit_destruction;
@@ -166,6 +167,8 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.enum_sigs();
     cx.fn_sigs();
     cx.check_generators();
+    cx.check_helper_decls();
+    cx.check_helper_uses();
     cx.check_overlapping_impl_fns();
     cx.trait_impl_rules();
     cx.inherit_purity();
@@ -329,6 +332,10 @@ pub(super) struct Checker<'p> {
     derived_ord: HashSet<DefId>,
     /// the generators (`@implements(Trait)`) and the `@impl(Trait)` requests for them (D239, `generators.rs`)
     annotations: Annotations,
+    /// the names of the helper attributes the program declares (`helper_attrs.rs`)
+    helper_names: HashSet<String>,
+    /// the declarations of helper attributes, until they are checked
+    helper_decls: Vec<(ModuleId, &'p ast::AttrDecl)>,
     /// the functions declared `@intrinsic("..")` in `cix` modules, with their operation
     cix: HashMap<DefId, CixOp>,
     lang: LangItems,
@@ -426,6 +433,8 @@ impl<'p> Checker<'p> {
             derived_hash: HashSet::new(),
             derived_ord: HashSet::new(),
             annotations: Annotations::default(),
+            helper_names: HashSet::new(),
+            helper_decls: Vec::new(),
             cix: HashMap::new(),
             lang: LangItems::default(),
             item_generics: HashMap::new(),

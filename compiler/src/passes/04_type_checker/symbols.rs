@@ -114,7 +114,7 @@ impl Declarations<'_> {
         let def = self.def(module.id, item.id);
         let decl = |name, kind| Decl::new(name, kind, item.span, parent, path);
         match &item.kind {
-            ItemKind::Use(_) => {}
+            ItemKind::Use(_) | ItemKind::Attr(_) => {}
             ItemKind::Alias(a) => {
                 self.declare(module, def, decl(&a.name, SymbolKind::TypeAlias));
             }

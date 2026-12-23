@@ -19,6 +19,7 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::{Binding, DROP};
+use super::helper_attrs::takes_helpers;
 use crate::datastructures::attributes::{ATTRIBUTES, AttrTarget, attribute, attributes_for};
 use crate::utils::diag::Diag;
 use crate::utils::suggest::closest;
@@ -55,7 +56,8 @@ fn attr_target(kind: &ast::ItemKind) -> Option<AttrTarget> {
         | ast::ItemKind::Alias(_)
         | ast::ItemKind::UnionEnum(_)
         | ast::ItemKind::Trait(_)
-        | ast::ItemKind::Extern(_) => None,
+        | ast::ItemKind::Extern(_)
+        | ast::ItemKind::Attr(_) => None,
     }
 }
 
@@ -68,6 +70,7 @@ fn item_kind_name(kind: &ast::ItemKind) -> &'static str {
             ast::ItemKind::Ext(_) => "`ext` items",
             ast::ItemKind::UnionEnum(_) => "union enums",
             ast::ItemKind::Trait(_) => "traits",
+            ast::ItemKind::Attr(_) => "attribute declarations",
             _ => "`extern` blocks",
         },
     }
@@ -116,6 +119,10 @@ impl<'p> Checker<'p> {
     /// must exist and apply there.
     fn check_attr(&mut self, a: &ast::Attribute, target: Option<AttrTarget>, what: &str) {
         let name = a.name.name.as_str();
+        if attribute(name).is_none() && takes_helpers(target) && self.helper_names.contains(name) {
+            // a helper attribute of a generator (`helper_attrs.rs`)
+            return;
+        }
         let Some(spec) = attribute(name) else {
             let here: Vec<String> = target
                 .map(|t| attributes_for(t).map(|s| format!("`@{}`", s.name)).collect())
