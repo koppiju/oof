@@ -1,0 +1,714 @@
+// oof-fuzz finding: wrong-proof
+// generated from seed 700185 (--context-weight 0, not minimized)
+// violation:
+//   interpreted with --assert-proofs: error: wrong static proof: a fact of the function was proven, but does not hold when `fm_half` is entered (<program>:323:35): `FmE.older` of the argument is set
+// re-check: oofc run --interpret --assert-proofs <this file>
+use std.io
+@copy enum Err( BAD, WORSE )
+u0 fz_bump(&mut usize p, usize k) { *p = *p + k }
+struct FzBump(&mut usize p, usize k)
+impl FzBump { @implicit pub u0 drop(Self self) { *self.p = *self.p + self.k } }
+i32 fz_quot(i32 a, i32 b: b > 0) { a / b }
+i32 fz_pick([]i32 xs, usize i: i < xs.len) { xs[i] }
+(i32, i32) fz_split(i32 a) { (a / 3, a % 3) }
+(&mut i32, i32) fz_pair(&mut i32 r, i32 k) { (r, k) }
+i32 FZ_K = 7
+@tls mut ?*mut S1 fz_slot = none
+u0 fz_relink0(&mut &S0 slot, &S0 to) { *slot = to }
+u0 fz_relink1(&mut &S1 slot, &S1 to) { *slot = to }
+u0 fz_relink2(&mut &S2 slot, &S2 to) { *slot = to }
+struct FlN(i32 v, ?&mut FlN peer)
+struct FlR([*mut FlN] nodes, ?&mut FlN last, ?*mut FlN spare)
+struct FlP(i32 k, &mut FlN n)
+struct FlQ(i32 k, ?&mut FlN n)
+struct FlShelf(?&mut FlR to)
+@tls mut ?*mut FlN fl_slot = none
+u0 fl_link_first(&mut FlR r, i32 v) {
+    mut p := new FlN(v, none)
+    link := &mut *p
+    link.peer = r.last
+    r.last = some(link)
+    r.nodes.push(p)
+}
+u0 fl_move_first(&mut FlR r, i32 v) {
+    r.nodes.push(new FlN(v, r.last))
+    link := &mut *r.nodes[r.nodes.len - 1]
+    r.last = some(link)
+}
+u0 fl_maybe(&mut FlR r, i32 v) {
+    mut p := new FlN(v, none)
+    r.last = some(&mut *p)
+    if v % 2 == 0 { r.nodes.push(p) }
+}
+u0 fl_cross(&mut FlR r, &mut FlR o, i32 v) {
+    mut p := new FlN(v, none)
+    r.last = some(&mut *p)
+    o.nodes.push(p)
+}
+u0 fl_adopt(&mut FlR r, *mut FlN p) {
+    r.last = some(&mut *p)
+    r.nodes.push(p)
+}
+u0 fl_spare(&mut FlR r, i32 v) {
+    mut p := new FlN(v, r.last)
+    r.last = some(&mut *p)
+    r.spare = some(p)
+}
+u0 fl_stray(&mut FlR r, i32 v) {
+    mut p := new FlN(v, none)
+    r.last = some(&mut *p)
+    fl_slot = some(p)
+}
+u0 fl_found(&mut FlR r, &mut FlShelf sh, i32 v) {
+    mut p := new FlN(v, none)
+    r.last = some(&mut *p)
+    if some(o) = sh.to { o.nodes.push(p) }
+}
+u0 fl_shift(&mut FlR from, &mut FlShelf sh) {
+    if some(o) = sh.to {
+        if some(n) = from.nodes.pop() { o.nodes.push(n) }
+    }
+}
+FlR fl_make(i32 n) {
+    mut r := FlR(new [*mut FlN], none, none)
+    for i in 0..n { fl_link_first(&mut r, i) }
+    r
+}
+?FlR fl_make_opt(i32 n) {
+    if n > 3 { return none }
+    mut r := FlR(new [*mut FlN], none, none)
+    for i in 0..n { fl_move_first(&mut r, i + 20) }
+    if n > 1 { fl_spare(&mut r, 29) }
+    some(r)
+}
+*mut FlR fl_make_boxed(i32 n) {
+    mut b := new FlR(new [*mut FlN], none, none)
+    for i in 0..n { fl_link_first(&mut *b, i + 30) }
+    b
+}
+?FlP fl_pick(&mut FlR r, i32 v) {
+    for i in 0..r.nodes.len {
+        if r.nodes[i].v == v { return some(FlP(v, &mut *r.nodes[i])) }
+    }
+    none
+}
+?FlQ fl_last(&mut FlR r) {
+    if r.nodes.len == 0 { return none }
+    some(FlQ(1, r.last))
+}
+?&mut FlN fl_newest(&mut FlR r, i32 v) {
+    mut p := new FlN(v, none)
+    link := &mut *p
+    r.nodes.push(p)
+    some(link)
+}
+i32 fl_sum(&FlR r) {
+    mut i32 s = r.nodes.len as i32
+    for i in 0..r.nodes.len { s = (s + r.nodes[i].v) % 1000 }
+    s
+}
+i32 fl_run1() {
+    mut i32 cs = 0
+    mut a := FlR(new [*mut FlN], none, none)
+    if some(made) = fl_make_opt(0) { a = made }
+    mut b := FlR(new [*mut FlN], none, none)
+    if some(n1) = fl_newest(&mut a, 4) { n1.v = (n1.v + 40) % 1000 }
+    fl_link_first(&mut a, 2)
+    fl_move_first(&mut a, 7)
+    fl_stray(&mut a, 1)
+    fl_link_first(&mut b, 7)
+    if some(l) = a.last {
+        cs = (cs + l.v) % 1000
+        if some(p) = l.peer { cs = (cs + p.v) % 1000 }
+    }
+    cs = (cs + fl_sum(&a)) % 1000
+    if some(l) = b.last {
+        cs = (cs + l.v) % 1000
+        if some(p) = l.peer { cs = (cs + p.v) % 1000 }
+    }
+    cs = (cs + fl_sum(&b)) % 1000
+    cs
+}
+struct FmE(i32 v, ?&mut FmE newer, ?&mut FmE older)
+struct FmP(i32 v, ?&mut FmP mate)
+struct FmN(i32 v, ?*mut FmN next, ?&mut FmN prev, ?&mut FmN peer)
+struct FmT(i32 key, ?*mut FmT left, ?*mut FmT right, ?&mut FmT parent)
+u0 fm_pair(&mut FmE a, &mut FmE b) {
+    a.newer = some(b)
+    b.older = some(a)
+}
+u0 fm_half(&mut FmE a, &mut FmE b) { a.newer = some(b) }
+u0 fm_back(&mut FmE a, &mut FmE b) { b.older = some(a) }
+u0 fm_steal(&mut FmE a, &mut FmE b) { a.newer = b.newer }
+u0 fm_unlink(&mut FmE e) {
+    if some(o) = e.older { o.newer = e.newer }
+    if some(n) = e.newer { n.older = e.older }
+    e.newer = none
+    e.older = none
+}
+u0 fm_link_after(&mut FmE e, &mut FmE m) {
+    e.older = some(m)
+    e.newer = m.newer
+    if some(n) = m.newer { n.older = some(e) }
+    m.newer = some(e)
+}
+u0 fm_move(&mut FmE e, &mut FmE m) {
+    fm_unlink(e)
+    fm_link_after(e, m)
+}
+u0 fm_move_twice(&mut FmE e, &mut FmE m) {
+    fm_move(e, m)
+    fm_move(e, m)
+}
+u0 fm_clear(&mut FmE e) {
+    e.newer = none
+    e.older = none
+}
+i32 fm_sum(&FmE e) {
+    mut i32 s = e.v
+    if some(n) = e.newer { s = (s + n.v * 3) % 1000 }
+    if some(o) = e.older { s = (s + o.v * 7) % 1000 }
+    s
+}
+u0 fm_mate(&mut FmP a, &mut FmP b) {
+    a.mate = some(b)
+    b.mate = some(a)
+}
+u0 fm_crush(&mut FmP a, &mut FmP b) { a.mate = some(b) }
+u0 fm_part(&mut FmP a) {
+    if some(m) = a.mate { m.mate = none }
+    a.mate = none
+}
+u0 fm_push(&mut FmN h, i32 v) {
+    mut n := new FmN(v, none, none, none)
+    mut ?*mut FmN rest = h.next
+    if some(mut r) = rest {
+        r.prev = some(&mut *n)
+        n.next = some(r)
+    }
+    n.prev = some(h)
+    h.next = some(n)
+}
+u0 fm_push_stale(&mut FmN h, i32 v) {
+    mut n := new FmN(v, none, none, none)
+    mut ?*mut FmN rest = h.next
+    if some(mut r) = rest { n.next = some(r) }
+    h.next = some(n)
+}
+u0 fm_drop_tail(&mut FmN h) { h.next = none }
+u0 fm_skip(&mut FmN h, u1 fix) {
+    mut ?*mut FmN victim = h.next
+    if some(mut x) = victim {
+        mut ?*mut FmN rest = x.next
+        if some(mut r) = rest {
+            if fix { r.prev = some(h) }
+            h.next = some(r)
+        }
+    }
+}
+u0 fm_peer(&mut FmN a, &mut FmN b) { a.peer = some(b) }
+u0 fm_unpeer(&mut FmN a) {
+    a.peer = none
+    if some(n) = &mut a.next { n.peer = none }
+}
+&mut FmN fm_last(&mut FmN h) {
+    mut &mut FmN t = h
+    mut i32 steps = 0
+    mut u1 more = true
+    while more {
+        more = false
+        if some(n) = &mut t.next {
+            if steps < 50 {
+                t = &mut *n
+                steps += 1
+                more = true
+            }
+        }
+    }
+    t
+}
+u0 fm_append(&mut FmN h, mut *mut FmN chain, u1 fix) {
+    t := fm_last(h)
+    if fix { chain.prev = some(t) }
+    t.next = some(chain)
+}
+i32 fm_len(&FmN h) {
+    mut i32 n = 1
+    mut ?&FmN cur = h.next
+    while some(c) = cur {
+        n += 1
+        if some(p) = c.prev { n += p.v % 3 }
+        cur = c.next
+    }
+    n
+}
+u0 fm_adopt(&mut FmT n) {
+    mut ?&mut FmT l = n.left
+    if some(c) = &mut l { c.parent = some(n) }
+    mut ?&mut FmT r = n.right
+    if some(c) = &mut r { c.parent = some(n) }
+}
+*mut FmT fm_rot(mut *mut FmT x) {
+    mut ?*mut FmT yo = x.left
+    if some(mut y) = yo {
+        x.left = y.right
+        fm_adopt(&mut *x)
+        y.parent = x.parent
+        x.parent = some(&mut *y)
+        y.right = some(x)
+        return y
+    }
+    x
+}
+*mut FmT fm_insert(?*mut FmT t, i32 key, u1 adopt) {
+    mut ?*mut FmT tt = t
+    if some(mut n) = tt {
+        if key < n.key {
+            n.left = some(fm_insert(n.left, key, adopt))
+        } else {
+            n.right = some(fm_insert(n.right, key, adopt))
+        }
+        if adopt { fm_adopt(&mut *n) }
+        if key % 3 == 0 { n = fm_rot(n) }
+        return n
+    }
+    new FmT(key, none, none, none)
+}
+?*mut FmT fm_remove(?*mut FmT t, i32 key, u1 clear) {
+    mut ?*mut FmT tt = t
+    if some(mut n) = tt {
+        if key < n.key {
+            n.left = fm_remove(n.left, key, clear)
+            return some(n)
+        }
+        if key > n.key {
+            n.right = fm_remove(n.right, key, clear)
+            return some(n)
+        }
+        mut ?*mut FmT child = n.left
+        if some(mut r) = n.right {
+            if clear { r.parent = none }
+            mut ?*mut FmT rest = child
+            child = some(r)
+            if some(mut l) = rest {
+                if clear { l.parent = none }
+            }
+        } else {
+            mut ?&mut FmT c = child
+            if clear { if some(cc) = &mut c { cc.parent = none } }
+        }
+        return child
+    }
+    none
+}
+i32 fm_depth(&?*mut FmT t) {
+    if some(n) = &*t {
+        mut i32 d = 1 + fm_depth(&n.left) + fm_depth(&n.right)
+        if some(p) = n.parent { d += p.key % 2 }
+        return d
+    }
+    0
+}
+i32 fm_run1() {
+    mut i32 cs = 0
+    mut ps := new [*mut FmP]
+    mut ns := new [*mut FmN]
+    mut ?*mut FmT root = none
+    mut es := new [*mut FmE]
+    for i in 0..3 { es.push(new FmE(i, none, none)) }
+    for i in 0..4 { ps.push(new FmP(i + 20, none)) }
+    for i in 0..3 { ns.push(new FmN(i + 40, none, none, none)) }
+    if es.len > 1 && es.len > 0 { fm_pair(&mut *es[1], &mut *es[0]) }
+    if es.len > 1 && es.len > 2 { fm_back(&mut *es[1], &mut *es[2]) }
+    if es.len > 0 && es.len > 1 { fm_half(&mut *es[0], &mut *es[1]) }
+    if ps.len > 2 && ps.len > 1 { fm_crush(&mut *ps[2], &mut *ps[1]) }
+    if es.len > 1 { fm_clear(&mut *es[1]) }
+    if es.len > 0 { discard es.pop() }
+    if es.len > 0 { fm_clear(&mut *es[0]) }
+    if es.len > 2 && es.len > 1 { fm_back(&mut *es[2], &mut *es[1]) }
+    if ns.len > 2 { fm_push(&mut *ns[2], 2) }
+    if es.len > 2 && es.len > 0 { fm_move_twice(&mut *es[2], &mut *es[0]) }
+    if es.len > 0 { discard es.pop() }
+    for i in 0..es.len { cs = (cs + fm_sum(&*es[i])) % 1000 }
+    for i in 0..ns.len { cs = (cs + fm_len(&*ns[i])) % 1000 }
+    cs = (cs + fm_depth(&root)) % 1000
+    ns = new [*mut FmN]
+    cs
+}
+struct StTask(i64 id, i64 left, i64 runs, ?*mut StTask next)
+struct StQ(?*mut StTask head, ?&mut StTask tail, i32 len)
+impl StQ {
+    Self empty() { StQ(none, none, 0) }
+    u0 mut.push_back(*mut StTask task) {
+        link := &mut *task
+        if some(t) = this.tail { t.next = task } else { this.head = task }
+        this.tail = link
+        this.len += 1
+    }
+    ?*mut StTask mut.pop_front() {
+        first := this.head else return none
+        this.head = first.next
+        if this.head == none { this.tail = none }
+        this.len -= 1
+        first
+    }
+    u0 mut.append(&mut StQ other) {
+        chain := other.head else return
+        if some(t) = this.tail { t.next = chain } else { this.head = chain }
+        this.tail = other.tail
+        other.tail = none
+        this.len += other.len
+        other.len = 0
+    }
+    ?*mut StTask mut.remove(i64 id) {
+        mut ?&mut StTask before = none
+        mut ?&mut StTask cur = this.head
+        while some(t) = cur {
+            if t.id == id { break }
+            before = t
+            cur = t.next
+        }
+        found := cur else return none
+        rest := found.next
+        if rest == none { this.tail = before }
+        this.len -= 1
+        if some(b) = before {
+            task := b.next
+            b.next = rest
+            return task
+        }
+        task := this.head
+        this.head = rest
+        task
+    }
+    ?i64 .runs_of(i64 id) {
+        mut ?&StTask cur = this.head
+        while some(t) = cur {
+            if t.id == id { return t.runs }
+            cur = t.next
+        }
+        none
+    }
+    i64 .ids() {
+        mut i64 h = this.len as i64
+        mut ?&StTask cur = this.head
+        while some(t) = cur {
+            h = (h * 10 + t.id + t.runs) % 1000
+            cur = t.next
+        }
+        h
+    }
+}
+struct StSched(StQ ready, StQ sleeping, ?&mut StTask last, i64 done)
+impl StSched {
+    Self create() { StSched(StQ::empty(), StQ::empty(), none, 0) }
+    ?i64 .runs_of(i64 id) {
+        if some(r) = this.sleeping.runs_of(id) { return r }
+        this.ready.runs_of(id)
+    }
+    u1 mut.spawn(i64 id, i64 work) {
+        if this.runs_of(id) != none { return false }
+        this.ready.push_back(new StTask(id, work, 0, none))
+        true
+    }
+    u1 mut.step(i64 slice) {
+        task := this.ready.pop_front() else return false
+        task.left -= slice
+        task.runs += 1
+        if task.left <= 0 {
+            if some(l) = this.last { if l.id == task.id { this.last = none } }
+            this.done += 1
+            return true
+        }
+        this.last = &mut *task
+        if task.runs % 2 == 0 { this.sleeping.push_back(task) } else { this.ready.push_back(task) }
+        true
+    }
+    u0 mut.wake_all() { this.ready.append(&mut this.sleeping) }
+    u1 mut.kill(i64 id) {
+        runs := this.runs_of(id) else return false
+        if runs > 0 {
+            if some(l) = this.last { if l.id == id { this.last = none } }
+        }
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+    i64 .last_id() {
+        if some(l) = this.last { return l.id }
+        -1
+    }
+    i32 .hash() {
+        ((this.ready.ids() * 7 + this.sleeping.ids() * 3 + this.last_id() + this.done + 1) % 1000) as i32
+    }
+    u1 mut.kill_plain(i64 id) {
+        if some(l) = this.last { if l.id == id { this.last = none } }
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+}
+i32 st_sched_eat(StSched s) { s.hash() }
+struct StBE(i64 key, i64 value, ?*mut StBE next, ?&mut StBE prev)
+struct StBCache([[&mut StBE]] buckets, ?*mut StBE head, ?&mut StBE tail, usize len, usize capacity)
+impl StBCache {
+    Self with_capacity(usize count, usize capacity) {
+        mut buckets := new [[&mut StBE]]
+        for _ in 0..count { buckets.push(new [&mut StBE]) }
+        StBCache(buckets, none, none, 0, capacity)
+    }
+    usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
+    ?&mut StBE .lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)][..] {
+            if e.key == key { return e }
+        }
+        none
+    }
+    ?&mut StBE mut.unindex(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return this.buckets[b].swap_remove(i) }
+        }
+        none
+    }
+    ?*mut StBE mut.detach(&mut StBE e) {
+        mut rest := e.next
+        if some(r) = &mut rest { r.prev = e.prev } else { this.tail = e.prev }
+        mut ?*mut StBE owner = none
+        if some(p) = e.prev {
+            owner = p.next
+            p.next = rest
+        } else {
+            owner = this.head
+            this.head = rest
+        }
+        e.prev = none
+        owner
+    }
+    u0 mut.attach_front(*mut StBE e) {
+        e.next = this.head
+        if some(h) = &mut e.next { h.prev = &mut *e } else { this.tail = &mut *e }
+        this.head = e
+    }
+    ?i64 mut.get(i64 key) {
+        e := this.lookup(key) else return none
+        if some(owner) = this.detach(e) { this.attach_front(owner) }
+        e.value
+    }
+    u0 mut.evict() {
+        t := this.tail else return
+        key := t.key
+        discard this.unindex(key)
+        discard this.detach(t)
+        this.len -= 1
+    }
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.lookup(key) {
+            e.value = value
+            if some(owner) = this.detach(e) { this.attach_front(owner) }
+            return
+        }
+        if this.len >= this.capacity { this.evict() }
+        entry := new StBE(key, value, none, none)
+        b := this.bucket_of(key)
+        this.buckets[b].push(&mut *entry)
+        this.attach_front(entry)
+        this.len += 1
+    }
+    u1 mut.remove(i64 key) {
+        e := this.unindex(key) else return false
+        discard this.detach(e)
+        this.len -= 1
+        true
+    }
+    u0 mut.clear() {
+        for b in 0..this.buckets.len { this.buckets[b] = new [&mut StBE] }
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+    i32 .hash() {
+        mut i64 h = this.len as i64
+        mut ?&StBE cur = this.head
+        while some(e) = cur {
+            h = (h * 31 + e.key * 3 + e.value) % 1000
+            cur = e.next
+        }
+        mut i32 steps = 0
+        cur = this.tail
+        while some(e) = cur {
+            if steps >= 40 { break }
+            steps += 1
+            h = (h * 17 + e.key) % 1000
+            cur = e.prev
+        }
+        for b in 0..this.buckets.len {
+            for e in this.buckets[b][..] { h = (h * 5 + e.key + b as i64) % 1000 }
+        }
+        h as i32
+    }
+    u0 mut.drain() {
+        for b in 0..this.buckets.len {
+            while some(_l) = this.buckets[b].pop() {}
+        }
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+}
+i32 st_bc_churn(&mut StBCache c, i64 n, i64 m) {
+    mut i64 hits = 0
+    for i in 0..n {
+        k := (i * m + i / 3) % 8
+        if some(v) = c.get(k) { hits += v % 3 } else { c.put(k, i) }
+    }
+    (hits % 1000) as i32
+}
+i32 st_bcache_eat(StBCache c) { c.hash() }
+i32 st_run1() {
+    mut i32 cs = 0
+    mut s := StSched::create()
+    for i in 1..6 { discard s.spawn(i, i * 5) }
+    mut bc := StBCache::with_capacity(2, 2)
+    for i in 0..2 { bc.put(i * 1, i + 1) }
+    mut bd := StBCache::with_capacity(1, 2)
+    for i in 0..0 { bd.put(i * 2, i + 1) }
+    discard s.kill(6)
+    discard s.kill_plain(s.last_id())
+    discard s.kill(1)
+    bc.put(6, 47)
+    cs = (cs + s.hash()) % 1000
+    discard bc.remove(0)
+    bc = StBCache::with_capacity(1, 2)
+    for i in 0..2 { bc.put(i * 1, i + 1) }
+    discard s.kill_plain(s.last_id())
+    discard s.kill(6)
+    bc.evict()
+    discard s.kill(3)
+    discard s.spawn(5, 4)
+    cs = (cs + bc.hash()) % 1000
+    discard s.kill_plain(1)
+    cs = (cs + st_bc_churn(&mut bd, 4, 1)) % 1000
+    discard s.spawn(5, 11)
+    bc.drain()
+    discard s.kill_plain(6)
+    cs = (cs + (((bc.get(4) else -1) + 1) % 100) as i32) % 1000
+    bc = StBCache::with_capacity(5, 4)
+    for i in 0..4 { bc.put(i * 1, i + 1) }
+    discard s.spawn(1, 1)
+    bd.put(1, 20)
+    for _ in 0..6 { discard s.step(3) }
+    discard s.kill_plain(s.last_id())
+    s = StSched::create()
+    for i in 1..6 { discard s.spawn(i, i * 5) }
+    cs = (cs + s.hash()) % 1000
+    cs = (cs + bc.hash()) % 1000
+    cs = (cs + bd.hash()) % 1000
+    cs = (cs + st_sched_eat(s)) % 1000
+    cs = (cs + st_bcache_eat(bc)) % 1000
+    cs = (cs + st_bcache_eat(bd)) % 1000
+    cs
+}
+struct S0(i32 v, ?&mut S1 f1, [i32] f2)
+struct S1(i32 v, ?&i32 f1, ?*mut S1 f2, i32 f3)
+struct S2(i32 v, ?&S2 f1, ?&mut S1 f2)
+impl S2 {
+    @implicit pub u0 drop(Self self) { io::println(f"drop S2 {self.v}") }
+    *mut S2 .m8(&mut ?*mut S2 p7) !Err {
+        new S2(32, this.f1, none)
+    }
+}
+&mut S0 f3(mut *mut S2 p1, &mut S0 p2) {
+    swap(&mut p1.f2, &mut p2.f1)
+    {
+        p2.v = p1.v
+        if some(x13) = p1.f2 {
+            lock *x13 as mut v14 {
+                discard p1
+                if some(x15) = p2.f2.pop() {
+                    mut [i32] x16 = replace(&mut p2.f2, new [i32])
+                }
+            }
+        }
+        ?&mut S1 x17 = p2.f1
+    }
+    mut i32 w18 = 0
+    while w18 < 4 {
+        w18 += 1
+        mut (i32, &mut i32, i32) t20 = (p2.v, &mut p2.v, p2.v)
+        x21 := t20.1
+        t20.1 = x21
+        io::println(f"tp19 {t20.0 + t20.2}")
+        discard p2.f2.pop()
+        for i22 in 0..34 {
+            p2.f2.push(2)
+        }
+        mut i32 w23 = 0
+        while w23 < 3 {
+            w23 += 1
+            p2.v = (p2.v + p2.v) % 1000
+            swap(&mut p2.v, &mut *x21)
+            p2.v = (p2.v + 2) % 1000
+            p2.f2.push(7)
+        }
+    }
+    &mut S1 x24 = p2.f1?!
+    if &*p2 as #S0 == &*p2 as #S0 { io::println("t25 same") }
+    x24.f3 = 0
+    &mut *p2
+}
+i32 f6(&i32 p4, &S2 p5) {
+    io::println(f"t26 {*p4}")
+    if p5.f1 != none {
+        lock *p5 as v27 {
+            ?*mut S1 x28 = replace(&mut fz_slot, some(new S1(38, some(p4), none, (p5.v + 1000 - (12) % 1000) % 1000)))
+            fz_slot = some(new S1(10, some(&v27.v), some(new S1(29, none, none, FZ_K)), 1))
+            fz_slot = some(new S1(26, some(p4), some(new S1(10, none, none, *p4)), *p4))
+        }
+        fz_slot = some(new S1(20, some(&FZ_K), some(new S1(48, none, none, *p4)), 0))
+        fz_slot = none
+    }
+    mut ?*mut S1 x29 = replace(&mut fz_slot, some(new S1(30, some(&p5.v), some(new S1(41, none, none, 15)), 17)))
+    mut &S2 x30 = &*p5
+    mut i32 x31 = FZ_K
+    if ((p5.v) % 1000 * (((FZ_K) % 1000 + (*p4) % 1000) % 1000) % 1000) % 1000 <= x31 {
+        for i32 in 0..5 {
+            swap(&mut fz_slot, &mut x29)
+            fz_slot = x29
+            if some(x33) = x29 {
+                x31 = (x31 + x30.v) % 1000
+            }
+        }
+    } else {
+    }
+    return ((*p4) % 1000 * (((((1) % 1000 + (*p4) % 1000) % 1000) % 1000 + (p5.v) % 1000) % 1000) % 1000) % 1000
+}
+i32 f12(&mut ?*mut S2 p9, &[&S1] p10, ?&mut S2 p11) {
+    return ((FZ_K) % 1000 + (9) % 1000) % 1000
+}
+u8 main() {
+    mut i32 cs = 0
+    cs = (cs + fl_run1()) % 1000
+    cs = (cs + fm_run1()) % 1000
+    cs = (cs + st_run1()) % 1000
+    i32 x34 = FZ_K
+    cs = x34
+    a35 := [1, 11, 21, 31]
+    mut usize i36 = 2
+    if i36 < a35.len {
+        i36 = i36 + 0
+        io::println(f"ix37 {a35[i36]}")
+    }
+    mut q39 := 0
+    if q39 > 1 {
+        q39 = q39 - 3
+        io::println(f"cd38 {fz_quot(7, q39)}")
+    }
+    if x34 == 0 {
+        mut S2 x40 = S2(2, none, none)
+    } else {
+        ?&S2 x41 = none
+    }
+    io::println(f"cs {cs}")
+    0
+}

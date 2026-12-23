@@ -26,6 +26,7 @@ mod index;
 mod keyed;
 mod ownership;
 mod places;
+mod seen;
 mod swap;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,7 +48,6 @@ use crate::passes::hbc::facts::is_transparent;
 use crate::passes::hbc::summaries::{destroyed_places, runs_destructors};
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::PTy;
-use crate::utils::fx_hash::FxHashSet;
 
 /// The statements (with repetitions after case splits) one body may take. A body that needs more is executed in
 /// pieces ([`Window::cut`]), and given up if it needs more that way too. (The bodies of the test programs that are
@@ -66,29 +66,6 @@ pub(super) const TOO_MANY_PATHS: &str = "too many paths";
 /// The states that may wait to be executed, and the objects a state may name; a body that needs more is given up.
 const MAX_PENDING: usize = 4_000;
 const MAX_OBJECTS: usize = 48;
-
-/// What tells two states without objects apart: the values of the locals, the locals that hold a value, those a
-/// link was taken of, the facts still to be assumed, and whether an owner was stored.
-type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>, (Vec<super::state::Carried>, Vec<IxFact>, bool));
-
-/// The [`Blank`] of a state.
-fn blank(st: &State) -> Blank {
-    let pending = &st.rare.pending;
-    (
-        st.locals.iter().map(|(l, v)| (l, *v)).collect(),
-        st.holding.iter().collect(),
-        st.rare.linked.iter().copied().collect(),
-        st.rare.linker.iter().map(|(h, l)| (*h, *l)).collect(),
-        st.rare.exposed.iter().copied().collect(),
-        pending.assume.clone(),
-        pending.assume_none.clone(),
-        pending.assume_fields.clone(),
-        pending.assume_view,
-        st.viewed,
-        pending.assume_transit.clone(),
-        (pending.assume_carried.clone(), pending.assume_ix.clone(), st.owner_stored),
-    )
-}
 
 /// Why a statement did not run to its end.
 enum Stop {
@@ -371,7 +348,7 @@ impl Window<'_> {
         let body = self.body;
         let (heads, quiet) = (self.heads, self.quiet);
         // the states without objects that have entered each block
-        let mut seen: FxHashSet<(usize, Blank)> = FxHashSet::default();
+        let mut seen = seen::Seen::default();
         let params = (1..=body.arg_count).map(|i| Local(i as u32)).collect();
         let mut entry = State::start(params, BTreeSet::new());
         entry.rare.pending.assume = self.inv.contracts.at_entry(body.owner);
@@ -496,7 +473,7 @@ impl Window<'_> {
                 } else if self.joins.get(b) == Some(&true) {
                     self.cut(&mut st);
                 }
-                if st.objs.is_empty() && !seen.insert((b, blank(&st))) {
+                if !seen.arrives(b, &st) {
                     continue;
                 }
             }

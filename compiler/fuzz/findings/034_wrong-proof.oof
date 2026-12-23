@@ -1,0 +1,334 @@
+// oof-fuzz finding: wrong-proof
+// generated from seed 700138 (--context-weight 0, not minimized)
+// violation:
+//   interpreted with --assert-proofs: error: wrong static proof: a fact of the function was proven, but does not hold when `fm_back` is entered (<program>:210:35): `FmE.older` of the argument is set
+// re-check: oofc run --interpret --assert-proofs <this file>
+use std.io
+@copy enum Err( BAD, WORSE )
+u0 fz_bump(&mut usize p, usize k) { *p = *p + k }
+struct FzBump(&mut usize p, usize k)
+impl FzBump { @implicit pub u0 drop(Self self) { *self.p = *self.p + self.k } }
+i32 fz_quot(i32 a, i32 b: b > 0) { a / b }
+i32 fz_pick([]i32 xs, usize i: i < xs.len) { xs[i] }
+(i32, i32) fz_split(i32 a) { (a / 3, a % 3) }
+(&mut i32, i32) fz_pair(&mut i32 r, i32 k) { (r, k) }
+@tls mut ?*mut S0 fz_slot = none
+u0 fz_relink0(&mut &S0 slot, &S0 to) { *slot = to }
+u0 fz_relink1(&mut &S1 slot, &S1 to) { *slot = to }
+u0 fz_relink2(&mut &S2 slot, &S2 to) { *slot = to }
+struct FmE(i32 v, ?&mut FmE newer, ?&mut FmE older)
+struct FmP(i32 v, ?&mut FmP mate)
+struct FmN(i32 v, ?*mut FmN next, ?&mut FmN prev, ?&mut FmN peer)
+struct FmT(i32 key, ?*mut FmT left, ?*mut FmT right, ?&mut FmT parent)
+u0 fm_pair(&mut FmE a, &mut FmE b) {
+    a.newer = some(b)
+    b.older = some(a)
+}
+u0 fm_half(&mut FmE a, &mut FmE b) { a.newer = some(b) }
+u0 fm_back(&mut FmE a, &mut FmE b) { b.older = some(a) }
+u0 fm_steal(&mut FmE a, &mut FmE b) { a.newer = b.newer }
+u0 fm_unlink(&mut FmE e) {
+    if some(o) = e.older { o.newer = e.newer }
+    if some(n) = e.newer { n.older = e.older }
+    e.newer = none
+    e.older = none
+}
+u0 fm_link_after(&mut FmE e, &mut FmE m) {
+    e.older = some(m)
+    e.newer = m.newer
+    if some(n) = m.newer { n.older = some(e) }
+    m.newer = some(e)
+}
+u0 fm_move(&mut FmE e, &mut FmE m) {
+    fm_unlink(e)
+    fm_link_after(e, m)
+}
+u0 fm_move_twice(&mut FmE e, &mut FmE m) {
+    fm_move(e, m)
+    fm_move(e, m)
+}
+u0 fm_clear(&mut FmE e) {
+    e.newer = none
+    e.older = none
+}
+i32 fm_sum(&FmE e) {
+    mut i32 s = e.v
+    if some(n) = e.newer { s = (s + n.v * 3) % 1000 }
+    if some(o) = e.older { s = (s + o.v * 7) % 1000 }
+    s
+}
+u0 fm_mate(&mut FmP a, &mut FmP b) {
+    a.mate = some(b)
+    b.mate = some(a)
+}
+u0 fm_crush(&mut FmP a, &mut FmP b) { a.mate = some(b) }
+u0 fm_part(&mut FmP a) {
+    if some(m) = a.mate { m.mate = none }
+    a.mate = none
+}
+u0 fm_push(&mut FmN h, i32 v) {
+    mut n := new FmN(v, none, none, none)
+    mut ?*mut FmN rest = h.next
+    if some(mut r) = rest {
+        r.prev = some(&mut *n)
+        n.next = some(r)
+    }
+    n.prev = some(h)
+    h.next = some(n)
+}
+u0 fm_push_stale(&mut FmN h, i32 v) {
+    mut n := new FmN(v, none, none, none)
+    mut ?*mut FmN rest = h.next
+    if some(mut r) = rest { n.next = some(r) }
+    h.next = some(n)
+}
+u0 fm_drop_tail(&mut FmN h) { h.next = none }
+u0 fm_skip(&mut FmN h, u1 fix) {
+    mut ?*mut FmN victim = h.next
+    if some(mut x) = victim {
+        mut ?*mut FmN rest = x.next
+        if some(mut r) = rest {
+            if fix { r.prev = some(h) }
+            h.next = some(r)
+        }
+    }
+}
+u0 fm_peer(&mut FmN a, &mut FmN b) { a.peer = some(b) }
+u0 fm_unpeer(&mut FmN a) {
+    a.peer = none
+    if some(n) = &mut a.next { n.peer = none }
+}
+&mut FmN fm_last(&mut FmN h) {
+    mut &mut FmN t = h
+    mut i32 steps = 0
+    mut u1 more = true
+    while more {
+        more = false
+        if some(n) = &mut t.next {
+            if steps < 50 {
+                t = &mut *n
+                steps += 1
+                more = true
+            }
+        }
+    }
+    t
+}
+u0 fm_append(&mut FmN h, mut *mut FmN chain, u1 fix) {
+    t := fm_last(h)
+    if fix { chain.prev = some(t) }
+    t.next = some(chain)
+}
+i32 fm_len(&FmN h) {
+    mut i32 n = 1
+    mut ?&FmN cur = h.next
+    while some(c) = cur {
+        n += 1
+        if some(p) = c.prev { n += p.v % 3 }
+        cur = c.next
+    }
+    n
+}
+u0 fm_adopt(&mut FmT n) {
+    mut ?&mut FmT l = n.left
+    if some(c) = &mut l { c.parent = some(n) }
+    mut ?&mut FmT r = n.right
+    if some(c) = &mut r { c.parent = some(n) }
+}
+*mut FmT fm_rot(mut *mut FmT x) {
+    mut ?*mut FmT yo = x.left
+    if some(mut y) = yo {
+        x.left = y.right
+        fm_adopt(&mut *x)
+        y.parent = x.parent
+        x.parent = some(&mut *y)
+        y.right = some(x)
+        return y
+    }
+    x
+}
+*mut FmT fm_insert(?*mut FmT t, i32 key, u1 adopt) {
+    mut ?*mut FmT tt = t
+    if some(mut n) = tt {
+        if key < n.key {
+            n.left = some(fm_insert(n.left, key, adopt))
+        } else {
+            n.right = some(fm_insert(n.right, key, adopt))
+        }
+        if adopt { fm_adopt(&mut *n) }
+        if key % 3 == 0 { n = fm_rot(n) }
+        return n
+    }
+    new FmT(key, none, none, none)
+}
+?*mut FmT fm_remove(?*mut FmT t, i32 key, u1 clear) {
+    mut ?*mut FmT tt = t
+    if some(mut n) = tt {
+        if key < n.key {
+            n.left = fm_remove(n.left, key, clear)
+            return some(n)
+        }
+        if key > n.key {
+            n.right = fm_remove(n.right, key, clear)
+            return some(n)
+        }
+        mut ?*mut FmT child = n.left
+        if some(mut r) = n.right {
+            if clear { r.parent = none }
+            mut ?*mut FmT rest = child
+            child = some(r)
+            if some(mut l) = rest {
+                if clear { l.parent = none }
+            }
+        } else {
+            mut ?&mut FmT c = child
+            if clear { if some(cc) = &mut c { cc.parent = none } }
+        }
+        return child
+    }
+    none
+}
+i32 fm_depth(&?*mut FmT t) {
+    if some(n) = &*t {
+        mut i32 d = 1 + fm_depth(&n.left) + fm_depth(&n.right)
+        if some(p) = n.parent { d += p.key % 2 }
+        return d
+    }
+    0
+}
+i32 fm_run1() {
+    mut i32 cs = 0
+    mut ns := new [*mut FmN]
+    mut ?*mut FmT root = none
+    mut es := new [*mut FmE]
+    mut ps := new [*mut FmP]
+    for i in 0..4 { es.push(new FmE(i, none, none)) }
+    for i in 0..4 { ps.push(new FmP(i + 20, none)) }
+    for i in 0..3 { ns.push(new FmN(i + 40, none, none, none)) }
+    if es.len > 3 && es.len > 3 { fm_pair(&mut *es[3], &mut *es[3]) }
+    if es.len > 3 && es.len > 2 { fm_move(&mut *es[3], &mut *es[2]) }
+    if es.len > 0 && es.len > 3 { fm_back(&mut *es[0], &mut *es[3]) }
+    if es.len > 1 { fm_clear(&mut *es[1]) }
+    if es.len > 2 && es.len > 3 { fm_pair(&mut *es[2], &mut *es[3]) }
+    if ns.len > 2 { fm_push_stale(&mut *ns[2], 8) }
+    if es.len > 2 && es.len > 3 { fm_pair(&mut *es[2], &mut *es[3]) }
+    if ns.len > 1 { fm_skip(&mut *ns[1], true) }
+    if ns.len > 2 { fm_skip(&mut *ns[2], true) }
+    for i in 0..es.len { cs = (cs + fm_sum(&*es[i])) % 1000 }
+    for i in 0..ns.len { cs = (cs + fm_len(&*ns[i])) % 1000 }
+    cs = (cs + fm_depth(&root)) % 1000
+    root = none
+    cs
+}
+i32 fm_run2() {
+    mut i32 cs = 0
+    mut es := new [*mut FmE]
+    mut ps := new [*mut FmP]
+    mut ns := new [*mut FmN]
+    mut ?*mut FmT root = none
+    for i in 0..5 { es.push(new FmE(i, none, none)) }
+    for i in 0..4 { ps.push(new FmP(i + 20, none)) }
+    for i in 0..4 { ns.push(new FmN(i + 40, none, none, none)) }
+    if es.len > 1 && es.len > 4 { fm_move(&mut *es[1], &mut *es[4]) }
+    root = fm_remove(root, 1, true)
+    if ns.len > 1 { fm_unpeer(&mut *ns[1]) }
+    root = some(fm_insert(root, 0, true))
+    if es.len > 2 && es.len > 2 { fm_pair(&mut *es[2], &mut *es[2]) }
+    if es.len > 0 { discard es.pop() }
+    if es.len > 4 { fm_unlink(&mut *es[4]) }
+    for i in 0..es.len { cs = (cs + fm_sum(&*es[i])) % 1000 }
+    for i in 0..ns.len { cs = (cs + fm_len(&*ns[i])) % 1000 }
+    cs = (cs + fm_depth(&root)) % 1000
+    for k in 0..es.len { fm_clear(&mut *es[k]) }
+    cs
+}
+struct S0(i32 v, ?&i32 f1, ?&S0 f2, ?&S0 f3, [*mut S2] f4)
+struct S1(i32 v, *mut S2 f1, ?*mut S0 f2, [i32] f3)
+struct S2(i32 v, ?&mut S1 f1)
+enum E0(A(i32), B(*mut S2), C, D(&S2))
+impl S0 {
+    @implicit pub u0 drop(Self self) { io::println(f"drop S0 {self.v}") }
+    S1 .m6(?*mut S1 p4, *mut S1 p5) {
+        mut q11 := p5.v
+        if q11 > 1 {
+            io::println(f"cd10 {fz_quot(7, q11)}")
+        }
+        io::println(f"t12 {13}")
+        S1(19, new S2(21, none), some(new S0(40, none, none, this.f3, new [*mut S2])), new [i32])
+    }
+}
+impl E0 { @implicit pub u0 drop(Self self) { io::println("drop E0") } }
+u0 f3(*mut S2 p1, i32 p2) !Err {
+    p1.v = (p1.v + p1.v) % 1000
+    if 6 >= p1.v {
+        p1.v = p2
+    }
+    p1.f1 = none
+}
+?*mut S2 f9(&mut [*mut S2] p7, &mut ?*mut S0 p8) {
+    assume unlinked(fz_slot)
+    if (p7.len as i32) == 9 {
+        {
+            fz_slot = *p8
+            E0 x13 = E0::A(5)
+        }
+        if some(x14) = &mut fz_slot {
+            mut *mut S1 x15 = new S1(37, new S2(24, none), none, new [i32])
+        }
+        discard *p8
+    } else {
+        a16 := [1, 11, 21, 31]
+        mut usize i17 = 1
+        &mut usize r18 = &mut i17
+        if i17 < a16.len {
+            { d20 := FzBump(&mut i17, 0) }
+            io::println(f"ix19 {a16[i17]}")
+        }
+        io::println(f"t21 {(p7.len as i32)}")
+        io::println(f"t22 {((19) % 1000 + (0) % 1000) % 1000}")
+    }
+    assume unlinked(*p8)
+    mut ?*mut S1 x23 = none
+    none
+}
+u8 main() {
+    mut i32 cs = 0
+    cs = (cs + fm_run1()) % 1000
+    cs = (cs + fm_run2()) % 1000
+    mut ?*mut S0 x24 = replace(&mut fz_slot, some(new S0(21, none, none, none, new [*mut S2])))
+    mut &S0 x25 = &*fz_slot?!
+    a26 := [1, 11]
+    mut usize i27 = 2
+    if i27 < a26.len {
+        fz_bump(&mut i27, 0)
+        io::println(f"ix28 {a26[i27]}")
+    }
+    cs = cs
+    E0 x29 = E0::A(x25.v)
+    mut i32 w30 = 0
+    while w30 < 2 {
+        w30 += 1
+        if x25.f4.len > 1 {
+            io::println(f"t31 {cs}")
+            {
+                i32 x32 = 18
+                mut S2 x33 = S2(30, none)
+            }
+            cs = (cs * 31 + 7) % 100003
+        }
+        x24 = some(new S0(14, none, x25.f2, none, new [*mut S2]))
+    }
+    i32 x35 = cs
+    mut i32 x36 = 7
+    mut i32 w37 = 0
+    while w37 < 1 {
+        w37 += 1
+        if cs != (x35 + 1000 - (((x25.v) % 1000 + (x36) % 1000) % 1000) % 1000) % 1000 {
+            mut *mut S0 x38 = new S0(6, x25.f1, none, some(&*fz_slot?!), new [*mut S2])
+        } else {
+            ?*mut S0 x39 = replace(&mut x24, some(new S0(0, none, none, some((unsafe &*(&*x25 as #S0))), new [*mut S2])))
+        }
+    }
+    io::println(f"cs {cs}")
+    0
+}

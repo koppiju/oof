@@ -39,7 +39,8 @@ every sync point; it skips sync points once its work outgrows a budget proportio
 executes, so a large program is tested at its first sync points and then at a part of the rest.
 
 `tests/interpreter.rs` runs the corpus programs about object invariants and ownership (`object_invariants_*`,
-`ownership_*`) in this mode (`programs_keep_their_proofs`).
+`ownership_*`) in this mode (`programs_keep_their_proofs`), and with them the wrong proofs the fuzzer found
+(`fuzz/findings/*_wrong-proof.oof`).
 
 ## ThreadSanitizer
 

@@ -1,0 +1,28 @@
+//@ run
+// The window check drops a path that arrives at a block in a state an earlier path arrived there in. The lengths
+// of the arrays and the other scalars a path knows are part of that state: the path that left the loop with an
+// empty array (when the loop is not entered) must not stand in for the paths that pushed four elements, or the
+// calls behind the loop are unreachable for the check, and what their entries assume (`older` of the second
+// argument of `back` is `none`) counts as established. It is not: `link_after` set it.
+// (`programs_keep_their_proofs` runs this program with the test of the static proofs.)
+use std.io
+
+struct Elem(i32 v, ?&mut Elem newer, ?&mut Elem older)
+
+u0 pair(&mut Elem a, &mut Elem b) {}
+u0 link_after(&mut Elem e, &mut Elem m) { e.older = some(m) }
+u0 back(&mut Elem a, &mut Elem b) { b.older = some(a) }
+
+i32 run() {
+    mut es := new [*mut Elem]
+    for i in 0..4 { es.push(new Elem(i, none, none)) }
+    if es.len > 3 && es.len > 3 { pair(&mut *es[3], &mut *es[3]) }
+    if es.len > 3 && es.len > 2 { link_after(&mut *es[3], &mut *es[2]) }
+    if es.len > 0 && es.len > 3 { back(&mut *es[0], &mut *es[3]) }
+    0
+}
+
+u8 main() {
+    io::println(f"{run()}")
+    0
+}

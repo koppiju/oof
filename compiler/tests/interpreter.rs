@@ -233,15 +233,28 @@ fn wrong_proof(path: &Path, e: &Expected) -> Option<String> {
     }
 }
 
-/// The corpus programs about object invariants and ownership (`object_invariants_*`, `ownership_*`) run with the
-/// test of the static proofs (`--assert-proofs`): every claim holds.
+/// The findings of the fuzzer that were wrong proofs (`fuzz/findings/*_wrong-proof.oof`), as programs without
+/// directives.
+fn wrong_proof_findings(root: &Path) -> Vec<(String, PathBuf, Expected)> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("fuzz/findings"))
+        .expect("fuzz/findings")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_stem().is_some_and(|s| s.to_string_lossy().ends_with("_wrong-proof")))
+        .collect();
+    files.sort();
+    files.into_iter().map(|f| (f.file_stem().expect("a name").to_string_lossy().into_owned(), f, Expected::default())).collect()
+}
+
+/// The corpus programs about object invariants and ownership (`object_invariants_*`, `ownership_*`) and the wrong
+/// proofs the fuzzer found run with the test of the static proofs (`--assert-proofs`): every claim holds.
 #[test]
 fn programs_keep_their_proofs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     // (the workload runs long: tested by hand with `oofc run --interpret --assert-proofs`)
     let about = |n: &str| (n.starts_with("object_invariants_") || n.starts_with("ownership_")) && !n.ends_with("_workload");
     let listed = skipped_list(root);
-    let programs: Vec<_> = runnable_programs(root).into_iter().filter(|(n, ..)| about(n) && !listed.contains(n)).collect();
+    let corpus = runnable_programs(root).into_iter().filter(|(n, ..)| about(n) && !listed.contains(n));
+    let programs: Vec<_> = corpus.chain(wrong_proof_findings(root)).collect();
     let wrong: Vec<String> = std::thread::scope(|scope| {
         let chunks: Vec<_> = programs.chunks(programs.len().div_ceil(6).max(1)).collect();
         let workers: Vec<_> = chunks
