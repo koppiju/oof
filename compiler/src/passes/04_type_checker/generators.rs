@@ -3,8 +3,8 @@
 //!
 //! The checker records the generators (`collect_generators`, while items are collected), turns every `@impl(Trait)`
 //! of a trait with a generator into a request (`structs.rs`), and checks the generators' signatures and the kinds of
-//! the requesting types once the signatures are lowered (`check_generators`). Running a generator needs compile-time
-//! evaluation; until then a request is reported with a warning and produces no impl.
+//! the requesting types once the signatures are lowered (`check_generators`). The generators ran before the type
+//! check (`passes::expand`); their code is part of the program the checker sees.
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -12,7 +12,6 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::annotations::{Generator, GeneratorInput, GeneratorRequest};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::utils::diag::Diag;
 
 /// The module declaring the types a generator takes and returns.
 const META: &str = "std.meta";
@@ -201,8 +200,7 @@ impl<'p> Checker<'p> {
         (d.module == meta).then(|| d.name.clone())
     }
 
-    /// A request on `def` for the generator of `tr`: the generator must take the kind of `def`. Every valid request
-    /// is reported with a warning, since generators do not run yet.
+    /// A request on `def` for the generator of `tr`: the generator must take the kind of `def`.
     fn check_request(&mut self, def: DefId, tr: DefId, request: &GeneratorRequest) {
         let generator = self.annotations.generators[&tr].clone();
         self.enter_module(request.module);
@@ -219,13 +217,6 @@ impl<'p> Checker<'p> {
                 .local_label(self.program.def(def).span, format!("`{type_name}` is {kind}"))
                 .hint(format!("implement `{trait_name}` with `impl {trait_name} for {type_name} {{ .. }}`"));
             self.emit(d);
-            return;
         }
-        let msg = format!("the impl of `{trait_name}` for `{type_name}` is not generated yet");
-        let d = Diag::warning(self.module, request.span, msg)
-            .label(generator.module, fn_span, format!("`{fn_name}` generates it"))
-            .note("running generators needs compile-time evaluation (`@const`), which this version does not have")
-            .note(format!("hint: until then, write `impl {trait_name} for {type_name} {{ .. }}`"));
-        self.emit(d);
     }
 }

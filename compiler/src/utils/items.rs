@@ -62,10 +62,12 @@ pub fn file_name(program: &Program, module: ModuleId) -> String {
     }
 }
 
-/// `(file, line, column)` of a byte offset in a module; `file` as in [`file_name`].
+/// `(file, line, column)` of a byte offset in a module; `file` as in [`file_name`]. An offset in generated code
+/// (D239) is located at the `@impl(..)` that requested the code.
 pub fn location(program: &Program, module: ModuleId, offset: usize) -> (String, usize, usize) {
     let Some(m) = program.modules.get(module.0 as usize) else { return (file_name(program, module), 0, 0) };
-    let (line, col) = m.line_col(offset);
+    // code a generator added is shown at the `@impl(..)` that requested it (D239)
+    let (line, col) = m.line_col(program.expansions.shown_at(module, offset));
     (file_name(program, module), line, col)
 }
 

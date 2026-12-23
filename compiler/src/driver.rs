@@ -21,6 +21,7 @@ use crate::datastructures::native::{NativeLibs, Origin};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::c_parts;
 use crate::passes::const_stages;
+use crate::passes::expand::{self, Expanded};
 use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::hbc::call_summaries::Summary;
 use crate::passes::mir_build::{self, MirOutput};
@@ -242,9 +243,9 @@ pub fn front_end(
     front
 }
 
-/// What compile-time evaluation computed (D238) and the errors it reported: the second check of [`front_end`]
-/// takes them from the first.
-type Evaluated = (ConstValues, Vec<Diag>);
+/// What compile-time evaluation computed (D238), the code the generators produced (D239) and the errors both
+/// reported: the second check of [`front_end`] takes them from the first.
+type Evaluated = (ConstValues, Option<Expanded>, Vec<Diag>);
 
 /// [`front_end`] without the second check; compile-time evaluation runs unless `evaluated` holds its result.
 fn front_end_once(
@@ -259,12 +260,24 @@ fn front_end_once(
     if diags.has_errors() {
         return reject_damaged(program, diags, library);
     }
-    let (consts, errors) = evaluated.get_or_insert_with(|| {
+    let (consts, expanded, errors) = evaluated.get_or_insert_with(|| {
         let mut errors = Diags::default();
         let staging = const_stages::Sources { path, deps, provider: sources, prelude, library };
         timing::time("compile-time evaluation", || const_stages::run(&mut program, staging, &mut errors));
-        (std::mem::take(&mut program.consts), errors.list)
+        let expanded = timing::time("generators", || expand::run(&program, staging, &mut errors));
+        (std::mem::take(&mut program.consts), expanded, errors.list)
     });
+    if let Some(expanded) = expanded.as_ref().filter(|e| !e.appended.is_empty()) {
+        // the program with the generated code appended to the requesting modules
+        let extended = const_stages::Extended::new(sources, expanded.appended.clone());
+        program = timing::time("load", || load_program_with(path, deps, &extended, prelude, &mut diags));
+        program.expansions = expanded.expansions(&program);
+        if diags.has_errors() {
+            let mut front = reject_damaged(program, diags, library);
+            front.diags = front.program.expansions.relocate_all(front.diags, &front.program);
+            return front;
+        }
+    }
     program.consts = consts.clone();
     diags.list.extend(errors.iter().cloned());
     let typed = timing::time("type check", || check_program_with(&program, &mut diags, library));
@@ -276,7 +289,8 @@ fn front_end_once(
     if !diags.has_errors() {
         diags.list.extend(timing::time("lints", || lint_program(&program, &typed, &symbols)));
     }
-    FrontEnd { program, typed: Some(typed), symbols, diags: diags.list }
+    let diags = program.expansions.relocate_all(diags.list, &program);
+    FrontEnd { program, typed: Some(typed), symbols, diags }
 }
 
 /// Returns from [`back_end`] with the diagnostics if the passes so far reported errors.
@@ -290,8 +304,24 @@ macro_rules! return_on_errors {
 
 /// Runs the passes after the front end on `program`, type-checked into `typed` without errors: monomorphization,
 /// MIR construction, hybrid borrow checking and static mode. `diags` are the diagnostics of the front end (warnings).
-/// Stops after the first pass that reports errors and returns the diagnostics of all passes then.
-pub fn back_end(
+/// Stops after the first pass that reports errors and returns the diagnostics of all passes then. Diagnostics in
+/// code that generators produced are shown at the `@impl(..)` that requested it (D239).
+pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: Options) -> Result<BackEnd, Vec<Diag>> {
+    let result = back_end_passes(program, typed, diags, options);
+    if program.expansions.is_empty() {
+        return result;
+    }
+    match result {
+        Ok(mut back) => {
+            back.warnings = program.expansions.relocate_all(back.warnings, program);
+            Ok(back)
+        }
+        Err(diags) => Err(program.expansions.relocate_all(diags, program)),
+    }
+}
+
+/// [`back_end`] before the diagnostics are located.
+fn back_end_passes(
     program: &mut Program,
     mut typed: Typed,
     diags: Vec<Diag>,

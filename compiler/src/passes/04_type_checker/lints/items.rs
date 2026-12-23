@@ -2,8 +2,9 @@
 //! that no code of their module names outside their own declaration (a recursive call or a field of the struct's own
 //! type does not count, nor does the header of an `impl` block for the type).
 //!
-//! Not reported: `main`, `@test` and `@entry_hook` functions, the library functions the compiler calls
-//! (`LangItems::functions`), functions of `impl` blocks, traits and `extern` blocks, and names starting with `_`.
+//! Not reported: `main`, `@test`, `@entry_hook` and generator (`@implements`) functions, the library functions the
+//! compiler calls (`LangItems::functions`), functions of `impl` blocks, traits and `extern` blocks, and names starting
+//! with `_`.
 
 use super::{Lint, Lints};
 use crate::datastructures::ir::ast::{self, ItemKind};
@@ -13,7 +14,7 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::{Diag, Edit, Fix};
 
 /// The attributes that make a function used by the compiler or the runtime rather than by the program.
-const USED_BY_THE_COMPILER: [&str; 4] = ["test", "entry_hook", "intrinsic", "export"];
+const USED_BY_THE_COMPILER: [&str; 5] = ["test", "entry_hook", "intrinsic", "export", "implements"];
 
 impl Lints<'_> {
     pub(super) fn unused_items(&mut self, module: ModuleId) {

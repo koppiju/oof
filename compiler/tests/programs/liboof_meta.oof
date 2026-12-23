@@ -1,42 +1,79 @@
 //@ run
-//@ warning: the impl of `Describe` for `Point` is not generated yet
-// D239: a generator is an ordinary function too; `@impl(Describe)` requests the impl from it (not run yet), the
-// helper attribute `@label` holds data for it, and its template `code { .. }` is a `Code::Template`.
+// D239: generators run at compile time. `@impl(Describe)` asks `describe` for the impl of `Describe`; it reads the
+// description of the struct or enum (`std.meta`), the helper attribute `@label` on fields and variants, and returns
+// the impl as a template `code { .. }`.
 use std.io
-use std.meta::{Code, Field, Struct}
+use std.meta::{Code, Item}
+use std.meta
 
-trait Describe { u32 count(); }
+trait Describe { [char] describe(&Self x) }
 
-/// The impl of `Describe` for a struct: its number of fields (only the shape here, generators do not run yet).
+/// The impl of `Describe`: a struct's name with its labelled fields, an enum's variant name.
 @implements(Describe)
-Code describe(&Struct s) {
-    n := Code::Int(s.fields.len as i64)
-    mut [Code] names = []
-    for f in &s.fields {
-        names.push(code { $(Code::Int(f.index as i64)) })
-    }
-    code {
-        impl Describe for $(Code::Name(s.name.copy())) {
-            u32 count() => $n
+Code describe(&Item item) {
+    match item {
+        Item::StructItem(s) => {
+            mut Code parts = Code::empty()
+            for f in &s.fields {
+                [char] title = if some(l) = f.attr[label] { l.text.copy() } else { f"field {f.index}" }
+                parts = code {
+                    $parts
+                    if true {
+                        v := x.$(f.name.copy())
+                        title := $(meta::text(&title))
+                        out = f"{out} {title}={v}"
+                    }
+                }
+            }
+            code {
+                impl Describe for $(s.ty.copy()) {
+                    [char] describe(&Self x) {
+                        mut [char] out = $(meta::text(&s.name))
+                        $parts
+                        out
+                    }
+                }
+            }
+        }
+        Item::EnumItem(e) => {
+            mut Code tests = Code::empty()
+            for v in &e.variants {
+                mut [char] blanks = new [char]
+                for _ in &v.fields {
+                    blanks = if blanks.len == 0 { "_".copy() } else { blanks.concat(", _") }
+                }
+                pattern := if blanks.len == 0 { v.name.copy() } else { code { $(v.name.copy())($(meta::ident(&blanks))) } }
+                name := v.name.plain()
+                tests = code {
+                    $tests
+                    if $pattern = x { return $(meta::text(&name)) }
+                }
+            }
+            code {
+                impl Describe for $(e.ty.copy()) {
+                    [char] describe(&Self x) {
+                        $tests
+                        "?".copy()
+                    }
+                }
+            }
         }
     }
 }
 
 /// Data for `describe`: a label of a field.
-attr(field) for Describe label([char] text, ?u32 width)
+attr(field, variant) for Describe label([char] text, ?u32 width)
 
 @impl(Describe)
-struct Point(@label("x axis", 4) u32 x, @label(text = "y axis") u32 y)
+struct Point(@label("x axis", 4) i64 x, @label(text = "y axis") i64 y, i64 z)
+
+@impl(Describe)
+enum Shape(Dot, Circle(f64 r), Rect(f64 w, f64 h))
 
 u8 main() {
-    p := Point(1, 2)
-    x := Field(Code::Name("x".copy()), 0, Code::Name("u32".copy()), true)
-    y := Field(Code::Name("y".copy()), 1, Code::Name("u32".copy()), true)
-    s := Struct("Point".copy(), Code::Name("Point".copy()), [x, y])
-    match describe(&s) {
-        Code::Template(text, holes) => io::println(f"{holes.len} holes: {text}"),
-        _ => io::println("no template"),
-    }
-    io::println(f"{p.x + p.y}")
+    p := Point(1, 2, 3)
+    io::println(Point::describe(&p))
+    io::println(Shape::describe(&Shape::Rect(1.0, 2.0)))
+    io::println(Shape::describe(&Shape::Dot))
     0
 }

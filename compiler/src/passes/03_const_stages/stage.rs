@@ -15,6 +15,7 @@ use super::evaluable::{self, NotEvaluable};
 use super::sites::{Site, SiteId};
 use crate::datastructures::const_values::{CONST_FN_PREFIX, ConstValues};
 use crate::datastructures::dependencies::Dependencies;
+use crate::datastructures::expansions::Expansions;
 use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::SymbolTable;
@@ -60,10 +61,19 @@ struct Added {
     copy: usize,
 }
 
-/// The original sources with the added functions appended to their modules' files.
-struct Extended<'a> {
+/// The original sources with text appended to some of their files (the functions a stage adds; the code generators
+/// produced, `passes::expand`).
+pub struct Extended<'a> {
     base: &'a dyn SourceProvider,
-    appended: FxHashMap<PathBuf, String>,
+    /// the text appended to each file
+    pub appended: FxHashMap<PathBuf, String>,
+}
+
+impl<'a> Extended<'a> {
+    /// `base` with `appended` added to the end of its files.
+    pub fn new(base: &'a dyn SourceProvider, appended: FxHashMap<PathBuf, String>) -> Extended<'a> {
+        Extended { base, appended }
+    }
 }
 
 impl SourceProvider for Extended<'_> {
@@ -96,24 +106,43 @@ pub(super) fn run(
     known: &ConstValues,
 ) -> Result<Vec<(SiteId, Evaluation)>, Vec<Diag>> {
     let (extended, added) = extend(program, sources.provider, sites, ready);
+    let checked = check_stage(sources, &extended, known.for_stage(), |_| Expansions::default()).map_err(
+        |(stage_modules, diags)| Locator { program, sites, added: &added, stage_modules }.errors(diags),
+    )?;
+    let results = ready.iter().map(|&id| (id, evaluate(&checked, sites, id)));
+    Ok(results.collect())
+}
+
+/// The names of the modules of a stage's program by module id, and the diagnostics of a stage that failed.
+pub type StageErrors = (Vec<String>, Vec<Diag>);
+
+/// Loads the program from `extended` (the sources of `sources` with added text) with the values `consts` and the
+/// scopes that `scopes` gives the loaded program, and runs it through the pipeline up to hybrid borrow checking, for
+/// running functions at compile time. Only the bodies the added functions reach are checked
+/// ([`ConstValues::staging`]).
+pub fn check_stage(
+    sources: Sources,
+    extended: &Extended,
+    consts: ConstValues,
+    scopes: impl FnOnce(&Program) -> Expansions,
+) -> Result<Checked, StageErrors> {
     let mut diags = Diags::default();
-    let mut staged = load_program_with(sources.path, sources.deps, &extended, sources.prelude, &mut diags);
-    staged.consts = known.for_stage();
-    let stage_modules = staged.modules.iter().map(|m| m.name.clone()).collect();
-    let locator = Locator { program, sites, added: &added, stage_modules };
-    let map = |diags: Vec<Diag>| locator.errors(diags);
+    let mut staged = load_program_with(sources.path, sources.deps, extended, sources.prelude, &mut diags);
+    staged.consts = consts;
+    staged.expansions = scopes(&staged);
+    let stage_modules = || staged.modules.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
     if diags.has_errors() {
-        return Err(map(diags.list));
+        return Err((stage_modules(), diags.list));
     }
     let typed = check_program_with(&staged, &mut diags, sources.library);
     if diags.has_errors() {
-        return Err(map(diags.list));
+        return Err((stage_modules(), diags.list));
     }
     let options = Options { library: sources.library, prelude: sources.prelude, ..Options::default() };
-    let BackEnd { typed, mir, hbc, warnings, .. } = back_end(&mut staged, typed, diags.list, options).map_err(map)?;
-    let checked = Checked { program: staged, typed, symbols: SymbolTable::default(), mir, hbc, warnings };
-    let results = ready.iter().map(|&id| (id, evaluate(&checked, sites, id)));
-    Ok(results.collect())
+    let names = stage_modules();
+    let BackEnd { typed, mir, hbc, warnings, .. } =
+        back_end(&mut staged, typed, diags.list, options).map_err(|d| (names, d))?;
+    Ok(Checked { program: staged, typed, symbols: SymbolTable::default(), mir, hbc, warnings })
 }
 
 /// Evaluates the function added for the site `id` in the stage `checked`.

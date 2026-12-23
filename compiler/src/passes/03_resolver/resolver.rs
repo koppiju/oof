@@ -15,6 +15,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::datastructures::const_values::ConstValues;
 use crate::datastructures::dependencies::{DEPENDENCY_ROOT, Dependencies, dependency_module_name, package_of};
+use crate::datastructures::expansions::Expansions;
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
 use crate::utils::diag::{Diag, Diags};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -166,6 +167,8 @@ pub struct Program {
     /// the values computed at compile time for constant expressions (D238), set by `passes::const_stages` before
     /// type checking
     pub consts: ConstValues,
+    /// the code generators added (D239, `passes::expand`) and where its names resolve
+    pub expansions: Expansions,
     /// the functions of the inherent impls by the type they name ([`Program::inherent_fns`]), indexed once the
     /// imports are resolved (until then the impls' self types may not resolve yet)
     inherent: std::sync::OnceLock<FxHashMap<DefId, Vec<DefId>>>,
@@ -356,6 +359,7 @@ impl Program {
     /// Resolves a path like [`Program::resolve_path`], seeing the private items of the modules `privileged` too
     /// (the modules of the systems under test of a test, `@test(sut = ..)`).
     pub fn resolve_path_seeing(&self, module: ModuleId, privileged: &[ModuleId], path: &ast::Path) -> Option<Binding> {
+        let module = self.expansions.scope_at(module, path.span);
         let first = self.lookup(module, &path.segments[0].name)?;
         let sees = Sees { module, privileged };
         let mut bindings = self.members_seen(sees, first, &path.segments[1..]);
@@ -365,6 +369,7 @@ impl Program {
     /// What each segment of the path `a::b::c` resolves to (see [`Program::resolve_path`]), up to the first segment
     /// that does not resolve.
     pub fn resolve_path_prefixes(&self, module: ModuleId, path: &ast::Path) -> Vec<Binding> {
+        let module = self.expansions.scope_at(module, path.span);
         match self.lookup(module, &path.segments[0].name) {
             Some(first) => self.resolve_members(module, first, &path.segments[1..]),
             None => Vec::new(),

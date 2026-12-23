@@ -14,6 +14,11 @@ pub mod resolver;
 #[path = "03_const_stages/const_stages.rs"]
 pub mod const_stages;
 
+/// Expansion of library annotations (D239): runs the generators of `@impl(Trait)` requests at compile time and adds
+/// the code they return to the program.
+#[path = "03_expand/expand.rs"]
+pub mod expand;
+
 #[path = "04_type_checker/type_checker.rs"]
 pub mod type_checker;
 

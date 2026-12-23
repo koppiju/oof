@@ -51,7 +51,11 @@ impl Parser {
                 continue;
             }
             match self.item(Ctx::Module) {
-                Ok(item) => items.push(item),
+                Ok(item) => {
+                    let record = attr_record(&item);
+                    items.push(item);
+                    items.extend(record);
+                }
                 Err(Fatal) => {
                     // a `}` left over by the failed item belongs to it
                     if self.recover(&[Punct::Semi], true) && self.pos != start {
@@ -1147,4 +1151,28 @@ fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
 /// The source form of a path (`a::B`).
 fn path_text(p: &Path) -> String {
     p.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
+}
+
+/// The record of a helper attribute declaration `item` (D239): `attr(field) for Parser arg(?char short)` declares the
+/// struct `arg(pub ?char short)` too, the type of `f.attr[arg]` in the generator. It is located at the declaration.
+fn attr_record(item: &Item) -> Option<Item> {
+    let ItemKind::Attr(decl) = &item.kind else { return None };
+    let field = |p: &AttrParam| FieldDef {
+        id: DUMMY_ID,
+        attrs: Vec::new(),
+        is_pub: true,
+        ty: p.ty.clone(),
+        name: p.name.clone(),
+        cond: None,
+        span: p.span,
+    };
+    let record = StructItem {
+        copy: None,
+        linear: None,
+        name: decl.name.clone(),
+        generics: Vec::new(),
+        fields: decl.params.iter().map(field).collect(),
+        opaque: false,
+    };
+    Some(Item { id: DUMMY_ID, attrs: Vec::new(), is_pub: item.is_pub, kind: ItemKind::Struct(record), span: item.span })
 }

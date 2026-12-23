@@ -616,11 +616,14 @@ impl<'p> Checker<'p> {
         self.self_def = self_def;
         self.generics = self.generics_of(def);
         self.privileged = self.test_suts.get(&def).map_or_else(Vec::new, |suts| self.sut_modules(suts));
+        // generated code sees the private items of the modules its names resolve in (D239)
+        let span = self.fn_items[&def].item.span;
+        self.privileged.extend(self.program.expansions.modules_within(module, span));
         self.in_test = Self::has_attr(&self.fn_items[&def].item.attrs, "test");
     }
 
-    /// Whether the code being checked sees the private items of `module`: those of its own module, and in a test
-    /// those of the modules of its systems under test (`@test(sut = ..)`).
+    /// Whether the code being checked sees the private items of `module`: those of its own module, in a test those of
+    /// the modules of its systems under test (`@test(sut = ..)`), and in generated code those of the generator's.
     pub(super) fn sees_privates_of(&self, module: ModuleId) -> bool {
         module == self.module || self.privileged.contains(&module)
     }

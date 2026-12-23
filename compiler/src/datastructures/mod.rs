@@ -3,6 +3,7 @@ pub mod capabilities;
 pub mod const_values;
 pub mod cix;
 pub mod dependencies;
+pub mod expansions;
 pub mod instrumentation;
 pub mod ir;
 pub mod layout;

@@ -17,17 +17,17 @@ use crate::utils::items::item_path;
 
 /// Why a function is not const-evaluable: what it does, where, and the chain of calls that reaches it.
 #[derive(Debug, Clone)]
-pub(super) struct NotEvaluable {
+pub struct NotEvaluable {
     /// what the function does ("calls the foreign function `strlen`")
-    pub(super) what: String,
+    pub what: String,
     /// where it does it
-    pub(super) at: (ModuleId, Span),
+    pub at: (ModuleId, Span),
     /// the functions from the evaluated one to the one that does it, as messages name them
-    pub(super) chain: Vec<String>,
+    pub chain: Vec<String>,
 }
 
 /// Checks that `root` and everything it reaches are const-evaluable (see the module documentation).
-pub(super) fn check(program: &Program, typed: &Typed, root: DefId) -> Result<(), NotEvaluable> {
+pub fn check(program: &Program, typed: &Typed, root: DefId) -> Result<(), NotEvaluable> {
     let mut seen = FxHashSet::default();
     // each function with the chain of calls that reached it
     let mut work = vec![(root, Vec::new())];

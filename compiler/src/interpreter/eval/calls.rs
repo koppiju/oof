@@ -359,8 +359,13 @@ impl<'a> Machine<'a> {
     fn text_of(&mut self, op: &Operand) -> Run<Vec<u8>> {
         let (v, ty) = self.operand_typed(op, None)?;
         let (Val::Bytes(b), Some(ty)) = (&v, ty) else { return Err(self.unsupported("the text of an error")) };
-        let data = Addr(get_u64(b, self.layouts.member(ty, Member::Data)));
-        let len = get_u64(b, self.layouts.member(ty, Member::Len));
+        self.text_in(b, ty)
+    }
+
+    /// The bytes of the growable array of `char`s of the type `ty` whose representation is `bytes`.
+    pub(crate) fn text_in(&mut self, bytes: &[u8], ty: TyId) -> Run<Vec<u8>> {
+        let data = Addr(get_u64(bytes, self.layouts.member(ty, Member::Data)));
+        let len = get_u64(bytes, self.layouts.member(ty, Member::Len));
         self.mem.read(data, len).map(<[u8]>::to_vec).or_fault(self)
     }
 

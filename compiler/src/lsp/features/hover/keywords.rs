@@ -719,7 +719,7 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
         "implements",
         "@implements(Parser)\nCode derive_parser(&Struct s) { .. }",
         "language-reference/src/items/annotations.md#generators",
-        "preview: declared and checked, generators do not run yet",
+        "preview (0.0.18): generators run at compile time",
     ),
     attr(
         "implicit",

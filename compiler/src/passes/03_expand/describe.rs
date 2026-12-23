@@ -1,0 +1,266 @@
+//! The description a generator receives (`std.meta::Struct`, `Enum` or `Item`), written as an oof expression that
+//! the function the expansion adds passes to the generator. It is built from the syntax tree of the requesting type
+//! as the user wrote it: names and types are the user's text (`meta::source`), and the helper attributes of the
+//! generator's trait carry their constant arguments (`Value`s), one per parameter of the attribute's declaration.
+//!
+//! Every location a generator may report an error at (the type, a field, a variant) gets a number, `Span(n)`, and
+//! the description keeps the locations by number.
+
+use std::fmt::Write as _;
+
+use super::requests::{Helper, Request};
+use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, TypeKind, UnOp};
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+
+/// The description of a requesting type: the expression, and the locations its `Span(n)` values stand for.
+#[derive(Debug, Clone)]
+pub(super) struct Description {
+    pub(super) text: String,
+    pub(super) spans: Vec<Span>,
+}
+
+/// The description of the type of `request` for a generator of `trait_` (taking a `&Item` if `takes_item`); `source`
+/// is the text of the request's module, `helpers` the helper attributes of the program.
+pub(super) fn describe(source: &str, request: &Request, helpers: &[Helper], trait_: DefId, takes_item: bool) -> Description {
+    let decls: Vec<&ast::AttrDecl> = helpers.iter().filter(|h| h.trait_ == trait_).map(|h| h.decl).collect();
+    let mut w = Writer { source, decls, spans: Vec::new() };
+    let text = match &request.item.kind {
+        ItemKind::Struct(s) => {
+            let fields = w.fields(&s.fields);
+            let described = w.type_parts(&s.name, &s.generics, &request.item.attrs);
+            let text = format!("Struct({}, {fields}, {})", described.head, described.tail);
+            if takes_item { format!("Item::StructItem({text})") } else { text }
+        }
+        ItemKind::Enum(e) => {
+            let variants: Vec<String> = e.variants.iter().map(|v| w.variant(v)).collect();
+            let variants = list("Variant", &variants);
+            let described = w.type_parts(&e.name, &e.generics, &request.item.attrs);
+            let text = format!("Enum({}, {variants}, {})", described.head, described.tail);
+            if takes_item { format!("Item::EnumItem({text})") } else { text }
+        }
+        _ => unreachable!("requests come from structs and enums"),
+    };
+    Description { text, spans: w.spans }
+}
+
+/// The parts of the description of a struct or enum around its fields or variants.
+struct TypeParts {
+    /// `name, ty, generics`
+    head: String,
+    /// `attrs, span`
+    tail: String,
+}
+
+/// Writes descriptions, numbering the locations.
+struct Writer<'a> {
+    source: &'a str,
+    /// the declarations of the helper attributes of the generator's trait
+    decls: Vec<&'a ast::AttrDecl>,
+    spans: Vec<Span>,
+}
+
+impl Writer<'_> {
+    /// The number of the location `span`, as a `Span(n)` value.
+    fn span(&mut self, span: Span) -> String {
+        self.spans.push(span);
+        format!("Span({})", self.spans.len() - 1)
+    }
+
+    /// The text of `span` in the user's source.
+    fn text(&self, span: Span) -> &str {
+        &self.source[span.lo..span.hi]
+    }
+
+    /// The parts of the description of the type `name` with the parameters `generics` and the attributes `attrs`.
+    fn type_parts(&mut self, name: &ast::Ident, generics: &[ast::GenericParam], attrs: &[ast::Attribute]) -> TypeParts {
+        let params: Vec<&str> = generics.iter().map(|g| g.name.name.as_str()).collect();
+        let ty = if params.is_empty() { name.name.clone() } else { format!("{}[{}]", name.name, params.join(", ")) };
+        let generics: Vec<String> = generics
+            .iter()
+            .map(|g| {
+                let bounds: Vec<String> = g.bounds.iter().map(|b| source_code(self.text(b.span))).collect();
+                format!("Generic({}, {})", source_code(&g.name.name), list("Code", &bounds))
+            })
+            .collect();
+        let head = format!("{}, {}, {}", literal(&name.name), source_code(&ty), list("Generic", &generics));
+        let tail = format!("{}, {}", self.attrs(attrs), self.span(name.span));
+        TypeParts { head, tail }
+    }
+
+    /// `[Field(..), ..]` for the fields `fields`.
+    fn fields(&mut self, fields: &[ast::FieldDef]) -> String {
+        let fields: Vec<String> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let (ty, attrs) = (source_code(self.text(f.ty.span)), self.attrs(&f.attrs));
+                let span = self.span(f.name.span);
+                format!("Field({}, {i}, {ty}, {}, {attrs}, {span})", source_code(&f.name.name), f.is_pub)
+            })
+            .collect();
+        list("Field", &fields)
+    }
+
+    /// `Variant(..)` for the variant `v`; the fields of a tuple payload are named `_0`, `_1`, ...
+    fn variant(&mut self, v: &ast::Variant) -> String {
+        let fields = match &v.kind {
+            ast::VariantKind::Unit { .. } => list("Field", &[]),
+            ast::VariantKind::Record(fields) => self.fields(fields),
+            ast::VariantKind::Tuple(types) => {
+                let fields: Vec<String> = types
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        let span = self.span(t.span);
+                        let ty = source_code(self.text(t.span));
+                        format!("Field(ident({}), {i}, {ty}, true, Attrs(new [Attr]), {span})", literal(&format!("_{i}")))
+                    })
+                    .collect();
+                list("Field", &fields)
+            }
+        };
+        let (attrs, span) = (self.attrs(&v.attrs), self.span(v.name.span));
+        format!("Variant({}, {fields}, {attrs}, {span})", source_code(&v.name.name))
+    }
+
+    /// `Attrs([..])` with the helper attributes among `attrs`.
+    fn attrs(&self, attrs: &[ast::Attribute]) -> String {
+        let written: Vec<String> = attrs
+            .iter()
+            .filter_map(|a| {
+                let decl = self.decls.iter().find(|d| d.name.name == a.name.name)?;
+                let args: Vec<String> = arguments(decl, a).iter().zip(&decl.params).map(|(arg, p)| value(arg, &p.ty)).collect();
+                Some(format!("Attr({}, {})", literal(&a.name.name), list("Value", &args)))
+            })
+            .collect();
+        format!("Attrs({})", list("Attr", &written))
+    }
+}
+
+/// The argument given for each parameter of `decl` in the use `a` (positional, then named), `None` if left out.
+fn arguments<'a>(decl: &ast::AttrDecl, a: &'a ast::Attribute) -> Vec<Option<&'a ast::Expr>> {
+    let mut args = vec![None; decl.params.len()];
+    for (i, arg) in a.args.iter().enumerate() {
+        match &arg.kind {
+            ExprKind::Assign { op: None, place, value } => {
+                let ExprKind::Path { path, .. } = &place.kind else { continue };
+                let name = &path.segments[0].name;
+                if let Some(p) = decl.params.iter().position(|p| &p.name.name == name) {
+                    args[p] = Some(value.as_ref());
+                }
+            }
+            _ if i < args.len() => args[i] = Some(arg),
+            _ => {}
+        }
+    }
+    args
+}
+
+/// The `Value` of the argument `arg` (`None`: left out) of a parameter of type `ty`. The type checker has checked the
+/// argument against the type; what does not fit is passed as `Value::Missing`.
+fn value(arg: &Option<&ast::Expr>, ty: &ast::Type) -> String {
+    let Some(e) = arg else { return "Value::Missing".into() };
+    let e = strip_parens(e);
+    match (&ty.kind, &e.kind) {
+        (TypeKind::Optional(_), ExprKind::None) => "Value::Missing".into(),
+        (TypeKind::Optional(inner), ExprKind::Some(x)) => value(&Some(x), inner),
+        (TypeKind::Optional(inner), _) => value(&Some(e), inner),
+        (TypeKind::Buffer(elem), ExprKind::Lit(Lit::Str(bytes))) if is_named(elem, "char") => {
+            format!("Value::Text({})", literal(&String::from_utf8_lossy(bytes)))
+        }
+        (TypeKind::Buffer(elem), ExprKind::List(items)) => {
+            let items: Vec<String> = items.iter().map(|x| value(&Some(x), elem)).collect();
+            format!("Value::List({})", list("Value", &items))
+        }
+        (TypeKind::Path { path, .. }, _) => scalar(&path.segments.last().expect("a segment").name, e),
+        _ => "Value::Missing".into(),
+    }
+}
+
+/// The `Value` of the constant `e` of the primitive type `ty`.
+fn scalar(ty: &str, e: &ast::Expr) -> String {
+    let int = |e: &ast::Expr| match &e.kind {
+        ExprKind::Lit(Lit::Int { value, .. }) => Some(*value as i128),
+        ExprKind::Unary { op: UnOp::Neg, operand } => match &strip_parens(operand).kind {
+            ExprKind::Lit(Lit::Int { value, .. }) => Some(-(*value as i128)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let text = match (ty, &e.kind) {
+        ("f32" | "f64", ExprKind::Lit(Lit::Float { value, .. })) => Some(format!("Value::Float({value:?})")),
+        ("f32" | "f64", _) => int(e).map(|v| format!("Value::Float({v}.0)")),
+        ("u1", ExprKind::Lit(Lit::Bool(b))) => Some(format!("Value::Bool({b})")),
+        ("char", ExprKind::Lit(Lit::Char(c))) => Some(format!("Value::Char('\\x{c:02x}')")),
+        _ if is_int_type(ty) => int(e).map(|v| format!("Value::Int({v})")),
+        _ => None,
+    };
+    text.unwrap_or_else(|| "Value::Missing".into())
+}
+
+/// `e` without parentheses around it.
+fn strip_parens(e: &ast::Expr) -> &ast::Expr {
+    match &e.kind {
+        ExprKind::Paren(inner) => strip_parens(inner),
+        _ => e,
+    }
+}
+
+/// Whether `ty` is the plain type `name`.
+fn is_named(ty: &ast::Type, name: &str) -> bool {
+    matches!(&ty.kind, TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 && path.segments[0].name == name)
+}
+
+/// Whether `name` is an integer type.
+fn is_int_type(name: &str) -> bool {
+    matches!(name, "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize")
+}
+
+/// `source("text")`: code as the user wrote it.
+fn source_code(text: &str) -> String {
+    format!("source({})", literal(text))
+}
+
+/// The list literal of `items`, of element type `elem`: `new [elem]` if it is empty.
+fn list(elem: &str, items: &[String]) -> String {
+    if items.is_empty() { format!("new [{elem}]") } else { format!("[{}]", items.join(", ")) }
+}
+
+/// The string literal with the content `text`.
+pub(super) fn literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for b in text.bytes() {
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\t' => out.push_str("\\t"),
+            b'\r' => out.push_str("\\r"),
+            0x20..=0x7e => out.push(b as char),
+            _ => {
+                let _ = write!(out, "\\x{b:02x}");
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literals_escape_what_a_string_cannot_hold() {
+        assert_eq!(literal("a \"b\" \\ c\n"), "\"a \\\"b\\\" \\\\ c\\n\"");
+        assert_eq!(literal("é"), "\"\\xc3\\xa9\"");
+    }
+
+    #[test]
+    fn empty_lists_name_their_element_type() {
+        assert_eq!(list("Field", &[]), "new [Field]");
+        assert_eq!(list("Value", &["Value::Missing".into()]), "[Value::Missing]");
+    }
+}

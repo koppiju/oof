@@ -591,7 +591,7 @@ impl<'p> Checker<'p> {
 
     // the parameters describe the call
     #[allow(clippy::too_many_arguments)]
-    fn call_fns(
+    pub(super) fn call_fns(
         &mut self,
         name: &str,
         fs: &[DefId],

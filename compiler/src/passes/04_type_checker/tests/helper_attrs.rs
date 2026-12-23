@@ -6,7 +6,7 @@ use crate::datastructures::types::annotations::{AttrValue, HelperSite, HelperTar
 /// A generator of `Parser` with helper attributes for fields, the struct and parameters.
 const LIB: &str = "use std.meta::{Code, Struct}\n\
                    trait Parser { u32 count(); }\n\
-                   @implements(Parser) Code derive_parser(&Struct s) { Code::Empty }\n\
+                   @implements(Parser) Code derive_parser(&Struct s) { Code::empty() }\n\
                    attr(field) for Parser arg(?char short, [char] help, u32 level)\n\
                    attr(struct) for Parser about([char] text)\n\
                    attr(param, fn) for Parser hidden()\n";

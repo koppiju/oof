@@ -60,7 +60,12 @@ impl ConstValues {
     }
 }
 
-/// Whether `name` is the name of a function the staging pass added.
+/// The prefix of the names of the functions the expansion of library annotations adds to run a generator (D239,
+/// `passes::expand`), one per `@impl(..)` request, appended to the requesting type's module.
+pub const EXPAND_FN_PREFIX: &str = "__oofc_expand_";
+
+/// Whether `name` is the name of a function the staging pass or the expansion added: the roots of the bodies a stage
+/// checks.
 pub fn is_const_fn_name(name: &str) -> bool {
-    name.starts_with(CONST_FN_PREFIX)
+    name.starts_with(CONST_FN_PREFIX) || name.starts_with(EXPAND_FN_PREFIX)
 }

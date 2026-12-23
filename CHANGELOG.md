@@ -86,6 +86,16 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that lets the normal build prove it. `--own` lists only the function's body and its calls by what the callees may
   do; `--json` prints the result as JSON; `--require-proof` makes an open entry exit code 3. See the compiler
   reference, "`oofc check-fn`".
+- Generators run (D239, 0.0.18 preview): `@impl(Trait)` of a trait whose generator a library declares runs the
+  generator at compile time on the interpreter (sandboxed: no input or output, at most 10 million steps and 256 MiB)
+  with the description of the type as written, and adds the code it returns to the type's module. The code is
+  type-checked, checked for memory safety and reported like written code; its errors and report entries are shown at
+  the `@impl(..)` with the generated line as a note. Names in a template resolve in the generator's module (it may
+  call the library's private helpers), the user's names from the description where the user wrote them. `f.attr[h]`
+  reads a helper attribute as its record (`?h`; the declaration declares the struct `h`), `meta::error(span, msg)`
+  reports an error at the user's code, and a panic, the step limit or input or output in a generator is an error
+  that says why. `std.meta::Code` is the code as text now (`Code::empty()`, `.copy()`, `meta::ident`, `meta::text`,
+  `meta::int`, `meta::source`); the warning that generators do not run is gone.
 - Templates of generators (D239, 0.0.18 preview): `code { impl Count for $(ty) { .. } }` is a
   `std.meta::Code` value, the content with its holes `$(e)` / `$name` numbered and the spliced codes. The compiler
   checks the content's syntax with the holes in place (items, members of an impl or statements) and that every hole

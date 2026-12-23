@@ -7,7 +7,7 @@ use crate::passes::resolver::Program;
 /// A trait with a generator that takes structs.
 const PARSER: &str = "use std.meta::{Code, Struct, Enum, Item}\n\
                       trait Parser { u32 count(); }\n\
-                      @implements(Parser) Code derive_parser(&Struct s) { Code::Empty }\n";
+                      @implements(Parser) Code derive_parser(&Struct s) { Code::empty() }\n";
 
 /// The annotations of `src`, which must check without errors, with the program for the names of definitions.
 #[track_caller]
@@ -33,16 +33,15 @@ fn generators_are_recorded_with_their_input() {
     assert_eq!(g.input, Some(GeneratorInput::Struct));
     assert!(!g.allows_unsafe);
     let src = "use std.meta::{Code, Item}\ntrait Raw { u32 size(); }\n\
-               @implements(unsafe Raw) Code derive_raw(&Item i) { Code::Empty }\nu8 main() { 0 }";
+               @implements(unsafe Raw) Code derive_raw(&Item i) { Code::empty() }\nu8 main() { 0 }";
     let g = generator_of(src, "Raw");
     assert_eq!(g.input, Some(GeneratorInput::Item));
     assert!(g.allows_unsafe);
 }
 
 #[test]
-fn requests_are_recorded_and_reported_as_not_generated_yet() {
+fn requests_are_recorded() {
     let src = format!("{PARSER}@impl(Parser) struct Opts(u1 verbose)\nu8 main() {{ 0 }}");
-    warn(&src, "the impl of `Parser` for `Opts` is not generated yet");
     let (program, a) = annotations(&src);
     assert_eq!(a.requests.len(), 1);
     let ((ty, _), request) = a.requests.iter().next().unwrap();
@@ -72,15 +71,15 @@ fn generator_signatures_are_checked() {
     let meta = "use std.meta::{Code, Struct}\ntrait P { u32 n(); }\n";
     err(&format!("{meta}@implements(P) u32 g(&Struct s) {{ 0 }}\nu8 main() {{ 0 }}"), "a generator returns `Code`, not `u32`");
     err(
-        &format!("{meta}@implements(P) Code g(Struct s) {{ Code::Empty }}\nu8 main() {{ 0 }}"),
+        &format!("{meta}@implements(P) Code g(Struct s) {{ Code::empty() }}\nu8 main() {{ 0 }}"),
         "a generator takes `&Struct`, `&Enum` or `&Item`",
     );
     err(
-        &format!("{meta}@implements(P) Code g(&Struct s, u32 n) {{ Code::Empty }}\nu8 main() {{ 0 }}"),
+        &format!("{meta}@implements(P) Code g(&Struct s, u32 n) {{ Code::empty() }}\nu8 main() {{ 0 }}"),
         "a generator takes exactly one parameter",
     );
     err(
-        &format!("{meta}struct S(u32 a)\nimpl S {{ @implements(P) Code g(&Struct s) {{ Code::Empty }} }}\nu8 main() {{ 0 }}"),
+        &format!("{meta}struct S(u32 a)\nimpl S {{ @implements(P) Code g(&Struct s) {{ Code::empty() }} }}\nu8 main() {{ 0 }}"),
         "only a free function can be a generator",
     );
 }
@@ -88,21 +87,21 @@ fn generator_signatures_are_checked() {
 #[test]
 fn generator_declarations_are_checked() {
     let meta = "use std.meta::{Code, Struct}\n";
-    err(&format!("{meta}@implements(Nope) Code g(&Struct s) {{ Code::Empty }}\nu8 main() {{ 0 }}"), "Nope");
+    err(&format!("{meta}@implements(Nope) Code g(&Struct s) {{ Code::empty() }}\nu8 main() {{ 0 }}"), "Nope");
     err(
-        &format!("{meta}@implements(Clone) Code g(&Struct s) {{ Code::Empty }}\nu8 main() {{ 0 }}"),
+        &format!("{meta}@implements(Clone) Code g(&Struct s) {{ Code::empty() }}\nu8 main() {{ 0 }}"),
         "the compiler implements `Clone` itself",
     );
     err_labeled(
         &format!(
-            "{meta}trait P {{ u32 n(); }}\n@implements(P) Code g(&Struct s) {{ Code::Empty }}\n\
-             @implements(P) Code h(&Struct s) {{ Code::Empty }}\nu8 main() {{ 0 }}"
+            "{meta}trait P {{ u32 n(); }}\n@implements(P) Code g(&Struct s) {{ Code::empty() }}\n\
+             @implements(P) Code h(&Struct s) {{ Code::empty() }}\nu8 main() {{ 0 }}"
         ),
         "the trait `P` has two generators",
         &["the first generator is declared here"],
     );
     err(
-        &format!("{meta}trait P {{ u32 n(); }}\ntrait Q {{ u32 m(); }}\n@implements(P, Q) Code g(&Struct s) {{ Code::Empty }}\nu8 main() {{ 0 }}"),
+        &format!("{meta}trait P {{ u32 n(); }}\ntrait Q {{ u32 m(); }}\n@implements(P, Q) Code g(&Struct s) {{ Code::empty() }}\nu8 main() {{ 0 }}"),
         "`@implements` names one trait",
     );
     err("struct S(u32 a)\n@implements(S) u8 main() { 0 }", "S");

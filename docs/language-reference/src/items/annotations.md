@@ -1,7 +1,7 @@
 # Annotations in libraries
 
-*Preview (0.0.18, D239): the declarations below are parsed and checked; running generators needs compile-time
-evaluation and is planned, so a request does not produce an impl yet.*
+*Preview (0.0.18, D239): generators run at compile time and their code joins the program. The compiler's own
+`@impl(Fmt, Eq, Clone, Hash)` are not generators yet.*
 
 `@impl(Clone, Fmt, Eq, Hash, Ord)` lets the compiler implement a trait field by field
 ([compiler-implemented traits](traits.md#compiler-implemented-traits)). A library can do the same for a trait of its
@@ -41,8 +41,7 @@ Rules (each one is a compile error with the locations involved and a hint):
    attributes such code to the annotation that produced it. Without `unsafe`, generated code must be safe.
 
 Generated code is checked like written code: it goes through the type checker and the memory-safety analysis, and
-its runtime checks appear in the report. A generator runs sandboxed (no input or output, threads, clock or random
-numbers) with a step limit.
+its runtime checks appear in the report, located at the `@impl(..)` that requested it ([Expansion](#expansion)).
 
 ## Templates
 
@@ -50,12 +49,13 @@ A generator returns the code of the impl as a `std.meta::Code` value, usually wr
 
 ```oof
 use std.meta::{Code, Struct}
+use std.meta
 
 @implements(Count)
 Code derive_count(&Struct s) {
-    n := Code::Int(s.fields.len as i64)
+    n := meta::int(s.fields.len as i64)
     code {
-        impl Count for $(Code::Name(s.name.copy())) {
+        impl Count for $(s.ty.copy()) {
             u32 count() => $n
         }
     }
@@ -70,14 +70,15 @@ the body.)
 1. The content is checked when the library is compiled: it must be items (impls, functions), members of an impl or
    the statements of a block. A hole on a line of its own stands for any number of these; any other hole stands for
    a name, a type or an expression. A syntax error is reported at its place in the template.
-2. Each hole is an expression of type `Code`; it takes the value it splices in. Besides
-   templates, `Code::Name`, `Code::Text`, `Code::Int` and `Code::Empty` make code of a name, a string literal or a
-   number, or no code.
-3. The value is `Code::Template(text, holes)`: the content as written with the holes numbered `$0`, `$1`, .., and the
-   spliced codes in that order.
-4. *Hygiene (with the execution of generators, planned)*: names in a template resolve in the library that contains
-   it, not where the code is generated; the user's names enter only through holes, and names the template
-   introduces do not clash with the user's.
+2. Each hole is an expression of type `Code`; it takes the value it splices in (`c.copy()` splices a copy).
+   Besides templates, `meta::ident`, `meta::text`, `meta::int` and `Code::empty()` make code of a name, a string
+   literal or a number, or no code. A hole cannot stand inside a string or f-string literal: splice the text as a
+   literal of its own (`$(meta::text(&s.name))`).
+3. The value is the content with the holes' code spliced in: `std.meta::splice(parts, holes)`, which the compiler
+   writes for the template, joins the text between the holes and the holes' code.
+4. *Hygiene:* names in a template resolve in the module of the generator, not where the code is generated, so a
+   template may call the library's private helpers. The user's names enter only through the description (`s.ty`,
+   `f.name`, `meta::source(..)`), and those resolve where the user wrote them.
 
 ## Helper attributes
 
@@ -118,5 +119,39 @@ for it. Rules (each one is a compile error that labels the use and the declarati
    takes its payload directly (`short = 'v'`).
 5. Fields, variants and parameters take only helper attributes, no attributes of the language.
 
-The generator reads the checked values (planned with the execution of generators): `f.attr[arg]` is `none` without
-the attribute, else a record of its parameters.
+The generator reads the values: `f.attr[arg]` on the description of a struct, enum, field or variant is `none` without
+the attribute, else the *record* of its arguments, a struct `arg` with one field per parameter that the declaration
+declares too (`a.help`, `a.short`):
+
+```oof
+@implements(Parser)
+Code derive_parser(&Struct s) {
+    for f in &s.fields {
+        a := f.attr[arg] else { return meta::error(f.span, "every field of a parser needs `@arg(..)`") }
+        ..
+    }
+    ..
+}
+```
+
+The record's name is a name of the library like any other, so a local variable cannot take it (`arg := ..` is an
+error next to `attr(..) for Parser arg(..)`). `meta::error(span, message)` as the generator's result reports an error
+in the user's code: at `span` (of the type, a field or a variant), labelling the `@impl(..)`, and nothing is generated.
+
+## Expansion
+
+The compiler runs every generator once per `@impl(Trait)` that requests it, after compile-time evaluation and before
+type checking:
+
+1. It describes the requesting type as the user wrote it (`std.meta::Struct` or `Enum`: name, type with parameters,
+   fields or variants with their types, the helper attributes with their arguments) and calls the generator on the
+   [compile-time interpreter](globals.md#compile-time-evaluation). The generator runs sandboxed: no input or output
+   (also no `print`), no `extern` functions, `unsafe` code, threads or shared storage; at most 10 million steps and
+   256 MiB. A panic, the step limit or an attempt at input or output is an error at the `@impl(..)` that says why.
+2. The code it returns is added to the module of the requesting type. Its names resolve as the hygiene rule says;
+   then it is type-checked, checked for memory safety and reported like the user's code. An error in it, or a
+   runtime check of the report, is shown at the `@impl(..)` with the generated line as a note.
+3. Generators do not see each other's output and run once, so a generator's code can request only the compiler's
+   own `@impl(..)`.
+
+In the editor, hovering over the trait in `@impl(Trait)` shows the generated code (the *expansion view*).

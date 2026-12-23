@@ -4,30 +4,29 @@ use super::*;
 
 /// Wraps `body` into a generator-like function returning a `Code`.
 fn generator(body: &str) -> String {
-    format!("use std.meta::{{Code, Struct}}\nCode g(&Struct s) {{\n{body}\n}}\nu8 main() {{ 0 }}")
+    format!("use std.meta::{{Code, Struct}}\nuse std.meta\nCode g(&Struct s) {{\n{body}\n}}\nu8 main() {{ 0 }}")
 }
 
-/// The text of the one `Code::Template` the source builds. The text is written like the text of an f-string, so the
-/// HIR holds it as a format string, with braces doubled.
+/// The string literals of the checked bodies of the source, among them the parts of its templates, in order. A part is written
+/// like the text of an f-string, so the HIR holds it as a format string, with braces doubled.
 #[track_caller]
-fn template_text(src: &str) -> String {
+fn template_parts(src: &str) -> Vec<String> {
     let t = ok(src);
-    let found = t.bodies.values().flat_map(|b| &b.exprs).find_map(|e| match &e.kind {
-        ExprKind::Str(bytes) if bytes.contains(&b'$') || bytes.starts_with(b"\n") => {
-            Some(String::from_utf8_lossy(bytes).replace("{{", "{").replace("}}", "}"))
-        }
+    let texts = t.bodies.values().flat_map(|b| &b.exprs).filter_map(|e| match &e.kind {
+        ExprKind::Str(bytes) => Some(String::from_utf8_lossy(bytes).replace("{{", "{").replace("}}", "}")),
         _ => None,
     });
-    found.expect("the text of a template")
+    texts.collect()
 }
 
 #[test]
-fn templates_are_code_values_with_numbered_holes() {
-    let text = template_text(&generator("n := Code::Int(2)\ncode {\n    impl Count for $(Code::Name(s.name.copy())) { u32 count() => $n }\n}"));
-    assert_eq!(text, "\n    impl Count for $0 { u32 count() => $1 }\n");
+fn templates_are_code_spliced_from_parts_and_holes() {
+    let parts = template_parts(&generator("n := meta::int(2)\ncode {\n    impl Count for $(s.ty.copy()) { u32 count() => $n }\n}"));
+    let expected = ["\n    impl Count for ", " { u32 count() => ", " }\n"];
+    assert!(parts.windows(3).any(|w| w == expected), "{parts:?}");
     // members and statements are code too; a hole on its own line stands for any of them
-    ok(&generator("f := Code::Empty\ncode {\n    $f\n    u32 extra() => 1\n}"));
-    ok(&generator("v := Code::Name(\"x\".copy())\nw := Code::Name(\"y\".copy())\ncode {\n    $v := 1\n    $w += 2\n}"));
+    ok(&generator("f := Code::empty()\ncode {\n    $f\n    u32 extra() => 1\n}"));
+    ok(&generator("v := meta::ident(\"x\")\nw := meta::ident(\"y\")\ncode {\n    $v := 1\n    $w += 2\n}"));
     ok(&generator("Code c = code { u32 f() => 1 }\nc"));
 }
 

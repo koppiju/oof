@@ -90,7 +90,7 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@copy` | struct, enum | a copy type (*since 0.0.7*; before, the prefix `copy struct`) | [Structs](structs.md) |
 | `@linear` | struct, enum | a linear type: values must be consumed explicitly (*since 0.0.7*) | [Structs](structs.md#linear-structs) |
 | `@impl(Trait, ...)` | struct, enum (*since 0.0.7*) | the compiler implements the traits (`Clone`, `Fmt`, `Eq`, `Hash`, `Ord` *since 0.0.16*), a generator the traits it implements (*preview*) | [Traits](traits.md#compiler-implemented-traits) |
-| `@implements(Trait)` | free function | the function generates the impl of `Trait` for every type declared `@impl(Trait)` (*preview, 0.0.18: checked, not run yet*) | [Annotations in libraries](annotations.md#generators) |
+| `@implements(Trait)` | free function | the function generates the impl of `Trait` for every type declared `@impl(Trait)` (*preview, 0.0.18*), run at compile time | [Annotations in libraries](annotations.md#generators) |
 | `@name(..)` declared `attr(..) for Trait name(..)` | struct, enum, field, variant, method, parameter of a type declared `@impl(Trait)` | data for the generator of `Trait` (*preview, 0.0.18*) | [Annotations in libraries](annotations.md#helper-attributes) |
 | `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
 | `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |

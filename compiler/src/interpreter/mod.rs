@@ -178,3 +178,17 @@ pub fn evaluate(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Ho
         })
     })
 }
+
+/// [`evaluate`] for a function `def` that returns a growable array of `char`s (`[char]`): the bytes of the text,
+/// read from the interpreter's memory before the machine ends. Generators (D239) return their code this way.
+pub fn evaluate_text(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Host) -> Result<Vec<u8>, Stop> {
+    let config = Config { limits, ..Config::default() };
+    with_machine(checked, &config, host, |machine| {
+        let (value, _) = machine.call_nested(def, Vec::new(), None)?;
+        let ty = checked.mir.bodies[&def].local(RETURN_PLACE).ty;
+        let values::Val::Bytes(bytes) = value else {
+            return Err(Stop::Unsupported("a text result that is not a growable array".into()));
+        };
+        machine.text_in(&bytes, ty)
+    })
+}

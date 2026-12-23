@@ -2068,7 +2068,12 @@ fn templates() {
 /// D239: `attr(targets) for Trait name(params)` declares a helper attribute; `attr` stays an ordinary name elsewhere.
 #[test]
 fn attribute_declarations() {
-    let item = only_item("pub attr(field, struct, fn) for clap::Parser arg(?char short, [char] help,)");
+    // D239: the declaration also declares the record of the arguments, a struct named like the attribute
+    let mut module = m("pub attr(field, struct, fn) for clap::Parser arg(?char short, [char] help,)");
+    assert_eq!(module.items.len(), 2);
+    let ItemKind::Struct(record) = module.items.remove(1).kind else { panic!("the record of the arguments") };
+    assert_eq!(record.name.name, "arg");
+    let item = module.items.remove(0);
     assert!(item.is_pub);
     let ItemKind::Attr(a) = item.kind else { panic!("an attribute declaration") };
     let targets: Vec<&str> = a.targets.iter().map(|t| t.name.as_str()).collect();
@@ -2077,7 +2082,7 @@ fn attribute_declarations() {
     assert_eq!(a.name.name, "arg");
     let params: Vec<String> = a.params.iter().map(|p| format!("{} {}", ty_str(&p.ty), p.name.name)).collect();
     assert_eq!(params, ["?char short", "[char] help"]);
-    let ItemKind::Attr(a) = only_item("attr(param) for P hidden()").kind else { panic!() };
+    let ItemKind::Attr(a) = m("attr(param) for P hidden()").items.remove(0).kind else { panic!() };
     assert!(a.params.is_empty());
     assert!(matches!(only_item("u32 attr(u32 x) { x }").kind, ItemKind::Fn(_)));
     assert!(!module_errors("attr(field) P x()").is_empty(), "`for` is required");

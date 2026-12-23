@@ -1,0 +1,144 @@
+//! Expansion of library annotations (D239): generators run at compile time, their code joins the program.
+
+use std::path::PathBuf;
+
+use crate::datastructures::dependencies::Dependencies;
+use crate::datastructures::library::{LibraryFns, PreludeModules};
+use crate::driver::{FrontEnd, front_end};
+use crate::passes::resolver::Overlay;
+use crate::utils::diag::{Diag, Severity};
+
+/// A library module `describe` with the trait `Describe`, its generator, a private helper the generated code calls
+/// and a helper attribute.
+const LIBRARY: &str = r#"use std.meta::{ Code, Struct }
+use std.io
+use std.meta
+pub trait Describe { [char] describe(&Self x) }
+/// private: the generated code reaches it because its names resolve in this module
+[char] join([]char a, []char b) { f"{a} {b}" }
+@implements(Describe)
+Code derive_describe(&Struct s) {
+    mut Code parts = Code::empty()
+    for f in &s.fields {
+        a := f.attr[label] else { return meta::error(f.span, "every field needs `@label(..)`") }
+        parts = code {
+            $parts
+            if true {
+                v := x.$(f.name.copy())
+                title := $(meta::text(&a.text))
+                out = join(&out, f"{title}={v}")
+            }
+        }
+    }
+    code {
+        impl Describe for $(s.ty.copy()) {
+            [char] describe(&Self x) {
+                mut [char] out = $(meta::text(&s.name))
+                $parts
+                out
+            }
+        }
+    }
+}
+pub attr(field) for Describe label([char] text)
+"#;
+
+/// The front end of the program `main` (the module `src.main`) with the library module `describe` next to it.
+fn front(main: &str, library: &str) -> FrontEnd {
+    let dir = PathBuf::from("/oof-expand-tests");
+    let mut sources = Overlay::default();
+    sources.set(dir.join("main.oof"), main.to_string());
+    sources.set(dir.join("describe.oof"), library.to_string());
+    front_end(&dir.join("main.oof"), &Dependencies::default(), &sources, LibraryFns::Reached, PreludeModules::Used)
+}
+
+/// The errors of `f`.
+fn errors(f: &FrontEnd) -> Vec<&Diag> {
+    f.diags.iter().filter(|d| d.severity == Severity::Error).collect()
+}
+
+/// The text of the source of the module of `d` at its primary location.
+fn located<'f>(f: &'f FrontEnd, d: &Diag) -> &'f str {
+    &f.program.module(d.module).source[d.span.lo..d.span.hi]
+}
+
+const POINT: &str = r#"use .describe::{ Describe }
+@impl(Describe)
+struct Point(@label("x axis") i64 x, @label(text = "y axis") i64 y)
+u8 main() {
+    p := Point(3, 4)
+    s := Point::describe(&p)
+    0
+}
+"#;
+
+#[test]
+fn generated_impls_join_the_program() {
+    let f = front(POINT, LIBRARY);
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+    let x = &f.program.expansions;
+    assert_eq!(x.list.len(), 1);
+    let e = &x.list[0];
+    assert_eq!((e.trait_name.as_str(), e.type_name.as_str(), e.generator.as_str()), ("Describe", "Point", "derive_describe"));
+    let main = f.program.module_named("src.main").unwrap();
+    let source = &f.program.module(main).source;
+    let generated = &source[e.region.lo..e.region.hi];
+    assert!(generated.contains("impl Describe for Point"), "{generated}");
+    assert!(generated.contains("title := \"x axis\""), "{generated}");
+    // the user's type resolves in the user's module, the rest in the generator's (the private `join`)
+    let point = e.region.lo + generated.find("Point").unwrap();
+    assert_eq!(x.scope_at(main, crate::datastructures::span::Span::new(point, point + 5)), main);
+    let join = e.region.lo + generated.find("join").unwrap();
+    let library = f.program.module_named("src.describe").unwrap();
+    assert_eq!(x.scope_at(main, crate::datastructures::span::Span::new(join, join + 4)), library);
+}
+
+#[test]
+fn programs_without_requests_are_not_expanded() {
+    let f = front("use .describe::{ Describe }\nu8 main() { 0 }\n", LIBRARY);
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+    assert!(f.program.expansions.is_empty());
+}
+
+#[test]
+fn generators_report_errors_at_the_users_code() {
+    let main = "use .describe::{ Describe }\n@impl(Describe)\nstruct Point(@label(\"x\") i64 x, i64 y)\nu8 main() { 0 }\n";
+    let f = front(main, LIBRARY);
+    let e = errors(&f);
+    assert_eq!(e[0].msg, "every field needs `@label(..)`");
+    assert_eq!(located(&f, e[0]), "y");
+    assert_eq!(e[0].labels[0].msg, "`derive_describe` reports this for `@impl(Describe)`");
+}
+
+#[test]
+fn errors_in_generated_code_are_shown_at_the_request() {
+    let library = LIBRARY.replace("out = join(&out, f\"{title}={v}\")", "out = join(&out, v)");
+    let f = front(POINT, &library);
+    let e = errors(&f);
+    assert!(!e.is_empty());
+    assert_eq!(located(&f, e[0]), "Describe");
+    assert!(e[0].notes[0].starts_with("in the code `derive_describe` generated for `@impl(Describe)` on `Point`:"));
+    assert!(e[0].notes[0].contains("out = join(&out, v)"), "{:?}", e[0].notes);
+}
+
+/// The first error of the program `POINT` with the generator's body replaced by `body`.
+fn failure(body: &str) -> Diag {
+    let start = LIBRARY.find("    mut Code parts").unwrap();
+    let end = LIBRARY.find("pub attr").unwrap();
+    let library = format!("{}{body}\n}}\n{}", &LIBRARY[..start], &LIBRARY[end..]);
+    let f = front(POINT, &library);
+    let e = errors(&f)[0].clone();
+    assert_eq!(located(&f, &e), "Describe");
+    assert_eq!(e.msg, "the generator `derive_describe` of `Describe` failed for `Point`");
+    e
+}
+
+#[test]
+fn generators_that_fail_are_reported_with_why() {
+    let panicked = failure("    n := s.fields[7].index\n    meta::int(n as i64)");
+    assert!(panicked.notes.iter().any(|n| n.starts_with("the generator panicked:")), "{:?}", panicked.notes);
+    let endless = failure("    mut u64 n = 0\n    while true { n += 1 }\n    Code::empty()");
+    assert!(endless.notes.iter().any(|n| n.contains("steps")), "{:?}", endless.notes);
+    let printing = failure("    io::println(\"hello\")\n    Code::empty()").notes.join("\n");
+    assert!(printing.contains("generators have no input and output"), "{printing}");
+}

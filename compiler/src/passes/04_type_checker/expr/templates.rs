@@ -1,8 +1,8 @@
 //! Templates `code { .. $(e) .. }` of generators (D239, `docs/language-reference/src/items/annotations.md#templates`).
 //!
 //! A template is checked where the library is compiled: its content must be code with the holes in place
-//! (`parser::template_syntax`), and each hole a `std.meta::Code`. Its value is `Code::Template(text, holes)`: the
-//! content with the holes numbered `$0`, `$1`, .. and the values of the holes, which the expansion splices in.
+//! (`parser::template_syntax`), and each hole a `std.meta::Code`. Its value is the call
+//! `std.meta::splice(parts, holes)`: the text of the content between the holes, and the holes' codes in between.
 
 use super::Expect;
 use crate::datastructures::ir::ast;
@@ -26,7 +26,7 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let Some(variant) = self.template_variant() else {
+        let Some(splice) = self.meta_splice() else {
             let d = self
                 .err(span, "a template needs `std.meta`")
                 .note("the value of `code { .. }` is a `std.meta::Code`, the code a generator returns")
@@ -51,31 +51,33 @@ impl<'p> Checker<'p> {
             );
             self.emit(d);
         }
-        let text = numbered_text(source, content, &hole_spans);
-        let arg = |kind| ast::Arg { name: None, value: ast::Expr { id: origin, kind, span } };
-        let elems = holes.iter().map(|h| h.expr.clone()).collect();
-        let text = ast::ExprKind::FStr(vec![ast::FStrPart::Text(text.into_bytes())]);
-        let args = [arg(text), arg(ast::ExprKind::List(elems))];
-        self.call_variant(variant, "Template", vec![], &args, ex, span, origin)
+        let expr = |kind| ast::Expr { id: origin, kind, span };
+        let parts = text_parts(source, content, &hole_spans);
+        let parts = parts.into_iter().map(|p| expr(ast::ExprKind::Lit(ast::Lit::Str(p.into_bytes())))).collect();
+        let holes = holes.iter().map(|h| h.expr.clone()).collect();
+        let args = [ast::ExprKind::List(parts), ast::ExprKind::List(holes)].map(|kind| ast::Arg { name: None, value: expr(kind) });
+        self.call_fns("splice", &[splice], &[], &args, ex, span, origin)
     }
 
-    /// The variant `std.meta::Code::Template`, if the program loads `std.meta`.
-    fn template_variant(&self) -> Option<DefId> {
+    /// The function `std.meta::splice`, if the program loads `std.meta`.
+    fn meta_splice(&self) -> Option<DefId> {
         let meta = self.program.module_named(META)?;
-        let Some(Binding::Def(code)) = self.program.module(meta).names.get("Code") else { return None };
-        self.program.children(*code).iter().copied().find(|v| self.program.def(*v).name == "Template")
+        match self.program.module(meta).names.get("splice") {
+            Some(Binding::Fns(fs)) => fs.first().copied(),
+            Some(Binding::Def(d)) => Some(*d),
+            _ => None,
+        }
     }
 }
 
-/// The content of a template with its holes numbered: `impl Fmt for $0 { .. }`.
-fn numbered_text(source: &str, content: Span, holes: &[Span]) -> String {
-    let mut text = String::new();
+/// The text of a template's content between its holes: one part more than holes (`impl Fmt for `, ` { .. }`).
+fn text_parts(source: &str, content: Span, holes: &[Span]) -> Vec<String> {
+    let mut parts = Vec::new();
     let mut at = content.lo;
-    for (i, h) in holes.iter().enumerate() {
-        text.push_str(&source[at..h.lo]);
-        text.push_str(&format!("${i}"));
+    for h in holes {
+        parts.push(source[at..h.lo].to_string());
         at = h.hi;
     }
-    text.push_str(&source[at..content.hi]);
-    text
+    parts.push(source[at..content.hi].to_string());
+    parts
 }

@@ -2,6 +2,7 @@
 //! (`docs/language-reference/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
 
 mod assume;
+mod attr_reads;
 mod bare_variants;
 mod blocks;
 mod calls;

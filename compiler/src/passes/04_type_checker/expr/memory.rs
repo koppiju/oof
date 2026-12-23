@@ -526,6 +526,9 @@ impl<'p> Checker<'p> {
             let mutable = self.expects_mut_slice(ex);
             return self.check_slice(mutable, base, lo.as_deref(), hi.as_deref(), *inclusive, span, origin);
         }
+        if let Some(read) = self.check_attr_read(base, index, ex, span, origin) {
+            return read;
+        }
         // `max[u32]`: an instance of a generic function, not an index
         if let Some((path, type_args)) = self.bracket_type_args(base, index) {
             return self.check_path_expr(&path, &type_args, ex, span, origin);
