@@ -60,10 +60,12 @@ static int64_t oofsal_fail(void) {
 /* Copies the path `p`/`len` into `buf` (`PATH_MAX` bytes) with a terminating zero; false if it does not fit or
  * contains a zero byte. */
 static int oofsal_path(char *buf, const char *p, size_t len) {
-    if (len >= PATH_MAX || memchr(p, 0, len)) {
+    if (len >= PATH_MAX || (len && memchr(p, 0, len))) { /* an empty slice may have no address */
         return 0;
     }
-    memcpy(buf, p, len);
+    if (len) {
+        memcpy(buf, p, len);
+    }
     buf[len] = 0;
     return 1;
 }
@@ -505,7 +507,8 @@ const char *oofsal_arg(size_t i, size_t *len) {
 /* The value of the environment variable `name`, or NULL; its length in `*len`. */
 const char *oofsal_var(const char *name, size_t name_len, size_t *len) {
     char buf[256];
-    if (name_len >= sizeof buf || memchr(name, 0, name_len) || memchr(name, '=', name_len)) {
+    /* an empty name has no variable (and an empty slice may have no address, which memchr must not be given) */
+    if (name_len == 0 || name_len >= sizeof buf || memchr(name, 0, name_len) || memchr(name, '=', name_len)) {
         return NULL;
     }
     memcpy(buf, name, name_len);

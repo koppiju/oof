@@ -475,6 +475,31 @@ fn assert_leak_free(files: &[PathBuf]) {
     }
 }
 
+/// The runtime's edge cases are free of undefined behavior: empty slices, which may have no address, passed to the
+/// runtime (`runtime_empty_slices`, and the empty writes of `liboof_rt_text` to the C runtime's text buffers), and
+/// allocations too large for the memory (`heap_out_of_memory`; AddressSanitizer's allocator returns no block for
+/// them, as the C library's does, instead of stopping the program). Built with AddressSanitizer and
+/// UndefinedBehaviorSanitizer in both modes, they run without reports. Skipped if the C compiler cannot build with
+/// them.
+#[test]
+fn runtime_edge_cases_are_sanitizer_clean() {
+    let names = ["runtime_empty_slices", "liboof_rt_text", "heap_out_of_memory"];
+    let files = run_programs_where(|p, _| p.file_stem().is_some_and(|s| names.contains(&s.to_string_lossy().as_ref())));
+    assert_eq!(files.len(), names.len(), "the programs {names:?} must exist");
+    let env = [("ASAN_OPTIONS", ASAN_RUN_OPTIONS)];
+    let flags = "-fsanitize=address,undefined -fno-sanitize-recover=undefined -g";
+    // a report reads `ERROR: AddressSanitizer: ..` or `SUMMARY: UndefinedBehaviorSanitizer: ..`; the warning about the
+    // failed allocation names the sanitizer without the colon
+    if let Some(failures) = sanitized_failures(&files, flags, "Sanitizer:", &[], &env) {
+        assert!(failures.is_empty(), "undefined behavior or failures:\n{}", failures.join("\n"));
+    }
+}
+
+/// The options of AddressSanitizer for the runs of the programs: an allocation too large for the memory fails as
+/// it does without the sanitizer (`heap_out_of_memory` tests that failure), and leaks are not reported (programs
+/// may keep raw blocks on purpose; the leak tests above turn the detection on).
+const ASAN_RUN_OPTIONS: &str = "allocator_may_return_null=1:detect_leaks=0";
+
 /// The programs that manage raw memory themselves (`//@ run` programs calling `malloc` or using `cix.mem`) stay
 /// inside their allocations: built with AddressSanitizer (`OOFC_CFLAGS=-fsanitize=address`) in both modes, they run
 /// without reports. This checks that `sizeof` covers the C type the backend emits (`sizeof_layouts.oof`) and that the
@@ -483,8 +508,7 @@ fn assert_leak_free(files: &[PathBuf]) {
 #[test]
 fn raw_memory_programs_are_asan_clean() {
     let files = run_programs_where(|_, src| src.contains("malloc(") || src.contains("use cix.mem"));
-    // leak detection is off: programs may keep raw blocks on purpose (macOS has no LeakSanitizer anyway)
-    let env = [("ASAN_OPTIONS", "detect_leaks=0")];
+    let env = [("ASAN_OPTIONS", ASAN_RUN_OPTIONS)];
     if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "AddressSanitizer", &[], &env) {
         assert!(failures.is_empty(), "memory errors or failures:\n{}", failures.join("\n"));
     }

@@ -50,6 +50,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   argument of the call and its address is never taken) writes the result straight into that local, and a function
   builds its aggregate result in the address it returns it through: the copies of the result after the call and at
   the `return` are gone.
+- The C runtime gives no empty slice, which may have no address, to `memcpy` or `memchr` (empty text writes, an
+  empty path or variable name, an empty `leave` sequence of the raw terminal): the calls were undefined behavior
+  even for no bytes. A test builds the runtime's edge cases with AddressSanitizer and UndefinedBehaviorSanitizer.
 - The runtime in oof is the default (D-2026-12-22j, 0.0.21 preview): every program links the runtime library for
   text buffers and the integer, `bool`, `char` and string formats; `OOFC_RUNTIME=c` selects the C runtime's
   versions instead, kept for one release as the oracle.

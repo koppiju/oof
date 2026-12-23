@@ -1,0 +1,18 @@
+//@ run
+// Empty slices passed to the runtime, which may have no address: an empty variable name, an empty path and empty
+// text writes. The runtime copies and searches no bytes of them (the AddressSanitizer and UndefinedBehaviorSanitizer
+// run of the program tests checks this).
+use std.env
+use std.fs::{ File, Path }
+use std.io
+
+u8 main() {
+    empty := new [char]
+    if some(_) = env::var(empty) { io::println("a variable without a name") } else { io::println("no variable") }
+    if Err(_) = File::open(empty as Path) { io::println("no file") } else { io::println("a file without a name") }
+    mut text := new [char]
+    text.push('a')
+    s := f"{empty}{text}{empty}".to_str()
+    io::println(f"[{s}]")
+    0
+}

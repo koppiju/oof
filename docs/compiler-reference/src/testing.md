@@ -59,4 +59,13 @@ found by ThreadSanitizer instead, in two runs:
 
 The runtime's own C tests run under ThreadSanitizer as part of `cargo test --test runtime`.
 
+## AddressSanitizer and UndefinedBehaviorSanitizer
+
+Several tests of `tests/programs.rs` build programs with AddressSanitizer: the leak tests of f-string temporaries
+and optional operators, the programs that manage raw memory, and `runtime_edge_cases_are_sanitizer_clean`, which
+also adds UndefinedBehaviorSanitizer (`-fno-sanitize-recover=undefined`, so a report stops the run) for the runtime's
+edge cases: empty slices, which may have no address, passed to the runtime, and allocations too large for the
+memory. The runs other than the leak tests use `ASAN_OPTIONS=allocator_may_return_null=1:detect_leaks=0`: a failed
+allocation then returns no block, as without the sanitizer, so that `heap_out_of_memory` sees the failure it tests.
+
 Set `TMPDIR` for long runs if `/tmp` is small: the programs run in scratch directories there.

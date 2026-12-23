@@ -2013,7 +2013,9 @@ void oofrt_c_text_free(void *text) {
 
 void oofrt_c_text_write(void *text, const char *bytes, size_t len) {
     oofrt_text *t = text;
-    if (t->failed) {
+    /* nothing to write: an empty text has no data yet and an empty slice may have no address, which memcpy must not
+       be given even for no bytes */
+    if (t->failed || len == 0) {
         return;
     }
     if (t->len + len > t->cap) {
@@ -2553,7 +2555,9 @@ int64_t oofrt_term_enter_raw(const uint8_t *leave, size_t len) {
     raw.c_cflag |= CS8;
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
-    memcpy(oofrt_term_leave, leave, len);
+    if (len) { /* an empty slice may have no address */
+        memcpy(oofrt_term_leave, leave, len);
+    }
     oofrt_term_leave_len = len;
     if (!oofrt_term_at_exit) {
         oofrt_term_at_exit = atexit(oofrt_term_restore_at_exit) == 0;
