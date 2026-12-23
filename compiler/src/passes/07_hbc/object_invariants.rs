@@ -108,6 +108,21 @@
 //! through members and objects destroyed meanwhile (`State::hung_at_start`). The second form covers a structure
 //! that is popped and destroyed in one window (an inlined `pop_front` before the end of the list's scope).
 //!
+//! # Frame exits
+//!
+//! A destruction check at an exit of a function — the last destruction group before the `return`, followed only by
+//! the ends of storage — is also proven by the types alone ([`exits`]), whatever the invariants say: if no link
+//! held outside the frame can point into a type of the destroyed values. Outside the frame are the values the
+//! parameters and the result reach, and what may outlive any frame (globals, other threads, raw pointers, code the
+//! compiler does not see: [`scan::escaping`]); every type they mention is closed under ownership, so a link stored
+//! anywhere below them has a link type they mention, and its target type says which root types it may point into
+//! (`TypeRel::containers`). The heap objects destroyed must also be of types no value from outside mentions: they
+//! were made in this frame, not handed in (by a parameter, from a global) with links to them left behind. Every
+//! other holder of a link is destroyed with the group or is a variable of the frame that holds no object any more
+//! and is not read again. A function that starts a task is left out (the task may link into its variables until
+//! the join). This proves the structures a function builds in growable arrays of
+//! owners and destroys at its end, where no candidate bounds the links between the elements.
+//!
 //! # Ownership checks
 //!
 //! The window check also judges the ownership checks that [`infer`] is asked about (those the ownership analysis,
@@ -128,6 +143,7 @@
 //! which [`Candidates::disturbs`] holds; while it does, the invariants are true of every object the body names.
 
 mod callers;
+mod exits;
 mod index;
 mod lower;
 mod scan;
@@ -2134,6 +2150,15 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownershi
             solved = other;
         }
     }
+    // the checks at the exits of functions that keep the types of the destroyed values to themselves (proven by
+    // the types alone, whichever solution was taken)
+    let proven = &mut solved.proven;
+    for (id, premises) in timing::time("frame exits", || exits::prove(rel, bodies)) {
+        if !proven.destructions.iter().any(|(p, _)| *p == id) {
+            proven.gaps.remove(&id);
+            proven.destructions.push((id, premises));
+        }
+    }
     if trace {
         eprintln!("object invariants: {} rounds, {:?}", solved.rounds, started.elapsed());
     }
@@ -2723,6 +2748,12 @@ fn entries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<De
 /// every `pub` function) by direct calls and destructor runs, every function that may be called through a pointer,
 /// and what those reach. `None` if there is
 /// no `main` (a library that is checked without its users: every function may be called).
+/// The destruction checks that the types of the frames prove at function exits ([`exits`]), by themselves.
+#[cfg(test)]
+pub(crate) fn frame_exit_proofs(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<InstrId> {
+    exits::prove(rel, bodies).into_iter().map(|(id, _)| id).collect()
+}
+
 fn running(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
     // (a `pub` function may be called by code that is not there yet, so it takes part although nothing calls it;
     // the destructors among the entries are reached by the destructions that run them anyway)

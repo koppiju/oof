@@ -173,6 +173,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   it is isolated (check `T`). A doubly linked list, an LRU cache or a tree with parent links beside an unrelated
   `thread::spawn` is back at zero lifetime checks (eight structure programs: 74 checks and 73 counting operations
   fewer), and a list moved into a task needs none either. A list a task reads by link keeps its checks.
+- Structures destroyed where they were built (preview): a destruction at the end of a function is proven by the
+  types alone if nothing outside the function's frame — what its parameters and result reach, globals, values
+  other threads reach, raw pointers, foreign code — can hold a link into a type of the destroyed values. A text
+  adventure whose rooms link to each other and to the player in a growable array of `main` is at zero lifetime
+  checks and zero counting operations, and the LRU cache benchmark loses its check at the end of `main` (corpus:
+  68 lifetime checks and 53 counting operations fewer). A function that receives a value that can link into the
+  structure, or that starts a task, keeps the check.
 - Sums kept through updates (*since 0.2.8, preview*): `x += e` and `x -= e` (by a constant or by a value the update
   leaves unchanged) keep the equations about sums and differences of the old `x`, restated for the new one (Hoare's
   assignment rule), through joins and loops. The textbook invariants `while left > 0 ensure issued + left == count {

@@ -415,14 +415,15 @@ fn compared_addresses_do_not_escape() {
 }
 
 /// The other side of D163: a compared raw pointer that is also dereferenced can recreate the link, which `keep`
-/// stores in `h`, so the checks on `n` stay.
+/// stores in `h`, so the check of the overwrite of `n` stays. (The one at the end of `main` is proven by the types
+/// of its frame: `h` dies with `n`.)
 #[test]
 fn compared_addresses_that_are_dereferenced_escape() {
     let o = run("struct Node(u32 v)\nstruct Holder(?&Node link)\n\
          u0 keep(&mut Holder h, &Node n) {\n p := &*n as #Node\n if p == &*n as #Node { unsafe { h.link = some(&*p) } }\n}\n\
          u8 main() {\n mut h := Holder(none)\n mut n := new Node(7)\n keep(&mut h, &*n)\n n = new Node(8)\n 0\n}");
     let v = o.verdicts("main", RtKind::LifetimeCheck);
-    assert!(!v.is_empty() && v.iter().all(|v| *v != Verdict::Proven), "{v:?}");
+    assert!(v.iter().any(|v| *v != Verdict::Proven), "{v:?}");
 }
 
 /// A link converted to a raw pointer for a `@noescape` foreign function does not escape, also through a second
@@ -497,7 +498,8 @@ fn addresses_passed_to_atomic_accesses_do_not_escape() {
          u8 main() {\n mut c := new Cell(7)\n bump(&*c)\n c = new Cell(8)\n 0\n}",
     );
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
-    // a pointer that is also dereferenced can recreate the link, which `bump` stores in `h`
+    // a pointer that is also dereferenced can recreate the link, which `bump` stores in `h`: the check of the
+    // overwrite stays
     let o = run(
         "use cix.atomic\nuse cix.atomic::{Ordering}\nstruct Cell(u32 v)\nstruct Holder(?&u32 link)\n\
          u0 bump(&mut Holder h, &Cell c) {\n p := &c.v as #u32\n unsafe { discard atomic::load(p, Ordering::SeqCst)\n \
@@ -505,7 +507,7 @@ fn addresses_passed_to_atomic_accesses_do_not_escape() {
          u8 main() {\n mut h := Holder(none)\n mut c := new Cell(7)\n bump(&mut h, &*c)\n c = new Cell(8)\n 0\n}",
     );
     let v = o.verdicts("main", RtKind::LifetimeCheck);
-    assert!(!v.is_empty() && v.iter().all(|v| *v != Verdict::Proven), "{v:?}");
+    assert!(v.iter().any(|v| *v != Verdict::Proven), "{v:?}");
 }
 
 #[test]

@@ -622,6 +622,16 @@ may reach. Nothing is generated for an invariant: a proven check is removed toge
 read, and a program behaves the same with and without the inference (`--no-object-invariants` turns it off, for
 measuring).
 
+**Destroyed where they were built** (*preview*). A structure that a function builds in variables of its own and
+destroys at its end needs no invariant: its check is proven by the types alone if nothing outside the function's
+frame can hold a link into what it destroys. Outside are the values the parameters and the result reach, globals,
+values other threads may reach, raw pointers and calls of foreign code, together with every type they mention; if
+none of their link types may point into a type of the destroyed values, and no destroyed object is of a type they
+mention (so it was made by the function and not handed in, with links to it left behind), every link into them is
+held by the values destroyed with them. The rooms of a text adventure, linked to each other and to the player, kept in a growable
+array in `main` and destroyed at its end, are an example; a function that receives a value that can link into the
+rooms, or that starts a task, keeps the check.
+
 ## Failure
 
 A failed check panics. The panic message names the check's identifier from the instrumentation report, its source

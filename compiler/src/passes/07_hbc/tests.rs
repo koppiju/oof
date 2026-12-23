@@ -106,6 +106,13 @@ fn run_unmonomorphized(src: &str) -> Out {
 }
 
 fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out {
+    let (program, typed, mut mir) = build_mir(src, monomorphize);
+    let hbc = super::run(&program, &typed, &mut mir, settings);
+    Out { program, typed, mir, hbc }
+}
+
+/// Compiles `src` to MIR, fully instrumented, as hybrid borrow checking receives it.
+fn build_mir(src: &str, monomorphize: bool) -> (Program, Typed, MirOutput) {
     let mut diags = Diags::default();
     let mut program = load_source(&with_thread_import(src), &mut diags);
     let mut typed = check_program(&program, &mut diags);
@@ -118,13 +125,12 @@ fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out
     }
     let lift_errors = mir_build::lift(&mut program, &mut typed);
     assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
-    let mut mir = mir_build::build(&program, &typed);
+    let mir = mir_build::build(&program, &typed);
     assert!(mir.diags.is_empty(), "MIR errors: {:#?}", mir.diags);
     let purity = crate::passes::report::capabilities::purity::check(&program, &typed, &mir.bodies);
     assert!(purity.diags.is_empty(), "purity errors: {:#?}", purity.diags);
     typed.pure_fns = purity.pure;
-    let hbc = super::run(&program, &typed, &mut mir, settings);
-    Out { program, typed, mir, hbc }
+    (program, typed, mir)
 }
 
 impl Out {

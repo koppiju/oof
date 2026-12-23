@@ -1017,3 +1017,126 @@ fn a_link_taken_in_one_piece_is_of_unknown_origin_in_the_next() {
     let o = run(&pools(&op, "op(&mut *a, &mut *b, 2, 0)\ndrop_cell(&mut *a)"));
     assert!(checks(&o, "drop_cell") >= 1, "a spare leaf of `b` links to the cell that `a` drops");
 }
+
+/// Rooms owned by a growable array in a variable of `FUNC` (`main` if it has no parameters), linked to each other,
+/// and a player who walks through them, takes an item and drops it through the link to the room it is in (the
+/// links into the rooms are left to the object invariants); `BODY` and `TAIL` complete `FUNC`.
+fn rooms(params: &str, body: &str, tail: &str) -> String {
+    let func = if params.is_empty() { "u8 main()".to_string() } else { format!("u0 build({params})") };
+    let main = if params.is_empty() { "" } else { "u8 main() {\n    mut h := Hold(none)\n    build(&mut h)\n    0\n}\n" };
+    format!(
+        "struct Item(i64 w)
+struct Room(i64 id, ?&mut Room north, ?&mut Room south, [*Item] items)
+struct Player(&mut Room here, [*Item] bag)
+struct Hold(?&mut Room at)
+u0 connect(&mut Room a, &mut Room b) {{
+    a.north = some(b)
+    b.south = some(a)
+}}
+impl Player {{
+    u0 mut.go() {{
+        if some(n) = this.here.north {{ this.here = n }}
+    }}
+    u0 mut.take() {{
+        if some(it) = this.here.items.pop() {{ this.bag.push(it) }}
+    }}
+    u0 mut.put() {{
+        if some(it) = this.bag.pop() {{ this.here.items.push(it) }}
+    }}
+}}
+{func} {{
+    {body}
+    mut rooms := new [*mut Room]
+    for i in 0..3 {{ rooms.push(new Room(i, none, none, new [*Item])) }}
+    rooms[1].items.push(new Item(3))
+    connect(&mut *rooms[0], &mut *rooms[1])
+    connect(&mut *rooms[1], &mut *rooms[2])
+    mut p := Player(&mut *rooms[0], new [*Item])
+    p.go()
+    p.take()
+    p.go()
+    p.put()
+    {tail}
+    {ret}
+}}
+{main}"
+,
+        ret = if params.is_empty() { "0" } else { "" }
+    )
+}
+
+/// A structure destroyed at the end of the function that built it, which hands none of its types out: every link
+/// into it is held by what is destroyed with it (module documentation, "Frame exits").
+#[test]
+fn a_structure_destroyed_where_it_was_built_needs_no_check() {
+    assert_eq!(checks(&run(&rooms("", "", "")), "main"), 0);
+    // (without the rule, nothing bounds the links into the rooms of an array in a variable)
+    assert_eq!(checks(&without_invariants(&rooms("", "", "")), "main"), 1);
+}
+
+/// A parameter whose type can hold a link into the rooms keeps the check: the caller's `Hold` may point into them.
+#[test]
+fn a_parameter_that_can_link_into_the_structure_keeps_the_check() {
+    let o = run(&rooms("&mut Hold h", "", "h.at = some(&mut *rooms[0])"));
+    assert_eq!(checks(&o, "build"), 1);
+}
+
+/// Only the exit of the function is judged by the types: a structure destroyed earlier, while a variable that can
+/// link into it lives on, keeps its check.
+#[test]
+fn a_structure_destroyed_before_the_exit_keeps_the_check() {
+    let o = run(&rooms("", "mut h := Hold(none)\n{", "h.at = some(&mut *rooms[0])\n}\nh.at = none"));
+    assert_eq!(checks(&o, "main"), 1);
+}
+
+/// A function that starts a task is left out: the task may link into its variables until the join.
+#[test]
+fn a_function_that_starts_a_task_keeps_the_check() {
+    let o = run(&format!("use std.thread\n{}", rooms("", "", "t := thread::spawn { 1 }\ndiscard t->join()")));
+    assert_eq!(checks(&o, "main"), 1);
+}
+
+/// The destruction checks of `f` that the types of the frames prove at its exits, by themselves (without the
+/// premises the other analyses add).
+fn frame_exit_proofs(src: &str, f: &str) -> usize {
+    let (program, typed, mir) = build_mir(src, true);
+    let tcx = TyCx::new(&program, &typed);
+    let rel = TypeRel::new(&tcx);
+    let is_f = |d: &DefId| program.def(*d).name == f && program.def(*d).module == program.root;
+    super::super::object_invariants::frame_exit_proofs(&rel, &mir.bodies).iter().filter(|id| is_f(&id.item)).count()
+}
+
+/// A task that is given a value links to what that value links to, also when the value is moved into it: a holder
+/// of a link to a local of the frame that is moved into a task keeps the exit check of the local, and so does a
+/// holder of a link to an element of an array of the frame (the task may still read it after the return).
+#[test]
+fn a_value_moved_into_a_task_keeps_what_it_links_to_checked() {
+    let go = |hold: &str, body: &str| {
+        format!(
+            "use std.thread\nstruct Room(i64 id)\nstruct {hold}\n\
+             Future[i64] go(*mut Hold h) {{\n thread::spawn {{\n hh := h\n mut i64 s = 0\n {body}\n s\n }}\n}}\n"
+        )
+    };
+    let main = "u8 main() {\n f := build()\n discard f->join()\n 0\n}";
+    let sync_local = go("Hold(?&sync Room at)", "if some(r) = hh.at { lock r as v { s += v.id } }")
+        + "Future[i64] build() {\n sync Room r = Room(4)\n h := new Hold(none)\n h.at = some(&r)\n go(h)\n}\n"
+        + main;
+    assert_eq!(frame_exit_proofs(&sync_local, "build"), 0);
+    let element = go("Hold(?&Room at)", "if some(r) = hh.at { s += r.id }")
+        + "Future[i64] build() {\n mut rooms := new [*mut Room]\n rooms.push(new Room(4))\n h := new Hold(none)\n\
+           h.at = some(&*rooms[0])\n go(h)\n}\n"
+        + main;
+    assert_eq!(frame_exit_proofs(&element, "build"), 0);
+    assert!(checks(&run(&element), "build") >= 1);
+}
+
+/// A structure that receives an object from a parameter keeps the check: the caller may still link into it
+/// (`h` in `main`), and nothing in this frame says otherwise.
+#[test]
+fn a_structure_holding_an_object_from_a_parameter_keeps_the_check() {
+    let o = run("struct Room(i64 id, ?&mut Room north)\n\
+         struct Hold(?&mut Room at)\n\
+         u0 keep(*mut Room r) {\n mut rooms := new [*mut Room]\n rooms.push(r)\n}\n\
+         u8 main() {\n r := new Room(1, none)\n mut h := Hold(none)\n h.at = some(&mut *r)\n keep(r)\n h.at = none\n 0\n}");
+    assert_eq!(checks(&o, "keep"), 1);
+}

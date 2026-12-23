@@ -11,7 +11,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::hbc::types::TypeRel;
+use crate::passes::hbc::types::{TySet, TypeRel};
 use crate::utils::fx_hash::FxHashMap;
 
 /// The types a value of type `t` mentions, through every type constructor (pointers included). Returns whether a
@@ -51,6 +51,7 @@ fn mentioned(rel: &TypeRel, t: TyId, seen: &mut BTreeSet<TyId>) -> bool {
         TyKind::Fn(f) => {
             f.params.iter().for_each(|x| visit(*x, seen));
             visit(f.ret, seen);
+            f.error_ty.iter().for_each(|x| visit(*x, seen));
         }
         TyKind::Param { .. } | TyKind::Error | TyKind::Ext { .. } => generic = true,
         _ => {}
@@ -110,6 +111,43 @@ fn shared_with_tasks(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet
         mentioned(rel, t, &mut seen);
     }
     seen
+}
+
+/// The types of the values that may live on after the function that made them returns without the function
+/// handing them out ([`window`], "frame exits"): what a global, another thread (shared with it or moved into it), a
+/// raw pointer or code the compiler does not see may hold, with all types they mention. All types in a program with generic code it does not know.
+pub(super) fn escaping(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
+    if unsupported(rel, bodies) {
+        return TySet::all();
+    }
+    let mut roots: BTreeSet<TyId> = rel.tcx.typed.statics.values().map(|(ty, _)| *ty).collect();
+    let raw_target = |t: &TyId| match rel.kind(*t) {
+        TyKind::Raw { target, .. } => Some(*target),
+        _ => None,
+    };
+    roots.extend(types(rel, bodies).iter().filter_map(raw_target));
+    for body in bodies.values() {
+        for bb in &body.blocks {
+            let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
+            // (what a task is given reaches the other thread, also when it is moved in: [`shared_with_tasks`]
+            // leaves such values out, since they change threads as a whole, but the objects they link to stay
+            // behind)
+            let hands_out = match callee {
+                Callee::Fn(f) => !bodies.contains_key(f),
+                Callee::Indirect(_) | Callee::Spawn(_) => true,
+                Callee::Intrinsic { .. } => false,
+            };
+            if hands_out {
+                let places = args.iter().filter_map(Operand::place).chain([destination]);
+                roots.extend(places.filter_map(|p| rel.place_ty(&body.locals, p)));
+            }
+        }
+    }
+    let mut set = shared_with_tasks(rel, bodies);
+    for t in roots {
+        mentioned(rel, t, &mut set);
+    }
+    TySet { all: false, set }
 }
 
 /// The locals of `body` whose values its task starts share with other threads: the arguments and the future of

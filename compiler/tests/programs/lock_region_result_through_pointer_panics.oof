@@ -1,5 +1,5 @@
 //@ panic: runtime check T0001 in main failed
-//@ report: 3 checks (1 isolation, 1 lifetime, 1 relocation)
+//@ report: 2 checks (1 isolation, 1 relocation)
 // As `lock_region_result_of_call_panics`, with the call through a function pointer.
 use std.io
 

@@ -1,5 +1,5 @@
 //@ panic: runtime check T0001 in main failed
-//@ report: 3 checks (1 isolation, 1 lifetime, 1 relocation)
+//@ report: 2 checks (1 isolation, 1 relocation)
 // `sync` storage that receives the result of a call is not followed: `first` links into the array `build` was
 // given, so the creation keeps its isolation check and the pushes onto the locked storage keep their relocation
 // check. The isolation check fails.
