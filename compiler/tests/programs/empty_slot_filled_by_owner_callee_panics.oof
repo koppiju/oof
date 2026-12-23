@@ -1,0 +1,36 @@
+//@ panic: L0002 in work failed: the object is destroyed or relocated while links to it still exist
+// `work` knows that `p.left` is `none`; then `fill` gets the owner of the very node `p` links to and fills
+// `left` in the object it owns. For a slot found through a link, the writes a callee makes in objects it owns
+// count as well (`hbc::facts`, memory seats), so the store through `p` keeps its lifetime check.
+use std.io
+
+struct Node(i64 v, ?*mut Node left)
+
+struct Keep(?&Node l)
+
+struct Shelf(?*mut Node item)
+
+*mut Node fill(*mut Node n, &mut Keep k) {
+    n.left = some(new Node(9, none))
+    if some(c) = &n.left { k.l = some(&*c) }
+    n
+}
+
+u0 work(&mut Node p, &mut Shelf s, &mut Keep k) {
+    if some(_h) = &p.left { return }
+    ?*mut Node it = s.item
+    if some(o) = it { s.item = some(fill(o, k)) }
+    p.left = some(new Node(2, none))
+}
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+u8 main() {
+    k := new Keep(none)
+    s := new Shelf(some(new Node(1, none)))
+    if some(x) = &mut s.item { work(&mut *x, &mut *s, &mut *k) }
+    io::println(peek(&*k))
+    0
+}

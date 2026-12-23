@@ -1,0 +1,34 @@
+//@ panic: L0002 in rebuild failed: the object is destroyed or relocated while links to it still exist
+// `rebuild` takes `n.left` and calls `touch`, which writes nothing itself but calls `refill`, which fills
+// `n.left` again: the field-write summary of a function includes what its callees write (`hbc::facts`), so the
+// store to `n.left` keeps its lifetime check.
+use std.io
+
+struct Node(i64 v, ?*mut Node left, ?&mut Node up)
+
+struct Keep(?&Node l)
+
+u0 refill(&mut Node n, &mut Keep k) {
+    n.left = some(new Node(9, none, none))
+    if some(c) = &n.left { k.l = some(&*c) }
+}
+
+u0 touch(&mut Node n, &mut Keep k) { refill(n, k) }
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+*mut Node rebuild(*mut Node n, &mut Keep k) {
+    ?*mut Node _old = n.left
+    touch(&mut *n, k)
+    n.left = some(new Node(2, none, none))
+    n
+}
+
+u8 main() {
+    k := new Keep(none)
+    n := rebuild(new Node(1, none, none), &mut *k)
+    io::println(peek(&*k) + n.v)
+    0
+}

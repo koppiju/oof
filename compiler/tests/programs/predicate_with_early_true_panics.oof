@@ -1,0 +1,30 @@
+//@ panic: L0001 in reset failed: the object is destroyed or relocated while links to it still exist
+// `empty_or` returns `true` on a path that has not looked at `*s`: it is no predicate on `*s` (a predicate holds
+// on every return, `hbc::facts`), so the store in `reset` keeps its lifetime check.
+use std.io
+
+struct Node(i64 v, ?*mut Node left)
+
+struct Keep(?&Node l)
+
+u1 empty_or(&?*mut Node s, u1 anyway) {
+    if anyway { return true }
+    if some(_x) = &*s { false } else { true }
+}
+
+u0 reset(&mut ?*mut Node slot, u1 anyway) {
+    if empty_or(&*slot, anyway) { *slot = some(new Node(2, none)) }
+}
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+u8 main() {
+    k := new Keep(none)
+    mut ?*mut Node n = some(new Node(1, none))
+    if some(x) = &n { k.l = some(&*x) }
+    reset(&mut n, k.l != none)
+    io::println(peek(&*k))
+    0
+}

@@ -1,0 +1,23 @@
+//@ compile-fail: overwriting `p.f` destroys the `Leaf` it holds, but `h` may still link into it and is used afterwards
+// `p` links the variable `x`; after `x.f` is filled directly, `p.f` is no longer `none` although nothing was
+// written through `p` (`hbc::facts`: a write to a local that a link points into ends the facts about places
+// found through links). The optimized analysis proves that the store through `p` destroys a linked `Leaf`;
+// keeping the stale fact would skip the check and let `h.l` dangle.
+use std.io
+
+struct Leaf(i64 v)
+struct S(?*mut Leaf f)
+struct H(?&Leaf l)
+
+u8 main() {
+    mut x := S(none)
+    mut h := H(none)
+    p := &mut x
+    if some(_q) = &p.f { io::println("some") } else {
+        x.f = some(new Leaf(1))
+        if some(q) = &x.f { h.l = some(&*q) }
+        p.f = some(new Leaf(2))
+    }
+    if some(q) = h.l { io::println(q.v) }
+    0
+}

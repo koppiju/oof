@@ -1,0 +1,28 @@
+//@ panic: L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// `o.inner.left` is `none` when `o` is made, but `m` links the `Inner` stored inline in the `Outer` and fills
+// `left` through it: a write to a part of an `Inner` changes a root of type `Outer`, which holds an `Inner`
+// inline (`hbc::facts`, root seats). The overwrite through `o` must therefore keep its lifetime check.
+use std.io
+
+struct Node(i64 v, ?*mut Node left)
+
+struct Inner(i64 w, ?*mut Node left)
+
+struct Outer(i64 v, Inner inner)
+
+struct Keep(?&Node l)
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+u8 main() {
+    k := new Keep(none)
+    o := new Outer(1, Inner(2, none))
+    &mut Inner m = &mut o.inner
+    m.left = some(new Node(9, none))
+    if some(c) = &m.left { k.l = some(&*c) }
+    o.inner.left = some(new Node(2, none))
+    io::println(peek(&*k) + o.v)
+    0
+}
