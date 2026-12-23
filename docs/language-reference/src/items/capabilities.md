@@ -391,6 +391,27 @@ usize read_header(&mut Reader r, []mut u8 buf) {   // proven: it only waits for 
 }
 ```
 
+**Loops that input ends** (*since 0.2.8, preview*). A loop that reads until its input says otherwise waits for input
+as well: a loop that is not proven otherwise, one of whose exits tests what a call that waits for input returns —
+the value itself, a side of a comparison, or the optional or result it matches, also after copies and `!`. The call
+may wait itself (a function declared `@halts(input)`) or through the functions it calls, if waiting is all that
+keeps them from being proven:
+
+```oof
+@halts(input)
+u32 count_lines() {                                 // proven once its inputs arrive
+    mut line := new [char]
+    mut n := 0u32
+    while io::stdin().read_line(&mut line) { n +|= 1 }
+    n
+}
+```
+
+Such a loop ends once its inputs arrive, which is the assumption `@halts(input)` makes of the waits themselves
+(here: that the input ends, or brings the value the loop waits for). A loop that a read merely happens in, whose
+exits test something else, is proven or not by its own measure. *Before 0.2.8* a function declared `@halts(input)`
+was checked only in programs that declared some function `@halts`; it is now checked in every program.
+
 `@halts(input)` is not a capability of function types: a `@halts fn` pointer never holds a function that waits for
 input. `halts = "all"` treats waits for input like `@halts(input)`. In the editor, hover over a function that halts
 only once its inputs arrive says why: the call of a `@halts(input)` function it makes, or the call of a function

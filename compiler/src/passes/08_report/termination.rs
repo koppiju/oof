@@ -15,7 +15,8 @@
 //!   that a function not proven may hold ([`locks`]). A foreign function is taken to return unless it is declared
 //!   `@diverges` or `@halts(input)`;
 //! - a call of a function declared `@halts(input)`: a wait for input, which counts only where a function must halt
-//!   in any case ([`Strictness`]).
+//!   in any case ([`Strictness`]); and a loop that is not proven otherwise but ends by what such a wait returns
+//!   ([`input_loops`]: `while console::read(&mut b)! > 0`, also through functions that only wait for input).
 //!
 //! A function *may not halt* if it has a site or calls (also: destroys with a destructor, starts as a task and
 //! waits for, runs at a thread's end: [`calls`]) a function that may not halt: the least fixpoint over the call
@@ -123,6 +124,9 @@ pub(crate) enum Kind {
     LockWait,
     /// a call of a function declared `@halts(input)`: it ends once its inputs arrive
     InputWait,
+    /// a loop whose exit tests what a call that waits for input returns ([`input_loops`]): it ends once its inputs
+    /// arrive
+    InputLoop,
     /// a call of a foreign function that may call back into a function that reaches the caller
     ForeignCallback,
 }
@@ -135,11 +139,18 @@ pub(crate) struct Site {
     pub kind: Kind,
     pub callee: Option<DefId>,
     pub related: Vec<(Span, String)>,
+    /// for a loop: the calls whose results decide whether it goes on ([`loops::Loop::deciders`])
+    pub deciders: Vec<(Span, DefId)>,
 }
 
 impl Site {
     fn call(span: Span, kind: Kind, callee: Option<DefId>) -> Site {
-        Site { span, kind, callee, related: Vec::new() }
+        Site { span, kind, callee, related: Vec::new(), deciders: Vec::new() }
+    }
+
+    /// Whether the site is a wait for input ([`Kind::InputWait`], [`Kind::InputLoop`]).
+    pub fn waits_for_input(&self) -> bool {
+        matches!(self.kind, Kind::InputWait | Kind::InputLoop)
     }
 }
 
@@ -181,8 +192,8 @@ pub struct Stats {
     pub sites: BTreeMap<String, usize>,
 }
 
-/// How strictly a function must halt: in any case, or once its inputs arrive (the waits for input, [`Kind::InputWait`],
-/// count as ending).
+/// How strictly a function must halt: in any case, or once its inputs arrive (the waits for input, [`Kind::InputWait`]
+/// and [`Kind::InputLoop`], count as ending).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Strictness {
     Always,
@@ -192,7 +203,7 @@ pub(crate) enum Strictness {
 impl Strictness {
     /// Whether the site counts at this strictness.
     fn counts(self, site: &Site) -> bool {
-        self == Strictness::Always || site.kind != Kind::InputWait
+        self == Strictness::Always || !site.waits_for_input()
     }
 }
 
@@ -276,6 +287,7 @@ fn sites(
             out.sites.entry(*f).or_default().extend(sites);
         }
     }
+    input_loops(rel, graph, &mut out.sites);
     for site in out.sites.values().flatten() {
         *out.stats.sites.entry(wording::kind_name(site.kind).to_string()).or_default() += 1;
     }
@@ -323,6 +335,7 @@ impl Found {
                             kind: why,
                             callee: Some(c.callee),
                             related: descent_obstacle(why, rel, &bodies[&f], installers),
+                            deciders: Vec::new(),
                         });
                         self.sites.entry(f).or_default().extend(sites);
                     }
@@ -341,7 +354,13 @@ impl Found {
                 Ok(measure) => {
                     *self.stats.loops_proven.entry(wording::measure_name(measure).to_string()).or_default() += 1;
                 }
-                Err(why) => sites.push(Site { span: l.span, kind: Kind::Loop(why), callee: None, related: l.related }),
+                Err(why) => sites.push(Site {
+                    span: l.span,
+                    kind: Kind::Loop(why),
+                    callee: None,
+                    related: l.related,
+                    deciders: l.deciders,
+                }),
             }
         }
         sites
@@ -404,6 +423,43 @@ impl<'a> CallSites<'a> {
             }
         }
         sites
+    }
+}
+
+/// Turns the loops that end by what a wait for input returns into waits for input ([`Kind::InputLoop`]).
+///
+/// A loop that is not proven otherwise, one of whose exits tests the result of a call ([`loops::Loop::deciders`]) of a
+/// function that waits for input — one declared `@halts(input)`, or one that declares nothing and is not proven to
+/// halt only because it waits (it is proven once its inputs arrive) — goes on until its input says otherwise
+/// (`while console::read(&mut b)! > 0` reads until the end of the input). Such a loop ends once its inputs arrive:
+/// that the input eventually ends the loop is the same assumption that `@halts(input)` makes of the waits
+/// themselves. It counts only where a function must halt in any case ([`Strictness`]).
+///
+/// A turned loop may make its function wait for input only, and with it a loop of a caller that tests what the
+/// function returns: the turning is repeated until nothing changes (it only ever turns more loops).
+fn input_loops(rel: &TypeRel, graph: &CallGraph, sites: &mut BTreeMap<DefId, Vec<Site>>) {
+    let declared = Declared::new(rel.tcx);
+    loop {
+        let always = may_not_halt(rel, graph, sites, Strictness::Always);
+        let given_input = may_not_halt(rel, graph, sites, Strictness::GivenInput);
+        let waits = |g: DefId| {
+            declared.halts_input(g).is_some()
+                || (!declared.says(g) && always.contains_key(&g) && !given_input.contains_key(&g))
+        };
+        let mut turned = false;
+        for site in sites.values_mut().flatten().filter(|s| matches!(s.kind, Kind::Loop(_))) {
+            if let Some((span, g)) = site.deciders.iter().copied().find(|(_, g)| waits(*g)) {
+                site.kind = Kind::InputLoop;
+                site.callee = Some(g);
+                site.related = vec![(span, "this call waits for input, and what it returns decides whether the loop \
+                                           goes on"
+                    .to_string())];
+                turned = true;
+            }
+        }
+        if !turned {
+            return;
+        }
     }
 }
 

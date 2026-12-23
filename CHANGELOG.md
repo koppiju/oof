@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Loops that input ends (*since 0.2.8*, preview): a loop that is not proven otherwise and ends by what a wait for
+  input returns (`while io::stdin().read_line(&mut line)`, `while console::read(&mut b)! > 0`) waits for input, also
+  through functions that only wait: `@halts(input)` and `halts = "all"` accept it, and the library's `read_line`
+  halts once its input arrives. Fixed: `@halts(input)` was checked only in programs that declared some function
+  `@halts`, so `--halts=all` and the default disagreed about the same function.
 - Indexing traits (D-2026-12-21h, preview): `x[k]` on a user type is `*x.index(k)` of the prelude's generic trait
   `Index[K, V]`, and `*x.index_mut(k)` of `IndexMut[K, V]` where the element is changed (assignments, compound
   assignments, `&mut x[k]`, `mut.` methods, nested `m[a][b] = v`). A type may implement `Index` for several key

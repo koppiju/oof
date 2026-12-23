@@ -59,6 +59,7 @@ impl Inferred<'_> {
     fn reason(&self, f: DefId, cause: Cause, which: &str) -> String {
         let here = |span: Span| match self.result.own(f).iter().find(|s| s.span == span) {
             Some(site) if site.kind == Kind::InputWait => "a call of a function declared `@halts(input)`".into(),
+            Some(site) if site.kind == Kind::InputLoop => "a loop that ends by what it reads".into(),
             Some(site) => self.words(site).0,
             None => "this is not proven to end".into(),
         };

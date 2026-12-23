@@ -37,6 +37,11 @@
 //! whenever a comparison of one of its blocks fails (directly, or because the block that tests the value of the
 //! condition leaves on it), every cycle through that block passes it with the comparison holding, and that block
 //! is the test (`i < this.filled && i < buf.len`: the second comparison counts; `Termination.Loops.conjunct`).
+//!
+//! **Loops that input ends.** A loop that is not proven names the calls whose results decide its exits
+//! ([`Loop::deciders`]): the value an exit tests, a side of the comparison it tests, or the optional or result it
+//! matches, followed back through copies to the call that returned it (`while console::read(&mut b)! > 0`). Where
+//! such a call waits for input, the loop ends once its inputs arrive (`super::input_loops`).
 
 use super::descent::Descent;
 use crate::utils::graph::{components_within, is_cycle, reachable};
@@ -46,6 +51,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Projection, Rvalue, Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use std::cell::OnceCell;
 
@@ -60,6 +66,9 @@ const MAX_STEP: u128 = 127;
 
 /// At most this many places are named for a loop that is not proven.
 const MAX_RELATED: usize = 4;
+
+/// At most this many copies lie between a call and the value an exit of a loop tests ([`Cx::deciders`]).
+const MAX_COPIES: u8 = 4;
 
 /// Why a loop is not proven to end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -96,6 +105,9 @@ pub(crate) struct Loop {
     pub span: Span,
     pub proof: Result<Measure, Unproven>,
     pub related: Vec<(Span, String)>,
+    /// for a loop that is not proven: the calls in the loop whose results decide whether it goes on, with the
+    /// functions they call
+    pub deciders: Vec<(Span, DefId)>,
 }
 
 /// The loops of `body`, outer loops before the loops nested in them. Walks along owners are proven only with
@@ -127,15 +139,15 @@ pub(super) fn loops(descent: &Descent, by_descent: bool) -> Vec<Loop> {
         // the nested loops: the cycles that remain without the cut (unproven: without the block the loop is
         // entered through)
         let entry = cx.entry(&blocks, &inside);
-        let (proof, at, cut, related) = match proof {
-            Some((measure, at, cut)) => (Ok(measure), at, cut, Vec::new()),
+        let (proof, at, cut, related, deciders) = match proof {
+            Some((measure, at, cut)) => (Ok(measure), at, cut, Vec::new(), Vec::new()),
             None => {
                 let (why, related) = cx.classify(&blocks, &inside);
-                (Err(why), entry, one(entry), related)
+                (Err(why), entry, one(entry), related, cx.deciders(&blocks, &inside))
             }
         };
         work.extend(cycles(&cx.succ, &|b| inside[b] && !cut[b]).into_iter().rev());
-        out.push(Loop { span: body.blocks[at].terminator.origin.span, proof, related });
+        out.push(Loop { span: body.blocks[at].terminator.origin.span, proof, related, deciders });
     }
     out
 }
@@ -625,6 +637,62 @@ impl Cx<'_> {
             };
             statements && call
         })
+    }
+
+    /// The calls of the loop with the blocks `blocks` whose results decide one of its exits: for each block that
+    /// leaves the loop, the call that returned the value it tests, a side of the comparison it tests, or the
+    /// optional or result it matches, also through copies, casts and parts of values.
+    fn deciders(&self, blocks: &[usize], inside: &[bool]) -> Vec<(Span, DefId)> {
+        let mut out = Vec::new();
+        for b in blocks.iter().copied().filter(|b| self.succ[*b].iter().any(|s| !inside[*s])) {
+            for l in self.tested_locals(b) {
+                if let Some(call) = self.returned_by(blocks, l, MAX_COPIES).filter(|c| !out.contains(c)) {
+                    out.push(call);
+                }
+            }
+        }
+        out
+    }
+
+    /// The locals whose values decide the jump at the end of the block `b`: the tested value, or the operands of
+    /// the comparison or the place of the test that computed it in `b`.
+    fn tested_locals(&self, b: usize) -> Vec<Local> {
+        let bb = &self.body.blocks[b];
+        let tested = match &bb.terminator.kind {
+            TerminatorKind::If { cond, .. } => cond.place(),
+            TerminatorKind::Switch { value, .. } => value.place(),
+            _ => None,
+        };
+        let Some(c) = tested.filter(|p| p.global.is_none()).map(|p| p.local) else { return Vec::new() };
+        let computed = bb.statements.iter().rev().find_map(|st| match &st.kind {
+            StatementKind::Assign(p, rv) if p.whole_local() == Some(c) => Some(rv),
+            _ => None,
+        });
+        let local = |o: &Operand| o.place().filter(|p| p.global.is_none()).map(|p| p.local);
+        match computed {
+            Some(Rvalue::Binary(_, x, y)) => [x, y].into_iter().filter_map(local).collect(),
+            Some(Rvalue::IsSome(p) | Rvalue::Discriminant(p)) if p.global.is_none() => vec![p.local],
+            _ => vec![c],
+        }
+    }
+
+    /// The call of the loop that returned the value of the local `l`, directly or through at most `copies` copies,
+    /// casts and parts of values (the value of `r!` is a part of the result `r`), with the function it calls.
+    fn returned_by(&self, blocks: &[usize], l: Local, copies: u8) -> Option<(Span, DefId)> {
+        for b in blocks {
+            let bb = &self.body.blocks[*b];
+            if let TerminatorKind::Call { callee: Callee::Fn(g), destination, .. } = &bb.terminator.kind
+                && destination.global.is_none()
+                && destination.local == l
+            {
+                return Some((bb.terminator.origin.span, *g));
+            }
+        }
+        let copied = self.writes_to(blocks, l).find_map(|(_, w)| match w {
+            Write::Assign(_, Rvalue::Use(o) | Rvalue::Cast(o, _)) => o.place().filter(|p| p.global.is_none()),
+            _ => None,
+        })?;
+        (copies > 0 && copied.local != l).then(|| self.returned_by(blocks, copied.local, copies - 1)).flatten()
     }
 
     /// Why no block of the loop is a counting test: what the jumps that leave the loop depend on, with the places

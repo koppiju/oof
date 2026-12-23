@@ -33,6 +33,7 @@ pub(super) fn kind_name(kind: Kind) -> &'static str {
         Kind::DivergingCall => "call of a function declared `@diverges`",
         Kind::LockWait => "wait for a lock whose holders are not proven",
         Kind::InputWait => "wait for input or another process",
+        Kind::InputLoop => "loop that input ends",
         Kind::ForeignCallback => "foreign call that may call back",
     }
 }
@@ -56,6 +57,7 @@ pub(super) fn kind_id(kind: Kind) -> &'static str {
         Kind::DivergingCall => "diverging_call",
         Kind::LockWait => "lock_wait",
         Kind::InputWait => "input_wait",
+        Kind::InputLoop => "input_loop",
         Kind::ForeignCallback => "foreign_callback",
     }
 }
@@ -181,6 +183,13 @@ pub(super) fn of(kind: Kind, callee: Option<&str>) -> (String, &'static str, &'s
              know whether they do",
             "declare this function `@halts(input)` instead of `@halts` if it may wait for input; otherwise do not \
              read input here",
+        ),
+        Kind::InputLoop => (
+            format!("this loop ends by what `{callee}` returns, which waits for input"),
+            "the loop goes on until its input says otherwise (a read returns the end of the input, a line, a \
+             message): it ends once its inputs arrive, and the compiler cannot know whether they do",
+            "declare this function `@halts(input)` instead of `@halts` if it may wait for input; otherwise count \
+             the rounds against a bound (`for _ in 0..limit`)",
         ),
         Kind::ForeignCallback => (
             format!("this calls the foreign function `{callee}`, which may call back into this function"),

@@ -333,6 +333,29 @@ fn waits_for_input_need_halts_input() {
     assert!(text.contains("error: `@halts` takes no arguments other than `input`"), "{text}");
 }
 
+/// A loop that ends by what a read returns waits for input, also through functions that only wait (`read_line`):
+/// `@halts(input)` and `halts = "all"` accept it, `@halts` rejects it with what the loop waits for.
+#[test]
+fn loops_that_input_ends_wait_for_input() {
+    let text = errors("input_loops.oof", &[]);
+    assert!(text.contains("error: `lines_now` is declared `@halts`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("this loop ends by what `io::Reader::read_line` returns, which waits for input"), "{text}");
+    assert!(text.contains("hint: declare this function `@halts(input)` instead of `@halts`"), "{text}");
+    for accepted in ["count_lines", "count_reads"] {
+        assert!(!text.contains(&format!("`{accepted}` is declared")), "{text}");
+    }
+    let text = errors("input_loops.oof", &["--halts=all"]);
+    assert!(!text.contains("`count_lines`") && !text.contains("`count_reads`") && !text.contains("`main`"), "{text}");
+}
+
+/// `@halts(input)` is checked without any `@halts` in the program: a loop that no input ends is an error.
+#[test]
+fn halts_input_alone_is_checked() {
+    let text = errors("halts_input_unproven.oof", &[]);
+    assert!(text.contains("error: `collatz` is declared `@halts(input)`, but it is not proven to halt"), "{text}");
+    assert!(text.contains("this loop is not proven to end"), "{text}");
+}
+
 /// A function used as a value may be called by any foreign call once the program hands raw pointers to foreign code:
 /// a cycle through it is found even when the address travels as an integer, from another function.
 #[test]

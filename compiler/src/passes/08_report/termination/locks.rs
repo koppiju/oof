@@ -62,7 +62,7 @@ pub(super) fn waits(
     for (f, acquired) in waits {
         for (span, keys) in acquired {
             if let Some(holder) = keys.iter().find_map(unproven_holder) {
-                out.entry(f).or_default().push(Site { span, kind: Kind::LockWait, callee: Some(holder), related: vec![] });
+                out.entry(f).or_default().push(Site::call(span, Kind::LockWait, Some(holder)));
             }
         }
     }

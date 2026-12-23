@@ -1,0 +1,14 @@
+// `@halts(input)` is checked on its own, without any `@halts` in the program: waiting for input is allowed, but a
+// loop that no input ends is not.
+@halts(input)
+u64 collatz(u64 n: n > 0) {
+    mut x := n
+    while x != 1 {
+        if x % 2 == 0 { x /= 2 } else { x = 3 * x + 1 }
+    }
+    x
+}
+
+u8 main() {
+    collatz(27) as u8
+}

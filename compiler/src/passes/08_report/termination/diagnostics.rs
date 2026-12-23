@@ -47,7 +47,10 @@ pub fn violations(
     mode: HaltsMode,
     assumptions: Assumptions,
 ) -> Vec<Diag> {
-    let declares = |f: &DefId| typed.fns.get(f).is_some_and(|s| s.caps.caps.contains(Capability::Halts));
+    // `@halts(input)` must be proven as well, once its inputs arrive
+    let declares = |f: &DefId| {
+        typed.fns.get(f).is_some_and(|s| s.caps.caps.contains(Capability::Halts) || s.caps.halts_input.is_some())
+    };
     if mode != HaltsMode::All && !code.0.keys().any(declares) {
         return Vec::new();
     }

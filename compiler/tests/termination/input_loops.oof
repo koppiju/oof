@@ -1,0 +1,39 @@
+// Loops that end by what a read returns end once their inputs arrive: `@halts(input)` accepts them, also through
+// functions that only wait for input (`read_line` reads byte by byte until the line or the input ends), and so does
+// `halts = "all"`. `@halts` rejects them and points to `@halts(input)`.
+use std.io
+
+@halts(input)
+u32 count_lines() {
+    mut line := new [char]
+    mut n := 0u32
+    while io::stdin().read_line(&mut line) {
+        n +|= 1
+    }
+    n
+}
+
+@halts(input)
+usize count_reads() {
+    mut buf := [0u8; 64]
+    mut reads := 0usize
+    while io::stdin().read(buf[..]) > 0 {
+        reads +|= 1
+    }
+    reads
+}
+
+@halts
+u32 lines_now() {
+    mut line := new [char]
+    mut n := 0u32
+    while io::stdin().read_line(&mut line) {
+        n +|= 1
+    }
+    n
+}
+
+u8 main() {
+    io::println(f"{count_lines()} {count_reads()} {lines_now()}")
+    0
+}
