@@ -97,37 +97,37 @@ impl<'b> Check<'b> {
         }
     }
 
-    /// Whether the check passes in the state `s`: `Some(false)` if the facts show it, `Some(true)` if only the solver
-    /// does (with `solver`, for the checks the facts leave open), `None` if neither does.
-    fn decide(self, cx: &Facts, s: &State, solver: Option<SolverSettings>) -> Option<bool> {
+    /// Whether the check passes in the state `s`: `Some(None)` if the facts show it, `Some(Some(query))` if they
+    /// leave it to the query to the solver (with `solver`), `None` if neither does.
+    fn decide(self, cx: &Facts, s: &State, solver: bool) -> Option<Option<String>> {
         if self.passes(cx, s) {
-            return Some(false);
+            return Some(None);
         }
-        self.passes_by_solver(cx, s, solver?).then_some(true)
+        solver.then(|| self.solver_query(cx, s)).flatten().map(Some)
     }
 
-    /// Whether the solver shows that the check passes in the state `s`, from the facts about its operands: the
+    /// The query to the solver whether the check passes in the state `s`, from the facts about its operands: the
     /// arithmetic of a division or an overflow check is defined ([`solver::CheckGoal::Defined`], the exact semantics of
     /// the checked operation), the index of a bounds check is below the length. Only checks whose operands some fact
-    /// relates are sent ([`solver::proves_check`]).
-    fn passes_by_solver(self, cx: &Facts, s: &State, settings: SolverSettings) -> bool {
+    /// relates are sent ([`solver::check_query`]).
+    fn solver_query(self, cx: &Facts, s: &State) -> Option<String> {
         let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y) | Check::Measure(_, x, y)) =
             self;
-        let (Some(vx), Some(vy)) = (operand_val(cx, s, x), operand_val(cx, s, y)) else { return false };
-        let (Some(tx), Some(ty)) = (operand_term(cx, s, x), operand_term(cx, s, y)) else { return false };
+        let (vx, vy) = (operand_val(cx, s, x)?, operand_val(cx, s, y)?);
+        let (tx, ty) = (operand_term(cx, s, x)?, operand_term(cx, s, y)?);
         let mut facts = query_facts(cx, s, &[&vx, &vy], &[]);
         // (in order and once each: the query's text is the key of the solver's cache)
         facts.sort();
         facts.dedup();
         match self {
             Check::Division(op, ..) | Check::Overflow(op, ..) => {
-                let Some(int) = operation_ty(cx, x, y) else { return false };
+                let int = operation_ty(cx, x, y)?;
                 let term = Term::Arith { op, lhs: Box::new(tx), rhs: Box::new(ty), ty: int };
-                solver::proves_check(cx, s, &facts, CheckGoal::Defined(&term), settings)
+                solver::check_query(cx, s, &facts, CheckGoal::Defined(&term))
             }
             Check::Bounds(..) | Check::Measure(..) => {
                 let below = CondExpr::Cmp(CmpOp::Lt, tx, ty);
-                solver::proves_check(cx, s, &facts, CheckGoal::Holds(&below), settings)
+                solver::check_query(cx, s, &facts, CheckGoal::Holds(&below))
             }
         }
     }
@@ -169,6 +169,35 @@ struct Proven {
     by_solver: bool,
 }
 
+/// A check that the facts prove, or that the solver may prove ([`proven_checks`]): the queries of all bodies are
+/// decided together ([`solver::decide_all`]).
+struct Candidate {
+    /// the position of the check (block, statement)
+    at: (usize, usize),
+    /// the query the check is left to; `None` if the facts prove it
+    query: Option<String>,
+    /// whether the facts prove the check along the paths into its block if the solver does not (a measure check)
+    by_paths: bool,
+}
+
+impl Candidate {
+    fn by_facts(at: (usize, usize)) -> Candidate {
+        Candidate { at, query: None, by_paths: false }
+    }
+
+    /// The check as proven, with the verdict on its query taken from `verdicts` (in the order of the queries); `None`
+    /// if it is not.
+    fn proven(&self, verdicts: &mut impl Iterator<Item = Truth>) -> Option<Proven> {
+        if self.query.is_none() {
+            return Some(Proven { at: self.at, by_solver: false });
+        }
+        match verdicts.next() {
+            Some(Truth::Holds) => Some(Proven { at: self.at, by_solver: true }),
+            _ => self.by_paths.then_some(Proven { at: self.at, by_solver: false }),
+        }
+    }
+}
+
 /// Turns the integer divisions, remainders, sums, differences and products whose checks the facts prove into
 /// [`Rvalue::UncheckedBinary`], with the result range summaries `results` (`n / count()` of a `count` that returns
 /// at least 1), and returns the bounds checks they prove. The checks the facts leave open go to the solver (`solver`),
@@ -180,15 +209,24 @@ pub(crate) fn elide_checks(
     solver: SolverSettings,
 ) -> ProvenChecks {
     let entries = OnceCell::new();
+    let program = rel.tcx.program;
+    let candidates: Vec<(DefId, Vec<Candidate>)> = super::super::sorted_defs(bodies)
+        .into_iter()
+        .map(|d| {
+            let solver = !program.module(rel.tcx.def_module(d)).is_library();
+            let entry = || entry_of(&entries, rel, bodies, d);
+            (d, proven_checks(rel, &bodies[&d], Some(results), Scope::All { solver }, entry))
+        })
+        .collect();
+    let queries: Vec<&str> = candidates.iter().flat_map(|(_, cs)| cs.iter().filter_map(|c| c.query.as_deref())).collect();
+    let mut verdicts = solver::decide_all(&queries, solver).into_iter();
     let mut found = ProvenChecks::default();
     let mut proven: Vec<(DefId, Vec<Proven>)> = Vec::new();
-    for d in super::super::sorted_defs(bodies) {
+    for (d, candidates) in &candidates {
+        let d = *d;
         let body = &bodies[&d];
         let module = rel.tcx.def_module(d);
-        let program = rel.tcx.program;
-        let solver = (!program.module(module).is_library()).then_some(solver);
-        let entry = || entry_of(&entries, rel, bodies, d);
-        let sites = proven_checks(rel, body, Some(results), Scope::All { solver }, entry);
+        let sites: Vec<Proven> = candidates.iter().filter_map(|c| c.proven(&mut verdicts)).collect();
         for p in &sites {
             let st = &body.blocks[p.at.0].statements[p.at.1];
             let Some(check) = Check::of(st) else { continue };
@@ -225,26 +263,27 @@ enum Scope {
     /// the divisions, by the facts alone (for the search of missing preconditions)
     Divisions,
     /// the divisions, and the overflow, bounds and measure checks of a body with facts of conditions
-    /// ([`condition_facts`]) or a measure check; with `solver`, the solver decides what the facts leave open
-    All { solver: Option<SolverSettings> },
+    /// ([`condition_facts`]) or a measure check; with `solver`, the checks the facts leave open are left to the
+    /// solver
+    All { solver: bool },
 }
 
-/// The checks of the body in `scope` that the facts prove, with the result range summaries `results` if given;
-/// `entry`: the facts the body starts with, asked for only if the body is analysed.
+/// The checks of the body in `scope` that the facts prove and those they leave to the solver, with the result range
+/// summaries `results` if given; `entry`: the facts the body starts with, asked for only if the body is analysed.
 fn proven_checks(
     rel: &TypeRel,
     body: &Body,
     results: Option<&ResultRanges>,
     scope: Scope,
     entry: impl FnOnce() -> State,
-) -> Vec<Proven> {
+) -> Vec<Candidate> {
     let cx = Facts::new(rel, body);
     let mut cx = match results {
         Some(results) => cx.with_result_ranges(results),
         None => cx,
     };
     let (others, solver) = match scope {
-        Scope::Divisions => (false, None),
+        Scope::Divisions => (false, false),
         Scope::All { solver } => (condition_facts(&cx) || has_measures(cx.body), solver),
     };
     // (the relations at joins cost more: only for the bodies whose overflow, bounds and measure checks are decided
@@ -259,7 +298,7 @@ fn proven_checks(
             bb.statements.iter().enumerate().filter(move |(_, st)| wanted(st)).map(move |(i, st)| ((b, i), st))
         })
     };
-    let by_facts = |at| Proven { at, by_solver: false };
+    let by_facts = Candidate::by_facts;
     if checks().next().is_none() {
         return Vec::new();
     }
@@ -288,12 +327,15 @@ fn proven_checks(
         };
         for (i, st) in bb.statements[..=last].iter().enumerate() {
             let check = Check::of(st).filter(|_| wanted(st));
-            let decided = check.and_then(|c| c.decide(cx, &s, solver)).or_else(|| match (check, &paths) {
-                (Some(Check::Measure(_, new, old)), Some(paths)) => paths.prove(cx, b, i, new, old).then_some(false),
-                _ => None,
-            });
-            if let Some(by_solver) = decided {
-                proven.push(Proven { at: (b, i), by_solver });
+            let by_paths = || match (check, &paths) {
+                (Some(Check::Measure(_, new, old)), Some(paths)) => paths.prove(cx, b, i, new, old),
+                _ => false,
+            };
+            match check.and_then(|c| c.decide(cx, &s, solver)) {
+                Some(None) => proven.push(by_facts((b, i))),
+                Some(query) => proven.push(Candidate { at: (b, i), query, by_paths: by_paths() }),
+                None if by_paths() => proven.push(by_facts((b, i))),
+                None => {}
             }
             statement(cx, &mut s, &st.kind);
         }

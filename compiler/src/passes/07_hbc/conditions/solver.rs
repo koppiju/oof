@@ -8,13 +8,14 @@
 //! that runs out, leaves it unknown.
 //!
 //! The runtime checks that the facts leave open in functions with facts of conditions ([`super::checks`]) are sent
-//! as well ([`proves_check`]): an overflow or division check is removed if the arithmetic of its operation is defined
+//! as well ([`check_query`], [`decide_all`]): an overflow or division check is removed if the arithmetic of its operation is defined
 //! under the facts, a bounds check if its index is below the length.
 //!
 //! *Determinism.* Each query runs in a fresh z3 context with z3's resource limit (`rlimit`, counted in z3's steps,
 //! [`SolverSettings::rlimit`]), never with a time limit: the verdict depends on the query and the limit only, never
 //! on the load of the machine. Verdicts are cached by the query's text (within the process: the language server
-//! checks the same bodies again and again).
+//! checks the same bodies again and again). As no verdict depends on another query, the queries of the runtime checks
+//! are decided at the same time, on a thread per core ([`decide_all`]).
 //!
 //! *Floats.* Only the search for counterexamples translates floats ([`float`], with their IEEE 754 semantics): a
 //! counterexample is shown, never trusted for a proof, so no obligation or check is proven from floats.
@@ -34,6 +35,7 @@ mod float;
 mod smt;
 mod translate;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use super::entail::Truth;
@@ -44,9 +46,10 @@ use crate::datastructures::types::conditions::{CondExpr, Term};
 use crate::utils::fx_hash::FxHashMap;
 
 /// The verdicts of the queries decided so far, by resource limit and query text.
-static CACHE: LazyLock<Mutex<FxHashMap<(u32, String), Truth>>> = LazyLock::new(Default::default);
+static CACHE: LazyLock<Mutex<FxHashMap<u32, FxHashMap<String, Truth>>>> = LazyLock::new(Default::default);
 
-/// How many verdicts the cache keeps; it starts over when it is full (a long-running language server).
+/// How many verdicts the cache keeps per resource limit; it starts over when it is full (a long-running language
+/// server).
 const CACHE_CAPACITY: usize = 4096;
 
 /// Whether the obligation `cond` holds, fails or is unknown under `facts` (those of the state `s` and the
@@ -174,7 +177,7 @@ impl ModelConst {
     }
 }
 
-/// What a runtime check needs ([`proves_check`]).
+/// What a runtime check needs ([`check_query`]).
 pub(super) enum CheckGoal<'a> {
     /// the condition holds (`index < len`)
     Holds(&'a CondExpr<Place>),
@@ -182,32 +185,119 @@ pub(super) enum CheckGoal<'a> {
     Defined(&'a Term<Place>),
 }
 
-/// Whether the goal of a runtime check holds under `facts` (as for [`decide`]). Only a check whose values some fact
-/// relates is sent: without facts the solver would only know the ranges of the types, which the fact engine knows.
-pub(super) fn proves_check(cx: &Facts, s: &State, facts: &[Fact], goal: CheckGoal, settings: SolverSettings) -> bool {
-    if !settings.enabled {
-        return false;
-    }
-    let query = match goal {
+/// The query whether the goal of a runtime check holds under `facts` (as for [`decide`]), for [`decide_all`]; `None`
+/// without one. Only a check whose values some fact relates is sent: without facts the solver would only know the
+/// ranges of the types, which the fact engine knows.
+pub(super) fn check_query(cx: &Facts, s: &State, facts: &[Fact], goal: CheckGoal) -> Option<String> {
+    match goal {
         CheckGoal::Holds(cond) => translate::query(cx, s, facts, cond, true),
         CheckGoal::Defined(term) => translate::definedness_query(cx, s, facts, term),
+    }
+}
+
+/// The verdicts of the queries `queries` (from [`check_query`]) in their order, the same as deciding them one by one:
+/// every query runs in a fresh context of its own ([`backend`]), so its verdict does not depend on the others. Those
+/// not in the cache are decided at the same time, each distinct text once ([`decide_each`]).
+pub(super) fn decide_all(queries: &[&str], settings: SolverSettings) -> Vec<Truth> {
+    if !settings.enabled {
+        return vec![Truth::Unknown; queries.len()];
+    }
+    let mut verdicts: FxHashMap<&str, Truth> = FxHashMap::default();
+    let mut missing: Vec<&str> = Vec::new();
+    for q in queries {
+        if verdicts.contains_key(q) {
+            continue;
+        }
+        let truth = cached(settings.rlimit, q);
+        if truth.is_none() {
+            missing.push(q);
+        }
+        // (a placeholder for the missing ones until they are decided: a text is missing once)
+        verdicts.insert(q, truth.unwrap_or(Truth::Unknown));
+    }
+    for (q, truth) in missing.iter().zip(decide_each(&missing, settings.rlimit)) {
+        remember(settings.rlimit, q, truth);
+        verdicts.insert(q, truth);
+    }
+    queries.iter().map(|q| verdicts[q]).collect()
+}
+
+/// z3's verdicts on the queries `queries` in their order, decided by up to one thread per core, each taking the next
+/// query until none is left (on the current thread in the WebAssembly build: its host runs the solver).
+fn decide_each(queries: &[&str], rlimit: u32) -> Vec<Truth> {
+    let threads = if cfg!(target_family = "wasm") {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, usize::from).min(queries.len())
     };
-    run(query, settings) == Truth::Holds
+    if threads <= 1 {
+        return queries.iter().map(|q| backend::decide(q, rlimit)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(q) = queries.get(i) else { return done };
+            done.push((i, backend::decide(q, rlimit)));
+        }
+    };
+    let mut verdicts = vec![Truth::Unknown; queries.len()];
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        for worker in workers {
+            let done = worker.join().unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+            for (i, truth) in done {
+                verdicts[i] = truth;
+            }
+        }
+    });
+    verdicts
 }
 
 /// The verdict of the query (unknown without one), from the cache or from z3.
 fn run(query: Option<String>, settings: SolverSettings) -> Truth {
     let Some(query) = query else { return Truth::Unknown };
-    let key = (settings.rlimit, query);
-    if let Some(truth) = CACHE.lock().ok().and_then(|c| c.get(&key).copied()) {
-        return truth;
-    }
-    let truth = backend::decide(&key.1, settings.rlimit);
+    cached(settings.rlimit, &query).unwrap_or_else(|| {
+        let truth = backend::decide(&query, settings.rlimit);
+        remember(settings.rlimit, &query, truth);
+        truth
+    })
+}
+
+/// The cached verdict of the query `query` with the resource limit `rlimit`.
+fn cached(rlimit: u32, query: &str) -> Option<Truth> {
+    CACHE.lock().ok()?.get(&rlimit)?.get(query).copied()
+}
+
+/// Caches the verdict `truth` of the query `query` with the resource limit `rlimit`.
+fn remember(rlimit: u32, query: &str, truth: Truth) {
     if let Ok(mut cache) = CACHE.lock() {
-        if cache.len() >= CACHE_CAPACITY {
-            cache.clear();
+        let verdicts = cache.entry(rlimit).or_default();
+        if verdicts.len() >= CACHE_CAPACITY {
+            verdicts.clear();
         }
-        cache.insert(key, truth);
+        verdicts.insert(query.to_owned(), truth);
     }
-    truth
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query(goal: &str) -> String {
+        format!("(declare-const a Int)\n(assert (<= 0 a 10))\n(declare-const {GOAL} Bool)\n(assert (= {GOAL} {goal}))\n", GOAL = translate::GOAL)
+    }
+
+    /// Deciding queries together gives the verdicts of deciding them one by one, in their order, repeated texts too.
+    #[test]
+    fn queries_decided_together_get_their_own_verdicts() {
+        let settings = SolverSettings::default();
+        let texts = [query("(<= (* a a) 100)"), query("(= (* a a) 200)"), query("(<= (* a a) 50)"), query("(<= (* a a) 100)")];
+        let queries: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let one_by_one: Vec<Truth> = queries.iter().map(|q| backend::decide(q, settings.rlimit)).collect();
+        assert_eq!(one_by_one, [Truth::Holds, Truth::Fails, Truth::Unknown, Truth::Holds]);
+        assert_eq!(decide_all(&queries, settings), one_by_one);
+        assert_eq!(decide_all(&queries, SolverSettings { enabled: false, ..settings }), [Truth::Unknown; 4]);
+    }
 }
