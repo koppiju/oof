@@ -146,8 +146,8 @@ impl Mono<'_> {
             | TyKind::Promise(t)
             | TyKind::Link { target: t, .. }
             | TyKind::Slice { elem: t, .. }
-            | TyKind::Raw { target: t, .. }
-            | TyKind::Result { ok: t, .. } => inner(t),
+            | TyKind::Raw { target: t, .. } => inner(t),
+            TyKind::Result { ok, err } => inner(ok).max(inner(err)),
             TyKind::Fn(f) => f.params.iter().chain(std::iter::once(&f.ret)).map(inner).max().unwrap_or(0),
             _ => 0,
         }

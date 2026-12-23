@@ -274,7 +274,9 @@ impl Typed {
             TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => true,
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
             TyKind::Raw { own: true, .. } => false,
-            TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Result { ok: t, .. } => self.is_copy(*t),
+            TyKind::Array { elem: t, .. } | TyKind::Optional(t) => self.is_copy(*t),
+            // the error is carried next to the value (D228)
+            TyKind::Result { ok, err } => self.is_copy(*ok) && self.is_copy(*err),
             TyKind::Struct { def, .. } => self.structs.get(def).is_some_and(|s| s.is_copy),
             TyKind::Enum { def, .. } => self.enums.get(def).is_none_or(|e| e.is_copy),
             TyKind::Owner { .. }

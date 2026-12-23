@@ -154,7 +154,7 @@ impl<'r> Flow<'r> {
                     todo.extend(variants.flat_map(|v| v.fields.iter().copied()));
                 }
                 TyKind::Ext { args, .. } => todo.extend(args.iter().copied()),
-                TyKind::Result { ok, .. } => todo.push(*ok),
+                TyKind::Result { ok, err } => todo.extend([*ok, *err]),
                 TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { elem, .. } => todo.push(*elem),
                 TyKind::Optional(t) | TyKind::Promise(t) | TyKind::Smu(t) => todo.push(*t),
                 TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Raw { target, .. } => {
