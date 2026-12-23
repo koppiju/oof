@@ -67,6 +67,24 @@ impl FnAbi {
     }
 
     /// The IR result type (with its extension attribute).
+    /// The IR type of the function, without extension attributes (`i64 (ptr, i64)`): the value type of an alias.
+    pub(crate) fn fn_type(&self) -> String {
+        let plain = |r: Repr| match r {
+            Repr::Scalar(s) => s.ty.name().to_string(),
+            _ => "ptr".to_string(),
+        };
+        let mut params = Vec::new();
+        if let Repr::Aggregate(_) = self.ret {
+            params.push("ptr".to_string());
+        }
+        params.extend(self.params.iter().map(|p| plain(*p)));
+        let ret = match self.ret {
+            Repr::Scalar(s) => s.ty.name().to_string(),
+            _ => "void".to_string(),
+        };
+        format!("{ret} ({})", params.join(", "))
+    }
+
     pub(crate) fn ret_type(&self) -> String {
         match self.ret {
             Repr::Scalar(s) => s.ret(),

@@ -95,6 +95,7 @@ editors complete from, and suggests the closest name for a misspelled one).
 | `@implicit` | constructor `init` (*since 0.0.14*), `ext` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`ext`](ext.md) |
 | `@explicit` | `ext` entry | explicit conversions | [`ext`](ext.md) |
 | `@entry_hook` | function of a `sal` module | runs before `main` in programs that use the module (*since 0.0.8*) | [liboof](../stdlib/index.md#entry-hooks) |
+| `@export("oofrt_x")` | function of an `rt` module | C calls it by the symbol; compiled even if no oof code calls it (*preview, 0.0.21*) | [liboof](../stdlib/index.md#the-runtime-in-oof) |
 | `@noescape` | function of an `extern` block | uses its pointer arguments only during the call (*since 0.0.8*) | [`extern`](extern.md#noescape) |
 | `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
 | `@const` | global variable | the value is computed at compile time, or the program is rejected with the reason (*since 0.0.17, preview*) | [Compile-time evaluation](globals.md#compile-time-evaluation) |

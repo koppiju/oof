@@ -87,6 +87,20 @@ target. Two rules keep the runtime from depending on itself:
   `unsafe` contexts are trusted like the library's, but the summary of the [report](../hbc/report.md) counts them,
   e.g. `…; the runtime in oof: 7 functions, 2 unsafe contexts, no checks`.
 
+**Exported functions.** The code the compiler generates calls the runtime by C symbols (`oofrt_…`), and so does
+the C runtime while parts of it remain. A runtime function becomes callable from C with `@export`, which names its
+symbol:
+
+```oof
+@export("oofrt_text_len")
+pub unsafe usize len(#mut u8 text) { .. }
+```
+
+An exported function has a C signature (not generic, no receiver, no error, FFI-safe parameters and result), its
+symbol starts with `oofrt_`, and a program using its module compiles it even if no oof code calls it, since C may.
+Hybrid borrow checking assumes nothing about its arguments: C may pass any. `@export` is allowed only in modules of
+`rt`; a program passes function pointers to C instead.
+
 The runtime reaches the C library through its *system table* `rt.sys`: the few functions, constants and struct
 layouts it needs, declared in oof types (`f64 strtod(#char text, #mut usize end)`) instead of through C headers.
 

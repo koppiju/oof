@@ -13,7 +13,7 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::{Diag, Edit, Fix};
 
 /// The attributes that make a function used by the compiler or the runtime rather than by the program.
-const USED_BY_THE_COMPILER: [&str; 3] = ["test", "entry_hook", "intrinsic"];
+const USED_BY_THE_COMPILER: [&str; 4] = ["test", "entry_hook", "intrinsic", "export"];
 
 impl Lints<'_> {
     pub(super) fn unused_items(&mut self, module: ModuleId) {

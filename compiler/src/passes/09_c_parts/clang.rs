@@ -122,10 +122,16 @@ fn c_name(name: &str) -> String {
 }
 
 /// The frames of an object from clang's stack usage report (`file:function<TAB>bytes<TAB>kind` per function) and
-/// the calls in its optimized IR `ir`; each frame includes the return address (see [`RETURN_ADDRESS`]).
+/// the calls in its optimized IR `ir`; each frame includes the return address (see [`RETURN_ADDRESS`]). An exported
+/// runtime function (`@export`, an alias of its IR function) is a node of no frame of its own that calls the IR
+/// function: the runtime's weak C definition of the same symbol adds its frame and calls to that node, so the
+/// bound covers whichever of the two the linker keeps.
 pub fn module_frames(usage: &str, ir: &str) -> Frames {
     let graph = call_graph(ir);
     let mut frames = Frames::default();
+    for (alias, target) in aliases(ir) {
+        frames.add(&alias, Some(0), false, [c_name(&target)]);
+    }
     for line in usage.lines() {
         let mut fields = line.split('\t');
         let (Some(node), Some(bytes), kind) = (fields.next(), fields.next(), fields.next().unwrap_or("")) else { continue };
@@ -144,6 +150,17 @@ pub fn module_frames(usage: &str, ir: &str) -> Frames {
         frames.add(&node, bytes, dynamic, callees);
     }
     frames
+}
+
+/// The aliases the IR `ir` defines (`@sym = hidden alias <type>, ptr @target`), with their targets.
+fn aliases(ir: &str) -> Vec<(String, String)> {
+    ir.lines()
+        .filter_map(|line| {
+            let (name, rest) = line.strip_prefix('@')?.split_once(" = ")?;
+            let target = rest.contains("alias ").then(|| rest.rsplit_once(", ptr @"))??.1;
+            Some((symbol(name), symbol(target)))
+        })
+        .collect()
 }
 
 /// The calls of the functions defined in an IR module, and which of them are local to it.
@@ -272,6 +289,21 @@ define internal void @helper() {
         let frames = module_frames("oof_program.opt.ll:oof_f_1\t32\tstatic\noof_program.opt.ll:oofll_f_3\t16\tstatic\n", IR);
         assert!(!frames.is_empty());
         assert_eq!(c_name("oofll_f_3"), "oof_f_3");
+    }
+
+    #[test]
+    fn an_exported_function_is_a_node_that_calls_its_ir_function() {
+        let ir = format!("@oofrt_probe = hidden alias i64 (i64), ptr @oofll_f_3\n{IR}");
+        assert_eq!(aliases(&ir), [("oofrt_probe".to_string(), "oofll_f_3".to_string())]);
+        let mut frames = module_frames("oof_program.opt.ll:oofll_f_3\t16\tstatic\n", &ir);
+        let symbols = Symbols::default();
+        assert_eq!(StackNeeds::new(&frames, &symbols).of("oofrt_probe"), Ok(16 + RETURN_ADDRESS));
+        // the weak C definition linked besides it adds its own frame and calls
+        let mut runtime = Frames::default();
+        runtime.add("oofrt_probe", Some(48), false, ["oof_f_9".to_string()]);
+        runtime.add("oof_f_9", Some(100), false, []);
+        frames.extend(runtime);
+        assert_eq!(StackNeeds::new(&frames, &symbols).of("oofrt_probe"), Ok(148));
     }
 
     #[test]

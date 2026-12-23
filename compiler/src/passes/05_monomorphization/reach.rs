@@ -7,9 +7,9 @@
 //! globals do not run.
 //!
 //! **Roots:** the concrete items of the program's own modules (functions and global initializers), and the library
-//! functions that run without being named: the entry hooks of the port, functions called from C (`extern`), and the
-//! `@implicit` destructors, which implicit destruction runs. An error-path destructor (`@implicit(on_error)`) is
-//! reached with the first body that constructs a value of its type.
+//! functions that run without being named: the entry hooks of the port, functions called from C (`extern`, and the
+//! runtime's `@export`), and the `@implicit` destructors, which implicit destruction runs. An error-path destructor
+//! (`@implicit(on_error)`) is reached with the first body that constructs a value of its type.
 //!
 //! **Algorithm:** the other library functions and globals wait, not rewritten yet, in [`Mono::deferred`] and
 //! [`Mono::deferred_statics`]. After each round of instantiation ([`Mono::drain`]) the bodies not scanned yet are
@@ -57,9 +57,9 @@ impl Mono<'_> {
     }
 
     /// Whether the function `def` runs without being named in a body: an entry hook of the port or a function
-    /// called from C.
+    /// called from C (an exported runtime function, `@export`).
     fn is_root(&self, def: DefId) -> bool {
-        self.typed.fns.get(&def).is_some_and(|s| s.entry_hook || s.is_extern)
+        self.typed.fns.get(&def).is_some_and(|s| s.entry_hook || s.is_extern || s.export.is_some())
     }
 
     /// Instantiates what the roots reach: drains the instances and rewrites the deferred items that the bodies

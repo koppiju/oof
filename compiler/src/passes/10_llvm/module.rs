@@ -71,6 +71,12 @@ impl Module {
         self.functions.push(Function { declaration, text });
     }
 
+    /// Records that the module defines `name` besides its functions (the alias of an exported function), so that no
+    /// part declares it as a function of the C parts.
+    pub(crate) fn mark_defined(&mut self, name: &str) {
+        self.defined.insert(name.to_string());
+    }
+
     /// Declares the function `name` (once) with the signature `callee`; returns its LLVM name.
     pub(crate) fn declare(&mut self, name: &str, callee: Callee) -> String {
         self.declared.entry(name.to_string()).or_insert(callee);

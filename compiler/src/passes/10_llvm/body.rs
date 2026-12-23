@@ -22,9 +22,10 @@ mod statements;
 mod terminators;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 
 use super::abi::FnAbi;
-use super::ir::{FnBuilder, Scalar, Value};
+use super::ir::{FnBuilder, Scalar, Value, global};
 use super::layout::Repr;
 use super::{Gen, Ll};
 use crate::datastructures::ir::mir::{
@@ -136,9 +137,23 @@ impl Ll<'_, '_> {
         }
         let signature = format!("hidden {} {}({})", abi.ret_type(), abi.callee, abi.param_list());
         let path = items::item_path(self.cx.program, body.owner);
-        let text = format!("; {path}\ndefine {signature}{attrs} {{\n{}}}\n", f.b.finish());
-        self.module.define(&name, format!("declare {signature}"), text);
+        let mut text = format!("; {path}\ndefine {signature}{attrs} {{\n{}}}\n", f.b.finish());
+        let mut declaration = format!("declare {signature}");
+        if let Some(symbol) = self.cx.typed.fns.get(&body.owner).and_then(|s| s.export.clone()) {
+            self.export(&abi, &symbol, &mut text, &mut declaration);
+        }
+        self.module.define(&name, declaration, text);
         Ok(())
+    }
+
+    /// Exports the function of `abi` under the C symbol `symbol` (`@export`): an alias next to its definition
+    /// `text`, declared like the function itself in the other parts of a split module (`declaration`). The C parts
+    /// call the runtime by that symbol; an exported function has a C signature, so its IR function has the C ABI.
+    fn export(&mut self, abi: &FnAbi, symbol: &str, text: &mut String, declaration: &mut String) {
+        let alias = global(symbol);
+        let _ = writeln!(text, "{alias} = hidden alias {}, ptr {}", abi.fn_type(), abi.callee);
+        let _ = write!(declaration, "\ndeclare hidden {} {alias}({})", abi.ret_type(), abi.param_list());
+        self.module.mark_defined(symbol);
     }
 
     /// Gives every local with a value its storage (as a root if it is in `headered`).

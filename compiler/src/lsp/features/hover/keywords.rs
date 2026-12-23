@@ -733,6 +733,12 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
     attr("explicit", "@explicit ext u64 as Meters", "language-reference/src/items/ext.md#conversions", ""),
     attr("entry_hook", "", "language-reference/src/stdlib/index.md#entry-hooks", "since 0.0.8"),
     attr(
+        "export",
+        "@export(\"oofrt_text_len\")\npub unsafe usize len(#mut u8 text) { .. }",
+        "language-reference/src/stdlib/index.md#the-runtime-in-oof",
+        "preview since 0.0.21",
+    ),
+    attr(
         "noescape",
         "extern \"C\" {\n    @noescape usize strlen(#char s)\n}",
         "language-reference/src/items/extern.md#noescape",

@@ -26,6 +26,7 @@ mod generics;
 mod growable;
 mod inferred_errors;
 mod implicit_inits;
+mod exports;
 mod intrinsics;
 mod items;
 mod lambdas;

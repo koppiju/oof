@@ -68,6 +68,10 @@ impl FileView<'_> {
                     if t == AttrTarget::Fn && Layer::of_module(module) != Some(Layer::Sal) {
                         written.push("entry_hook");
                     }
+                    // exports belong to the runtime written in oof
+                    if t == AttrTarget::Fn && Layer::of_module(module) != Some(Layer::Rt) {
+                        written.push("export");
+                    }
                     // a type is either `@copy` or `@linear` (D146)
                     let excluded = |a: &&AttrSpec| {
                         written.contains(&a.name)

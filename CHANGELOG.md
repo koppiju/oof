@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Exported runtime functions (D-2026-12-22j, 0.0.21 preview): a function of the runtime written in oof becomes
+  callable from C with `@export("oofrt_x")` (only in modules of `rt`; a C signature, a symbol starting with
+  `oofrt_`). The LLVM backend defines the symbol as an alias of the function, every program using the module
+  compiles it, and hybrid borrow checking treats it as called with unknown arguments.
 - The runtime in oof begins (D-2026-12-19a, D-2026-12-22j, 0.0.21 preview): a new liboof layer `rt` holds the parts
   of the runtime ported from C, compiled with each program that uses them by its backend. The layer is always
   compiled in `@static(all)` mode (a check left in it is a compile error), and the report's summary counts the

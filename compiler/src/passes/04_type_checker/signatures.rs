@@ -245,13 +245,7 @@ impl<'p> Checker<'p> {
                     .hint("remove the error clause and check the result after the call");
                 self.emit(d);
             }
-            for (p, ast_p) in params.iter().zip(&sig.params) {
-                self.check_ffi_safe(p.ty, ast_p.ty.span);
-            }
-            // `u0` is C's `void`, `never` a `void` function that does not return (C's `_Noreturn`)
-            if ret != self.common.unit && ret != self.common.never {
-                self.check_ffi_safe(ret, sig.ret.span);
-            }
+            self.check_c_signature(&params, sig, ret);
             if f.body.is_some() {
                 let d = self
                     .err(sig.span, "functions in an `extern` block cannot have a body")
@@ -304,6 +298,7 @@ impl<'p> Checker<'p> {
         let readonly = self.readonly_attr(module, &item.attrs, is_extern);
         let method_or_generic = self_ty.is_some() || !f.sig.generics.is_empty();
         let entry_hook = self.check_entry_hook(def, (module, &item.attrs), (&params, ret, error_ty), method_or_generic);
+        let export = self.check_export(def, (module, &item.attrs), (&params, sig), (ret, error_ty), method_or_generic);
         let caps = self.declared_caps(&item.attrs);
         self.check_pure_sig(&caps, sig, &params);
         FnSig {
@@ -318,6 +313,7 @@ impl<'p> Checker<'p> {
             noescape,
             readonly,
             entry_hook,
+            export,
             static_mode,
             caps,
             postcondition: None,
@@ -522,6 +518,18 @@ impl<'p> Checker<'p> {
             params.push(ParamSig { name: p.name.name.clone(), ty, mutable: p.is_mut, cond: None });
         }
         params
+    }
+
+    /// Checks that the parameters `params` and the result `ret` of `sig` have FFI-safe types, as a function C calls or
+    /// is called by needs (an `extern` or exported function).
+    pub(super) fn check_c_signature(&mut self, params: &[ParamSig], sig: &ast::FnSig, ret: TyId) {
+        for (p, ast_p) in params.iter().zip(&sig.params) {
+            self.check_ffi_safe(p.ty, ast_p.ty.span);
+        }
+        // `u0` is C's `void`, `never` a `void` function that does not return (C's `_Noreturn`)
+        if ret != self.common.unit && ret != self.common.never {
+            self.check_ffi_safe(ret, sig.ret.span);
+        }
     }
 
     fn check_ffi_safe(&mut self, ty: TyId, span: Span) {

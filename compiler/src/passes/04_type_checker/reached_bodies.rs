@@ -69,7 +69,7 @@ impl Checker<'_> {
             let in_program = !self.program.module(info.module).is_library()
                 && (!staging || is_const_fn_name(&self.program.def(*def).name));
             let implicit = info.trait_impl.is_some() || info.trait_decl.is_some();
-            if in_program || implicit || self.fns.get(def).is_some_and(|s| s.entry_hook) {
+            if in_program || implicit || self.fns.get(def).is_some_and(|s| s.entry_hook || s.export.is_some()) {
                 roots.insert(*def);
             }
         }

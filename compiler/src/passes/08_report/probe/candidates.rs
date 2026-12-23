@@ -129,10 +129,15 @@ fn plain_function(typed: &Typed, sig: &FnSig, f: DefId, body: &Body) -> bool {
 }
 
 /// Whether `f` (with the signature `sig` and the body `body`) is an ordinary function that can be called directly
-/// with the values of its parameters: not `main`, a test, an entry hook, `unsafe`, foreign or a destructor, and
+/// with the values of its parameters: not `main`, a test, an entry hook, exported, `unsafe`, foreign or a destructor, and
 /// without hidden parameters (also for `oofc check-fn`).
 pub(crate) fn directly_callable(typed: &Typed, sig: &FnSig, f: DefId, body: &Body) -> bool {
-    let special = typed.main == Some(f) || typed.tests.contains(&f) || sig.entry_hook || sig.is_unsafe || sig.is_extern;
+    let special = typed.main == Some(f)
+        || typed.tests.contains(&f)
+        || sig.entry_hook
+        || sig.export.is_some()
+        || sig.is_unsafe
+        || sig.is_extern;
     !special
         && typed.implicit_destructor_owner(f).is_none()
         && body.lending_flags.is_empty()

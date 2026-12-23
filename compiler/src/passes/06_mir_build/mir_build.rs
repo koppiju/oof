@@ -156,6 +156,7 @@ fn add_lifted_fn(
         noescape: false,
         readonly: false,
         entry_hook: false,
+        export: None,
         static_mode,
         caps: CapDecl::default(),
         postcondition: None,

@@ -56,6 +56,7 @@ mod aliases;
 mod assoc_consts;
 mod body;
 mod entry_hooks;
+mod exports;
 mod moved_out;
 mod coerce;
 mod conditions;
@@ -351,6 +352,8 @@ pub(super) struct Checker<'p> {
     b: BodyCx,
     /// the entry hooks declared so far (`entry_hooks.rs`)
     entry_hooks: Vec<DefId>,
+    /// the exported runtime functions declared so far, by symbol (`exports.rs`)
+    exports: std::collections::BTreeMap<String, DefId>,
     /// the functions declared with a bare `!`, which infer their error sets (D249, `inferred_errors.rs`), with the
     /// span of the `!`
     inferred_fns: BTreeMap<DefId, Span>,
@@ -432,6 +435,7 @@ impl<'p> Checker<'p> {
             generics: Generics::default(),
             b: BodyCx::default(),
             entry_hooks: Vec::new(),
+            exports: Default::default(),
             inferred_fns: BTreeMap::new(),
             probing_errors: false,
             probed_errors: Vec::new(),

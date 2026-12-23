@@ -124,6 +124,14 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
               every program that uses the module, and not at all in the others",
     },
     AttrSpec {
+        name: "export",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "on a function of the runtime written in oof (a module of `rt`): C calls it by the symbol named by the \
+              string argument (`@export(\"oofrt_text_new\")`), and a program using its module compiles it",
+    },
+    AttrSpec {
         name: "noescape",
         targets: &[AttrTarget::Fn],
         args: &[],

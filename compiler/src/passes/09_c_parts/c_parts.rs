@@ -447,9 +447,12 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether the function `def` is emitted only if the generated code names it: a function of liboof or an
-    /// instance of a generic function (keeps programs small; a bare-metal target links only what it uses).
+    /// instance of a generic function (keeps programs small; a bare-metal target links only what it uses), except
+    /// the exported runtime functions (`@export`), which C calls by their symbols.
     fn prunable(&self, def: DefId) -> bool {
-        (def.0 as usize) >= self.program.defs.len() || self.program.module(self.program.def(def).module).is_library()
+        let exported = self.typed.fns.get(&def).is_some_and(|s| s.export.is_some());
+        let library = (def.0 as usize) >= self.program.defs.len() || self.program.module(self.program.def(def).module).is_library();
+        library && !exported
     }
 
     /// Has `backend` translate the bodies of `defs` (those not translated yet) and declares them in C, so that the C

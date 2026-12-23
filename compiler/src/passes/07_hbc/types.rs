@@ -254,12 +254,15 @@ impl<'a> TypeRel<'a> {
     }
 
     /// The functions that may be called other than by a direct call the analyses see: after devirtualization
-    /// (`targets::devirtualize`) those it lists as escaping, before every function whose address is taken.
+    /// (`targets::devirtualize`) those it lists as escaping, before every function whose address is taken; and
+    /// always the exported runtime functions (`@export`), which C calls with any arguments.
     pub fn called_indirectly(&self, bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
-        match &*self.escaping.borrow() {
+        let mut called = match &*self.escaping.borrow() {
             Some(set) => set.clone(),
             None => super::targets::address_taken(bodies),
-        }
+        };
+        called.extend(self.tcx.typed.fns.iter().filter(|(_, s)| s.export.is_some()).map(|(f, _)| *f));
+        called
     }
 
     /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).

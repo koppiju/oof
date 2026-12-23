@@ -163,6 +163,9 @@ pub struct FnSig {
     /// declared `@entry_hook` in a SAL module: called before `main` in programs that use the module
     /// (`passes::type_checker::entry_hooks`)
     pub entry_hook: bool,
+    /// the symbol under which a function of the runtime written in oof is exported to C (`@export("oofrt_x")`,
+    /// `passes::type_checker::exports`): C calls it, and a program using its module compiles it
+    pub export: Option<String>,
     /// the static mode declared by `@static` on the function, its impl or its module (book: `hbc/static-mode.md`);
     /// the `--static` flag of the driver raises it for the whole program
     pub static_mode: StaticDecl,
