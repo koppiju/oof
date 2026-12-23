@@ -117,11 +117,17 @@ impl Cx<'_> {
 
     /// C expression allocating a heap object of type `target` with the given size and alignment expressions.
     pub(crate) fn alloc_call(&self, target: TyId, size: &str, align: &str) -> String {
+        if self.headers.start_root(target) {
+            return format!("oofrt_alloc_start({size}, {align})");
+        }
         format!("oofrt_alloc({size}, {align}, {})", self.headers.object(target).words())
     }
 
     /// C statement freeing the heap object `o` of type `target`.
     pub(crate) fn free_call(&self, target: TyId, o: &str) -> String {
+        if self.headers.start_root(target) {
+            return format!("oofrt_free_start({o});");
+        }
         format!("oofrt_free({o}, {});", self.headers.object(target).words())
     }
 

@@ -63,6 +63,9 @@ pub struct Options {
     pub no_untaken_counts: bool,
     /// `--no-object-invariants`: do not infer invariants over the optional fields of objects
     pub no_object_invariants: bool,
+    /// `--no-start-roots`: register every heap object that has metadata in the table, also those whose count is
+    /// found without (`hbc::start_roots`); for measuring what the registration costs
+    pub no_start_roots: bool,
     /// `--report=all`: the report also lists the operations the program writes explicitly (the locks and views of
     /// `lock` blocks, D141; the checks of `assume` statements, D157)
     pub report_explicit: bool,
@@ -243,6 +246,7 @@ pub fn back_end(
         thread_locals: !options.no_thread_locals,
         untaken_counts: !options.no_untaken_counts,
         object_invariants: !options.no_object_invariants,
+        start_roots: !options.no_start_roots,
     };
     let mut hbc = hbc::run(program, &typed, &mut mir, settings);
     diags.list.append(&mut hbc.diags);
@@ -389,10 +393,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -483,6 +487,7 @@ impl Job {
             "--error-traces" => self.options.no_error_traces = false,
             "--no-error-traces" => self.options.no_error_traces = true,
             "--no-object-invariants" => self.options.no_object_invariants = true,
+            "--no-start-roots" => self.options.no_start_roots = true,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
                     format!("error: unknown diagnostics style in `{flag}` (expected `pretty` or `plain`)")
@@ -712,6 +717,7 @@ mod tests {
             "--no-pins",
             "--no-thread-locals",
             "--no-untaken-counts",
+            "--no-start-roots",
             "--diagnostics=plain",
             "--warnings=error",
         ];
@@ -727,6 +733,7 @@ mod tests {
         assert!(job.options.no_pins);
         assert!(job.options.no_thread_locals);
         assert!(job.options.no_untaken_counts);
+        assert!(job.options.no_start_roots);
         assert_eq!(job.style, DiagStyle::Plain);
         assert!(job.deny_warnings);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));

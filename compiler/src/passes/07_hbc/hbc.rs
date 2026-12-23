@@ -47,6 +47,7 @@
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
+//! | [`start_roots`] | the heap object types whose count is found without registering the objects (not in the table) |
 //! | [`stack`] | stack use: recursion with a proven depth, and the stack checks (`P`) of the other cycles of the call graph (in every mode, not in the table) |
 //! | [`mirrors`] | the back links found through their mirrors, which ownership checks follow (not in the table) |
 //! | [`pins`] | chains of calls across which the count updates of one root are netted (not in the table) |
@@ -99,6 +100,7 @@ pub(crate) mod ranges;
 pub(crate) mod release_order;
 pub(crate) mod returned_links;
 pub mod stack;
+pub(crate) mod start_roots;
 pub(crate) mod subsumption;
 pub(crate) mod summaries;
 pub(crate) mod targets;
@@ -170,6 +172,9 @@ pub struct Settings {
     /// whether invariants over the optional fields of objects are inferred and used by the facts analysis
     /// ([`object_invariants`]; `--no-object-invariants` turns it off)
     pub object_invariants: bool,
+    /// whether heap objects whose count is found without registering them stay out of the table's bitmaps
+    /// ([`start_roots`]; `--no-start-roots` turns it off)
+    pub start_roots: bool,
 }
 
 impl Default for Settings {
@@ -186,6 +191,7 @@ impl Default for Settings {
             thread_locals: true,
             untaken_counts: true,
             object_invariants: true,
+            start_roots: true,
         }
     }
 }
@@ -246,6 +252,9 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         let counted;
         (counted, locks) = hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled));
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
+        if settings.start_roots {
+            root_headers.set_start_roots(start_roots::of_headers(&rel, &mir.bodies, &root_headers));
+        }
     } else if !settings.cycle_checks {
         disabled = cycle_checks(mir);
         for body in mir.bodies.values_mut() {

@@ -94,6 +94,9 @@ pub struct RootHeaders {
     objects: BTreeMap<TyId, HeaderLayout>,
     /// by the element type `E` of growable arrays `[E]`: the header of the element storage
     buffer_elems: BTreeMap<TyId, HeaderLayout>,
+    /// the target types of heap objects that are not registered in the table: their header is the count alone and
+    /// every counted link to them points to their first byte (`passes::hbc::start_roots`)
+    start_roots: BTreeSet<TyId>,
 }
 
 impl RootHeaders {
@@ -115,6 +118,21 @@ impl RootHeaders {
     /// The element storage of growable arrays `[elem]` gets the header `layout`.
     pub fn set_buffer(&mut self, elem: TyId, layout: HeaderLayout) {
         set(&mut self.buffer_elems, elem, layout);
+    }
+
+    /// Heap objects of the types `targets` are start roots.
+    pub fn set_start_roots(&mut self, targets: BTreeSet<TyId>) {
+        self.start_roots = targets;
+    }
+
+    /// Whether heap objects of type `target` keep their count in the table without being registered there.
+    pub fn start_root(&self, target: TyId) -> bool {
+        self.metadata == Metadata::Table && self.start_roots.contains(&target)
+    }
+
+    /// The target types of the heap objects that are start roots, in id order.
+    pub fn start_roots(&self) -> impl Iterator<Item = TyId> + '_ {
+        self.start_roots.iter().copied().filter(|t| self.start_root(*t))
     }
 
     /// The header of heap objects of type `target`.

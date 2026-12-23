@@ -144,6 +144,6 @@ pub(crate) use self::link_counts::{
     unlinked_test_roots,
 };
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, PinnedResults, Point, Pts, Tgt};
-pub(crate) use self::linkable::{LinkCreations, linkable_roots};
+pub(crate) use self::linkable::{LinkCreations, link_target, linkable_roots};
 pub(crate) use self::refutation::MustLinks;
 pub(crate) use self::verdicts::{INTO_CHECKED_STORAGE, Linking, LiveLinks, TrackedRegions, held_links};
