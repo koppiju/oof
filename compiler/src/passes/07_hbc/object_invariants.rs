@@ -261,6 +261,19 @@ impl Candidate {
         }
     }
 
+    /// Whether the candidate speaks about the elements of arrays (of links or of owners, [`index`]).
+    fn is_about_elements(&self) -> bool {
+        matches!(
+            self,
+            Candidate::ElemOwned(_)
+                | Candidate::ElemPlaced { .. }
+                | Candidate::ElemDistinct { .. }
+                | Candidate::ArrDistinct { .. }
+                | Candidate::ElemIn { .. }
+                | Candidate::ElemMirror { .. }
+        )
+    }
+
     /// Whether the candidate speaks about the elements of an array of owners: their keys, or the links between them.
     fn about_owned_elements(&self) -> bool {
         matches!(self, Candidate::ArrDistinct { .. } | Candidate::ElemIn { .. } | Candidate::ElemMirror { .. })
@@ -363,6 +376,8 @@ pub(crate) struct Candidates {
     /// (`ArrDistinct`, `ElemMirror`), in the order of the set: if there are any, whether a state is possible depends
     /// on more than its start part
     keyed: Vec<Candidate>,
+    /// whether a candidate speaks about the elements of arrays ([`Candidate::is_about_elements`])
+    about_elements: bool,
     /// the functions every call of which is executed through ([`inlined_callees`]): their return is no sync point
     inlined: std::rc::Rc<BTreeSet<DefId>>,
     /// the functions among `inlined` that have no window of their own: their calls are no sync points either, and
@@ -1343,7 +1358,6 @@ impl Candidates {
         let keyed = set.iter().filter(|c| matches!(c, Candidate::ArrDistinct { .. } | Candidate::ElemMirror { .. }));
         let keyed = keyed.copied().collect();
         Candidates {
-            set,
             by_field,
             holders,
             paths,
@@ -1359,6 +1373,8 @@ impl Candidates {
             owned_fields,
             owned_or_free_fields,
             keyed,
+            about_elements: set.iter().any(Candidate::is_about_elements),
+            set,
             ..Candidates::default()
         }
     }
@@ -1620,18 +1636,7 @@ impl Candidates {
     /// place.
     fn touches_keyed(&self, body: &Body) -> bool {
         use crate::datastructures::ir::hir::Intrinsic;
-        let about_elements = self.set.iter().any(|c| {
-            matches!(
-                c,
-                Candidate::ElemOwned(_)
-                    | Candidate::ElemPlaced { .. }
-                    | Candidate::ElemDistinct { .. }
-                    | Candidate::ArrDistinct { .. }
-                    | Candidate::ElemIn { .. }
-                    | Candidate::ElemMirror { .. }
-            )
-        });
-        if !about_elements {
+        if !self.about_elements {
             return false;
         }
         let indexed = |p: &Place| p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_)));
