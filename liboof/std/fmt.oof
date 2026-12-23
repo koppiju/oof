@@ -9,7 +9,7 @@
 pub struct Formatter(#mut u8 sink, u1 alt)
 
 /// A value that can be written into a hole of an f-string (`{x}`) and printed with `io::println(x)`. The numbers, `u1`,
-/// `char`, strings, error sets, enums without payloads (`Red`) and the optionals and owners of `Fmt` types implement it;
+/// `char`, strings, enums without payloads and enum sets (`Red`) and the optionals and owners of `Fmt` types implement it;
 /// `@impl(Fmt)` lets the compiler implement it for a struct (`Point(x: 1, y: 2)`) or enum (`Some(1)`).
 pub trait Fmt {
     /// Writes the value to `out`, usually with one `out.write(f"..")`. Check `out.alternate()` to support `{v:#}`;
@@ -55,7 +55,7 @@ extern "C" {
 /// build without error traces (`--no-error-traces`, `poof --release`) it says that there is none.
 pub struct ErrorTrace(u32 len, u8 state, [u32; 32] sites)
 
-/// The error trace of the running thread if it is one of the error id `error` (the number of an error id). Called by
+/// The error trace of the running thread if it is the one of the error `error` (its variant id). Called by
 /// the compiler for `e.trace()`.
 ErrorTrace error_trace(u32 error) {
     mut [u32; 32] sites = [0; 32]

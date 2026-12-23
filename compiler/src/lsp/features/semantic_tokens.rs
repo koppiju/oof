@@ -45,7 +45,7 @@ enum TokenType {
     Keyword,
     /// an attribute with its arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)`
     Attribute,
-    /// `struct`, `enum`, `trait`, `impl`, `errset`, `extern`, `fn`
+    /// `struct`, `enum`, `trait`, `impl`, `extern`, `fn`
     DeclarationKeyword,
     /// `mut`, `override`, `unsafe`
     ModifierKeyword,

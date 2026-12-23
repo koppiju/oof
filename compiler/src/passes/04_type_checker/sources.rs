@@ -101,11 +101,11 @@ impl<'p> Checker<'p> {
         Some(self.def_label(cand.def, format!("variant `{name}` is declared here")))
     }
 
-    /// A label at the error set clause of the function being checked (`!E`), if it has one.
-    pub(super) fn errset_clause_label(&mut self) -> Option<Label> {
-        let set = self.ty_str(self.b.errset?);
+    /// A label at the error clause of the function being checked (`!E`), if it has one.
+    pub(super) fn error_clause_label(&mut self) -> Option<Label> {
+        let set = self.ty_str(self.b.error_ty?);
         let info = self.fn_items.get(&self.b.owner?)?;
-        let clause = info.f.sig.errset.as_ref()?;
+        let clause = info.f.sig.error_ty.as_ref()?;
         let msg = format!("the function may fail with the errors of `{set}`, declared here");
         Some(Label { module: info.module, span: clause.span, msg })
     }

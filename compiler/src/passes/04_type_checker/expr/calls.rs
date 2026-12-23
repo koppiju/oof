@@ -386,7 +386,7 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         self.check_pointer_caps(callee, f, span);
-        let result = self.fallible_ty(f.ret, f.errset);
+        let result = self.fallible_ty(f.ret, f.error_ty);
         self.add_expr(ExprKind::CallIndirect { callee, args: ids }, result, span, origin)
     }
 

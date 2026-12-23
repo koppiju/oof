@@ -216,8 +216,8 @@ impl<'p> Checker<'p> {
             },
             ast::PatKind::Path(path) => {
                 let name = path_str(path);
-                match self.error_id_by_path(path) {
-                    Ok(Some(id)) => return self.error_id_pat(id, ty, span, origin),
+                match self.variant_by_path(path) {
+                    Ok(Some(id)) => return self.variant_pat(id, ty, span, origin),
                     Err(msg) => {
                         let d = self.err(span, msg).hint("name the variant through its enum: `Enum::Variant`");
                         self.emit(d);
@@ -226,7 +226,7 @@ impl<'p> Checker<'p> {
                     Ok(None) => {}
                 }
                 if let Some(v) = self.set_variant_by_path(path, ty) {
-                    return self.error_id_pat(v, ty, span, origin);
+                    return self.variant_pat(v, ty, span, origin);
                 }
                 match self.pat_variant(path, ty, span) {
                     Some((_, v)) if !v.fields.is_empty() => {
@@ -416,7 +416,7 @@ impl<'p> Checker<'p> {
             Some(_) => {
                 let d = self
                     .err(span, format!("`{}` is not an enum variant", name))
-                    .note("a pattern with a path matches an enum variant (or an error id)")
+                    .note("a pattern with a path matches an enum variant")
                     .hint("bind the value with a plain name, or name a variant: `Enum::Variant`");
                 self.emit(d);
                 return None;
@@ -454,7 +454,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The variant named by `path` in a pattern matching a value of the enum set type `ty` (D228): it is matched by
-    /// its variant id like an error id. `None` for other paths and scrutinee types.
+    /// its variant id like a variant. `None` for other paths and scrutinee types.
     fn set_variant_by_path(&mut self, path: &ast::Path, ty: TyId) -> Option<DefId> {
         if !matches!(self.kind_of(ty), TyKind::EnumSet(_)) {
             return None;
@@ -472,12 +472,12 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The pattern of error id or variant `id` matching a value of type `ty`, which must be an enum set type
+    /// The pattern of variant `id` matching a value of type `ty`, which must be an enum set type
     /// containing it (`docs/language-reference/src/errors.md#matching-errors`).
-    fn error_id_pat(&mut self, id: DefId, ty: TyId, span: Span, origin: ast::NodeId) -> PatId {
-        let id_ty = self.error_id_ty(id);
+    fn variant_pat(&mut self, id: DefId, ty: TyId, span: Span, origin: ast::NodeId) -> PatId {
+        let id_ty = self.variant_ty(id);
         let kind = match self.kind_of(ty) {
-            TyKind::EnumSet(_) if !self.errset_subset(id_ty, ty) => {
+            TyKind::EnumSet(_) if !self.set_subset(id_ty, ty) => {
                 self.report_id_not_in_set(id, ty, "", span);
                 PatKind::Wild
             }
@@ -485,8 +485,8 @@ impl<'p> Checker<'p> {
             // a variant named through an alias of a set (`U::X`) matching a value of its own enum
             TyKind::Enum { def, .. } if self.program.def(id).parent == Some(def) => PatKind::Const(id),
             _ => {
-                let (ts, ids) = (self.ty_str(ty), self.error_id_str(id));
-                self.pattern_mismatch(span, &ts, &format!("the error id `{ids}`"));
+                let (ts, ids) = (self.ty_str(ty), self.variant_str(id));
+                self.pattern_mismatch(span, &ts, &format!("the variant `{ids}`"));
                 PatKind::Wild
             }
         };

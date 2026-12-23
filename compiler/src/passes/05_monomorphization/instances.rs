@@ -51,7 +51,7 @@ impl Mono<'_> {
             }
             TyKind::Result { ok, err } => TyKind::Result { ok: self.instantiate_types(ok), err: self.instantiate_types(err) },
             // a set holding values is its wrapper enum (D228)
-            TyKind::EnumSet(EnumSetTy::Union(atoms)) if self.set_holds_values(&atoms) => {
+            TyKind::EnumSet(EnumSetTy(atoms)) if self.set_holds_values(&atoms) => {
                 TyKind::Enum { def: self.set_wrapper(atoms), args: vec![] }
             }
             TyKind::Array { elem, len } => TyKind::Array { elem: self.instantiate_types(elem), len },
@@ -70,8 +70,8 @@ impl Mono<'_> {
             TyKind::Fn(f) => {
                 let params = f.params.iter().map(|p| self.instantiate_types(*p)).collect();
                 let ret = self.instantiate_types(f.ret);
-                let errset = f.errset.map(|e| self.instantiate_types(e));
-                TyKind::Fn(FnTy { params, ret, errset, ..f })
+                let error_ty = f.error_ty.map(|e| self.instantiate_types(e));
+                TyKind::Fn(FnTy { params, ret, error_ty, ..f })
             }
             _ => return ty,
         };
@@ -119,7 +119,7 @@ impl Mono<'_> {
             p.ty = self.concrete(p.ty, args);
         }
         out.ret = self.concrete(sig.ret, args);
-        out.errset = sig.errset.map(|e| self.concrete(e, args));
+        out.error_ty = sig.error_ty.map(|e| self.concrete(e, args));
         out.result = self.concrete(sig.result, args);
         out.self_ty = sig.self_ty.map(|t| self.concrete(t, args));
         out

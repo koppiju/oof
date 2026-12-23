@@ -1,5 +1,4 @@
-//! Definitions: every named entity of a program (items, fields, variants, modules). An error set is an enum (its
-//! error ids are variants) or a type alias (a union), D228.
+//! Definitions: every named entity of a program (items, fields, variants, modules).
 
 use crate::datastructures::span::Span;
 

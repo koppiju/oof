@@ -304,8 +304,8 @@ impl Parser {
         let omitted = self.at(Punct::LParen) && !self.nth_is(self.closing_paren_offset() + 1, Punct::LParen);
         let ret = if omitted { implicit_u0(fn_span.hi) } else { self.ty()? };
         let params = self.delimited(false, |p| p.fn_type_params())?;
-        let errset = if self.eat(Punct::Bang) { Some(Box::new(self.error_type()?)) } else { None };
-        Ok(TypeKind::Fn { caps, is_unsafe, ret: Box::new(ret), params, errset })
+        let error_ty = if self.eat(Punct::Bang) { Some(Box::new(self.error_type()?)) } else { None };
+        Ok(TypeKind::Fn { caps, is_unsafe, ret: Box::new(ret), params, error_ty })
     }
 
     /// `( [T [name [: cond]] {, T [name [: cond]]} [,]] )`: the parameters of a function type.

@@ -89,7 +89,7 @@ impl Checker<'_> {
     /// operand of `return`): its error is forwarded like with `e!`, its value returned.
     fn returned_result(&mut self, e: ExprId, from: TyId, to: TyId, commit: bool) -> Option<(ExprId, u8)> {
         let (ok, err) = self.result_parts(from)?;
-        let own = self.b.errset?;
+        let own = self.b.error_ty?;
         let span = self.ex(e).span;
         let returned = self.b.lambda.is_none() && self.b.context_depth == 0 && self.expects_return_value(span);
         if !returned || !self.error_fits(err, own) || self.eq_infer(ok, to, commit).is_none() {

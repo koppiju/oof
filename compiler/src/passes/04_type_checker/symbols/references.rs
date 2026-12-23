@@ -1,6 +1,6 @@
 //! The references of the symbol table: every name in the module ASTs, resolved like the type checker resolved it.
 //!
-//! Item-level names (types, variants, error ids, modules, the items of `use`) are resolved in the module namespaces.
+//! Item-level names (types, variants, modules, the items of `use`) are resolved in the module namespaces.
 //! Names in function bodies are resolved through the typed HIR: every HIR expression keeps the AST node it was
 //! created from, so the expression of a path tells whether it named a local, and the expression of a call, method
 //! call or field access tells which overload, method or field was chosen.
@@ -207,7 +207,7 @@ impl<'a> Walker<'a, '_> {
             self.ty(&p.ty);
             p.cond.iter().for_each(|c| self.expr(c));
         }
-        f.sig.errset.iter().for_each(|t| self.ty(t));
+        f.sig.error_ty.iter().for_each(|t| self.ty(t));
         // a library function that the program does not reach has no checked body: its names are not recorded
         let def = self.def_of(item.id);
         let checked = def.is_some_and(|d| self.bodies.contains_key(&d));
@@ -249,13 +249,13 @@ impl<'a> Walker<'a, '_> {
             | ast::TypeKind::Slice { elem: t, .. }
             | ast::TypeKind::Raw { target: t, .. } => self.ty(t),
             ast::TypeKind::Tuple(elems) => elems.iter().for_each(|t| self.ty(t)),
-            ast::TypeKind::Fn { ret, params, errset, .. } => {
+            ast::TypeKind::Fn { ret, params, error_ty, .. } => {
                 self.ty(ret);
                 for p in params {
                     self.ty(&p.ty);
                     p.cond.iter().for_each(|c| self.expr(c));
                 }
-                errset.iter().for_each(|t| self.ty(t));
+                error_ty.iter().for_each(|t| self.ty(t));
             }
             ast::TypeKind::SetOp { lhs, rhs, .. } => {
                 self.ty(lhs);
@@ -285,7 +285,7 @@ impl<'a> Walker<'a, '_> {
         }
     }
 
-    /// A path naming a type, trait, error set, variant or error id.
+    /// A path naming a type, trait or variant.
     fn item_path(&mut self, path: &ast::Path) {
         for (segment, binding) in path.segments.iter().zip(self.resolve(path)) {
             self.binding(segment.span, Some(binding));
@@ -310,7 +310,7 @@ impl<'a> Walker<'a, '_> {
         }
         let bindings = self.resolve(path);
         if bindings.len() < path.segments.len() {
-            // not in the namespaces: an error id looked up in the error set of the function (`oof::E`), or a function or
+            // not in the namespaces: a variant looked up in the error type of the function (`oof::E`), or a function or
             // constant of a built-in type (`u32::parse(..)`, `u32::MAX`), found through the call it makes
             let scope = self.body.as_ref()?;
             let def = scope.find(node, named_def).or_else(|| scope.find(call.unwrap_or(node), called));

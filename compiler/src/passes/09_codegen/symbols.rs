@@ -134,8 +134,8 @@ impl Cx<'_> {
         name
     }
 
-    /// Name of the static table of the names of all error ids, indexed by their numbers: qualified by their error
-    /// sets (`Set::ID`, what panics print, book: `errors.md#panics`, and `{e:#}`) or not (`ID`, `{e}`, D154).
+    /// Name of the static table of the names of all variants, indexed by their numbers: qualified by their
+    /// enums (`Enum::V`, what panics print, book: `errors.md#panics`, and `{e:#}`) or not (`V`, `{e}`, D154).
     pub(crate) fn error_names(&mut self, qualified: bool) -> &'static str {
         let name = if qualified { "oof_error_names" } else { "oof_error_ids" };
         if !std::mem::replace(&mut self.error_names_done[usize::from(qualified)], true) {

@@ -54,7 +54,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
     let TyKind::Fn(fn_ty) = typed.types.kind(expr.ty) else { unreachable!("a lambda has a function type") };
     let ret = fn_ty.ret;
     let caps = fn_ty.caps;
-    let errset = fn_ty.errset;
+    let error_ty = fn_ty.error_ty;
     let mut lifted_body = body.extract(*value);
     lifted_body.params = params.clone();
     let name = |b: &TermBase| match *b {
@@ -78,10 +78,10 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
     // a lambda converted to a function type with capabilities declares them (they are verified like declared ones)
     typed.fns.get_mut(&lifted).expect("lifted").caps.caps = caps;
     // a lambda that can fail (D228) returns the outcome of a fallible function
-    if let Some(err) = errset {
+    if let Some(err) = error_ty {
         let result = typed.types.intern(TyKind::Result { ok: ret, err });
         let sig = typed.fns.get_mut(&lifted).expect("lifted");
-        (sig.errset, sig.result) = (Some(err), result);
+        (sig.error_ty, sig.result) = (Some(err), result);
     }
     lifted_body.owner = lifted;
     typed.bodies.insert(lifted, lifted_body);

@@ -59,7 +59,7 @@ pub(super) enum TextConversion {
 
 /// How a value of a hole is written.
 enum HoleKind {
-    /// by the formatting intrinsics: numbers, `u1`, `char` and error ids
+    /// by the formatting intrinsics: numbers, `u1`, `char` and variants
     Primitive,
     /// a string, written as a slice `[]char`
     Text,
@@ -374,8 +374,8 @@ impl<'p> Checker<'p> {
                 let ts = self.ty_str(t);
                 let d = self
                     .err(e.span, format!("the format specification `trace` does not apply to a value of type `{ts}`"))
-                    .note("`{e:trace}` writes the error trace of an error id: where it was raised and forwarded")
-                    .hint("format an error id caught with `catch e { .. }`, or remove `:trace`");
+                    .note("`{e:trace}` writes the error trace of a caught error: where it was raised and forwarded")
+                    .hint("format an error caught with `catch e { .. }`, or remove `:trace`");
                 self.emit(d);
                 return;
             }
@@ -482,7 +482,7 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(span, format!("a value of type `{ts}` cannot be formatted"))
                     .note(
-                        "formattable are numbers, `u1`, `char`, strings, error ids, raw pointers (as their address), \
+                        "formattable are numbers, `u1`, `char`, strings, variants of enums without payloads, raw pointers (as their address), \
                          arrays, slices and growable arrays of formattable elements, and the types implementing `Fmt`",
                     );
                 let explained = match self.lang.fmt {
@@ -533,7 +533,7 @@ impl<'p> Checker<'p> {
             HoleKind::Fmt if spec == FormatSpec { alternate: true, ..FormatSpec::default() } => None,
             HoleKind::Fmt => Some(
                 "a value written by its `Fmt` takes only `#`, its alternate form; the other specifications apply to \
-                 numbers, `u1`, `char`, strings and error ids",
+                 numbers, `u1`, `char`, strings and variants of enums without payloads",
             ),
             _ if spec.has_radix() && !matches!(self.kind_of(t), TyKind::Int(_)) => {
                 Some("`x`, `X`, `o` and `b` write integers in another radix")

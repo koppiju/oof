@@ -21,7 +21,7 @@ fn result_return_types_are_error_clauses() {
     // every function with a `char` parameter is fallible, whichever way it is written
     let own_fns: Vec<_> = t.fns.iter().filter(|(d, f)| own.contains(d) && f.params.len() == 1).collect();
     assert_eq!(own_fns.len(), 3);
-    assert!(own_fns.iter().all(|(_, f)| f.errset.is_some()));
+    assert!(own_fns.iter().all(|(_, f)| f.error_ty.is_some()));
     // the two forms are one signature: a pointer of either type takes a function of the other
     ok(&with_enums(
         "Result[u32, ParseErr] digit(char c) { 1 }\nu32 other(char c) !ParseErr { 2 }\n\
@@ -185,5 +185,5 @@ fn fallible_and_from_error_types() {
     assert!(returns);
     // a return type that does not implement `FromError` cannot take the error
     err("@copy enum FsErr(NotFound)\nu32 open() !FsErr { oof::NotFound }\nu32 serve() { open()! }\nu8 main() { 0 }",
-        "this function has no error set clause");
+        "this function has no error clause");
 }

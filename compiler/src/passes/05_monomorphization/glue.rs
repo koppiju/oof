@@ -14,7 +14,7 @@
 //!
 //! The provided functions of `Eq` and `Ord` (`ne`, `lt`, ...) are instantiated from the trait as for any type.
 //!
-//! Besides, an *error set adapter* gives an implementing function whose error set is a proper subset of the trait
+//! Besides, an *error type adapter* gives an implementing function whose error type is a proper subset of the trait
 //! member's (`docs/language-reference/src/items/traits.md#trait-impls`, rule 2) the member's signature: it forwards the errors of
 //! the call (or returns its value, if the function cannot fail).
 
@@ -130,8 +130,8 @@ impl Mono<'_> {
     }
 
     /// `f` (implementing the member `member` of the trait `tr` for the type arguments `args`, `Self` first), or an
-    /// adapter with the member's signature if `f`'s result type differs (a smaller error set).
-    pub(super) fn adapt_errset(&mut self, tr: DefId, member: DefId, args: &[TyId], f: DefId) -> DefId {
+    /// adapter with the member's signature if `f`'s result type differs (a smaller error type).
+    pub(super) fn adapt_error_ty(&mut self, tr: DefId, member: DefId, args: &[TyId], f: DefId) -> DefId {
         let Some(generic_sig) = self.generic.fns.get(&member).cloned() else { return f };
         let self_ty = args[0];
         let sig = self.concrete_sig(&generic_sig, args);

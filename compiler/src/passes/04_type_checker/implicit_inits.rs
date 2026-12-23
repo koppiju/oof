@@ -40,7 +40,7 @@ impl<'p> Checker<'p> {
 
     /// Checks the constructor `def` (well-formed, of the struct or enum `self_def`), declared `@implicit` by `attr`,
     /// and registers it as an implicit conversion of its type if it may be one: exactly one parameter, no type
-    /// parameters of its own, no error set, not `unsafe`, no precondition, not taking `Self`.
+    /// parameters of its own, no error clause, not `unsafe`, no precondition, not taking `Self`.
     pub(super) fn check_implicit_init(&mut self, def: DefId, self_def: DefId, attr: &ast::Attribute) {
         let sig = &self.fn_items[&def].f.sig;
         if let Some(problem) = implicit_init_problem(sig, attr) {
@@ -332,12 +332,12 @@ fn implicit_init_problem(sig: &ast::FnSig, attr: &ast::Attribute) -> Option<Init
             "declare the type parameter on the type (`struct Wrapper[T](..)`), or remove `@implicit`",
         );
     }
-    if let Some(e) = &sig.errset {
+    if let Some(e) = &sig.error_ty {
         return problem(
             e.span,
             "an `@implicit` constructor cannot fail",
             "the call is not written in the code, so there is no place to handle its errors",
-            "remove the error set clause, or remove `@implicit` and convert with `T(x)!` or `T(x) catch ..`",
+            "remove the error clause, or remove `@implicit` and convert with `T(x)!` or `T(x) catch ..`",
         );
     }
     if sig.is_unsafe {

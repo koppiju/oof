@@ -96,9 +96,9 @@ impl<'a> Signatures<'a> {
             Some(false) => ".",
             None => "",
         };
-        let errset = sig.errset.map(|e| format!(" !{}", self.ty(e))).unwrap_or_default();
+        let error_ty = sig.error_ty.map(|e| format!(" !{}", self.ty(e))).unwrap_or_default();
         let unsafe_ = if sig.is_unsafe { "unsafe " } else { "" };
-        format!("{unsafe_}{} {receiver}{}{generics}({}){errset}", self.ty(sig.ret), f.name.name, params.join(", "))
+        format!("{unsafe_}{} {receiver}{}{generics}({}){error_ty}", self.ty(sig.ret), f.name.name, params.join(", "))
     }
 
     /// `T MAX = max_value[T]()`: the associated constant `def` named `name` with its value `value` (D201).

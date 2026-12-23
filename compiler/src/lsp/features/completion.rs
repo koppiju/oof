@@ -2,7 +2,7 @@
 //! prelude, primitive types and the keywords that may start a statement or item there), the fields and methods of the
 //! receiver after `.`, the functions taking the receiver by value after `->` (also offered after the `.` of a receiver
 //! that `->` may pass by value, as `->name`, D101), the free functions taking the receiver as postfix calls after `->`
-//! and `.` ([`postfix`]), the items of the module, enum, struct or error set before `::` (also after the `.` of a
+//! and `.` ([`postfix`]), the items of the module, enum, struct or named enum set before `::` (also after the `.` of a
 //! module, as `::name`), and the attributes after `@` / `@!` ([`attributes`]).
 //!
 //! Every item carries the declaration of what it names as detail (its signature, as hover shows it) and its doc
@@ -154,7 +154,7 @@ impl FileView<'_> {
     fn scope_items(&self, body: Option<&BodyAt>, offset: usize, statement: bool) -> Vec<CompletionItem> {
         let mut items = Vec::new();
         if let Some(body) = body {
-            // in a pattern: the variants (or error ids) of the matched value, which bare names match (D116)
+            // in a pattern: the variants of the matched value, which bare names match (D116)
             if let Some(scrutinee) = body.scrutinee_at(offset) {
                 items.extend(self.pattern_items(body.body.expr(scrutinee).ty));
             }
@@ -187,7 +187,7 @@ impl FileView<'_> {
         items
     }
 
-    /// The variants of the enum, or the error ids of the error set, that a matched value of type `ty` holds (after
+    /// The variants of the enum, or of the enums of the set, that a matched value of type `ty` holds (after
     /// automatic dereferencing).
     fn pattern_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
@@ -197,7 +197,7 @@ impl FileView<'_> {
                 let variants = self.analysis.program.children(*def).iter().copied();
                 self.def_items(variants.filter(|v| self.accessible(*v)), Rank::Local)
             }
-            TyKind::EnumSet(_) => self.error_id_items(ty),
+            TyKind::EnumSet(_) => self.variant_items(ty),
             _ => Vec::new(),
         }
     }
@@ -215,43 +215,42 @@ impl FileView<'_> {
         }
     }
 
-    /// The error ids after `oof::`: those of the enclosing function's error set, or, in a function without an error
-    /// set, the ids of every error set visible here (for a panic `oof::ID!!`, D144).
+    /// The variants after `oof::`: those of the enclosing function's error type, or, in a function without an error
+    /// clause, those of every enum without payloads visible here (for a panic `oof::V!!`, D144).
     fn raised_error_items(&self, body: Option<&BodyAt>) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
-        match body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.errset) {
-            Some(errset) => self.error_id_items(errset),
-            None => self.ids_items(self.visible_error_ids(typed)),
+        match body.and_then(|b| fn_sig(typed, b.owner)).and_then(|s| s.error_ty) {
+            Some(error_ty) => self.variant_items(error_ty),
+            None => self.variant_name_items(self.visible_variants(typed)),
         }
     }
 
     /// The variants of the plain enums whose names are visible in the module (declared or imported).
-    fn visible_error_ids(&self, typed: &Typed) -> Vec<DefId> {
+    fn visible_variants(&self, typed: &Typed) -> Vec<DefId> {
         let program = &self.analysis.program;
         let visible = |set: DefId| program.lookup(self.module, &program.def(set).name) == Some(Binding::Def(set));
         let in_visible_enum = |id: &DefId| program.def(*id).parent.is_some_and(visible);
         typed.variant_ids.ids.iter().copied().filter(in_visible_enum).collect()
     }
 
-    /// The error ids and variants of the error type `ty`, an enum set type or an enum (see [`Self::ids_items`]).
-    fn error_id_items(&self, ty: TyId) -> Vec<CompletionItem> {
+    /// The variants of the error type `ty`, an enum set type or an enum (see [`Self::variant_name_items`]).
+    fn variant_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
         let program = &self.analysis.program;
         let members = |atom: &DefId| program.children(*atom).to_vec();
         let ids: Vec<DefId> = match typed.types.kind(ty) {
-            TyKind::EnumSet(EnumSetTy::All) => typed.variant_ids.ids.clone(),
-            TyKind::EnumSet(EnumSetTy::Union(atoms)) => {
+            TyKind::EnumSet(EnumSetTy(atoms)) => {
                 atoms.iter().flat_map(members).collect::<BTreeSet<DefId>>().into_iter().collect()
             }
             TyKind::Enum { def, .. } => members(def),
             _ => Vec::new(),
         };
-        self.ids_items(ids)
+        self.variant_name_items(ids)
     }
 
-    /// The error ids `ids`, each with the declaration of its set as documentation; an id whose name occurs in several
+    /// The variants `ids`, each with the declaration of its set as documentation; an id whose name occurs in several
     /// of the sets is offered qualified (`Set::ID`), as it must be written.
-    fn ids_items(&self, ids: Vec<DefId>) -> Vec<CompletionItem> {
+    fn variant_name_items(&self, ids: Vec<DefId>) -> Vec<CompletionItem> {
         let program = &self.analysis.program;
         let name = |d: &DefId| program.def(*d).name.as_str();
         let ambiguous = |d: &DefId| ids.iter().filter(|e| name(e) == name(d)).count() > 1;
@@ -438,7 +437,7 @@ impl FileView<'_> {
     }
 
     /// The items of the path `segments` (`a::b::`): the items of a module, the variants and associated functions of
-    /// an enum, the associated functions of a struct, the error ids of an error set, the associated functions and
+    /// an enum, the associated functions of a struct, the variants of an enum set, the associated functions and
     /// constants of a primitive type.
     fn path_items(&self, segments: &[&str]) -> Vec<CompletionItem> {
         if let [name] = segments

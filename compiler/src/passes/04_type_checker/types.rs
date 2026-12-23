@@ -144,13 +144,13 @@ impl<'p> Checker<'p> {
                 self.types.intern(TyKind::Raw { mutable: *mutable || *own, own: *own, target })
             }
             K::SetOp { op, lhs, rhs } => self.lower_set_op(*op, lhs, rhs, t.span),
-            K::Fn { caps, is_unsafe, ret, params, errset } => {
-                let (ret, errset) = self.lower_return(ret, errset.as_deref());
+            K::Fn { caps, is_unsafe, ret, params, error_ty } => {
+                let (ret, error_ty) = self.lower_return(ret, error_ty.as_deref());
                 let tys: Vec<TyId> = params.iter().map(|p| self.lower_ty(&p.ty)).collect();
                 let (conds, names) = self.fn_type_conds(params, &tys);
                 // the parser accepts only the names of capabilities
                 let caps = caps.iter().filter_map(|c| Capability::from_name(&c.name)).collect();
-                let f = FnTy { is_unsafe: *is_unsafe, params: tys, ret, errset, conds, names, caps };
+                let f = FnTy { is_unsafe: *is_unsafe, params: tys, ret, error_ty, conds, names, caps };
                 self.types.intern(TyKind::Fn(f))
             }
         }

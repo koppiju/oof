@@ -2,7 +2,7 @@
 //! implements it for the `Self` type (`docs/language-reference/src/items/traits.md`): the function of the matching impl, the
 //! trait's provided function instantiated for `Self` if the impl does not override it, or, for the traits the
 //! language implements (`Clone`, `Eq`, `Ord` of primitive types), a synthesized function (`glue.rs`). An
-//! implementing function with a smaller error set than the trait's is called through an adapter with the trait's
+//! implementing function with a smaller error type than the trait's is called through an adapter with the trait's
 //! signature, so that every call keeps the result type the type checker gave it.
 
 use super::Mono;
@@ -48,7 +48,7 @@ impl Mono<'_> {
             return match implementing {
                 Some(f) => {
                     let f = self.fn_instance(f, &impl_args);
-                    self.adapt_errset(tr, member, args, f)
+                    self.adapt_error_ty(tr, member, args, f)
                 }
                 None => self.fn_instance(member, args),
             };

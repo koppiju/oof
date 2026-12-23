@@ -202,7 +202,7 @@ impl<'a> Cx<'a> {
                 let fty = fty.clone();
                 let name = format!("oof_T_{}", ty.0);
                 if !self.defined.contains(&name) && self.in_progress.insert(name.clone()) {
-                    let ret = match fty.errset {
+                    let ret = match fty.error_ty {
                         Some(err) => self.fallible_cty(fty.ret, err, false),
                         None if self.is_zst(fty.ret) => "void".to_string(),
                         None => self.cty_ref_value(fty.ret),
@@ -224,7 +224,7 @@ impl<'a> Cx<'a> {
     }
 
     /// `struct oof_F_<value> { uint32_t err; T val; }`: the result of a fallible function returning `value` (one C type
-    /// per value type, whatever the error set). With `define`, the definition is emitted right away.
+    /// per value type, whatever the error type). With `define`, the definition is emitted right away.
     pub(crate) fn fallible_cty(&mut self, value: TyId, error: TyId, define: bool) -> String {
         // an error carried as its variant id needs no storage of its own: one struct per value type (D228)
         let carried = self.typed.types.error_word(error).is_none().then_some(error);

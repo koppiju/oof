@@ -356,9 +356,9 @@ impl<'p> Checker<'p> {
             }
         }
         let name = path_str(path);
-        match self.error_id_by_path(path) {
+        match self.variant_by_path(path) {
             Ok(Some(id)) => {
-                let ty = self.error_id_ty(id);
+                let ty = self.variant_ty(id);
                 return self.add_expr(ExprKind::Const(id), ty, span, origin);
             }
             Err(msg) => {

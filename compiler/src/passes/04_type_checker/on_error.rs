@@ -2,7 +2,7 @@
 //! `@implicit(on_error)`, which an error exit (`!`, `oof`) calls to give up a value of the type it would otherwise
 //! lose. It is the destructor (`@implicit(on_error) u0 drop(Self self)`) or any other consuming method of the form
 //! `u0 name(Self self)` (e.g. `abort`, which rolls a transaction back): one parameter `Self` by value, the result `u0`,
-//! no error set and no type parameters of its own, since the exit calls it with nothing but the value and nothing
+//! no error clause and no type parameters of its own, since the exit calls it with nothing but the value and nothing
 //! could receive a result or an error. A type has at most one.
 //!
 //! The marks are collected once all signatures are known (a method may come before the destructor of its type) and
@@ -92,8 +92,8 @@ impl Checker<'_> {
                 .local_label(attr, "marked as the error-path destructor here")
                 .note("an error exit calls it with the value it gives up and nothing else, and nothing receives a result")
                 .hint(format!("declare it as `{form}`, or remove `@implicit(on_error)`"))
-        } else if sig.errset.is_some() {
-            self.err(f.sig.span, "an error-path destructor cannot have an error set clause")
+        } else if sig.error_ty.is_some() {
+            self.err(f.sig.span, "an error-path destructor cannot have an error clause")
                 .local_label(attr, "marked as the error-path destructor here")
                 .note("it runs while an error leaves the function: there is no caller that could handle a second one")
                 .hint("handle the errors inside it (`catch`) and ignore or log them, or panic with `!!`")

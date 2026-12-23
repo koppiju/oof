@@ -90,9 +90,9 @@ typedef struct oofrt_site {
 } oofrt_site;
 
 _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column);
-/* panics with an error id named `name` (`Set::ID`): "error <name>" for `oof e!!`, or "unhandled error <name> from call
+/* panics with a variant named `name` (`Enum::V`): "error <name>" for `oof e!!`, or "unhandled error <name> from call
  * to <callee>" for a failed call handled by `!!` (callee not NULL); then prints the error trace of the running thread
- * if it is one of the error id `traced` (0: the error is a new one, `oof::E!!`, and has no trace) */
+ * if it is one of the error with the variant id `traced` (0: the error is a new one, `oof::E!!`, and has no trace) */
 _Noreturn void oofrt_panic_error(uint32_t traced, const char *name, const char *callee, const char *file,
                                  uint32_t line, uint32_t column);
 /* like `oofrt_panic_error`, for an error held as a value (D228): `name` describes it ("of type `T`"), and its text
@@ -151,7 +151,7 @@ enum {
 
 /* the error trace of a thread */
 typedef struct oofrt_trace {
-    uint32_t error; /* the error id (0: no error yet) */
+    uint32_t error; /* the variant id of the error (0: no error yet) */
     uint32_t len;   /* the number of sites recorded, which may exceed OOFRT_TRACE_CAP */
     bool partial;   /* the trace does not start where the error was raised */
     /* the site numbers: sites[0] is the first site, the others a ring of the latest ones */
@@ -187,7 +187,7 @@ static inline void oofrt_trace_pass(uint32_t error, uint32_t site) {
 }
 
 /* Copies the trace of the running thread into `sites` (OOFRT_TRACE_CAP numbers, oldest first) if it is one of the
- * error id `error`; returns the number of sites recorded (the omitted ones included) and stores into `state` what the
+ * variant `error`; returns the number of sites recorded (the omitted ones included) and stores into `state` what the
  * copy holds (OOFRT_TRACE_*). Used by `std.fmt` (`e.trace()`). */
 uint32_t oofrt_trace_copy(uint32_t error, uint32_t *sites, uint32_t cap, uint8_t *state);
 /* Writes a copied trace to `sink`, one site per line ("raised at file:line:col in item"), without a final line break.
@@ -979,7 +979,7 @@ void oofrt_fmt_f32(void *sink, float v, const oofrt_spec *spec);
 void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec);
 void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec);
 void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec);
-/* a NUL-terminated name, e.g. of an error id */
+/* a NUL-terminated name, e.g. of a variant */
 void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec);
 
 /* text buffers (`.to_str()`, used by `std.fmt`) */
@@ -996,7 +996,7 @@ float oofrt_parse_f32(const char *text, size_t len);
 
 /* The portable error codes of the helpers of the SAL port `posix` (oofrt.c, sal_posix.c): a helper that can fail
  * returns `-code`. This enum is their only definition: compiler/build.rs generates the oof constants of the module
- * `sal.codes` from it (one line `OOFSAL_E<NAME> = <n>,` per code); each SAL module maps them to its error ids. */
+ * `sal.codes` from it (one line `OOFSAL_E<NAME> = <n>,` per code); each SAL module maps them to its variants. */
 enum {
     OOFSAL_EOTHER = 1,
     OOFSAL_ENOT_FOUND = 2,

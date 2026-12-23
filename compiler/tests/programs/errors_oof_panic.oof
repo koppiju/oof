@@ -1,5 +1,5 @@
 //@ panic: error IoErr::Denied
-// `oof e!!` panics with the error held by `e`; it needs no error set clause.
+// `oof e!!` panics with the error held by `e`; it needs no error clause.
 @copy enum IoErr( NotFound, Denied )
 
 u0 open(u1 allowed) !IoErr {

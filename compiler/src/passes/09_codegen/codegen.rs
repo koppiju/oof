@@ -18,7 +18,7 @@
 //! | `u0`, never | erased: no locals, fields or parameters; functions returning it are `void` |
 //! | struct `S` | `struct oof_S_<def>` (fields `f<index>`) |
 //! | enum `E` | `struct oof_E_<def> { tag; union { struct {..} v<variant>; } u; }` |
-//! | error set | `uint32_t`: the number of the error id (`VariantIds::code`, 1-based) |
+//! | enum set of enums without payloads | `uint32_t`: the variant id (`VariantIds::code`, 1-based) |
 //! | result of a fallible call (`Result`) | `struct oof_F_<value ty> { uint32_t err; T val; }` (`err` 0 = success) |
 //! | `[T; N]` | `struct oof_T_<ty> { T a[N]; }` (assignable) |
 //! | `*T` | `T*` pointing to the payload of an `oofrt_alloc`ed root (in front: the header `T` needs) |
@@ -235,8 +235,8 @@ pub(crate) struct Cx<'a> {
     statics: String,
     sites: HashMap<InstrId, String>,
     strings: HashMap<Vec<u8>, String>,
-    /// whether the tables of error id names have been emitted, indexed by whether the names are qualified: the ids
-    /// alone (`oof_error_ids`, `ID`), the qualified names (`oof_error_names`, `Set::ID`)
+    /// whether the tables of variant names have been emitted, indexed by whether the names are qualified: the names
+    /// alone (`oof_error_ids`, `V`), the qualified names (`oof_error_names`, `Enum::V`)
     error_names_done: [bool; 2],
 
     line_cache: HashMap<ModuleId, Vec<usize>>,

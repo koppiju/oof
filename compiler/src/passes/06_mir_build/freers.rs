@@ -49,7 +49,7 @@ impl TyCx<'_> {
                 let d = self.program.def(**f);
                 sig.self_ty.is_none()
                     && sig.receiver.is_none()
-                    && sig.errset.is_none()
+                    && sig.error_ty.is_none()
                     && matches!(self.kind(sig.ret), TyKind::Unit)
                     && matches!(sig.params.as_slice(), [p] if matches!(self.kind(p.ty), TyKind::Raw { own: true, .. }))
                     && (d.is_pub || d.module == module)

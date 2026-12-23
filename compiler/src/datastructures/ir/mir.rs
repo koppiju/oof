@@ -377,7 +377,7 @@ pub enum Const {
     Fn(DefId),
     /// a value of a payload-free enum: one of its variants
     Def(DefId),
-    /// the variant id (a `u32`, D228) of an error id or of a variant of an enum without payloads: a value of an enum
+    /// the variant id (a `u32`, D228) of a variant of an enum without payloads: a value of an enum
     /// set type, or the error of a failed call
     VariantId(DefId),
     None { ty: TyId },
@@ -551,9 +551,9 @@ pub enum Rvalue {
     Len(Place),
     /// whether an optional place holds `some`
     IsSome(Place),
-    /// discriminant of an enum place; for a `Result` place: its error id (0 = success)
+    /// discriminant of an enum place; for a `Result` place: its variant id (0 = success)
     Discriminant(Place),
-    /// a failed result (of type `Result`) with the error id of the operand; the exit says how the error got here
+    /// a failed result (of type `Result`) with the variant id of the operand; the exit says how the error got here
     /// (`oof::E`, `oof e`, forwarding with `!`), which error traces record (D227)
     Failure(Operand, ErrorExit),
     /// `place[lo..hi]` / `place[lo..hi]` — a slice of part of an array, slice or buffer
@@ -658,7 +658,7 @@ pub enum TerminatorKind {
     Return,
     /// an unconditional panic
     Panic(String),
-    /// a panic naming the error id `error` (`docs/language-reference/src/errors.md#panics`): "unhandled error `Set::ID` from call to
+    /// a panic naming the error `error` (`docs/language-reference/src/errors.md#panics`): "unhandled error `Set::ID` from call to
     /// `call`" for a failed call handled by `!!`, "error `Set::ID`" for `oof e!!` (`call` is `None`). `traced`: the
     /// error may have a trace to print (D227) — not for `oof::E!!`, which panics with a new error. `text`: the
     /// formatted value (a `[char]`) of an error held as a value, printed after its type (D228)

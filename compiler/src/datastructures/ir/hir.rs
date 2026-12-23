@@ -250,7 +250,7 @@ pub enum Coercion {
     /// discriminant becomes its variant id
     EnumToSet,
     /// a pointer to a function to a pointer type that requires more (D86): every conjunct of the preconditions of the
-    /// source type is one of the target type's (and the error sets may widen); the representation is unchanged
+    /// source type is one of the target type's (and the error types may widen); the representation is unchanged
     Precondition,
     /// a pointer to a function to a pointer type with fewer capabilities (D170: `@nowait fn u0 ()` to `fn u0 ()`;
     /// the other conversions of function pointers may apply as well); the representation is unchanged
@@ -283,7 +283,7 @@ pub enum ExprKind {
     /// after monomorphization)
     FnRef { def: DefId, ty_args: Vec<TyId> },
     Static(DefId),
-    /// a payload-free enum variant or an error id
+    /// a payload-free enum variant
     Const(DefId),
     None,
     Some(ExprId),
@@ -373,11 +373,11 @@ pub enum ExprKind {
     Handle { call: ExprId, ok: ExprId, handler: Handler },
     /// the success value of the call of the innermost enclosing `Handle` (only in its `ok` expression)
     CallValue,
-    /// `oof::E` / `oof e`: the current function fails with the error id `error` (an error set value)
+    /// `oof::E` / `oof e`: the current function fails with the error `error` (a value of the error type)
     Throw(ExprId),
-    /// `oof::E!!` / `oof e!!`: a panic naming the error id `error`
+    /// `oof::E!!` / `oof e!!`: a panic naming the error `error`
     PanicWithError(ExprId),
-    /// `oof::NAME!!` with a name that is no error id of the function's set (D144): a panic printing the name
+    /// `oof::NAME!!` with a name that is no variant of the function's error type (D144): a panic printing the name
     PanicNamed(String),
     Error,
 }
@@ -576,12 +576,12 @@ impl PatKind {
 /// What happens when a handled call fails (`docs/language-reference/src/errors.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handler {
-    /// `call catch [e] { .. }`: the error id is bound to `binding` (of the callee's error set type), and `block`
+    /// `call catch [e] { .. }`: the error is bound to `binding` (of the callee's error type), and `block`
     /// gives the value of the expression
     Catch { binding: Option<LocalId>, block: ExprId },
-    /// `call!`: the current function fails with the same error id
+    /// `call!`: the current function fails with the same error
     Forward,
-    /// `call!!`: a panic naming the error id and the callee
+    /// `call!!`: a panic naming the error and the callee
     Abort,
     /// `call!!` failing with an error held as a value whose type implements `Fmt` (D228): the error is moved into
     /// `binding`, and the panic prints `text` (its formatted value, of type `[char]`) with its type and the callee
@@ -804,7 +804,7 @@ pub enum PatKind {
     Bool(bool),
     None,
     Some(PatId),
-    /// payload-free variant or error id
+    /// payload-free variant
     Const(DefId),
     Variant { def: DefId, fields: Vec<PatId> },
     /// `(p, q, ..)`: the elements of a tuple (D153), matched by field

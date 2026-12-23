@@ -1,5 +1,5 @@
 //@ panic: unhandled error MathErr::DIV_ZERO from call to div
-// `call!!` panics with the error id and the callee if the call fails.
+// `call!!` panics with the variant and the callee if the call fails.
 @copy enum MathErr( DIV_ZERO, Overflow )
 
 u32 div(u32 a, u32 b) !MathErr {

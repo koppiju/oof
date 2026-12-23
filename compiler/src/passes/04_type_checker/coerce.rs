@@ -10,7 +10,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix};
-use crate::datastructures::types::ty::{EnumSetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind};
 use crate::datastructures::types::numeric::NumClass;
 
 /// identical types (including an untyped literal taking its default type)
@@ -116,7 +116,7 @@ impl<'p> Checker<'p> {
                 if f.is_unsafe == g.is_unsafe
                     && f.caps == g.caps
                     && f.params.len() == g.params.len()
-                    && f.errset == g.errset
+                    && f.error_ty == g.error_ty
                     && f.conds == g.conds =>
             {
                 let mut rank = self.eq_infer(f.ret, g.ret, commit)?;
@@ -348,14 +348,14 @@ impl<'p> Checker<'p> {
             }
             // a set of variant ids into a set that holds values is not supported yet (D228)
             (TyKind::EnumSet(_), TyKind::EnumSet(_))
-                if self.errset_subset(from, to) && (self.set_holds_values(from) || !self.set_holds_values(to)) =>
+                if self.set_subset(from, to) && (self.set_holds_values(from) || !self.set_holds_values(to)) =>
             {
                 return Some((mk(self, Coercion::SetWiden, e), RANK_WIDEN));
             }
-            (TyKind::Enum { .. }, TyKind::EnumSet(_)) if self.errset_subset(from, to) => {
+            (TyKind::Enum { .. }, TyKind::EnumSet(_)) if self.set_subset(from, to) => {
                 return Some((mk(self, Coercion::EnumToSet, e), RANK_WIDEN));
             }
-            (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_errsets_widen(f, g, commit) => {
+            (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_errors_widen(f, g, commit) => {
                 return Some((mk(self, Coercion::SetWiden, e), RANK_WIDEN));
             }
             (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_conditions_weaken(f, g, commit) => {
@@ -487,19 +487,19 @@ impl<'p> Checker<'p> {
         Some((id, rank.max(RANK_WIDEN)))
     }
 
-    /// Whether a pointer to a function of type `f` converts to `g` by its error set alone: the types are equal
+    /// Whether a pointer to a function of type `f` converts to `g` by its error type alone: the types are equal
     /// except that `g` has a superset of the errors of `f` (`docs/language-reference/src/errors.md#function-pointers`). An
     /// infallible function does not convert to a fallible pointer type yet (the representations differ).
-    fn fn_errsets_widen(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> bool {
-        let (Some(a), Some(b)) = (f.errset, g.errset) else { return false };
-        let same_sig = FnTy { errset: g.errset, ..f.clone() };
+    fn fn_errors_widen(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> bool {
+        let (Some(a), Some(b)) = (f.error_ty, g.error_ty) else { return false };
+        let same_sig = FnTy { error_ty: g.error_ty, ..f.clone() };
         let same_sig = self.types.intern(TyKind::Fn(same_sig));
         let g_ty = self.types.intern(TyKind::Fn(g.clone()));
-        self.errset_subset(a, b) && self.eq_infer(same_sig, g_ty, commit).is_some()
+        self.set_subset(a, b) && self.eq_infer(same_sig, g_ty, commit).is_some()
     }
 
     /// Whether a pointer to a function of type `f` converts to `g` because `g` requires more (D86): every conjunct of
-    /// the preconditions of `f` is one of `g`'s, and otherwise the types are equal except that `g`'s error set may be
+    /// the preconditions of `f` is one of `g`'s, and otherwise the types are equal except that `g`'s error type may be
     /// larger. A caller of `g` establishes all of `g`'s conditions, so a function needing less can be called through
     /// it; the reverse would call a function without establishing its precondition.
     fn fn_conditions_weaken(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> bool {
@@ -507,14 +507,14 @@ impl<'p> Checker<'p> {
         if f.conds == g.conds || !f.precondition_conjuncts().iter().all(|c| required.contains(c)) {
             return false;
         }
-        let errsets_fit = match (f.errset, g.errset) {
-            (Some(a), Some(b)) => self.errset_subset(a, b),
+        let errors_fit = match (f.error_ty, g.error_ty) {
+            (Some(a), Some(b)) => self.set_subset(a, b),
             (a, b) => a == b,
         };
-        let same_sig = FnTy { errset: g.errset, conds: g.conds.clone(), names: g.names.clone(), ..f.clone() };
+        let same_sig = FnTy { error_ty: g.error_ty, conds: g.conds.clone(), names: g.names.clone(), ..f.clone() };
         let same_sig = self.types.intern(TyKind::Fn(same_sig));
         let g_ty = self.types.intern(TyKind::Fn(g.clone()));
-        errsets_fit && self.eq_infer(same_sig, g_ty, commit).is_some()
+        errors_fit && self.eq_infer(same_sig, g_ty, commit).is_some()
     }
 
     /// Whether a pointer to a function of type `f` converts to `g` because `g` promises fewer capabilities (D170):
@@ -528,7 +528,7 @@ impl<'p> Checker<'p> {
         let f_ty = self.types.intern(TyKind::Fn(same_caps.clone()));
         let g_ty = self.types.intern(TyKind::Fn(g.clone()));
         self.eq_infer(f_ty, g_ty, commit).is_some()
-            || self.fn_errsets_widen(&same_caps, g, commit)
+            || self.fn_errors_widen(&same_caps, g, commit)
             || self.fn_conditions_weaken(&same_caps, g, commit)
     }
 
@@ -603,8 +603,8 @@ impl<'p> Checker<'p> {
                 "a function converts to a function type with capabilities (`@nowait fn ..`) only if it declares them \
                  (`@nowait u0 f()`), since a call through the pointer relies on them",
             ),
-            (TyKind::Fn(FnTy { errset: None, .. }), TyKind::Fn(FnTy { errset: Some(_), .. })) => {
-                Some("a function without error set clause cannot be used as a fallible function pointer yet")
+            (TyKind::Fn(FnTy { error_ty: None, .. }), TyKind::Fn(FnTy { error_ty: Some(_), .. })) => {
+                Some("a function without an error clause cannot be used as a fallible function pointer yet")
             }
             _ if fs != ts && fs.replace("*mut ", "*") == ts.replace("*mut ", "*") => {
                 Some("only an owner value converts from `*mut T` to `*T` (and `?*mut T` to `?*T`); inside other types \
@@ -716,7 +716,7 @@ impl<'p> Checker<'p> {
                 let decl = self.program.def(**f);
                 sig.self_ty == Some(to)
                     && sig.receiver.is_none()
-                    && sig.errset.is_none()
+                    && sig.error_ty.is_none()
                     && sig.params.len() == 1
                     && sig.ret == to
                     && decl.name.starts_with("from_")
@@ -764,7 +764,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Brings the operands of a binary operator to a common type: equal types, or one operand implicitly
-    /// converted to the type of the other (`docs/language-reference/src/expr/operators.md`), or `all` for two error set values.
+    /// converted to the type of the other (`docs/language-reference/src/expr/operators.md`), or the set of both for two set-like values.
     pub(super) fn unify_operands(&mut self, l: ExprId, r: ExprId) -> Option<(ExprId, ExprId, TyId)> {
         let (lt, rt) = (self.ety(l), self.ety(r));
         if self.eq_infer(lt, rt, true).is_some() {
@@ -784,8 +784,8 @@ impl<'p> Checker<'p> {
         }
         // values of any two enum set types can be compared (`docs/language-reference/src/items/enums.md#enum-sets`)
         if self.is_set_like(lt) && self.is_set_like(rt) {
-            let all = self.types.intern(TyKind::EnumSet(EnumSetTy::All));
-            return Some((self.coerce(l, all), self.coerce(r, all), all));
+            let both = self.set_join(lt, rt);
+            return Some((self.coerce(l, both), self.coerce(r, both), both));
         }
         None
     }

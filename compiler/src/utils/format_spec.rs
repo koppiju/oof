@@ -44,7 +44,7 @@ pub struct FormatSpec {
     /// digits after the point of a floating point number, or the maximum length of a string
     pub precision: Option<u32>,
     pub radix: Radix,
-    /// `trace` (D227): the error trace of an error id instead of the id; the type checker replaces the value by
+    /// `trace` (D227): the error trace of a caught error instead of its variant; the type checker replaces the value by
     /// its trace, so the specification never reaches code generation
     pub trace: bool,
 }

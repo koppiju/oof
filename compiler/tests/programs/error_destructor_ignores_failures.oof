@@ -1,5 +1,5 @@
 //@ run
-// A destructor has no error set: an error-path destructor handles the failure of the close it calls, and the
+// A destructor has no error clause: an error-path destructor handles the failure of the close it calls, and the
 // function fails with its own error.
 use std.io
 

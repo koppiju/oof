@@ -3,7 +3,7 @@
 //! This pass
 //!
 //! 1. loads the root module and, transitively, every module named by a `use` or `ext` item,
-//! 2. creates a definition (`DefId`) for every item, field, variant, error id and method,
+//! 2. creates a definition (`DefId`) for every item, field, variant and method,
 //! 3. builds the namespace of every module: the items declared in it and the names imported by `use`.
 //!
 //! Names inside function bodies (locals, paths in expressions) are resolved later by the type checker,

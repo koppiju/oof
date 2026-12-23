@@ -418,7 +418,7 @@ impl<'p> Checker<'p> {
         self.enter_fn(def);
         let sig = self.fns[&def].clone();
         self.b = BodyCx::new(def, sig.ret);
-        self.b.errset = sig.errset;
+        self.b.error_ty = sig.error_ty;
         self.b.push_scope();
         if let (Some(mutable), Some(st)) = (sig.receiver, self_ty) {
             let ty = self.types.link(mutable, st);
@@ -455,7 +455,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `main` must be declared as `u8 main()`, not `pub`, not `unsafe`, without error set clause, and not overloaded.
+    /// `main` must be declared as `u8 main()`, not `pub`, not `unsafe`, without error clause, and not overloaded.
     pub(super) fn check_main(&mut self) {
         let Some(main) = self.find_main() else { return };
         let Some(info) = self.fn_items.get(&main) else { return };
@@ -467,7 +467,7 @@ impl<'p> Checker<'p> {
             && !item.is_pub
             && !f.sig.is_unsafe
             && f.sig.generics.is_empty();
-        let fallible = sig.errset.is_some();
+        let fallible = sig.error_ty.is_some();
         if !ok {
             self.error_because(
                 f.sig.span,
@@ -479,7 +479,7 @@ impl<'p> Checker<'p> {
         if fallible {
             self.error_because(
                 f.sig.span,
-                "`main` cannot have an error set clause",
+                "`main` cannot have an error clause",
                 "no caller could handle the errors of `main`",
                 "handle the errors in `main`, e.g. panic on them with `!!`",
             );
