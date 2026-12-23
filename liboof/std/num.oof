@@ -23,6 +23,7 @@ pub enum ParseErr(
 )
 use cix.arith
 use cix.math
+use rt.decimal
 
 // -------------------------------------------------------------------------------------------------
 // the methods and constants of the integer types
@@ -443,13 +444,6 @@ T parse_radix[T: int]([]char text, u32 radix) !ParseErr {
 @nowait @nopanic @noalloc
 T parse[T: int]([]char text) !ParseErr { parse_radix[T](text, 10)! }
 
-extern "C" {
-    // the nearest double or float to a decimal number checked by `check_decimal` (strtod and strtof, compiler/src/
-    // runtime/oofrt.c); they read any number of digits without allocating
-    @readonly @nowait @nopanic @noalloc @noescape f64 oofrt_parse_f64(#char text, usize len)
-    @readonly @nowait @nopanic @noalloc @noescape f32 oofrt_parse_f32(#char text, usize len)
-}
-
 /// The floating point number written in `text`, rounded to the nearest `T`. See `T::parse` (`impl T: float`) for
 /// the syntax, the range and the errors.
 @nowait @nopanic @noalloc
@@ -465,12 +459,8 @@ T parse_float[T: float]([]char text) !ParseErr {
         return if minus { -nan } else { nan }
     }
     check_decimal(body)!
-    // the C library reads the text: both strtod and strtof round correctly, once
-    if bits[T]() == 32 {
-        unsafe oofrt_parse_f32(text as #char, text.len) as T
-    } else {
-        unsafe oofrt_parse_f64(text as #char, text.len) as T
-    }
+    // the runtime has the C library read a bounded form of the text: both strtod and strtof round correctly, once
+    if bits[T]() == 32 { decimal::parse_f32(text) as T } else { decimal::parse_f64(text) as T }
 }
 
 /// Checks that `text` is a decimal number without a sign: digits with at most one `.` and at least one digit, then

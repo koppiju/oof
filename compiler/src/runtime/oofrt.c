@@ -2212,6 +2212,9 @@ void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec) {
 
 /* ---- parsing floating point numbers (`f64::parse`, `f32::parse` of `std.num`) ----------------------------- */
 
+/* `std.num` parses with the port of this section to oof, `liboof/rt/decimal.oof` (D-2026-12-22j); this version stays
+ * as the reference of the differential test `tests/programs/liboof_rt_decimal.oof` until the C runtime is gone. */
+
 /* The most significant digits passed on to strtod. Every point halfway between two adjacent doubles (or floats) has
  * at most 767 significant digits, so the first 800 digits followed by one nonzero digit standing for all dropped
  * nonzero digits round exactly like the whole significand. */

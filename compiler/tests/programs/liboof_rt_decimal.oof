@@ -1,0 +1,81 @@
+//@ run
+// Differential test of the runtime module `rt.decimal` (D-2026-12-22j) against the C runtime it replaces
+// (`oofrt_parse_f64`, `oofrt_parse_f32` of `oofrt.c`, kept until the port is complete): the same texts, the same
+// bits. The texts are the hard cases of `float_parse.oof` and pseudo-random decimal numbers of every shape the
+// syntax allows (signs, leading zeros, points, exponents with and without sign, significands longer than the 800
+// digits passed on, exponents far outside the range).
+use std.io
+use std.random
+use rt.decimal
+
+extern "C" {
+    @noescape f64 oofrt_parse_f64(#char text, usize len)
+    @noescape f32 oofrt_parse_f32(#char text, usize len)
+}
+
+u64 bits64(f64 x) {
+    p := &x as #f64
+    unsafe *(p as #u64)
+}
+
+u32 bits32(f32 x) {
+    p := &x as #f32
+    unsafe *(p as #u32)
+}
+
+/// Whether both runtimes read `text` as the same bits; prints the text where they differ.
+u1 agree([]char text) {
+    c64 := bits64(unsafe oofrt_parse_f64(text as #char, text.len))
+    o64 := bits64(decimal::parse_f64(text))
+    c32 := bits32(unsafe oofrt_parse_f32(text as #char, text.len))
+    o32 := bits32(decimal::parse_f32(text))
+    if c64 != o64 || c32 != o32 {
+        io::println(f"differ: {text}: C {c64:x} {c32:x}, oof {o64:x} {o32:x}")
+        return false
+    }
+    true
+}
+
+/// A pseudo-random decimal number in the syntax `std.num` validates.
+[char] random_number(&mut random::Rng rng) {
+    mut [char] s = new [char]
+    sign := rng.below(3)
+    if sign == 1 { s.push('-') } else if sign == 2 { s.push('+') }
+    for _ in 0..rng.below(4) { s.push('0') }
+    long := rng.below(16) == 0
+    digits := if long { 790 + rng.below(30) } else { 1 + rng.below(25) }
+    point := if rng.below(2) == 0 { rng.below(digits + 1) } else { digits + 1 }
+    for i in 0..digits {
+        if i == point { s.push('.') }
+        // runs of zeros make the dropped digits and the sticky digit matter
+        d := if rng.below(3) == 0 { 0 } else { rng.below(10) }
+        s.push(('0' as u8 + d as u8) as char)
+    }
+    if rng.below(2) == 0 {
+        s.push(if rng.below(2) == 0 { 'e' } else { 'E' })
+        es := rng.below(3)
+        if es == 1 { s.push('-') } else if es == 2 { s.push('+') }
+        exponent := if rng.below(10) == 0 { rng.below(2_000_000) } else { rng.below(400) }
+        for c in f"{exponent}".to_str() { s.push(c) }
+    }
+    s
+}
+
+u8 main() {
+    mut u32 same = 0
+    mut u32 total = 0
+    for text in ["0.1", "-2.5e-3", "+1.", ".5", "1E3", "1e23", "-0", "0.000e99999999999999999999",
+                 "1e-99999999999999999999", "2.2250738585072011e-308", "2.4703282292062327e-324",
+                 "2.4703282292062328e-324", "1.7976931348623159e308", "9007199254740993", "16777217", "7e-46",
+                 "1.000000059604644775390625", "1.0000000596046447753906250001", "3.5e38"] {
+        if agree(text) { same += 1 }
+        total += 1
+    }
+    mut rng := random::Rng::seeded(2026_12_22)
+    for _ in 0..20000 {
+        if agree(&random_number(&mut rng)) { same += 1 }
+        total += 1
+    }
+    io::println(f"{same} of {total} texts read alike")
+    0
+}

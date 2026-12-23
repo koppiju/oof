@@ -1,0 +1,139 @@
+// Decimal numbers to floating point numbers (`f64::parse`, `f32::parse` of `std.num`): the first module of the
+// runtime written in oof (D-2026-12-22j), the port of `oofrt_parse_f64` / `oofrt_parse_f32` of the C runtime.
+//
+// The text is rewritten as `[-]0.<digits>e<exponent>` with a bounded number of digits into a buffer on the stack,
+// which the C library's `strtod` / `strtof` read: both round correctly (glibc, musl, macOS), so the work left here
+// is to bound the length whatever the length of the text.
+
+use cix.arith
+use rt.sys
+
+/// The most significant digits passed on. Every point halfway between two adjacent doubles (or floats) has at most
+/// 767 significant digits, so the first 800 digits followed by one nonzero digit standing for all dropped nonzero
+/// digits round exactly like the whole significand.
+usize DIGITS = 800
+
+/// The decimal exponent passed on is clamped to `-EXPONENT ..= EXPONENT`: beyond it every value overflows or
+/// underflows.
+i64 EXPONENT = 99999
+
+/// The normalized form of a decimal number, zero-terminated for the C library. Its 816 bytes hold `-0.`, `DIGITS`
+/// digits, the sticky digit, `e-99999` and the terminating zero.
+struct Normalized(usize len, [u8; 816] bytes)
+
+impl Normalized {
+    /// An empty form (all zeros, so it is always terminated).
+    Self init() { Self(0, [0; 816]) }
+
+    /// Appends `c`; the capacity holds every form `normalize` writes (the last byte stays zero).
+    u0 mut.push(u8 c) {
+        // the literal bound (the capacity without the terminating zero) is what proves the index in bounds
+        if this.len < 815 {
+            this.bytes[this.len] = c
+            this.len = arith::add_wrap(this.len, 1)
+        }
+    }
+
+    /// Appends the decimal digits of `n` (at most 5 after the clamp; any number of digits works).
+    u0 mut.push_number(u64 n) {
+        mut u64 scale = 1
+        while arith::mul_wrap(scale, 10) <= n && scale < 1_000_000_000_000_000_000 {
+            scale = arith::mul_wrap(scale, 10)
+        }
+        mut rest := n
+        while scale != 0 {
+            digit := rest / scale
+            this.push(arith::add_wrap(48, digit as u8))
+            rest = arith::sub_wrap(rest, arith::mul_wrap(digit, scale))
+            scale = scale / 10
+        }
+    }
+}
+
+/// The value of the decimal digit `c`.
+u8 digit_value(char c) { arith::sub_wrap(c as u8, 48) }
+
+/// Rewrites the decimal number `text` as `[-]0.<digits>e<exponent>` in `out`, with at most `DIGITS` significant
+/// digits and a sticky digit. The caller (`std.num`) has validated the syntax: an optional sign, digits with at most
+/// one `.` and at least one digit, and an optional exponent `e`/`E` with an optional sign and at least one digit.
+/// Returns false if the number is zero.
+u1 normalize([]char text, &mut Normalized out) {
+    mut usize i = 0
+    negative := text.len > 0 && text[0] == '-'
+    if text.len > 0 && (text[0] == '-' || text[0] == '+') { i = 1 }
+    if negative { out.push('-' as u8) }
+    out.push('0' as u8)
+    out.push('.' as u8)
+    mut usize kept = 0
+    mut u1 dropped_nonzero = false
+    mut u1 seen_point = false
+    mut u1 seen_nonzero = false
+    // the value is 0.<digits> times 10^(point + exponent)
+    mut i64 point = 0
+    while i < text.len && text[i] != 'e' && text[i] != 'E' {
+        c := text[i]
+        if c == '.' {
+            seen_point = true
+        } else if !seen_nonzero && c == '0' {
+            // a leading zero after the point
+            if seen_point { point = arith::sub_wrap(point, 1) }
+        } else {
+            seen_nonzero = true
+            if !seen_point { point = arith::add_wrap(point, 1) }
+            if kept < DIGITS {
+                out.push(c as u8)
+                kept = arith::add_wrap(kept, 1)
+            } else if c != '0' {
+                dropped_nonzero = true
+            }
+        }
+        i = arith::add_wrap(i, 1)
+    }
+    if !seen_nonzero { return false }
+    if dropped_nonzero { out.push('1' as u8) }
+    mut i64 exponent = 0
+    mut u1 exponent_negative = false
+    if i < text.len {
+        i = arith::add_wrap(i, 1)
+        if i < text.len && (text[i] == '-' || text[i] == '+') {
+            exponent_negative = text[i] == '-'
+            i = arith::add_wrap(i, 1)
+        }
+        while i < text.len {
+            if exponent < 1_000_000_000 {
+                exponent = arith::add_wrap(arith::mul_wrap(exponent, 10), digit_value(text[i]) as i64)
+            }
+            i = arith::add_wrap(i, 1)
+        }
+    }
+    mut e := if exponent_negative { arith::sub_wrap(point, exponent) } else { arith::add_wrap(point, exponent) }
+    if e > EXPONENT { e = EXPONENT }
+    if e < arith::sub_wrap(0, EXPONENT) { e = arith::sub_wrap(0, EXPONENT) }
+    out.push('e' as u8)
+    if e < 0 {
+        out.push('-' as u8)
+        e = arith::sub_wrap(0, e)
+    }
+    out.push_number(e as u64)
+    true
+}
+
+/// The double nearest to the decimal number `text` (validated as for `normalize`), ties to even. Values beyond the
+/// range are infinite, values below half the smallest subnormal zero. The decimal point is `.`: the runtime never
+/// changes the C locale.
+pub f64 parse_f64([]char text) {
+    mut out := Normalized()
+    if !normalize(text, &mut out) {
+        return if text.len > 0 && text[0] == '-' { -0.0 } else { 0.0 }
+    }
+    unsafe sys::strtod((&out.bytes as #u8) as #char, 0usize as #mut usize)
+}
+
+/// The float nearest to the decimal number `text`, like `parse_f64`; `strtof` rounds once, directly to float.
+pub f32 parse_f32([]char text) {
+    mut out := Normalized()
+    if !normalize(text, &mut out) {
+        return if text.len > 0 && text[0] == '-' { -0.0 } else { 0.0 }
+    }
+    unsafe sys::strtof((&out.bytes as #u8) as #char, 0usize as #mut usize)
+}

@@ -12,7 +12,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   of the runtime ported from C, compiled with each program that uses them by its backend. The layer is always
   compiled in `@static(all)` mode (a check left in it is a compile error), and the report's summary counts the
   runtime functions and their `unsafe` contexts (e.g. `; the runtime in oof: 7 functions, 2 unsafe contexts, no
-  checks`).
+  checks`). The first module is `rt.decimal`: `f64::parse` and `f32::parse` read numbers with it instead of the C
+  runtime, reaching `strtod`/`strtof` through the runtime's system table `rt.sys` rather than C headers (a
+  differential test compares it with the C version on 20019 texts).
 - Generic supertraits (D-2026-12-22o, preview): a supertrait may be a generic trait with arguments in terms of the
   declaring trait's parameters, `trait Counted: Source[u32]`, `trait IndexMut[K, V]: Index[K, V]`. Impls need the
   supertrait's impl with the substituted arguments (the error names them), and provided functions and generic code

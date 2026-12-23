@@ -21,6 +21,7 @@ use oof::datastructures::ir::ast::{BinOp, UnOp};
 use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, TerminatorKind};
 use oof::datastructures::span::Span;
 use oof::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
+use oof::datastructures::types::def::DefId;
 use oof::datastructures::types::ty::TyKind;
 use oof::driver::{Checked, Options, check, compile, front_end};
 use oof::passes::mir_build;
@@ -97,11 +98,11 @@ fn the_library_needs_no_runtime_checks() {
         used.extend(Library::embedded().module_names().filter(|m| source.contains(&format!("use {m}"))).map(String::from));
     }
     assert!(offending.is_empty(), "runtime operations in library code:\n{}", offending.join("\n"));
-    // every module a program can use directly is exercised (`sal.sys` and `sal.codes` are internal to the port;
-    // `std.range` is used through range values, without `use`)
+    // every module a program can use directly is exercised (`sal.sys` and `sal.codes` are internal to the port,
+    // `rt.sys` to the runtime; `std.range` is used through range values, without `use`)
     let missing: Vec<&str> = Library::embedded()
         .module_names()
-        .filter(|m| !used.contains(*m) && !["std.prelude", "std.fmt", "std.range", "sal.sys", "sal.codes"].contains(m))
+        .filter(|m| !used.contains(*m) && !["std.prelude", "std.fmt", "std.range", "sal.sys", "sal.codes", "rt.sys"].contains(m))
         .filter(|m| Layer::of_module(m) != Some(Layer::Cix))
         .collect();
     assert!(missing.is_empty(), "library modules no test program uses: {missing:?}");
@@ -129,6 +130,33 @@ fn the_library_rule_requires_static_mode_for_every_category() {
     assert_eq!(requirements.of(own), StaticDecl::default());
     let without_rule = Requirements::new(&front.program, typed, off, false);
     assert_eq!(without_rule.of(in_library(true).expect("a library function")), StaticDecl::default());
+}
+
+/// D-2026-12-22j: the runtime written in oof (`rt`) is compiled in `@static(all)` mode also without the rule for the
+/// rest of the library, so that its code never calls checks of the runtime; the summary of the report counts its
+/// functions and `unsafe` contexts, which are not listed as entries.
+#[test]
+fn the_runtime_layer_is_always_static_and_counted() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs/liboof_rt_decimal.oof");
+    let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::Reached, PreludeModules::Used);
+    let typed = front.typed.as_ref().expect("type-checked");
+    let off = (StaticMode::Off, StaticCategories::default());
+    let without_rule = Requirements::new(&front.program, typed, off, false);
+    let layer = |f: &DefId| Layer::of_module(&front.program.module(front.program.def(*f).module).name);
+    let runtime_fn = typed.fns.keys().copied().find(|f| layer(f) == Some(Layer::Rt)).expect("a runtime function");
+    let required = without_rule.of(runtime_fn);
+    assert_eq!(required.mode, StaticMode::Checks);
+    for category in StaticCategory::ALL {
+        assert_eq!(required.category(category), Some(StaticOrigin::Library), "{category:?}");
+    }
+    let std_fn = typed.fns.keys().copied().find(|f| layer(f) == Some(Layer::Std)).expect("a std function");
+    assert_eq!(without_rule.of(std_fn), StaticDecl::default());
+    let compiled = compile(&file, None, Options::default()).unwrap();
+    let summary = &compiled.report.summary;
+    // `parse_f64` and `parse_f32` call the C library in one `unsafe` context each
+    assert_eq!((summary.runtime_functions > 0, summary.runtime_unsafe), (true, 2), "{summary:?}");
+    let line = oof::passes::report::summary_line(&compiled.report);
+    assert!(line.contains("; the runtime in oof: ") && line.ends_with("2 unsafe contexts, no checks"), "{line}");
 }
 
 /// No library function reached by the test programs keeps an operation that may panic: integer arithmetic whose

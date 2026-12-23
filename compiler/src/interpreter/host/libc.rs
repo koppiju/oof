@@ -69,7 +69,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The bytes of the zero-terminated string at `s`, without the zero.
-    fn c_string(&self, s: Addr) -> Run<Vec<u8>> {
+    pub(super) fn c_string(&self, s: Addr) -> Run<Vec<u8>> {
         let mut bytes = Vec::new();
         loop {
             let b = self.mem.read(s.offset_by(bytes.len() as u64), 1).or_fault(self)?[0];

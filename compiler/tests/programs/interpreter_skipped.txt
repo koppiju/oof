@@ -6,6 +6,8 @@ destroy_deep_list
 # error: stopped after 50,000,000 steps: the program may not terminate
 destroy_deep_trees
 # error: stopped after 50,000,000 steps: the program may not terminate
+float_roundtrip
+# error: stopped after 50,000,000 steps: the program may not terminate
 liboof_fs
 # panic: cannot run in the interpreter: `oofsal_hard_link` (the interpreter's file system has no links between files)
 liboof_net_poll
@@ -16,6 +18,8 @@ liboof_net_udp
 # panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 liboof_process
 # panic: cannot run in the interpreter: `oofsal_spawn` (the interpreted program cannot start processes)
+liboof_rt_decimal
+# error: stopped after 50,000,000 steps: the program may not terminate
 liboof_sal
 # panic: cannot run in the interpreter: `oofsal_hard_link` (the interpreter's file system has no links between files)
 liboof_sal_net

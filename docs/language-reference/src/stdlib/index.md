@@ -63,7 +63,7 @@ The layers build on each other only downwards. The compiler enforces these rules
 | Layer | May use | Must not use |
 |---|---|---|
 | `cix` | other `cix` modules | `sal`, `std`, `extern` blocks |
-| `rt` | `cix`, other `rt` modules, `extern "C"` | `sal`, `std` |
+| `rt` | `cix`, other `rt` modules, `extern "C"` (its system table `rt.sys`) | `sal`, `std` |
 | `sal` | `cix`, `rt`, other `sal` modules, `extern "C"` | `std` |
 | `std` | `cix`, `rt`, `sal`, other `std` modules | `extern "C"`, except functions of the language runtime (`oofrt_…`) |
 | user code | everything | — |
@@ -86,6 +86,14 @@ target. Two rules keep the runtime from depending on itself:
   contexts, as the rest of liboof does; there is no attribute for it, and no other code can mark itself so. Its
   `unsafe` contexts are trusted like the library's, but the summary of the [report](../hbc/report.md) counts them,
   e.g. `…; the runtime in oof: 7 functions, 2 unsafe contexts, no checks`.
+
+The runtime reaches the C library through its *system table* `rt.sys`: the few functions, constants and struct
+layouts it needs, declared in oof types (`f64 strtod(#char text, #mut usize end)`) instead of through C headers.
+
+| Module | Contents | Replaces |
+|---|---|---|
+| `rt.sys` | the system table | the C headers of the runtime |
+| `rt.decimal` | decimal text to `f64`/`f32` (`f64::parse`) | `oofrt_parse_f64`, `oofrt_parse_f32` |
 
 ## The extended standard library
 

@@ -1,0 +1,14 @@
+// The system table of the runtime (D-2026-12-22j): the functions of the C library that the runtime written in oof
+// stands on, declared with their ABI in oof types instead of through C headers. Entries are added with the first
+// runtime module that needs them. The entries so far have the same symbol and ABI on every hosted target (Linux and
+// macOS, glibc and musl); an entry that differs between targets (the location of `errno`, constants, struct layouts)
+// goes into a module per target, selected like the SAL ports.
+
+extern "C" {
+    /// The double nearest to the decimal number in the zero-terminated `text`, ties to even (C99 `strtod`; glibc,
+    /// musl and macOS round correctly). The runtime passes a null `end` (C: `char **`, the address of the first byte
+    /// not read), so the function only reads `text`, during the call.
+    @readonly @nowait @nopanic @noalloc @noescape pub f64 strtod(#char text, #mut usize end)
+    /// The float nearest to the decimal number in `text`, rounded once (C99 `strtof`); `end` as for `strtod`.
+    @readonly @nowait @nopanic @noalloc @noescape pub f32 strtof(#char text, #mut usize end)
+}
