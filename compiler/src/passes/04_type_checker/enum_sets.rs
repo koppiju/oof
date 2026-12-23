@@ -185,8 +185,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The variants of a set-like type (an enum set type or an enum with variant ids); `None` for `all` and for
-    /// other types.
+    /// The variants of a set-like type (an enum set type or an enum with variant ids, or an enum with payloads);
+    /// `None` for other types.
     pub(super) fn set_variants(&mut self, ty: TyId) -> Option<BTreeSet<DefId>> {
         match self.kind_of(ty) {
             TyKind::EnumSet(EnumSetTy { atoms, .. }) => Some(self.atom_members(&atoms)),
@@ -236,9 +236,9 @@ impl<'p> Checker<'p> {
     // error types of fallible functions
     // --------------------------------------------------------------------------------------------
 
-    /// The error type of a function after `!` (`docs/language-reference/src/items/functions.md#error-set-clause`):
-    /// any type (D228) that stores no links (not yet supported). `None` if the clause is absent or denotes `empty`
-    /// (the function cannot fail), or after an error.
+    /// The error type of a function after `!` (`docs/language-reference/src/items/functions.md#error-clause`):
+    /// any type (D228) that stores no links (not yet supported). `None` if the clause is absent or denotes a set
+    /// without variants (the function cannot fail), or after an error.
     pub(super) fn lower_error_type(&mut self, clause: Option<&ast::Type>) -> Option<TyId> {
         let t = clause?;
         if let ast::TypeKind::Path { path, .. } = &t.kind

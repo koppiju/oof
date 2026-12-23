@@ -118,7 +118,7 @@ fn clone_and_copy() {
 }
 
 /// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`, `Fmt`, `Eq` and `Hash`
-/// (`docs/language-reference/src/items/traits.md#impl`).
+/// (`docs/language-reference/src/items/traits.md#impl-blocks`).
 #[test]
 fn impl_requests() {
     warn("@impl(Clone)\n@copy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Clone)` is redundant: `S` is a copy type [every copy type implements `Copy` and `Clone`; hint: remove \
