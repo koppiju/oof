@@ -73,7 +73,7 @@
 mod body;
 mod c_compiler;
 pub mod clang;
-mod rt_cache;
+pub(crate) mod rt_cache;
 mod concurrency;
 mod descent;
 mod destruction;
@@ -110,13 +110,14 @@ use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 
 pub use self::c_compiler::{Foreign, ForeignBuild, build_with_foreign};
+pub(crate) use self::c_compiler::{FRAMES_EXTENSION, compiler_identity, runtime_headers};
 pub(crate) use self::body::c_spec;
 pub(crate) use self::destruction::{Phase, avail_bit};
 pub(crate) use self::link_repr::EMPTY_BUFFER;
 pub(crate) use self::ownership::OwnerWalk;
 pub(crate) use self::symbols::{AVAIL_PARAM, ORIGINAL_PARAM, UNPACKED_PARAM, c_str, lending_flag};
 pub(crate) use self::types::OptRepr;
-pub use self::units::{CProgram, CSources, UNITS_VAR, optimizes_across_functions, unit_count};
+pub use self::units::{CProgram, CSources, HEADER_FILE, UNITS_VAR, optimizes_across_functions, unit_count};
 pub(crate) use self::units::partition;
 use self::units::DataDef;
 

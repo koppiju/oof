@@ -170,6 +170,11 @@ const RUNTIME_HEADERS: [(&str, &str); 4] = [
     ("oofrt_port_posix.h", OOFRT_PORT_H),
 ];
 
+/// The headers of the runtime (file name and text), which the C parts include.
+pub(crate) fn runtime_headers() -> [(&'static str, &'static str); 4] {
+    RUNTIME_HEADERS
+}
+
 /// The runtime's translation units a program with the C code `sources` needs (file name and text): `oofrt.c`,
 /// the C helpers of the SAL port it calls, and the probe runner if it is a probe executable.
 fn runtime_units(sources: &CSources) -> Vec<(&'static str, &'static str)> {
@@ -213,7 +218,7 @@ impl Runtime {
     /// be identified).
     fn new(cc: &CCompiler, cache: Option<&Path>) -> Runtime {
         let entry = cache.and_then(|root| {
-            let identity = identity(&clang::program())?;
+            let identity = compiler_identity()?;
             let key = rt_cache::key(&identity, &cc.args(), &RUNTIME_SOURCES);
             rt_cache::Entry::open(root, &key, &RUNTIME_SOURCES)
         });
@@ -277,7 +282,7 @@ impl Drop for Runtime {
 
 /// The extension of the file in which a unit compiled into the cache keeps its frames and calls
 /// ([`Frames::text`]), next to its object file.
-pub(super) const FRAMES_EXTENSION: &str = "frames";
+pub(crate) const FRAMES_EXTENSION: &str = "frames";
 
 /// One translation unit to compile, by clang ([`Job`]), whose paths are named relative to its working directory (the
 /// build's own, or that of a cache entry).
@@ -304,6 +309,11 @@ impl Unit {
     fn cached(&self) -> bool {
         self.job.cwd.is_some()
     }
+}
+
+/// What identifies clang (`clang::program`) for the runtime cache ([`identity`]).
+pub(crate) fn compiler_identity() -> Option<String> {
+    identity(&clang::program())
 }
 
 /// What identifies the C compiler `program` for the runtime cache: its command and what it prints for `--version`

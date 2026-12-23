@@ -38,6 +38,7 @@ mod debug;
 pub(crate) mod ir;
 pub(crate) mod layout;
 mod module;
+pub mod runtime_library;
 
 use std::mem::take;
 

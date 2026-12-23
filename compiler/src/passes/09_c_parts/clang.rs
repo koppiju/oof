@@ -124,22 +124,21 @@ fn c_name(name: &str) -> String {
 /// The frames of an object from clang's stack usage report (`file:function<TAB>bytes<TAB>kind` per function) and
 /// the calls in its optimized IR `ir`; each frame includes the return address (see [`RETURN_ADDRESS`]). An exported
 /// runtime function (`@export`, an alias of its IR function) is a node of no frame of its own that calls the IR
-/// function: the runtime's weak C definition of the same symbol adds its frame and calls to that node, so the
-/// bound covers whichever of the two the linker keeps.
+/// function: the runtime library's definition of the same symbol (`llvm::runtime_library`) adds its call to that
+/// node, so the bound covers whichever of the two the linker keeps.
 pub fn module_frames(usage: &str, ir: &str) -> Frames {
     let graph = call_graph(ir);
     let mut frames = Frames::default();
+    // the file clang names the functions of the object by (one for all of them)
+    let object_file = usage.lines().find_map(|line| line.split('\t').next()?.rsplit_once(':')).map_or("", |(file, _)| file);
     for (alias, target) in aliases(ir) {
-        frames.add(&alias, Some(0), false, [c_name(&target)]);
+        frames.add(&alias, Some(0), false, [graph.node_name(object_file, &target)]);
     }
     for line in usage.lines() {
         let mut fields = line.split('\t');
         let (Some(node), Some(bytes), kind) = (fields.next(), fields.next(), fields.next().unwrap_or("")) else { continue };
         let (file, name) = node.rsplit_once(':').unwrap_or(("", node));
-        let node_name = |name: &str| match graph.local.contains(name) {
-            true => format!("{file}:{name}"),
-            false => c_name(name),
-        };
+        let node_name = |name: &str| graph.node_name(file, name);
         let dynamic = kind.contains("dynamic") && !kind.contains("bounded");
         let node = node_name(name);
         let calls = graph.calls.iter().filter(|(caller, _)| caller == name);
@@ -152,7 +151,7 @@ pub fn module_frames(usage: &str, ir: &str) -> Frames {
     frames
 }
 
-/// The aliases the IR `ir` defines (`@sym = hidden alias <type>, ptr @target`), with their targets.
+/// The aliases the IR `ir` defines (`@sym = [weak] hidden alias <type>, ptr @target`), with their targets.
 fn aliases(ir: &str) -> Vec<(String, String)> {
     ir.lines()
         .filter_map(|line| {
@@ -171,6 +170,14 @@ struct CallGraph {
     calls: Vec<(String, Vec<String>)>,
     /// the functions with internal or private linkage
     local: std::collections::BTreeSet<String>,
+}
+
+impl CallGraph {
+    /// The node of the function `name` of the object compiled from `file`: `<file>:<name>` if it is local to the
+    /// object, otherwise its C name.
+    fn node_name(&self, file: &str, name: &str) -> String {
+        if self.local.contains(name) { format!("{file}:{name}") } else { c_name(name) }
+    }
 }
 
 /// The call graph of the IR `ir`.
@@ -293,17 +300,17 @@ define internal void @helper() {
 
     #[test]
     fn an_exported_function_is_a_node_that_calls_its_ir_function() {
-        let ir = format!("@oofrt_probe = hidden alias i64 (i64), ptr @oofll_f_3\n{IR}");
+        let ir = format!("@oofrt_probe = weak hidden alias i64 (i64), ptr @oofll_f_3\n{IR}");
         assert_eq!(aliases(&ir), [("oofrt_probe".to_string(), "oofll_f_3".to_string())]);
         let mut frames = module_frames("oof_program.opt.ll:oofll_f_3\t16\tstatic\n", &ir);
         let symbols = Symbols::default();
         assert_eq!(StackNeeds::new(&frames, &symbols).of("oofrt_probe"), Ok(16 + RETURN_ADDRESS));
-        // the weak C definition linked besides it adds its own frame and calls
-        let mut runtime = Frames::default();
-        runtime.add("oofrt_probe", Some(48), false, ["oof_f_9".to_string()]);
-        runtime.add("oof_f_9", Some(100), false, []);
-        frames.extend(runtime);
-        assert_eq!(StackNeeds::new(&frames, &symbols).of("oofrt_probe"), Ok(148));
+        // the runtime library's definition, an alias of a function local to its object, adds that function's frame
+        let library = format!("@oofrt_probe = hidden alias void (), ptr @helper\n{IR}");
+        let library = module_frames("rt_library.opt.ll:helper\t40\tstatic\n", &library);
+        assert!(library.text().contains("oofrt_probe\t0\tstatic\trt_library.opt.ll:helper"), "{}", library.text());
+        frames.extend(library);
+        assert_eq!(StackNeeds::new(&frames, &symbols).of("oofrt_probe"), Ok(40 + RETURN_ADDRESS));
     }
 
     #[test]

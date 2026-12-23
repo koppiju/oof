@@ -1,6 +1,7 @@
 //! Building a program: the C parts are compiled in their units (`c_parts::build_with_foreign`); at the same time
 //! clang compiles the bridge to bitcode and the IR module, with the
-//! bridge linked in before optimizing (`-mlink-bitcode-file`), into one object file.
+//! bridge linked in before optimizing (`-mlink-bitcode-file`), into one object file. With the runtime library
+//! selected, a program links it besides (`runtime_library`).
 //!
 //! **Stack bounds.** clang reports the frames of every part it compiles and the calls are read from the optimized IR
 //! (`c_parts::clang`): the module's functions take part in the stack bounds like those of the C parts.
@@ -10,6 +11,7 @@ use std::process::Command;
 
 use super::LlvmProgram;
 use super::bridge::BridgeParts;
+use super::runtime_library::{self, Generate};
 use crate::datastructures::native::NativeLibs;
 use crate::datastructures::stack::StackUse;
 use crate::passes::c_parts::clang::{self, C_FLAGS, IR_FLAGS, Job, run};
@@ -24,7 +26,9 @@ pub const IR_BYTES_PER_C_BYTE: usize = 2;
 
 /// Builds the executable `out` from `program` with the C compiler flags `flags` (for the C parts and the IR),
 /// linking the native libraries `native`, and returns the stack bounds of the entry points (with the functions
-/// `symbols`, [`build_with_foreign`]). The C parts are compiled in `units` units, the IR in `modules` modules.
+/// `symbols`, [`build_with_foreign`]). The C parts are compiled in `units` units, the IR in `modules` modules; the
+/// runtime library, if it is selected ([`runtime_library::selected`]), comes from the cache or from the program
+/// `library` makes ([`runtime_library::object`]).
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     program: &LlvmProgram,
@@ -34,16 +38,26 @@ pub fn build(
     flags: &[&str],
     native: &NativeLibs,
     symbols: &Symbols,
+    library: &Generate,
 ) -> Result<StackUse, String> {
     let sources = program.c.sources(units);
-    let foreign = |dir: &Path| compile_modules(program, modules, dir, flags);
+    let foreign = |dir: &Path| {
+        let mut foreign = compile_modules(program, modules, dir, flags)?;
+        if !runtime_library::selected() {
+            return Ok(foreign);
+        }
+        let library = runtime_library::object(flags, dir, library)?;
+        foreign.objects.extend(library.objects);
+        foreign.frames.extend(library.frames);
+        Ok(foreign)
+    };
     build_with_foreign(&sources, out, flags, native, symbols, &foreign)
 }
 
 /// Builds the executable `out` from `program` in one C unit and one IR module, with the C compiler flags `flags`
-/// (the build of a probe executable or of a test, which needs no stack bounds).
-pub fn build_executable(program: &LlvmProgram, out: &Path, flags: &[&str]) -> Result<(), String> {
-    build(program, 1, 1, out, flags, &NativeLibs::default(), &Symbols::default()).map(|_| ())
+/// and the runtime library of `library` (the build of a probe executable or of a test, which needs no stack bounds).
+pub fn build_executable(program: &LlvmProgram, out: &Path, flags: &[&str], library: &Generate) -> Result<(), String> {
+    build(program, 1, 1, out, flags, &NativeLibs::default(), &Symbols::default(), library).map(|_| ())
 }
 
 /// The C bridge in the build directory, and its entry points when they are compiled apart.

@@ -46,6 +46,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `Url::parse(f"{scheme}:{rest}".to_str())` compile without `&`. The conversion is the same borrow as `&a`, which
   stays valid (code migrated to `&a` needs no change), and the report lists the same checks for both. A mutable
   slice `[]mut T` still needs `&mut a`; passing the list itself is an error whose fix writes the `&mut`.
+- The runtime library (D-2026-12-22j, 0.0.21 preview): the exported runtime functions in oof (`rt.text`, `rt.fmt`)
+  are compiled once per compiler, clang and flags into the cache of the compiled runtime; `OOFC_RUNTIME=oof` links
+  them into every program instead of the C runtime's versions. A module of `rt` with exports has no globals and no
+  string literals, since the library takes nothing from a program's C parts.
 - Formatting in oof (D-2026-12-22j, 0.0.21 preview): the runtime module `rt.fmt` writes integers in every radix,
   `bool`, `char` and strings padded to a format specification, exported as `oofrt_fmt_*` (floats stay in C). A
   differential test compares it with the C version on 4008 values and specifications.

@@ -9,6 +9,7 @@ use std::process::Output;
 
 use oof::datastructures::stack::StackPlan;
 use oof::passes::c_parts::Diagnostics;
+use oof::driver::runtime_library_program;
 use oof::passes::llvm::build::build_executable;
 use oof::passes::llvm::{self, LlvmProgram};
 use oof::datastructures::instrumentation::OwnershipRepr;
@@ -311,7 +312,7 @@ fn run(world: &World, name: &str) -> Option<Output> {
     }
     let generated = world.generated();
     let exe = out_path(name);
-    if let Err(e) = build_executable(&generated, &exe, &[]) {
+    if let Err(e) = build_executable(&generated, &exe, &[], &runtime_library_program) {
         panic!("{e}\n--- generated code ---\n{}", generated.text());
     }
     Some(common::command(&exe).output().unwrap())
@@ -329,10 +330,10 @@ fn run_asan(world: &World, name: &str) -> Option<Output> {
     }
     let generated = world.generated();
     let exe = out_path(name);
-    let sanitized = build_executable(&generated, &exe, &["-fsanitize=address", "-g"]).is_ok();
+    let sanitized = build_executable(&generated, &exe, &["-fsanitize=address", "-g"], &runtime_library_program).is_ok();
     if !sanitized {
         eprintln!("{name}: -fsanitize=address unavailable, running without");
-        if let Err(e) = build_executable(&generated, &exe, &[]) {
+        if let Err(e) = build_executable(&generated, &exe, &[], &runtime_library_program) {
             panic!("{e}\n--- generated code ---\n{}", generated.text());
         }
     }
@@ -614,7 +615,7 @@ fn missing_drop_is_detected_by_asan() {
         return;
     }
     let exe = out_path("leak");
-    if build_executable(&w.generated(), &exe, &["-fsanitize=address"]).is_err() {
+    if build_executable(&w.generated(), &exe, &["-fsanitize=address"], &runtime_library_program).is_err() {
         return;
     }
     let o = common::command(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();

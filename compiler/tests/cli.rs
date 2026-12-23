@@ -888,6 +888,7 @@ fn build_with_cache(name: &str, out: &std::path::Path, cache: &str, cflags: &str
         .args(["build", &format!("tests/programs/{name}.oof"), "-o"])
         .arg(out)
         .env("OOFC_RT_CACHE", cache)
+        .env("OOFC_RUNTIME", "oof")
         .env("OOFC_CFLAGS", cflags)
         .output()
         .expect("failed to run the compiler");
@@ -896,12 +897,13 @@ fn build_with_cache(name: &str, out: &std::path::Path, cache: &str, cflags: &str
     stderr
 }
 
-/// The entries of the runtime cache in `root` and the modification time of the runtime's object in each.
-fn cache_entries(root: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
+/// The entries of the runtime cache in `root` that hold the object `object` (`oofrt.o` of the C runtime,
+/// `rt_library.o` of the runtime library), with its modification time in each.
+fn cache_entries(root: &std::path::Path, object: &str) -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
     let Ok(dirs) = std::fs::read_dir(root) else { return Vec::new() };
     let mut entries: Vec<_> = dirs
         .filter_map(|d| {
-            let object = d.ok()?.path().join("oofrt.o");
+            let object = d.ok()?.path().join(object);
             Some((object.clone(), std::fs::metadata(&object).ok()?.modified().ok()?))
         })
         .collect();
@@ -909,9 +911,9 @@ fn cache_entries(root: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::
     entries
 }
 
-/// The runtime is compiled once per C compiler and flags into the cache (`OOFC_RT_CACHE`) and linked from there;
-/// a build with other flags gets an entry of its own, and the cache can be turned off. The stack bound is the same
-/// with the cached runtime (its frame report is cached with it).
+/// The runtime is compiled once per C compiler and flags into the cache (`OOFC_RT_CACHE`) and linked from there, and
+/// so is the runtime library (the runtime in oof); a build with other flags gets an entry of its own, and the cache
+/// can be turned off. The stack bound is the same with the cached runtime (its frame report is cached with it).
 #[test]
 fn the_runtime_is_compiled_once_into_the_cache() {
     let dir = common::target_tmp().join("cli-rt-cache");
@@ -921,21 +923,27 @@ fn the_runtime_is_compiled_once_into_the_cache() {
     let stack = |stderr: &str| stderr.lines().find(|l| l.starts_with("stack: ")).map(str::to_string);
 
     let first = build_with_cache("stack_bounded_recursion", &dir.join("a"), cache_var, "");
-    let entries = cache_entries(&cache);
+    let entries = cache_entries(&cache, "oofrt.o");
     assert_eq!(entries.len(), 1, "a miss compiles the runtime into one entry");
     assert!(!dir.join("a.c.d/oofrt.o").exists(), "the runtime is not compiled next to the program");
+    let library = cache_entries(&cache, "rt_library.o");
+    assert_eq!(library.len(), 1, "a miss compiles the runtime library into one entry");
+    assert!(!dir.join("a.c.d/rt_library").exists(), "the runtime library is not compiled next to the program");
 
     let second = build_with_cache("stack_bounded_recursion", &dir.join("b"), cache_var, "");
-    assert_eq!(cache_entries(&cache), entries, "a hit compiles nothing");
+    assert_eq!(cache_entries(&cache, "oofrt.o"), entries, "a hit compiles nothing");
+    assert_eq!(cache_entries(&cache, "rt_library.o"), library, "a hit compiles no runtime library");
     assert_eq!(stack(&second), stack(&first));
     let run = common::command(dir.join("b")).output().expect("run the program");
     assert!(run.status.success());
 
     build_with_cache("stack_bounded_recursion", &dir.join("c"), cache_var, "-DOOF_CACHE_TEST");
-    assert_eq!(cache_entries(&cache).len(), 2, "other flags, another entry");
+    assert_eq!(cache_entries(&cache, "oofrt.o").len(), 2, "other flags, another entry");
+    assert_eq!(cache_entries(&cache, "rt_library.o").len(), 2, "other flags, another runtime library");
 
     let off = build_with_cache("stack_bounded_recursion", &dir.join("d"), "off", "");
     assert!(dir.join("d.c.d/oofrt.o").exists(), "without the cache the runtime is compiled next to the program");
+    assert!(dir.join("d.c.d/rt_library/rt_library.o").exists(), "and so is the runtime library");
     assert_eq!(stack(&off), stack(&first));
     let _ = std::fs::remove_dir_all(&dir);
 }

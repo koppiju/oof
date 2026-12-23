@@ -149,9 +149,10 @@ impl Ll<'_, '_> {
     /// Exports the function of `abi` under the C symbol `symbol` (`@export`): an alias next to its definition
     /// `text`, declared like the function itself in the other parts of a split module (`declaration`). The C parts
     /// call the runtime by that symbol; an exported function has a C signature, so its IR function has the C ABI.
+    /// The alias is weak: the runtime library's definition (`runtime_library`), when a build links it, wins.
     fn export(&mut self, abi: &FnAbi, symbol: &str, text: &mut String, declaration: &mut String) {
         let alias = global(symbol);
-        let _ = writeln!(text, "{alias} = hidden alias {}, ptr {}", abi.fn_type(), abi.callee);
+        let _ = writeln!(text, "{alias} = weak hidden alias {}, ptr {}", abi.fn_type(), abi.callee);
         let _ = write!(declaration, "\ndeclare hidden {} {alias}({})", abi.ret_type(), abi.param_list());
         self.module.mark_defined(symbol);
     }

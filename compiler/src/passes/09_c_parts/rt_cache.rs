@@ -66,6 +66,7 @@ impl Entry {
     /// rename). `None` if it cannot be created (the build then compiles the runtime itself).
     pub fn open(root: &Path, key: &str, sources: &[(&str, &str)]) -> Option<Entry> {
         let dir = root.join(key);
+        std::fs::create_dir_all(&dir).ok()?;
         for (name, text) in sources {
             let path = dir.join(name);
             if !path.is_file() {

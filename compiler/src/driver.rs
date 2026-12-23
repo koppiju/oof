@@ -29,7 +29,7 @@ use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::passes::monomorphization;
 use crate::passes::llvm;
 use crate::passes::report;
-use crate::passes::resolver::{DiskSources, Program, SourceProvider, load_program_with};
+use crate::passes::resolver::{DiskSources, Overlay, Program, SourceProvider, load_program_with};
 use crate::datastructures::symbols::SymbolTable;
 use crate::passes::type_checker::{check_program_with, collect_symbols, lint_program};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
@@ -510,7 +510,7 @@ fn emit(
             format!("{} bytes of IR in {modules} modules, {} bytes of bridge", generated.ir_size(), generated.bridge_size())
         });
         let mut stack =
-            timing::time("LLVM build", || llvm::build::build(&generated, units, modules, out, &flags, native, &symbols))?;
+            timing::time("LLVM build", || llvm::build::build(&generated, units, modules, out, &flags, native, &symbols, &runtime_library_program))?;
         report::stack::name_functions(program, &mut stack);
         let proven_stack = options.static_categories.contains(StaticCategory::Stack);
         if proven_stack && let Some(error) = report::stack::missing_bound(&stack) {
@@ -519,6 +519,20 @@ fn emit(
         report.stack = Some(stack);
     }
     Ok(report)
+}
+
+/// The program of the runtime library (`llvm::runtime_library`): its source checked and generated with the default
+/// options.
+pub fn runtime_library_program() -> Result<llvm::LlvmProgram, String> {
+    let path = PathBuf::from("rt_library.oof");
+    let mut sources = Overlay::default();
+    sources.set(path.clone(), llvm::runtime_library::LIBRARY_SOURCE.to_string());
+    let checked = check(&path, &Dependencies::default(), &sources, Options::default())
+        .map_err(|r| plain::render_errors(&r.program, &r.diags).join("\n"))?;
+    let Checked { program, typed, mir, hbc, .. } = &checked;
+    let diagnostics = c_parts::Diagnostics { stack: &hbc.stack, error_traces: false };
+    let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
+    llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics, false).map_err(|e| e.to_string())
 }
 
 /// The number of units that `size` bytes of C code compiled with the flags `flags` are split into
@@ -1194,7 +1208,7 @@ fn print_summary(instr_report: &Report, job: &Job) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passes::resolver::Overlay;
+
     use crate::utils::cancel;
 
     /// The error messages of checking the single-module program `src`.

@@ -49,7 +49,7 @@ impl Executable {
         let dir = std::env::temp_dir().join(format!("oofc-probe-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let executable = Executable { exe: dir.join("probe"), temp_dir: Some(dir), tests: false };
-        llvm::build::build_executable(program, &executable.exe, flags)?;
+        llvm::build::build_executable(program, &executable.exe, flags, &crate::driver::runtime_library_program)?;
         Ok(executable)
     }
 
