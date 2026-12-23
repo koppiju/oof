@@ -833,6 +833,13 @@ fn tests_see_the_private_items_of_their_system_under_test() {
     let (code, _, stderr) = sut_program("cli-sut-private", SUT_TESTS, &["check", "{main}", "--diagnostics=plain"]);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stderr.contains("the field-wise constructor of `Stack` is private to its module"), "{stderr}");
+    // the error in a test points to `sut`; elsewhere it does not
+    assert!(stderr.contains("hint: name `stack::Stack` as the system under test, and the test sees the private items of its module: `@test(sut = stack::Stack)`"), "{stderr}");
+    let program = "use .stack\n\npub u32 count(&stack::Stack s) { s.pushes }\n\nu8 main() { 0 }\n";
+    let (code, _, stderr) = sut_program("cli-sut-program", program, &["check", "{main}", "--diagnostics=plain"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("field `pushes` of `Stack` is private"), "{stderr}");
+    assert!(!stderr.contains("@test(sut"), "{stderr}");
 }
 
 /// Warnings do not fail a build, unless `--warnings=error` makes them errors (for CI).

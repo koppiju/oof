@@ -438,6 +438,10 @@ impl<'p> Checker<'p> {
                 .with_label_opt(label)
                 .note("a field without `pub` can only be accessed in the module that declares its struct")
                 .hint(format!("declare the field `pub`, or access it through a public method of `{name}`"));
+            let d = match self.sut_hint(def) {
+                Some(h) => d.hint(h),
+                None => d,
+            };
             self.emit(d);
         }
     }

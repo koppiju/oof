@@ -376,7 +376,8 @@ u0 counts_pushes() {
   they were public: functions, types, fields and constructors. Nothing else changes: conditions of fields and
   parameters and the invariants of types still hold, and the compiler proves or checks them as everywhere. Tests
   exist only in builds for testing, so the program itself never gains access. Other tests (and a test whose system
-  under test lies in another module) see only what is public.
+  under test lies in another module) see only what is public. The error about a private field, function or
+  constructor in a test names the `sut` that makes it visible (`@test(sut = stack::Stack)`).
 - **Paths.** A path is written as in the code of the test's module, but it may name a private item. A path that
   names no function, type or module is an error that says what it names instead; `sut` may be given once, as a list
   if there are several.

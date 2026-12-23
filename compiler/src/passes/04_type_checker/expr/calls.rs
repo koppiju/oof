@@ -579,6 +579,10 @@ impl<'p> Checker<'p> {
                 .with_label(label)
                 .note("a function without `pub` can only be called in the module that declares it")
                 .hint(format!("declare the function `pub` to call it from other modules: `pub .. {name}(..)`"));
+            let d = match self.sut_hint(fs[0]) {
+                Some(h) => d.hint(h),
+                None => d,
+            };
             self.emit(d);
             return fs.to_vec();
         }
@@ -991,6 +995,10 @@ impl<'p> Checker<'p> {
                 true => format!("construct a variant of `{name}`, or declare its constructor `pub Self init(..)`"),
                 false => format!("call a public constructor of `{name}`, or declare `{name}` and its fields `pub`"),
             });
+        let d = match self.sut_hint(def) {
+            Some(h) => d.hint(h),
+            None => d,
+        };
         self.emit(d);
     }
 

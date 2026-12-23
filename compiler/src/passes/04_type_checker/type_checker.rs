@@ -137,6 +137,7 @@ use crate::datastructures::types::test_plans::{SutTarget, TestPlan};
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Edit, Fix};
+use crate::utils::items::item_path;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::suggest::closest;
 use crate::utils::timing;
@@ -189,6 +190,7 @@ pub(super) struct SavedContext {
     self_def: Option<DefId>,
     generics: Generics,
     privileged: Vec<ModuleId>,
+    in_test: bool,
 }
 
 /// A collected function item with the context it is declared in.
@@ -267,6 +269,8 @@ pub(super) struct Checker<'p> {
     /// the modules whose private items the code being checked sees besides those of [`Checker::module`]: the
     /// modules of the systems under test of the test being checked (empty elsewhere)
     privileged: Vec<ModuleId>,
+    /// the code being checked is a test (`@test`), for the hints of private items (`@test(sut = ..)`)
+    in_test: bool,
 
     struct_items: BTreeMap<DefId, ItemOf<'p, ast::StructItem>>,
     enum_items: BTreeMap<DefId, ItemOf<'p, ast::EnumItem>>,
@@ -382,6 +386,7 @@ impl<'p> Checker<'p> {
             test_plans: HashMap::new(),
             test_suts: HashMap::new(),
             privileged: Vec::new(),
+            in_test: false,
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
@@ -575,6 +580,7 @@ impl<'p> Checker<'p> {
         self.self_def = None;
         self.generics = Generics::default();
         self.privileged.clear();
+        self.in_test = false;
     }
 
     /// Starts checking the signature or body of the function `def` (its module, `Self` and type parameters).
@@ -586,12 +592,25 @@ impl<'p> Checker<'p> {
         self.self_def = self_def;
         self.generics = self.generics_of(def);
         self.privileged = self.test_suts.get(&def).map_or_else(Vec::new, |suts| self.sut_modules(suts));
+        self.in_test = Self::has_attr(&self.fn_items[&def].item.attrs, "test");
     }
 
     /// Whether the code being checked sees the private items of `module`: those of its own module, and in a test
     /// those of the modules of its systems under test (`@test(sut = ..)`).
     pub(super) fn sees_privates_of(&self, module: ModuleId) -> bool {
         module == self.module || self.privileged.contains(&module)
+    }
+
+    /// In a test, the hint that naming `item` (a private item of another module, or the type of a private field) as
+    /// a system under test makes it visible: `@test(sut = office::Office)`; `None` outside of tests.
+    pub(super) fn sut_hint(&self, item: DefId) -> Option<String> {
+        self.in_test.then(|| {
+            let path = item_path(self.program, item);
+            format!(
+                "name `{path}` as the system under test, and the test sees the private items of its module: \
+                 `@test(sut = {path})`"
+            )
+        })
     }
 
     /// The context of the code being checked, to return to after evaluating a declaration elsewhere.
@@ -602,13 +621,14 @@ impl<'p> Checker<'p> {
             self_def: self.self_def,
             generics: self.generics.clone(),
             privileged: self.privileged.clone(),
+            in_test: self.in_test,
         }
     }
 
     /// Returns to a context saved by [`Self::save_context`].
     pub(super) fn restore_context(&mut self, saved: SavedContext) {
-        (self.module, self.self_ty, self.self_def, self.generics, self.privileged) =
-            (saved.module, saved.self_ty, saved.self_def, saved.generics, saved.privileged);
+        (self.module, self.self_ty, self.self_def, self.generics, self.privileged, self.in_test) =
+            (saved.module, saved.self_ty, saved.self_def, saved.generics, saved.privileged, saved.in_test);
     }
 
     /// Starts checking the declaration of the struct, enum or impl `def` of `module` (its type parameters).

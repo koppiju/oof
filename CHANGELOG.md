@@ -8,6 +8,8 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The error about a private field, function or constructor used in a `@test` names the `@test(sut = ..)` that
+  makes it visible (preview), e.g. `@test(sut = office::Office)`; outside of tests it does not.
 - Casts keep facts (*since 0.2.8*, preview): `d = x as T` of integers is `x` where every value `x` may have fits
   `T`: always for a widening cast (`sold.len as u64` keeps `sold.len > 0`, so `total / sold.len as u64` needs no
   division check), for a narrowing or sign-changing cast only where the facts bound `x` to the range of `T`
