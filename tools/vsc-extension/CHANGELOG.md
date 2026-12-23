@@ -5,7 +5,8 @@
 - *(preview)* Setting `oof.inferredAttributes` (default `codelens`), passed to the language server: shows the
   attributes the compiler infers for each function that it does not declare as a code lens above the function
   (`inferred: @pure | @nopanic | … | insert all`), where clicking an attribute writes it on a line of its own above
-  the signature; `inlay` shows them as an inlay hint before the return type instead, `off` not at all. The hover of a function names them, and why the others do not hold.
+  the signature; `inlay` shows them as an inlay hint before the return type instead, `off` not at all. Writing one
+  of them keeps the lenses of the others. The hover of a function names them, and why the others do not hold.
 - *(preview)* The arithmetic checks that remain (an overflow, a division by a divisor that may be 0, a shift amount
   that may be out of range, a negation of the minimum) are shown as entries of the instrumentation report, like the
   other runtime checks (information, source `oof-hbc`), with a hover that explains them and names a way to remove

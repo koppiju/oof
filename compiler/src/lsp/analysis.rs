@@ -27,7 +27,7 @@ use crate::datastructures::dependencies::Dependencies;
 use crate::datastructures::ir::mir::ErrorRelease;
 use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::datastructures::symbols::SymbolTable;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::driver::{self, BackEnd, FrontEnd, Options};
 use crate::passes::report::{self, capabilities};
@@ -59,8 +59,9 @@ pub struct ProgramAnalysis {
     pub residual: Vec<Diag>,
     /// the values given up by error-path destructors at error exits (none until the back end ran)
     pub error_releases: Vec<ErrorRelease>,
-    /// the capabilities inferred for each function, declared or not (none until the back end ran; generic
-    /// functions have none: their instances are checked)
+    /// the capabilities inferred for each function, declared or not (generic functions have none: their instances
+    /// are checked). Until the back end ran, and if it rejects the program, those of the older analysis this one
+    /// replaced ([`Analysis::keep_inferred`]).
     pub inferred: FxHashMap<DefId, Inferred>,
     /// the front end accepted the program and its back end has not been started yet
     back_end_pending: bool,
@@ -166,7 +167,24 @@ impl Analysis {
             program.diags = result.diags;
             program.residual = result.residual;
             program.error_releases = result.error_releases;
-            program.inferred = result.inferred;
+            if let Some(inferred) = result.inferred {
+                program.inferred = inferred;
+            }
+        }
+    }
+
+    /// Takes over what the back end inferred in `older`, an analysis of older texts, about the functions that are
+    /// the same definitions in both (see [`same_def`]): the back end of this analysis runs only once the edits pause,
+    /// and not at all while the program has errors, so the inferred attributes in the editor would vanish on every
+    /// keystroke, and for good while a declared attribute does not hold. What is kept may be out of date for a
+    /// moment; the back end replaces it.
+    pub fn keep_inferred(&mut self, older: &Analysis) {
+        for analysis in &mut self.programs {
+            let program = &analysis.program;
+            let root = |p: &Program| p.modules.get(p.root.0 as usize).map(|m| m.file.clone());
+            let Some(old) = older.programs.iter().find(|o| root(&o.program) == root(program)) else { continue };
+            let same = old.inferred.iter().filter(|(def, _)| same_def(&old.program, program, **def));
+            analysis.inferred = same.map(|(def, inferred)| (*def, inferred.clone())).collect();
         }
     }
 
@@ -230,8 +248,8 @@ struct BackEndResult {
     residual: Vec<Diag>,
     /// the values given up by error-path destructors at error exits
     error_releases: Vec<ErrorRelease>,
-    /// see [`ProgramAnalysis::inferred`]
-    inferred: FxHashMap<DefId, Inferred>,
+    /// see [`ProgramAnalysis::inferred`] (`None` if the back end rejected the program)
+    inferred: Option<FxHashMap<DefId, Inferred>>,
 }
 
 /// The results of a [`BackEndJob`], for [`Analysis::apply`].
@@ -265,11 +283,11 @@ impl BackEndInput {
                 let (bodies, impure) = (&mir.bodies, &impure);
                 let checked = Checked { program: &program, typed: &typed, bodies, hbc: &hbc, impure };
                 let inferred = capabilities::inferred::infer(&checked, &termination.halting);
-                BackEndResult { index, diags: warnings, residual, error_releases: mir.error_releases, inferred }
+                let error_releases = mir.error_releases;
+                BackEndResult { index, diags: warnings, residual, error_releases, inferred: Some(inferred) }
             }
             Err(diags) => {
-                let (residual, error_releases, inferred) = (Vec::new(), Vec::new(), FxHashMap::default());
-                BackEndResult { index, diags, residual, error_releases, inferred }
+                BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new(), inferred: None }
             }
         }
     }
@@ -292,6 +310,18 @@ fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay) -> 
         }
     }
     out
+}
+
+/// Whether `def` is the same definition in the `older` and the `newer` analysis of a program: the kind, name, module
+/// and parent of the definitions with this id agree. The ids are given in the order of the declarations, so an edit
+/// inside a function or of its attributes keeps them; one that adds or removes a declaration shifts those after it,
+/// which then no longer agree (or, rarely, agree by chance until the back end runs).
+fn same_def(older: &Program, newer: &Program, def: DefId) -> bool {
+    fn key(p: &Program, def: DefId) -> (DefKind, &str, &str, Option<DefId>) {
+        let d = p.def(def);
+        (d.kind, &d.name, &p.module(d.module).name, d.parent)
+    }
+    (def.0 as usize) < newer.defs.len() && key(older, def) == key(newer, def)
 }
 
 /// Whether the root module of `program` declares `main`.

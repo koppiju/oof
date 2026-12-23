@@ -163,7 +163,10 @@ functions and of their instances refer to the generic definitions.
   written one per line above a function, which an inlay hint cannot show. Clicking a lens runs the command
   `oof.insertAttributes` (`workspace/executeCommand`), and the server has the client apply its edit
   (`workspace/applyEdit`): the attribute on a line of its own right above the signature, with its indentation. An
-  attribute the function declares takes only its own lens away.
+  attribute the function declares leaves only its own lens; one that does not hold is an error as before, and the
+  lenses of the others stay. Until the checks of an edit are done, the lenses show what the checks of the texts
+  before inferred for the same functions; the server then asks the client to request the lenses and inlay hints
+  again (`workspace/codeLens/refresh`, `workspace/inlayHint/refresh`, if the client supports them).
 - **Type hints** (inlay hints, setting `inlayHints.types.enabled`, on by default) show the types the type checker infers
   where they would be written, so `x := 32` reads `i32 x := 32`; clicking a hint writes the type there (an
   inlay hint text edit). A variable declared without a type gets its type before the name: `x := e`, `mut x := e`,

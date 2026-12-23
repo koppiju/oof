@@ -38,6 +38,27 @@ enum State {
     ShutDown,
 }
 
+/// What the client supports beyond the requests every client must handle (from the capabilities it gives in
+/// `initialize`).
+#[derive(Debug, Clone, Copy, Default)]
+struct ClientSupport {
+    /// the client asks for the inlay hints again when the server sends `workspace/inlayHint/refresh`
+    inlay_hint_refresh: bool,
+    /// the client asks for the code lenses again when the server sends `workspace/codeLens/refresh`
+    code_lens_refresh: bool,
+}
+
+impl ClientSupport {
+    /// The support the client announces in the parameters of `initialize`.
+    fn of(params: &Value) -> Self {
+        let flag = |pointer: &str| params.pointer(pointer).and_then(Value::as_bool).unwrap_or(false);
+        ClientSupport {
+            inlay_hint_refresh: flag("/capabilities/workspace/inlayHint/refreshSupport"),
+            code_lens_refresh: flag("/capabilities/workspace/codeLens/refreshSupport"),
+        }
+    }
+}
+
 /// What the main loop of the server waits for.
 enum Event {
     /// the next message of the client (`None` at the end of the input)
@@ -123,6 +144,8 @@ pub struct Server {
     last_edited: Option<PathBuf>,
     /// the settings given by the client
     settings: Settings,
+    /// what the client supports
+    client: ClientSupport,
     /// how many requests the server sent to the client (their ids count them)
     requests_sent: u64,
 }
@@ -141,6 +164,7 @@ impl Default for Server {
             run: None,
             last_edited: None,
             settings: Settings::default(),
+            client: ClientSupport::default(),
             requests_sent: 0,
         }
     }
@@ -187,7 +211,7 @@ impl Server {
             Message::Notification { method, .. } if method == "exit" => {
                 return Ok(Some(if self.state == State::ShutDown { 0 } else { 1 }));
             }
-            Message::Notification { method, params } => self.notification(&method, params),
+            Message::Notification { method, params } => self.notification(out, &method, params)?,
             Message::Response => {}
         }
         Ok(None)
@@ -204,6 +228,7 @@ impl Server {
         match (self.state, method) {
             (State::Uninitialized, "initialize") => {
                 self.state = State::Running;
+                self.client = ClientSupport::of(&params);
                 if let Some(options) = params.get("initializationOptions") {
                     self.settings.update(options);
                 }
@@ -275,9 +300,9 @@ impl Server {
     }
 
     /// Handles a notification; unknown notifications and notifications before `initialize` are ignored.
-    fn notification(&mut self, method: &str, params: Value) {
+    fn notification<W: Write>(&mut self, out: &mut Sender<W>, method: &str, params: Value) -> io::Result<()> {
         if self.state != State::Running {
-            return;
+            return Ok(());
         }
         match method {
             "textDocument/didOpen" => {
@@ -303,10 +328,13 @@ impl Server {
             "workspace/didChangeConfiguration" => {
                 if let Some(options) = params.pointer("/settings/oof") {
                     self.settings.update(options);
+                    // the settings decide which hints and lenses show
+                    self.refresh_views(out)?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// Takes over the text of a document; its diagnostics are due after `delay`.
@@ -357,7 +385,7 @@ impl Server {
         }
         let (generation, roots, sources) = (self.edits, self.roots(), self.overlay.clone());
         match panic::catch_unwind(AssertUnwindSafe(|| Snapshot::analyse(generation, &roots, sources))) {
-            Ok(snapshot) => self.current = snapshot,
+            Ok(snapshot) => self.take_over(snapshot),
             Err(_) => self.front_end_failed(out, generation)?,
         }
         Ok(())
@@ -401,11 +429,13 @@ impl Server {
         self.run = None;
         let newest = generation == self.edits && generation == self.current.generation;
         match outcome {
-            Outcome::Analysed(snapshot) if snapshot.generation > self.current.generation => self.current = *snapshot,
+            Outcome::Analysed(snapshot) if snapshot.generation > self.current.generation => self.take_over(*snapshot),
             Outcome::Analysed(_) | Outcome::Cancelled => {}
             Outcome::Checked(results) if newest => {
                 self.current.analysis.apply(results);
                 self.publish_diagnostics(out)?;
+                // the client asked for the hints and lenses before the back end inferred what they show
+                self.refresh_views(out)?;
             }
             Outcome::Checked(_) => {}
             Outcome::Failed(Kind::FrontEnd) => self.front_end_failed(out, generation)?,
@@ -415,6 +445,27 @@ impl Server {
                     self.publish_diagnostics(out)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Makes `snapshot`, a front end analysis of newer texts, the current analysis; until its back end runs, it keeps
+    /// what the back end inferred about the functions it shares with the current one ([`Analysis::keep_inferred`]).
+    ///
+    /// [`Analysis::keep_inferred`]: super::analysis::Analysis::keep_inferred
+    fn take_over(&mut self, mut snapshot: Snapshot) {
+        snapshot.analysis.keep_inferred(&self.current.analysis);
+        self.current = snapshot;
+    }
+
+    /// Asks the client to request the inlay hints and code lenses again, if it supports that: they show what the
+    /// back end inferred and what the settings select.
+    fn refresh_views<W: Write>(&mut self, out: &mut Sender<W>) -> io::Result<()> {
+        if self.client.inlay_hint_refresh {
+            self.send_request(out, "workspace/inlayHint/refresh", Value::Null)?;
+        }
+        if self.client.code_lens_refresh {
+            self.send_request(out, "workspace/codeLens/refresh", Value::Null)?;
         }
         Ok(())
     }

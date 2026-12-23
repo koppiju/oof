@@ -63,6 +63,12 @@ impl Client {
 
     /// Starts the server and completes the `initialize` handshake, giving the settings `options`.
     fn start_with(options: Value) -> Client {
+        Client::start_with_capabilities(options, json!({}))
+    }
+
+    /// Starts the server and completes the `initialize` handshake, giving the settings `options` and the client
+    /// capabilities `capabilities`.
+    fn start_with_capabilities(options: Value, capabilities: Value) -> Client {
         let mut child = common::command(env!("CARGO_BIN_EXE_oofc"))
             .arg("lsp")
             // the server writes the copies of the library sources there, not into the user's cache
@@ -82,7 +88,7 @@ impl Client {
             }
         });
         let mut client = Client { child, stdin, messages, next_id: 0, capabilities: Value::Null };
-        let result = client.request("initialize", json!({ "capabilities": {}, "initializationOptions": options }));
+        let result = client.request("initialize", json!({ "capabilities": capabilities, "initializationOptions": options }));
         client.capabilities = result["capabilities"].clone();
         assert_eq!(result["capabilities"]["textDocumentSync"]["change"], json!(1), "full synchronization");
         assert_eq!(result["serverInfo"]["name"], json!("oofc"));
@@ -1149,6 +1155,34 @@ fn code_lens_commands_have_the_client_apply_their_edit() {
     let unknown = json!({ "command": "oof.unknown", "arguments": [] });
     let response = client.response("workspace/executeCommand", unknown);
     assert_eq!(response["error"]["code"], json!(-32602), "{response}");
+    client.shutdown();
+}
+
+/// Writing one of the inferred attributes takes only that one out of the lenses, also while the back end has not
+/// run on the new text yet; the client is asked to request the lenses and hints again once it ran. A written
+/// attribute that does not hold is an error, and the lenses keep the other attributes.
+#[test]
+fn written_attributes_leave_the_other_lenses() {
+    let main = uri(&workspace("attribute_lens_edits").join("main.oof"));
+    let refresh = json!({ "workspace": { "codeLens": { "refreshSupport": true }, "inlayHint": { "refreshSupport": true } } });
+    let mut client = Client::start_with_capabilities(Value::Null, refresh);
+    client.open(&main, LENSES);
+    client.diagnostics(&main);
+    client.server_request("workspace/codeLens/refresh");
+    let half = |client: &mut Client| lens_titles(&client.code_lenses(&main), 3);
+    let written = LENSES.replace("    f32 half", "    @nowait\n    f32 half");
+    client.change(&main, 2, &written);
+    let rest = ["inferred: @pure", "@nopanic", "@noalloc", "@halts", "insert all"];
+    assert_eq!(half(&mut client), rest, "before the back end ran");
+    assert!(no_errors(&client.diagnostics(&main)));
+    client.server_request("workspace/inlayHint/refresh");
+    assert_eq!(half(&mut client), rest, "after the back end ran");
+    let failing = LENSES.replace("u32 idiv", "@nopanic\nu32 idiv");
+    client.change(&main, 3, &failing);
+    let diagnostics = client.diagnostics(&main);
+    assert!(diagnostics.iter().any(|d| d["message"].as_str().unwrap().contains("declared `@nopanic`")), "{diagnostics:#?}");
+    let idiv = ["inferred: @pure", "@noalloc", "@nowait", "@halts", "insert all"];
+    assert_eq!(lens_titles(&client.code_lenses(&main), 6), idiv, "the lenses of `idiv` stay");
     client.shutdown();
 }
 
