@@ -69,6 +69,10 @@ struct Cli {
     /// probability, in percent, that an operation of a structure scenario breaks an invariant of the structure
     #[arg(long, default_value_t = Limits::default().structure_break_percent)]
     structure_break_percent: usize,
+    /// the configurations a campaign compiles every program in, as printed in reports (comma-separated, e.g.
+    /// `full/parent,optimized/parent`; default: all)
+    #[arg(long, value_delimiter = ',')]
+    configs: Vec<String>,
     /// reduce and save at most this many violations per signature (0: only report them)
     #[arg(long, default_value_t = 2)]
     max_per_signature: usize,
@@ -125,12 +129,20 @@ fn main() -> ExitCode {
         compile_timeout: Duration::from_secs(60),
         run_timeout: Duration::from_millis(cli.timeout_ms),
     };
+    let configs = match selected_configs(&cli.configs) {
+        Ok(configs) => configs,
+        Err(unknown) => {
+            eprintln!("unknown configuration `{unknown}`; known: {}", CONFIGS.map(|c| c.to_string()).join(", "));
+            return ExitCode::FAILURE;
+        }
+    };
     let campaign = Campaign {
         seed: cli.seed,
         count: cli.count,
         jobs: cli.jobs.max(1),
         runner: runner.clone(),
         limits,
+        configs,
         findings: Findings::new(cli.findings.clone().unwrap_or_else(campaign::default_findings_dir)),
         max_per_signature: cli.max_per_signature,
         reduce_budget: cli.reduce_budget,
@@ -167,4 +179,13 @@ fn main() -> ExitCode {
         }
         Some(Command::CompileWorker { args }) => ExitCode::from(oracle::compile_worker(&args) as u8),
     }
+}
+
+/// The configurations named in `names` (all if there are none), in the order of [`CONFIGS`]; the first unknown
+/// name as the error.
+fn selected_configs(names: &[String]) -> Result<Vec<oracle::Config>, String> {
+    if let Some(unknown) = names.iter().find(|n| !CONFIGS.iter().any(|c| c.to_string() == **n)) {
+        return Err(unknown.clone());
+    }
+    Ok(CONFIGS.into_iter().filter(|c| names.is_empty() || names.contains(&c.to_string())).collect())
 }

@@ -18,6 +18,8 @@ pub struct Campaign {
     pub jobs: usize,
     pub runner: Runner,
     pub limits: Limits,
+    /// the configurations every program is compiled in
+    pub configs: Vec<oracle::Config>,
     pub findings: Findings,
     /// reduce and save at most this many violations per signature (0: do not save)
     pub max_per_signature: usize,
@@ -87,7 +89,7 @@ impl Campaign {
             let source = generate(seed, self.limits);
             let file = runner.work_dir.join("program.oof");
             std::fs::write(&file, &source).expect("write program");
-            let (outcomes, verdict) = oracle::check(&runner, &file, &CONFIGS, "p");
+            let (outcomes, verdict) = oracle::check(&runner, &file, &self.configs, "p");
             let save = {
                 let mut st = stats.lock().expect("stats lock");
                 st.programs += 1;
