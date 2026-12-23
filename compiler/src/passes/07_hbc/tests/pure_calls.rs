@@ -7,6 +7,8 @@ const SORTED: &str = "@pure\nu1 sorted([]u32 xs) { xs.len < 2 || xs[0] <= xs[1] 
                       u32 low([]u32 xs: sorted(xs) && xs.len > 0) { xs[0] }\n";
 const PAIR: &str = "struct Pair(u32 a, u32 b)\nimpl Pair {\n @pure\n u1 .ordered() { this.a <= this.b }\n}\n\
                     u32 gap(&Pair p: p.ordered()) { p.b - p.a }\n";
+const BAG: &str = "struct Bag(u32 n)\nimpl Bag {\n @pure\n u1 .has(u32 k) { k < this.n }\n \
+                   u32 .get(u32 k: this.has(k)) { k }\n}\n";
 const UNPROVEN: &str = "is not known to hold";
 const NEVER: &str = "never holds here";
 
@@ -36,6 +38,16 @@ fn negated_exits_establish_calls() {
     rejected(&program(EVEN, "u32 f(u32 n) { if even(n) { return 0 }\n half(n) }"), NEVER);
     rejected(&program(EVEN, "u32 f(u32 n, u32 m) { if !even(m) { return 0 }\n half(n) }"), UNPROVEN);
     rejected(&program(EVEN, "u32 f(u32 n) { mut m := n\n if !even(m) { return 0 }\n m += 1\n half(m) }"), UNPROVEN);
+}
+
+/// A method whose precondition calls a method of its receiver (`Map.index`: `this.contains(key)`), called on a link
+/// that the same test guards: the receiver of the call is a new link to the same place, and the test's fact stays
+/// when the old link ends right before the call (it is restated through the new one).
+#[test]
+fn guarded_method_calls_prove_preconditions_on_the_receiver() {
+    proven(&program(BAG, "u32 f(&Bag b, u32 k) { if b.has(k) { b.get(k) } else { 0 } }"));
+    proven(&program(BAG, "u32 f(&Bag b, u32 k) { if !b.has(k) { return 0 }\n b.get(k) }"));
+    rejected(&program(BAG, "u32 f(&Bag b, &Bag c, u32 k) { if c.has(k) { b.get(k) } else { 0 } }"), UNPROVEN);
 }
 
 /// Calls with arguments of the same values are the same value; a call fact relates to the constants it is compared

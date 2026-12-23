@@ -723,11 +723,17 @@ impl<'r> Facts<'r> {
             true => base.project_all(&q.projection[target.projection.len()..]),
             false => q.clone(),
         };
-        let val = |v: &Val| match v {
-            Val::At(q) => Val::At(moved(q)),
-            Val::Len(q) => Val::Len(moved(q)),
-            c => c.clone(),
-        };
+        // (the arguments of a `@pure` call too: a link argument is its target, which `l` reaches as well)
+        fn val(v: &Val, moved: &dyn Fn(&Place) -> Place) -> Val {
+            match v {
+                Val::At(q) => Val::At(moved(q)),
+                Val::Len(q) => Val::Len(moved(q)),
+                Val::Ref(q) => Val::Ref(moved(q)),
+                Val::Call(g, args) => Val::Call(*g, args.iter().map(|a| val(a, moved)).collect()),
+                c => c.clone(),
+            }
+        }
+        let val = |v: &Val| val(v, &moved);
         *s = std::mem::take(s)
             .into_iter()
             .filter(|f| !matches!(f, Fact::Points(m, t) if *m == l && *t == target))
