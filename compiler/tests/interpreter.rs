@@ -8,12 +8,16 @@
 //! `OOF_INTERPRETER_SKIPPED=update` rewrites the list, `OOF_PROGRAM=<part of a name>` runs only some programs.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use oof::datastructures::dependencies::Dependencies;
 use oof::datastructures::instrumentation::HbcMode;
-use oof::driver::{Options, check};
-use oof::interpreter::{self, Captured, Config, INTERPRETER_ERROR, Stop};
+use oof::datastructures::proof_assertions::{Field, Invariant, ProofAssertions};
+use oof::datastructures::types::ty::{TyId, TyKind};
+use oof::driver::{Checked, Options, check, proof_run};
+use oof::interpreter::{self, Captured, Config, INTERPRETER_ERROR, Stop, WRONG_PROOF_STATUS};
 use oof::passes::resolver::DiskSources;
+use oof::utils::items::item_path;
 
 /// The programs the interpreter cannot run yet, each followed by a comment with what it lacks.
 const SKIPPED: &str = "tests/programs/interpreter_skipped.txt";
@@ -211,6 +215,47 @@ fn corpus_programs_behave_as_natively() {
     assert!(failures.is_empty(), "{} program(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
+/// The claims of the static proofs of the program at `path` that do not hold in a run of it
+/// ([`oof::driver::proof_run`]): `Some(message)` for a wrong proof.
+fn wrong_proof(path: &Path, e: &Expected) -> Option<String> {
+    let deps = Dependencies::default();
+    let optimized = check(path, &deps, &DiskSources, e.options).ok()?;
+    if optimized.hbc.assertions.invariants.is_empty() && optimized.hbc.assertions.proven.is_empty() {
+        return None;
+    }
+    let (full, claims) = proof_run(path, &deps, &DiskSources, e.options, &optimized).ok()?;
+    let mut host = Captured { stdin: e.stdin.clone().into_bytes(), ..Captured::default() };
+    let args = vec![path.display().to_string()];
+    let config = Config { args, no_error_traces: e.options.no_error_traces, proofs: Some(claims), ..Config::default() };
+    match interpreter::run(&full, &config, &mut host).result {
+        Err(Stop::WrongProof(why)) => Some(why),
+        _ => None,
+    }
+}
+
+/// The corpus programs about object invariants and ownership (`object_invariants_*`, `ownership_*`) run with the
+/// test of the static proofs (`--assert-proofs`): every claim holds.
+#[test]
+fn programs_keep_their_proofs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // (the workload runs long: tested by hand with `oofc run --interpret --assert-proofs`)
+    let about = |n: &str| (n.starts_with("object_invariants_") || n.starts_with("ownership_")) && !n.ends_with("_workload");
+    let listed = skipped_list(root);
+    let programs: Vec<_> = runnable_programs(root).into_iter().filter(|(n, ..)| about(n) && !listed.contains(n)).collect();
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let chunks: Vec<_> = programs.chunks(programs.len().div_ceil(6).max(1)).collect();
+        let workers: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                scope.spawn(move || chunk.iter().filter_map(|(n, f, e)| Some(format!("{n}: {}", wrong_proof(f, e)?))).collect::<Vec<_>>())
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().expect("a worker")).collect()
+    });
+    eprintln!("{} programs tested with the claims of their proofs", programs.len());
+    assert!(wrong.is_empty(), "{} wrong proof(s):\n\n{}", wrong.len(), wrong.join("\n\n"));
+}
+
 /// Interprets the program `src` and returns its standard output and exit status.
 fn run_source(name: &str, src: &str) -> (String, String, i32) {
     run_source_with(name, src, &Config::default())
@@ -289,4 +334,169 @@ fn tasks_run_in_the_schedule_of_the_seed() {
     assert_eq!(run(7), run(7));
     let orders: std::collections::BTreeSet<String> = (1..8).map(run).collect();
     assert!(orders.len() > 1, "every seed gave the same interleaving");
+}
+
+/// A doubly linked list in an object of its own, whose links the analysis proves: `prev` mirrors `next`, the
+/// target of `tail` ends the list.
+const HEAP_LIST: &str = "use std.io\n\n\
+    struct Node(i64 value, ?*mut Node next, ?&mut Node prev)\n\
+    struct List(?*mut Node head, ?&mut Node tail, usize len)\n\n\
+    impl List {\n\
+    \x20   u0 mut.push_back(i64 value) {\n\
+    \x20       if some(t) = this.tail {\n\
+    \x20           t.next = new Node(value, none, t)\n\
+    \x20           this.tail = t.next\n\
+    \x20       } else {\n\
+    \x20           this.head = new Node(value, none, none)\n\
+    \x20           this.tail = this.head\n\
+    \x20       }\n\
+    \x20       this.len += 1\n\
+    \x20   }\n\
+    \x20   ?i64 mut.pop_back() {\n\
+    \x20       last := this.tail else return none\n\
+    \x20       v := last.value\n\
+    \x20       if some(p) = last.prev {\n\
+    \x20           this.tail = p\n\
+    \x20           p.next = none\n\
+    \x20       } else {\n\
+    \x20           this.tail = none\n\
+    \x20           this.head = none\n\
+    \x20       }\n\
+    \x20       this.len -= 1\n\
+    \x20       some(v)\n\
+    \x20   }\n\
+    }\n\n\
+    u8 main() {\n\
+    \x20   l := new List(none, none, 0)\n\
+    \x20   for i in 0..5 { l.push_back(i) }\n\
+    \x20   mut i64 sum = 0\n\
+    \x20   while some(v) = l.pop_back() { sum += v }\n\
+    \x20   io::println(f\"{sum}\")\n\
+    \x20   0\n\
+    }\n";
+
+/// Checks `src` optimized and with the full instrumentation, and runs the latter testing `claims`, or the claims of
+/// the optimized check ([`oof::driver::proof_run`]). Returns the standard error and the exit status.
+fn run_testing_proofs(name: &str, src: &str, edit: &dyn Fn(&Checked, &mut ProofAssertions)) -> (String, i32) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("interpreter-proofs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the test");
+    let path = dir.join(format!("{name}.oof"));
+    std::fs::write(&path, src).expect("the source");
+    let deps = Dependencies::default();
+    let optimized = check(&path, &deps, &DiskSources, Options::default()).expect("compiles");
+    let (full, claims) = proof_run(&path, &deps, &DiskSources, Options::default(), &optimized).expect("checks in full");
+    let mut claims = (*claims).clone();
+    edit(&full, &mut claims);
+    let config = Config { proofs: Some(Arc::new(claims)), ..Config::default() };
+    let mut host = Captured::default();
+    let outcome = interpreter::run(&full, &config, &mut host);
+    let mut err = String::from_utf8(host.stderr).expect("utf-8");
+    if let Err(stop) = &outcome.result {
+        err.push_str(&stop.message());
+    }
+    (err, outcome.exit_code())
+}
+
+/// The type of the (not generic) struct `name`.
+fn ty_named(checked: &Checked, name: &str) -> TyId {
+    let named = |t: &TyId| match checked.typed.types.kind(*t) {
+        TyKind::Struct { def, .. } => item_path(&checked.program, *def) == name,
+        _ => false,
+    };
+    (0..checked.typed.types.len() as u32).map(TyId).find(named).expect("the type")
+}
+
+#[test]
+fn the_proven_claims_of_a_list_hold_while_it_runs() {
+    let (err, code) = run_testing_proofs("list", HEAP_LIST, &|_, claims| {
+        assert!(!claims.invariants.is_empty(), "no invariant of the list was proven");
+    });
+    assert_eq!(code, 0, "{err}");
+}
+
+#[test]
+fn an_invariant_that_does_not_hold_is_a_wrong_proof() {
+    // "the first node of a list ends it" is false as soon as the list has two nodes
+    let (err, code) = run_testing_proofs("list_false", HEAP_LIST, &|full, claims| {
+        let (list, node) = (ty_named(full, "List"), ty_named(full, "Node"));
+        let (head, next) = (Field { strukt: list, field: 0 }, Field { strukt: node, field: 1 });
+        claims.invariants = vec![Invariant::End { holder: head, target: next }];
+        claims.entered_synced = full.mir.bodies.keys().copied().collect();
+    });
+    assert_eq!(code, WRONG_PROOF_STATUS, "{err}");
+    assert!(err.contains("wrong static proof: the invariant `the target of List.head has Node.next == none`"), "{err}");
+}
+
+#[test]
+fn a_removed_check_that_fails_is_a_wrong_proof() {
+    let src = "u8 main() {\n    a := [1, 2, 3]\n    mut i := 0usize\n    while i < 4 { i += 1 }\n    a[i - 1] as u8\n}\n";
+    let (err, code) = run_testing_proofs("bounds", src, &|full, claims| {
+        claims.proven = full.hbc.table.entries.iter().map(|c| c.info.id).collect();
+    });
+    assert_eq!(code, WRONG_PROOF_STATUS, "{err}");
+    assert!(err.contains("was removed by a static proof, but fails here"), "{err}");
+}
+
+/// A hash store (an object of its own: the test evaluates claims about objects in the heap) whose `twice` replaces
+/// the first entry of a bucket and pushes a second one with the same key: two entries of a bucket share a key.
+const TWO_KEYS_IN_A_BUCKET: &str = r#"use std.io
+struct Entry(i64 key, i64 value)
+struct Store([[*mut Entry]] buckets)
+impl Store {
+    Self create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Store(b)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.find(key) {
+            e.value = value
+            return
+        }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, value))
+    }
+    u0 mut.twice(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        if this.buckets[b].len > 0 { this.buckets[b][0] = new Entry(key, 1) }
+        this.buckets[b].push(new Entry(key, 2))
+    }
+    i64 .count(i64 key) {
+        b := this.bucket_of(key)
+        mut n := 0
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { n += 1 }
+        }
+        n
+    }
+}
+u8 main() {
+    s := new Store::create()
+    for i in 0..8 { s.put(i, i * 10) }
+    s.twice(11)
+    s.put(11, 5)
+    io::println(f"entries with key 11: {s.count(11)}")
+    0
+}
+"#;
+
+#[test]
+fn a_false_claim_of_distinct_keys_is_a_wrong_proof() {
+    // "no two entries of a bucket share a key", as a wrong analysis would claim of `Store.buckets`
+    let (err, code) = run_testing_proofs("two_keys", TWO_KEYS_IN_A_BUCKET, &|full, claims| {
+        let store = ty_named(full, "Store");
+        claims.invariants = vec![Invariant::ElemDistinct { index: Field { strukt: store, field: 0 }, key: 0 }];
+        claims.entered_synced = full.mir.bodies.keys().copied().collect();
+    });
+    assert_eq!(code, WRONG_PROOF_STATUS, "{err}");
+    assert!(err.contains("both with key 11"), "{err}");
 }

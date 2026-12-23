@@ -173,6 +173,8 @@ pub struct HbcOutput {
     pub unproven_claims: Vec<UnprovenClaim>,
     /// the precondition checks that remain (D-2026-12-22l), with the error that static mode reports for each
     pub precondition_errors: FxHashMap<InstrId, Diag>,
+    /// what the static proofs claim, for the interpreter to test (optimized mode only; `--assert-proofs`)
+    pub assertions: crate::datastructures::proof_assertions::ProofAssertions,
     /// the range summaries the overflow checks were proven with (optimized mode only), for the search of missing
     /// preconditions of the arithmetic checks that remain (D242), which would otherwise compute them again
     pub(crate) overflow: Option<ranges::OverflowProver>,
@@ -300,6 +302,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut root_headers = RootHeaders::default();
     let mut locks = concurrency::locks::Lowered::default();
     let mut overflow = None;
+    let mut assertions = crate::datastructures::proof_assertions::ProofAssertions::default();
     let mut disabled = HashSet::new();
     // the lock order is the same in both modes: inferred before calls are resolved
     let (lock_order, order_diags) = timing::time("lock order", || concurrency::order::infer(&rel, program, &mir.bodies));
@@ -341,7 +344,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             solver_proofs: &mut conditions.solver_proofs,
         };
         let (counted, prover);
-        (counted, locks, prover) =
+        (counted, locks, prover, assertions) =
             timing::time("optimize", || hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled)));
         overflow = Some(prover);
         let _phase = timing::phase("headers and start roots");
@@ -372,6 +375,11 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             erase::remove(body, &exposures);
         }
         verdicts.extend(exposures.into_iter().map(|id| (id, Verdict::Proven)));
+    }
+    // the checks that a static proof removed (not those an option removed)
+    if settings.mode == HbcMode::Optimized {
+        let proven = verdicts.iter().filter(|(id, v)| **v == Verdict::Proven && !disabled.contains(id));
+        assertions.proven = proven.map(|(id, _)| *id).collect();
     }
     let mut assumable = timing::time("assumable predicates", || assumable::predicates(&rel, &mir.bodies));
     let entries = mir
@@ -410,6 +418,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         ownership: plan,
         stack,
         mirrors,
+        assertions,
         overflow,
     }
 }
@@ -573,7 +582,7 @@ impl Hbc<'_, '_> {
         failure_free: &FxHashSet<DefId>,
         settings: Settings,
         (lock_order, disabled): (&concurrency::order::Inferred, &mut HashSet<InstrId>),
-    ) -> (TySet, concurrency::locks::Lowered, ranges::OverflowProver) {
+    ) -> (TySet, concurrency::locks::Lowered, ranges::OverflowProver, crate::datastructures::proof_assertions::ProofAssertions) {
         let rel = self.rel;
         let defs = sorted_defs(&mir.bodies);
         let mut summaries = timing::time("call summaries", || summaries::compute(rel, &mir.bodies));
@@ -815,7 +824,7 @@ impl Hbc<'_, '_> {
 
         // 7. loop versioning (the versioned bounds checks keep their verdicts: they remain in the original loops)
         timing::time("7. loop versioning", || versioning::version_loops(rel, &mut mir.bodies));
-        (counted, locks, overflow)
+        (counted, locks, overflow, invariants.assertions(&mir.bodies))
     }
 }
 

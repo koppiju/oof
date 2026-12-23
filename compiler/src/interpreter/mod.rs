@@ -37,7 +37,7 @@ mod values;
 mod views;
 
 pub use self::host::{Captured, Console, Host, Sandbox, Stream};
-pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop};
+pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop, WRONG_PROOF_STATUS};
 
 use crate::datastructures::ir::mir::RETURN_PLACE;
 use crate::datastructures::types::def::DefId;
@@ -54,6 +54,8 @@ pub struct Config {
     pub schedule_seed: u64,
     /// no error traces are recorded (`--no-error-traces`)
     pub no_error_traces: bool,
+    /// the claims of the static proofs to test during the run (`--assert-proofs`, [`crate::datastructures::proof_assertions`])
+    pub proofs: Option<std::sync::Arc<crate::datastructures::proof_assertions::ProofAssertions>>,
 }
 
 /// How a run ended, with the steps it executed.

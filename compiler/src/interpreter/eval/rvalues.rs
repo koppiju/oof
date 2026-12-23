@@ -234,6 +234,7 @@ impl<'a> Machine<'a> {
         self.check_heap(size)?;
         let object = self.mem.alloc(AllocKind::Heap, size).or_fault(self)?;
         self.enter_object(object, target);
+        self.proofs_allocated(object, target);
         self.write(object, target, &v)?;
         Ok(object)
     }

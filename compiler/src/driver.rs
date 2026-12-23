@@ -997,8 +997,14 @@ pub fn main_run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let options: Vec<String> =
-        options.iter().filter(|a| *a != "--interpret" && !a.starts_with("--schedule-seed=")).cloned().collect();
+    // (a hidden testing mode of the compiler: the interpreter tests the claims of the static proofs)
+    let assert_proofs = options.iter().any(|a| a == "--assert-proofs");
+    if assert_proofs && !interpret {
+        eprintln!("error: `--assert-proofs` tests the proofs in the interpreter: it needs `--interpret`");
+        return 2;
+    }
+    let skipped = |a: &&String| *a == "--interpret" || *a == "--assert-proofs" || a.starts_with("--schedule-seed=");
+    let options: Vec<String> = options.iter().filter(|a| !skipped(a)).cloned().collect();
     let mut job = match parse_build_args(&options, true) {
         Ok(job) => job,
         Err(msg) => {
@@ -1010,7 +1016,7 @@ pub fn main_run(args: &[String]) -> i32 {
     let mut argv = vec![job.file.display().to_string()];
     argv.extend(program_args.iter().skip(1).cloned());
     if interpret {
-        return interpret_job(&job, argv, schedule_seed);
+        return interpret_job(&job, argv, schedule_seed, assert_proofs);
     }
     let exe = std::env::temp_dir().join(format!("oofc-run-{}", std::process::id()));
     job.out = Some(exe.clone());
@@ -1041,20 +1047,56 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
 }
 
 /// Checks the program of `job`, prints its report like `oofc check` (to stderr or the report file) and runs it in
-/// the interpreter with the command-line arguments `args`, its tasks in the schedule of `schedule_seed`.
-fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64) -> i32 {
+/// the interpreter with the command-line arguments `args`, its tasks in the schedule of `schedule_seed`. With
+/// `assert_proofs`, the run is one of the full instrumentation that tests the claims of the static proofs of the
+/// checked program ([`proof_run`]).
+fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64, assert_proofs: bool) -> i32 {
     let Ok((checked, _)) = check_and_report(job, job.options) else { return 1 };
+    let (checked, proofs) = match assert_proofs {
+        true => match proof_run(&job.file, &job.deps, &DiskSources, job.options, &checked) {
+            Ok((full, claims)) => (full, Some(claims)),
+            Err(msg) => {
+                eprintln!("{msg}");
+                return crate::interpreter::INTERPRETER_ERROR;
+            }
+        },
+        false => (checked, None),
+    };
     // the playground (the WebAssembly build) must stop a runaway program; on the command line, Ctrl-C does
     let limits = crate::interpreter::Limits::default();
     let limits = if cfg!(target_os = "wasi") { limits } else { limits.unlimited_steps() };
     let no_error_traces = job.options.no_error_traces;
-    let config = crate::interpreter::Config { limits, args, schedule_seed, no_error_traces };
+    let config = crate::interpreter::Config { limits, args, schedule_seed, no_error_traces, proofs };
     let mut console = crate::interpreter::Console::default();
     let outcome = crate::interpreter::run(&checked, &config, &mut console);
     if let Err(stop) = &outcome.result {
         crate::interpreter::Host::write(&mut console, crate::interpreter::Stream::Stderr, stop.message().as_bytes());
     }
     outcome.exit_code()
+}
+
+/// The program at `path` checked again with the full instrumentation, and the claims of the static proofs of its
+/// optimized check `optimized` with `options` (`--assert-proofs`, [`crate::datastructures::proof_assertions`]): a run of it keeps
+/// every check, and a removed one that fails, or a proven invariant that does not hold, is a wrong proof. Both checks
+/// number the types alike (the same program through the same front end); a difference is an error.
+pub fn proof_run(
+    path: &Path,
+    deps: &Dependencies,
+    sources: &dyn SourceProvider,
+    options: Options,
+    optimized: &Checked,
+) -> Result<(Checked, std::sync::Arc<crate::datastructures::proof_assertions::ProofAssertions>), String> {
+    let claims = optimized.hbc.assertions.clone();
+    let options = Options { hbc: HbcMode::Full, ..options };
+    let full = check(path, deps, sources, options).map_err(|_| "error: the check with the full instrumentation failed".to_string())?;
+    let name = |typed, t| crate::passes::mir_build::pretty::ty_name(typed, t);
+    if let Some(t) = claims.types().into_iter().find(|t| name(&optimized.typed, *t) != name(&full.typed, *t)) {
+        return Err(format!("error: `--assert-proofs`: the two checks number the type `{}` differently", name(&optimized.typed, t)));
+    }
+    for what in &claims.unevaluated {
+        eprintln!("note: `--assert-proofs` does not test {what}");
+    }
+    Ok((full, std::sync::Arc::new(claims)))
 }
 
 /// `oofc test <file> [-o <out>] ...`: builds the program for testing into `out` (default: the file with the

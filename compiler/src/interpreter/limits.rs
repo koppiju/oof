@@ -42,6 +42,8 @@ pub enum Stop {
     Limit(String),
     /// every task waits and none can go on (a native run would hang)
     Deadlock(String),
+    /// a claim of a static proof does not hold (`--assert-proofs`): a bug of the compiler's analysis
+    WrongProof(String),
 }
 
 impl Stop {
@@ -52,6 +54,7 @@ impl Stop {
             Stop::Exit(code) => *code,
             Stop::Panic(_) => PANIC_STATUS,
             Stop::Unsupported(_) | Stop::Fault(_) | Stop::Limit(_) | Stop::Deadlock(_) => INTERPRETER_ERROR,
+            Stop::WrongProof(_) => WRONG_PROOF_STATUS,
         }
     }
 
@@ -64,6 +67,7 @@ impl Stop {
             Stop::Fault(what) => format!("error: undefined behaviour in unsafe code: {what}\n"),
             Stop::Limit(what) => format!("error: {what}\n"),
             Stop::Deadlock(what) => format!("error: deadlock: {what}\n"),
+            Stop::WrongProof(what) => format!("error: wrong static proof: {what}\n"),
         }
     }
 }
@@ -74,6 +78,10 @@ pub const PANIC_STATUS: i32 = 134;
 /// The exit status when the interpreter cannot run the program to its end (a construct it does not support, a
 /// limit, undefined behaviour); like the runners of other tools, 125 means "the runner failed, not the program".
 pub const INTERPRETER_ERROR: i32 = 125;
+
+/// The exit status when a claim of a static proof does not hold (`--assert-proofs`): neither the program's nor the
+/// runner's failure, but the compiler's.
+pub const WRONG_PROOF_STATUS: i32 = 123;
 
 /// The result of an operation of the interpreter: `Err` stops the run.
 pub type Run<T> = Result<T, Stop>;

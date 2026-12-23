@@ -144,6 +144,7 @@
 //! The facts analysis ([`super::facts`]) holds the fact `Clean` from a sync point until the first statement for
 //! which [`Candidates::disturbs`] holds; while it does, the invariants are true of every object the body names.
 
+mod assertions;
 mod callers;
 mod exits;
 mod index;

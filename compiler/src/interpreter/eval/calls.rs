@@ -103,7 +103,8 @@ impl<'a> Machine<'a> {
         if !self.layouts.cx.stack_needs.is_empty() {
             self.check_stack_need(BlockId(self.frame().block as u32), args)?;
         }
-        if body.lending_flags.is_empty() {
+        // (the claims of static proofs are tested where a call enters its frame: not on the fast path)
+        if body.lending_flags.is_empty() && self.proofs.is_none() {
             let caller = Rc::clone(&self.frame().layout);
             if let Some(fast_args) = &caller.fast.call_args[self.frame().block]
                 && self.fast_enter(body, fast_args, return_to)?
@@ -175,13 +176,14 @@ impl<'a> Machine<'a> {
     /// Enters `body` with the argument values `args` (the result goes to `return_to`, or for a frame the runtime
     /// started, to [`Machine::returned`]).
     pub(crate) fn enter(&mut self, body: &'a crate::datastructures::ir::mir::Body, args: &[Val], return_to: Option<ReturnTo<'a>>) -> Run<()> {
+        let called = return_to.is_some();
         self.push_frame(body, return_to)?;
         for (arg, v) in body.args().zip(args) {
             let ty = body.local(arg).ty;
             let addr = self.local_addr(arg);
             self.write(addr, ty, v)?;
         }
-        Ok(())
+        if called { self.proofs_at_entry(body) } else { Ok(()) }
     }
 
     /// Stores the result `v` of a call into the caller's `destination` (nothing if it has no value).
@@ -195,7 +197,9 @@ impl<'a> Machine<'a> {
 
     /// `return`: pops the frame and hands its result to the caller.
     fn return_from_frame(&mut self) -> Run<()> {
-        if self.fast_return() {
+        if self.proofs.is_some() {
+            self.proofs_at_return(self.frame().body)?;
+        } else if self.fast_return() {
             return Ok(());
         }
         let ret_ty = self.frame().body.local(RETURN_PLACE).ty;

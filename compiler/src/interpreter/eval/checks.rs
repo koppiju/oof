@@ -198,6 +198,12 @@ impl<'a> Machine<'a> {
 
     /// The failure of the runtime check `id` with `msg` at `span`, as `oofrt_fail` writes it.
     pub(crate) fn check_failed(&self, id: InstrId, msg: &str, span: Span) -> Stop {
+        let failure = self.check_failure(id, msg, span);
+        self.wrong_check_proof(id, &failure).unwrap_or(failure)
+    }
+
+    /// The failure of the runtime check `id` as a native build reports it ([`Self::check_failed`]).
+    fn check_failure(&self, id: InstrId, msg: &str, span: Span) -> Stop {
         let item = items::item_path(self.program, id.item);
         let (file, line, col) = items::location(self.program, self.frame().module, span.lo);
         Stop::Panic(format!("panic: runtime check {id} in {item} failed: {msg}\n  at {file}:{line}:{col}\n"))

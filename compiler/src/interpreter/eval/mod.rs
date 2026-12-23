@@ -31,6 +31,7 @@ mod locks;
 mod operands;
 mod parts;
 mod places;
+mod proofs;
 mod rvalues;
 mod scheduler;
 mod stack;
@@ -175,6 +176,8 @@ pub struct Machine<'a> {
     span: Span,
     /// whether the current frame executes its block's terminator (else the statement before `Frame::stmt`)
     at_terminator: bool,
+    /// the test of the claims of static proofs, if the run does it (`--assert-proofs`)
+    pub(crate) proofs: Option<Box<proofs::Proofs>>,
 }
 
 impl<'a> Machine<'a> {
@@ -223,6 +226,7 @@ impl<'a> Machine<'a> {
             returned: None,
             span: Span::default(),
             at_terminator: false,
+            proofs: config.proofs.clone().map(|claims| Box::new(proofs::Proofs::new(claims))),
         }
     }
 

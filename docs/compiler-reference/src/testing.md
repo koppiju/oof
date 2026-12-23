@@ -13,6 +13,34 @@ for their directives).
 
 `OOF_KEEP_TEST_FILES=1` keeps the generated files of a run (C code, executables) under the target directory.
 
+## Testing the static proofs (`--assert-proofs`)
+
+`oofc run --interpret --assert-proofs <file.oof>` is a hidden mode for testing the compiler itself: it checks the
+program as usual (and prints its report), then checks it again with the full instrumentation (`--hbc=full`) and runs
+that build in the interpreter, testing at run time what the static proofs of the first check claim:
+
+- **every removed check** runs, and if one fails, the proof that removed it was wrong;
+- **every proven object invariant** (a parent link points to the holder, a back link mirrors a forward link, no two
+  entries of a bucket share a key, ...) is evaluated over a snapshot of the heap at every point where the analysis
+  assumes it: when a function whose entry is a sync point is entered and when a call whose return is a sync point
+  returns, outside of destructors;
+- **the proven facts of functions** (a field of an argument is `none` at the entry, the result has the key that was
+  passed, the result lies below a parameter's object, ...) are evaluated at the entries and returns where the
+  analysis assumes them.
+
+A claim that does not hold stops the run with `error: wrong static proof: ...` and exit status 123, even if no check
+was lost yet: the error names the claim, the function and where it does not hold. The mode prints a note for the
+claims it does not evaluate (the facts of loop heads, whose blocks are those of the bodies as the analysis executes
+them; the placement of index elements, which would call the program's placement function; the facts about index
+contents at returns). Struct values in variables are not part of the snapshot (a variable keeps stale bytes after a
+move): an object that only such a value holds counts as held for the claims about objects nothing holds, so the
+test may miss a violation there but never reports one that is none. The test costs time in the size of the heap at
+every sync point; it skips sync points once its work outgrows a budget proportional to the steps the program
+executes, so a large program is tested at its first sync points and then at a part of the rest.
+
+`tests/interpreter.rs` runs the corpus programs about object invariants and ownership (`object_invariants_*`,
+`ownership_*`) in this mode (`programs_keep_their_proofs`).
+
 ## ThreadSanitizer
 
 *Preview (owner decision 2026-12-21).* The runtime does not check the lock discipline of `sync` storage: the
