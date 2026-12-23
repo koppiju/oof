@@ -107,16 +107,15 @@ fn function_types_carry_preconditions() {
     err("u32 g = 1\nu8 main() {\n fn u0 (u32 a: a > g) f\n 0\n}", "the condition of a function type cannot read globals");
 }
 
+/// An implementation of a trait member states its own preconditions, weaker or stronger than the trait's: every
+/// call of it, also one through the trait in generic code, names the implementation after monomorphization and is
+/// checked against its conditions (D-2026-12-22l).
 #[test]
-fn trait_implementations_may_weaken_but_not_strengthen_preconditions() {
+fn trait_implementations_state_their_own_preconditions() {
     let tr = "trait Tr {\n u32 f(u32 a: a > 1 && a < 9)\n}\nstruct S(u32 x)\n";
     ok(&format!("{tr}impl Tr for S {{\n u32 f(u32 a: a < 9) {{ a }}\n}}\nu8 main() {{ 0 }}"));
     ok(&format!("{tr}impl Tr for S {{\n u32 f(u32 a) {{ a }}\n}}\nu8 main() {{ 0 }}"));
-    err_labeled(
-        &format!("{tr}impl Tr for S {{\n u32 f(u32 a: a < 5) {{ a }}\n}}\nu8 main() {{ 0 }}"),
-        "the condition `a < 5` is stronger than the precondition of the trait's `f`",
-        &["the trait declares `f` here"],
-    );
+    ok(&format!("{tr}impl Tr for S {{\n u32 f(u32 a: a < 5) {{ a }}\n}}\nu8 main() {{ 0 }}"));
 }
 
 #[test]

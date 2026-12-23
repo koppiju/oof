@@ -341,10 +341,35 @@ fn u32 (u32 a, u32 b: b != 0) quotient = (a, b) => a / b     // no division chec
 
 ### Traits and generics
 
-A trait member's parameters may have preconditions. An implementation may *weaken* them (require only some of the
-conjuncts, or none), but not strengthen them: a call through the trait establishes only the trait's conditions.
-In generic code, obligations are checked for each instance with the conditions of the function that is called
-there, which are never stronger than the trait's.
+A trait member's parameters may have preconditions, and so may the parameters of each implementation, independently
+of the trait's: weaker, stronger or other ones (*since 0.2.10, preview*, D-2026-12-22l; before, an implementation
+could only weaken them). Every call of an implementation is checked against the implementation's own conditions,
+at the call: a direct call and `x[k]` name the implementation, and in generic code a call through a bound names it
+once monomorphization has instantiated the function. Where the caller proves the condition, the call has no check;
+otherwise it has a [checked precondition](#checked-preconditions), reported like any other, and the implementation
+relies on its conditions as facts. Generic code cannot see an implementation's conditions, so a call through a
+bound in an instance whose implementation has them gets the check of that instance (`second[Row]` below); in
+[static mode](hbc/static-mode.md) it is an error there.
+
+```oof
+trait Pick {
+    u32 .pick(usize k)
+}
+
+struct Row([u32; 3] xs)
+
+impl Pick for Row {
+    u32 .pick(usize k: k < 3) { this.xs[k] }      // no bounds check: `k < 3` holds
+}
+
+u32 first(&Row r) { r.pick(2) }                    // proven
+u32 second[C: Pick](&C c, usize k) { c.pick(k) }   // check C0001 in `second[Row]`: `k < 3` is not known
+```
+
+This is sound because no call reaches an implementation without naming it: the compiler has no dynamic dispatch
+through traits, a function pointer to a function with conditions has them in its type (above), and the functions
+the compiler calls implicitly (destructors, formatting, comparisons) take no parameters with conditions or are
+called like any other function.
 
 ## Postconditions
 

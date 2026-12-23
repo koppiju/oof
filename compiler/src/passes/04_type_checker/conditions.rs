@@ -25,7 +25,7 @@ use crate::datastructures::types::conditions::{
     ArithOp, CmpOp, CondExpr, Condition, ParamNames, Term, TermBase, TermStep,
 };
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::utils::diag::{Diag, Label};
+use crate::utils::diag::Label;
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
 
@@ -141,7 +141,6 @@ impl Checker<'_> {
                 }
             }
         }
-        self.trait_condition_rules();
     }
 
     /// The condition of the variable `name` of type `ty` (a local or a global, D148): it may read the variable (its
@@ -241,34 +240,6 @@ impl Checker<'_> {
             ok = false;
         }
         ok
-    }
-
-    /// An implementation of a trait member may weaken its precondition (require fewer conjuncts), but not strengthen
-    /// it: a caller through the trait only establishes the member's precondition.
-    fn trait_condition_rules(&mut self) {
-        let pairs: Vec<(DefId, DefId)> = self.trait_impls.iter().flat_map(|i| i.members.iter().map(|(m, f)| (*m, *f))).collect();
-        for (member, f) in pairs {
-            let (Some(ms), Some(fs)) = (self.fns.get(&member), self.fns.get(&f)) else { continue };
-            let allowed: Vec<CondExpr> = ms.params.iter().flat_map(|p| &p.cond).flat_map(|c| c.expr.conjuncts()).cloned().collect();
-            let extra: Vec<Condition> = fs
-                .params
-                .iter()
-                .flat_map(|p| &p.cond)
-                .filter(|c| c.expr.conjuncts().iter().any(|x| !allowed.contains(x)))
-                .cloned()
-                .collect();
-            for c in extra {
-                let module = self.program.def(f).module;
-                let name = self.program.def(member).name.clone();
-                let label = self.def_label(member, format!("the trait declares `{name}` here"));
-                let d = Diag::error(module, c.span, format!("the condition `{}` is stronger than the precondition of the trait's `{name}`", c.text))
-                    .with_label(label)
-                    .note("a call through the trait establishes only the conditions of the trait's declaration; an \
-                           implementation may require less than the trait, never more")
-                    .hint("remove the condition, or add it to the parameter in the trait's declaration");
-                self.emit(d);
-            }
-        }
     }
 
     /// Checks the condition `e` (of the current module) and returns what the compiler reasons about, or `None` after

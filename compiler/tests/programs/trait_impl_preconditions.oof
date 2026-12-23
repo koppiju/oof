@@ -1,0 +1,30 @@
+//@ panic: runtime check C0001 in second[Row] failed: the precondition `k < 3` of `pick` does not hold
+//@ stderr: trait_impl_preconditions.oof:23:38
+//@ report: 1 check (1 precondition)
+//@ report: calling `pick`, whose precondition is `k < 3`, and the compiler cannot prove that it holds here
+// An implementation of a trait member states its own preconditions, also stronger ones than the trait's (D-2026-12-22l):
+// every call of it names the implementation (generic code once it is instantiated) and is checked against them, at
+// the call. `first` passes a constant that satisfies the condition; `second[Row]`, generic over the trait, cannot see
+// it, and gets a reported check, which fails for 3. The body of `pick` relies on the condition: no bounds check.
+use std.io
+
+trait Pick {
+    u32 .pick(usize k)
+}
+
+struct Row([u32; 3] xs)
+
+impl Pick for Row {
+    u32 .pick(usize k: k < 3) { this.xs[k] }
+}
+
+u32 first(&Row r) { r.pick(2) }
+
+u32 second[C: Pick](&C c, usize k) { c.pick(k) }
+
+u8 main() {
+    r := Row([4, 5, 6])
+    io::println(f"{first(&r)} {second(&r, 1)}")
+    io::println(f"{second(&r, 3)}")
+    0
+}
