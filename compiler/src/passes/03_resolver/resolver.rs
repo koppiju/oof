@@ -168,6 +168,18 @@ fn import_span(module: &ModuleData, name: &str) -> Option<Span> {
     })
 }
 
+/// The `use` item of `module` that imports items from a module whose path ends in `name` (`use .x::{ A }` or
+/// `use std.x::*` for `x`) and so does not bind `name`: only `use P` and `use P as m` bind a module name. For the
+/// diagnostic about a path `x::item` that names such a module.
+pub fn item_import_of<'a>(module: &'a ModuleData, name: &str) -> Option<(&'a ast::Item, &'a ast::UseItem)> {
+    module.ast.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Use(u) if !matches!(u.tree, UseTree::Module { .. }) && u.module.last()?.name == name => {
+            Some((item, u))
+        }
+        _ => None,
+    })
+}
+
 /// The dotted name and file of the module that the `use`/`ext` path `names` (`.a.b` if `relative`) names in the
 /// module `from`, with the source root `src_dir` (`docs/language-reference/src/items/modules.md#module-paths`); `None`
 /// for a path that starts with neither `.`, `src` nor the root of a library layer (`estd`, `std`, `sal`, `cix`).
@@ -960,11 +972,10 @@ impl<'a> Loader<'a> {
             if !uses.contains(&target) {
                 uses.push(target);
             }
-            let module_ident = u.module.last().cloned();
-
+            // only `use P` and `use P as m` bind a module name; `use P::x` and `use P::*` bind the items alone (Q116b)
             match &u.tree {
                 UseTree::Module { alias } => {
-                    if let Some(name) = alias.clone().or(module_ident) {
+                    if let Some(name) = alias.clone().or_else(|| u.module.last().cloned()) {
                         if item.is_pub {
                             self.export(module, &name.name);
                         }
@@ -973,9 +984,6 @@ impl<'a> Loader<'a> {
                 }
                 UseTree::Glob => {
                     self.program.modules[module.0 as usize].globs.push(target);
-                    if let Some(name) = module_ident {
-                        self.bind_weak(module, &name, Binding::Module(target));
-                    }
                 }
                 UseTree::Items(entries) => {
                     for entry in entries {
@@ -1006,10 +1014,6 @@ impl<'a> Loader<'a> {
                                 self.diags.push(d);
                             }
                         }
-                    }
-                    // `use P::x` also binds the module P (weakly: explicit names take precedence)
-                    if let Some(name) = module_ident {
-                        self.bind_weak(module, &name, Binding::Module(target));
                     }
                 }
             }
@@ -1046,11 +1050,6 @@ impl<'a> Loader<'a> {
     /// Makes the name `name` bound by a `pub use` of `module` part of the module's interface.
     fn export(&mut self, module: ModuleId, name: &str) {
         self.program.modules[module.0 as usize].exports.insert(name.to_string());
-    }
-
-    fn bind_weak(&mut self, module: ModuleId, name: &ast::Ident, b: Binding) {
-        let names = &mut self.program.modules[module.0 as usize].names;
-        names.entry(name.name.clone()).or_insert(b);
     }
 }
 
@@ -1129,7 +1128,26 @@ mod tests {
         let (p, d) = load("use std.io::{ println as say };\n");
         assert!(!d.has_errors(), "{:?}", d.list);
         assert!(matches!(p.lookup(p.root, "say"), Some(Binding::Fns(_))));
+    }
+
+    #[test]
+    fn item_imports_bind_only_the_items() {
+        let (p, d) = load("use std.io::{ println }\nuse std.math::*\n");
+        assert!(!d.has_errors(), "{:?}", d.list);
+        assert!(matches!(p.lookup(p.root, "println"), Some(Binding::Fns(_))));
+        assert!(matches!(p.lookup(p.root, "PI"), Some(Binding::Def(_))));
+        assert_eq!(p.lookup(p.root, "io"), None);
+        assert_eq!(p.lookup(p.root, "math"), None);
+    }
+
+    #[test]
+    fn module_imports_bind_the_module() {
+        let (p, d) = load("use std.io\nuse std.time as clock\nuse std.io::{ println }\n");
+        assert!(!d.has_errors(), "{:?}", d.list);
         assert!(matches!(p.lookup(p.root, "io"), Some(Binding::Module(_))));
+        assert!(matches!(p.lookup(p.root, "clock"), Some(Binding::Module(_))));
+        assert!(matches!(p.lookup(p.root, "println"), Some(Binding::Fns(_))));
+        assert_eq!(p.lookup(p.root, "time"), None);
     }
 
     #[test]

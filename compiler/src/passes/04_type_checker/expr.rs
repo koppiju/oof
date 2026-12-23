@@ -381,11 +381,10 @@ impl<'p> Checker<'p> {
                 if let Some(t) = ex.ty() {
                     self.b.unresolved_names.push((span, t));
                 }
-                let last = &path.segments[path.segments.len() - 1].name;
                 let d = self.err(span, format!("cannot find value `{}` in this scope", name));
                 let d = self.unknown_name_hint(
                     d,
-                    last,
+                    path,
                     "declare the variable before its use, or import the module that declares the global",
                 );
                 self.reject(d, origin)

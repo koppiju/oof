@@ -57,9 +57,9 @@ impl Frame {
     /// `s` at column `x`, row `y`; a wide character takes two cells.
     pub u0 mut.set(u16 x, u16 y, u32 code, Style s) { discard this.buf.set(x, y, code, s) }
 
-    /// Draws the UTF-8 text `str` in style `s` from column `x` of row `y` to the right, cut off at the right edge;
+    /// Draws the UTF-8 text `text` in style `s` from column `x` of row `y` to the right, cut off at the right edge;
     /// returns the column after it.
-    pub u16 mut.print(u16 x, u16 y, []char str, Style s) { this.buf.print(x, y, str, s) }
+    pub u16 mut.print(u16 x, u16 y, []char text, Style s) { this.buf.print(x, y, text, s) }
 
     /// Fills `r` with the ASCII character `c` in style `s`: `f.fill(f.area(), ' ', Style().bg(Color::Blue))` paints
     /// the background.

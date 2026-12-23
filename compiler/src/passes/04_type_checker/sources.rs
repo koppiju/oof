@@ -14,7 +14,7 @@ use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::TyId;
-use crate::passes::resolver::Binding;
+use crate::passes::resolver::{Binding, item_import_of};
 use crate::utils::diag::{Diag, Fix, Label};
 use crate::utils::suggest::closest;
 
@@ -129,15 +129,65 @@ impl<'p> Checker<'p> {
         Some(Label { module: info.module, span: info.f.sig.ret.span, msg })
     }
 
-    /// `d` with a hint for the unknown name `name`: a similar name visible here (a local variable or a name of the
-    /// module) if there is one, else `otherwise`.
-    pub(super) fn unknown_name_hint(&self, d: Diag, name: &str, otherwise: &str) -> Diag {
+    /// `d` with a hint for the unknown path `path`: why its module is not in scope if a `use` item imports only
+    /// items of it ([`Self::item_import_explained`]), else a similar name visible here for its last segment (a local
+    /// variable or a name of the module) if there is one, else `otherwise`.
+    pub(super) fn unknown_name_hint(&self, d: Diag, path: &ast::Path, otherwise: &str) -> Diag {
+        if let Some(import) = self.items_only_import(path) {
+            return self.item_import_explained(d, path, import);
+        }
+        let name = path.segments[path.segments.len() - 1].name.as_str();
         if name == "bool" {
             return renamed_bool(d);
         }
         let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(String::as_str));
         let names: Vec<&str> = locals.chain(self.program.visible_names(self.module)).collect();
         self.suggestion_hint(d, name, names, otherwise)
+    }
+
+    /// The `use` item that imports items from the module `x` named by the unbound first segment of the path
+    /// `x::..` (`use .x::{ A }`, `use std.x::*`) but does not bind `x`: only `use P` and `use P as m` do (Q116b).
+    pub(super) fn items_only_import(&self, path: &ast::Path) -> Option<(&'p ast::Item, &'p ast::UseItem)> {
+        let [first, _, ..] = path.segments.as_slice() else { return None };
+        if self.program.lookup(self.module, &first.name).is_some() {
+            return None;
+        }
+        item_import_of(self.program.module(self.module), &first.name)
+    }
+
+    /// `d`, an error about the path `x::item ..` whose module `x` is not in scope, explained by the `use` item
+    /// `import` that imports only items of `x` ([`Self::items_only_import`]). The fix names the item directly if
+    /// `import` imports it, else it imports the module itself.
+    pub(super) fn item_import_explained(
+        &self,
+        d: Diag,
+        path: &ast::Path,
+        (item, u): (&ast::Item, &ast::UseItem),
+    ) -> Diag {
+        let (first, member) = (&path.segments[0], &path.segments[1]);
+        let module_path = format!(
+            "{}{}",
+            if u.relative { "." } else { "" },
+            u.module.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(".")
+        );
+        let d = d
+            .local_label(item.span, format!("this imports items of `{module_path}`, but not the name `{}`", first.name))
+            .note("a `use` that imports items (`use P::{ a, b }` or `use P::*`) binds only the items, not the module");
+        let imported = match &u.tree {
+            ast::UseTree::Items(entries) => entries.iter().find(|e| e.name.name == member.name),
+            _ => None,
+        };
+        match imported {
+            Some(entry) => {
+                let bound = &entry.alias.as_ref().unwrap_or(&entry.name).name;
+                let title = format!("name the imported item directly: `{bound}`");
+                d.fix(Fix::replace(title, Span::new(first.span.lo, member.span.hi), bound.clone()))
+            }
+            None => {
+                let title = format!("import the module as well: `use {module_path}`");
+                d.fix(Fix::replace(title, Span::new(item.span.lo, item.span.lo), format!("use {module_path}\n")))
+            }
+        }
     }
 
     /// The public associated function or method `m::T::f` for the unknown function `m::f` (`fs::open`), where `m` is

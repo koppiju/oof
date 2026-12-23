@@ -214,14 +214,13 @@ impl<'p> Checker<'p> {
                 Ok(Some((member, self_ty))) => self.call_trait_fn(member, Some(self_ty), args, ex, span, origin),
                 Ok(None) if self.reports_unknown_module(path, callee.span) => self.reject_call(args, span, origin),
                 Ok(None) => {
-                    let last = &path.segments[path.segments.len() - 1].name;
                     let d = self.err(callee.span, format!("cannot find function `{}` in this scope", name));
                     let d = match (self.type_member_of_module(path), self.retired_rename(path)) {
                         (Some(member), _) => self.type_member_hint(d, path, callee.span, member),
                         (None, Some(rename)) => rename.explain(d, callee.span),
                         (None, None) => self.unknown_name_hint(
                             d,
-                            last,
+                            path,
                             "declare the function, or import its module with `use` and call it as `module::f(..)`",
                         ),
                     };
@@ -450,7 +449,8 @@ impl<'p> Checker<'p> {
     }
 
     /// Reports the call path `path` (at `span`) whose first segment names no module, type or other item of the
-    /// current module, such as `io::println` without `use std.io`; returns whether it did.
+    /// current module, such as `io::println` without `use std.io` (or with only `use std.io::{ print }`, which does
+    /// not bind `io`); returns whether it did.
     fn reports_unknown_module(&mut self, path: &ast::Path, span: Span) -> bool {
         let [first, .., _] = path.segments.as_slice() else { return false };
         let known = self.lookup_param(&first.name).is_some() || self.program.lookup(self.module, &first.name).is_some();
@@ -462,6 +462,11 @@ impl<'p> Checker<'p> {
             .err(span, format!("cannot find the module `{name}`: it is not imported"))
             .local_label(first.span, format!("`{name}` names no module, type or item of this module"))
             .note(format!("a call `{name}::f(..)` names a function of the module `{name}`, which a `use` item imports"));
+        if let Some(import) = self.items_only_import(path) {
+            let d = self.item_import_explained(d, path, import);
+            self.emit(d);
+            return true;
+        }
         let library = Library::embedded();
         // the libraries first (`estd`, then `std`), then the lower layers
         let mut modules = Layer::ALL.into_iter().rev().map(|l| format!("{}.{name}", l.root()));

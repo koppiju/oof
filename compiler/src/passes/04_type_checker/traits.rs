@@ -183,9 +183,8 @@ impl<'p> Checker<'p> {
                 self.emit(d);
             }
             None => {
-                let last = &path.segments[path.segments.len() - 1].name;
                 let d = self.err(span, format!("cannot find trait `{}` in this scope", name));
-                let d = self.unknown_name_hint(d, last, "declare the trait, or import its module with `use`");
+                let d = self.unknown_name_hint(d, path, "declare the trait, or import its module with `use`");
                 self.emit(d);
             }
         }
