@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::stack_usage::{self, Frames, Symbols};
 use crate::datastructures::stack::StackUse;
+use crate::utils::timing;
 
 /// Source of the runtime, copied next to the generated C file.
 pub const OOFRT_H: &str = include_str!("../../runtime/oofrt.h");
@@ -78,29 +80,34 @@ pub fn build_with_stack_bounds(
         ("oofrt_port_posix.c", OOFRT_PORT_C),
         ("oofrt_port_posix.h", OOFRT_PORT_H),
     ];
+    let writing = timing::phase("write C files");
     for (path, text) in units.iter().map(|(p, t)| (p.clone(), *t)).chain(included.map(|(n, t)| (dir.join(n), t))) {
         write(&path, text)?;
     }
+    drop(writing);
     let units: Vec<PathBuf> = units.into_iter().map(|(path, _)| path).collect();
 
     let program = std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cc".to_string());
     let cc = CCompiler { family: Family::of(&program), program, flags: extra_flags, include: &dir };
-    let frames = cc.compile(&units)?;
+    let frames = timing::time("compile", || cc.compile(&units))?;
     let mut inputs: Vec<PathBuf> = units.iter().map(|u| u.with_extension("o")).collect();
-    let stack = (!frames.is_empty()).then(|| stack_usage::analyze(&frames, symbols));
+    let stack = timing::time("stack bounds", || (!frames.is_empty()).then(|| stack_usage::analyze(&frames, symbols)));
     let bounds = dir.join("oof_stack.c");
     write(&bounds, &stack_usage::definitions(stack.as_ref(), symbols))?;
     inputs.push(bounds);
     let mut link = cc.command();
     // the math functions of `cix.math` (part of libc on macOS, where `-lm` is accepted as well)
     link.arg("-o").arg(out_path).args(&inputs).arg("-lm");
-    CCompiler::finish(&cc.program, link.output())?;
+    timing::time("link", || CCompiler::finish(&cc.program, link.output()))?;
     Ok(stack)
 }
 
 /// The flag that makes GCC (since version 10) write the frame size of every function and the calls between them
 /// next to the object file (`<name>.ci`); clang rejects it.
 const CALL_GRAPH_FLAG: &str = "-fcallgraph-info=su";
+
+/// The optimization level of the C compiler, before the flags of the build (which may override it).
+const OPT_LEVEL: &str = "-O1";
 
 /// The kind of C compiler `$CC` is, which decides the flags a build may pass to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,7 +171,7 @@ impl CCompiler<'_> {
     /// The compiler with the flags every invocation gets.
     fn command(&self) -> Command {
         let mut cmd = Command::new(&self.program);
-        cmd.arg("-std=c11").arg("-O1").arg("-w").arg("-pthread").args(self.flags).arg("-I").arg(self.include);
+        cmd.arg("-std=c11").arg(OPT_LEVEL).arg("-w").arg("-pthread").args(self.flags).arg("-I").arg(self.include);
         if self.family.pipes_stages() {
             // the stages hand their output over through pipes, so no assembly file lands in the temporary directory
             cmd.arg("-pipe");
@@ -196,10 +203,28 @@ impl CCompiler<'_> {
             cmd.args(flags).arg("-c").arg(unit).arg("-o").arg(unit.with_extension("o"));
             cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         };
-        // all are started before the first is awaited
+        // all are started before the first is awaited, each by a thread of its own, which sees when it finishes
+        let started = Instant::now();
         let running: Vec<_> = units.iter().map(object).collect();
-        let finished: Vec<_> = running.into_iter().map(|child| child.and_then(|c| c.wait_with_output())).collect();
-        finished.into_iter().try_for_each(|output| Self::finish(&self.program, output))
+        let finished: Vec<(std::io::Result<Output>, Duration)> = std::thread::scope(|scope| {
+            let waiting: Vec<_> = running
+                .into_iter()
+                .map(|child| scope.spawn(move || (child.and_then(|c| c.wait_with_output()), started.elapsed())))
+                .collect();
+            waiting.into_iter().map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+        });
+        for ((_, elapsed), unit) in finished.iter().zip(units) {
+            timing::record(&self.describe(unit, flags), *elapsed);
+        }
+        finished.into_iter().try_for_each(|(output, _)| Self::finish(&self.program, output))
+    }
+
+    /// The compilation of `unit` with the additional flags `flags`, for [`timing`]: the file and the flags that are
+    /// not the same for every build.
+    fn describe(&self, unit: &Path, flags: &[&str]) -> String {
+        let name = unit.file_name().map(|f| f.to_string_lossy()).unwrap_or_default();
+        let flags: Vec<&str> = [OPT_LEVEL].into_iter().chain(self.flags.iter().copied()).chain(flags.iter().copied()).collect();
+        format!("{} {name} {}", self.program, flags.join(" "))
     }
 
     /// The error of a compiler invocation that could not run or failed.

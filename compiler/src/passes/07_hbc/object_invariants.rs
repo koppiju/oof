@@ -95,6 +95,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 use crate::utils::items;
+use crate::utils::timing;
 
 /// A field of a struct type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1813,19 +1814,24 @@ fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
 pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants {
     let trace = trace().is_some();
     let started = std::time::Instant::now();
-    if scan::unsupported(rel, bodies) {
+    if timing::time("scan", || scan::unsupported(rel, bodies)) {
         return Candidates::default();
     }
     // Every function keeps its window first. Where a candidate fails only before calls of functions that every
     // caller executes through, the fixpoint is solved again with such functions without windows of their own; the
     // result that proves more destruction checks is taken (judged in the copies, a callee's checks may be proven
     // in fewer states than in its own window).
-    let Some(mut solved) = solve(rel, bodies, true, false, trace) else { return Candidates::default() };
-    prove_destructions(rel, bodies, &mut solved, trace);
+    let solve_timed = |windowless: bool| {
+        let _phase = timing::phase(if windowless { "solve with windowless callees" } else { "solve" });
+        let mut solved = solve(rel, bodies, true, windowless, trace)?;
+        timing::note(|| format!("{} rounds", solved.rounds));
+        timing::time("prove destructions", || prove_destructions(rel, bodies, &mut solved, trace));
+        Some(solved)
+    };
+    let Some(mut solved) = solve_timed(false) else { return Candidates::default() };
     if solved.windowless_wanted
-        && let Some(mut other) = solve(rel, bodies, true, true, trace)
+        && let Some(other) = solve_timed(true)
     {
-        prove_destructions(rel, bodies, &mut other, trace);
         if trace {
             eprintln!("with windowless callees: {} destruction checks proven, without: {}", other.proven.destructions.len(), solved.proven.destructions.len());
         }

@@ -9,13 +9,14 @@
 //! Names inside function bodies (locals, paths in expressions) are resolved later by the type checker,
 //! using the module namespaces built here (`Program::lookup`).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
 use crate::utils::diag::{Diag, Diags};
 use crate::utils::suggest::closest;
+use crate::utils::timing;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::library::PreludeModules;
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId, UseTree};
@@ -529,16 +530,32 @@ impl<'a> Loader<'a> {
         }
         self.program.deferred_prelude = std::mem::take(&mut self.deferred).into_iter().collect();
         debug_assert_eq!(next, self.program.modules.len());
-        for m in self.import_order() {
-            self.resolve_imports(m);
-        }
-        // the SAL modules of the port against the SAL interface
-        for m in self.program.modules.iter().filter(|m| Layer::of_module(&m.name) == Some(Layer::Sal)) {
-            for d in conformance::check(m, self.library) {
-                self.diags.push(d);
+        timing::time("resolve imports", || {
+            for m in self.import_order() {
+                self.resolve_imports(m);
             }
-        }
+        });
+        // the SAL modules of the port against the SAL interface
+        timing::time("SAL conformance", || {
+            for m in self.program.modules.iter().filter(|m| Layer::of_module(&m.name) == Some(Layer::Sal)) {
+                for d in conformance::check(m, self.library) {
+                    self.diags.push(d);
+                }
+            }
+        });
+        timing::note(|| self.module_sizes());
         self.program
+    }
+
+    /// The number of modules and source lines loaded from each layer, for [`timing`].
+    fn module_sizes(&self) -> String {
+        let mut sizes: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        for m in &self.program.modules {
+            let size = sizes.entry(Layer::of_module(&m.name).map_or("program", Layer::root)).or_default();
+            *size = (size.0 + 1, size.1 + m.source.lines().count());
+        }
+        let sizes: Vec<String> = sizes.iter().map(|(layer, (n, lines))| format!("{layer}: {n} modules, {lines} lines")).collect();
+        sizes.join("; ")
     }
 
     /// The modules in an order in which every module comes after the modules it imports from (where the imports
@@ -609,6 +626,7 @@ impl<'a> Loader<'a> {
     /// Collects the modules from index `next` on, including the ones loaded meanwhile; returns the number of
     /// modules.
     fn collect_from(&mut self, mut next: usize) -> usize {
+        let _phase = timing::phase("collect");
         while next < self.program.modules.len() {
             self.collect(ModuleId(next as u32));
             next += 1;
@@ -619,8 +637,8 @@ impl<'a> Loader<'a> {
     fn add_module(&mut self, name: String, file: PathBuf, source: String) -> ModuleId {
         let id = ModuleId(self.program.modules.len() as u32);
         let (ast, errors) = match Layer::of_module(&name) {
-            Some(_) => parsed::parse_library_module(&source),
-            None => parsed::parse(&source),
+            Some(layer) => timing::time(&format!("parse {}", layer.root()), || parsed::parse_library_module(&source)),
+            None => timing::time("parse program", || parsed::parse(&source)),
         };
         for e in errors {
             let d = e.labels.into_iter().fold(Diag::error(id, e.span, e.msg), |d, (span, msg)| d.label(id, span, msg));

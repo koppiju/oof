@@ -42,6 +42,7 @@ use crate::datastructures::ir::ast;
 use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};
 use crate::datastructures::span::Span;
 use crate::utils::diag::Fix;
+use crate::utils::timing;
 
 /// A syntax error, reported like a diagnostic of the later passes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +96,8 @@ pub fn with_parser_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
         return f();
     }
     let mut f = Some(f);
+    // the caller waits for the thread, which times its passes as parts of the caller's
+    let timing = timing::handle();
     let spawned = std::thread::scope(|scope| {
         let f = &mut f;
         std::thread::Builder::new()
@@ -102,6 +105,7 @@ pub fn with_parser_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
             .stack_size(PARSER_STACK)
             .spawn_scoped(scope, move || {
                 ON_PARSER_STACK.set(true);
+                timing::adopt(timing);
                 f.take().map(|f| f())
             })
             .ok()
