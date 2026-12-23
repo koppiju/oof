@@ -1,4 +1,6 @@
-//@ compile-fail: the precondition `d > 0` of `pos` is not known to hold here
+//@ report: calling `pos`, whose precondition is `d > 0`
+//@ panic: the precondition `d > 0` of `pos` does not hold
+//@ warning: this `assume` always holds: `d > 0`
 // A `while` loop left by `break` after breaking the invariant: the break leaves without the check, so the code after
 // the loop cannot rely on the invariant.
 u32 pos(u32 x: x > 0) { x }

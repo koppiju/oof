@@ -1,15 +1,15 @@
 //! Conditions (D86): obligations of preconditions at calls, facts in callees.
 
 use super::*;
-use crate::datastructures::instrumentation::{HbcMode, SolverSettings};
+use crate::datastructures::instrumentation::{HbcMode, ReasonKind, SolverSettings};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::mir::{Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{RtKind, Rvalue, StatementKind, TerminatorKind};
 use crate::passes::hbc::Settings;
 
-/// Compiles `src` and returns the messages of the condition errors.
+/// Compiles `src` and returns the messages of the precondition errors and of the precondition checks that remain
+/// (as static mode reports them).
 pub(super) fn condition_errors(src: &str) -> Vec<String> {
-    let out = run(src);
-    out.hbc.diags.iter().map(|d| d.msg.clone()).filter(|m| m.contains("precondition")).collect()
+    run(src).errors().into_iter().filter(|m| m.contains("precondition")).collect()
 }
 
 #[track_caller]
@@ -148,6 +148,7 @@ fn differences_from_the_ends_of_a_range_are_orders() {
     let per = "u32 per(u32 t, u32 k: k > 0) { t / k }\n";
     let call = facts_only(format!("{per}u32 f(u32 t, u32 d, u32 i) {{ if i == 0 {{ return 0 }}\n per(t, d.max(i)) }}"));
     assert!(call.hbc.diags.iter().all(|d| !d.msg.contains("precondition")), "{:?}", call.hbc.diags);
+    assert!(call.unproven_preconditions().is_empty(), "{:?}", call.unproven_preconditions());
     let add = |c: &str| format!("i8 f(i8 x, u32 k: k > 0) {{ if x == {c} {{ return 0 }}\n x.max(-5) + 1 }}");
     assert!(facts_only(add("127")).all_unchecked("f"));
     assert!(!facts_only(add("126")).all_unchecked("f"));
@@ -271,6 +272,37 @@ fn arithmetic_preconditions_remove_bounds_and_overflow_checks() {
         .flat_map(|bb| &bb.statements)
         .any(|st| matches!(st.kind, StatementKind::Assign(_, Rvalue::Binary(BinOp::Mul, ..))));
     assert!(!checked_index_arithmetic);
+}
+
+/// A precondition the analysis does not prove keeps its runtime check, residual with the reason; a proven one
+/// leaves no check and no evaluation of the condition, also not of a `@pure` call in it (D-2026-12-22l).
+#[test]
+fn unproven_preconditions_keep_their_checks() {
+    let src = format!("{DIV}i32 f(i32 x) {{ div(1, x) }}\ni32 g(i32 x) {{ if x != 0 {{ div(1, x) }} else {{ 0 }} }}\nu8 main() {{ 0 }}");
+    let out = run(&src);
+    assert!(out.hbc.diags.is_empty(), "{:?}", out.hbc.diags);
+    assert_eq!(out.reasons("f", RtKind::PreconditionCheck), vec![ReasonKind::UnprovenPrecondition]);
+    assert_eq!(out.remaining_ops("f"), vec![RtKind::PreconditionCheck]);
+    // (the solver finds the input `x = 0`: static mode would say that the precondition does not hold)
+    assert_eq!(out.unproven_preconditions(), vec!["the precondition `x != 0` of `div` does not hold here"]);
+    assert!(out.all_proven("g", RtKind::PreconditionCheck));
+    assert!(out.remaining_ops("g").is_empty());
+    let pure = "@pure\nu1 even(u32 n) { n % 2 == 0 }\nu32 half(u32 n: even(n)) { n / 2 }\n\
+                u32 h(u32 n: even(n)) { half(n) }\nu8 main() { 0 }";
+    let out = run(pure);
+    assert!(out.all_proven("h", RtKind::PreconditionCheck));
+    let calls = out.mir.bodies[&out.def("h")].blocks.iter().filter(|bb| {
+        matches!(&bb.terminator.kind, TerminatorKind::Call { .. })
+    });
+    assert_eq!(calls.count(), 1, "only the call of `half` is left");
+}
+
+/// The full mode keeps every precondition check, the proven ones too; a refuted precondition is an error in every
+/// mode.
+#[test]
+fn full_mode_keeps_precondition_checks() {
+    let src = format!("{DIV}i32 g(i32 x) {{ if x != 0 {{ div(1, x) }} else {{ 0 }} }}\nu8 main() {{ 0 }}");
+    assert_eq!(run_in_mode(&src, HbcMode::Full).remaining_ops("g"), vec![RtKind::PreconditionCheck]);
 }
 
 #[test]

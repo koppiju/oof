@@ -247,6 +247,7 @@ impl<'a> HeaderUses<'a> {
             | RtOpKind::CheckMeasure { .. }
             | RtOpKind::CheckNoLocksHeld
             | RtOpKind::FailAssumption { .. }
+            | RtOpKind::FailPrecondition { .. }
             | RtOpKind::FailUnreachable { .. } => {}
         }
     }

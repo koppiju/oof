@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `a < 16` of `g` is not known to hold here
+//@ report: calling `g`, whose precondition is `a < 16`
+//@ panic: the precondition `a < 16` of `g` does not hold
 // The product in the precondition of `f` is computed at entry without a check; with `b == 0` it may wrap (200 * 200),
 // so the solver must not conclude `a <= 15` from the range of a defined product.
 use std.io

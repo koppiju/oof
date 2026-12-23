@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `a[0] >= 1` of `chk` is not known to hold here
+//@ report: calling `chk`, whose precondition is `a[0] >= 1`
+//@ panic: the precondition `a[0] >= 1` of `chk` does not hold
 // `h as #Holder` points to storage holding the link `h.r`; `volatile::read` returns its bits, and `poke` writes
 // `a[0]` through them: `a` has no element range.
 use std.io

@@ -16,7 +16,7 @@ fn errors_by_facts(src: &str) -> Vec<String> {
 
 fn messages(out: super::Out) -> Vec<String> {
     let about = |m: &String| m.contains("precondition") || m.contains("postcondition") || m.contains("of `ensure`");
-    out.hbc.diags.iter().map(|d| d.msg.clone()).filter(about).collect()
+    out.errors().into_iter().filter(about).collect()
 }
 
 #[track_caller]

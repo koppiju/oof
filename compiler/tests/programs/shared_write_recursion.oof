@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `(n - 1) <= 10` of `depth` is not known to hold here
+//@ report: calling `depth`, whose precondition is `(n - 1) <= 10`
+//@ panic: the precondition `(n - 1) <= 10` of `depth` does not hold
 // `poke` may write the parameter `n` through its shared link (cast to `#mut`): `n <= 10` does not hold after the
 // call, so neither the precondition of the recursive call nor a recursion depth bound of `n` follows.
 use std.io

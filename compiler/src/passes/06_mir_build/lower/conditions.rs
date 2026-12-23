@@ -1,8 +1,10 @@
 //! Conditions (D86, D148; book: `conditions.md`): the obligations of calls and the facts at the start of functions.
 //!
 //! - Before a call of a function (or through a function pointer) whose parameters have preconditions, every
-//!   precondition becomes a [`StatementKind::CondObligation`] over the places of the arguments; hybrid borrow
-//!   checking proves it or reports an error (`hbc::conditions`). Obligations never generate code.
+//!   precondition becomes a [`StatementKind::CondObligation`] over the places of the arguments, followed by its
+//!   runtime check ([`Builder::precondition_check`], D-2026-12-22l): hybrid borrow checking proves the obligation
+//!   and removes the check, or keeps the check and reports it (`hbc::conditions`, `hbc::precondition_checks`).
+//!   Obligations themselves never generate code.
 //! - At the start of a function with preconditions, each conjunct is a *fact*: it is evaluated and branched on, with
 //!   an unreachable `false` edge, so that every analysis learns it as from a test (bounds checks of `xs[i]` with
 //!   `i: i < xs.len`). The C compiler is told the edge is unreachable and drops the evaluation. The arithmetic of a
@@ -29,6 +31,9 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, Term, TermBase, TermStep};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// How the callee of a call through a function pointer (or of a lambda converted to a function type) is named.
+const FN_POINTER: &str = "the function pointer";
 
 impl Builder<'_, '_> {
     /// The preconditions of the function's own parameters as facts at its start.
@@ -215,12 +220,16 @@ impl Builder<'_, '_> {
         let Some(sig) = self.tcx.typed.fns.get(&callee) else { return };
         let offset = usize::from(sig.receiver.is_some());
         let module = self.tcx.def_module(callee);
-        let name = self.tcx.program.def(callee).name.clone();
+        // a lambda's conditions are those of the function type it was converted to: named like a pointer's
+        let lambda = super::super::lambdas::is_lifted(self.tcx.program, callee);
+        let name = if lambda { FN_POINTER.to_string() } else { self.tcx.program.def(callee).name.clone() };
+        let declared_at = |c: &Condition| (!lambda).then_some((module, c.span));
         let conds: Vec<(String, Condition, TyId)> =
             sig.params.iter().filter_map(|p| Some((p.name.clone(), p.cond.clone()?, p.ty))).collect();
         let tys: Vec<TyId> = sig.params.iter().map(|p| p.ty).collect();
         for (param, c, _) in conds {
-            let reason = ObligationReason::Call { callee: name.clone(), param, declared: Some((module, c.span)) };
+            let declared = declared_at(&c);
+            let reason = ObligationReason::Call { callee: name.clone(), param, declared, check: None };
             self.obligation(&c.expr, reason, ops, args, &|j| (j >= offset).then(|| tys[j - offset]));
         }
     }
@@ -232,14 +241,14 @@ impl Builder<'_, '_> {
         for (i, c) in f.conds.iter().enumerate() {
             let Some(c) = c else { continue };
             let param = f.names.0.get(i).cloned().flatten().unwrap_or_else(|| format!("#{}", i + 1));
-            let reason = ObligationReason::Call { callee: "the function pointer".into(), param, declared: None };
+            let reason = ObligationReason::Call { callee: FN_POINTER.into(), param, declared: None, check: None };
             self.obligation(c, reason, ops, args, &|j| f.params.get(j).copied());
         }
     }
 
     /// The obligation of the precondition `c`, whose argument `j` is `ops[j]` (the value of `args[j]`, of type
-    /// `ty_of(j)`). Constant arguments that the condition reads through a field or `.len` are stored into
-    /// temporaries first, so that the condition can name them as places.
+    /// `ty_of(j)`), followed by its runtime check. Constant arguments that the condition reads through a field or
+    /// `.len` are stored into temporaries first, so that the condition can name them as places.
     fn obligation(
         &mut self,
         c: &CondExpr,
@@ -259,7 +268,18 @@ impl Builder<'_, '_> {
         });
         let text = texts.iter().fold(text, |text, arg| through_link_as_written(&text, arg));
         let text = texts.iter().fold(text, |text, arg| call_argument_as_written(&text, arg));
-        self.push(StatementKind::CondObligation(Box::new(CondObligation { cond, text, reason, written: Vec::new() })));
+        let ObligationReason::Call { callee, declared, .. } = &reason else {
+            unreachable!("the obligation of a precondition")
+        };
+        let callee = declared.is_some().then(|| callee.clone());
+        let at = self.push_obligation(CondObligation { cond: cond.clone(), text: text.clone(), reason, written: Vec::new() });
+        let site = self.precondition_check(&cond, text, callee);
+        let st = &mut self.body.blocks[at.0.0 as usize].statements[at.1];
+        if let StatementKind::CondObligation(o) = &mut st.kind
+            && let ObligationReason::Call { check, .. } = &mut o.reason
+        {
+            *check = Some(site);
+        }
     }
 
     /// Stores the arguments `ops[j]` for `j` in `used` that are constants into temporaries (of type `ty_of(j)`), so
@@ -368,7 +388,7 @@ fn referenced_args(c: &CondExpr) -> Vec<usize> {
     out
 }
 
-fn binop(op: CmpOp) -> BinOp {
+pub(super) fn binop(op: CmpOp) -> BinOp {
     match op {
         CmpOp::Eq => BinOp::Eq,
         CmpOp::Ne => BinOp::Ne,

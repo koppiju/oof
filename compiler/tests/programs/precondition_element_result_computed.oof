@@ -1,4 +1,4 @@
-//@ compile-fail: the precondition `(later(slots[..], 0)) < 7` of `day_name` is not known to hold here
+//@ report: calling `day_name`, whose precondition is `(later(slots[..], 0)) < 7`
 // `later` computes with the element it reads: its result is no element of the slice, and the range of the array's
 // elements says nothing about it.
 use std.io

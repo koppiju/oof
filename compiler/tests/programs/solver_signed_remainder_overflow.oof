@@ -1,5 +1,7 @@
-//@ compile-fail: the precondition `a % b == 0` of `f` is not known to hold here
-// A remainder by -1 is zero, except for the smallest value, where the checked `%` panics like the division.
+//@ report: calling `f`, whose precondition is `a % b == 0`
+//@ panic: integer overflow
+// A remainder by -1 is zero, except for the smallest value, where the checked `%` panics like the division (here
+// in the runtime check of the precondition at the call).
 use std.io
 
 i64 f(i64 a, i64 b: a % b == 0) { a }

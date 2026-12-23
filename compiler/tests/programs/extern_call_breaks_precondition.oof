@@ -1,4 +1,4 @@
-//@ compile-fail: the precondition `g.rows.len > 0` of `head` is not known to hold here
+//@ report: calling `head`, whose precondition is `g.rows.len > 0`
 // a foreign function that is handed the handle of the rows may change their length: the precondition of
 // `head` is not shown after the call
 use std.io

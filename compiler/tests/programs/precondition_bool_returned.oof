@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `x != 0`
+//@ exit: 2
 // A test computed by another function says nothing at the call site: `nonzero` returns a `u1`, not a fact.
 u32 div(u32 a, u32 b: b != 0) { a / b }
 

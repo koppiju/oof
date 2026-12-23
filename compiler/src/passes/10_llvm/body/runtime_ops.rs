@@ -85,6 +85,11 @@ impl Ll<'_, '_> {
                 let msg = Value::ptr(self.module.c_str(msg.as_bytes()));
                 self.rt(&mut f.b, "oofrt_fail", &[site, msg]);
             }
+            RtOpKind::FailPrecondition { text, callee, .. } => {
+                let msg = RtOpKind::precondition_message(text, callee.as_deref());
+                let msg = Value::ptr(self.module.c_str(msg.as_bytes()));
+                self.rt(&mut f.b, "oofrt_fail", &[site, msg]);
+            }
             RtOpKind::FailUnreachable { reason } => {
                 let msg = RtOpKind::unreachable_message(reason.as_deref());
                 let msg = Value::ptr(self.module.c_str(msg.as_bytes()));

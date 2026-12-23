@@ -67,6 +67,6 @@ fn reads_use_the_conditions_as_facts() {
     // the conditions of the struct value, not of other values in the same fields
     let src = format!("{SPAN}{per}u32 f(Span s, u32 x) {{ per(1, x) }}\nu8 main() {{ 0 }}");
     let out = run(&src);
-    let msgs: Vec<&String> = out.hbc.diags.iter().map(|d| &d.msg).collect();
+    let msgs = out.errors();
     assert!(msgs.iter().any(|m| m.contains("precondition `x > 0`")), "{msgs:#?}");
 }

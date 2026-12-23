@@ -56,6 +56,15 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
 }
 
 /// The body of the function or the initializer of the global `def`.
+/// The prefix of the names of lifted lambdas (`lambda#3`): a lambda has no name in the source.
+const LIFTED_NAME: &str = "lambda#";
+
+/// Whether `def` is a lifted lambda.
+pub(super) fn is_lifted(program: &Program, def: DefId) -> bool {
+    let d = program.def(def);
+    d.parent.is_some() && d.name.starts_with(LIFTED_NAME)
+}
+
 fn body(typed: &Typed, def: DefId) -> &Body {
     typed.bodies.get(&def).unwrap_or_else(|| &typed.statics[&def].1)
 }
@@ -111,7 +120,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, lambda: ExprId
     for (local, c) in capture_locals.into_iter().zip(&captured) {
         param_sigs.push(capture_parameter(&mut lifted_body, local, c.mode, typed));
     }
-    let lifted = super::add_lifted_fn(program, typed, def, format!("lambda#{n}"), span, param_sigs, ret);
+    let lifted = super::add_lifted_fn(program, typed, def, format!("{LIFTED_NAME}{n}"), span, param_sigs, ret);
     // a lambda converted to a function type with capabilities declares them (they are verified like declared ones)
     typed.fns.get_mut(&lifted).expect("lifted").caps.caps = caps;
     // a lambda that can fail (D228) returns the outcome of a fallible function

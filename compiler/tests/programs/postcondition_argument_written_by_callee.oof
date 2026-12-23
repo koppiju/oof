@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `x > 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `x > 0`
+//@ panic: the precondition `x > 0` of `div` does not hold
 // the postcondition `f == a` speaks of the value of `a` at the call; the callee wrote `x` through the link, so the
 // result says nothing about the new `x`
 u32 f(u32 a, &mut u32 p) ensure f == a {

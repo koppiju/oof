@@ -394,7 +394,7 @@ pub fn back_end(
     // optimized analysis
     if options.hbc == HbcMode::Optimized {
         let _phase = timing::phase("static mode and capabilities");
-        diags.list.extend(report::static_mode::violations(&requirements, &hbc.table));
+        diags.list.extend(report::static_mode::violations(&requirements, &hbc.table, &hbc.precondition_errors));
         diags.list.extend(report::static_mode::arithmetic_violations(&requirements, &mir.bodies, &hbc));
         diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc));
     }

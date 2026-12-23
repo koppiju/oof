@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `x != 0`
+//@ panic: the precondition `x != 0` of `div` does not hold
 // A stored test says nothing once a compared value may have changed: `clear` gets a `mut` link to `x` and zeroes it
 // between the test and the call.
 u32 div(u32 a, u32 b: b != 0) { a / b }

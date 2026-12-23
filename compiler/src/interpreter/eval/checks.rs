@@ -88,6 +88,9 @@ impl<'a> Machine<'a> {
             RtOpKind::FailAssumption { text, .. } => {
                 Err(self.check_failed(site, &format!("the assumed condition `{text}` does not hold"), span))
             }
+            RtOpKind::FailPrecondition { text, callee, .. } => {
+                Err(self.check_failed(op.id, &RtOpKind::precondition_message(text, callee.as_deref()), span))
+            }
             RtOpKind::FailUnreachable { reason } => {
                 Err(self.check_failed(site, &RtOpKind::unreachable_message(reason.as_deref()), span))
             }

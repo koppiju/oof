@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `x != 0`
+//@ panic: the precondition `x != 0` of `div` does not hold
 // As `division_bool_copy_implied_self`, with a precondition: the implication about the old `c` proves nothing.
 u32 div(u32 a, u32 b: b != 0) { a / b }
 

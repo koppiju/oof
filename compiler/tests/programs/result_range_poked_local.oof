@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `(one()) >= 1` of `chk` is not known to hold here
+//@ report: calling `chk`, whose precondition is `(one()) >= 1`
+//@ panic: the precondition `(one()) >= 1` of `chk` does not hold
 // `poke` writes `x` through the bits of its link (read with `volatile::read`): `poke` is a writer, the range of `x`
 // ends at the call, and the result range of `one` says nothing.
 use std.io

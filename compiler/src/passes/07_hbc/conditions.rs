@@ -9,8 +9,10 @@
 //!
 //! - **proven** if its condition follows from the facts ([`entail`]): nothing happens;
 //! - **refuted** if its negation follows: a compile error, the call (or write) breaks the condition whenever it runs;
-//! - otherwise **unproven**: a compile error naming the missing fact, with the fixes `assume` and `if`. There is no
-//!   implicit runtime check: a program that wants one writes `assume`, which is a reported check (D104).
+//! - otherwise **unproven**: for a precondition at a call, its runtime check stays (D-2026-12-22l): a reported check
+//!   ([`Checked::unproven_preconditions`], with why and the error static mode reports instead); for any other
+//!   condition a compile error naming the missing fact, with the fixes `assume` and `if` (a program that wants a
+//!   runtime check there writes `assume`, which is a reported check, D104).
 //!
 //! After the obligation of a write the variable's condition is a fact (when it is not proven, an error has been
 //! reported; a refuted condition is no fact, it would make everything after it hold). Every call establishes its
@@ -84,7 +86,7 @@ use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::ranges;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
-use crate::datastructures::instrumentation::{SolverProof, SolverProofKind, SolverSettings, UnprovenClaim};
+use crate::datastructures::instrumentation::{Reason, SolverProof, SolverProofKind, SolverSettings, UnprovenClaim};
 use crate::datastructures::ir::mir::{
     Body, Callee, CondObligation, InstrId, InvariantSite, Local, ObligationReason, Operand, Place, Statement,
     StatementKind, TerminatorKind,
@@ -98,14 +100,23 @@ use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
 
 /// The outcome of [`check`]: the errors of the unproven and refuted obligations, the obligations that only the
-/// solver proved, the `ensure` statements of tests that are not proven, and the checks of assumptions whose
-/// obligations are all proven.
+/// solver proved, the `ensure` statements of tests that are not proven, the checks of assumptions whose
+/// obligations are all proven, and the precondition checks whose obligations are not proven.
 #[derive(Default)]
 pub(crate) struct Checked {
     pub diags: Vec<Diag>,
     pub solver_proofs: Vec<SolverProof>,
     pub unproven_claims: Vec<UnprovenClaim>,
     pub proven_assumptions: HashSet<InstrId>,
+    pub unproven_preconditions: FxHashMap<InstrId, UnprovenPrecondition>,
+}
+
+/// A precondition at a call that the analysis does not prove (and does not refute): its check stays (D-2026-12-22l).
+pub(crate) struct UnprovenPrecondition {
+    /// why the check is not proven, for the report
+    pub reason: Reason,
+    /// the error where the calling function requires static mode (`@static`, `--static`), in place of the check
+    pub error: Diag,
 }
 
 /// The diagnostics of the unproven and refuted condition obligations of all bodies.
@@ -140,6 +151,10 @@ pub(crate) fn check(
             checked.unproven_claims.extend(take_test_claims(d, &mut decided.failed));
         }
         let destructors = !decided.failed.is_empty() && runs_any_destructor(rel, body);
+        for (site, f) in take_checked_preconditions(&mut decided.failed) {
+            let unproven = diagnostics::unproven_precondition(rel, program, d, &f, destructors);
+            checked.unproven_preconditions.insert(site, unproven);
+        }
         checked.diags.extend(decided.failed.iter().map(|f| diagnostics::diagnostic(rel, program, d, f, destructors)));
         let proof = |(span, o): (Span, &CondObligation)| SolverProof { item: d, span, subject: diagnostics::subject(o).0, kind: SolverProofKind::Condition };
         checked.solver_proofs.extend(decided.by_solver.into_iter().map(proof));
@@ -164,6 +179,18 @@ fn take_assumptions(body: &Body, failed: &mut Vec<Failed>) -> HashSet<InstrId> {
         _ => None,
     });
     obligations.flatten().filter(|s| !unproven.contains(s)).collect()
+}
+
+/// The preconditions among the `failed` obligations that are unknown (not refuted) and have a runtime check, with
+/// their checks, removed from them: the checks stay instead of an error.
+fn take_checked_preconditions<'b>(failed: &mut Vec<Failed<'b>>) -> Vec<(InstrId, Failed<'b>)> {
+    let check = |f: &Failed| match f.o.reason {
+        ObligationReason::Call { check: Some(site), .. } if f.truth != Truth::Fails => Some(site),
+        _ => None,
+    };
+    let (checked, rest): (Vec<Failed>, Vec<Failed>) = std::mem::take(failed).into_iter().partition(|f| check(f).is_some());
+    *failed = rest;
+    checked.into_iter().map(|f| (check(&f).expect("partitioned by its check"), f)).collect()
 }
 
 /// The `ensure` statements among the `failed` obligations of the test `test`, removed from them.

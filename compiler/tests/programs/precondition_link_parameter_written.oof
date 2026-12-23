@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `ts.pointer < ts.tokens.len` of `next` is not known to hold here
+//@ report: calling `next`, whose precondition is `ts.pointer < ts.tokens.len`
+//@ warning: the function `f` is never used
 // A write through the link parameter between the test and the call ends the fact about `ts.pointer`.
 struct Tokens([u32] tokens, usize pointer)
 

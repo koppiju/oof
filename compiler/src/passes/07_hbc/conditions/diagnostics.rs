@@ -6,10 +6,12 @@
 //!   "does not hold" (or "never holds"), with the inputs, and hints that change the code or the condition — not
 //!   `assume`, which would only panic;
 //! - *unknown*: "is not known to hold", with the hints that establish it (a test, `assume`) or check it at run time.
+//!   A precondition at a call that is not known to hold is no error but a reported runtime check (D-2026-12-22l,
+//!   [`unproven_precondition`]): the error is the one static mode reports in its place.
 
-use super::Failed;
 use super::entail::Truth;
-use crate::datastructures::instrumentation::StaticMode;
+use super::{Failed, UnprovenPrecondition};
+use crate::datastructures::instrumentation::{Insertion, Reason, ReasonKind, Remedy, StaticMode};
 use crate::datastructures::ir::mir::{CondObligation, InvariantSite, ObligationReason};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -20,7 +22,11 @@ use crate::utils::items::def_module;
 
 /// Where to read how the compiler proves a condition, for the errors of the conditions it does not prove.
 const HOW_PROVEN: &str = "what the compiler proves conditions from: the language reference, `conditions.md` \
-                          (\"Preconditions\"); conditions are never checked implicitly at run time";
+                          (\"Preconditions\")";
+
+/// Why static mode reports an unproven precondition as an error (D-2026-12-22l).
+const CHECKED_OTHERWISE: &str = "without static (or strict) mode, the compiler would check this precondition at run time \
+                                 before the call (a panic if it does not hold) and list the check in the report";
 
 /// The note of a condition that compares floats: why float arithmetic rarely establishes one.
 const FLOAT_NOTE: &str = "float arithmetic rounds: a tiny result becomes 0 (underflow), a huge one infinity \
@@ -59,6 +65,36 @@ impl Example {
             }
         }
     }
+}
+
+/// The precondition check of the unknown obligation `failed` of a call in the body of `owner` (`destructors`: the
+/// body runs user destructors): why it is not proven, with how to remove it, and the error static mode reports.
+pub(super) fn unproven_precondition(
+    rel: &TypeRel,
+    program: &Program,
+    owner: DefId,
+    failed: &Failed,
+    destructors: bool,
+) -> UnprovenPrecondition {
+    let text = &failed.o.text;
+    let detail = failed.example.as_ref().and_then(Example::note).unwrap_or_else(|| {
+        format!(
+            "nothing the compiler knows at the call (the tests before it, the preconditions of `{}`, constants) \
+             implies it",
+            owner_name(program, owner)
+        )
+    });
+    let module = def_module(program, owner);
+    let insertion = guard(&program.module(module).source, failed.span, text)
+        .map(|(span, code)| Insertion { title: guard_title(text), at: span.lo, text: code, replaced: span.hi - span.lo });
+    let hint = format!(
+        "test the condition before the call (`if {text} {{ .. }}`), or add it to the preconditions of `{}` so that \
+         its callers establish it; `@static` on `{}` turns the check into an error that requires a proof.",
+        owner_name(program, owner),
+        owner_name(program, owner),
+    );
+    let reason = Reason::new(ReasonKind::UnprovenPrecondition, detail).remedy(Some(Remedy { hint, insertion }));
+    UnprovenPrecondition { reason, error: diagnostic(rel, program, owner, failed, destructors).note(CHECKED_OTHERWISE) }
 }
 
 /// The error of the obligation `failed` of the body of `owner`; `destructors`: the body runs user destructors.
@@ -218,11 +254,20 @@ fn unknown_hints(rel: &TypeRel, program: &Program, owner: DefId, failed: &Failed
             "compute the new value into a variable without a condition first, establish the condition on it (a test \
              `if ..`{assume}) and then assign it to `{var}`"
         )),
-        ObligationReason::Call { .. } | ObligationReason::Assumed { .. } if static_mode => {
+        // the error static mode reports for a precondition check (D-2026-12-22l)
+        ObligationReason::Call { .. } => {
+            let d = d.hint(format!(
+                "test the condition first (`if {text} {{ .. }}`), or add it to the preconditions of `{}` so that its \
+                 callers establish it",
+                owner_name(program, owner)
+            ));
+            with_fix(d, guard_fix(source, span, text))
+        }
+        ObligationReason::Assumed { .. } if static_mode => {
             let d = d.hint(format!("test the condition first: `if {text} {{ .. }}` (static mode forbids `assume`)"));
             with_fix(d, guard_fix(source, span, text))
         }
-        ObligationReason::Call { .. } | ObligationReason::Assumed { .. } => {
+        ObligationReason::Assumed { .. } => {
             let d = d.hint(format!(
                 "test the condition first (`if {text} {{ .. }}`), or write `assume {text}` before it: a runtime check \
                  that the report lists"
@@ -299,7 +344,7 @@ fn invariant_hints(d: Diag, site: InvariantSite, static_mode: bool) -> Diag {
 pub(super) fn subject(o: &CondObligation) -> (String, Option<(ModuleId, Span)>, String) {
     let text = &o.text;
     match &o.reason {
-        ObligationReason::Call { callee, param, declared } => (
+        ObligationReason::Call { callee, param, declared, .. } => (
             format!("the precondition `{text}` of `{callee}`"),
             *declared,
             format!("the precondition of `{param}` is declared here"),
@@ -354,9 +399,21 @@ fn assume_fix(source: &str, span: Span, text: &str) -> Fix {
     Fix { title: format!("insert `assume {text}`"), edits: vec![edit] }
 }
 
-/// The fix that guards the statement on the line of `span` with `if <text> { .. }`, if the statement is all of the
-/// line and declares nothing (a declaration inside the `if` would end with it).
+/// The fix that guards the statement on the line of `span` with `if <text> { .. }` ([`guard`]).
 fn guard_fix(source: &str, span: Span, text: &str) -> Option<Fix> {
+    let (span, code) = guard(source, span, text)?;
+    Some(Fix { title: guard_title(text), edits: vec![Edit { span, text: code }] })
+}
+
+/// The title of the fix that guards a call with `if <text>`.
+fn guard_title(text: &str) -> String {
+    format!("guard the call with `if {text}`")
+}
+
+/// The statement on the line of `span` guarded with `if <text> { .. }`: the span of the statement and the code that
+/// replaces it, if the statement is all of the line and declares nothing (a declaration inside the `if` would end
+/// with it).
+fn guard(source: &str, span: Span, text: &str) -> Option<(Span, String)> {
     let (start, _) = line_start(source, span.lo);
     let end = source[span.lo..].find('\n').map_or(source.len(), |i| span.lo + i);
     let statement = source[start..end].trim_end();
@@ -365,8 +422,7 @@ fn guard_fix(source: &str, span: Span, text: &str) -> Option<Fix> {
         && !statement.ends_with('{')
         && span.hi <= start + statement.len()
         && !statement.contains("//");
-    let edit = Edit { span: Span::new(start, start + statement.len()), text: format!("if {text} {{ {statement} }}") };
-    simple.then(|| Fix { title: format!("guard the call with `if {text}`"), edits: vec![edit] })
+    simple.then(|| (Span::new(start, start + statement.len()), format!("if {text} {{ {statement} }}")))
 }
 
 /// The position of the first non-blank character of the line containing `pos`, and the indentation before it.

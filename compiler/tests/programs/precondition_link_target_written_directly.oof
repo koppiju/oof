@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `(*r) != 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `(*r) != 0`
+//@ panic: the precondition `(*r) != 0` of `div` does not hold
 // The test of `*r` says nothing after a direct write to `x`, which `r` (returned by a call) may lead to.
 u32 div(u32 a, u32 b: b != 0) { a / b }
 

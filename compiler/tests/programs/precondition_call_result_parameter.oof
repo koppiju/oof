@@ -1,4 +1,4 @@
-//@ compile-fail: the precondition `(id(2)) < 7` of `day_name` is not known to hold here
+//@ report: calling `day_name`, whose precondition is `(id(2)) < 7`
 // A result range summary is the same for every call: `id` returns its argument, any `u32`, so the call with 2 does
 // not prove `d < 7` (the compiler does not specialise the summary to the arguments).
 use std.io

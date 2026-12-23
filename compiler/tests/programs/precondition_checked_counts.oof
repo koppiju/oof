@@ -1,0 +1,31 @@
+//@ run
+//@ report: 6 checks (3 arithmetic, 3 precondition)
+//@ report: 10 of 13 runtime operations eliminated statically
+//@ report: calling `pick`, whose precondition is `0 < xs.len && 0 != i`
+//@ report: calling through a function pointer whose type requires `parts > 0`
+// The report counts one check per call whose precondition is not proven (category `precondition`, `C`), and the
+// proven calls among the eliminated runtime operations: `at` checks one call and proves the guarded one, `pick`
+// checks the call whose second condition is unknown, and the call through a pointer with a condition is checked
+// at the call. Every check passes here.
+use std.io
+
+u32 get([]u32 xs, usize i: i < xs.len) { xs[i] }
+
+u32 pick([]u32 xs, usize i: i < xs.len, usize j: j < xs.len && j != i) { xs[i] + xs[j] }
+
+u32 per(u32 total, u32 k: k > 0) { total / k }
+
+u32 at([]u32 xs, usize i) {
+    mut sum := get(xs, i)
+    if i + 1 < xs.len { sum += get(xs, i + 1) }
+    if i < xs.len { sum += pick(xs, i, 0) }
+    sum
+}
+
+u32 share(fn u32 (u32 total, u32 k: k > 0) f, u32 parts) { f(100, parts) }
+
+u8 main() {
+    xs := [3u32, 5, 7]
+    io::println(f"{at(&xs, 1)} {share(per, 4)}")
+    0
+}

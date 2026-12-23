@@ -17,7 +17,7 @@ fn run_solver(src: &str, enabled: bool) -> Out {
 /// The one error of `src` whose message contains `needle`.
 #[track_caller]
 fn error(out: &Out, needle: &str) -> Diag {
-    let errors: Vec<&Diag> = out.hbc.diags.iter().filter(|d| d.severity == Severity::Error).collect();
+    let errors: Vec<&Diag> = out.static_diags().into_iter().filter(|d| d.severity == Severity::Error).collect();
     let found: Vec<&&Diag> = errors.iter().filter(|d| d.msg.contains(needle)).collect();
     assert_eq!(found.len(), 1, "{needle:?} in {:#?}", errors.iter().map(|d| &d.msg).collect::<Vec<_>>());
     (*found[0]).clone()
@@ -82,7 +82,7 @@ fn a_model_that_the_inputs_do_not_fix_is_no_counterexample() {
     let src = "u32 div(u32 a, u32 b: b != 0) { a / b }\nu32 three(u32 n) { n % 3 }\nu32 f(u32 n) { x := three(n)\n div(1, x) }\nu8 main() { 0 }";
     let d = error(&run_solver(src, true), "precondition");
     assert_eq!(d.msg, "the precondition `x != 0` of `div` is not known to hold here");
-    assert!(hints(&d).iter().any(|h| h.contains("assume x != 0")), "{:#?}", d.notes);
+    assert!(hints(&d).iter().any(|h| h.starts_with("test the condition first (`if x != 0")), "{:#?}", d.notes);
 }
 
 /// A loop invariant: the error is at the invariant, the place where it is not kept is a label.

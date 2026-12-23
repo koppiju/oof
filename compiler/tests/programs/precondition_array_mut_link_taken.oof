@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `slots[1] < 7` of `day_name` is not known to hold here
+//@ report: calling `day_name`, whose precondition is `slots[1] < 7`
+//@ panic: the precondition `slots[1] < 7` of `day_name` does not hold
 // A `[]mut` slice of the array lets a callee write its elements without naming the array: no element range.
 use std.io
 

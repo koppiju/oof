@@ -109,6 +109,7 @@ pub(crate) mod ownership;
 pub(crate) mod pins;
 pub(crate) mod futures;
 pub(crate) mod writes;
+pub(crate) mod precondition_checks;
 pub(crate) mod preconditions;
 pub(crate) mod ranges;
 pub(crate) mod release_order;
@@ -168,6 +169,8 @@ pub struct HbcOutput {
     pub solver_proofs: Vec<SolverProof>,
     /// the `ensure` statements of tests that are not proven, which fail their tests instead of the build
     pub unproven_claims: Vec<UnprovenClaim>,
+    /// the precondition checks that remain (D-2026-12-22l), with the error that static mode reports for each
+    pub precondition_errors: FxHashMap<InstrId, Diag>,
     /// the range summaries the overflow checks were proven with (optimized mode only), for the search of missing
     /// preconditions of the arithmetic checks that remain (D242), which would otherwise compute them again
     pub(crate) overflow: Option<ranges::OverflowProver>,
@@ -284,7 +287,10 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     if settings.mode == HbcMode::Optimized {
         // (the full mode keeps every check)
         assumptions::settle(&mut mir.bodies, &conditions.proven_assumptions);
+        let removed = precondition_checks::settle(&mut mir.bodies, &conditions.unproven_preconditions);
+        verdicts.extend(removed.into_iter().map(|id| (id, Verdict::Proven)));
     }
+    verdicts.extend(precondition_checks::residual(&conditions.unproven_preconditions));
     emptiness::remove_obligations(&mut mir.bodies);
     conditions::remove_obligations(&mut mir.bodies);
     drop(obligations);
@@ -396,6 +402,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         diags,
         solver_proofs: conditions.solver_proofs,
         unproven_claims: conditions.unproven_claims,
+        precondition_errors: conditions.unproven_preconditions.into_iter().map(|(id, u)| (id, u.error)).collect(),
         headers: root_headers.stored(settings.metadata),
         ownership: plan,
         stack,

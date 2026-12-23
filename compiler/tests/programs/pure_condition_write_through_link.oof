@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `p.ordered()` of `gap` is not known to hold here
+//@ report: calling `gap`, whose precondition is `p.ordered()`
+//@ panic: the precondition `p.ordered()` of `gap` does not hold
 // a write through the link to the receiver ends the fact about the call: `p.a = 10` may break `p.ordered()`
 struct Pair(u32 a, u32 b)
 

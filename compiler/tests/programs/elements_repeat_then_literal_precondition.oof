@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `a[69] >= 1` of `chk` is not known to hold here
+//@ report: calling `chk`, whose precondition is `a[69] >= 1`
+//@ panic: the precondition `a[69] >= 1` of `chk` does not hold
 // A `Repeat` literal records the constants of its first 64 indices only: `a[69]` may hold any constant of every
 // literal assigned to `a` (0 here, from `[0u32; 70]`), not only those of the literal that records index 69.
 use std.io

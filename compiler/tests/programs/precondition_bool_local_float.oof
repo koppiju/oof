@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `x >= 1.0` of `need` is not known to hold here
+//@ report: calling `need`, whose precondition is `x >= 1.0`
+//@ exit: 2
 // `!(x < 1.0)` is not `x >= 1.0` for NaN: a negated float test stored in a variable (and copied) proves nothing.
 f32 need(f32 b: b >= 1.0) { b }
 

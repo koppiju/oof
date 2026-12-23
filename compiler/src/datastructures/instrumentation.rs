@@ -411,6 +411,9 @@ pub enum ReasonKind {
     /// the facts the analysis knows where a measure (`decreases e`) is checked do not show that it is smaller than
     /// where it was taken; the detail says what the compiler compared
     MaybeNotDecreasing,
+    /// the facts the analysis knows at a call do not show the precondition of the called function (D-2026-12-22l);
+    /// the detail names the precondition and, where the solver found one, inputs for which it fails
+    UnprovenPrecondition,
 }
 
 /// Why a runtime operation could not be removed, with what would let the analysis remove it.
@@ -751,6 +754,7 @@ pub fn category(kind: RtKind) -> &'static str {
         RtKind::Assumption => "condition",
         RtKind::Unreachable => "reachability",
         RtKind::MeasureCheck => "termination",
+        RtKind::PreconditionCheck => "precondition",
     }
 }
 

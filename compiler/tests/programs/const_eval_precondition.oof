@@ -1,0 +1,20 @@
+//@ compile-fail: the value of `SIZE` cannot be computed at compile time
+//@ compile-fail: this value cannot be computed at compile time
+//@ compile-fail: the evaluation panicked: runtime check C0001 in pick failed: the precondition `n % 2 == 0` of `half` does not hold
+// A computation at compile time runs the check of a precondition the compiler does not prove (D-2026-12-22l): where
+// the condition is false, the evaluation fails with the check's panic, which names the condition, instead of
+// computing a value from a call the callee does not accept.
+use std.io
+
+usize half(usize n: n % 2 == 0) { n / 2 }
+
+usize pick(usize n) { half(n) }
+
+@const
+usize SIZE = pick(7)
+
+u8 main() {
+    [u8; pick(5)] a = [0; pick(5)]
+    io::println(f"{SIZE} {a.len}")
+    0
+}

@@ -1,4 +1,4 @@
-//@ compile-fail: the precondition `(depth(3)) < 7` of `day_name` is not known to hold here
+//@ report: calling `day_name`, whose precondition is `(depth(3)) < 7`
 // The result of a recursion that grows with each round has no bound: the rounds of summaries start from the range
 // of the type, and `depth(n - 1) + 1` stays unbounded.
 use std.io

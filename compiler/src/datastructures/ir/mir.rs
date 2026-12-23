@@ -591,8 +591,10 @@ impl CondObligation {
 #[derive(Debug, Clone)]
 pub enum ObligationReason {
     /// the precondition of the parameter `param` of the called function `callee`, declared at `declared` (`None`
-    /// for a call through a function pointer, whose type carries the condition)
-    Call { callee: String, param: String, declared: Option<(ModuleId, Span)> },
+    /// for a call through a function pointer, whose type carries the condition), checked at run time by the
+    /// precondition check `check` right after the obligation where it is not proven (D-2026-12-22l,
+    /// `hbc::precondition_checks`; `None` once the check is gone with unreachable code)
+    Call { callee: String, param: String, declared: Option<(ModuleId, Span)>, check: Option<InstrId> },
     /// the condition of the variable `var`, declared at `declared`, after a write to it
     Write { var: String, declared: (ModuleId, Span) },
     /// the condition of a field of a struct (D240, declared at `declared`) that reads the field `field` (`Point.x`):
@@ -959,6 +961,8 @@ pub enum RtKind {
     Unreachable,
     /// check `M`: the measure of a loop or a recursive function (`decreases e`) decreased
     MeasureCheck,
+    /// check `C`: the precondition of a called function holds where the compiler does not prove it (D-2026-12-22l)
+    PreconditionCheck,
 }
 
 impl RtKind {
@@ -979,6 +983,7 @@ impl RtKind {
             RtKind::Assumption => 'S',
             RtKind::Unreachable => 'N',
             RtKind::MeasureCheck => 'M',
+            RtKind::PreconditionCheck => 'C',
         }
     }
 
@@ -1086,6 +1091,12 @@ pub enum RtOpKind {
     /// panics, naming the condition (its source `text`). The operation is the only statement of the block an `assume`
     /// branches to when its condition is false, so the analyses learn the condition from the branch.
     FailAssumption { cond: Local, text: String },
+    /// `C`: the precondition `text` (in the terms of the call) of the called function `callee` (`None`: a call through a
+    /// function pointer, whose type carries the condition), evaluated into the
+    /// `u1` local `cond`, is false: the program panics, naming the condition. The operation is the only statement of
+    /// the block the check branches to when the condition is false, which ends with `TerminatorKind::Unreachable`:
+    /// the analyses learn the condition from the branch, and a proven check leaves no code (D-2026-12-22l)
+    FailPrecondition { cond: Local, text: String, callee: Option<String> },
     /// `N`: an `unreachable` expression is reached: the program panics with the `reason` it gives. The operation is
     /// the last statement of its block, which ends with `TerminatorKind::Unreachable`, so a proven site leaves no code
     FailUnreachable { reason: Option<String> },
@@ -1095,6 +1106,15 @@ pub enum RtOpKind {
 }
 
 impl RtOpKind {
+    /// The panic message of a failed precondition check: the precondition `text` of `callee` (`None`: of the
+    /// function a pointer points to) does not hold.
+    pub fn precondition_message(text: &str, callee: Option<&str>) -> String {
+        match callee {
+            Some(f) => format!("the precondition `{text}` of `{f}` does not hold"),
+            None => format!("the precondition `{text}` of the function pointer's type does not hold"),
+        }
+    }
+
     /// The panic message of a reached `unreachable` with the reason `reason`.
     pub fn unreachable_message(reason: Option<&str>) -> String {
         match reason {

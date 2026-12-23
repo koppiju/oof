@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `b || y != 0` of `dv` is not known to hold here
+//@ report: calling `dv`, whose precondition is `b || y != 0`
+//@ panic: the precondition `b || y != 0` of `dv` does not hold
 // `t` holds a comparison of the old value of `b`; after `b = !t` that comparison says nothing about the new `b`
 // (read as one about the new value, it would state that `b` is `b != true`: a contradiction that proves anything).
 u32 dv(u1 c, u32 y: c || y != 0) {

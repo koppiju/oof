@@ -1,0 +1,10 @@
+//@ compile-fail: the runtime precondition check C0001 may fail: calling `div`, whose precondition is `x != 0`
+// A `@nopanic` function cannot contain the runtime check of an unproven precondition: the check may panic.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+@nopanic
+u32 ratio(u32 x) {
+    div(10, x)
+}
+
+u8 main() { ratio(5) as u8 }

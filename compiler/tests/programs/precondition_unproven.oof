@@ -1,7 +1,9 @@
 //@ compile-fail: the precondition `b != 0.0` of `div` is not known to hold here
-// A call whose precondition the compiler cannot prove is an error, never an implicit runtime check.
+// In static mode a call whose precondition the compiler cannot prove is an error; without it the call would get a
+// reported runtime check (`precondition_checked_panics`).
 f32 div(f32 a, f32 b: b != 0) { a / b }
 
+@static
 u8 main() {
     mut f32 b = 2.0
     b -= 2.0

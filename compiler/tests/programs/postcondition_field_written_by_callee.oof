@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `c.v > 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `c.v > 0`
+//@ panic: the precondition `c.v > 0` of `div` does not hold
 // as `postcondition_argument_written_by_callee`, with a field of the object the callee writes
 struct C(u32 v)
 

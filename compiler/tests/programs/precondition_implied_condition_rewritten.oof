@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `x != 0`
+//@ panic: the precondition `x != 0` of `div` does not hold
 // As `division_implied_condition_rewritten`: after `q` is assigned, the implication of the join about the old `q`
 // does not prove the precondition.
 u32 div(u32 a, u32 b: b != 0) { a / b }

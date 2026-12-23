@@ -168,7 +168,7 @@ impl Builder<'_, '_> {
     }
 
     /// Pushes the obligation `o` and returns its location.
-    fn push_obligation(&mut self, o: CondObligation) -> (BlockId, usize) {
+    pub(super) fn push_obligation(&mut self, o: CondObligation) -> (BlockId, usize) {
         self.push(StatementKind::CondObligation(Box::new(o)));
         (self.cur, self.body.blocks[self.cur.0 as usize].statements.len() - 1)
     }

@@ -90,7 +90,7 @@ fn only_named_for_the_swap(body: &Body, h: Local) -> bool {
             RtOpKind::CheckBounds { index: a, len: b } | RtOpKind::CheckMeasure { new: a, old: b } => {
                 !reads(a) && !reads(b)
             }
-            RtOpKind::FailAssumption { cond, .. } => *cond != h,
+            RtOpKind::FailAssumption { cond, .. } | RtOpKind::FailPrecondition { cond, .. } => *cond != h,
             kind => !rt_places(kind).into_iter().any(names) && op.test.as_ref().is_none_or(|t| !names(t)),
         },
         StatementKind::SetNone(p) | StatementKind::Drop(p) | StatementKind::EmptyObligation(p) => !names(p),

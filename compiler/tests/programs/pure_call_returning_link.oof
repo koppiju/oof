@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `(*d) > 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `(*d) > 0`
+//@ panic: the precondition `(*d) > 0` of `div` does not hold
 // a `@pure` function that returns a link: `pick(&a)` and `pick(&b)` link to different places even when `a == b`,
 // so a fact about one is none about the other
 use std.io

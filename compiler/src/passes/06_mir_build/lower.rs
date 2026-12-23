@@ -59,6 +59,7 @@ mod moves;
 mod operands;
 mod patterns;
 mod places;
+mod precondition_checks;
 mod predicates;
 mod receiver_moves;
 mod receiver_unpacking;

@@ -1,7 +1,8 @@
-//@ compile-fail: the precondition `c.x < v.len` of `at` is not known to hold here
+//@ report: calling `at`, whose precondition is `c.x < v.len`
+//@ panic: the precondition `c.x < v.len` of `at` does not hold
 // `shared_write_foreign_out_parameter` breaking a precondition: `strtol` hands the `#u8` made of `&c.x` back through
 // `endptr`, and `poke` overwrites `c.x` through it. The condition `c.x < v.len` tested before the call does not
-// survive it, so the call of `at` (which indexes without a check) is rejected.
+// survive it, so the call of `at` (which indexes without a check) checks the precondition at run time.
 use std.io
 
 extern "C" { i64 strtol(#u8 s, #mut #mut u8 endptr, i32 base) }

@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `a[0] < 3` of `idx` is not known to hold here
+//@ report: calling `idx`, whose precondition is `a[0] < 3`
+//@ panic: the precondition `a[0] < 3` of `idx` does not hold
 // As `elements_volatile_read_link_bits`, with an index precondition: `a[0]` may be anything after `poke`.
 use std.io
 use cix.volatile

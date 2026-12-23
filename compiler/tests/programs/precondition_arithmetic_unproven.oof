@@ -1,4 +1,4 @@
-//@ compile-fail: the precondition `n * n <= xs.len` of `total` is not known to hold here
+//@ report: calling `total`, whose precondition is `n * n <= xs.len`
 // The product of an arithmetic precondition is known only where the caller computed it before (a test or an
 // `assume`), or where the solver derives it from what is known about the factors (D216); here nothing relates `n`
 // to the length.

@@ -194,6 +194,10 @@ impl Cx<'_> {
                 let msg = c_str(format!("the assumed condition `{text}` does not hold").as_bytes());
                 format!("oofrt_fail(&{site}, {msg});")
             }
+            RtOpKind::FailPrecondition { text, callee, .. } => {
+                let msg = c_str(RtOpKind::precondition_message(text, callee.as_deref()).as_bytes());
+                format!("oofrt_fail(&{site}, {msg});")
+            }
             RtOpKind::FailUnreachable { reason } => {
                 let msg = c_str(RtOpKind::unreachable_message(reason.as_deref()).as_bytes());
                 format!("oofrt_fail(&{site}, {msg});")

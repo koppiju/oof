@@ -65,7 +65,7 @@ use crate::passes::monomorphization;
 use crate::passes::resolver::{Program, load_source};
 use crate::utils::test_sources::with_thread_import;
 use crate::passes::type_checker::check_program;
-use crate::utils::diag::Diags;
+use crate::utils::diag::{Diag, Diags};
 
 /// The results of [`run`].
 struct Out {
@@ -128,9 +128,24 @@ fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out
 }
 
 impl Out {
-    /// The messages of the diagnostics of hybrid borrow checking.
+    /// The messages of the diagnostics of hybrid borrow checking, with the errors static mode reports for the
+    /// precondition checks that remain ([`Out::static_diags`]).
     fn errors(&self) -> Vec<String> {
-        self.hbc.diags.iter().map(|d| d.msg.clone()).collect()
+        self.static_diags().into_iter().map(|d| d.msg.clone()).collect()
+    }
+
+    /// The diagnostics of hybrid borrow checking, followed by the errors static mode reports for the precondition
+    /// checks that remain (in the order of their sites): what a program in static mode is rejected with.
+    fn static_diags(&self) -> Vec<&Diag> {
+        let mut checks: Vec<_> = self.hbc.precondition_errors.iter().collect();
+        checks.sort_by_key(|(id, _)| **id);
+        self.hbc.diags.iter().chain(checks.into_iter().map(|(_, d)| d)).collect()
+    }
+
+    /// The errors static mode would report for the precondition checks that remain (D-2026-12-22l), in the order of
+    /// their sites.
+    fn unproven_preconditions(&self) -> Vec<String> {
+        self.static_diags().into_iter().skip(self.hbc.diags.len()).map(|d| d.msg.clone()).collect()
     }
 
     fn def(&self, name: &str) -> DefId {

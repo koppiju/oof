@@ -203,7 +203,7 @@ impl Rewrite<'_> {
                 (self.place)(a);
                 (self.place)(b);
             }),
-            RtOpKind::FailAssumption { cond, text: _ } => (self.local)(cond),
+            RtOpKind::FailAssumption { cond, .. } | RtOpKind::FailPrecondition { cond, .. } => (self.local)(cond),
             RtOpKind::CheckNoLocksHeld | RtOpKind::FailUnreachable { .. } => {}
         }
     }

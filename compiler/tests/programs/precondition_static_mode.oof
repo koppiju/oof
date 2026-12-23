@@ -1,5 +1,6 @@
-//@ compile-fail: test the condition first: `if c != 0 { .. }` (static mode forbids `assume`)
-// In static mode an unproven precondition offers the test only: `assume` is a runtime check.
+//@ compile-fail: without static (or strict) mode, the compiler would check this precondition at run time before the call
+// In static mode an unproven precondition is an error rather than a runtime check (D-2026-12-22l): the error says
+// so, and its hints test the condition or require it of the callers.
 @static
 u32 quot(u32 a, u32 b: b != 0) { a / b }
 

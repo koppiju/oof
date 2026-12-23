@@ -7,7 +7,7 @@ use super::*;
 fn errors(src: &str) -> Vec<String> {
     let out = run(src);
     let about = |m: &String| ["precondition", "`ensure`", "loop invariant"].iter().any(|w| m.contains(w));
-    out.hbc.diags.iter().map(|d| d.msg.clone()).filter(about).collect()
+    out.errors().into_iter().filter(about).collect()
 }
 
 #[track_caller]

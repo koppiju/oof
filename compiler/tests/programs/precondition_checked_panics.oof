@@ -1,0 +1,24 @@
+//@ panic: runtime check C0001 in ratio failed: the precondition `x != 0` of `div` does not hold
+//@ stderr: precondition_checked_panics.oof:13:5
+//@ report: 1 check (1 precondition)
+//@ report: calling `div`, whose precondition is `x != 0`, and the compiler cannot prove that it holds here
+// A precondition the compiler cannot prove at a call is checked at run time before the call (D-2026-12-22l): the
+// first call passes the check, the second fails it, and the panic names the call and the condition written with
+// its arguments. The guarded call in `safe` is proven and has no check.
+use std.io
+
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u32 ratio(u32 n, u32 x) {
+    div(n, x)
+}
+
+u32 safe(u32 n, u32 x) {
+    if x != 0 { div(n, x) } else { 0 }
+}
+
+u8 main() {
+    io::println(f"{ratio(10, 2)} {safe(10, 0)}")
+    io::println(f"{ratio(10, 0)}")
+    0
+}

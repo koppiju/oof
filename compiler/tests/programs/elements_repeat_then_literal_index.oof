@@ -1,4 +1,6 @@
-//@ compile-fail: the precondition `b[69] < 3` of `idx` is not known to hold here
+//@ report: calling `idx`, whose precondition is `b[69] < 3`
+//@ panic: the precondition `b[69] < 3` of `idx` does not hold
+//@ warning: the function `chk` is never used
 // `b[69]` is 3 after `[3u32; 70]` (index 69 is beyond the indices the repeat literal records), so the hull of
 // the literals at that index must not be taken from the other literal alone.
 use std.io

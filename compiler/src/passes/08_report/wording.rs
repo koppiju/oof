@@ -18,6 +18,11 @@ const INVARIANT: &str = "What kind of check: an invariant of your data structure
                          remains, and whether it is depends on the data the program has built, not on the code \
                          around the removal (a C program would leave a dangling pointer here).";
 
+/// How to remove a precondition check whose reasons carry no remedy of their own.
+const PRECONDITION_HINT: &str = "test the condition before the call (`if .. { .. }`), or add it to the preconditions of \
+                                 the calling function, so that its callers establish it; `@static` on the calling \
+                                 function turns the check into an error that requires a proof.";
+
 /// What a check (or the test of a memory predicate) of kind `kind` with these reasons verifies at run time; `None`
 /// for bookkeeping and blocking operations.
 pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
@@ -42,6 +47,7 @@ pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<Strin
         RtKind::Assumption => "the condition of the `assume` statement",
         RtKind::Unreachable => "that the `unreachable` is never reached",
         RtKind::MeasureCheck => "that the measure (`decreases`) decreased",
+        RtKind::PreconditionCheck => "that the precondition of the called function holds",
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
     .to_string())
@@ -186,6 +192,7 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
         | ReasonKind::Removal
         | ReasonKind::MaybeReached
         | ReasonKind::MaybeNotDecreasing
+        | ReasonKind::UnprovenPrecondition
         | ReasonKind::HeldLink => return None,
     })
 }
@@ -206,6 +213,7 @@ fn goal(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
         RtKind::DeadlockCheck => "that the thread holds no lock there",
         RtKind::Unreachable => "that this point is never reached",
         RtKind::MeasureCheck => "that the measure decreases",
+        RtKind::PreconditionCheck => "that it holds here",
         RtKind::Assumption
         | RtKind::LinkCount
         | RtKind::ViewRegistration
@@ -276,6 +284,11 @@ fn checked(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> 
             "at the end of every iteration of the loop, the program checks at run time that the measure is smaller \
              than at the start of the iteration; if it is not, it stops with a panic instead of running forever. So \
              the loop ends in either case."
+        }
+        RtKind::PreconditionCheck => {
+            "before the call, the program checks the precondition at run time; if it does not hold, the program \
+             stops with a panic that names the condition and the call, instead of calling the function with \
+             arguments it does not accept."
         }
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
@@ -516,6 +529,13 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
             "establish the condition by a test that the compiler sees (`if`, `while`), and \
              remove the `assume` once the compiler proves it.",
         ),
+        RtKind::PreconditionCheck => {
+            let remedies: Vec<&str> = reasons.iter().filter_map(|r| Some(r.remedy.as_ref()?.hint.as_str())).collect();
+            if remedies.is_empty() {
+                out.push(PRECONDITION_HINT);
+            }
+            out.extend(remedies);
+        }
         RtKind::MeasureCheck => out.push(
             "let the compiler see why the measure decreases: change its variables by plain arithmetic in the loop (or \
              pass the arguments computed from the parameters), and keep the measure defined at the end of every \

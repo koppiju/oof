@@ -1,0 +1,14 @@
+//@ panic: runtime check C0001 in apply[main::lambda#3] failed: the precondition `x != 0` of the function pointer's type does not hold
+//@ report: calling through a function pointer whose type requires `x != 0`
+// A lambda converted to a function type with a condition: the call through the parameter is checked like any
+// call through a function pointer, also once the generic caller is specialized to the lambda; the guarded call in
+// `safe` is proven.
+use std.io
+u32 apply(fn u32 (u32 b: b != 0) f, u32 x) { f(x) }
+u32 safe(fn u32 (u32 b: b != 0) f, u32 x) { if x != 0 { f(x) } else { 0 } }
+u8 main() {
+    k := 100u32
+    io::println(f"{apply((b) => k / b, 4)} {safe((b) => k / b, 0)}")
+    io::println(f"{apply((b) => k / b, 0)}")
+    0
+}

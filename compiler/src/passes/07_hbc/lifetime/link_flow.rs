@@ -631,6 +631,7 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         | RtOpKind::CheckMeasure { .. }
         | RtOpKind::CheckNoLocksHeld
         | RtOpKind::FailAssumption { .. }
+        | RtOpKind::FailPrecondition { .. }
         | RtOpKind::FailUnreachable { .. } => {
             vec![]
         }

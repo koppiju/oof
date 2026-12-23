@@ -22,7 +22,7 @@ use crate::datastructures::instrumentation::{
     Classified, InstrTable, ReportEntry, SiteRole, StaticCategories, StaticCategory, StaticDecl, StaticMode,
     StaticOrigin, Verdict,
 };
-use crate::datastructures::ir::mir::{Body, RtKind};
+use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
@@ -146,8 +146,13 @@ pub(super) fn requested_at(d: Diag, request: Request, origin: StaticOrigin) -> D
     }
 }
 
-/// One error per residual entry of `table` that the requirements of its item forbid.
-pub fn violations(requirements: &Requirements, table: &InstrTable) -> Vec<Diag> {
+/// One error per residual entry of `table` that the requirements of its item forbid. A precondition check that
+/// remains is reported as the error of its condition, from `preconditions` (D-2026-12-22l).
+pub fn violations(
+    requirements: &Requirements,
+    table: &InstrTable,
+    preconditions: &FxHashMap<InstrId, Diag>,
+) -> Vec<Diag> {
     let registrations = Registrations::new(table);
     table
         .entries
@@ -158,7 +163,10 @@ pub fn violations(requirements: &Requirements, table: &InstrTable) -> Vec<Diag> 
             let decl = requirements.of(e.info.id.item);
             let origin = decl.forbids(e.info.id.kind)?;
             let request = Request::of_kind(e.info.id.kind, decl.mode);
-            Some(violation(requirements.program, &registrations, e, request, origin))
+            Some(match preconditions.get(&e.info.id) {
+                Some(error) => requested_at(error.clone(), request, origin),
+                None => violation(requirements.program, &registrations, e, request, origin),
+            })
         })
         .collect()
 }
@@ -210,6 +218,7 @@ fn violation(
         RtKind::Assumption => format!("the assumption {id}"),
         RtKind::Unreachable => format!("the unproven `unreachable` {id}"),
         RtKind::MeasureCheck => format!("the unproven measure {id}"),
+        RtKind::PreconditionCheck => format!("the unproven precondition {id}"),
         _ => format!("the runtime {} check {id}", e.info.category),
     };
     let mode = match request {
@@ -243,6 +252,14 @@ fn violation(
             ))
             .hint("let the compiler see why the measure decreases (see the notes above), or remove `decreases` where \
                    the compiler proves the loop or recursion to end by itself (`--report=termination`)"),
+        (_, RtKind::PreconditionCheck) => d
+            .note(format!(
+                "{} requires every precondition of a call to be proven at compile time: without it, the compiler \
+                 checks an unproven one at run time before the call",
+                mode.name()
+            ))
+            .hint("test the condition before the call (`if .. { .. }`), or add it to the preconditions of the calling \
+                   function"),
         (StaticMode::Strict, _) => assume_instead(
             program,
             e,

@@ -266,7 +266,8 @@ fn json_report() {
 }
 
 /// D216: the conditions only the solver proved are listed in the JSON report and counted in its summary; without
-/// the solver they are errors.
+/// the solver they stay unproven: a reported runtime check of the precondition (D-2026-12-22l), an error in static
+/// mode.
 #[test]
 fn json_lists_the_conditions_proven_by_the_solver() {
     let (stdout, _) = check_output("solver_bounded_product.oof", &["--report=json"]);
@@ -281,7 +282,10 @@ fn json_lists_the_conditions_proven_by_the_solver() {
             "kind": "condition",
         }])
     );
-    let (_, stderr) = check_output("solver_bounded_product.oof", &["--solver=none", "--diagnostics=plain"]);
+    let (stdout, stderr) = check_output("solver_bounded_product.oof", &["--solver=none", "--report"]);
+    let report = stdout + &stderr;
+    assert!(report.contains("calling `area`, whose precondition is `w * h <= 10000`"), "{report}");
+    let (_, stderr) = check_output("solver_bounded_product.oof", &["--solver=none", "--static", "--diagnostics=plain"]);
     assert!(stderr.contains("the precondition `w * h <= 10000` of `area` is not known to hold"), "{stderr}");
 }
 

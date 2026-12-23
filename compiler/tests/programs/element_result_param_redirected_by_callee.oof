@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `(get(a[..], b[..], 1)) < 7` of `chk` is not known to hold here
+//@ report: calling `chk`, whose precondition is `(get(a[..], b[..], 1)) < 7`
+//@ panic: the precondition `(get(a[..], b[..], 1)) < 7` of `chk` does not hold
 // `get` passes `&mut s` to `redirect`, which makes `s` the other slice: what `get` returns is no element of the
 // argument for `s`, and the range of `a` does not bound it.
 use std.io

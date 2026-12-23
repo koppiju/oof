@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `(*r) != 0` of `div` is not known to hold here
+//@ report: calling `div`, whose precondition is `(*r) != 0`
+//@ panic: the precondition `(*r) != 0` of `div` does not hold
 // As `division_shared_link_target_written`, with a precondition.
 u32 div(u32 a, u32 b: b != 0) { a / b }
 &u32 ids(&u32 p) { p }

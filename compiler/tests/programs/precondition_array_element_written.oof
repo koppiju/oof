@@ -1,4 +1,4 @@
-//@ compile-fail: the precondition `slots[0] < 7` of `day_name` is not known to hold here
+//@ report: calling `day_name`, whose precondition is `slots[0] < 7`
 // An array with an element store has no element range, even if the stored value is in range: only literals
 // assigned to the whole array are seen as the values its elements may hold.
 use std.io

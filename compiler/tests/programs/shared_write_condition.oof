@@ -1,4 +1,5 @@
-//@ compile-fail: the precondition `c.x < v.len` of `at` is not known to hold here
+//@ report: calling `at`, whose precondition is `c.x < v.len`
+//@ panic: the precondition `c.x < v.len` of `at` does not hold
 // `poke` writes `c.x` through the shared link it is given, by casting it to a `#mut` pointer (unsafe, as std's
 // `Atomic` does): the test `c.x < v.len` before the call does not establish the precondition of `at` after it.
 use std.io
