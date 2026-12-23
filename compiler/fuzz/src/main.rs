@@ -69,6 +69,9 @@ struct Cli {
     /// probability, in percent, that an operation of a structure scenario breaks an invariant of the structure
     #[arg(long, default_value_t = Limits::default().structure_break_percent)]
     structure_break_percent: usize,
+    /// percentage of programs with counting scenarios (intrusive lists, parent links, local worklists)
+    #[arg(long, default_value_t = Limits::default().count_percent)]
+    count_percent: usize,
     /// the configurations a campaign compiles every program in, as printed in reports (comma-separated, e.g.
     /// `full/parent,optimized/parent`; default: all)
     #[arg(long, value_delimiter = ',')]
@@ -118,6 +121,7 @@ fn main() -> ExitCode {
         thread_local_percent: cli.thread_local_percent,
         structure_percent: cli.structure_percent,
         structure_break_percent: cli.structure_break_percent,
+        count_percent: cli.count_percent,
         ..Limits::default()
     };
     let work_dir = cli.work_dir.clone().unwrap_or_else(campaign::default_work_dir);

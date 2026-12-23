@@ -40,10 +40,13 @@ impl Gen {
             self.limits.structure_percent,
             self.limits.structure_break_percent,
         );
-        // the destructor scenarios first: they rarely fail a check, the others often do
+        let (counting_items, countings) = super::counting::scenarios(self.seed, self.limits.count_percent);
+        // the destructor scenarios first: they rarely fail a check, the others often do; the counting scenarios
+        // next, so that a failed check elsewhere does not cut them off
         let runs = [
             ("dt_run", destructors.len()),
             ("tl_run", thread_local_runs),
+            ("ct_run", countings.len()),
             ("fg_run", scenarios),
             ("fl_run", inserts.len()),
             ("ld_run", lendings.len()),
@@ -92,6 +95,8 @@ impl Gen {
             out.extend(super::structures::items(&structures));
             out.extend(structures.into_iter().flatten());
         }
+        out.extend(counting_items);
+        out.extend(countings.into_iter().flatten());
         for (i, s) in self.structs.iter().enumerate() {
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("{t} {n}")).collect();
             out.push(format!("struct {}({})", struct_name(i), fields.join(", ")));
@@ -324,7 +329,7 @@ impl Gen {
 
     /// The body of `main`; it first runs the scenario functions: for each `(prefix, count)` of `runs`, the
     /// functions `<prefix>1..=<prefix><count>` (graphs `fg_run`, inserts `fl_run`, lendings `ld_run`, mirrors
-    /// `fm_run`, payloads `pl_run`, structures `st_run`).
+    /// `fm_run`, payloads `pl_run`, structures `st_run`, counting `ct_run`).
     fn main_body(&mut self, runs: &[(&str, usize)]) -> Vec<String> {
         let callable = self.fns.len();
         self.begin_fn(FnCtx { callable, is_main: true, ..FnCtx::default() }, 0);
