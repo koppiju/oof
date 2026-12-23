@@ -54,6 +54,15 @@ pub unsafe u0 free(#mut u8 text) {
 @export("oofrt_text_write")
 pub unsafe u0 write(#mut u8 text, #u8 bytes, usize count) {
     p := text as #mut Text
+    // the common case first: room is left (a failed buffer has none, its length stays at most its capacity)
+    unsafe {
+        if count <= (*p).cap -% (*p).len && !(*p).failed {
+            mem::copy[u8]((*p).data + (*p).len, bytes, count)
+            // cannot wrap: `count` fits in the room left after `len`
+            (*p).len = (*p).len +% count
+            return
+        }
+    }
     mut t := unsafe *p
     if t.failed { return }
     need := arith::add_overflow(t.len, count)

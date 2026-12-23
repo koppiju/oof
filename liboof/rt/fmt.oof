@@ -43,6 +43,7 @@ u8 prefix_letter(Spec spec) {
 
 /// Writes `n` copies of the byte `byte` to `sink`.
 u0 fill(#mut u8 sink, u8 byte, usize n) {
+    if n == 0 { return }
     chunk := [byte; 16]
     p := &chunk as #u8
     mut left := n
@@ -88,21 +89,27 @@ impl Digits {
         u64 radix = if hex { 16 } else if spec.radix == radix_octal() { 8 } else if spec.radix == radix_binary() { 2 } else { 10 }
         if radix == 0 { return Digits([0; 64], 0, 0, 0) } // never: what proves the divisions below
         letters := if spec.radix == radix_hex_upper() { 'A' as u8 } else { 'a' as u8 }
-        mut usize count = 1
-        mut rest := v / radix
-        while rest != 0 && count < 64 {
+        // the digits from the last one (one division each), then turned around
+        mut out := Digits([0; 64], 0, 0, 0)
+        mut rest := v
+        mut usize count = 0
+        while count < 64 {
+            digit := (rest % radix) as u8
+            out.bytes[count] = if digit < 10 { '0' as u8 +% digit } else { letters +% (digit -% 10) }
             count += 1
             rest /= radix
+            if rest == 0 { break }
         }
-        mut out := Digits([0; 64], count, 0, 0)
-        rest = v
-        mut i := count
-        // the literal bounds are what proves the index in bounds
-        while i >= 1 && i <= 64 {
-            i -= 1
-            digit := (rest % radix) as u8
-            out.bytes[i] = if digit < 10 { '0' as u8 +% digit } else { letters +% (digit -% 10) }
-            rest /= radix
+        out.len = count
+        mut usize lo = 0
+        mut usize hi = count
+        // the literal bounds are what proves the indices in bounds
+        while lo + 1 < hi && hi <= 64 {
+            hi -= 1
+            low := out.bytes[lo]
+            out.bytes[lo] = out.bytes[hi]
+            out.bytes[hi] = low
+            lo += 1
         }
         out
     }
