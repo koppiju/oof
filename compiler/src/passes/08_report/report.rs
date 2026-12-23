@@ -109,73 +109,9 @@ pub fn build(
         if !listed(e, explicit) {
             continue;
         }
-        let kind = e.info.id.kind;
-        let module = def_module(program, e.info.id.item);
-        let (file, line, col) = short_location(program, module, e.info.origin.span.lo);
-        let reasons = residual_reasons(&e.verdict);
-        // the analysis names the checks it found; the report names the reported operations that read them
-        let reasons = match (readers.as_slice(), reasons.first()) {
-            ([], _) | (_, None) => reasons,
-            (_, Some(r)) => {
-                let names: Vec<String> =
-                    readers.iter().map(|c| format!("{} in `{}`", instr_id(c), item_path(program, c.item))).collect();
-                vec![Reason::new(r.kind, needed_by(&names))]
-            }
-        };
-        let entry_kind = match e.info.role {
-            SiteRole::Test => EntryKind::Test,
-            _ if reasons.iter().any(|r| r.kind == ReasonKind::Removal) => EntryKind::InvariantCheck,
-            _ => entry_kind(kind),
-        };
-        match entry_kind {
-            EntryKind::Check => summary.checks += 1,
-            EntryKind::InvariantCheck => {
-                summary.checks += 1;
-                summary.invariant += 1;
-            }
-            EntryKind::AssumedCheck => {
-                summary.checks += 1;
-                summary.assumed += 1;
-            }
-            EntryKind::Blocking => summary.blocking += 1,
-            EntryKind::Test => summary.tests += 1,
-            _ => summary.bookkeeping += 1,
-        }
-        let operation = operation_text(&e.info.description);
-        let views = registrations.of(&reasons, true);
-        let id = instr_id(&e.info.id);
-        let links_from = match kind {
-            RtKind::RelocationCheck => {
-                let origins: Vec<_> = reasons.iter().flat_map(|r| r.origins.iter().cloned()).collect();
-                graph.link_sources(&origins, &id)
-            }
-            _ => Vec::new(),
-        };
-        let entry = ReportEntry {
-            id,
-            kind: entry_kind,
-            category: e.info.category.to_string(),
-            location: format!("{file}:{line}:{col}"),
-            message: wording::message(entry_kind, Some(kind), &operation, &reasons),
-            explanation: wording::explanation(entry_kind, kind, &reasons),
-            operation,
-            checks: wording::checks(kind, &reasons),
-            reasons: wording::reasons(&reasons),
-            unproven: wording::unproven(kind, &reasons),
-            hints: match entry_kind {
-                EntryKind::Test => vec![TEST_HINT.to_string()],
-                _ => wording::hints(kind, &reasons, &views.bindings),
-            },
-            observed_by: readers.iter().map(|o| check_ref(program, o)).collect(),
-            rt: Some(kind),
-            site: (module, e.info.origin.span),
-            related: [e.info.related.clone(), views.labels].concat(),
-            fixes: insertions(&reasons),
-            inside: None,
-            called_at: Vec::new(),
-            links_from,
-        };
-        let key = (e.info.origin.span.lo, kind.code() as u8, e.info.id.ordinal);
+        let entry = table_entry(program, &graph, &registrations, e, &readers);
+        count_entry(&mut summary, entry.kind);
+        let key = (e.info.origin.span.lo, e.info.id.kind.code() as u8, e.info.id.ordinal);
         items.entry(e.info.id.item).or_default().push((key, entry));
     }
     let unsafe_entry = SourceKind {
@@ -205,6 +141,97 @@ pub fn build(
             wording::relocation_links(e, copy);
         }
     }
+    let items = item_reports(program, items);
+    summary.functions = items.len();
+    let subsumed = subsumed_checks(program, table);
+    summary.subsumed = subsumed.len();
+    Report { items, summary, stack: None, locks: lock_blocks(program, table), subsumed, error_releases: Vec::new() }
+}
+
+/// The report entry of the operation `e` of the instrumentation table that the report lists; `readers` are the
+/// listed operations that read it (for bookkeeping).
+fn table_entry(
+    program: &Program,
+    graph: &CallGraph,
+    registrations: &Registrations,
+    e: &Classified,
+    readers: &[InstrId],
+) -> ReportEntry {
+    let kind = e.info.id.kind;
+    let module = def_module(program, e.info.id.item);
+    let (file, line, col) = short_location(program, module, e.info.origin.span.lo);
+    let reasons = residual_reasons(&e.verdict);
+    // the analysis names the checks it found; the report names the reported operations that read them
+    let reasons = match (readers, reasons.first()) {
+        ([], _) | (_, None) => reasons,
+        (_, Some(r)) => {
+            let names: Vec<String> =
+                readers.iter().map(|c| format!("{} in `{}`", instr_id(c), item_path(program, c.item))).collect();
+            vec![Reason::new(r.kind, needed_by(&names))]
+        }
+    };
+    let entry_kind = match e.info.role {
+        SiteRole::Test => EntryKind::Test,
+        _ if reasons.iter().any(|r| r.kind == ReasonKind::Removal) => EntryKind::InvariantCheck,
+        _ => entry_kind(kind),
+    };
+    let operation = operation_text(&e.info.description);
+    let views = registrations.of(&reasons, true);
+    let id = instr_id(&e.info.id);
+    let links_from = match kind {
+        RtKind::RelocationCheck => {
+            let origins: Vec<_> = reasons.iter().flat_map(|r| r.origins.iter().cloned()).collect();
+            graph.link_sources(&origins, &id)
+        }
+        _ => Vec::new(),
+    };
+    ReportEntry {
+        id,
+        kind: entry_kind,
+        category: e.info.category.to_string(),
+        location: format!("{file}:{line}:{col}"),
+        message: wording::message(entry_kind, Some(kind), &operation, &reasons),
+        explanation: wording::explanation(entry_kind, kind, &reasons),
+        operation,
+        checks: wording::checks(kind, &reasons),
+        reasons: wording::reasons(&reasons),
+        unproven: wording::unproven(kind, &reasons),
+        hints: match entry_kind {
+            EntryKind::Test => vec![TEST_HINT.to_string()],
+            _ => wording::hints(kind, &reasons, &views.bindings),
+        },
+        observed_by: readers.iter().map(|o| check_ref(program, o)).collect(),
+        rt: Some(kind),
+        site: (module, e.info.origin.span),
+        related: [e.info.related.clone(), views.labels].concat(),
+        fixes: insertions(&reasons),
+        inside: None,
+        called_at: Vec::new(),
+        links_from,
+    }
+}
+
+/// Counts an entry of kind `kind` in the summary.
+fn count_entry(summary: &mut ReportSummary, kind: EntryKind) {
+    match kind {
+        EntryKind::Check => summary.checks += 1,
+        EntryKind::InvariantCheck => {
+            summary.checks += 1;
+            summary.invariant += 1;
+        }
+        EntryKind::AssumedCheck => {
+            summary.checks += 1;
+            summary.assumed += 1;
+        }
+        EntryKind::Blocking => summary.blocking += 1,
+        EntryKind::Test => summary.tests += 1,
+        _ => summary.bookkeeping += 1,
+    }
+}
+
+/// The reports of the items with entries, in the order of their declarations; the entries of each item sorted by
+/// their keys.
+fn item_reports(program: &Program, items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>>) -> Vec<ItemReport> {
     let mut out: Vec<(DefId, ItemReport)> = items
         .into_iter()
         .map(|(item, mut entries)| {
@@ -225,11 +252,7 @@ pub fn build(
         let lo = if (item.0 as usize) < program.defs.len() { program.def(*item).span.lo } else { usize::MAX };
         (module, lo, *item)
     });
-    summary.functions = out.len();
-    let items: Vec<ItemReport> = out.into_iter().map(|(_, r)| r).collect();
-    let subsumed = subsumed_checks(program, table);
-    summary.subsumed = subsumed.len();
-    Report { items, summary, stack: None, locks: lock_blocks(program, table), subsumed, error_releases: Vec::new() }
+    out.into_iter().map(|(_, r)| r).collect()
 }
 
 /// Lists the entries of library functions that the program's own code reaches (except bookkeeping, which is shown
