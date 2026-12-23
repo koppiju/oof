@@ -740,6 +740,12 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
     ),
     attr("readonly", "", "language-reference/src/unsafe.md#raw-pointers", ""),
     attr("tls", "@tls\nmut u64 request_count = 0", "language-reference/src/items/globals.md#tls", ""),
+    attr(
+        "const",
+        "@const\nu64 TABLE_SIZE = next_prime(1000)",
+        "language-reference/src/items/globals.md#compile-time-evaluation",
+        "since 0.0.17",
+    ),
     attr("intrinsic", "", "language-reference/src/stdlib/cix.md#declarations", "since 0.0.8"),
     attr(
         "static",

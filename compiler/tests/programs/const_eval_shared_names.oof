@@ -1,0 +1,21 @@
+//@ run
+// Values computed at compile time are ordered by the items their computations use, resolved like the type checker
+// resolves them (D238): `count` in the length of `Buffer` is the function `count`, not the method `Table::count`,
+// which uses `Buffer`. The name alone would make the two depend on each other (a cycle that does not exist).
+use std.io
+
+usize count() { 4 }
+
+struct Buffer([u8; count()] bytes)
+
+struct Table(u32 rows)
+
+impl Table {
+    pub usize count() { sizeof(Buffer) }
+}
+
+u8 main() {
+    b := Buffer([0; 4])
+    io::println(f"{b.bytes.len} {Table::count()}")
+    0
+}

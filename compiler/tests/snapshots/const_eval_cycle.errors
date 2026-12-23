@@ -1,0 +1,16 @@
+Error: these values computed at compile time depend on each other
+   ╭─[ tests/programs/const_eval_cycle.oof:5:15 ]
+   │
+ 5 │ struct A([u8; b_size()] data)
+   │               ────┬───  
+   │                   ╰───── computing this needs `B`, which contains the next value of the cycle
+   │ 
+ 7 │ struct B([u8; a_size()] data)
+   │               ────┬───  
+   │                   ╰───── computing this needs `A`, which contains the next value of the cycle
+   │ 
+   │ Help: break the cycle: compute one of the values without the others, e.g. with a literal
+   │ 
+   │ Note: a value is computed before the code that uses it is compiled; in a cycle, each needs another one first
+───╯
+

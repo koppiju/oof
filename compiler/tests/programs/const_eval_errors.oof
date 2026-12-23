@@ -1,0 +1,52 @@
+//@ compile-fail: the value of `LIMIT` cannot be computed at compile time
+//@ compile-fail: the value of `NOISY` cannot be computed at compile time
+//@ compile-fail: the value of `RATIO` cannot be computed at compile time
+//@ compile-fail: `STEPS` is mutable, so it cannot be `@const`
+//@ compile-fail: static assertion failed
+//@ compile-fail: this value cannot be computed at compile time
+// The errors of compile-time evaluation (D238): `@const` globals whose computation reads a global that changes at
+// run time or writes output, `@const` on a type it does not compute and on a mutable global, a false static
+// assertion, a panic, and an array length whose computation does not terminate within the step limit. The
+// rendered errors are snapshot-tested (`tests/report.rs`).
+use std.io
+
+@tls
+mut u32 counter = 0
+
+u32 limit() { counter + 10 }
+
+@const
+u32 LIMIT = limit()
+
+u32 noisy() {
+    io::println("computing")
+    7
+}
+
+@const
+u32 NOISY = noisy()
+
+@const
+f64 RATIO = 1.5
+
+@const
+@tls
+mut u32 STEPS = 3
+
+usize square(usize n) { n * n }
+
+u8 narrow(usize n) { n as u8 + 200 }
+
+usize forever(usize n) {
+    mut i := n
+    while i > 0 { i += 1 }
+    i
+}
+
+assert(square(3) == 10)
+
+u8 main() {
+    [u8; forever(1)] buf = [0; 2]
+    [u8; narrow(100)] small = [0; 2]
+    0
+}

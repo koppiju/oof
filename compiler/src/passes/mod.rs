@@ -9,6 +9,11 @@ pub mod parser;
 #[path = "03_resolver/resolver.rs"]
 pub mod resolver;
 
+/// Compile-time evaluation (D238): the values of constant expressions that call functions, computed in stages
+/// before type checking.
+#[path = "03_const_stages/const_stages.rs"]
+pub mod const_stages;
+
 #[path = "04_type_checker/type_checker.rs"]
 pub mod type_checker;
 

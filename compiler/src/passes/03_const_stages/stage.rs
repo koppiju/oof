@@ -1,0 +1,209 @@
+//! One stage of compile-time evaluation: the program's sources with a function added per site of the stage, which
+//! returns the site's expression, run through the pipeline up to hybrid borrow checking, and the functions evaluated
+//! by the MIR interpreter.
+//!
+//! The functions are appended to the module of their site, so the expression resolves its names as where it is
+//! written and every span of the original text stays valid. The diagnostics of a stage are mapped back to the
+//! original program: a location inside an added function lies in the copy of the site's expression, and is moved
+//! to the site.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use super::STEP_LIMIT;
+use super::evaluable::{self, NotEvaluable};
+use super::sites::{Site, SiteId};
+use crate::datastructures::const_values::{CONST_FN_PREFIX, ConstValues};
+use crate::datastructures::dependencies::Dependencies;
+use crate::datastructures::library::{LibraryFns, PreludeModules};
+use crate::datastructures::span::Span;
+use crate::datastructures::symbols::SymbolTable;
+use crate::datastructures::types::def::ModuleId;
+use crate::driver::{BackEnd, Checked, Options, back_end};
+use crate::interpreter::{self, Limits, Sandbox, Stop};
+use crate::passes::resolver::{Binding, Program, SourceProvider, load_program_with};
+use crate::passes::type_checker::check_program_with;
+use crate::utils::diag::{Diag, Diags, Severity};
+use crate::utils::fx_hash::FxHashMap;
+
+/// Where the program comes from: what the driver loaded it with.
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    pub path: &'a Path,
+    pub deps: &'a Dependencies,
+    pub provider: &'a dyn SourceProvider,
+    pub prelude: PreludeModules,
+    pub library: LibraryFns,
+}
+
+/// Why a site could not be computed.
+#[derive(Debug, Clone)]
+pub(super) enum Failure {
+    /// its computation reaches code that compile-time evaluation does not run
+    NotEvaluable(NotEvaluable),
+    /// the evaluation stopped (a panic, the step limit, a construct the interpreter does not run)
+    Stopped(Stop),
+    /// the computation tried input or output (what it tried first)
+    Io(&'static str),
+}
+
+/// The result of evaluating a site: the bytes of its value, or why it has none.
+pub(super) type Evaluation = Result<Vec<u8>, Failure>;
+
+/// A function added for a site: where its copy of the site's expression lies in the extended source.
+#[derive(Debug)]
+struct Added {
+    site: SiteId,
+    /// the function's text in the extended source
+    function: Span,
+    /// the offset of the copied expression in the extended source
+    copy: usize,
+}
+
+/// The original sources with the added functions appended to their modules' files.
+struct Extended<'a> {
+    base: &'a dyn SourceProvider,
+    appended: FxHashMap<PathBuf, String>,
+}
+
+impl SourceProvider for Extended<'_> {
+    fn read(&self, path: &Path) -> io::Result<String> {
+        let mut text = self.base.read(path)?;
+        if let Some(more) = self.appended.get(path) {
+            text.push_str(more);
+        }
+        Ok(text)
+    }
+
+    fn entries(&self, dir: &Path) -> Vec<(String, bool)> {
+        self.base.entries(dir)
+    }
+}
+
+/// The name of the function added for the site `id`.
+fn function_name(id: SiteId) -> String {
+    format!("{CONST_FN_PREFIX}{id}")
+}
+
+/// Computes the sites `ready` of `sites` in one stage, with what is `known` so far (values, and the pending sites the
+/// type checker skips). The result bytes or the failure per site; the errors of the stage's pipeline (mapped to the
+/// original program) if it rejected the extended program.
+pub(super) fn run(
+    program: &Program,
+    sources: Sources,
+    sites: &[Site],
+    ready: &[SiteId],
+    known: &ConstValues,
+) -> Result<Vec<(SiteId, Evaluation)>, Vec<Diag>> {
+    let (extended, added) = extend(program, sources.provider, sites, ready);
+    let mut diags = Diags::default();
+    let mut staged = load_program_with(sources.path, sources.deps, &extended, sources.prelude, &mut diags);
+    staged.consts = known.for_stage();
+    let stage_modules = staged.modules.iter().map(|m| m.name.clone()).collect();
+    let locator = Locator { program, sites, added: &added, stage_modules };
+    let map = |diags: Vec<Diag>| locator.errors(diags);
+    if diags.has_errors() {
+        return Err(map(diags.list));
+    }
+    let typed = check_program_with(&staged, &mut diags, sources.library);
+    if diags.has_errors() {
+        return Err(map(diags.list));
+    }
+    let options = Options { library: sources.library, prelude: sources.prelude, ..Options::default() };
+    let BackEnd { typed, mir, hbc, warnings, .. } = back_end(&mut staged, typed, diags.list, options).map_err(map)?;
+    let checked = Checked { program: staged, typed, symbols: SymbolTable::default(), mir, hbc, warnings };
+    let results = ready.iter().map(|&id| (id, evaluate(&checked, sites, id)));
+    Ok(results.collect())
+}
+
+/// Evaluates the function added for the site `id` in the stage `checked`.
+fn evaluate(checked: &Checked, sites: &[Site], id: SiteId) -> Evaluation {
+    let module = checked.program.module_named(&checked.program.module(sites[id].module).name);
+    let def = module.and_then(|m| match checked.program.lookup(m, &function_name(id)) {
+        Some(Binding::Def(d)) => Some(d),
+        Some(Binding::Fns(fs)) => fs.first().copied(),
+        _ => None,
+    });
+    let def = def.expect("a stage without errors declares the functions it added");
+    evaluable::check(&checked.program, &checked.typed, def).map_err(Failure::NotEvaluable)?;
+    let limits = Limits { steps: STEP_LIMIT, ..Limits::default() };
+    let mut sandbox = Sandbox::default();
+    let result = interpreter::evaluate(checked, def, limits, &mut sandbox);
+    match sandbox.io {
+        Some(what) => Err(Failure::Io(what)),
+        None => result.map_err(Failure::Stopped),
+    }
+}
+
+/// The sources with a function per site of `ready` appended to the site's module, and where the functions lie.
+fn extend<'a>(
+    program: &Program,
+    base: &'a dyn SourceProvider,
+    sites: &[Site],
+    ready: &[SiteId],
+) -> (Extended<'a>, Vec<Added>) {
+    let mut appended: FxHashMap<PathBuf, String> = FxHashMap::default();
+    let mut added = Vec::new();
+    for &id in ready {
+        let site = &sites[id];
+        let m = program.module(site.module);
+        let text = appended.entry(m.file.clone()).or_default();
+        let start = m.source.len() + text.len();
+        let (before, after) = site.function_around(program, &function_name(id));
+        text.push_str(&before);
+        let copy = m.source.len() + text.len();
+        text.push_str(&m.source[site.span.lo..site.span.hi]);
+        text.push_str(after);
+        let function = Span::new(start, m.source.len() + text.len());
+        added.push(Added { site: id, function, copy });
+    }
+    (Extended { base, appended }, added)
+}
+
+/// Locates the diagnostics of a stage in the original program (see the module documentation).
+struct Locator<'a> {
+    program: &'a Program,
+    sites: &'a [Site],
+    added: &'a [Added],
+    /// the names of the stage's modules, by module id
+    stage_modules: Vec<String>,
+}
+
+impl Locator<'_> {
+    /// The errors among `diags`, located in the original program.
+    fn errors(&self, diags: Vec<Diag>) -> Vec<Diag> {
+        diags.into_iter().filter(|d| d.severity == Severity::Error).map(|d| self.locate(d)).collect()
+    }
+
+    /// The diagnostic `d` located in the original program: a location the program does not have moves to the first
+    /// site of the stage (the primary one) or is dropped (a label).
+    fn locate(&self, mut d: Diag) -> Diag {
+        let first = &self.sites[self.added[0].site];
+        (d.module, d.span) = self.location(d.module, d.span).unwrap_or((first.module, first.span));
+        d.labels.retain_mut(|l| match self.location(l.module, l.span) {
+            Some(at) => {
+                (l.module, l.span) = at;
+                true
+            }
+            None => false,
+        });
+        d.parts = None;
+        d
+    }
+
+    /// The location in the original program of `span` in the stage's module `module`: the same module (by name) and
+    /// span, or for a location in an added function, the site's expression. `None` for a module the program does
+    /// not have.
+    fn location(&self, module: ModuleId, span: Span) -> Option<(ModuleId, Span)> {
+        let original = self.program.module_named(self.stage_modules.get(module.0 as usize)?)?;
+        if span.lo < self.program.module(original).source.len() {
+            return Some((original, span));
+        }
+        let in_function =
+            |a: &&Added| self.sites[a.site].module == original && a.function.lo <= span.lo && span.lo < a.function.hi;
+        let a = self.added.iter().find(in_function)?;
+        let site = self.sites[a.site].span;
+        let in_copy = span.lo >= a.copy && span.hi <= a.copy + (site.hi - site.lo);
+        Some((original, if in_copy { Span::new(site.lo + span.lo - a.copy, site.lo + span.hi - a.copy) } else { site }))
+    }
+}

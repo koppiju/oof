@@ -1,0 +1,13 @@
+//@ compile-fail: these values computed at compile time depend on each other
+// Values computed at compile time that need each other (D238): the length of `A`'s field calls `b_size`, which
+// uses `B`, whose field's length calls `a_size`, which uses `A`. Neither can be computed first; the error labels
+// the whole cycle (snapshot-tested in `tests/report.rs`).
+struct A([u8; b_size()] data)
+
+struct B([u8; a_size()] data)
+
+usize a_size() { sizeof(A) }
+
+usize b_size() { sizeof(B) }
+
+u8 main() { 0 }

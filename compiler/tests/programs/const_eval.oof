@@ -1,0 +1,73 @@
+//@ run
+// Compile-time evaluation (D238): calls with constant arguments are evaluated by the compiler wherever a constant
+// is needed: array lengths, repetition counts, values given for const parameters and initializers of globals.
+// `@const` requires it, and a module-level `assert` is checked while compiling. A value may depend on another one
+// computed at compile time (stages), also through the type of a struct.
+use std.io
+
+u64 fib(u64 n) {
+    mut a := 0u64
+    mut b := 1u64
+    for _ in 0..n {
+        t := a + b
+        a = b
+        b = t
+    }
+    a
+}
+
+usize next_prime(usize from) {
+    mut n := from
+    while !is_prime(n) { n += 1 }
+    n
+}
+
+u1 is_prime(usize n) {
+    if n < 2 { return false }
+    mut d := 2usize
+    while d * d <= n {
+        if n % d == 0 { return false }
+        d += 1
+    }
+    true
+}
+
+usize square(usize n) { n * n }
+
+@const
+u64 FIB_30 = fib(30)
+
+@const
+usize TABLE_SIZE = next_prime(1000)
+
+// not `@const`: computed at compile time because it can be
+u32 SMALL = square(7) as u32
+
+struct Grid([u8; square(3)] cells)
+
+usize grid_bytes() { sizeof(Grid) }
+
+// computed in a second stage: it needs the struct, whose length is a computed value
+usize GRID_BYTES = grid_bytes()
+
+struct Ring[usize N]([u32; N] slots)
+
+impl Ring[N] {
+    pub usize .capacity() { N }
+}
+
+assert(TABLE_SIZE > 1000)
+assert(is_prime(TABLE_SIZE))
+
+u8 main() {
+    io::println(f"fib(30) = {FIB_30}")
+    io::println(f"table size = {TABLE_SIZE}")
+    io::println(f"small = {SMALL}")
+    g := Grid([0; square(3)])
+    io::println(f"grid cells = {g.cells.len}, bytes = {GRID_BYTES}")
+    r := Ring[square(2)]([0; 4])
+    io::println(f"ring capacity = {r.capacity()}")
+    [u64; fib(5)] xs = [1, 2, 3, 4, 5]
+    io::println(f"xs = {xs.len}")
+    0
+}

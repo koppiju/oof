@@ -1,0 +1,95 @@
+Error: the value of `RATIO` cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_errors.oof:30:1 ]
+    │
+ 29 │ @const
+    │ ───┬──  
+    │    ╰──── `@const` asks for a value computed at compile time
+ 30 │ f64 RATIO = 1.5
+    │ ─┬─  
+    │  ╰─── the value of `RATIO` cannot be computed at compile time
+    │ 
+    │ Help: give `RATIO` an integer type, or remove `@const` to compute it when the program starts
+    │ 
+    │ Note: compile-time evaluation computes integers and `char`s in this version (0.0.17)
+────╯
+
+Error: `STEPS` is mutable, so it cannot be `@const`
+    ╭─[ tests/programs/const_eval_errors.oof:34:9 ]
+    │
+ 32 │ @const
+    │ ───┬──  
+    │    ╰──── `@const` asks for a value computed at compile time
+    │ 
+ 34 │ mut u32 STEPS = 3
+    │         ──┬──  
+    │           ╰──── `STEPS` is mutable, so it cannot be `@const`
+    │ 
+    │ Help: remove `@const`, or declare `STEPS` without the modifier
+    │ 
+    │ Note: a `mut`, `sync` or `@tls` global changes while the program runs; its value is no constant
+────╯
+
+Error: this value cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_errors.oof:49:10 ]
+    │
+ 49 │     [u8; forever(1)] buf = [0; 2]
+    │          ─────┬────  
+    │               ╰────── an array length is computed at compile time
+    │ 
+    │ Help: make sure the computation ends, or compute a value that needs fewer steps
+    │ 
+    │ Note: the evaluation was stopped after 10,000,000 steps: the computation may not terminate
+────╯
+
+Error: this value cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_errors.oof:50:10 ]
+    │
+ 50 │     [u8; narrow(100)] small = [0; 2]
+    │          ─────┬─────  
+    │               ╰─────── an array length is computed at compile time
+    │ 
+    │ Help: change the arguments so that the computation does not panic
+    │ 
+    │ Note: the evaluation panicked: integer overflow
+────╯
+
+Error: the value of `LIMIT` cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_errors.oof:19:13 ]
+    │
+ 16 │ u32 limit() { counter + 10 }
+    │               ───┬───  
+    │                  ╰───── this reads the global `counter`, which can change while the program runs
+    │ 
+ 19 │ u32 LIMIT = limit()
+    │             ───┬───  
+    │                ╰───── `@const` asks for the value of `LIMIT` at compile time
+    │ 
+    │ Help: compile-time evaluation runs only code without `extern` functions, `unsafe`, shared storage, tasks and globals computed at run time; compute the value without it
+    │ 
+    │ Note: it calls `limit`, which reads the global `counter`, which can change while the program runs
+────╯
+
+Error: the value of `NOISY` cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_errors.oof:27:13 ]
+    │
+ 27 │ u32 NOISY = noisy()
+    │             ───┬───  
+    │                ╰───── `@const` asks for the value of `NOISY` at compile time
+    │ 
+    │ Help: compute the value without input and output (print it at run time instead)
+    │ 
+    │ Note: the computation tried writing to standard output: compile-time evaluation has no input and output
+────╯
+
+Error: static assertion failed
+    ╭─[ tests/programs/const_eval_errors.oof:46:8 ]
+    │
+ 46 │ assert(square(3) == 10)
+    │        ───────┬───────  
+    │               ╰───────── this condition is false
+    │ 
+    │ Help: change the constants it compares, or the assertion
+    │ 
+    │ Note: a module-level `assert` is checked while the program is compiled
+────╯
+

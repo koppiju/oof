@@ -1,7 +1,10 @@
 //! The end-to-end test programs (`tests/programs`) type-check.
 
 use super::*;
-use crate::passes::resolver::load_program;
+use crate::datastructures::dependencies::Dependencies;
+use crate::datastructures::library::{LibraryFns, PreludeModules};
+use crate::passes::const_stages;
+use crate::passes::resolver::{DiskSources, load_program};
 
 #[test]
 fn test_programs_type_check() {
@@ -20,7 +23,17 @@ fn test_programs_type_check() {
             continue;
         }
         let mut diags = Diags::default();
-        let program = load_program(&f, &mut diags);
+        let mut program = load_program(&f, &mut diags);
+        // the values computed at compile time (D238), as the driver computes them before type checking
+        let deps = Dependencies::default();
+        let sources = const_stages::Sources {
+            path: &f,
+            deps: &deps,
+            provider: &DiskSources,
+            prelude: PreludeModules::Used,
+            library: LibraryFns::Reached,
+        };
+        const_stages::run(&mut program, sources, &mut diags);
         let typed = check_program(&program, &mut diags);
         let errors: Vec<String> = diags.errors().map(|d| format!("{:?} {}", d.span, d.msg)).collect();
         if !errors.is_empty() {

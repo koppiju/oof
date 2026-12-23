@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::datastructures::capabilities::{Capability, HaltsMode};
+use crate::datastructures::const_values::ConstValues;
 use crate::datastructures::dependencies::{Dependencies, package_of};
 use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
@@ -19,6 +20,7 @@ use crate::datastructures::layout::{Metadata, MirrorTier};
 use crate::datastructures::native::{NativeLibs, Origin};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen;
+use crate::passes::const_stages;
 use crate::passes::hbc::{self, HbcOutput};
 use crate::passes::hbc::call_summaries::Summary;
 use crate::passes::mir_build::{self, MirOutput};
@@ -269,27 +271,44 @@ pub fn front_end(
     library: LibraryFns,
     prelude: PreludeModules,
 ) -> FrontEnd {
-    let front = front_end_once(path, deps, sources, library, prelude);
+    let mut evaluated = None;
+    let front = front_end_once(path, deps, sources, (library, prelude), &mut evaluated);
     if front.has_errors() && !front.program.deferred_prelude.is_empty() {
-        return front_end_once(path, deps, sources, library, PreludeModules::All);
+        return front_end_once(path, deps, sources, (library, PreludeModules::All), &mut evaluated);
     }
     front
 }
 
-/// [`front_end`] without the second check.
+/// What compile-time evaluation computed (D238) and the errors it reported: the second check of [`front_end`]
+/// takes them from the first.
+type Evaluated = (ConstValues, Vec<Diag>);
+
+/// [`front_end`] without the second check; compile-time evaluation runs unless `evaluated` holds its result.
 fn front_end_once(
     path: &Path,
     deps: &Dependencies,
     sources: &dyn SourceProvider,
-    library: LibraryFns,
-    prelude: PreludeModules,
+    (library, prelude): (LibraryFns, PreludeModules),
+    evaluated: &mut Option<Evaluated>,
 ) -> FrontEnd {
     let mut diags = Diags::default();
-    let program = timing::time("load", || load_program_with(path, deps, sources, prelude, &mut diags));
+    let mut program = timing::time("load", || load_program_with(path, deps, sources, prelude, &mut diags));
     if diags.has_errors() {
         return reject_damaged(program, diags, library);
     }
+    let (consts, errors) = evaluated.get_or_insert_with(|| {
+        let mut errors = Diags::default();
+        let staging = const_stages::Sources { path, deps, provider: sources, prelude, library };
+        timing::time("compile-time evaluation", || const_stages::run(&mut program, staging, &mut errors));
+        (std::mem::take(&mut program.consts), errors.list)
+    });
+    program.consts = consts.clone();
+    diags.list.extend(errors.iter().cloned());
     let typed = timing::time("type check", || check_program_with(&program, &mut diags, library));
+    if !errors.is_empty() {
+        // the errors of a stage's pipeline are found again by the type check
+        diags.list = unique(&diags.list).into_iter().cloned().collect();
+    }
     let symbols = timing::time("symbols", || collect_symbols(&program, &typed));
     if !diags.has_errors() {
         diags.list.extend(timing::time("lints", || lint_program(&program, &typed, &symbols)));

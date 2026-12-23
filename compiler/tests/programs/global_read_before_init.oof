@@ -1,6 +1,11 @@
 //@ compile-fail: the initializer of `area` reads `side`, which is initialized after it
 // Immutable globals with run-time initializers run in declaration order (D103): `side` is declared after `area`.
-u32 measure() { 4 }
+// (`measure` calls a C function, so `side` cannot be computed at compile time, D238.)
+extern "C" {
+    i32 abs(i32 n)
+}
+
+u32 measure() { unsafe { abs(-4) as u32 } }
 
 u32 area = side * side
 u32 side = measure()

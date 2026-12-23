@@ -68,6 +68,24 @@ fn trait_bound_errors_are_rendered_with_their_declarations() {
     compare("trait_bounds_errors.errors", &errors);
 }
 
+/// The errors of compile-time evaluation (D238) as rendered: each says why the value is needed at compile time and
+/// why it cannot be computed (labelling the code that prevents it), with a hint; the step limit stops a computation
+/// that does not terminate.
+#[test]
+fn const_eval_errors_name_the_reason() {
+    let (_, errors) = check_output("const_eval_errors.oof", &[]);
+    assert_eq!(errors.matches("Error:").count(), 7, "{errors}");
+    compare("const_eval_errors.errors", &errors);
+}
+
+/// Values computed at compile time that need each other: one error labels every value of the cycle.
+#[test]
+fn const_eval_cycle_labels_the_whole_cycle() {
+    let (_, errors) = check_output("const_eval_cycle.oof", &[]);
+    assert_eq!(errors.matches("Error:").count(), 1, "{errors}");
+    compare("const_eval_cycle.errors", &errors);
+}
+
 /// A place behind an optional is printed as written, with `?!` (`tail.prev?!.next`).
 #[test]
 fn report_prints_unwrapped_optionals_as_written() {

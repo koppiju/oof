@@ -2048,7 +2048,7 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "@copy\n@\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@copy\n@"), ["allow", "impl"]);
     let text = "@\nmut i32 counter = 0\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@"), ["allow", "tls"]);
+    assert_eq!(labels(&mut client, text, "@"), ["allow", "const", "tls"]);
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
     let destructor = [
         "allow", "diverges", "halts", "halts(input)", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic",

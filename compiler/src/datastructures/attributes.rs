@@ -150,6 +150,13 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         doc: "the global variable has one instance per thread",
     },
     AttrSpec {
+        name: "const",
+        targets: &[AttrTarget::Global],
+        args: &[],
+        optional_args: false,
+        doc: "the global's value is computed at compile time (D238): an error, with the reason, if it cannot be",
+    },
+    AttrSpec {
         name: "intrinsic",
         targets: &[AttrTarget::Fn],
         args: &[],
