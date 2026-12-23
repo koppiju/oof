@@ -6,9 +6,11 @@ use super::def::DefId;
 use crate::datastructures::capabilities::Caps;
 use super::conditions::{CondExpr, ParamNames};
 
+/// An interned type: an index into [`Types`]; equal types have equal ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyId(pub u32);
 
+/// The integer types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntTy {
     U8,
@@ -24,6 +26,7 @@ pub enum IntTy {
 }
 
 impl IntTy {
+    /// Whether the type is signed.
     pub fn is_signed(self) -> bool {
         matches!(self, IntTy::I8 | IntTy::I16 | IntTy::I32 | IntTy::I64 | IntTy::Isize)
     }
@@ -38,6 +41,7 @@ impl IntTy {
         }
     }
 
+    /// The name of the type in source code.
     pub fn name(self) -> &'static str {
         match self {
             IntTy::U8 => "u8",
@@ -64,12 +68,14 @@ impl IntTy {
     }
 }
 
+/// The floating-point types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FloatTy {
     F32,
     F64,
 }
 
+/// An inference variable of the type checker (an integer or float literal whose type is not decided yet).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InferVar(pub u32);
 
@@ -78,6 +84,7 @@ pub struct InferVar(pub u32);
 pub const PRIMITIVE_TYPE_NAMES: [&str; 16] =
     ["u0", "u1", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "never"];
 
+/// The kinds of types. Component types are referenced by their interned ids.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TyKind {
     /// `u0`
@@ -139,6 +146,7 @@ pub enum TyKind {
     Error,
 }
 
+/// A function type: its parameters, result and error type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FnTy {
     pub is_unsafe: bool,
@@ -223,6 +231,7 @@ pub struct Common {
 }
 
 impl Types {
+    /// The table of types with the common primitive types interned.
     pub fn new() -> (Types, Common) {
         let mut t = Types::default();
         let char = t.intern(TyKind::Char);
@@ -249,6 +258,7 @@ impl Types {
         (t, common)
     }
 
+    /// The id of the type `kind`, interning it if it is new.
     pub fn intern(&mut self, kind: TyKind) -> TyId {
         if let Some(id) = self.map.get(&kind) {
             return *id;
@@ -277,6 +287,7 @@ impl Types {
         }
     }
 
+    /// The type of a string literal of `len` characters: a link to an array of `char`.
     pub fn str_literal(&mut self, common: &Common, len: usize) -> TyId {
         let array = self.intern(TyKind::Array { elem: common.char, len: len as u64 });
         self.intern(TyKind::Link { mutable: false, target: array })

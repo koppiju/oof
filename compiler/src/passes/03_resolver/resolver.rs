@@ -51,6 +51,7 @@ pub enum Binding {
     Module(ModuleId),
 }
 
+/// A loaded module: its source file, its AST and the names it declares and imports.
 #[derive(Debug, Clone)]
 pub struct ModuleData {
     pub id: ModuleId,
@@ -83,6 +84,7 @@ impl ModuleData {
     }
 }
 
+/// An `impl` block, as collected for the type checker.
 #[derive(Debug, Clone)]
 pub struct ImplInfo {
     pub def: DefId,
@@ -102,6 +104,7 @@ pub enum TypeTarget {
     Entry { module: String, name: String },
 }
 
+/// The resolved program: its modules and all definitions, with the relations the resolver found between them.
 #[derive(Debug, Clone, Default)]
 pub struct Program {
     pub modules: Vec<ModuleData>,
@@ -209,6 +212,7 @@ impl Program {
         root.and_then(|m| m.file.parent()).map(FsPath::to_path_buf).unwrap_or_default()
     }
 
+    /// The module `id`.
     pub fn module(&self, id: ModuleId) -> &ModuleData {
         &self.modules[id.0 as usize]
     }
@@ -218,10 +222,12 @@ impl Program {
         self.modules.get(self.root.0 as usize).is_some_and(|m| Some(m.id) != self.prelude)
     }
 
+    /// The definition `id`.
     pub fn def(&self, id: DefId) -> &Def {
         self.defs.get(id)
     }
 
+    /// The definitions nested in `id` (the fields of a struct, the variants of an enum, the members of an impl).
     pub fn children(&self, id: DefId) -> &[DefId] {
         self.children.get(&id).map(|v| v.as_slice()).unwrap_or(&[])
     }
