@@ -2,19 +2,18 @@
 
 *Preview (D245).* oof programs are debugged with the standard debuggers, **lldb** (default) and **gdb**: breakpoints
 on `.oof` lines, stepping line by line, the call stack with the oof function names, and the variables shown as oof
-values. Only the [LLVM backend](options.md#backends) emits debug information.
+values. The debug information comes from the [LLVM backend](options.md#backend).
 
 ## Building for a debugger
 
 | Build | Debug information | Optimization |
 |---|---|---|
-| `oofc build -g file.oof` (`--debug-info`) | yes (the LLVM backend, the default) | none (`-O0`; `OOFC_CFLAGS=-O2` overrides it) |
+| `oofc build -g file.oof` (`--debug-info`) | yes | none (`-O0`; `OOFC_CFLAGS=-O2` overrides it) |
 | `poof build` (mode `dev`) | yes (`debug-info = true`) | `opt-level = 0` |
 | `poof build --release` | only with `-g` or `debug-info = true` in `[mode.release]` | `opt-level = 2` |
 | `poof debug` | always | as the mode says |
 
-`-g` together with `--backend=c` is an error: the C backend emits no debug information. Debug information changes
-nothing that runs: the program behaves the same and the [report](options.md#the-instrumentation-report) lists the
+Debug information changes nothing that runs: the program behaves the same and the [report](options.md#the-instrumentation-report) lists the
 same checks (only the byte counts of the stack bounds differ, as unoptimized frames are larger).
 
 What the debug information holds:

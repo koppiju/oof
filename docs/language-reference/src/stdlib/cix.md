@@ -37,7 +37,7 @@ like every other overflow (it is a [`@nopanic`](../items/capabilities.md) site, 
 mutable raw pointers are passed without casts, since raw pointers lend themselves as weaker ones
 ([conversions](../types/indirection.md#raw-pointers)).
 
-The C backend lowers each intrinsic to the GCC/Clang builtin or C library function with the same meaning
+The compiler lowers each intrinsic to the Clang builtin or C library function with the same meaning
 (`__builtin_popcountll`, `__builtin_add_overflow`, `__atomic_fetch_add`, `sqrt`, …); Clang turns these into the LLVM
 intrinsics named here.
 

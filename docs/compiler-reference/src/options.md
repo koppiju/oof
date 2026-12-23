@@ -52,9 +52,8 @@ written as one argument (`--report=json`, not `--report json`), except `-o <outp
 | `--ownership-repr=interleaved` | build, check | *since 0.0.6*: ownership parents, and a check runs the parent walk and the descent in turn | |
 | `--metadata=table` | build, check | *preview (D191)*: the metadata of hybrid borrow checking (link counts, access states, ownership parents) is kept in a table of the runtime, indexed by address; objects have the layout of their types and links are single pointers ([Runtime checks](../../language-reference/book/hbc/runtime-checks.html#where-the-metadata-lives)) | ✓ |
 | `--metadata=header` | build, check | the metadata is kept in a header in front of every heap object that needs it, and counted links are two words (as in all released versions); for comparison | |
-| `-g`, `--debug-info` | build, test | *preview (D245)*: build for a [debugger](debugging.md): debug information (line table, variables, oof types) and no optimization (`-O0`, unless `OOFC_CFLAGS` asks for more). Needs the LLVM backend (the default); with `--backend=c` it is an error. The program and its report are the same as without | off |
-| `--backend=c` | build, test | generate C and compile it with `$CC` ([Backends](#backends)); to be removed in the next version | |
-| `--backend=llvm` | build, test | *since 0.0.19 the default (D72)*: generate LLVM IR for the functions and compile it with clang, together with the C parts the C backend generates ([Backends](#backends)) | ✓ |
+| `-g`, `--debug-info` | build, test | *preview (D245)*: build for a [debugger](debugging.md): debug information (line table, variables, oof types) and no optimization (`-O0`, unless `OOFC_CFLAGS` asks for more). The program and its report are the same as without | off |
+| `--backend=llvm` | build, test | *since 0.0.19*: names the only code generator ([Backend](#backend)), so it changes nothing; `--backend=c` names the removed C backend and is an error | ✓ |
 | `--diagnostics=pretty` | build, check | errors, warnings and the text report with source excerpts | ✓ |
 | `--diagnostics=plain` | build, check | one line per location (`file:line:col: error: message`), stable for scripts | |
 | `--color=auto` | build, check | colours if the output is a terminal and `NO_COLOR` is not set | ✓ |
@@ -63,26 +62,20 @@ written as one argument (`--report=json`, not `--report json`), except `-o <outp
 | `--warnings=warn` | build, check | warnings are printed and the build goes on | ✓ |
 | `--time-passes` | build, check | *preview*: after the build, print to stderr the wall time of every pass and of its parts (loading and parsing per library layer, type checking, monomorphization, MIR construction, each analysis of hybrid borrow checking, C code generation, each C compiler run with its flags, linking), with sizes such as the number of analysed functions and of generated C lines; repeated parts are merged into one line (`parse std (x8)`). The environment variable `OOFC_TIME_PASSES` (any value) does the same, also for `poof` | off |
 
-## Backends
+## Backend
 
-*Since 0.0.19 (D72).* `oofc build` translates the program into an executable with one of two code generators;
-both insert the same runtime checks, with the same sites and messages, so the instrumentation report and the
-behaviour of a program do not depend on the choice.
+*Since 0.0.19 (D72).* The functions of a program become textual LLVM IR, which clang compiles (`OOFC_CLANG`). What
+is not the code of a function — type definitions, the per-type code of destruction and of the ownership checks,
+global data, `main` — is generated as C, and the runtime is C; clang compiles these too. It links the runtime's small
+functions into the IR before optimizing it, so that they inline. The stack bounds are computed from clang's frame
+sizes (`-fstack-usage`) and the calls in the optimized IR of all parts. A large program's C code and IR are split into
+units and modules that clang compiles at the same time (`OOFC_C_UNITS`). The build directory `<out>.c.d/` holds the C
+parts (`<out>.c`, `oof_program.h`), the IR (`oof_program.ll`, `oof_program.<k>.ll`; optimized: `oof_program.opt.ll`,
+...) and the C bridge between the IR and the C parts (`oof_bridge.c`).
 
-- **LLVM** (the default, `--backend=llvm`): the functions become textual LLVM IR, which clang compiles
-  (`OOFC_CLANG`). What is not the code of a function — type definitions, the per-type code of destruction and of the
-  ownership checks, global data, `main` — is still generated as C and compiled by `$CC`, and the runtime stays C.
-  clang links the runtime's small functions into the IR before optimizing it, so they inline as with the C backend.
-  The stack bounds are computed from clang's frame sizes (`-fstack-usage`) and the calls in the optimized IR,
-  together with those of the C parts. A large program's IR is split into modules that clang compiles at the same
-  time, as the C backend splits its C code (`OOFC_C_UNITS`). Only this backend emits [debug
-  information](debugging.md). The build directory `<out>.c.d/` holds the IR (`oof_program.ll`, `oof_program.<k>.ll`;
-  optimized: `oof_program.opt.ll`, ...) and the C bridge between the IR and the C parts (`oof_bridge.c`).
-- **C** (`--backend=c`, the default up to 0.0.18): the whole program becomes C code, which `$CC` compiles together
-  with the runtime `oofrt` (see `CC`, `OOFC_C_UNITS` and `OOFC_CFLAGS` in [Environment variables](environment.md)).
-  It is kept for comparison until its removal in the next version and gets no new features (D245).
-
-The test suite runs every program with both backends.
+The C backend (`--backend=c`, the default up to 0.0.18), which translated the whole program into C for `$CC`, is
+removed in 0.0.19: the LLVM backend inserts the same runtime checks, with the same sites and messages, and proves
+the same stack bounds, so the instrumentation report and the behaviour of a program are those of the C backend.
 
 ## The instrumentation report
 

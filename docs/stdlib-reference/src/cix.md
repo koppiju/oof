@@ -2,8 +2,8 @@
 
 The modules under the root `cix` declare the machine-level operations that the compiler implements itself: bit
 operations, overflow-aware arithmetic, math functions, atomics, volatile accesses and hints. Each is declared with
-`@intrinsic("name")` and has no oof body; the compiler lowers it to one instruction or a small fixed pattern (the C
-backend uses the GCC/Clang builtin or C library function with the same meaning). `std` builds its safe modules on
+`@intrinsic("name")` and has no oof body; the compiler lowers it to one instruction or a small fixed pattern (the Clang
+builtin or C library function with the same meaning). `std` builds its safe modules on
 them; programs may use them directly:
 
 ```oof

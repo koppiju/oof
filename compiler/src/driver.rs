@@ -766,7 +766,7 @@ impl Job {
                     format!("error: unknown mode in `{flag}` (expected one of {names})")
                 })?;
             }
-            // the only backend, named by scripts written for 0.0.19, when there were two
+            // the only backend, which scripts written while there were two may name
             "--backend=llvm" => {}
             _ if let Some(name) = flag.strip_prefix("--backend=") => return Err(removed_backend(name)),
             _ if let Some(name) = flag.strip_prefix("--metadata=") => {

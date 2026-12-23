@@ -115,7 +115,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The LLVM backend is the default (D72, *since 0.0.19*): `oofc build`, `oofc test`, `oofc run` and `poof` translate
   the functions into LLVM IR and compile it with clang (`OOFC_CLANG`), also without `-g`. Programs behave the same
   (output, exit status, panic messages, report and stack bounds; the test suite runs every program with both
-  backends). `--backend=c` still selects the C backend, which is removed in the next version.
+  backends). `--backend=c` still selects the C backend, which is removed in the same version (below).
+- The C backend is removed (D72, *since 0.0.19*): every program is built by the LLVM backend, with the same runtime checks, report
+  and stack bounds; `--backend=c` is an error with a hint, `--backend=llvm` is accepted and changes nothing. clang
+  (`OOFC_CLANG`) now compiles the C parts and the runtime too, and `CC` only links: the stack bounds come from
+  clang's frame sizes and the calls in its optimized IR for every part, whichever compiler links, so every build has
+  them (before, a C compiler without frame reports left every recursion with its stack check). The test suite, the
+  test runs of preconditions and the ThreadSanitizer run build with the LLVM backend.
 - No run-time checks of the `sync` lock discipline (owner decision 2026-12-21, preview): the compiler enforces that
   every access to `sync` storage holds its lock in every mode, so the runtime no longer re-checks it, also not with
   `--hbc=full` (the access checks look only at the views of `lock` blocks, match arms and tasks, and the lock word

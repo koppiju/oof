@@ -24,12 +24,12 @@ path given with `-o <output>`, by default the root file's path without its exten
 `src/main`).
 
 All passes run: parsing, name resolution, type checking, monomorphization, MIR construction, hybrid borrow checking,
-the instrumentation report and C code generation. The generated C code and the runtime are compiled together by the C
-compiler (see [Environment variables](environment.md)).
+the instrumentation report and code generation ([Backend](options.md#backend)). The generated code and the runtime are
+compiled together by clang (see [Environment variables](environment.md)).
 
 ## `oofc check`
 
-Runs the same passes as `build` up to and including the instrumentation report, but generates no C code and writes
+Runs the same passes as `build` up to and including the instrumentation report, but generates no code and writes
 no file. It accepts the options of `build` except `-o` (*since 0.0.6* also `--ownership-repr`: the lowering of the
 ownership checks decides which ownership bookkeeping the report lists). Use it to see the errors and the report
 quickly, e.g. in scripts or before committing.

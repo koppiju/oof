@@ -35,9 +35,9 @@ directory or a parent directory. They take these options:
 - `poof new <path>` refuses a path that exists; `poof init` refuses a directory that already has a `poof.toml` and
   keeps an existing `main.oof` and `.gitignore`. The package name must consist of letters, digits, `_` and `-` and
   start with a letter or `_`.
-- `poof build` writes the executable `target/<mode>/<name>` (and the generated C code next to it, in
-  `<name>.c.d/`: `<name>.c`, and for a large program in `dev` mode further units `<name>.<k>.c` with the shared
-  header `oof_program.h`, see
+- `poof build` writes the executable `target/<mode>/<name>` (and the generated code next to it, in
+  `<name>.c.d/`: the C parts `<name>.c` with the header `oof_program.h` and the LLVM IR `oof_program.ll`, and for a
+  large program in `dev` mode further units `<name>.<k>.c` and modules `oof_program.<k>.ll`, see
   [`OOFC_C_UNITS`](../../compiler-reference/book/environment.html)), and keeps the program's report in
   `target/<mode>/report.json` (the JSON form of `--report=json`). `check` writes no files.
 - After a build, `build`, `run` and `debug` print to stderr what the [`report` setting](poof-toml.md#settings) asks
@@ -45,7 +45,7 @@ directory or a parent directory. They take these options:
   alone on stdout. See [Runtime checks after a build](#runtime-checks-after-a-build).
 - `poof run` builds and then runs the executable with the arguments after `--`; it exits with the program's exit
   code (128 plus the signal number if the program was killed by a signal).
-- `poof debug` (*preview, D245*) builds the project with debug information (in every mode, by the LLVM backend) and
+- `poof debug` (*preview, D245*) builds the project with debug information (in every mode) and
   starts lldb on the executable, or gdb with `--gdb`, with the oof formatters loaded and
   breakpoints on panics and failed runtime checks; type `run` to start the program with the arguments after `--`.
   It exits with the debugger's exit code. See [Debugging](../../compiler-reference/book/debugging.html).
