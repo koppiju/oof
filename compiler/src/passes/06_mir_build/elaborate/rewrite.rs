@@ -367,6 +367,20 @@ impl Rewriter<'_, '_, '_> {
                 }
             }
         }
+        if let TerminatorKind::Return = bb.terminator.kind {
+            stmts.extend(self.receiver_storage_check(bb.terminator.origin));
+        }
         self.out[cur] = Some(BasicBlock { statements: stmts, terminator: bb.terminator });
+    }
+
+    /// At a return of an `@implicit` destructor whose receiver links may point into: the check of the receiver's
+    /// frame storage. The destructor runs on a copy of the destroyed value, whose storage ends with the destructor
+    /// although nothing destroys the copy there (the destruction protocol destroys what is left of the value after
+    /// the destructor returns), so a link into it that is still stored somewhere would dangle.
+    fn receiver_storage_check(&mut self, origin: Origin) -> Option<Statement> {
+        let receiver = Local(1);
+        let destructor = self.cx.tcx.destructor_owners().implicit_destructor_owner(self.owner).is_some();
+        let linked = destructor && self.cx.frame_links.contains_key(&receiver);
+        linked.then(|| self.group_stmt(vec![(Place::local(receiver), Some(PartialMember::Storage))], origin, None))
     }
 }

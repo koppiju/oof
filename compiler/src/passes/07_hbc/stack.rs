@@ -37,6 +37,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use super::summaries::destroyed_values;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
@@ -127,12 +128,8 @@ pub(crate) fn plan(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> StackPlan 
 fn destructions(tcx: &TyCx, body: &Body) -> Vec<(Span, TyId)> {
     let mut out = Vec::new();
     for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
-        let places = match &st.kind {
-            StatementKind::Drop(place) => std::slice::from_ref(place),
-            StatementKind::DestroyGroup { places, .. } => places.as_slice(),
-            _ => continue,
-        };
-        out.extend(places.iter().filter_map(|p| tcx.place_ty_id(&body.locals, p)).map(|ty| (st.origin.span, ty)));
+        let places = destroyed_values(&st.kind);
+        out.extend(places.into_iter().filter_map(|p| tcx.place_ty_id(&body.locals, p)).map(|ty| (st.origin.span, ty)));
     }
     out
 }

@@ -76,7 +76,7 @@ use super::lifetime::{Event, LinkFlow, Tgt, buffer_roots, destruction_roots, own
 use super::{callees_first, sorted_defs};
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Operand, PartialMember, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::utils::timing;
 
@@ -308,11 +308,25 @@ pub(crate) fn destroyed_places(st: &StatementKind) -> Option<(&[Place], bool)> {
     }
 }
 
+/// The places whose values a destruction statement destroys: [`destroyed_places`] without the members that take part
+/// with their storage only (the check of a local's frame before a move out of it, or at the end of an `@implicit`
+/// destructor's receiver), which destroy nothing and run no destructor.
+pub(crate) fn destroyed_values(st: &StatementKind) -> Vec<&Place> {
+    let storage_only = |i: usize| match st {
+        StatementKind::DestroyGroup { partial, .. } => {
+            partial.iter().any(|(k, m)| *k == i && *m == PartialMember::Storage)
+        }
+        _ => false,
+    };
+    let places = destroyed_places(st).map_or(&[][..], |(places, _)| places);
+    places.iter().enumerate().filter(|(i, _)| !storage_only(*i)).map(|(_, p)| p).collect()
+}
+
 /// Whether the statement may run user code: a destruction of a value whose type (or the type of an object it owns)
 /// has a user destructor. Such a destructor is an implicit call: it may write through the links stored in the
 /// destroyed value, to globals, and install owners, like an explicit call.
 pub(crate) fn runs_destructors(rel: &TypeRel, body: &Body, st: &StatementKind) -> bool {
-    let Some((places, _)) = destroyed_places(st) else { return false };
+    let places = destroyed_values(st);
     places.iter().any(|p| rel.place_ty(&body.locals, p).is_none_or(|t| !rel.destructors(t).is_empty()))
 }
 
@@ -322,8 +336,7 @@ pub(crate) fn callees(rel: &TypeRel, body: &Body) -> Vec<Option<DefId>> {
     let mut out = Vec::new();
     for bb in &body.blocks {
         for st in &bb.statements {
-            let Some((places, _)) = destroyed_places(&st.kind) else { continue };
-            for p in places {
+            for p in destroyed_values(&st.kind) {
                 match rel.place_ty(&body.locals, p) {
                     Some(t) => out.extend(rel.destructors(t).into_iter().map(Some)),
                     None => out.push(None),

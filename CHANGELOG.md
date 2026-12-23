@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed (memory safety): an `@implicit` destructor runs on a copy of the destroyed value, and a link into that copy
+  (`self.h.at = some(&self.room)`) that it stored elsewhere dangled once it returned, unchecked even with
+  `--hbc=full`. The end of a destructor that links into `self` is now a lifetime check on the copy (`L`, proven
+  where no such link leaves the destructor; no check count in the test corpus changed).
 - Fixed (memory safety): an `@implicit` destructor that stored a link into storage its receiver owns behind a link
   the receiver holds (`self.h.at = some(&mut *self.r)`, also through a callee) left a dangling link without a
   lifetime check: the destruction that ran it did not see the link, and freed the storage right after. The

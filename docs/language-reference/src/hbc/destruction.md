@@ -123,6 +123,10 @@ entirely by [unpacking](../expr/blocks.md#unpacking) it (`l, t := self`, or `mat
 owns every field and disposes of each itself (also a non-optional linear field), and the destruction finds the
 destroyed value consumed, so nothing is destroyed twice and the destructor does not run again (*since 0.0.6*).
 
+The copy ends when the destructor returns. A link into it (`&self.room`, to a field stored in the value itself) that
+the destructor stores where it outlives the destructor would dangle, so the end of a destructor that links into
+`self` is a lifetime check on the copy, like the end of any variable that links point into (`L`; usually proven).
+
 Unpacking takes the value out of the destruction group while the other destructors of the group still run and may
 follow links into the group. Two rules keep that safe, both without a new runtime check:
 

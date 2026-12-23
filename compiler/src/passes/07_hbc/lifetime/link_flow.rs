@@ -76,7 +76,7 @@ use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::futures::{Futures, Step};
 use crate::passes::hbc::local_map::{ChunkSummaries, LocalMap, SeenChunks};
-use crate::passes::hbc::summaries::{Mix, Returned, Summaries, destroyed_places};
+use crate::passes::hbc::summaries::{Mix, Returned, Summaries, destroyed_values};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
 use crate::passes::resolver::Program;
@@ -1301,8 +1301,7 @@ impl<'r> LinkFlow<'r> {
     /// once the destructor returns: it is labelled with the region of the destroyed place, so that the check of the
     /// destruction sees it.
     fn destructor_effects(&self, s: &mut Pts, st: &StatementKind, ev: &mut dyn FnMut(Event)) {
-        let Some((places, _)) = destroyed_places(st) else { return };
-        for p in places {
+        for p in destroyed_values(st) {
             match self.rel.place_ty(&self.body.locals, p) {
                 Some(ty) => {
                     let targets = self.operand_targets(s, &Operand::Copy(p.clone())).unwrap_or_default();

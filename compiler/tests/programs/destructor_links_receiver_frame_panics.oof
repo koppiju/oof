@@ -1,0 +1,24 @@
+//@ panic: L0001 in Reg::drop failed: the object is destroyed or relocated while links to it still exist
+// The receiver of an `@implicit` destructor is a copy of the destroyed value that ends when the destructor returns.
+// `Reg::drop` stores a link into the copy's `room` field into the caller's `Hold`: the end of the destructor checks
+// the copy (before, nothing did, and `main` read the destructor's dead frame).
+use std.io
+struct Room(i64 id)
+struct Hold(?&Room at)
+struct Reg(&mut Hold h, Room room)
+impl Reg { @implicit pub u0 drop(Self self) { self.h.at = some(&self.room) } }
+u0 build(&mut Hold h) {
+    _reg := Reg(h, Room(7))
+}
+u0 clobber() {
+    a := Room(99)
+    io::println(f"{a.id}")
+}
+u8 main() {
+    mut hs := new [*mut Hold]
+    hs.push(new Hold(none))
+    build(&mut *hs[0])
+    clobber()
+    if some(r) = hs[0].at { io::println(f"{r.id}") }
+    0
+}
