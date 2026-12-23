@@ -1,12 +1,18 @@
 //! The host layer: what an interpreted program sees of the system, in place of the C runtime's ports and liboof's
 //! system abstraction layer (`oofsal_*`, `oofrt_*`, `oofport_*` externs, `externs.rs`).
 //!
-//! Unit 1 offers the console (standard input, output and error), the command-line arguments and the heap of the
-//! port (`oofport_alloc`, ...); text buffers of formatted output live here too. Every other extern of liboof panics
-//! as "not available when interpreting", and a user's own `extern "C"` function as foreign code that cannot run in
-//! the interpreter.
+//! It offers the console (standard input, output and error; the input can come from a buffer, [`Captured`]), the
+//! command-line arguments, the heap of the port (`oofport_alloc`, ...) and text buffers of formatted output
+//! (`externs.rs`), and a deterministic system (`system.rs`): an in-memory file system (`files.rs`), an empty
+//! environment, a virtual clock and seeded random bytes. Every other extern of liboof (processes, the network, the
+//! terminal) panics as "not available when interpreting", and a user's own `extern "C"` function as foreign code
+//! that cannot run in the interpreter.
 
 mod externs;
+pub(crate) mod files;
+mod system;
+
+pub(crate) use self::system::System;
 
 use std::io::Write as _;
 

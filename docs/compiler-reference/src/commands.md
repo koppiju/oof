@@ -93,8 +93,8 @@ message that says so, and exit status 125:
 
 | Message | Meaning |
 |---|---|
-| `error: not yet supported by the interpreter: …` | the program uses something the interpreter lacks yet, such as the error trace of a panic |
-| `` panic: `<name>` is not available when interpreting `` | the program calls a system function of the library the interpreter does not offer (files, time, processes, …); the console and the command-line arguments are available |
+| `error: not yet supported by the interpreter: …` | the program uses something the interpreter lacks yet |
+| `` panic: `<name>` is not available when interpreting `` | the program calls a system function of the library the interpreter does not offer (processes, the network, the terminal, links between files, …) |
 | `panic: foreign code cannot run in the interpreter: …` | the program calls its own `extern "C"` function |
 | `error: undefined behaviour in unsafe code: …` | an access outside of an object or to freed memory (through raw pointers), which a native build would not notice |
 | `error: deadlock: every task waits, and none can go on: …` | the tasks wait for each other (listed with what each waits for); a native run would hang |
@@ -105,6 +105,20 @@ The interpreter keeps the metadata of hybrid borrow checking like a native build
 The lifetime and relocation checks (`L`, `R`) and the access checks (`A`) therefore fail where they fail natively, with
 the same message and site. The ownership check (`O`) is decided by a descent of the moved value, as with
 `--ownership-repr=descent`. Bounds, measures, assumptions, `unreachable` and the checks of arithmetic run as natively.
+
+The interpreted program runs on a system of its own, the same in every run, so its output depends only on its
+arguments and its input (standard input, which the playground gives as a text):
+
+- **Files** live in memory: the directories `/`, `/tmp` and the current directory `/work` exist and are empty at the
+  start; the program can create, read, write, rename and remove files and directories in them. The files of the
+  computer it runs on are out of its reach.
+- **The environment** has no variables.
+- **The clock** is virtual: it advances with every step the program executes (10 ns per step) and by every sleep,
+  which returns at once. The wall clock starts at 2026-01-01 00:00 UTC.
+- **Random bytes** (`std.random`) come from a fixed seed.
+
+Error traces are recorded as natively (`--no-error-traces` turns them off), so the panic of an unhandled error
+lists the same sites and `e.trace()` returns the same lines.
 
 Tasks (`thread::spawn`, the executors of `std.thread`) run in the interpreter too, all on one thread: they take turns
 in a deterministic schedule. A task runs for a slice of steps, or until it waits for another task (`join`) or for a

@@ -14,7 +14,7 @@
 //! (destruction), `intrinsics` (printing, growable arrays, `replace`, `swap`), `format` (the runtime's formatting of
 //! numbers), `cix` (the `cix` intrinsics), `checks` (runtime operations and check failures), `links` (link counts and
 //! roots), `parts` (the parts of values), `scheduler` (tasks and their turns), `tasks` (starting and joining tasks),
-//! `locks` (`lock` blocks), `isolation` (the isolation check).
+//! `locks` (`lock` blocks), `isolation` (the isolation check), `traces` (error traces).
 
 mod arith;
 mod calls;
@@ -32,6 +32,7 @@ mod places;
 mod rvalues;
 mod scheduler;
 mod tasks;
+mod traces;
 
 use std::rc::Rc;
 
@@ -126,6 +127,16 @@ pub struct Machine<'a> {
     pub(crate) executors: Vec<scheduler::Executor>,
     /// the running task gave up its turn in the last step (it waits)
     pub(crate) yielded: bool,
+    /// whether error traces are recorded (`--error-traces`, the default)
+    pub(crate) error_traces: bool,
+    /// the error trace sites recorded so far, by their numbers
+    pub(crate) trace_sites: Vec<traces::TraceSite>,
+    /// the in-memory file system of the run
+    pub(crate) files: super::host::files::FileSystem,
+    /// the clock and random source of the run
+    pub(crate) system: super::host::System,
+    /// the number of every recorded site: its function, its offset and how the error leaves there
+    pub(crate) trace_numbers: FxHashMap<(DefId, usize, u8), u32>,
     frame_layouts: FxHashMap<DefId, Rc<FrameLayout>>,
     limits: Limits,
     /// the command-line arguments, the program's name first
@@ -169,6 +180,11 @@ impl<'a> Machine<'a> {
             scheduler: scheduler::Scheduler::new(config.schedule_seed),
             executors: Vec::new(),
             yielded: false,
+            error_traces: !config.no_error_traces,
+            trace_sites: Vec::new(),
+            trace_numbers: FxHashMap::default(),
+            files: Default::default(),
+            system: Default::default(),
             frame_layouts: FxHashMap::default(),
             limits: config.limits,
             args: config.args.clone(),

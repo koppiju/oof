@@ -1,7 +1,5 @@
 # The programs the interpreter cannot run yet (`tests/interpreter.rs`), with what it lacks; regenerate
 # with `OOF_INTERPRETER_SKIPPED=update cargo test --test interpreter`.
-capabilities_accepted
-# panic: `oofsal_clock` is not available when interpreting
 check_deep_walks
 # error: stopped after 50,000,000 steps: the program may not terminate
 cix_float_memory_atomic
@@ -26,30 +24,6 @@ destructor_facts_raw_ffi_panics
 # panic: foreign code cannot run in the interpreter: `memmove`
 destructor_facts_sync_object_install_panics
 # error: not yet supported by the interpreter: destroying `sync` objects whose parts have destructors (in `main`)
-enum_error_abort
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-enum_error_oof_panic
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-error_destructor_closes_files
-# panic: `oofsal_open` is not available when interpreting
-errors_abort
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-errors_any_type_abort
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-errors_forward_converted
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-errors_oof_panic
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-errors_trace_abort
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-errors_trace_context
-# error: not yet supported by the interpreter: the error trace of a panic (in `main::task#1`)
-errors_trace_enum_sets
-# panic: `oofrt_trace_copy` is not available when interpreting
-errors_trace_raise_sites
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
-errors_trace_rethrow
-# error: not yet supported by the interpreter: the error trace of a panic (in `main`)
 extern_call_keeps_precondition
 # panic: foreign code cannot run in the interpreter: `memset`
 extern_calls_back_through_pointer
@@ -62,40 +36,16 @@ extern_writes_exposed_handle
 # panic: foreign code cannot run in the interpreter: `memset`
 extern_writes_only_exposed_memory
 # panic: foreign code cannot run in the interpreter: `memset`
-float_parse
-# panic: `oofrt_parse_f64` is not available when interpreting
 float_roundtrip
-# panic: `oofrt_parse_f64` is not available when interpreting
-fs_file_clone
-# panic: `oofsal_open` is not available when interpreting
-fs_file_closes_itself
-# panic: `oofsal_open` is not available when interpreting
-fs_file_contents
-# panic: `oofsal_open` is not available when interpreting
-fs_file_write_text_panics
-# panic: `oofsal_open` is not available when interpreting
-fs_open_options_default_read
-# panic: `oofsal_open` is not available when interpreting
-fs_permissions
-# panic: `oofsal_open` is not available when interpreting
-io_bufwriter_finish_error_closes
-# panic: `oofsal_open` is not available when interpreting
+# error: stopped after 50,000,000 steps: the program may not terminate
 io_try_println_write_error
 # panic: foreign code cannot run in the interpreter: `close`
 known_results_extern
 # panic: foreign code cannot run in the interpreter: `abs`
-liboof_capabilities
-# panic: `oofsal_clock` is not available when interpreting
 liboof_core
 # error: not yet supported by the interpreter: the `cix` intrinsic `atomic.cmpxchg` (in `atomic::Atomic[u32]::compare_exchange`)
-liboof_env_time
-# panic: `oofsal_var` is not available when interpreting
 liboof_fs
-# panic: `oofsal_var` is not available when interpreting
-liboof_io_buffered
-# panic: `oofsal_var` is not available when interpreting
-liboof_io_traits
-# panic: `oofsal_var` is not available when interpreting
+# panic: `oofsal_hard_link` is not available when interpreting
 liboof_net_poll
 # panic: `oofsal_net_socket` is not available when interpreting
 liboof_net_tcp
@@ -105,7 +55,7 @@ liboof_net_udp
 liboof_process
 # panic: `oofsal_spawn` is not available when interpreting
 liboof_sal
-# panic: `oofsal_var` is not available when interpreting
+# panic: `oofsal_hard_link` is not available when interpreting
 liboof_sal_net
 # panic: `oofsal_net_socket` is not available when interpreting
 liboof_term
@@ -113,7 +63,7 @@ liboof_term
 link_converted_to_raw_pointer
 # panic: foreign code cannot run in the interpreter: `strlen`
 net_and_dirs_close_themselves
-# panic: `oofsal_open_dir` is not available when interpreting
+# panic: `oofsal_net_socket` is not available when interpreting
 net_poll_wait_retries_interrupted
 # panic: foreign code cannot run in the interpreter: `dlsym`
 noescape_pointer_pairs

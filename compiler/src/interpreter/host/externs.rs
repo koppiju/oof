@@ -13,6 +13,9 @@ impl<'a> Machine<'a> {
     pub(crate) fn call_extern(&mut self, def: DefId, args: &[Val], span: Span) -> Run<Val> {
         let name = self.program.def(def).name.clone();
         let arg = |i: usize| args.get(i).map_or(0, Val::bits);
+        if let Some(result) = self.call_system(&name, &arg) {
+            return result;
+        }
         match name.as_str() {
             "oofrt_text_new" => self.text_new(),
             "oofrt_text_len" => self.text(arg(0)).map(|t| Val::Scalar(t.bytes.len() as u64)),
@@ -34,6 +37,8 @@ impl<'a> Machine<'a> {
             // the queued tasks still run; the interpreter frees nothing
             "oofrt_executor_release" => Ok(Val::Zst),
             "oofrt_cancelled" => Ok(Val::bool(self.cancelled())),
+            "oofrt_trace_copy" => self.trace_copy(arg(0) as u32, Addr(arg(1)), arg(2), Addr(arg(3))),
+            "oofrt_trace_fmt" => self.trace_fmt(arg(0), Addr(arg(1)), arg(2), arg(3) as u8),
             _ if self.is_library(def) => {
                 Err(self.panic_at(&format!("`{name}` is not available when interpreting"), span))
             }

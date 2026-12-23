@@ -305,17 +305,16 @@ impl<'a> Machine<'a> {
                 (self.variant_name(id, true), None, id)
             }
         };
-        if traced && traced_id != 0 {
-            return Err(self.unsupported("the error trace of a panic"));
-        }
+
         let (sep, value) = match &value {
             Some(v) => (": ", String::from_utf8_lossy(&v[..v.len().min(256)]).into_owned()),
             None => ("", String::new()),
         };
         let (file, line, col) = crate::utils::items::location(self.program, self.frame().module, span.lo);
+        let trace = if traced && traced_id != 0 { self.panic_trace(traced_id) } else { String::new() };
         Ok(Stop::Panic(match call {
-            Some(callee) => format!("panic: unhandled error {name} from call to {callee}{sep}{value}\n  at {file}:{line}:{col}\n"),
-            None => format!("panic: error {name}{sep}{value}\n  at {file}:{line}:{col}\n"),
+            Some(callee) => format!("panic: unhandled error {name} from call to {callee}{sep}{value}\n  at {file}:{line}:{col}\n{trace}"),
+            None => format!("panic: error {name}{sep}{value}\n  at {file}:{line}:{col}\n{trace}"),
         }))
     }
 

@@ -47,6 +47,8 @@ pub struct Config {
     pub args: Vec<String>,
     /// the seed of the schedule of the tasks: 0 for round robin, another seed for another interleaving
     pub schedule_seed: u64,
+    /// no error traces are recorded (`--no-error-traces`)
+    pub no_error_traces: bool,
 }
 
 /// How a run ended, with the steps it executed.

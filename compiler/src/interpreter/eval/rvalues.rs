@@ -2,7 +2,7 @@
 //! destination is written, so reading its operands never sees a part of the destination already written.
 
 use super::{Machine, OrFault, PlaceRef, PlaceTy};
-use crate::datastructures::ir::mir::{AggregateKind, Local, Operand, Place, Projection, Rvalue};
+use crate::datastructures::ir::mir::{AggregateKind, ErrorExit, Local, Operand, Place, Projection, Rvalue};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::layout::ScalarTy;
@@ -82,7 +82,7 @@ impl<'a> Machine<'a> {
                 }
             }
             Rvalue::SliceOf { place, lo, hi, checked, .. } => self.slice_of(dty, place, lo, hi.as_ref(), *checked, span)?,
-            Rvalue::Failure(error, _) => return self.failure(d.addr, dty, error),
+            Rvalue::Failure(error, exit) => return self.failure(d.addr, dty, error, *exit),
             Rvalue::Discriminant(p) => self.discriminant(dty, p)?,
         };
         self.write(d.addr, dty, &v)
@@ -265,14 +265,19 @@ impl<'a> Machine<'a> {
     }
 
     /// `dst = failure(error)`: the result `dst` (of type `dty`) of a fallible function fails with `error`.
-    fn failure(&mut self, dst: Addr, dty: TyId, error: &Operand) -> Run<()> {
+    fn failure(&mut self, dst: Addr, dty: TyId, error: &Operand, exit: ErrorExit) -> Run<()> {
         let e = self.operand(error, None)?;
         let err_at = dst.offset_by(self.layouts.member(dty, "err"));
         match self.layouts.cx.carried_error_value(dty) {
             // the error word is the variant id
-            None => self.mem.write_uint(err_at, 4, e.bits()).or_fault(self),
-            // the word is 1, the error value is stored next to it (D228)
+            None => {
+                self.mem.write_uint(err_at, 4, e.bits()).or_fault(self)?;
+                self.trace_exit(exit, e.bits() as u32);
+                Ok(())
+            }
+            // the word is 1, the error value is stored next to it (D228); the trace knows it by its key
             Some(error_ty) => {
+                self.trace_exit(exit, super::traces::TRACE_VALUE);
                 self.mem.write_uint(err_at, 4, 1).or_fault(self)?;
                 if self.layouts.is_zst(error_ty) {
                     return Ok(());

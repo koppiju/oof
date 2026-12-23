@@ -96,7 +96,8 @@ fn interpret(path: &Path, e: &Expected) -> Verdict {
         Err(rejected) => return Verdict::Failed(format!("does not compile: {:?}", rejected.diags.first())),
     };
     let mut host = Captured { stdin: e.stdin.clone().into_bytes(), ..Captured::default() };
-    let config = Config { args: vec![path.display().to_string()], ..Config::default() };
+    let args = vec![path.display().to_string()];
+    let config = Config { args, no_error_traces: e.options.no_error_traces, ..Config::default() };
     let outcome = interpreter::run(&checked, &config, &mut host);
     if let Err(stop) = &outcome.result {
         host.stderr.extend_from_slice(stop.message().as_bytes());

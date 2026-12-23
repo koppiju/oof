@@ -88,6 +88,8 @@ pub(crate) struct Task<'a> {
     pub(crate) tls: FxHashMap<DefId, Addr>,
     /// whether the task has run its first step (its `@tls` globals are initialized then)
     pub(crate) begun: bool,
+    /// the error trace of the task
+    pub(crate) trace: super::traces::Trace,
 }
 
 /// The key of a lock in the lock order (`oofrt_lock_key`): the level, then the root's address.
@@ -159,6 +161,7 @@ impl<'a> Task<'a> {
             executor: None,
             tls: FxHashMap::default(),
             begun: false,
+            trace: super::traces::Trace::default(),
         }
     }
 

@@ -944,7 +944,8 @@ fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64) -> i32 {
     // the playground (the WebAssembly build) must stop a runaway program; on the command line, Ctrl-C does
     let limits = crate::interpreter::Limits::default();
     let limits = if cfg!(target_os = "wasi") { limits } else { limits.unlimited_steps() };
-    let config = crate::interpreter::Config { limits, args, schedule_seed };
+    let no_error_traces = job.options.no_error_traces;
+    let config = crate::interpreter::Config { limits, args, schedule_seed, no_error_traces };
     let mut console = crate::interpreter::Console::default();
     let outcome = crate::interpreter::run(&checked, &config, &mut console);
     if let Err(stop) = &outcome.result {
