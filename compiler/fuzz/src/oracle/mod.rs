@@ -35,12 +35,16 @@ pub struct Config {
     pub pins: bool,
     /// whether the optimized analysis infers object invariants (the compiler's default)
     pub invariants: bool,
+    /// whether slots stay known to be `none` across the writes and calls that cannot reach them by type (the
+    /// compiler's default)
+    pub empty_slots: bool,
 }
 
 impl Config {
     /// The configuration with the metadata of roots in the table (the default of the compiler).
     const fn table(hbc: HbcMode, repr: OwnershipRepr) -> Config {
-        Config { hbc, repr, metadata: Metadata::Table, fusion: true, mirrors: MirrorTier::Walk, pins: true, invariants: true }
+        let (fusion, pins, empty_slots, invariants) = (true, true, true, true);
+        Config { hbc, repr, metadata: Metadata::Table, fusion, mirrors: MirrorTier::Walk, pins, empty_slots, invariants }
     }
 
     /// The configuration with ownership parents and the metadata of roots in headers.
@@ -65,6 +69,12 @@ impl Config {
         Config { invariants: false, ..Config::table(HbcMode::Optimized, OwnershipRepr::Parent) }
     }
 
+    /// The optimized configuration in which every write through a link and every call ends what is known about
+    /// `none` slots (`--no-empty-slots`).
+    const fn forgetful() -> Config {
+        Config { empty_slots: false, ..Config::table(HbcMode::Optimized, OwnershipRepr::Parent) }
+    }
+
     /// The configuration with ownership parents, the table and the mirror tier `mirrors`.
     const fn mirrors(hbc: HbcMode, mirrors: MirrorTier) -> Config {
         Config { mirrors, ..Config::table(hbc, OwnershipRepr::Parent) }
@@ -72,7 +82,7 @@ impl Config {
 }
 
 /// Every configuration, the full instrumentation first.
-pub const CONFIGS: [Config; 14] = [
+pub const CONFIGS: [Config; 15] = [
     Config::table(HbcMode::Full, OwnershipRepr::Parent),
     Config::table(HbcMode::Full, OwnershipRepr::Label),
     Config::table(HbcMode::Full, OwnershipRepr::Descent),
@@ -86,6 +96,7 @@ pub const CONFIGS: [Config; 14] = [
     Config::unfused(),
     Config::mirrors(HbcMode::Optimized, MirrorTier::Off),
     Config::unpinned(HbcMode::Optimized),
+    Config::forgetful(),
     Config::without_invariants(),
 ];
 
@@ -100,8 +111,9 @@ impl fmt::Display for Config {
             MirrorTier::Walk => "",
         };
         let pins = if self.pins { "" } else { "/unpinned" };
+        let empty_slots = if self.empty_slots { "" } else { "/forgetful" };
         let invariants = if self.invariants { "" } else { "/no-invariants" };
-        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}{pins}{invariants}")
+        write!(f, "{hbc}/{repr}{metadata}{fusion}{mirrors}{pins}{empty_slots}{invariants}")
     }
 }
 
@@ -344,6 +356,7 @@ pub fn judge(outcomes: &[(Config, Outcome)]) -> Verdict {
         ];
         if hbc == HbcMode::Optimized {
             others.push((Config::unfused(), "fusion-divergence"));
+            others.push((Config::forgetful(), "empty-slots-divergence"));
         }
         for (other, kind) in others {
             if let (Some(Outcome::Ran(p)), Some(Outcome::Ran(o))) = (outcome(parent), outcome(other))

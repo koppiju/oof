@@ -1,0 +1,31 @@
+//@ panic: L0002 in store failed: the object is destroyed or relocated while links to it still exist
+// A slot found through a link is known to be `none` only until a write that may reach it. Here the same shelf is
+// passed under two names: the store through `same` fills the head that the test through `s` found empty, and
+// `k` links to the new node, so the store through `s` destroys a linked object.
+use std.io
+
+struct Node(i64 v, ?*mut Node next)
+
+struct Shelf(?*mut Node head, i64 len)
+
+struct Keep(?&Node l)
+
+u0 store(&mut Shelf s, &mut Shelf same, &mut Keep k) {
+    if some(_h) = &s.head { return }
+    same.len += 1
+    same.head = some(new Node(9, none))
+    if some(c) = &same.head { k.l = some(&*c) }
+    s.head = some(new Node(2, none))
+}
+
+i64 peek(&Keep k) {
+    if some(c) = k.l { c.v } else { 0 }
+}
+
+u8 main() {
+    mut k := Keep(none)
+    mut x := Shelf(none, 0)
+    store(&mut x, &mut x, &mut k)
+    io::println(peek(&k) + x.len)
+    0
+}

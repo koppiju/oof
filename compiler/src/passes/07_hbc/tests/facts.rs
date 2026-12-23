@@ -200,15 +200,14 @@ fn tree(left: &str, before: &str) -> String {
 
 /// The number of residual lifetime checks of overwrites in `build` whose description names `field`.
 fn overwrite_checks_in_build(src: &str, field: &str) -> usize {
-    overwrite_checks(src, "build", field)
+    overwrite_checks(&run(src), "build", field)
 }
 
-/// The number of residual lifetime checks of overwrites in the function `def` whose description names `field`.
-fn overwrite_checks(src: &str, def: &str, field: &str) -> usize {
-    let o = run(src);
-    let item = o.def(def);
+/// The number of residual lifetime checks of overwrites in the function `f` whose description names `field`.
+fn overwrite_checks(o: &Out, f: &str, field: &str) -> usize {
+    let f = o.def(f);
     let overwrite = |e: &&crate::datastructures::instrumentation::Classified| {
-        e.info.id.item == item
+        e.info.id.item == f
             && e.info.id.kind == RtKind::LifetimeCheck
             && e.info.description.contains(&format!("overwriting `{field}`"))
     };
@@ -284,6 +283,146 @@ fn fields_of_an_object_returned_new_are_none() {
     assert!(overwrites_checked(&recursive_tree("same(leaf(d))")) > 0);
 }
 
+/// A tree with parent links and a box holding one (stored links keep the lifetime checks of overwrites), with
+/// callees that write: only `Node.parent` through a link (`adopt`), `Node.left` through a link (`graft`), `Node.left`
+/// and `Shelf.head` of objects they own (`grown`, `shelved`), a whole slot through a link (`refill`), a slot holding
+/// an owner (`swap_in`), one that calls through a function pointer (`hidden`: `adopt` or `cut`), and a foreign
+/// function (`tick`, also called by `via`), `replace` (`replacing`), and one that replaces the owner in a variable
+/// (`swap_shelf`).
+const SLOTS: &str = "struct Node(i32 v, ?*mut Node left, ?*mut Node right, ?&mut Node parent)\n\
+                     extern \"C\" {\n i64 tick()\n}\n\
+                     u0 cut(&mut Node n) { n.left = none }\n\
+                     u0 via() { discard unsafe tick() }\n\
+                     u0 replacing(&mut Node n, *mut Node c) { discard replace(&mut n.left, some(c)) }\n\
+                     u0 swap_shelf(&mut *mut Shelf slot, *mut Shelf c) { *slot = c }\n\
+                     struct Shelf(?*mut Node head, ?&mut Node last)\n\
+                     struct Case(i32 k, Shelf inner)\n\
+                     *mut Node leaf(i32 v) { new Node(v, none, none, none) }\n\
+                     u0 adopt(&mut Node n) { mut ?&mut Node c = n.left\n if some(cc) = &mut c { cc.parent = some(n) } }\n\
+                     u0 graft(&mut Node n, *mut Node c) { n.left = some(c) }\n\
+                     *mut Node grown(*mut Node c) { mut m := leaf(0)\n m.left = some(c)\n m }\n\
+                     u0 shelved(*mut Node c) { mut s := new Shelf(none, none)\n s.head = some(c) }\n\
+                     u0 refill(&mut ?*mut Node slot, *mut Node c) { *slot = some(c) }\n\
+                     u0 swap_in(&mut *mut Node slot, *mut Node c) { *slot = c }\n\
+                     u0 hidden(&mut Node n, fn u0 (&mut Node) f) { f(n) }\n";
+
+/// `put` returning early unless the `left` child of the node it owns is `none`, running `before`, and storing a
+/// new child there; `main` passes a node that `far` links to (a link into the nodes exists, so destroying a child
+/// would be checked).
+fn owned_slot(before: &str) -> String {
+    format!(
+        "{SLOTS}*mut Node put(mut *mut Node n, &mut Node far, &mut ?*mut Node slot) {{ \
+         if some(_c) = &n.left {{ return n }}\n {before}\n n.left = some(leaf(1))\n n }}\n\
+         u8 main() {{ mut far := leaf(7)\n mut ?*mut Node spare = none\n mut root := leaf(2)\n \
+         far.parent = some(&mut *root)\n mut hooks := [adopt, cut]\n mut r := put(root, &mut *far, &mut spare)\n \
+         hidden(&mut *r, hooks[0])\n far.parent = none\n 0 }}"
+    )
+}
+
+/// `put` testing that the head of a shelf it is given by link is `none`, running `before`, and storing a node there;
+/// `main` may link to the node at the head.
+fn linked_slot(before: &str) -> String {
+    format!(
+        "{SLOTS}u0 put(&mut Shelf s, &mut Shelf t, &mut Node far, &mut ?*mut Node slot, &mut Case case) {{ \
+         if some(_h) = &s.head {{ return }}\n {before}\n s.head = some(leaf(1)) }}\n\
+         u8 main() {{ mut far := leaf(7)\n mut ?*mut Node spare = none\n mut s := Shelf(none, none)\n \
+         mut t := Shelf(none, none)\n mut case := Case(0, Shelf(none, none))\n \
+         if unsafe tick() > 0 {{ s.head = some(leaf(5)) }}\n if some(x) = &mut s.head {{ s.last = some(&mut *x) }}\n \
+         put(&mut s, &mut t, &mut *far, &mut spare, &mut case)\n s.last = none\n 0 }}"
+    )
+}
+
+/// The residual checks of the store in `put`, with the type rule and without it.
+fn slot_checks(src: &str, field: &str) -> (usize, usize) {
+    let without = super::super::Settings { empty_slots: false, ..HbcMode::Optimized.into() };
+    (overwrite_checks(&run(src), "put", field), overwrite_checks(&run_with(src, without), "put", field))
+}
+
+/// A slot of an object the function owns stays `none` across the writes and calls that cannot reach it by type:
+/// writes to other fields and other types, callees that write other fields through links, and callees that write
+/// the same field in objects they own themselves (ownership is unique).
+#[test]
+fn a_none_slot_of_an_owned_object_survives_what_cannot_write_it() {
+    for before in [
+        "far.parent = none",
+        "far.right = none",
+        "adopt(&mut *n)",
+        "adopt(far)",
+        "mut g := grown(leaf(3))\n g.v = 1",
+        "shelved(leaf(3))",
+        "far.v = 3\n far.right = some(leaf(3))",
+    ] {
+        assert_eq!(slot_checks(&owned_slot(before), "n.left"), (0, 1), "{before}");
+    }
+}
+
+/// It does not survive a write that may reach it: the same field through a link (which may point to the object) or
+/// a link to a slot of its type, a callee doing so (also as one of the targets of a function pointer), a foreign
+/// function, or a callee that can replace the owner in the variable.
+#[test]
+fn a_none_slot_of_an_owned_object_ends_at_what_may_write_it() {
+    for before in [
+        "far.left = some(leaf(3))",
+        "graft(far, leaf(3))",
+        "graft(&mut *n, leaf(3))",
+        "replacing(far, leaf(3))",
+        "*slot = some(leaf(3))",
+        "refill(slot, leaf(3))",
+        "hidden(far, adopt)",
+        "discard unsafe tick()",
+        "via()",
+        "swap_in(&mut n, leaf(3))",
+        "n = grown(n)",
+    ] {
+        assert_eq!(slot_checks(&owned_slot(before), "n.left").0, 1, "{before}");
+    }
+}
+
+/// The object a variable owns is that object only while the variable holds its owner: a callee given a link to the
+/// variable can put another owner there. (No field of a `Shelf` can hold an owner of a `Shelf`, so only the frame
+/// slot of `sh` tells that the callee's write matters.)
+#[test]
+fn a_none_slot_of_an_owned_object_ends_when_the_owner_may_be_replaced() {
+    let shelf = |before: &str| {
+        format!(
+            "{SLOTS}*mut Shelf put(mut *mut Shelf sh, *mut Shelf other, &mut Node far) {{ \
+             if some(_h) = &sh.head {{ return sh }}\n {before}\n sh.head = some(leaf(1))\n sh }}\n\
+             u8 main() {{ mut far := leaf(7)\n mut s := new Shelf(none, none)\n \
+             if unsafe tick() > 0 {{ s.head = some(leaf(5)) }}\n if some(x) = &mut s.head {{ s.last = some(&mut *x) }}\n \
+             mut r := put(s, new Shelf(some(leaf(4)), none), &mut *far)\n r.last = none\n 0 }}"
+        )
+    };
+    assert_eq!(slot_checks(&shelf("adopt(far)"), "sh.head"), (0, 1));
+    assert_eq!(slot_checks(&shelf("swap_shelf(&mut sh, other)"), "sh.head").0, 1);
+}
+
+/// A slot found through a link stays `none` across writes to other fields of its object and to other types, and
+/// across callees that write neither.
+#[test]
+fn a_none_slot_behind_a_link_survives_what_cannot_write_it() {
+    for before in ["far.parent = none", "s.last = none", "t.last = none", "adopt(far)", "mut g := grown(leaf(3))\n g.v = 1"] {
+        assert_eq!(slot_checks(&linked_slot(before), "s.head"), (0, 1), "{before}");
+    }
+}
+
+/// It ends at a write of the same field through another link, of a value that may contain it, through a link to
+/// a slot of its type, and at a callee that writes the field in an object it owns: the link may point into an object
+/// that other code owns.
+#[test]
+fn a_none_slot_behind_a_link_ends_at_what_may_write_it() {
+    for before in [
+        "t.head = some(leaf(3))",
+        "case.inner = Shelf(none, none)",
+        "*slot = some(leaf(3))",
+        "refill(slot, leaf(3))",
+        "shelved(leaf(3))",
+        "discard unsafe tick()",
+        "via()",
+    ] {
+        assert_eq!(slot_checks(&linked_slot(before), "s.head").0, 1, "{before}");
+    }
+}
+
 /// `main` testing `x.f` through the link `p` and, if it is empty, running `write` and storing a new leaf through
 /// `p`; the leaf in `x.f` before the store may be linked from the object `h` owns, which `peek` reads afterwards.
 fn store_through_link(write: &str) -> String {
@@ -301,8 +440,8 @@ fn store_through_link(write: &str) -> String {
 /// was left unchecked, and the program read the destroyed leaf).
 #[test]
 fn a_write_to_a_linked_variable_ends_the_none_facts_behind_links() {
-    assert_eq!(overwrite_checks(&store_through_link(""), "main", "p.f"), 0, "nothing fills `x.f` before the store");
+    assert_eq!(overwrite_checks(&run(&store_through_link("")), "main", "p.f"), 0, "nothing fills `x.f` before the store");
     for write in ["x.f = some(new Leaf(1))", "x = S(some(new Leaf(1)))"] {
-        assert_eq!(overwrite_checks(&store_through_link(write), "main", "p.f"), 1, "{write}");
+        assert_eq!(overwrite_checks(&run(&store_through_link(write)), "main", "p.f"), 1, "{write}");
     }
 }

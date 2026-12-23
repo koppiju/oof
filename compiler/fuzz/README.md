@@ -17,7 +17,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 |---|---|
 | `--seed S` | seed of the first program; program `i` of the campaign uses seed `S + i` (default 1) |
 | `--count N` | number of programs (default 100) |
-| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (13 compilations + 13 runs) |
+| `--jobs J` | parallel jobs (default 4); each job runs one program at a time (15 compilations + 15 runs) |
 | `--statements N` | approximate maximum number of statements per program (default 36) |
 | `--context-weight W` | weight of context blocks among the statements (default 5; e.g. 20 for a campaign on contexts) |
 | `--sequential` | no `lock` blocks and no shared-mutable variables among the statements; with `--context-weight 0` the programs are sequential, so that analyses that are off in programs with threads or locks (the object invariants) see every program |
@@ -50,11 +50,11 @@ generator), every violation signature with the seeds that showed it, and the sav
 
 ## Oracle
 
-Every program is compiled in thirteen configurations — `--hbc=full` and `--hbc=optimized`, each with
+Every program is compiled in fifteen configurations — `--hbc=full` and `--hbc=optimized`, each with
 `--ownership-repr=parent`, with `--ownership-repr=label`, with `--ownership-repr=descent` (the default), with `--ownership-repr=parent --metadata=header` (the
 metadata of roots in headers instead of the table of the runtime), with `--ownership-repr=parent
 --mirror-tier=off` (no ownership walk along mirrored back links) and with `--no-pins` (no pinned windows), and
-`--hbc=optimized --no-count-fusion` — with
+`--hbc=optimized --no-count-fusion`, `--hbc=optimized --no-empty-slots` and `--hbc=optimized --no-object-invariants` — with
 `OOFC_CFLAGS="-fsanitize=address,undefined ..."`,
 and run with `ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=1` (on macOS without `detect_leaks`: there is
 no LeakSanitizer there, so leaks are not found). The compiler itself runs in a child
@@ -73,6 +73,7 @@ A program violates the guarantee if
 | `metadata-divergence` | the program behaves differently with the metadata of roots in the table and in headers |
 | `fusion-divergence` | the optimized program behaves differently with and without count fusion |
 | `mirror-divergence` | the program behaves differently with and without the ownership walk along mirrored back links |
+| `empty-slots-divergence` | the optimized program behaves differently when every write through a link and every call ends what is known about `none` slots (`--no-empty-slots`) |
 | `pin-divergence` | the program behaves differently with and without pinned windows (`--no-pins`) |
 | `spurious-refutation` | the optimized analysis rejects the program (`check ... always fails`, or an access that conflicts with a running context), but the full instrumentation runs the refuted statement without failing (confirmed by re-running with a marker printed before it; a refuted check that may lie in a `catch` fallback, or after a possible early exit from its block, is not confirmed this way and not reported) |
 | `optimized-only-rejection`, `full-only-rejection` | the modes disagree on whether the program is valid for another reason |
