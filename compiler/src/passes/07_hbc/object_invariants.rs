@@ -116,7 +116,9 @@
 //! parameters and the result reach, and what may outlive any frame (globals, other threads, raw pointers, code the
 //! compiler does not see: [`scan::escaping`]); every type they mention is closed under ownership, so a link stored
 //! anywhere below them has a link type they mention, and its target type says which root types it may point into
-//! (`TypeRel::containers`). The heap objects destroyed must also be of types no value from outside mentions: they
+//! (`TypeRel::containers`; for a slice, the roots that hold an array of its element type, since safe code views
+//! only arrays as slices, unless the program may forge one behind a raw pointer, a raw pointer to an array included,
+//! or in foreign code). The heap objects destroyed must also be of types no value from outside mentions: they
 //! were made in this frame, not handed in (by a parameter, from a global) with links to them left behind. Every
 //! other holder of a link is destroyed with the group or is a variable of the frame that holds no object any more
 //! and is not read again. A function that starts a task is left out (the task may link into its variables until

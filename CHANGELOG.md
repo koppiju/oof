@@ -238,6 +238,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   checks and zero counting operations, and the LRU cache benchmark loses its check at the end of `main` (corpus:
   68 lifetime checks and 53 counting operations fewer). A function that receives a value that can link into the
   structure, or that starts a task, keeps the check.
+- Slices reach arrays only (preview): a destruction at the end of a function whose parameter is a slice, such as
+  `[]char src`, is no longer kept for objects that hold a `char` in a field of their own, since a slice is always
+  made of an array; arrays of `char` in the destroyed objects still keep the check. The tiny Lisp interpreter of the
+  tests (`user_interp`) is at zero lifetime checks and zero counting operations (it had 1 and 13). A parameter that
+  is a link or a slice and ends after the destroyed values no longer hides the end of the function either.
 - Sums kept through updates (*since 0.2.8, preview*): `x += e` and `x -= e` (by a constant or by a value the update
   leaves unchanged) keep the equations about sums and differences of the old `x`, restated for the new one (Hoare's
   assignment rule), through joins and loops. The textbook invariants `while left > 0 ensure issued + left == count {

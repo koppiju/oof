@@ -2,10 +2,10 @@
 //! "Frame exits").
 //!
 //! At an exit of a function, the last destruction group destroys every value the function's variables still own,
-//! and nothing but the ends of storage and the `return` follow it. Outside the frame are the values its parameters
+//! and nothing but the ends of storage, the ends of parameters that are links or slices, and the `return` follow it. Outside the frame are the values its parameters
 //! and its result reach and what may outlive any frame ([`scan::escaping`]: globals, other threads, raw pointers,
-//! code the compiler does not see), with every type they mention. If no link or raw pointer type among them may
-//! point into a type of the destroyed values, and no heap object destroyed is of a type they mention (so it was
+//! code the compiler does not see), with every type they mention. If no link, slice or raw pointer type among them
+//! may point into a type of the destroyed values (a slice only into arrays of its element type: [`Targets`]), and no heap object destroyed is of a type they mention (so it was
 //! made in this frame, not handed in with links to it left behind), then every link into the destroyed objects is
 //! held by the group itself or by a variable of the frame that is not read again: the check cannot fail.
 
@@ -33,7 +33,7 @@ pub(super) fn prove(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<(Inst
     let exits: Vec<(DefId, Exits)> = super::super::sorted_defs(bodies)
         .into_iter()
         .filter(|d| !starts(&bodies[d]))
-        .map(|d| (d, exits(&bodies[&d])))
+        .map(|d| (d, exits(rel, &bodies[&d])))
         .filter(|(_, e)| !e.is_empty())
         .collect();
     if exits.is_empty() {
@@ -43,6 +43,7 @@ pub(super) fn prove(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<(Inst
     if escaping.all {
         return Vec::new();
     }
+    let targets = Targets::new(rel, bodies);
     let mut out = Vec::new();
     for (d, checks) in exits {
         let body = &bodies[&d];
@@ -50,7 +51,7 @@ pub(super) fn prove(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<(Inst
         for decl in &body.locals[..=body.arg_count] {
             outside.extend(scan::mentioned_types(rel, decl.ty));
         }
-        let into = linked(rel, &outside);
+        let into = targets.linked(&outside);
         if into.all {
             continue;
         }
@@ -60,28 +61,111 @@ pub(super) fn prove(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<(Inst
     out
 }
 
-/// The root types of the storage that a link or a raw pointer of one of the types `types` (closed under
-/// [`scan::mentioned_types`]) may point into. (A raw pointer may become a link again in unsafe code.)
-fn linked(rel: &TypeRel, types: &BTreeSet<TyId>) -> TySet {
-    let target = |t: &TyId| match rel.kind(*t) {
-        TyKind::Raw { target, .. } => Some(*target),
-        _ => super::link_target(rel, *t),
-    };
-    let mut out = TySet::default();
-    for t in types.iter().filter_map(target) {
-        let into = rel.containers(t);
-        out.all |= into.all;
-        out.set.extend(into.set);
+/// What the links, slices and raw pointers of a program may point into.
+struct Targets<'r, 'a> {
+    rel: &'r TypeRel<'a>,
+    /// the element types of the slices that code the type rules do not govern may have made (by reinterpreting
+    /// memory behind a raw pointer, or in code the compiler does not see): the element types of the slices, arrays
+    /// and growable arrays those values mention. Such a slice may point anywhere an element is stored ([`Self::punned`]).
+    forged: BTreeSet<TyId>,
+    /// the root types a forged slice may point into besides those holding its element type: those holding a type
+    /// whose storage unsafe code reinterprets ([`scan::punned_types`], e.g. a `u32` field viewed as `[u8; 4]`)
+    punned: TySet,
+    /// for every element type, the array and growable-array types of it
+    sequences: FxHashMap<TyId, Vec<TyId>>,
+}
+
+impl<'r, 'a> Targets<'r, 'a> {
+    fn new(rel: &'r TypeRel<'a>, bodies: &FxHashMap<DefId, Body>) -> Self {
+        // (a raw pointer to an array or a growable array of `e` is enough: unsafe code views it as a slice; with a
+        // cast between raw pointer types the array may lie over single `e` values, `&v.x as #f32 as #[f32; 3]`)
+        let forged: BTreeSet<TyId> = scan::unchecked_values(rel, bodies)
+            .into_iter()
+            .filter_map(|t| match rel.kind(t) {
+                TyKind::Array { elem, .. } | TyKind::Buffer(elem) => Some(*elem),
+                _ => slice_elem(rel, t),
+            })
+            .collect();
+        let mut punned = TySet::default();
+        for t in scan::punned_types(rel, bodies) {
+            punned.extend(&rel.containers(t));
+        }
+        let mut sequences: FxHashMap<TyId, Vec<TyId>> = FxHashMap::default();
+        for t in (0..rel.tcx.typed.types.len()).map(|i| TyId(i as u32)) {
+            if let TyKind::Array { elem, .. } | TyKind::Buffer(elem) = rel.kind(t) {
+                sequences.entry(*elem).or_default().push(t);
+            }
+        }
+        Targets { rel, forged, punned, sequences }
     }
-    out
+
+    /// The root types of the storage that a link, a slice or a raw pointer of one of the types `types` (closed
+    /// under [`scan::mentioned_types`]) may point into. (A raw pointer may become a link again in unsafe code.)
+    fn linked(&self, types: &BTreeSet<TyId>) -> TySet {
+        let rel = self.rel;
+        let mut out = TySet::default();
+        for t in types {
+            let into = match (rel.kind(*t), slice_elem(rel, *t)) {
+                (TyKind::Raw { target, .. }, _) => rel.containers(*target),
+                (_, Some(elem)) => self.sequences_of(elem),
+                _ => match super::link_target(rel, *t) {
+                    Some(target) => rel.containers(target),
+                    None => continue,
+                },
+            };
+            out.extend(&into);
+        }
+        out
+    }
+
+    /// The root types of the storage a slice of `elem` may point into. Safe code makes a slice only of a sequence
+    /// of elements: the elements of a growable array (a buffer, whose root type is the array type `[elem]`), of a
+    /// fixed array `[elem; N]` stored inline in some root, of another slice, or of a string literal (static
+    /// storage, never destroyed). A single value of type `elem` is never viewed as a slice, so the roots that hold
+    /// `elem` only outside arrays are not among them — unless a slice of `elem` may be forged ([`Self::forged`]).
+    fn sequences_of(&self, elem: TyId) -> TySet {
+        let rel = self.rel;
+        if matches!(rel.kind(elem), TyKind::Param { .. }) {
+            return rel.containers(elem);
+        }
+        if self.forged.contains(&elem) {
+            let mut out = rel.containers(elem);
+            out.extend(&self.punned);
+            return out;
+        }
+        let mut out = TySet::default();
+        for &t in self.sequences.get(&elem).into_iter().flatten() {
+            out.extend(&rel.containers(t));
+            if matches!(rel.kind(t), TyKind::Buffer(_)) {
+                out.set.insert(t);
+            }
+        }
+        out
+    }
+}
+
+/// The element type of the slice type `t` (also inside optionals and results, like [`super::link_target`]).
+fn slice_elem(rel: &TypeRel, t: TyId) -> Option<TyId> {
+    match rel.kind(t) {
+        TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => slice_elem(rel, *inner),
+        TyKind::Slice { elem, .. } => Some(*elem),
+        _ => None,
+    }
 }
 
 /// The destruction checks at the exits of `body`, with the places they destroy: a group without partial members
-/// followed by nothing but the ends of storage and the `return`.
-fn exits(body: &Body) -> Exits<'_> {
+/// followed by nothing but the ends of storage, the ends of parameters that are links or slices ([`ended_link_parameters`])
+/// and the `return`.
+fn exits<'b>(rel: &TypeRel, body: &'b Body) -> Exits<'b> {
     let mut out = Vec::new();
     for bb in body.blocks.iter().filter(|bb| matches!(bb.terminator.kind, TerminatorKind::Return)) {
-        let mut rest = bb.statements.iter().rev().skip_while(|st| matches!(st.kind, StatementKind::StorageDead(_)));
+        let mut rest = bb.statements.iter().rev().skip_while(|st| match &st.kind {
+            StatementKind::StorageDead(_) => true,
+            StatementKind::DestroyGroup { places, partial, check: None } => {
+                partial.is_empty() && ended_link_parameters(rel, body, places)
+            }
+            _ => false,
+        });
         if let Some(StatementKind::DestroyGroup { places, partial, check: Some(id) }) = rest.next().map(|st| &st.kind)
             && partial.is_empty()
         {
@@ -89,6 +173,15 @@ fn exits(body: &Body) -> Exits<'_> {
         }
     }
     out
+}
+
+/// Whether `places` are parameters that hold links or slices: ending them runs no code and reads nothing but the
+/// storage they point into, which lies outside the destroyed values (their types are among those outside the frame,
+/// [`Frame::closed`]).
+fn ended_link_parameters(rel: &TypeRel, body: &Body, places: &[Place]) -> bool {
+    places.iter().all(|p| {
+        p.whole_local().is_some_and(|l| (1..=body.arg_count).contains(&(l.0 as usize)) && rel.is_linkish(body.local(l).ty))
+    })
 }
 
 /// What lies outside the frame of a function: the types its parameters and result mention, with those of

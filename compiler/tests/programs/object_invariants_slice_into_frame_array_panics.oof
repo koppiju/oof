@@ -1,0 +1,27 @@
+//@ panic: runtime check L0001 in build failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: a function builds rooms that hold letters in a field of their own and in a fixed array, and hands a
+// slice of one room's array out through its parameter. A slice points into arrays only, so the single fields are
+// out of its reach, but the arrays are not: the destruction of the rooms at the exit keeps its check, which fails.
+use std.io
+
+struct Room(char id, [char; 2] pair, ?&mut Room next)
+struct Text(?[]char s)
+
+u0 connect(&mut Room a, &mut Room b) {
+    a.next = some(b)
+}
+
+u0 build([]char name, &mut Text t) {
+    mut rooms := new [*mut Room]
+    for i in 0..3 { rooms.push(new Room(name[i], [name[i], 'x'], none)) }
+    connect(&mut *rooms[0], &mut *rooms[1])
+    connect(&mut *rooms[1], &mut *rooms[2])
+    t.s = some(&rooms[1].pair)
+}
+
+u8 main() {
+    mut t := Text(none)
+    build("abc", &mut t)
+    if some(s) = t.s { io::println(f"{s.len}") }
+    0
+}

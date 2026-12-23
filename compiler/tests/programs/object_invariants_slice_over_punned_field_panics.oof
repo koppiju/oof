@@ -1,0 +1,48 @@
+//@ panic: runtime check L0001 in walk failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: unsafe code views the `u32` field of a room as bytes (`#u32 as #[u8; 4]`) and stores a slice of them in
+// an out-parameter. The rooms hold no `u8`, but the cast between raw pointer types lets slices of `u8` reach the
+// storage of a `u32`: the destruction of the rooms at the exit keeps its check, which fails.
+use std.io
+
+struct Item(i64 w)
+struct Room(char id, u32 magic, ?&mut Room north, ?&mut Room south, [*Item] items)
+struct Player(&mut Room here, [*Item] bag)
+struct Text(?[]u8 s)
+
+u0 connect(&mut Room a, &mut Room b) {
+    a.north = some(b)
+    b.south = some(a)
+}
+
+impl Player {
+    u0 mut.go() {
+        if some(n) = this.here.north { this.here = n }
+    }
+    u0 mut.take() {
+        if some(it) = this.here.items.pop() { this.bag.push(it) }
+    }
+    u0 mut.put() {
+        if some(it) = this.bag.pop() { this.here.items.push(it) }
+    }
+}
+
+u0 walk(usize n, &mut Text t) {
+    mut rooms := new [*mut Room]
+    for _ in 0..n { rooms.push(new Room('q', 7, none, none, new [*Item])) }
+    rooms[0].items.push(new Item(3))
+    for i in 1..rooms.len { connect(&mut *rooms[i - 1], &mut *rooms[i]) }
+    mut p := Player(&mut *rooms[0], new [*Item])
+    p.take()
+    p.go()
+    p.put()
+    io::println(f"{p.here.id} {p.here.items.len} {rooms[0].items.len}")
+    q := &rooms[1].magic as #u32 as #[u8; 4]
+    unsafe { t.s = some((*q)[..]) }
+}
+
+u8 main() {
+    mut t := Text(none)
+    walk(5, &mut t)
+    if some(s) = t.s { io::println(f"{s.len} {s[0]}") }
+    0
+}

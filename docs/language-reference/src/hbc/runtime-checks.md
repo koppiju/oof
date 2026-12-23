@@ -628,7 +628,12 @@ frame can hold a link into what it destroys. Outside are the values the paramete
 values other threads may reach, raw pointers and calls of foreign code, together with every type they mention; if
 none of their link types may point into a type of the destroyed values, and no destroyed object is of a type they
 mention (so it was made by the function and not handed in, with links to it left behind), every link into them is
-held by the values destroyed with them. The rooms of a text adventure, linked to each other and to the player, kept in a growable
+held by the values destroyed with them. A slice points into arrays only (a slice is always made of an array, a growable array, another
+slice or a text literal), so a parameter `[]char text` does not reach objects that hold a `char` in a field of their
+own; it does reach those that hold a `[char; N]` or a `[char]`. A program that may build a slice behind a raw
+pointer (`#[]char`, or a raw pointer to an array `#[char; N]` or a growable array `#[char]`) or get one from foreign
+code loses this precision for that element type; if it also casts between raw pointer types (`#u32 as #[u8; 4]`),
+such a slice is taken to reach the storage of the cast-from type as well. The rooms of a text adventure, linked to each other and to the player, kept in a growable
 array in `main` and destroyed at its end, are an example; a function that receives a value that can link into the
 rooms, or that starts a task, keeps the check.
 

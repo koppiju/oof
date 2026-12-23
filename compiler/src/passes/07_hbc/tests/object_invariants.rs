@@ -1140,3 +1140,61 @@ fn a_structure_holding_an_object_from_a_parameter_keeps_the_check() {
          u8 main() {\n r := new Room(1, none)\n mut h := Hold(none)\n h.at = some(&mut *r)\n keep(r)\n h.at = none\n 0\n}");
     assert_eq!(checks(&o, "keep"), 1);
 }
+
+/// Rooms as in [`rooms`], built and destroyed by `build(PARAMS)`, with a `char` in a field of their own (`FIELDS`
+/// adds an array of them); `TAIL` ends `build`, `main` calls it with `ARGS` after `SETUP`.
+fn lettered_rooms(params: &str, fields: &str, tail: &str, setup: &str, args: &str) -> String {
+    let src = rooms("&mut Hold h", "", tail)
+        .replace("struct Room(i64 id,", &format!("struct Room(char id, {fields}"))
+        .replace("new Room(i,", if fields.is_empty() { "new Room('a'," } else { "new Room('a', ['b', 'c'], new [char]," })
+        .replace("&mut Hold h", params)
+        .replace("mut h := Hold(none)\n    build(&mut h)", &format!("{setup}\n    build({args})"));
+    format!("struct Text(?[]char s)\n{src}")
+}
+
+/// A slice parameter points into arrays only: rooms that hold its element type in a field of their own, but in no
+/// array a slice can view, are destroyed at the exit without a check (module documentation, "Frame exits").
+#[test]
+fn a_slice_parameter_does_not_reach_single_fields() {
+    let o = run(&lettered_rooms("[]char src", "", "", "", "\"text\""));
+    assert_eq!(checks(&o, "build"), 0);
+    // a link to a `char` may point into the field of a room
+    let o = run(&lettered_rooms("&char at", "", "", "c := 'x'", "&c"));
+    assert_eq!(checks(&o, "build"), 1);
+}
+
+/// A slice of the fixed array in a room, or of its growable array, handed out through a parameter keeps the check:
+/// the caller's `Text` points into the room.
+#[test]
+fn a_slice_of_an_array_in_the_structure_keeps_the_check() {
+    let fields = "[char; 2] pair, [char] more, ";
+    for tail in ["t.s = some(&rooms[0].pair)", "t.s = some(&rooms[0].more)"] {
+        let o = run(&lettered_rooms("&mut Text t", fields, tail, "mut t := Text(none)", "&mut t"));
+        assert_eq!(checks(&o, "build"), 1, "{tail}");
+    }
+}
+
+/// A program that may reinterpret memory behind a raw pointer as a slice of `char` may have a slice into a single
+/// field: its slices of `char` are taken to point anywhere a `char` is stored, and the check stays.
+#[test]
+fn a_slice_that_unsafe_code_may_forge_keeps_the_check() {
+    let src = lettered_rooms("[]char src", "", "", "", "\"text\"");
+    assert_eq!(checks(&run(&format!("u0 forge(#[]char p) {{}}\n{src}")), "build"), 1);
+}
+
+/// Unsafe code may view a single `char` field as an array through a cast between raw pointer types (`#char as
+/// #[char; 1]`), and then as a slice: a raw pointer to an array of `char` makes slices of `char` reach every `char`.
+#[test]
+fn a_slice_over_a_field_viewed_as_an_array_keeps_the_check() {
+    let src = lettered_rooms("[]char src", "", "", "", "\"text\"");
+    assert_eq!(checks(&run(&format!("u0 view(#char p) {{ q := p as #[char; 1] }}\n{src}")), "build"), 1);
+}
+
+/// A cast between raw pointer types may view the storage of one type as an array of another (`#i64 as #[u8; 8]`):
+/// slices of `u8` then also reach the rooms, which hold an `i64` but no `u8`.
+#[test]
+fn a_slice_over_a_punned_field_keeps_the_check() {
+    let src = rooms("[]u8 src", "", "").replace("mut h := Hold(none)\n    build(&mut h)", "build(&[1u8, 2])");
+    assert_eq!(checks(&run(&src), "build"), 0);
+    assert_eq!(checks(&run(&format!("u0 view(#i64 p) {{ q := p as #[u8; 8] }}\n{src}")), "build"), 1);
+}

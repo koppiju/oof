@@ -121,33 +121,81 @@ pub(super) fn escaping(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet 
         return TySet::all();
     }
     let mut roots: BTreeSet<TyId> = rel.tcx.typed.statics.values().map(|(ty, _)| *ty).collect();
-    let raw_target = |t: &TyId| match rel.kind(*t) {
-        TyKind::Raw { target, .. } => Some(*target),
-        _ => None,
-    };
-    roots.extend(types(rel, bodies).iter().filter_map(raw_target));
-    for body in bodies.values() {
-        for bb in &body.blocks {
-            let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
-            // (what a task is given reaches the other thread, also when it is moved in: [`shared_with_tasks`]
-            // leaves such values out, since they change threads as a whole, but the objects they link to stay
-            // behind)
-            let hands_out = match callee {
-                Callee::Fn(f) => !bodies.contains_key(f),
-                Callee::Indirect(_) | Callee::Spawn(_) => true,
-                Callee::Intrinsic { .. } => false,
-            };
-            if hands_out {
-                let places = args.iter().filter_map(Operand::place).chain([destination]);
-                roots.extend(places.filter_map(|p| rel.place_ty(&body.locals, p)));
-            }
-        }
+    roots.extend(raw_targets(rel, bodies));
+    for (body, args, destination) in unseen_calls(bodies) {
+        let places = args.iter().filter_map(Operand::place).chain([destination]);
+        roots.extend(places.filter_map(|p| rel.place_ty(&body.locals, p)));
     }
     let mut set = shared_with_tasks(rel, bodies);
     for t in roots {
         mentioned(rel, t, &mut set);
     }
     TySet { all: false, set }
+}
+
+/// The types of the values that code the type rules do not govern may have made: what a raw pointer points to
+/// (unsafe code may reinterpret any memory as it) and what code the compiler does not see returns, with all types
+/// they mention.
+pub(super) fn unchecked_values(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<TyId> {
+    let mut roots = raw_targets(rel, bodies);
+    for (body, _, destination) in unseen_calls(bodies) {
+        roots.extend(rel.place_ty(&body.locals, destination));
+    }
+    let mut set = BTreeSet::new();
+    for t in roots {
+        mentioned(rel, t, &mut set);
+    }
+    set
+}
+
+/// The types whose storage unsafe code may reinterpret as another type: the target `s` of every cast `#s as #t`
+/// between raw pointer types with `s != t`. What is made of the reinterpreted memory (a slice of `t`'s elements, say)
+/// may point into a root that holds `s`, not `t`.
+pub(super) fn punned_types(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<TyId> {
+    let mut out = BTreeSet::new();
+    for body in bodies.values() {
+        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+            let StatementKind::Assign(_, Rvalue::Cast(from, to)) = &st.kind else { continue };
+            let from = from.place().and_then(|p| rel.place_ty(&body.locals, p));
+            if let (Some(from), Some(to)) = (from.and_then(|t| raw_target(rel, t)), raw_target(rel, *to))
+                && from != to
+            {
+                out.insert(from);
+            }
+        }
+    }
+    out
+}
+
+/// The target types of the raw pointer types the bodies use.
+fn raw_targets(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<TyId> {
+    types(rel, bodies).into_iter().filter_map(|t| raw_target(rel, t)).collect()
+}
+
+/// The target type of the raw pointer type `t`.
+fn raw_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
+    match rel.kind(t) {
+        TyKind::Raw { target, .. } => Some(*target),
+        _ => None,
+    }
+}
+
+/// The calls that hand values to code the window check does not follow — functions without a body, calls through
+/// pointers, task starts —, with the body they are in, their arguments and their destination. (What a task is given
+/// reaches the other thread, also when it is moved in: [`shared_with_tasks`] leaves such values out, since they
+/// change threads as a whole, but the objects they link to stay behind.)
+fn unseen_calls(bodies: &FxHashMap<DefId, Body>) -> impl Iterator<Item = (&Body, &[Operand], &Place)> {
+    bodies.values().flat_map(move |body| {
+        body.blocks.iter().filter_map(move |bb| {
+            let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { return None };
+            let unseen = match callee {
+                Callee::Fn(f) => !bodies.contains_key(f),
+                Callee::Indirect(_) | Callee::Spawn(_) => true,
+                Callee::Intrinsic { .. } => false,
+            };
+            unseen.then_some((body, &args[..], destination))
+        })
+    })
 }
 
 /// The locals of `body` whose values its task starts share with other threads: the arguments and the future of

@@ -1,0 +1,35 @@
+//@ panic: runtime check L0001 in build failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: a function views the three coordinates of a vector as a slice by casting a raw pointer to its
+// first field to one to an array (`#f32 as #[f32; 3]`), and its safe caller stores the slice of a node it destroys
+// in an out-parameter. The raw pointer to an array of `f32` lets slices of `f32` reach single `f32` fields: the
+// destruction of the nodes keeps its check, which fails.
+use std.io
+
+struct V3(f32 x, f32 y, f32 z)
+struct Node(V3 pos, ?&mut Node next)
+struct View(?[]f32 s)
+
+u0 connect(&mut Node a, &mut Node b) {
+    a.next = some(b)
+}
+
+// views the three coordinates of a vector as a slice
+[]f32 coords(&V3 v) {
+    p := &v.x as #f32 as #[f32; 3]
+    unsafe (*p)[..]
+}
+
+u0 build([]f32 seed, &mut View out) {
+    mut nodes := new [*mut Node]
+    for i in 0..3 { nodes.push(new Node(V3(seed[i], 2.0, 3.0), none)) }
+    connect(&mut *nodes[0], &mut *nodes[1])
+    connect(&mut *nodes[1], &mut *nodes[2])
+    out.s = some(coords(&nodes[1].pos))
+}
+
+u8 main() {
+    mut v := View(none)
+    build(&[1.0f32, 5.0, 9.0], &mut v)
+    if some(s) = v.s { io::println(f"{s.len} {s[0]}") }
+    0
+}

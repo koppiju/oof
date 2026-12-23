@@ -1,0 +1,46 @@
+//@ run
+//@ report: 1 check (1 bounds), 0 bookkeeping operations
+// A function reads a name through a slice parameter and builds rooms that hold its letters in a field of their own,
+// linked both ways through calls, with a player who links to the room he is in and carries items between rooms.
+// Nothing bounds these links, but a slice points into arrays only, never into a single field, so no link from
+// outside the function can point into the rooms: their destruction at the exit needs no check and no link counts.
+use std.io
+
+struct Item(i64 w)
+struct Room(char id, ?&mut Room north, ?&mut Room south, [*Item] items)
+struct Player(&mut Room here, [*Item] bag)
+
+u0 connect(&mut Room a, &mut Room b) {
+    a.north = some(b)
+    b.south = some(a)
+}
+
+impl Player {
+    u0 mut.go() {
+        if some(n) = this.here.north { this.here = n }
+    }
+    u0 mut.take() {
+        if some(it) = this.here.items.pop() { this.bag.push(it) }
+    }
+    u0 mut.put() {
+        if some(it) = this.bag.pop() { this.here.items.push(it) }
+    }
+}
+
+u0 walk([]char name) {
+    mut rooms := new [*mut Room]
+    for i in 0..name.len { rooms.push(new Room(name[i], none, none, new [*Item])) }
+    rooms[0].items.push(new Item(3))
+    for i in 1..rooms.len { connect(&mut *rooms[i - 1], &mut *rooms[i]) }
+    mut p := Player(&mut *rooms[0], new [*Item])
+    p.take()
+    p.go()
+    p.put()
+    io::println(f"{p.here.id} {p.here.items.len} {rooms[0].items.len}")
+}
+
+u8 main() {
+    walk("rooms")
+    walk("ab")
+    0
+}

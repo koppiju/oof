@@ -1,0 +1,48 @@
+//@ panic: runtime check L0001 in walk failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: unsafe code views the `char` field of a room as an array of one `char` (`#char as #[char; 1]`) and
+// stores a slice of it in an out-parameter. Slices of `char` then reach single `char` fields: the destruction of
+// the rooms at the exit keeps its check, which fails.
+use std.io
+
+struct Item(i64 w)
+struct Room(char id, ?&mut Room north, ?&mut Room south, [*Item] items)
+struct Player(&mut Room here, [*Item] bag)
+struct Text(?[]char s)
+
+u0 connect(&mut Room a, &mut Room b) {
+    a.north = some(b)
+    b.south = some(a)
+}
+
+impl Player {
+    u0 mut.go() {
+        if some(n) = this.here.north { this.here = n }
+    }
+    u0 mut.take() {
+        if some(it) = this.here.items.pop() { this.bag.push(it) }
+    }
+    u0 mut.put() {
+        if some(it) = this.bag.pop() { this.here.items.push(it) }
+    }
+}
+
+u0 walk([]char name, &mut Text t) {
+    mut rooms := new [*mut Room]
+    for i in 0..name.len { rooms.push(new Room(name[i],  none, none, new [*Item])) }
+    rooms[0].items.push(new Item(3))
+    for i in 1..rooms.len { connect(&mut *rooms[i - 1], &mut *rooms[i]) }
+    mut p := Player(&mut *rooms[0], new [*Item])
+    p.take()
+    p.go()
+    p.put()
+    io::println(f"{p.here.id} {p.here.items.len} {rooms[0].items.len}")
+    q := &rooms[1].id as #char as #[char; 1]
+    unsafe { t.s = some((*q)[..]) }
+}
+
+u8 main() {
+    mut t := Text(none)
+    walk("rooms", &mut t)
+    if some(s) = t.s { io::println(f"{s.len} {s[0]}") }
+    0
+}
