@@ -365,9 +365,14 @@ impl Server {
         }
     }
 
-    /// The open documents, the roots of the analysed programs.
+    /// The open documents, the roots of the analysed programs: the roots of the complete programs of the last
+    /// analysis first, so that the documents they contain are not checked on their own again (a module checked before
+    /// the program that contains it is checked in vain: the program takes over its diagnostics and requests).
     fn roots(&self) -> Vec<PathBuf> {
-        self.open.keys().cloned().collect()
+        let is_complete = |path: &PathBuf| self.current.analysis.is_complete_root(path);
+        let (mut roots, others): (Vec<PathBuf>, Vec<PathBuf>) = self.open.keys().cloned().partition(is_complete);
+        roots.extend(others);
+        roots
     }
 
     /// Brings the analysis up to the newest texts for a request: waits for the front end of the newest texts if it

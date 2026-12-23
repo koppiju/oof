@@ -97,6 +97,12 @@ the last completed check.
   longest analyses) and the newest text is checked instead;
 - the diagnostics of the file edited last are published first, then those of the other open files.
 
+*(preview)* A module that is open next to the program that contains it is checked with that program only. Before,
+a module whose file name sorts before the program's root (`m20.oof` before `main.oof`) was checked once more as a
+program of its own, whose diagnostics were then replaced by the program's: on the generated 14,000-line program of
+40 modules, the diagnostics now arrive about 3.0 s after an edit of a module instead of 4.1 s, and a hover or a
+completion right after the edit is answered in about 100 ms instead of 150 ms.
+
 On the generated 4,200-line module `m3.oof` of the compile-time corpus (whose check takes about 1.9 s), a hover right
 after a keystroke is answered in 4 ms instead of 95 ms, and after a burst of 10 keystrokes 30 ms apart the
 diagnostics arrive 2.2 s after the last keystroke instead of 3.4 s (a single keystroke waits the delay longer for its

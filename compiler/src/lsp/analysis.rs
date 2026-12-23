@@ -75,6 +75,11 @@ impl ProgramAnalysis {
         ProgramAnalysis { program, typed, symbols, diags, residual, error_releases, inferred, back_end_pending }
     }
 
+    /// The file of the root module of the program.
+    fn root_file(&self) -> Option<&Path> {
+        self.program.modules.get(self.program.root.0 as usize).map(|m| m.file.as_path())
+    }
+
     /// The module of the program whose file is `path` (for a library module: its copy, see [`document_path`]).
     pub fn module_of(&self, path: &Path) -> Option<ModuleId> {
         self.program.modules.iter().find(|m| document_path(m).is_some_and(|file| file == path)).map(|m| m.id)
@@ -130,6 +135,20 @@ impl Analysis {
         self.owners.get(path).is_some_and(|i| declares_main(&self.programs[*i].program))
     }
 
+    /// Whether the file `path` is the root of a complete program. The server checks these roots first (see
+    /// `Server::roots`): a document that a complete program contains is then not checked again on its own.
+    pub fn is_complete_root(&self, path: &Path) -> bool {
+        self.programs.iter().any(|p| p.root_file() == Some(path) && declares_main(&p.program))
+    }
+
+    /// Whether every file of the program `index` belongs to another program, which then shows its diagnostics and
+    /// answers the requests about it: a document checked on its own before the complete program that contains it.
+    /// Its back end would find nothing that is shown.
+    fn superseded(&self, index: usize) -> bool {
+        let mut files = self.programs[index].program.modules.iter().filter_map(document_path);
+        files.all(|file| self.owners.get(&file).is_some_and(|owner| *owner != index))
+    }
+
     /// Adds a program checked by the front end; a complete program takes over its files (and those of the library
     /// modules it uses).
     fn add(&mut self, analysis: ProgramAnalysis) {
@@ -146,12 +165,15 @@ impl Analysis {
 
     /// The inputs of the back end for the programs whose back end has not run yet (copies, so that the back end can
     /// run in the background while the requests are answered from the front end), or `None` if there are none. The
-    /// programs count as checked from now on.
+    /// programs count as checked from now on; a [superseded](Analysis::superseded) program is not checked.
     pub fn back_end_job(&mut self) -> Option<BackEndJob> {
+        let superseded: Vec<bool> = (0..self.programs.len()).map(|index| self.superseded(index)).collect();
         let mut programs = Vec::new();
         for (index, p) in self.programs.iter_mut().enumerate().filter(|(_, p)| p.back_end_pending) {
             p.back_end_pending = false;
-            if let Some(typed) = &p.typed {
+            if let Some(typed) = &p.typed
+                && !superseded[index]
+            {
                 let (program, typed, diags) = (p.program.clone(), typed.clone(), p.diags.clone());
                 programs.push(BackEndInput { index, program, typed, diags });
             }
@@ -330,5 +352,45 @@ fn declares_main(program: &Program) -> bool {
     match root.and_then(|m| m.names.get("main")) {
         Some(Binding::Fns(fns)) => !fns.is_empty(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program `main.oof` with the module `util.oof`, both open (only in the editor, not on disk).
+    fn open_program() -> (PathBuf, PathBuf, Overlay) {
+        let dir = std::env::temp_dir().join(format!("oof-lsp-analysis-{}", std::process::id()));
+        let (main, util) = (dir.join("main.oof"), dir.join("util.oof"));
+        let mut sources = Overlay::default();
+        sources.set(main.clone(), "use .util\n\nu8 main() { util::answer() }\n".to_string());
+        sources.set(util.clone(), "pub u8 answer() { 42 }\n".to_string());
+        (main, util, sources)
+    }
+
+    #[test]
+    fn a_module_checked_before_its_program_gets_no_back_end() {
+        let (main, util, sources) = open_program();
+        // the module comes first: it is checked on its own before its program takes it over
+        let mut analysis = analyse([util.as_path(), main.as_path()], &sources);
+        assert_eq!(analysis.programs.len(), 2);
+        assert!(analysis.is_complete_root(&main) && !analysis.is_complete_root(&util));
+        let job = analysis.back_end_job().expect("the program is checked");
+        let checked: Vec<usize> = job.programs.iter().map(|p| p.index).collect();
+        assert_eq!(checked, [1], "only the complete program runs its back end");
+        // the diagnostics are those of the complete program
+        let results = job.run();
+        analysis.apply(results);
+        let files = analysis.diagnostics();
+        assert!(files.values().all(Vec::is_empty), "{files:#?}");
+    }
+
+    #[test]
+    fn a_module_of_a_program_checked_first_is_not_checked_on_its_own() {
+        let (main, util, sources) = open_program();
+        let analysis = analyse([main.as_path(), util.as_path()], &sources);
+        assert_eq!(analysis.programs.len(), 1);
+        assert!(analysis.file(&util).is_some(), "the program answers the requests about the module");
     }
 }
