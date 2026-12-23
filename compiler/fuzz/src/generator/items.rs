@@ -35,11 +35,8 @@ impl Gen {
         let destructors = super::destructors::scenarios(self.seed, self.limits.destructor_percent);
         let (thread_locals, thread_local_runs) =
             super::thread_locals::scenarios(self.seed, self.limits.thread_local_percent);
-        let structures = super::structures::scenarios(
-            self.seed,
-            self.limits.structure_percent,
-            self.limits.structure_break_percent,
-        );
+        let structures = super::structures::scenarios(self.seed, super::structures::Mix::of(&self.limits));
+        let decoys = super::structures::decoys(self.seed, self.limits.structure_pub_percent, &structures);
         let (counting_items, countings) = super::counting::scenarios(self.seed, self.limits.count_percent);
         // the destructor scenarios first: they rarely fail a check, the others often do; the counting scenarios
         // next, so that a failed check elsewhere does not cut them off
@@ -92,7 +89,7 @@ impl Gen {
         }
         out.extend(thread_locals);
         if !structures.is_empty() {
-            out.extend(super::structures::items(&structures));
+            out.extend(super::structures::items(&structures, &decoys));
             out.extend(structures.into_iter().flatten());
         }
         out.extend(counting_items);

@@ -1,0 +1,68 @@
+//@ run
+//@ report: 6 checks (4 ownership, 2 stack)
+// A child is taken out of its parent's array with `swap_remove` and pushed back into the same array: the call is
+// executed as a part of the caller's window, so the node is known to have been a child of that parent, and its
+// parent link fits when it is one again. A child that is taken out for good forgets its parent before the next
+// sync point, so that an object in a variable never links to a tree (the invariant about detached objects).
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+struct Tree(*mut Node root)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+    ?&mut Node mut.find(i64 id) {
+        if this.id == id { return this }
+        for i in 0..this.kids.len {
+            if some(n) = this.kids[i].find(id) { return n }
+        }
+        none
+    }
+    i64 .sum() {
+        mut i64 s = this.id
+        for &k in this.kids { s = s * 3 + k.sum() }
+        s
+    }
+}
+
+// moves the first child of `n` behind its siblings
+u0 cycle(&mut Node n) {
+    if n.kids.len < 2 { return }
+    first := n.kids.swap_remove(0) else return
+    n.kids.push(first)
+}
+// takes the first child out of `p`
+?*mut Node take_first(&mut Node p) {
+    if p.kids.len == 0 { return none }
+    first := p.kids.swap_remove(0) else return none
+    first.parent = none
+    first
+}
+// destroys the first child of `p` with everything below it
+u0 drop_first(&mut Node p) {
+    if p.kids.len > 0 { discard p.kids.swap_remove(0) }
+}
+// puts a node that no object holds below `p`
+u0 adopt(&mut Node p, *mut Node child) {
+    child.parent = p
+    p.kids.push(child)
+}
+
+u8 main() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    for i in 2..7 { t.root.add(i) }
+    if some(n) = t.root.find(2) { n.add(20); n.add(21) }
+    if some(n) = t.root.find(3) { n.add(30) }
+    cycle(&mut *t.root)
+    io::println(f"cycled {t.root.sum()}")
+    mut ?*mut Node held = none
+    if some(n) = t.root.find(2) { held = take_first(n) }
+    drop_first(&mut *t.root)
+    io::println(f"dropped {t.root.sum()}")
+    if some(h) = held {
+        io::println(f"held {h.id} {h.parent == none}")
+        adopt(&mut *t.root, h)
+    }
+    io::println(f"adopted {t.root.sum()}")
+    0
+}

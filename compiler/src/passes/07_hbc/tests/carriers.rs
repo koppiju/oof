@@ -122,9 +122,12 @@ fn moves_without_links_keep_regions_apart() {
 /// With a link into the list at the cut, the parts stay one class: the link may point into either.
 #[test]
 fn moves_under_a_link_merge_the_regions() {
-    let o = run(&format!(
+    // (without the object invariants: their window check executes `touch` as a part of `append` and so knows that
+    // the overwritten slot is still empty, which proves the check another way)
+    let src = format!(
         "{LIST}u8 main() {{ mut h := new Node(1, some(new Node(2, none)))\n &Node l = &*h.next?!\n \
          ?*mut Node rest = h.next\n mut r := rest?!\n append(&mut *r, h)\n l.v as u8 }}"
-    ));
+    );
+    let o = run_with(&src, super::super::Settings { object_invariants: false, ..HbcMode::Optimized.into() });
     assert!(!o.all_proven("append", RtKind::LifetimeCheck));
 }

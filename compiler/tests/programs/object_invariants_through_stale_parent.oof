@@ -1,0 +1,56 @@
+//@ panic: runtime check L0001 in Tree::prune failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: a subtree is taken out of its slot and handed to a function that puts it below another node without
+// setting its parent link. The function is executed as a part of the caller's window; the window ends with a
+// parent link that no child link mirrors, so the mirror invariants fall, and the destruction of the old parent
+// keeps its check, which fails.
+use std.io
+
+struct Node(i32 key, ?*mut Node left, ?*mut Node right, ?&mut Node parent)
+struct Tree(?*mut Node root)
+
+// hangs `sub` below `at` as its left child; the parent link of `sub` is left as it is
+u0 hang_left(&mut Node at, *mut Node sub) {
+    if at.left == none { at.left = sub }
+}
+
+impl Tree {
+    u0 mut.build() {
+        root := new Node(8, none, none, none)
+        root.left = new Node(4, none, none, &mut *root)
+        root.right = new Node(12, none, none, &mut *root)
+        if some(l) = &mut root.left { l.left = new Node(2, none, none, l) }
+        this.root = root
+    }
+    // moves the left child of the left child of the root below the right child of the root
+    u0 mut.move_over() {
+        if some(root) = &mut this.root {
+            if some(l) = &mut root.left {
+                sub := l.left else return
+                if some(r) = &mut root.right { hang_left(r, sub) }
+            }
+        }
+    }
+    // destroys the left child of the root
+    u0 mut.prune() {
+        if some(root) = &mut this.root { root.left = none }
+    }
+    i32 .probe() {
+        if some(root) = &this.root {
+            if some(r) = &root.right {
+                if some(moved) = &r.left {
+                    if some(p) = moved.parent { return p.key }
+                }
+            }
+        }
+        0
+    }
+}
+
+u8 main() {
+    mut t := Tree(none)
+    t.build()
+    t.move_over()
+    t.prune()
+    io::println(f"{t.probe()}")
+    0
+}

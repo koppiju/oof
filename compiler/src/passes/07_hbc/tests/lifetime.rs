@@ -325,7 +325,9 @@ fn stored_links_that_may_be_gone_are_not_refuted() {
         ("this.tail = some(&mut *head)\n", "this.tail = some(&mut *head)\n            this.forget()\n", false),
     ];
     for (from, to, proven) in variants {
-        let src = MOVED_HEAD.replace(from, to);
+        // (the methods run: a function that is never called takes no part in the inference of the invariants)
+        let main = "u8 main() {\n    mut l := List(none, none, 0)\n    l.push(1)\n    l.forget()\n    0\n}";
+        let src = MOVED_HEAD.replace(from, to).replace("u8 main() { 0 }", main);
         let o = run(&src);
         assert!(o.hbc.diags.is_empty(), "{src}\n{:?}", o.hbc.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
         assert_eq!(o.all_proven("push", RtKind::LifetimeCheck), proven, "{src}");

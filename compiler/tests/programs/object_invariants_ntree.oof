@@ -1,0 +1,159 @@
+//@ run
+//@ report: 7 checks (4 ownership, 3 stack)
+// The destructions of subtrees and of the whole tree are proven: no lifetime check, no link count.
+// ntree: an n-ary tree (a scene graph / directory tree) with a growable array of owned children and a parent link.
+// Operations: add_child, find (recursive), detach (takes a subtree out of its parent), reparent (moves a subtree
+// under another node, refused if that node lies inside the subtree), merge (moves the children of a node to
+// another node and removes it), remove (destroys a subtree), depth and path
+// along the parent links, recursive size, destruction of a non-empty tree.
+// Invariants an inference would need:
+//   I3  c is an element of n.kids  =>  c.parent == some(n);   the root has parent == none
+//   I4  the only links into a node are `parent` of its children
+//   I8  n.parent = some(p)  =>  n is an element of p.kids
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+
+struct Tree(*mut Node root, usize len)
+
+impl Node {
+    &mut Node mut.add_child(i64 id) {
+        this.kids.push(new Node(id, new [*mut Node], this))
+        &mut *this.kids[this.kids.len - 1]
+    }
+
+    ?&mut Node mut.find(i64 id) {
+        if this.id == id { return this }
+        for i in 0..this.kids.len {
+            if some(n) = this.kids[i].find(id) { return n }
+        }
+        none
+    }
+
+    usize .size() {
+        mut usize n = 1
+        for &k in this.kids { n += k.size() }
+        n
+    }
+
+    usize .depth() {
+        mut usize d = 0
+        mut ?&Node cur = this.parent
+        while some(p) = cur {
+            d += 1
+            cur = p.parent
+        }
+        d
+    }
+
+    // true if `other` is this node or one of its ancestors
+    u1 .is_below(&Node other) {
+        mut ?&Node cur = this
+        while some(n) = cur {
+            if n.id == other.id { return true }
+            cur = n.parent
+        }
+        false
+    }
+
+    // the ids from this node up to the root, as a number
+    i64 .path() {
+        mut i64 p = this.id
+        mut ?&Node cur = this.parent
+        while some(n) = cur {
+            p = p * 100 + n.id
+            cur = n.parent
+        }
+        p
+    }
+
+    // a hash of the subtree in preorder that also checks the parent links of the children
+    i64 .hash() {
+        mut i64 h = this.id
+        for &k in this.kids {
+            ok := if some(p) = k.parent { p.id == this.id } else { false }
+            h = (h * 31 + k.hash() + (if ok { 0 } else { 100000 })) % 1000003
+        }
+        h
+    }
+}
+
+impl Tree {
+    Self create(i64 root_id) { Tree(new Node(root_id, new [*mut Node], none), 1) }
+
+    u1 mut.add(i64 parent, i64 id) {
+        p := this.root.find(parent) else return false
+        discard p.add_child(id)
+        this.len += 1
+        true
+    }
+
+    // takes the subtree of `id` out of its parent; `none` for the root and for unknown ids
+    ?*mut Node mut.detach(i64 id) {
+        n := this.root.find(id) else return none
+        p := n.parent else return none
+        n.parent = none
+        for i in 0..p.kids.len {
+            if p.kids[i].id == id { return p.kids.swap_remove(i) }
+        }
+        none
+    }
+
+    u1 mut.reparent(i64 id, i64 new_parent) {
+        {
+            target := this.root.find(new_parent) else return false
+            n := this.root.find(id) else return false
+            if target.is_below(n) { return false }
+        }
+        sub := this.detach(id) else return false
+        target := this.root.find(new_parent) else return false
+        sub.parent = target
+        target.kids.push(sub)
+        true
+    }
+
+    u1 mut.remove(i64 id) {
+        sub := this.detach(id) else return false
+        this.len -= sub.size()
+        true
+    }
+
+    // moves the children of `from` to `into` and removes `from`
+    u1 mut.merge(i64 from, i64 into) {
+        {
+            a := this.root.find(from) else return false
+            b := this.root.find(into) else return false
+            if b.is_below(a) || a.parent == none { return false }
+        }
+        sub := this.detach(from) else return false
+        target := this.root.find(into) else return false
+        while some(kid) = sub.kids.pop() {
+            kid.parent = target
+            target.kids.push(kid)
+        }
+        this.len -= 1
+        true
+    }
+
+    u0 .show([]char what) {
+        io::println(f"{what}: len {this.len} size {this.root.size()} hash {this.root.hash()}")
+    }
+}
+
+u8 main() {
+    mut t := Tree::create(1)
+    for i in 2..=30 { discard t.add(i / 2, i) }
+    t.show("built")
+    if some(n) = t.root.find(23) { io::println(f"node 23: depth {n.depth()} path {n.path()}") }
+    io::println(f"reparent {t.reparent(5, 6)} {t.reparent(3, 13)} {t.reparent(4, 99)} {t.reparent(1, 2)}")
+    t.show("moved")
+    if some(n) = t.root.find(23) { io::println(f"node 23: depth {n.depth()} path {n.path()}") }
+    io::println(f"remove {t.remove(7)} {t.remove(7)} {t.remove(1)} {t.remove(20)}")
+    t.show("removed")
+    io::println(f"add {t.add(6, 40)} {t.add(40, 41)} {t.add(7, 42)} {t.reparent(2, 41)}")
+    t.show("grown")
+    if some(n) = t.root.find(9) { io::println(f"node 9: depth {n.depth()} path {n.path()}") }
+    io::println(f"merge {t.merge(4, 6)} {t.merge(6, 40)} {t.merge(1, 2)} {t.merge(77, 2)}")
+    t.show("merged")
+    0
+}   // the tree is destroyed here

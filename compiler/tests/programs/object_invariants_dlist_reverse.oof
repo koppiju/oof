@@ -1,0 +1,55 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A doubly linked list whose in-place `reverse` fixes the `prev` links through links to the variables that hold
+// the two parts (`if some(d) = &mut done`): a variable a link was taken of is known again once no link to it
+// can exist, so the loop head is seen through the view "`done` is the head".
+use std.io
+struct StN(i32 v, ?*mut StN next, ?&mut StN prev)
+struct StL(?*mut StN head, ?&mut StN tail, i32 len)
+impl StL {
+    Self empty() { StL(none, none, 0) }
+    u0 mut.push_back(i32 v) {
+        if some(t) = this.tail { t.next = new StN(v, none, t); this.tail = t.next }
+        else { this.head = new StN(v, none, none); this.tail = this.head }
+        this.len += 1
+    }
+    u0 mut.push_front(i32 v) {
+        node := new StN(v, none, none)
+        if some(old) = this.head {
+            old.prev = &mut *node
+            node.next = old
+        } else {
+            this.tail = &mut *node
+        }
+        this.head = node
+        this.len += 1
+    }
+    u0 mut.reverse() {
+        mut ?*mut StN rest = this.head
+        mut ?*mut StN done = none
+        this.tail = none
+        while some(n) = rest {
+            rest = n.next
+            if some(r) = &mut rest { r.prev = none }
+            n.prev = none
+            if some(d) = &mut done { d.prev = &mut *n } else { this.tail = &mut *n }
+            n.next = done
+            done = n
+        }
+        this.head = done
+    }
+    i32 .sum() {
+        mut i32 s = 0
+        mut ?&StN cur = this.head
+        while some(n) = cur { s = (s * 3 + n.v) % 1000; cur = n.next }
+        s
+    }
+}
+u8 main() {
+    mut a := StL::empty()
+    for i in 0..4 { a.push_back(i) }
+    a.push_front(9)
+    a.reverse()
+    io::println(f"{a.sum()}")
+    0
+}

@@ -1,0 +1,48 @@
+//@ panic: runtime check L0001 in drop_first failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: a node whose parent link points elsewhere is pushed into an array of children by a helper that only
+// gets a link to the array; the node its parent link points to is then destroyed.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+
+struct Tree(*mut Node root)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+
+    ?&mut Node mut.find(i64 id) {
+        if this.id == id { return this }
+        for i in 0..this.kids.len {
+            if some(n) = this.kids[i].find(id) { return n }
+        }
+        none
+    }
+
+    i64 .sum() {
+        mut i64 s = this.id
+        for &k in this.kids { s += k.sum() }
+        s
+    }
+}
+
+u0 put(&mut [*mut Node] into, *mut Node n) { into.push(n) }
+// destroys the first child of `p` with everything below it
+u0 drop_first(&mut Node p) {
+    if p.kids.len > 0 { discard p.kids.swap_remove(0) }
+}
+u8 main() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    t.root.add(2)
+    t.root.add(3)
+    if some(n) = t.root.find(2) { n.add(4) }
+    if some(n) = t.root.find(3) { n.add(5) }
+    fresh := new Node(7, new [*mut Node], none)
+    if some(n) = t.root.find(2) { fresh.parent = n }
+    if some(n) = t.root.find(3) { put(&mut n.kids, fresh) }
+    drop_first(&mut *t.root)
+    if some(n) = t.root.find(7) {
+        if some(p) = n.parent { io::println(f"parent {p.id}") }
+    }
+    io::println(f"sum {t.root.sum()}")
+    0
+}

@@ -18,7 +18,7 @@ impl<'r> Exec<'_, 'r> {
         Ok(match self.st.get(slot) {
             Some(V::Ptr(p)) => Ok(Some(p)),
             Some(V::None) => Ok(None),
-            Some(V::Agg(_) | V::Bool(_) | V::At(_)) => Err(()),
+            Some(V::Agg(_) | V::Bool(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(()),
             _ if self.st.lost.contains(&slot) => Err(()),
             _ => return self.split_pointer(slot, target, is_optional(rel, ty)),
         })
@@ -37,6 +37,22 @@ impl<'r> Exec<'_, 'r> {
                 return Err(Stop::Infeasible);
             }
         }
+        // the objects that were passed to the window are named (a case split of `denoted` executes this again)
+        for l in self.st.assume_transit.clone() {
+            if !self.st.holding.contains(&l) {
+                continue;
+            }
+            match self.denoted(l)? {
+                Ok(Some(o)) => self.st.objs[o].transit = true,
+                Ok(None) => {}
+                Err(()) => {
+                    let ty = self.w.body.locals[l.0 as usize].ty;
+                    let passed = self.w.inv.detached.iter().filter(|s| super::super::holds_plainly(self.w.rel, ty, **s));
+                    self.st.unseen_free.extend(passed.copied());
+                }
+            }
+        }
+        self.st.assume_transit.clear();
         let emptied = self.st.assume_view.map(|v| v.value);
         for r in std::mem::take(&mut self.st.assume) {
             // (in the heap a view describes, its variable is empty)

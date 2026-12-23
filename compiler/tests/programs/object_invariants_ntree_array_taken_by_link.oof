@@ -1,0 +1,32 @@
+//@ panic: runtime check L0001 in clear failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: a function takes the whole array of children out of a node through a link to the array and returns
+// its first element; the children keep their parent links. An object the check has not named has left its holder,
+// so the invariant about detached objects falls; the destruction of the tree keeps its check, which fails.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+struct Tree(?*mut Node root)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+}
+u0 clear(&mut Tree t) { t.root = none }
+
+?*mut Node first_of(&mut [*mut Node] kids) {
+    mut mine := replace(kids, new [*mut Node])
+    mine.pop()
+}
+u8 main() {
+    mut t := Tree(new Node(1, new [*mut Node], none))
+    mut ?*mut Node taken = none
+    if some(r) = &mut t.root {
+        r.add(2)
+        r.add(3)
+        taken = first_of(&mut r.kids)
+    }
+    clear(&mut t)
+    if some(child) = &taken {
+        if some(p) = child.parent { io::println(f"{p.id}") }
+    }
+    0
+}

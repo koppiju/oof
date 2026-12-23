@@ -1,0 +1,51 @@
+//@ panic: runtime check L0001 in drop_first failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: the arrays of children of two nodes are swapped; the parent links stay, and one of the nodes is
+// destroyed.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+
+struct Tree(*mut Node root)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+
+    ?&mut Node mut.find(i64 id) {
+        if this.id == id { return this }
+        for i in 0..this.kids.len {
+            if some(n) = this.kids[i].find(id) { return n }
+        }
+        none
+    }
+
+    i64 .sum() {
+        mut i64 s = this.id
+        for &k in this.kids { s += k.sum() }
+        s
+    }
+}
+
+u0 exchange(&mut Node a, &mut Node b) { swap(&mut a.kids, &mut b.kids) }
+// destroys the first child of `p` with everything below it
+u0 drop_first(&mut Node p) {
+    if p.kids.len > 0 { discard p.kids.swap_remove(0) }
+}
+u8 main() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    t.root.add(2)
+    t.root.add(3)
+    if some(n) = t.root.find(2) { n.add(4) }
+    if some(n) = t.root.find(3) { n.add(5) }
+    mut ?*mut Node spare = new Node(9, new [*mut Node], none)
+    if some(s) = &mut spare {
+        if some(n) = t.root.find(2) { exchange(s, n) }
+    }
+    drop_first(&mut *t.root)
+    if some(s) = &mut spare {
+        if s.kids.len > 0 {
+            if some(p) = s.kids[0].parent { io::println(f"parent {p.id}") }
+        }
+    }
+    io::println(f"sum {t.root.sum()}")
+    0
+}

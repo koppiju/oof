@@ -91,14 +91,17 @@ fn only_a_possible_link_into_the_destroyed_nodes_keeps_the_checks() {
         assert_eq!(checks(&run(&list(method, "")), "push"), 0, "{method}");
     }
     let sharing = "u0 mut.share(&mut List other) { this.tail = other.tail }";
-    assert!(checks(&run(&list(sharing, "")), "push") >= 1);
+    // (a method that is never called breaks nothing)
+    assert_eq!(checks(&run(&list(sharing, "")), "push"), 0);
+    // (with an empty `o` the call is harmless too, and the inference sees it: the list is filled first)
+    assert!(checks(&run(&list(sharing, "mut o := List::empty()\no.push(7)\nl.share(&mut o)")), "push") >= 1);
 }
 
 /// A field that is written without being named (through a link to it) has no invariants.
 #[test]
 fn a_write_through_a_link_to_the_field_drops_its_invariants() {
     let put = "u0 put(&mut ?*mut Node slot, i64 v) { *slot = new Node(v, none, none) }\n";
-    let src = format!("{put}{}", list("u0 mut.reset(i64 v) { put(&mut this.head, v) }", ""));
+    let src = format!("{put}{}", list("u0 mut.reset(i64 v) { put(&mut this.head, v) }", "l.reset(3)"));
     assert!(checks(&run(&src), "push") >= 1);
 }
 
@@ -311,4 +314,156 @@ fn a_dropped_invariant_is_named_with_the_write_that_breaks_it() {
     assert!(details.iter().any(|d| d.contains("the target of List.tail") && d.contains("in `steal` breaks it")), "{details:?}");
     let hints: Vec<&str> = reasons.iter().filter_map(|r| Some(r.remedy.as_ref()?.hint.as_str())).collect();
     assert!(hints.iter().any(|h| h.contains("`assume t.next == none`")), "{hints:?}");
+}
+
+/// A tree whose nodes own their children in a growable array and link to their parent. `helpers` are further
+/// functions, `main` the statements of `main` after the tree `1 → [2 → [4], 3]` is built.
+fn kids_tree(helpers: &str, main: &str) -> String {
+    let template = r#"struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+struct Tree(*mut Node root)
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+    ?&mut Node mut.find(i64 id) {
+        if this.id == id { return this }
+        for i in 0..this.kids.len {
+            if some(n) = this.kids[i].find(id) { return n }
+        }
+        none
+    }
+}
+u0 drop_first(&mut Node p) {
+    if p.kids.len > 0 { discard p.kids.swap_remove(0) }
+}
+?*mut Node take_first(&mut Node p) {
+    if p.kids.len == 0 { return none }
+    first := p.kids.swap_remove(0) else return none
+    first.parent = none
+    first
+}
+HELPERS
+u8 main() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    t.root.add(2)
+    t.root.add(3)
+    if some(n) = t.root.find(2) { n.add(4) }
+MAIN
+    0
+}
+"#;
+    template.replace("HELPERS", helpers).replace("MAIN", main)
+}
+
+/// The lifetime checks of the tree's functions that stay.
+fn tree_checks(o: &Out) -> usize {
+    ["drop_first", "take_first", "main"].iter().map(|f| checks(o, f)).sum()
+}
+
+/// A parent link points to the node that holds the child in its array, if anywhere: the destruction of a subtree
+/// and of the whole tree need no check, and no link is counted.
+#[test]
+fn children_in_an_array_link_up_to_their_holder() {
+    let src = kids_tree("", "    drop_first(&mut *t.root)\n    if some(n) = t.root.find(3) { discard take_first(n) }");
+    assert!(tree_checks(&without_invariants(&src)) >= 2, "checked without the invariants");
+    let o = run(&src);
+    assert_eq!(tree_checks(&o), 0);
+    for f in ["add", "drop_first", "take_first", "main"] {
+        assert!(!o.remaining_ops(f).contains(&RtKind::LinkCount), "{f}: {:?}", o.remaining_ops(f));
+    }
+}
+
+/// What enters an array without the link to its new holder breaks the invariant: a node pushed by a helper that
+/// only has a link to the array, an element replaced by a node that links elsewhere, a whole array moved or
+/// swapped.
+#[test]
+fn a_child_that_enters_an_array_with_another_parent_keeps_the_checks() {
+    let stale = "    fresh := new Node(7, new [*mut Node], none)\n    if some(n) = t.root.find(2) { fresh.parent = n }\n";
+    let breakers = [
+        ("u0 put(&mut [*mut Node] into, *mut Node n) { into.push(n) }", format!("{stale}    if some(n) = t.root.find(3) {{ put(&mut n.kids, fresh) }}")),
+        ("", format!("{stale}    if some(n) = t.root.find(2) {{ if n.kids.len > 0 {{ discard replace(&mut n.kids[0], fresh) }} }}")),
+        (
+            "u0 steal(&mut Node a, &mut Node b) { a.kids = replace(&mut b.kids, new [*mut Node]) }",
+            "    spare := new Node(9, new [*mut Node], none)\n    if some(n) = t.root.find(2) { steal(&mut *spare, n) }".to_string(),
+        ),
+        (
+            "u0 exchange(&mut Node a, &mut Node b) { swap(&mut a.kids, &mut b.kids) }",
+            "    spare := new Node(9, new [*mut Node], none)\n    if some(n) = t.root.find(2) { exchange(&mut *spare, n) }".to_string(),
+        ),
+    ];
+    for (helper, main) in breakers {
+        let o = run(&kids_tree(helper, &format!("{main}\n    drop_first(&mut *t.root)")));
+        assert!(checks(&o, "drop_first") >= 1, "{helper}\n{main}");
+    }
+}
+
+/// A node that no object holds may link anywhere. One in a variable of the destroying function is inspected (its
+/// link may point into what is destroyed); one in a variable of a caller is a premise no callee can discharge.
+#[test]
+fn a_detached_child_in_a_variable_keeps_the_checks_of_what_it_may_link_to() {
+    let take_stale = "?*mut Node take_stale(&mut Node p) {\n    if p.kids.len == 0 { return none }\n    p.kids.swap_remove(0)\n}";
+    let held = "    mut ?*mut Node held = none\n    if some(n) = t.root.find(2) { held = take_stale(n) }\n";
+    let in_frame = format!("{held}    if t.root.kids.len > 0 {{ discard t.root.kids.swap_remove(0) }}\n    discard held");
+    assert!(checks(&run(&kids_tree(take_stale, &in_frame)), "main") >= 1);
+    let in_caller = format!("{held}    drop_first(&mut *t.root)\n    discard held");
+    assert!(checks(&run(&kids_tree(take_stale, &in_caller)), "drop_first") >= 1);
+}
+
+/// A destroyed object that owns others through an array has members the path has not named: a mirror pair across
+/// the group's border keeps the check.
+#[test]
+fn a_group_with_an_array_of_owners_is_open() {
+    let src = "struct Pair(i64 id, ?&mut Peer peer)\nstruct Peer(i64 id, ?&mut Pair pair)\nstruct Bag([*mut Pair] items)\n\
+        u8 main() {\n    peer := new Peer(7, none)\n    {\n        mut bag := Bag(new [*mut Pair])\n        pair := new Pair(1, none)\n\
+        pair.peer = &mut *peer\n        peer.pair = &mut *pair\n        bag.items.push(pair)\n    }\n\
+        if some(p) = peer.pair { return p.id as u8 }\n    0\n}\n";
+    assert!(checks(&run(src), "main") >= 1);
+}
+
+/// The list a call result was moved into is the list the next call works on: `find` returns a node of it.
+#[test]
+fn a_struct_moved_into_a_variable_is_still_that_object() {
+    let methods = "?&mut Node mut.find(i64 v) {\nmut ?&mut Node cur = this.head\nwhile some(n) = cur {\nif n.value == v { return n }\ncur = n.next\n}\nnone\n}\n\
+        u0 mut.insert_after(&mut Node at, i64 v) {\nnode := new Node(v, none, at)\n\
+        if some(rest) = at.next { rest.prev = &mut *node; node.next = rest } else { this.tail = &mut *node }\nat.next = node\n}";
+    let o = run(&list(methods, "l = List::empty()\nif some(n) = l.find(1) { l.insert_after(n, 3) }"));
+    assert_eq!(checks(&o, "insert_after"), 0);
+}
+
+#[test]
+fn an_unused_pub_method_that_breaks_an_invariant_keeps_the_checks() {
+    // the method leaves the tail linked to a node of another list; nothing calls it
+    let steal = "u0 mut.steal(&mut List other) { this.tail = other.tail }";
+    let private = run(&list(&format!("{POP}\n{steal}"), "discard l.pop()"));
+    assert_eq!(checks(&private, "pop"), 0, "a private method that cannot run breaks nothing");
+    let public = run(&list(&format!("{POP}\npub {steal}"), "discard l.pop()"));
+    assert!(checks(&public, "pop") > 0, "a `pub` method may be called by code that is not there yet");
+}
+
+/// A call between taking a child out and putting it back does not end what the caller knows: the callee is executed
+/// as a part of the caller's window, so the child is still known to be one of this parent.
+#[test]
+fn a_callee_is_executed_as_a_part_of_the_callers_window() {
+    let cycle = "u0 cycle(&mut Node n) {\n    if n.kids.len < 2 { return }\n    first := n.kids.swap_remove(0) else return\n    \
+                 n.kids.push(first)\n}";
+    let o = run(&kids_tree(cycle, "    cycle(&mut *t.root)\n    drop_first(&mut *t.root)"));
+    assert_eq!(tree_checks(&o) + checks(&o, "cycle"), 0);
+    // a helper that puts the child below another node leaves a parent link that does not point up
+    let wrong = "u0 cycle(&mut Node n) {\n    if n.kids.len < 2 { return }\n    first := n.kids.swap_remove(0) else return\n    \
+                 hang(&mut *n.kids[0], first)\n}\n\
+                 u0 hang(&mut Node at, *mut Node child) { at.kids.push(child) }";
+    let o = run(&kids_tree(wrong, "    cycle(&mut *t.root)\n    drop_first(&mut *t.root)"));
+    assert!(tree_checks(&o) >= 1, "the invariant falls in the caller's window");
+}
+
+/// An object that no object holds has no parent link at a sync point, so a detached child in a variable of a
+/// calling function does not keep the check of a destruction; a child that is passed with its link does.
+#[test]
+fn a_detached_child_has_no_parent_link() {
+    let held = "    mut ?*mut Node held = none\n    if some(n) = t.root.find(2) { held = take_first(n) }\n";
+    let o = run(&kids_tree("", &format!("{held}    drop_first(&mut *t.root)\n    discard held")));
+    assert_eq!(tree_checks(&o), 0, "the child in `held` has `none` as its parent");
+    // the receiving function holds the passed child, with its link, across the call that destroys
+    let passed = "u0 keep(*mut Node child, &mut Node p) { drop_first(p) }\n\
+                  ?*mut Node take_linked(&mut Node p) { p.kids.pop() }";
+    let main = "    if some(n) = t.root.find(2) {\n        if some(c) = take_linked(n) { keep(c, &mut *t.root) }\n    }";
+    assert!(checks(&run(&kids_tree(passed, main)), "drop_first") >= 1);
 }

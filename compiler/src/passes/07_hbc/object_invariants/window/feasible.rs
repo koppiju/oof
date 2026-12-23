@@ -23,6 +23,27 @@ impl Window<'_> {
                 owned.push(c);
             }
         }
+        // (the elements of an array in a field were owned by the object of the field)
+        for buf in &st.bufs {
+            let Some((q, _)) = buf.start_of else { continue };
+            for c in &buf.start {
+                if owned.contains(c) || st.above_at_start(&owner, q).contains(c) {
+                    return false;
+                }
+                owned.push(*c);
+            }
+        }
+        // `Up`: the link of an object that another one held pointed to that one
+        for c in &self.inv.set {
+            let Candidate::Up(f) = *c else { continue };
+            for (m, obj) in st.objs.iter().enumerate().filter(|(_, o)| o.ty == f.strukt) {
+                if let Some(V::Ptr(p)) = obj.init.get(&f.field)
+                    && st.parent(&owner, m, When::Start).is_some_and(|q| q != *p)
+                {
+                    return false;
+                }
+            }
+        }
         if owned.iter().any(|c| st.objs[*c].rooted) || st.within_start.iter().any(|w| st.objs[w.below].rooted) {
             return false;
         }
@@ -162,6 +183,32 @@ impl Window<'_> {
             }
         }
         st.sharpen(&owner, &relevant);
+    }
+
+    /// Whether the intrinsic call is an operation on an array of owners that the window executes as a statement:
+    /// `push` and `pop` on `[*mut T]`, and `replace` of an owner of a struct that arrays in fields hold.
+    pub(super) fn array_op(&self, kind: crate::datastructures::ir::hir::Intrinsic, args: &[Operand]) -> bool {
+        use crate::datastructures::ir::hir::Intrinsic;
+        let rel = self.rel;
+        let ty = |o: &Operand| match o {
+            Operand::Copy(p) | Operand::Move(p) => rel.place_ty(&self.body.locals, p),
+            Operand::Const(_) => None,
+        };
+        let target = |t: TyId| match rel.kind(t) {
+            TyKind::Link { target, .. } => *target,
+            _ => t,
+        };
+        let Some(first) = args.first().and_then(ty).map(target) else { return false };
+        match kind {
+            Intrinsic::Push | Intrinsic::Pop => super::super::owner_array(rel, first).is_some(),
+            Intrinsic::Replace => match rel.kind(first) {
+                TyKind::Owner { target, .. } => {
+                    args.len() == 2 && matches!(rel.kind(*target), TyKind::Struct { .. }) && self.inv.in_arrays(rel, *target)
+                }
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// Whether an object of struct type `holder` may be, or own through owner fields, an object of struct type

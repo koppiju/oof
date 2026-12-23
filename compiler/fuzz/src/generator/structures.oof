@@ -5,7 +5,10 @@
 // A line `//? name ..` starts a part that a program gets only if a scenario calls one of the named functions (up
 // to the next such line or `//.`): a function that an analysis cannot follow then does not cost every program the
 // invariants of its structure. `StS` is a value with a link to itself (or to its own field), for moves out of
-// the storage the link points to.
+// the storage the link points to. The parts named `pub_..` are `pub` functions that nothing calls and that would
+// break an invariant (`DECOYS` in `structures.rs`); the functions that take objects out and put them back across
+// calls belong to `structures/across_calls.rs`.
+//? StL::empty
 struct StN(i32 v, ?*mut StN next, ?&mut StN prev)
 struct StL(?*mut StN head, ?&mut StN tail, i32 len)
 impl StL {
@@ -266,9 +269,77 @@ impl StL {
         this.tail = other.tail
         this.len += other.len
     }
-    //.
+    //? take_front roll st_l_carry
+    ?*mut StN mut.take_front() {
+        first := this.head else return none
+        if some(rest) = first.next {
+            rest.prev = none
+            this.head = rest
+        } else {
+            this.tail = none
+        }
+        this.len -= 1
+        first
+    }
+    //? put_back roll st_l_carry
+    u0 mut.put_back(*mut StN node) {
+        node.prev = this.tail
+        link := &mut *node
+        if some(t) = this.tail { t.next = node } else { this.head = node }
+        this.tail = link
+        this.len += 1
+    }
+    //? put_front
+    u0 mut.put_front(*mut StN node) {
+        if some(old) = this.head {
+            old.prev = &mut *node
+            node.next = old
+        } else {
+            this.tail = &mut *node
+        }
+        this.head = node
+        this.len += 1
+    }
+    //? roll
+    i32 mut.roll(u1 look) {
+        node := this.take_front() else return 0
+        mut i32 v = 1
+        if look { v = st_n_peek(&*node) } else { st_nop() }
+        this.put_back(node)
+        v
+    }
+    //? bk_take_back
+    ?*mut StN mut.bk_take_back() {
+        t := this.tail else return none
+        p := t.prev else return none
+        this.tail = p
+        this.len -= 1
+        p.next
+    }
+    //? pub_steal
+    pub u0 mut.pub_steal(&mut StL other) { this.tail = other.tail }
+    //? pub_cut
+    pub u0 mut.pub_cut() { this.head = none }
+    //? StL::empty
 }
+//? st_consume
 i32 st_consume(StL l) { (l.sum() + l.back()) % 1000 }
+//? roll hold_nop
+u0 st_nop() {}
+//? roll st_n_peek
+i32 st_n_peek(&StN n) { n.v }
+//? st_n_set
+u0 st_n_set(&mut StN n, i32 v) { n.v = v }
+//? st_l_carry
+i32 st_l_carry(*mut StN node, &mut StL from, &mut StL to) {
+    from.clear()
+    v := node.v
+    to.put_back(node)
+    v
+}
+//? st_pub_share
+pub u0 st_pub_share(&mut StL a, &mut StL b) { a.tail = b.tail }
+//? StTree::empty
 struct StT(i32 key, ?*mut StT left, ?*mut StT right, ?&mut StT parent)
 struct StTree(?*mut StT root, i32 len)
 &StT st_leftmost(&StT n) {
@@ -333,7 +404,28 @@ u0 st_hoist(&mut ?*mut StT slot) {
 }
 //? st_put bk_overwrite
 u0 st_put(&mut ?*mut StT slot, i32 key) { *slot = new StT(key, none, none, none) }
-//.
+//? st_t_weigh hold_weigh hold_put regraft
+i32 st_t_weigh(&StT n) { n.key * 2 + 1 }
+//? hold_touch
+u0 st_t_touch(&mut StT n, i32 key) { n.key = key }
+//? hold_put
+u0 st_t_put_back(&mut ?*mut StT slot, *mut StT node, ?&mut StT owner) {
+    node.parent = owner
+    *slot = node
+}
+//? bk_hold_call st_t_bk_keep
+u0 st_t_wipe(&mut StTree t) { t.root = none }
+//? bk_rehang
+u0 st_t_hang(&mut StT at, *mut StT sub) {
+    if at.left == none { at.left = sub }
+}
+//? st_t_bk_keep
+i32 st_t_bk_keep(*mut StT sub, &mut StTree t) {
+    st_t_wipe(t)
+    if some(p) = sub.parent { return p.key }
+    0
+}
+//? StTree::empty
 impl StTree {
     Self empty() { StTree(none, 0) }
     u0 mut.insert(i32 key) {
@@ -423,7 +515,7 @@ impl StTree {
         n := this.find(key) else return
         if left { st_rot_left_bk(this.slot_of(n)) } else { st_rot_right_bk(this.slot_of(n)) }
     }
-    //.
+    //? StTree::empty
     u0 mut.promote(i32 key) {
         n := this.find(key) else return
         mut i32 steps = 0
@@ -499,7 +591,140 @@ impl StTree {
             if n.left == none { n.left = r }
         }
     }
-    //.
+    //? hold_nop
+    i32 mut.hold_nop(i32 key) {
+        n := this.find(key) else return 0
+        slot := this.slot_of(n)
+        node := *slot else return 0
+        saved := node.parent
+        node.parent = none
+        st_nop()
+        node.parent = saved
+        *slot = node
+        1
+    }
+    //? hold_weigh
+    i32 mut.hold_weigh(i32 key) {
+        n := this.find(key) else return 0
+        slot := this.slot_of(n)
+        node := *slot else return 0
+        saved := node.parent
+        node.parent = none
+        w := st_t_weigh(&*node)
+        node.parent = saved
+        *slot = node
+        w
+    }
+    //? hold_touch
+    i32 mut.hold_touch(i32 key) {
+        n := this.find(key) else return 0
+        slot := this.slot_of(n)
+        node := *slot else return 0
+        saved := node.parent
+        node.parent = none
+        st_t_touch(&mut *node, key)
+        node.parent = saved
+        *slot = node
+        2
+    }
+    //? hold_put
+    i32 mut.hold_put(i32 key) {
+        n := this.find(key) else return 0
+        slot := this.slot_of(n)
+        node := *slot else return 0
+        saved := node.parent
+        node.parent = none
+        w := st_t_weigh(&*node)
+        st_t_put_back(slot, node, saved)
+        w
+    }
+    //? take_sub regraft
+    ?*mut StT mut.take_sub(i32 key) {
+        n := this.find(key) else return none
+        slot := this.slot_of(n)
+        node := *slot else return none
+        node.parent = none
+        node
+    }
+    //? graft_sub regraft
+    u0 mut.graft_sub(*mut StT sub) {
+        if this.root == none {
+            this.root = sub
+            return
+        }
+        mut &mut StT cur = this.root?!
+        loop {
+            if sub.key < cur.key {
+                if some(l) = &mut cur.left { cur = l } else {
+                    sub.parent = cur
+                    cur.left = sub
+                    break
+                }
+            } else {
+                if some(r) = &mut cur.right { cur = r } else {
+                    sub.parent = cur
+                    cur.right = sub
+                    break
+                }
+            }
+        }
+    }
+    //? regraft
+    i32 mut.regraft(i32 key) {
+        sub := this.take_sub(key) else return 0
+        w := st_t_weigh(&*sub)
+        this.graft_sub(sub)
+        w
+    }
+    //? bk_take_sub
+    ?*mut StT mut.bk_take_sub(i32 key) {
+        n := this.find(key) else return none
+        slot := this.slot_of(n)
+        *slot
+    }
+    //? bk_hold_wipe
+    i32 mut.bk_hold_wipe(i32 key) {
+        n := this.find(key) else return 0
+        slot := this.slot_of(n)
+        node := *slot else return 0
+        this.root = none
+        node.key
+    }
+    //? bk_hold_call
+    i32 mut.bk_hold_call(i32 key) {
+        n := this.find(key) else return 0
+        slot := this.slot_of(n)
+        node := *slot else return 0
+        st_t_wipe(this)
+        node.key
+    }
+    //? bk_rehang
+    u0 mut.bk_rehang(i32 key, &mut StTree other) {
+        n := this.find(key) else return
+        slot := this.slot_of(n)
+        node := *slot else return
+        if other.root == none {
+            other.root = node
+            return
+        }
+        mut &mut StT cur = other.root?!
+        while some(l) = &mut cur.left { cur = l }
+        st_t_hang(cur, node)
+    }
+    //? pub_graft
+    pub u0 mut.pub_graft(&mut StTree other) {
+        r := other.root else return
+        if some(n) = &mut this.root {
+            if n.left == none { n.left = r }
+        }
+    }
+    //? pub_aim
+    pub u0 mut.pub_aim(i32 key, i32 other) {
+        a := this.find(key) else return
+        b := this.find(other) else return
+        a.parent = b
+    }
+    //? StTree::empty
 }
 //? st_self_heap st_self_inner st_self_ret st_self_field
 struct StS(i32 v, ?&mut StS me, ?*mut StS inner, ?&mut i32 at)
@@ -579,4 +804,948 @@ i32 st_kids(i32 v, u1 clear) {
     if some(b) = other.buddy { return b.v }
     head.v + other.v
 }
+//.
+// Structures that own their objects through growable arrays (`structures/owned_arrays.rs`): an n-ary tree
+// `StKTree` (`kids` own, `parent` links back), a graph `StG` (the vertices in `verts`, edges as arrays of links
+// `out` and back edges `inc`), and a bag `StBag` of pairs that are mirrored with peers outside the bag.
+//? StKTree::create
+struct StK(i64 id, [*mut StK] kids, ?&mut StK parent)
+struct StKTree(*mut StK root, i32 len)
+impl StK {
+    &mut StK mut.add_child(i64 id) {
+        this.kids.push(new StK(id, new [*mut StK], this))
+        &mut *this.kids[this.kids.len - 1]
+    }
+    ?&mut StK mut.find(i64 id) {
+        if this.id == id { return this }
+        for i in 0..this.kids.len {
+            if some(n) = this.kids[i].find(id) { return n }
+        }
+        none
+    }
+    i32 .size() {
+        mut i32 n = 1
+        for &k in this.kids { n += k.size() }
+        n
+    }
+    u1 .is_below(&StK other) {
+        mut i32 steps = 0
+        mut ?&StK cur = this
+        while some(n) = cur {
+            if steps >= 40 { break }
+            steps += 1
+            if n.id == other.id { return true }
+            cur = n.parent
+        }
+        false
+    }
+    i32 .hash() {
+        mut i64 h = this.id
+        for &k in this.kids {
+            ok := if some(p) = k.parent { p.id == this.id } else { false }
+            h = (h * 31 + (k.hash() as i64) + (if ok { 0 } else { 7 })) % 1000
+        }
+        h as i32
+    }
+}
+impl StKTree {
+    Self create(i64 id) { StKTree(new StK(id, new [*mut StK], none), 1) }
+    u1 mut.add(i64 parent, i64 id) {
+        if this.root.find(id) != none { return false }
+        p := this.root.find(parent) else return false
+        discard p.add_child(id)
+        this.len += 1
+        true
+    }
+    ?*mut StK mut.detach(i64 id) {
+        n := this.root.find(id) else return none
+        p := n.parent else return none
+        n.parent = none
+        for i in 0..p.kids.len {
+            if p.kids[i].id == id {
+                this.len -= n.size()
+                return p.kids.swap_remove(i)
+            }
+        }
+        none
+    }
+    u1 mut.attach(i64 parent, *mut StK sub) {
+        target := this.root.find(parent) else return false
+        this.len += sub.size()
+        sub.parent = target
+        target.kids.push(sub)
+        true
+    }
+    u1 mut.reparent(i64 id, i64 new_parent) {
+        {
+            target := this.root.find(new_parent) else return false
+            n := this.root.find(id) else return false
+            if target.is_below(n) { return false }
+        }
+        sub := this.detach(id) else return false
+        this.attach(new_parent, sub)
+    }
+    u1 mut.remove(i64 id) {
+        sub := this.detach(id) else return false
+        sub.size() > 1
+    }
+    u1 mut.merge(i64 from, i64 into) {
+        {
+            a := this.root.find(from) else return false
+            b := this.root.find(into) else return false
+            if b.is_below(a) || a.parent == none { return false }
+        }
+        sub := this.detach(from) else return false
+        target := this.root.find(into) else return false
+        while some(kid) = sub.kids.pop() {
+            this.len += kid.size()
+            kid.parent = target
+            target.kids.push(kid)
+        }
+        true
+    }
+    i32 .hash() { (this.root.hash() * 3 + this.len) % 1000 }
+    //? find_iter
+    i32 mut.find_iter(i64 id) {
+        mut stack := new [&mut StK]
+        stack.push(&mut *this.root)
+        mut i32 seen = 0
+        while some(n) = stack.pop() {
+            seen += 1
+            if n.id == id { return seen }
+            for i in 0..n.kids.len { stack.push(&mut *n.kids[i]) }
+        }
+        0
+    }
+    //? path_of
+    i32 mut.path_of(i64 id) {
+        n := this.root.find(id) else return 0
+        mut i64 p = n.id
+        mut i32 steps = 0
+        mut ?&StK cur = n.parent
+        while some(q) = cur {
+            if steps >= 40 { break }
+            steps += 1
+            p = (p * 7 + q.id) % 1000
+            cur = q.parent
+        }
+        p as i32
+    }
+    //? adopt_all
+    u1 mut.adopt_all(i64 from, i64 into) {
+        a := this.root.find(from) else return false
+        b := this.root.find(into) else return false
+        if a.is_below(b) || b.is_below(a) { return false }
+        moved := replace(&mut a.kids, new [*mut StK])
+        old := replace(&mut b.kids, moved)
+        for i in 0..b.kids.len { b.kids[i].parent = b }
+        for &k in old { this.len -= k.size() }
+        true
+    }
+    //? swap_kids
+    u1 mut.swap_kids(i64 x, i64 y) {
+        a := this.root.find(x) else return false
+        b := this.root.find(y) else return false
+        if a.is_below(b) || b.is_below(a) { return false }
+        swap(&mut a.kids, &mut b.kids)
+        for i in 0..a.kids.len { a.kids[i].parent = a }
+        for i in 0..b.kids.len { b.kids[i].parent = b }
+        true
+    }
+    //? replace_child
+    u1 mut.replace_child(i64 at, i64 id) {
+        if this.root.find(id) != none { return false }
+        n := this.root.find(at) else return false
+        if n.kids.len == 0 { return false }
+        old := replace(&mut n.kids[0], new StK(id, new [*mut StK], n))
+        this.len += 1 - old.size()
+        true
+    }
+    //? push_via
+    u1 mut.push_via(i64 at, i64 id) {
+        if this.root.find(id) != none { return false }
+        n := this.root.find(at) else return false
+        st_k_push(&mut n.kids, new StK(id, new [*mut StK], n))
+        this.len += 1
+        true
+    }
+    //? cycle_kids
+    u0 mut.cycle_kids(i64 at) {
+        n := this.root.find(at) else return
+        if n.kids.len < 2 { return }
+        first := n.kids.swap_remove(0) else return
+        n.kids.push(first)
+    }
+    //? pop_kid
+    i32 mut.pop_kid(i64 at) {
+        n := this.root.find(at) else return 0
+        last := n.kids.pop() else return 1
+        this.len -= last.size()
+        last.hash()
+    }
+    //? bk_detach st_k_bk_local
+    ?*mut StK mut.bk_detach(i64 id) {
+        n := this.root.find(id) else return none
+        p := n.parent else return none
+        for i in 0..p.kids.len {
+            if p.kids[i].id == id { return p.kids.swap_remove(i) }
+        }
+        none
+    }
+    //? bk_reparent
+    u1 mut.bk_reparent(i64 id, i64 new_parent, i64 wrong) {
+        {
+            target := this.root.find(new_parent) else return false
+            n := this.root.find(id) else return false
+            if target.is_below(n) { return false }
+        }
+        sub := this.detach(id) else return false
+        target := this.root.find(new_parent) else return false
+        sub.parent = this.root.find(wrong)
+        target.kids.push(sub)
+        true
+    }
+    //? bk_take_kids
+    u1 mut.bk_take_kids(i64 from, i64 into) {
+        a := this.root.find(from) else return false
+        b := this.root.find(into) else return false
+        if a.is_below(b) || b.is_below(a) { return false }
+        b.kids = replace(&mut a.kids, new [*mut StK])
+        true
+    }
+    //? bk_swap_kids
+    u1 mut.bk_swap_kids(i64 x, i64 y) {
+        a := this.root.find(x) else return false
+        b := this.root.find(y) else return false
+        if a.is_below(b) || b.is_below(a) { return false }
+        swap(&mut a.kids, &mut b.kids)
+        true
+    }
+    //? bk_replace_child
+    u1 mut.bk_replace_child(i64 at, i64 id, i64 wrong) {
+        n := this.root.find(at) else return false
+        w := this.root.find(wrong) else return false
+        if n.kids.len == 0 { return false }
+        old := replace(&mut n.kids[0], new StK(id, new [*mut StK], w))
+        old.size() > 1
+    }
+    //? bk_push_via
+    u1 mut.bk_push_via(i64 at, i64 id, i64 wrong) {
+        n := this.root.find(at) else return false
+        w := this.root.find(wrong) else return false
+        st_k_push(&mut n.kids, new StK(id, new [*mut StK], w))
+        true
+    }
+    //? take_kid st_k_hold
+    ?*mut StK mut.take_kid(i64 at, u1 first) {
+        n := this.root.find(at) else return none
+        mut ?*mut StK sub = none
+        if first { sub = st_k_take_first(n) } else { sub = st_k_take_last(n) }
+        if some(s) = &sub { this.len -= s.size() }
+        sub
+    }
+    //? adopt_kid st_k_carry
+    u1 mut.adopt_kid(i64 at, *mut StK sub) {
+        target := this.root.find(at) else return false
+        this.len += sub.size()
+        st_k_adopt(target, sub)
+        true
+    }
+    //? recycle
+    i32 mut.recycle(i64 at, u1 look) {
+        n := this.root.find(at) else return 0
+        sub := st_k_take_first(n) else return 0
+        mut i32 h = 1
+        if look { h = sub.hash() }
+        st_k_adopt(n, sub)
+        h
+    }
+    //? bk_grab_kid st_k_bk_hold
+    ?*mut StK mut.bk_grab_kid(i64 at) {
+        n := this.root.find(at) else return none
+        st_k_bk_take(n)
+    }
+    //? bk_grab_wipe
+    i32 mut.bk_grab_wipe(i64 at) {
+        n := this.root.find(at) else return 0
+        sub := st_k_bk_take(n) else return 0
+        id := this.root.id
+        this.root = new StK(id, new [*mut StK], none)
+        sub.hash()
+    }
+    //? bk_move_kid
+    u1 mut.bk_move_kid(i64 from, i64 to) {
+        n := this.root.find(from) else return false
+        sub := st_k_bk_take(n) else return false
+        target := this.root.find(to) else return false
+        st_k_bk_adopt(target, sub)
+        true
+    }
+    //? bk_kids_local
+    i32 mut.bk_kids_local(i64 at) {
+        n := this.root.find(at) else return 0
+        loose := replace(&mut n.kids, new [*mut StK])
+        if n.parent == none {
+            this.root = new StK(at, new [*mut StK], none)
+        } else {
+            discard this.detach(at)
+        }
+        mut i32 s = 0
+        for &c in loose { s = (s + c.hash()) % 1000 }
+        s
+    }
+    //? pub_loose
+    pub ?*mut StK mut.pub_loose(i64 id) {
+        n := this.root.find(id) else return none
+        p := n.parent else return none
+        for i in 0..p.kids.len {
+            if p.kids[i].id == id { return p.kids.swap_remove(i) }
+        }
+        none
+    }
+    //? StKTree::create
+}
+//? push_via bk_push_via
+u0 st_k_push(&mut [*mut StK] kids, *mut StK node) { kids.push(node) }
+//? st_k_reset st_k_bk_hold st_k_bk_keep
+u0 st_k_reset(&mut StKTree t, i64 id) { t.root = new StK(id, new [*mut StK], none) }
+//? st_k_eat
+i32 st_k_eat(StKTree t) { t.hash() }
+//? st_k_move
+u1 st_k_move(&mut StKTree from, &mut StKTree to, i64 id, i64 parent) {
+    sub := from.detach(id) else return false
+    to.attach(parent, sub)
+}
+//? st_k_local
+i32 st_k_local(&mut StKTree t, i64 id) {
+    mut loose := new [*mut StK]
+    if some(sub) = t.detach(id) { loose.push(sub) }
+    t.root = new StK(1, new [*mut StK], none)
+    mut i32 s = 0
+    for &n in loose { s = (s + n.hash()) % 1000 }
+    s
+}
+//? st_k_bk_local
+i32 st_k_bk_local(&mut StKTree t, i64 id) {
+    mut loose := new [*mut StK]
+    if some(sub) = t.bk_detach(id) { loose.push(sub) }
+    t.root = new StK(1, new [*mut StK], none)
+    mut i32 s = 0
+    for &n in loose { s = (s + n.hash()) % 1000 }
+    s
+}
+//? st_k_bk_aim
+u0 st_k_bk_aim(&mut StK held, &mut StKTree t, i64 wrong) { held.parent = t.root.find(wrong) }
+//? take_kid recycle st_k_hold
+?*mut StK st_k_take_first(&mut StK p) {
+    if p.kids.len == 0 { return none }
+    first := p.kids.swap_remove(0) else return none
+    first.parent = none
+    first
+}
+//? take_kid st_k_hold
+?*mut StK st_k_take_last(&mut StK p) {
+    last := p.kids.pop() else return none
+    last.parent = none
+    last
+}
+//? adopt_kid recycle st_k_hold st_k_carry
+u0 st_k_adopt(&mut StK p, *mut StK child) {
+    child.parent = p
+    p.kids.push(child)
+}
+//? st_k_hold
+i32 st_k_hold(&mut StKTree t, i64 at, i64 gone) {
+    sub := t.take_kid(at, true) else return 0
+    discard t.remove(gone)
+    h := sub.hash()
+    t.len += sub.size()
+    st_k_adopt(&mut *t.root, sub)
+    h
+}
+//? st_k_carry
+i32 st_k_carry(*mut StK sub, &mut StKTree t, i64 gone) {
+    discard t.remove(gone)
+    h := sub.hash()
+    discard t.adopt_kid(t.root.id, sub)
+    h
+}
+//? bk_grab_kid bk_grab_wipe bk_move_kid st_k_bk_hold
+?*mut StK st_k_bk_take(&mut StK p) { p.kids.pop() }
+//? bk_move_kid
+u0 st_k_bk_adopt(&mut StK p, *mut StK child) { p.kids.push(child) }
+//? st_k_bk_hold
+i32 st_k_bk_hold(&mut StKTree t, i64 at) {
+    sub := t.bk_grab_kid(at) else return 0
+    st_k_reset(t, 1)
+    sub.hash()
+}
+//? st_k_bk_keep
+i32 st_k_bk_keep(*mut StK child, &mut StKTree t) {
+    st_k_reset(t, 1)
+    if some(p) = child.parent { return (p.id % 100) as i32 }
+    0
+}
+//? StG::empty
+struct StV(i64 id, [&mut StV] out, [&mut StV] inc, i64 mark)
+struct StG([*mut StV] verts)
+u1 st_unlink(&mut [&mut StV] links, i64 id) {
+    for i in 0..links.len {
+        if links[i].id == id {
+            discard links.swap_remove(i)
+            return true
+        }
+    }
+    false
+}
+i32 st_g_unpin(&mut [&mut StV] pins) {
+    mut i64 s = 0
+    while some(v) = pins.pop() { s = (s * 3 + v.id) % 1000 }
+    s as i32
+}
+impl StG {
+    Self empty() { StG(new [*mut StV]) }
+    ?usize .index_of(i64 id) {
+        for i in 0..this.verts.len {
+            if this.verts[i].id == id { return i }
+        }
+        none
+    }
+    u0 mut.add_vertex(i64 id) {
+        if this.index_of(id) != none { return }
+        this.verts.push(new StV(id, new [&mut StV], new [&mut StV], 0))
+    }
+    ?&mut StV mut.vertex(i64 id) {
+        i := this.index_of(id) else return none
+        &mut *this.verts[i]
+    }
+    u1 mut.add_edge(i64 from, i64 to) {
+        a := this.vertex(from) else return false
+        b := this.vertex(to) else return false
+        a.out.push(b)
+        b.inc.push(a)
+        true
+    }
+    u1 mut.remove_edge(i64 from, i64 to) {
+        a := this.vertex(from) else return false
+        b := this.vertex(to) else return false
+        if !st_unlink(&mut a.out, to) { return false }
+        discard st_unlink(&mut b.inc, from)
+        true
+    }
+    u1 mut.remove_vertex(i64 id) {
+        i := this.index_of(id) else return false
+        v := &mut *this.verts[i]
+        while some(p) = v.inc.pop() { discard st_unlink(&mut p.out, id) }
+        while some(s) = v.out.pop() { discard st_unlink(&mut s.inc, id) }
+        discard this.verts.swap_remove(i)
+        true
+    }
+    i32 .hash() {
+        mut i64 h = this.verts.len as i64
+        for &v in this.verts {
+            for w in v.out[..] { h = (h * 31 + v.id * 10 + w.id) % 1000 }
+            for w in v.inc[..] { h = (h * 17 + w.id) % 1000 }
+        }
+        h as i32
+    }
+    //? bfs
+    i32 mut.bfs(i64 start) {
+        for i in 0..this.verts.len { this.verts[i].mark = -1 }
+        s := this.vertex(start) else return 0
+        mut queue := new [&mut StV]
+        s.mark = 0
+        queue.push(s)
+        mut usize next = 0
+        mut i64 total = 0
+        while next < queue.len {
+            v := queue[next]
+            next += 1
+            total += v.mark * 7 + 1
+            for w in v.out[..] {
+                if w.mark < 0 {
+                    w.mark = v.mark + 1
+                    queue.push(w)
+                }
+            }
+        }
+        (total % 1000) as i32
+    }
+    //? remove_last
+    u1 mut.remove_last() {
+        if this.verts.len == 0 { return false }
+        v := &mut *this.verts[this.verts.len - 1]
+        id := v.id
+        while some(p) = v.inc.pop() { discard st_unlink(&mut p.out, id) }
+        while some(s) = v.out.pop() { discard st_unlink(&mut s.inc, id) }
+        discard this.verts.pop()
+        true
+    }
+    //? bk_remove_vertex
+    u1 mut.bk_remove_vertex(i64 id) {
+        i := this.index_of(id) else return false
+        v := &mut *this.verts[i]
+        while some(s) = v.out.pop() { discard st_unlink(&mut s.inc, id) }
+        discard this.verts.swap_remove(i)
+        true
+    }
+    //? bk_remove_source
+    u1 mut.bk_remove_source(i64 id) {
+        i := this.index_of(id) else return false
+        v := &mut *this.verts[i]
+        while some(p) = v.inc.pop() { discard st_unlink(&mut p.out, id) }
+        discard this.verts.swap_remove(i)
+        true
+    }
+    //? bk_twin
+    u1 mut.bk_twin(i64 id, i64 from) {
+        i := this.index_of(id) else return false
+        a := this.vertex(from) else return false
+        a.out.push(&mut *this.verts[i])
+        this.verts[i].inc.push(a)
+        twin := new StV(id, new [&mut StV], new [&mut StV], 0)
+        a.out.push(&mut *twin)
+        twin.inc.push(a)
+        old := replace(&mut this.verts[i], twin)
+        this.verts.push(old)
+        true
+    }
+    //? pub_cut_vertex
+    pub u1 mut.pub_cut_vertex(i64 id) {
+        i := this.index_of(id) else return false
+        discard this.verts.swap_remove(i)
+        true
+    }
+    //? StG::empty
+}
+//? st_g_pin
+u0 st_g_pin(&mut [&mut StV] pins, &mut StG g, i64 id) {
+    if some(v) = g.vertex(id) { pins.push(v) }
+}
+//? st_g_eat
+i32 st_g_eat(StG g) { g.hash() }
+//? st_g_collect
+i32 st_g_collect(&mut StG g, i64 low) {
+    mut picked := new [&mut StV]
+    for i in 0..g.verts.len {
+        if g.verts[i].id >= low { picked.push(&mut *g.verts[i]) }
+    }
+    mut i64 s = 0
+    for w in picked[..] { s = (s * 5 + w.id) % 1000 }
+    s as i32
+}
+//? st_g_bk_collect
+i32 st_g_bk_collect(&mut StG g, i64 low) {
+    mut picked := new [&mut StV]
+    for i in 0..g.verts.len {
+        if g.verts[i].id >= low { picked.push(&mut *g.verts[i]) }
+    }
+    g.verts = new [*mut StV]
+    mut i64 s = 0
+    for w in picked[..] { s = (s * 5 + w.id) % 1000 }
+    s as i32
+}
+//? StBag::empty
+struct StPair(i64 id, ?&mut StPeer peer)
+struct StPeer(i64 id, ?&mut StPair pair)
+struct StBag([*mut StPair] items)
+i32 st_peer_hash(&StPeer p) {
+    if some(q) = p.pair { return ((q.id * 3 + p.id) % 1000) as i32 }
+    (p.id % 1000) as i32
+}
+impl StBag {
+    Self empty() { StBag(new [*mut StPair]) }
+    u1 mut.add(&mut StPeer peer, i64 id) {
+        if peer.pair != none { return false }
+        pair := new StPair(id, peer)
+        peer.pair = &mut *pair
+        this.items.push(pair)
+        true
+    }
+    u0 mut.add_single(i64 id) { this.items.push(new StPair(id, none)) }
+    ?usize .index_of(i64 id) {
+        for i in 0..this.items.len {
+            if this.items[i].id == id { return i }
+        }
+        none
+    }
+    u1 mut.unpair(i64 id) {
+        i := this.index_of(id) else return false
+        pair := this.items.swap_remove(i) else return false
+        if some(p) = pair.peer { p.pair = none }
+        true
+    }
+    u0 mut.clear() {
+        while some(pair) = this.items.pop() {
+            if some(p) = pair.peer { p.pair = none }
+        }
+    }
+    i32 .hash() {
+        mut i64 h = this.items.len as i64
+        for &it in this.items {
+            h = (h * 31 + it.id) % 1000
+            if some(p) = it.peer { h = (h + p.id * 5) % 1000 }
+        }
+        h as i32
+    }
+    //? pass
+    u1 mut.pass(&mut StBag other, i64 id) {
+        i := this.index_of(id) else return false
+        pair := this.items.swap_remove(i) else return false
+        other.items.push(pair)
+        true
+    }
+    //? retarget
+    u1 mut.retarget(&mut StPeer peer, i64 id) {
+        if peer.pair != none { return false }
+        i := this.index_of(id) else return false
+        pair := &mut *this.items[i]
+        if some(old) = pair.peer { old.pair = none }
+        pair.peer = peer
+        peer.pair = pair
+        true
+    }
+    //? renew
+    u1 mut.renew(i64 id) {
+        i := this.index_of(id) else return false
+        peer := this.items[i].peer
+        fresh := new StPair(id + 1, peer)
+        if some(p) = peer { p.pair = &mut *fresh }
+        old := replace(&mut this.items[i], fresh)
+        old.peer != none
+    }
+    //? bk_drop
+    u1 mut.bk_drop() {
+        last := this.items.pop() else return false
+        last.peer != none
+    }
+    //? bk_unpair
+    u1 mut.bk_unpair(i64 id) {
+        i := this.index_of(id) else return false
+        this.items[i].peer = none
+        discard this.items.swap_remove(i)
+        true
+    }
+    //? bk_renew
+    u1 mut.bk_renew(i64 id) {
+        i := this.index_of(id) else return false
+        old := replace(&mut this.items[i], new StPair(id + 1, none))
+        old.peer != none
+    }
+    //? pub_lose
+    pub u1 mut.pub_lose() {
+        last := this.items.pop() else return false
+        last.peer != none
+    }
+    //? StBag::empty
+}
+//? st_bag_scope
+i32 st_bag_scope(&mut StPeer peer, i64 n) {
+    mut bag := StBag::empty()
+    for i in 0..n { bag.add_single(i) }
+    paired := bag.add(peer, 40)
+    h := bag.hash()
+    if paired { peer.pair = none }
+    h
+}
+//? st_bag_bk_scope
+i32 st_bag_bk_scope(&mut StPeer peer, i64 n) {
+    mut bag := StBag::empty()
+    for i in 0..n { bag.add_single(i) }
+    discard bag.add(peer, 40)
+    bag.hash()
+}
+//? st_bag_eat
+i32 st_bag_eat(StBag bag) { bag.hash() }
+//? st_peer_free
+u0 st_peer_free(&mut StPeer peer) {
+    if some(q) = peer.pair { q.peer = none }
+    peer.pair = none
+}
+//.
+// Keyed structures (`structures/keyed.rs`): a scheduler `StSched` over intrusive queues of tasks with an observer
+// link `last`, and a cache `StCache` whose entries are owned by a list and found through an array of links. Their
+// links are taken away by key (`kill` clears `last` if the ids match, `remove` takes the link with the key out of
+// the index) before the object is destroyed: correct as long as the keys are unique.
+//? StSched::create
+struct StTask(i64 id, i64 left, i64 runs, ?*mut StTask next)
+struct StQ(?*mut StTask head, ?&mut StTask tail, i32 len)
+impl StQ {
+    Self empty() { StQ(none, none, 0) }
+    u0 mut.push_back(*mut StTask task) {
+        link := &mut *task
+        if some(t) = this.tail { t.next = task } else { this.head = task }
+        this.tail = link
+        this.len += 1
+    }
+    ?*mut StTask mut.pop_front() {
+        first := this.head else return none
+        this.head = first.next
+        if this.head == none { this.tail = none }
+        this.len -= 1
+        first
+    }
+    u0 mut.append(&mut StQ other) {
+        chain := other.head else return
+        if some(t) = this.tail { t.next = chain } else { this.head = chain }
+        this.tail = other.tail
+        other.tail = none
+        this.len += other.len
+        other.len = 0
+    }
+    ?*mut StTask mut.remove(i64 id) {
+        mut ?&mut StTask before = none
+        mut ?&mut StTask cur = this.head
+        while some(t) = cur {
+            if t.id == id { break }
+            before = t
+            cur = t.next
+        }
+        found := cur else return none
+        rest := found.next
+        if rest == none { this.tail = before }
+        this.len -= 1
+        if some(b) = before {
+            task := b.next
+            b.next = rest
+            return task
+        }
+        task := this.head
+        this.head = rest
+        task
+    }
+    ?i64 .runs_of(i64 id) {
+        mut ?&StTask cur = this.head
+        while some(t) = cur {
+            if t.id == id { return t.runs }
+            cur = t.next
+        }
+        none
+    }
+    i64 .ids() {
+        mut i64 h = this.len as i64
+        mut ?&StTask cur = this.head
+        while some(t) = cur {
+            h = (h * 10 + t.id + t.runs) % 1000
+            cur = t.next
+        }
+        h
+    }
+}
+struct StSched(StQ ready, StQ sleeping, ?&mut StTask last, i64 done)
+impl StSched {
+    Self create() { StSched(StQ::empty(), StQ::empty(), none, 0) }
+    ?i64 .runs_of(i64 id) {
+        if some(r) = this.sleeping.runs_of(id) { return r }
+        this.ready.runs_of(id)
+    }
+    u1 mut.spawn(i64 id, i64 work) {
+        if this.runs_of(id) != none { return false }
+        this.ready.push_back(new StTask(id, work, 0, none))
+        true
+    }
+    u1 mut.step(i64 slice) {
+        task := this.ready.pop_front() else return false
+        task.left -= slice
+        task.runs += 1
+        if task.left <= 0 {
+            if some(l) = this.last { if l.id == task.id { this.last = none } }
+            this.done += 1
+            return true
+        }
+        this.last = &mut *task
+        if task.runs % 2 == 0 { this.sleeping.push_back(task) } else { this.ready.push_back(task) }
+        true
+    }
+    u0 mut.wake_all() { this.ready.append(&mut this.sleeping) }
+    u1 mut.kill(i64 id) {
+        runs := this.runs_of(id) else return false
+        if runs > 0 {
+            if some(l) = this.last { if l.id == id { this.last = none } }
+        }
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+    i64 .last_id() {
+        if some(l) = this.last { return l.id }
+        -1
+    }
+    i32 .hash() {
+        ((this.ready.ids() * 7 + this.sleeping.ids() * 3 + this.last_id() + this.done + 1) % 1000) as i32
+    }
+    //? bk_kill_keep
+    u1 mut.bk_kill_keep(i64 id) {
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+    //? bk_kill_other
+    u1 mut.bk_kill_other(i64 id, i64 other) {
+        if some(l) = this.last { if l.id == other { this.last = none } }
+        if some(_t) = this.ready.remove(id) { return true }
+        if some(_t) = this.sleeping.remove(id) { return true }
+        false
+    }
+    //? bk_step_keep
+    u1 mut.bk_step_keep(i64 slice) {
+        task := this.ready.pop_front() else return false
+        task.left -= slice
+        task.runs += 1
+        this.last = &mut *task
+        if task.left <= 0 {
+            this.done += 1
+            return true
+        }
+        this.ready.push_back(task)
+        true
+    }
+    //? bk_twin_asleep
+    i64 mut.bk_twin_asleep() {
+        id := this.last_id()
+        if id >= 0 { this.sleeping.push_back(new StTask(id, 5, 0, none)) }
+        id
+    }
+    //? pub_kill
+    pub u1 mut.pub_kill(i64 id) {
+        if some(_t) = this.ready.remove(id) { return true }
+        false
+    }
+    //? StSched::create
+}
+//? st_sched_eat
+i32 st_sched_eat(StSched s) { s.hash() }
+//? StCache::empty
+struct StE(i64 key, i64 value, ?*mut StE next, ?&mut StE prev)
+struct StCache([&mut StE] index, ?*mut StE head, ?&mut StE tail, i32 len)
+impl StCache {
+    Self empty() { StCache(new [&mut StE], none, none, 0) }
+    ?&mut StE .lookup(i64 key) {
+        for e in this.index[..] {
+            if e.key == key { return e }
+        }
+        none
+    }
+    ?&mut StE mut.unindex(i64 key) {
+        for i in 0..this.index.len {
+            if this.index[i].key == key { return this.index.swap_remove(i) }
+        }
+        none
+    }
+    ?*mut StE mut.detach(&mut StE e) {
+        mut rest := e.next
+        if some(r) = &mut rest { r.prev = e.prev } else { this.tail = e.prev }
+        mut ?*mut StE owner = none
+        if some(p) = e.prev {
+            owner = p.next
+            p.next = rest
+        } else {
+            owner = this.head
+            this.head = rest
+        }
+        e.prev = none
+        owner
+    }
+    u0 mut.attach_front(*mut StE e) {
+        e.next = this.head
+        if some(h) = &mut e.next { h.prev = &mut *e } else { this.tail = &mut *e }
+        this.head = e
+    }
+    i64 mut.get(i64 key) {
+        e := this.lookup(key) else return -1
+        if some(owner) = this.detach(e) { this.attach_front(owner) }
+        e.value
+    }
+    u0 mut.evict() {
+        t := this.tail else return
+        key := t.key
+        discard this.unindex(key)
+        discard this.detach(t)
+        this.len -= 1
+    }
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.lookup(key) {
+            e.value = value
+            if some(owner) = this.detach(e) { this.attach_front(owner) }
+            return
+        }
+        if this.len >= 5 { this.evict() }
+        entry := new StE(key, value, none, none)
+        this.index.push(&mut *entry)
+        this.attach_front(entry)
+        this.len += 1
+    }
+    u1 mut.remove(i64 key) {
+        e := this.unindex(key) else return false
+        discard this.detach(e)
+        this.len -= 1
+        true
+    }
+    u0 mut.clear() {
+        this.index = new [&mut StE]
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+    i32 .hash() {
+        mut i64 h = this.len as i64
+        mut ?&StE cur = this.head
+        while some(e) = cur {
+            h = (h * 31 + e.key * 3 + e.value) % 1000
+            cur = e.next
+        }
+        mut i32 steps = 0
+        cur = this.tail
+        while some(e) = cur {
+            if steps >= 40 { break }
+            steps += 1
+            h = (h * 17 + e.key) % 1000
+            cur = e.prev
+        }
+        for e in this.index[..] { h = (h * 5 + e.key) % 1000 }
+        h as i32
+    }
+    //? bk_forget
+    u1 mut.bk_forget(i64 key) {
+        e := this.lookup(key) else return false
+        discard this.detach(e)
+        this.len -= 1
+        true
+    }
+    //? bk_unindex_other
+    u1 mut.bk_unindex_other(i64 key, i64 other) {
+        e := this.lookup(key) else return false
+        discard this.unindex(other)
+        discard this.detach(e)
+        this.len -= 1
+        true
+    }
+    //? bk_twin_tail
+    u1 mut.bk_twin_tail() {
+        t := this.tail else return false
+        mut i64 key = t.key
+        if some(h) = &this.head { key = h.key }
+        e := new StE(key, 0, none, t)
+        link := &mut *e
+        this.index.push(link)
+        t.next = e
+        this.tail = link
+        this.len += 1
+        true
+    }
+    //? bk_clear_list
+    u0 mut.bk_clear_list() {
+        this.tail = none
+        this.head = none
+        this.len = 0
+    }
+    //? pub_forget
+    pub u0 mut.pub_forget() {
+        this.tail = none
+        this.head = none
+    }
+    //? StCache::empty
+}
+//? st_cache_eat
+i32 st_cache_eat(StCache c) { c.hash() }
 //.

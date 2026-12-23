@@ -75,6 +75,18 @@ pub struct Limits {
     pub thread_local_percent: usize,
     /// the percentage of programs with structure scenarios ([`structures`])
     pub structure_percent: usize,
+    /// the percentage of the structure scenarios that work on structures with arrays of owners (an n-ary tree, a
+    /// graph, a bag of mirrored pairs) instead of the lists and the search tree
+    pub structure_array_percent: usize,
+    /// the percentage of the structure scenarios that work on keyed structures (a scheduler with an observer link,
+    /// a cache with an index of links) instead
+    pub structure_keyed_percent: usize,
+    /// the percentage of the structure scenarios on lists and trees that also take objects out and put them back
+    /// across calls
+    pub structure_call_percent: usize,
+    /// the percentage of programs with structure scenarios that declare `pub` functions which nothing calls and
+    /// which would break an invariant
+    pub structure_pub_percent: usize,
     /// the probability, in percent, that an operation of a structure scenario breaks an invariant
     pub structure_break_percent: usize,
     /// the percentage of programs with counting scenarios ([`counting`])
@@ -96,6 +108,10 @@ impl Default for Limits {
             destructor_percent: 20,
             thread_local_percent: 20,
             structure_percent: 20,
+            structure_array_percent: 40,
+            structure_keyed_percent: 15,
+            structure_call_percent: 30,
+            structure_pub_percent: 10,
             structure_break_percent: 3,
             count_percent: 30,
         }

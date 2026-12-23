@@ -1,0 +1,82 @@
+//@ run
+//@ report: 1 check (1 ownership)
+// A subtree is taken out of its slot, a function is called, and the subtree is put back: the call is executed as a
+// part of the caller's window (call-through execution), so the parent links are still known to mirror the child
+// links afterwards, and the destructions need no check.
+use std.io
+
+struct Node(i32 key, ?*mut Node left, ?*mut Node right, ?&mut Node parent)
+struct Tree(?*mut Node root, i32 len)
+
+i32 weigh(&Node n) { n.key * 2 + 1 }
+
+impl Tree {
+    Self empty() { Tree(none, 0) }
+    u0 mut.insert(i32 key) {
+        if this.root == none {
+            this.root = new Node(key, none, none, none)
+            this.len = 1
+            return
+        }
+        mut &mut Node cur = this.root?!
+        loop {
+            if key == cur.key { return }
+            if key < cur.key {
+                if some(l) = &mut cur.left { cur = l } else {
+                    cur.left = new Node(key, none, none, cur)
+                    break
+                }
+            } else {
+                if some(r) = &mut cur.right { cur = r } else {
+                    cur.right = new Node(key, none, none, cur)
+                    break
+                }
+            }
+        }
+        this.len += 1
+    }
+    ?&mut Node mut.find(i32 key) {
+        mut ?&mut Node cur = this.root
+        while some(n) = cur {
+            if key == n.key { return n }
+            cur = if key < n.key { n.left } else { n.right }
+        }
+        none
+    }
+    &mut ?*mut Node mut.slot_of(&mut Node n) {
+        if some(p) = n.parent {
+            if n.key < p.key { return &mut p.left }
+            return &mut p.right
+        }
+        &mut this.root
+    }
+    // takes the subtree of `key` out, weighs its root and puts it back
+    i32 mut.weigh_detached(i32 key) {
+        n := this.find(key) else return 0
+        slot := this.slot_of(n)
+        node := *slot else return 0
+        saved := node.parent
+        node.parent = none
+        mut ?*mut Node sub = node
+        mut i32 w = 0
+        if some(s) = &sub { w = weigh(s) }
+        if some(s) = &mut sub { s.parent = saved }
+        *slot = sub
+        w
+    }
+    // destroys the subtree of `key`
+    u1 mut.prune(i32 key) {
+        n := this.find(key) else return false
+        slot := this.slot_of(n)
+        *slot = none
+        true
+    }
+}
+
+u8 main() {
+    mut t := Tree::empty()
+    for i in 0..9 { t.insert((i * 5) % 16) }
+    io::println(f"weights {t.weigh_detached(5)} {t.weigh_detached(0)} {t.weigh_detached(99)}")
+    io::println(f"pruned {t.prune(10)} {t.prune(10)} {t.len}")
+    0
+}

@@ -332,10 +332,13 @@ fn linked_slot(before: &str) -> String {
     )
 }
 
-/// The residual checks of the store in `put`, with the type rule and without it.
+/// The residual checks of the store in `put`, with the type rule and without it. (Both without the object
+/// invariants: they execute the small callees as a part of `put` and `main` and prove most of these stores another
+/// way — nothing links into the children — which would hide what the rule itself shows.)
 fn slot_checks(src: &str, field: &str) -> (usize, usize) {
-    let without = super::super::Settings { empty_slots: false, ..HbcMode::Optimized.into() };
-    (overwrite_checks(&run(src), "put", field), overwrite_checks(&run_with(src, without), "put", field))
+    let with = super::super::Settings { object_invariants: false, ..HbcMode::Optimized.into() };
+    let without = super::super::Settings { empty_slots: false, ..with };
+    (overwrite_checks(&run_with(src, with), "put", field), overwrite_checks(&run_with(src, without), "put", field))
 }
 
 /// A slot of an object the function owns stays `none` across the writes and calls that cannot reach it by type:

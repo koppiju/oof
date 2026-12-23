@@ -1,0 +1,52 @@
+//@ panic: runtime check L0001 in drop_first failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: as `object_invariants_ntree_stale_parent`, but the old parent is destroyed by a function that is called
+// while the caller holds the child in a variable: the proof of the callee's check has the premise that no caller
+// holds a node that no object holds.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+
+struct Tree(*mut Node root)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+
+    ?&mut Node mut.find(i64 id) {
+        if this.id == id { return this }
+        for i in 0..this.kids.len {
+            if some(n) = this.kids[i].find(id) { return n }
+        }
+        none
+    }
+
+    i64 .sum() {
+        mut i64 s = this.id
+        for &k in this.kids { s += k.sum() }
+        s
+    }
+}
+
+// takes the first child out of `p`; its parent link stays
+?*mut Node take_first(&mut Node p) {
+    if p.kids.len == 0 { return none }
+    p.kids.swap_remove(0)
+}
+// destroys the first child of `p` with everything below it
+u0 drop_first(&mut Node p) {
+    if p.kids.len > 0 { discard p.kids.swap_remove(0) }
+}
+u8 main() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    t.root.add(2)
+    t.root.add(3)
+    if some(n) = t.root.find(2) { n.add(4) }
+    if some(n) = t.root.find(3) { n.add(5) }
+    mut ?*mut Node held = none
+    if some(n) = t.root.find(2) { held = take_first(n) }
+    drop_first(&mut *t.root)
+    if some(h) = held {
+        if some(p) = h.parent { io::println(f"parent {p.id}") } else { io::println("no parent") }
+    }
+    io::println(f"sum {t.root.sum()}")
+    0
+}
