@@ -1335,19 +1335,19 @@ fn fixes_of_diagnostics_are_quick_fixes() {
     client.shutdown();
 }
 
-/// A whole array passed where a slice is expected offers to link to it (D-2026-12-11c).
+/// A whole array passed where a mutable slice is expected offers to link to it with `&mut` (D-2026-12-22q).
 #[test]
-fn a_whole_array_passed_as_a_slice_offers_the_link() {
+fn a_whole_array_passed_as_a_mutable_slice_offers_the_link() {
     let main = uri(&workspace("whole_slice").join("main.oof"));
-    let text = "u32 total([]u32 xs) { 0 }\nu8 main() {\n    [u32; 2] week = [1, 2]\n    total(week) as u8\n}\n";
+    let text = "u0 zero([]mut u32 xs) { }\nu8 main() {\n    mut [u32; 2] week = [1, 2]\n    zero(week)\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
-    let range = json!({ "start": { "line": 3, "character": 11 }, "end": { "line": 3, "character": 11 } });
+    let range = json!({ "start": { "line": 3, "character": 10 }, "end": { "line": 3, "character": 10 } });
     let params = json!({ "textDocument": { "uri": main }, "range": range, "context": { "diagnostics": [] } });
     let actions = client.request("textDocument/codeAction", params);
-    assert_eq!(actions[0]["title"], json!("Write `&week`"));
+    assert_eq!(actions[0]["title"], json!("Write `&mut week`"));
     let edit = &actions[0]["edit"]["changes"][&main][0];
-    assert_eq!((edit["range"]["start"]["character"].clone(), edit["newText"].clone()), (json!(10), json!("&week")));
+    assert_eq!((edit["range"]["start"]["character"].clone(), edit["newText"].clone()), (json!(9), json!("&mut week")));
     client.shutdown();
 }
 

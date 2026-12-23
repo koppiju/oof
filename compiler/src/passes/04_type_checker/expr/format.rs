@@ -413,7 +413,7 @@ impl<'p> Checker<'p> {
             HoleKind::Text => {
                 let slice = self.types.intern(TyKind::Slice { mutable: false, elem: self.common.char });
                 w.pieces.push(Piece::Hole(spec));
-                w.values.push(self.operand_as_slice(v, slice));
+                w.values.push(self.coerce(v, slice));
             }
             HoleKind::Fmt => {
                 let (Some(fmt_fn), unit) = (self.lang.fmt_fn, self.common.unit) else { return };

@@ -175,7 +175,7 @@ impl<'p> Checker<'p> {
             return self.add_expr(ExprKind::Error, bool_ty, span, origin);
         };
         let slice = self.types.intern(TyKind::Slice { mutable: false, elem: et });
-        let s = self.operand_as_slice(c, slice);
+        let s = self.coerce(c, slice);
         let link = self.link_to(x, et, false);
         self.add_expr(ExprKind::Call { callee: scan, ty_args: vec![et], args: vec![s, link] }, bool_ty, span, origin)
     }

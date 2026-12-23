@@ -638,7 +638,7 @@ impl<'p> Checker<'p> {
             }
             return c;
         }
-        // `a as []T` borrows a whole list only as `&a as []T` (D-2026-12-11c)
+        // `a as []mut T` borrows a whole list only as `&mut a as []mut T` (D-2026-12-22q)
         if let Some(d) = self.whole_list_mismatch(v, target) {
             self.emit(d);
             return self.add_expr(ExprKind::Cast(v), target, span, origin);

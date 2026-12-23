@@ -223,7 +223,8 @@ impl<'p> Checker<'p> {
         let fstrings: Vec<bool> = args.iter().map(|a| is_fstring(&a.value)).collect();
         let mut ids = self.check_args_of_overloads(cands, &matching, args);
         let mut viable: Vec<Viable> = Vec::new();
-        // the first candidate that only whole lists passed without `&` keep from matching, with those arguments
+        // the first candidate that only whole lists passed for mutable slices without `&mut` keep from matching, with
+        // those arguments
         let mut near: Option<(usize, Vec<(ExprId, TyId)>)> = None;
         for (cand, map) in matching {
             let Some((params, ty_args)) = self.instantiate_cand(&cands[cand], &ids, &fstrings, &map) else { continue };
@@ -282,15 +283,15 @@ impl<'p> Checker<'p> {
     }
 
     /// Reports the arguments `failed` (with their parameter types), whole arrays or growable arrays that the
-    /// overload `cand` of `name` would take as slices if they were passed with `&` (D-2026-12-11c), each with its
-    /// fix.
+    /// overload `cand` of `name` would take as mutable slices if they were passed with `&mut` (D-2026-12-22q), each
+    /// with its fix.
     fn report_whole_list_args(&mut self, name: &str, cand: &Cand, failed: Vec<(ExprId, TyId)>) {
         let sig = self.sig_str(name, cand);
         for (id, param) in failed {
             let Some(d) = self.whole_list_mismatch(id, param) else { continue };
-            let d = match self.cand_label(cand, format!("the overload `{sig}` takes a slice")) {
+            let d = match self.cand_label(cand, format!("the overload `{sig}` takes a mutable slice")) {
                 Some(l) => d.with_label(l),
-                None => d.note(format!("the overload `{sig}` takes a slice")),
+                None => d.note(format!("the overload `{sig}` takes a mutable slice")),
             };
             self.emit(d);
         }

@@ -87,7 +87,7 @@ impl<'p> Checker<'p> {
         let slice = self.types.intern(TyKind::Slice { mutable: false, elem: char_ty });
         let part_ty = self.b.local(part).ty;
         let value = self.add_expr(ExprKind::Local(part), part_ty, span, origin);
-        let value = self.operand_as_slice(value, slice);
+        let value = self.coerce(value, slice);
         let lit = self.str_literal(text, span, origin);
         let lit = self.coerce(lit, slice);
         self.add_expr(ExprKind::Call { callee: eq, ty_args: vec![char_ty], args: vec![value, lit] }, bool_ty, span, origin)

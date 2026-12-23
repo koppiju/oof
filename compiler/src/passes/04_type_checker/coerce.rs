@@ -407,7 +407,13 @@ impl<'p> Checker<'p> {
             {
                 return Some((mk(self, Coercion::OwnerToLink, e), RANK_LINK));
             }
-            // a whole array or growable array is not borrowed as a slice implicitly: `&a` (D-2026-12-11c)
+            // a whole array or growable array is borrowed as a shared slice implicitly; a mutable slice needs `&mut a`
+            // (D-2026-12-22q)
+            (TyKind::Array { elem: x, .. } | TyKind::Buffer(x), TyKind::Slice { mutable: false, elem: y })
+                if self.eq_infer(*x, *y, commit).is_some() =>
+            {
+                return Some((mk(self, Coercion::ToSlice, e), RANK_LINK));
+            }
             (TyKind::Link { mutable: lm, target }, TyKind::Slice { mutable, elem: y }) if *lm || !*mutable => {
                 if let TyKind::Array { elem: x, .. } | TyKind::Buffer(x) = self.kind_of(*target)
                     && self.eq_infer(x, *y, commit).is_some()

@@ -15,7 +15,7 @@
 //!   that is linked (`docs/language-reference/src/expr/index.md#places-and-values`); a mutable link cannot share storage.
 //!
 //! This is the typing of a literal, not a conversion of a value: an empty list never borrows anything, so it needs no
-//! `&`, unlike a whole array or growable array passed as a slice (D-2026-12-11c).
+//! `&mut`, unlike a whole array or growable array passed as a mutable slice (D-2026-12-22q).
 
 use super::Checker;
 use super::coerce::{RANK_EXACT, RANK_LINK};
