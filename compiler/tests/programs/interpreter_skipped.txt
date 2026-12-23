@@ -20,6 +20,8 @@ liboof_process
 # panic: cannot run in the interpreter: `oofsal_spawn` (the interpreted program cannot start processes)
 liboof_rt_decimal
 # error: stopped after 50,000,000 steps: the program may not terminate
+liboof_rt_fmt
+# panic: `oofrt_check_oom` is not available when interpreting
 liboof_rt_text
 # panic: foreign code cannot run in the interpreter: `oofrt_c_text_new`
 liboof_sal

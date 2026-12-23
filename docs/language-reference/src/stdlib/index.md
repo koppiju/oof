@@ -115,6 +115,7 @@ layouts it needs, declared in oof types (`f64 strtod(#char text, #mut usize end)
 | `rt.sys` | the system table | the C headers of the runtime |
 | `rt.decimal` | decimal text to `f64`/`f32` (`f64::parse`) | `oofrt_parse_f64`, `oofrt_parse_f32` |
 | `rt.text` | text buffers (`.to_str()`, `std.fmt`), exported | `oofrt_text_*` |
+| `rt.fmt` | integers, `bool`, `char` and strings in format holes, exported | `oofrt_fmt_*` but floats |
 
 ## The extended standard library
 

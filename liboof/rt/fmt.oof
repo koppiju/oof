@@ -1,0 +1,192 @@
+// Formatted output of the built-in types: integers in every radix, `bool`, `char` and strings, padded to the width of
+// a format specification (`{x:>8}`, `{n:#010x}`; book: `expr/format.md`). The port of `oofrt_fmt_*` of the C
+// runtime (D-2026-12-22j); floating point numbers stay in C for now, since they need `snprintf`.
+//
+// The generated code calls the exported functions for the holes of f-strings and `print`; each writes to a sink of
+// formatted output (`sys::oofrt_out`). A specification is passed as a pointer to its C layout (`oofrt_spec`), null
+// for the default one; the functions are `unsafe`: a non-null `spec` must point to one.
+
+use rt.sys
+
+/// A format specification, laid out like `oofrt_spec` of `oofrt.h`.
+@copy
+struct Spec(u8 fill, u8 align, u8 zero, u8 radix, u8 alternate, u32 width, i32 precision)
+
+/// The specification of a hole without one (`{x}`): no width, no precision, decimal.
+Spec DEFAULT = Spec(32, ALIGN_AUTO, 0, RADIX_DECIMAL, 0, 0, -1)
+
+// The alignments (`OOFRT_ALIGN_*`): `AUTO` is to the right for numbers and to the left for everything else.
+u8 ALIGN_AUTO = 0
+u8 ALIGN_RIGHT = 2
+u8 ALIGN_CENTER = 3
+
+// The radixes (`OOFRT_RADIX_*`).
+u8 RADIX_DECIMAL = 0
+u8 RADIX_HEX = 1
+u8 RADIX_HEX_UPPER = 2
+u8 RADIX_OCTAL = 3
+u8 RADIX_BINARY = 4
+
+/// The specification `spec` points to, or the default one for null.
+unsafe Spec spec_of(#u8 spec) {
+    if spec == 0usize as #u8 { DEFAULT } else { unsafe *(spec as #Spec) }
+}
+
+/// The letter of the prefix (`0x`, `0o`, `0b`) of an integer written in the alternate form of its radix, or 0.
+u8 prefix_letter(Spec spec) {
+    if spec.alternate == 0 { return 0 }
+    if spec.radix == RADIX_HEX || spec.radix == RADIX_HEX_UPPER { return 'x' as u8 }
+    if spec.radix == RADIX_OCTAL { return 'o' as u8 }
+    if spec.radix == RADIX_BINARY { return 'b' as u8 }
+    0
+}
+
+/// Writes `n` copies of the byte `byte` to `sink`.
+u0 fill(#mut u8 sink, u8 byte, usize n) {
+    chunk := [byte; 16]
+    p := &chunk as #u8
+    mut left := n
+    while left > 16 {
+        unsafe sys::oofrt_out(sink, p, 16)
+        left -= 16
+    }
+    unsafe sys::oofrt_out(sink, p, left)
+}
+
+/// Where the bytes of a formatted value go within the width of its specification: `before` fill bytes, the value's
+/// sign and radix prefix, `zeros` zeros, the rest of the value, `after` fill bytes.
+@copy
+struct Layout(usize before, usize zeros, usize after, u8 fill)
+
+impl Layout {
+    /// The layout of a value of `len` bytes under `spec`. Numbers (`numeric`) are aligned to the right by default
+    /// and padded with zeros after their sign and radix prefix if `spec` asks for zeros.
+    Layout of(usize len, Spec spec, u1 numeric) {
+        width := spec.width as usize
+        if width <= len { return Layout(0, 0, 0, spec.fill) }
+        pad := width - len
+        if numeric && spec.zero != 0 && spec.align == ALIGN_AUTO { return Layout(0, pad, 0, spec.fill) }
+        align := if spec.align != ALIGN_AUTO { spec.align } else if numeric { ALIGN_RIGHT } else { 0 }
+        before := if align == ALIGN_RIGHT { pad } else if align == ALIGN_CENTER { pad / 2 } else { 0 }
+        Layout(before, 0, pad - before, spec.fill)
+    }
+}
+
+/// A formatted number, `bool` or `char`: its sign (`-`, or 0 for none), the letter of its radix prefix (`x` for
+/// `0x`, or 0 for none) and its other bytes, at the start of the buffer.
+///
+/// It is written by `write`, which passes the buffer's address only to `sys::oofrt_out` (`@noescape`), with no
+/// arithmetic on it: so the local variables holding it need no lifetime check (`hbc/lifetime.md`, raw pointers),
+/// and why the writing is not shared with `out_padded`, which writes memory of C.
+@copy
+struct Digits([u8; 64] bytes, usize len, u8 sign, u8 letter)
+
+impl Digits {
+    /// `v` in the radix of `spec`, without sign and prefix.
+    Digits of(u64 v, Spec spec) {
+        hex := spec.radix == RADIX_HEX || spec.radix == RADIX_HEX_UPPER
+        u64 radix = if hex { 16 } else if spec.radix == RADIX_OCTAL { 8 } else if spec.radix == RADIX_BINARY { 2 } else { 10 }
+        if radix == 0 { return Digits([0; 64], 0, 0, 0) } // never: what proves the divisions below
+        letters := if spec.radix == RADIX_HEX_UPPER { 'A' as u8 } else { 'a' as u8 }
+        mut usize count = 1
+        mut rest := v / radix
+        while rest != 0 && count < 64 {
+            count += 1
+            rest /= radix
+        }
+        mut out := Digits([0; 64], count, 0, 0)
+        rest = v
+        mut i := count
+        // the literal bounds are what proves the index in bounds
+        while i >= 1 && i <= 64 {
+            i -= 1
+            digit := (rest % radix) as u8
+            out.bytes[i] = if digit < 10 { '0' as u8 +% digit } else { letters +% (digit -% 10) }
+            rest /= radix
+        }
+        out
+    }
+
+    /// The bytes of `text`, without sign and prefix (at most 64; `text` is `true`, `false` or one character).
+    Digits text([]char text) {
+        mut out := Digits([0; 64], 0, 0, 0)
+        for c in text {
+            if out.len < 64 {
+                out.bytes[out.len] = c as u8
+                out.len += 1
+            }
+        }
+        out
+    }
+
+    /// Writes the number laid out by `spec` (as a number if `numeric`) to `sink`.
+    u0 write(Digits d, #mut u8 sink, Spec spec, u1 numeric) {
+        prefix := if d.letter != 0 { 2usize } else { 0 }
+        lead := prefix +% (if d.sign != 0 { 1usize } else { 0 })
+        l := Layout::of(d.len +% lead, spec, numeric)
+        fill(sink, l.fill, l.before)
+        if d.sign != 0 { fill(sink, d.sign, 1) }
+        if d.letter != 0 {
+            fill(sink, '0' as u8, 1)
+            fill(sink, d.letter, 1)
+        }
+        fill(sink, '0' as u8, l.zeros)
+        unsafe sys::oofrt_out(sink, &d.bytes as #u8, d.len)
+        fill(sink, l.fill, l.after)
+    }
+}
+
+/// Writes the `len` bytes at `bytes` (memory of C, see `Digits`) laid out by `spec`, not as a number.
+unsafe u0 out_padded(#mut u8 sink, #u8 bytes, usize len, Spec spec) {
+    l := Layout::of(len, spec, false)
+    fill(sink, l.fill, l.before)
+    unsafe sys::oofrt_out(sink, bytes, len)
+    fill(sink, l.fill, l.after)
+}
+
+/// Writes the unsigned integer `v` (in the radix of `spec`, with its prefix in the alternate form).
+@export("oofrt_fmt_u64")
+pub unsafe u0 fmt_u64(#mut u8 sink, u64 v, #u8 spec) {
+    s := unsafe spec_of(spec)
+    mut digits := Digits::of(v, s)
+    digits.letter = prefix_letter(s)
+    Digits::write(digits, sink, s, true)
+}
+
+/// Writes the signed integer `v` (in the radix of `spec`; a negative one with `-` before its magnitude).
+@export("oofrt_fmt_i64")
+pub unsafe u0 fmt_i64(#mut u8 sink, i64 v, #u8 spec) {
+    s := unsafe spec_of(spec)
+    mut digits := Digits::of(if v < 0 { 0u64 -% (v as u64) } else { v as u64 }, s)
+    if v < 0 { digits.sign = '-' as u8 }
+    Digits::write(digits, sink, s, true)
+}
+
+/// Writes `true` or `false`.
+@export("oofrt_fmt_bool")
+pub unsafe u0 fmt_bool(#mut u8 sink, u1 v, #u8 spec) {
+    Digits::write(Digits::text(if v { "true" } else { "false" }), sink, unsafe spec_of(spec), false)
+}
+
+/// Writes the character `c` (one byte).
+@export("oofrt_fmt_char")
+pub unsafe u0 fmt_char(#mut u8 sink, u8 c, #u8 spec) {
+    mut d := Digits([0; 64], 1, 0, 0)
+    d.bytes[0] = c
+    Digits::write(d, sink, unsafe spec_of(spec), false)
+}
+
+/// Writes the `len` bytes at `bytes`, cut to the precision of `spec` if it has one.
+@export("oofrt_fmt_str")
+pub unsafe u0 fmt_str(#mut u8 sink, #u8 bytes, u64 len, #u8 spec) {
+    s := unsafe spec_of(spec)
+    mut n := len as usize
+    if s.precision >= 0 && (s.precision as usize) < n { n = s.precision as usize }
+    unsafe out_padded(sink, bytes, n, s)
+}
+
+/// Writes the NUL-terminated string `text` (the name of a variant, say).
+@export("oofrt_fmt_cstr")
+pub unsafe u0 fmt_cstr(#mut u8 sink, #char text, #u8 spec) {
+    unsafe fmt_str(sink, text as #u8, sys::strlen(text) as u64, spec)
+}

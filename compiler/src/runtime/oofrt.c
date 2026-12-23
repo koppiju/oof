@@ -2149,7 +2149,7 @@ static char *oofrt_digits(uint64_t v, const oofrt_spec *spec, char *end) {
     return p;
 }
 
-void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec) {
+void oofrt_c_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec) {
     char buf[66];
     char *p = oofrt_digits(v, spec, buf + sizeof buf);
     const char *prefix = oofrt_radix_prefix(spec);
@@ -2160,7 +2160,7 @@ void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec) {
     oofrt_out_padded(sink, p, (size_t)(buf + sizeof buf - p), spec, true);
 }
 
-void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec) {
+void oofrt_c_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec) {
     char buf[66];
     uint64_t magnitude = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
     char *p = oofrt_digits(magnitude, spec, buf + sizeof buf);
@@ -2204,25 +2204,37 @@ static void oofrt_fmt_float(void *sink, double v, bool single, const oofrt_spec 
 void oofrt_fmt_f64(void *sink, double v, const oofrt_spec *spec) { oofrt_fmt_float(sink, v, false, spec); }
 void oofrt_fmt_f32(void *sink, float v, const oofrt_spec *spec) { oofrt_fmt_float(sink, v, true, spec); }
 
-void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec) {
+void oofrt_c_fmt_bool(void *sink, bool v, const oofrt_spec *spec) {
     oofrt_out_padded(sink, v ? "true" : "false", v ? 4 : 5, spec, false);
 }
 
-void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec) {
+void oofrt_c_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec) {
     char b = (char)c;
     oofrt_out_padded(sink, &b, 1, spec, false);
 }
 
-void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec) {
+void oofrt_c_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec) {
     if (spec && spec->precision >= 0 && (size_t)spec->precision < len) {
         len = (size_t)spec->precision;
     }
     oofrt_out_padded(sink, (const char *)bytes, len, spec, false);
 }
 
-void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec) {
-    oofrt_fmt_str(sink, (const uint8_t *)s, strlen(s), spec);
+void oofrt_c_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec) {
+    oofrt_c_fmt_str(sink, (const uint8_t *)s, strlen(s), spec);
 }
+
+/* The integer, `bool`, `char` and string formats are ported to oof (`liboof/rt/fmt.oof`, D-2026-12-22j): the program's
+ * exports replace these weak definitions, which serve programs that do not compile the port and call the reference
+ * versions above, against which the differential test `tests/programs/liboof_rt_fmt.oof` runs the port. */
+OOFRT_WEAK void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec) { oofrt_c_fmt_u64(sink, v, spec); }
+OOFRT_WEAK void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec) { oofrt_c_fmt_i64(sink, v, spec); }
+OOFRT_WEAK void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec) { oofrt_c_fmt_bool(sink, v, spec); }
+OOFRT_WEAK void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec) { oofrt_c_fmt_char(sink, c, spec); }
+OOFRT_WEAK void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec) {
+    oofrt_c_fmt_str(sink, bytes, len, spec);
+}
+OOFRT_WEAK void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec) { oofrt_c_fmt_cstr(sink, s, spec); }
 
 /* ---- parsing floating point numbers (`f64::parse`, `f32::parse` of `std.num`) ----------------------------- */
 

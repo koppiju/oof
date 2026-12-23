@@ -1148,6 +1148,14 @@ void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec);
 void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec);
 /* a NUL-terminated name, e.g. of a variant */
 void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec);
+/* the reference versions of the formats ported to oof (`rt.fmt`), which defines the ones above or the runtime does
+ * weakly */
+void oofrt_c_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec);
+void oofrt_c_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec);
+void oofrt_c_fmt_bool(void *sink, bool v, const oofrt_spec *spec);
+void oofrt_c_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec);
+void oofrt_c_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec);
+void oofrt_c_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec);
 
 /* text buffers (`.to_str()`, used by `std.fmt`); `oofrt_text_len` panics if memory ran out while writing; writing
  * appends `len` bytes and never panics. Defined by the program (`rt.text`) or weakly by the runtime (`oofrt.c`); the

@@ -11,6 +11,8 @@ extern "C" {
     @readonly @nowait @nopanic @noalloc @noescape pub f64 strtod(#char text, #mut usize end)
     /// The float nearest to the decimal number in `text`, rounded once (C99 `strtof`); `end` as for `strtod`.
     @readonly @nowait @nopanic @noalloc @noescape pub f32 strtof(#char text, #mut usize end)
+    /// The number of bytes before the first zero byte of `text` (C `strlen`).
+    @readonly @nowait @nopanic @noalloc @noescape pub usize strlen(#char text)
 }
 
 // The parts of the C runtime that the runtime in oof still stands on, until they are ported too: the heap of the
@@ -24,4 +26,7 @@ extern "C" {
     @nowait @nopanic @noalloc pub u0 oofport_free(#mut u8 p)
     /// `block`, or a panic "out of memory" if it is null.
     @nowait @noalloc pub #mut u8 oofrt_check_oom(#mut u8 block)
+    /// Writes the `len` bytes at `bytes` to the sink of formatted output `sink` (`oofrt.h`): standard output or
+    /// error, or a text buffer. Never panics; keeps no pointer.
+    @nowait @nopanic @noescape pub u0 oofrt_out(#mut u8 sink, #u8 bytes, usize len)
 }

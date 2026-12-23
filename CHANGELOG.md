@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Formatting in oof (D-2026-12-22j, 0.0.21 preview): the runtime module `rt.fmt` writes integers in every radix,
+  `bool`, `char` and strings padded to a format specification, exported as `oofrt_fmt_*` (floats stay in C). A
+  differential test compares it with the C version on 4008 values and specifications.
 - Text buffers in oof (D-2026-12-22j, 0.0.21 preview): the runtime module `rt.text` holds the buffers behind
   `.to_str()` and `std.fmt`, exported as `oofrt_text_*`; the C runtime keeps weak definitions, which programs link
   until the compiled runtime layer is cached (a differential test compares both versions on 200 sequences of
