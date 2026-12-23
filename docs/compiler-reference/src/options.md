@@ -75,10 +75,11 @@ of a program do not depend on the choice.
   global data, `main` — is still generated as C and compiled by `$CC`, and the runtime stays C. clang links the
   runtime's small functions into the IR before optimizing it, so they inline as with the C backend. The stack bounds
   are computed from clang's frame sizes (`-fstack-usage`) and the calls in the optimized IR, together with those of
-  the C parts. A program with a construct the LLVM backend does not translate yet fails to build with the error
-  ``not yet supported by the LLVM backend: <construct> (in `<function>`)``; it builds with `--backend=c`. The build
-  directory `<out>.c.d/` holds the IR (`oof_program.ll`, optimized: `oof_program.opt.ll`) and the C bridge between the
-  IR and the C parts (`oof_bridge.c`).
+  the C parts. A large program's IR is split into modules that clang compiles at the same time, as the C backend
+  splits its C code (`OOFC_C_UNITS`). A program with a construct the LLVM backend does not translate yet fails to
+  build with the error ``not yet supported by the LLVM backend: <construct> (in `<function>`)``; it builds with
+  `--backend=c`. The build directory `<out>.c.d/` holds the IR (`oof_program.ll`, `oof_program.<k>.ll`; optimized:
+  `oof_program.opt.ll`, ...) and the C bridge between the IR and the C parts (`oof_bridge.c`).
 
 The test suite runs every program with both backends.
 

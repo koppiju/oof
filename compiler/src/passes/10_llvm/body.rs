@@ -135,15 +135,10 @@ impl Ll<'_, '_> {
         if let Some(scope) = &f.scope {
             attrs += &format!(" !dbg {}", scope.subprogram);
         }
-        let text = format!(
-            "; {}\ndefine hidden {} {}({}){attrs} {{\n{}}}\n",
-            items::item_path(self.cx.program, body.owner),
-            abi.ret_type(),
-            abi.callee,
-            abi.param_list(),
-            f.b.finish()
-        );
-        self.module.define(&name, text);
+        let signature = format!("hidden {} {}({})", abi.ret_type(), abi.callee, abi.param_list());
+        let path = items::item_path(self.cx.program, body.owner);
+        let text = format!("; {path}\ndefine {signature}{attrs} {{\n{}}}\n", f.b.finish());
+        self.module.define(&name, format!("declare {signature}"), text);
         Ok(())
     }
 

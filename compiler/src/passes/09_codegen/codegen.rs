@@ -114,6 +114,7 @@ pub(crate) use self::ownership::OwnerWalk;
 pub(crate) use self::symbols::{AVAIL_PARAM, ORIGINAL_PARAM, UNPACKED_PARAM, c_str, lending_flag};
 pub(crate) use self::types::OptRepr;
 pub use self::units::{CProgram, CSources, UNITS_VAR, optimizes_across_functions, unit_count};
+pub(crate) use self::units::partition;
 pub(crate) use self::units::CFunction;
 use self::units::DataDef;
 

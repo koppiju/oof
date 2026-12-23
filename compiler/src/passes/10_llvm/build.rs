@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::LlvmProgram;
+use super::bridge::BridgeParts;
 use crate::datastructures::native::NativeLibs;
 use crate::datastructures::stack::StackUse;
 use crate::passes::codegen::stack_usage::{Frames, POINTER_CALL, Symbols};
@@ -35,69 +36,151 @@ fn clang() -> String {
     std::env::var(CLANG_VAR).ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| CLANG.to_string())
 }
 
+/// The IR of a function is about twice as large as its C code, and clang compiles it about twice as fast per byte
+/// as the C compiler the C code: the IR is split into modules by the rule of the C units (`codegen::unit_count`)
+/// applied to its size divided by this.
+pub const IR_BYTES_PER_C_BYTE: usize = 2;
+
 /// Builds the executable `out` from `program` with the C compiler flags `flags` (which clang gets too), linking the
 /// native libraries `native`, and returns the stack bounds, as [`crate::passes::codegen::build_with_stack_bounds`]
-/// does for the C backend.
+/// does for the C backend. The C support is compiled in `units` units, the IR in `modules` modules.
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     program: &LlvmProgram,
     units: usize,
+    modules: usize,
     out: &Path,
     flags: &[&str],
     native: &NativeLibs,
     symbols: &Symbols,
 ) -> Result<Option<StackUse>, String> {
     let sources = program.c.without_bodies(units);
-    let foreign = |dir: &Path, frames: bool| compile_module(program, dir, flags, frames);
+    let foreign = |dir: &Path, frames: bool| compile_modules(program, modules, dir, flags, frames);
     build_with_foreign(&sources, out, flags, native, symbols, &foreign)
 }
 
-/// Compiles the bridge and the IR module in the build directory `dir` into one object; with `frames`, also reads
-/// their frames and calls.
-fn compile_module(program: &LlvmProgram, dir: &Path, flags: &[&str], frames: bool) -> Result<Foreign, String> {
+/// The C bridge in the build directory, and its entry points when they are compiled apart.
+const BRIDGE: &str = "oof_bridge.c";
+const ENTRIES: &str = "oof_entries.c";
+
+/// The flags of clang for C sources (the bridge) and for IR.
+const C_FLAGS: [&str; 4] = ["-std=c11", "-w", "-pthread", "-O1"];
+const IR_FLAGS: [&str; 2] = ["-O1", "-Wno-override-module"];
+
+/// One compilation of clang into an object file: a module of the IR, or the bridge.
+struct Job {
+    source: PathBuf,
+    /// the optimized IR, from which the object is compiled when the frames are read
+    optimized: PathBuf,
+    object: PathBuf,
+    /// the flags before those of the build
+    args: Vec<std::ffi::OsString>,
+}
+
+/// Compiles the IR of `program` in `count` modules ([`LlvmProgram::modules`]) at the same time, together with the
+/// bridge, in the build directory `dir`; with `frames`, also reads their frames and calls.
+///
+/// One module links the whole bridge (as bitcode) before it is optimized. Several modules each link the functions of
+/// the bridge they call, as internal copies (`-mlink-builtin-bitcode`), so that these still inline; the entry points
+/// of the bridge, which the C parts call and whose addresses the IR compares, are compiled once on their own.
+fn compile_modules(program: &LlvmProgram, count: usize, dir: &Path, flags: &[&str], frames: bool) -> Result<Foreign, String> {
     let write = |name: &str, text: &str| {
         let path = dir.join(name);
         std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         Ok::<PathBuf, String>(path)
     };
-    let ir = write("oof_program.ll", &program.ir)?;
-    let bridge = write("oof_bridge.c", &program.bridge)?;
+    remove_parts(dir)?;
+    let modules = program.modules(count);
+    let split = modules.len() > 1;
+    let bridge = write(BRIDGE, &program.bridge.source(if split { BridgeParts::Called } else { BridgeParts::All }))?;
     let bitcode = dir.join("oof_bridge.bc");
-    let object = dir.join("oof_program_ll.o");
-    let c_flags = ["-std=c11", "-w", "-pthread", "-O1"];
+    let include = [std::ffi::OsString::from("-I"), dir.as_os_str().to_owned()];
     timing::time("clang bridge", || {
-        run(Command::new(clang()).args(c_flags).args(flags).arg("-I").arg(dir).args(["-c", "-emit-llvm"]).arg(&bridge).arg("-o").arg(&bitcode))
+        run(Command::new(clang()).args(C_FLAGS).args(flags).args(&include).args(["-c", "-emit-llvm"]).arg(&bridge).arg("-o").arg(&bitcode))
     })?;
-    let link_bridge = |cmd: &mut Command| {
-        cmd.args(["-Xclang", "-mlink-bitcode-file", "-Xclang"]).arg(&bitcode);
+    let link = if split { "-mlink-builtin-bitcode" } else { "-mlink-bitcode-file" };
+    let mut jobs = Vec::new();
+    for (k, text) in modules.iter().enumerate() {
+        let source = write(&part_name("oof_program", k, "ll"), text)?;
+        let mut args: Vec<std::ffi::OsString> = IR_FLAGS.iter().map(Into::into).collect();
+        args.extend(["-Xclang", link, "-Xclang"].map(Into::into));
+        args.push(bitcode.clone().into_os_string());
+        let (optimized, object) = (dir.join(part_name("oof_program", k, "opt.ll")), dir.join(part_name("oof_program_ll", k, "o")));
+        jobs.push(Job { source, optimized, object, args });
+    }
+    if split {
+        let source = write(ENTRIES, &program.bridge.source(BridgeParts::Entries))?;
+        let args = C_FLAGS.iter().map(Into::into).chain(include.iter().cloned()).collect();
+        jobs.push(Job { source, optimized: dir.join("oof_entries.opt.ll"), object: dir.join("oof_entries.o"), args });
+    }
+    let compiled: Vec<Result<Foreign, String>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = jobs.iter().map(|job| scope.spawn(move || compile_job(job, flags, frames))).collect();
+        workers.into_iter().map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+    });
+    let mut all = Foreign::default();
+    for foreign in compiled {
+        let foreign = foreign?;
+        all.objects.extend(foreign.objects);
+        all.frames.extend(foreign.frames);
+    }
+    Ok(all)
+}
+
+/// The file `<stem>.<ext>` of the first part of a split module, `<stem>.<k>.<ext>` of the others.
+fn part_name(stem: &str, k: usize, ext: &str) -> String {
+    if k == 0 { format!("{stem}.{ext}") } else { format!("{stem}.{k}.{ext}") }
+}
+
+/// Removes the files of an earlier build in `dir` that a build with fewer modules would leave behind: the modules
+/// after the first and the entry points of the bridge.
+fn remove_parts(dir: &Path) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_part_file(&name) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// Whether the file `name` belongs to a later module of a split IR module or to the entry points of the bridge.
+fn is_part_file(name: &str) -> bool {
+    let numbered = |stem: &str| {
+        name.strip_prefix(stem).and_then(|rest| rest.split('.').next()).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
     };
-    let ir_flags = ["-O1", "-Wno-override-module"];
+    numbered("oof_program.") || numbered("oof_program_ll.") || name.starts_with("oof_entries.")
+}
+
+/// Compiles the source of `job` into its object; with `frames`, also reads the frames and calls of its functions.
+fn compile_job(job: &Job, flags: &[&str], frames: bool) -> Result<Foreign, String> {
     if !frames {
         let mut cmd = Command::new(clang());
-        cmd.args(ir_flags).args(flags).arg("-c").arg(&ir).arg("-o").arg(&object);
-        link_bridge(&mut cmd);
+        cmd.args(&job.args).args(flags).arg("-c").arg(&job.source).arg("-o").arg(&job.object);
         timing::time("clang module", || run(&mut cmd))?;
-        return Ok(Foreign { objects: vec![object], frames: Frames::default() });
+        return Ok(Foreign { objects: vec![job.object.clone()], frames: Frames::default() });
     }
-    let optimized = dir.join("oof_program.opt.ll");
+    let optimized = &job.optimized;
     let mut cmd = Command::new(clang());
     // the names keep the printed IR valid (clang 21 may print two values of a function under one discarded name)
-    cmd.args(ir_flags).args(flags).args(["-S", "-emit-llvm", "-fno-discard-value-names"]).arg(&ir).arg("-o").arg(&optimized);
-    link_bridge(&mut cmd);
+    cmd.args(&job.args).args(flags).args(["-S", "-emit-llvm", "-fno-discard-value-names"]).arg(&job.source).arg("-o").arg(optimized);
     timing::time("clang optimize", || run(&mut cmd))?;
-    let usage = object.with_extension("su");
+    let usage = job.object.with_extension("su");
     let _ = std::fs::remove_file(&usage);
     timing::time("clang module", || {
         run(Command::new(clang())
-            .args(ir_flags)
+            .args(IR_FLAGS)
             .args(flags)
             .args(["-Xclang", "-disable-llvm-passes", "-fstack-usage", "-c"])
-            .arg(&optimized)
+            .arg(optimized)
             .arg("-o")
-            .arg(&object))
+            .arg(&job.object))
     })?;
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()));
-    let frames = module_frames(&read(&usage)?, &read(&optimized)?);
-    Ok(Foreign { objects: vec![object], frames })
+    // clang writes no report for a source without functions (the entry points of a program that has none)
+    let usage = if usage.exists() { read(&usage)? } else { String::new() };
+    let frames = module_frames(&usage, &read(optimized)?);
+    Ok(Foreign { objects: vec![job.object.clone()], frames })
 }
 
 /// Runs a compiler command; its output is the error if it fails.
@@ -255,6 +338,18 @@ define hidden void @oofll_f_3(ptr %x) {
         let frames = module_frames("oof_program.opt.ll:oof_f_1\t32\tstatic\noof_program.opt.ll:oofll_f_3\t16\tstatic\n", IR);
         assert!(!frames.is_empty());
         assert_eq!(c_name("oofll_f_3"), "oof_f_3");
+    }
+
+    #[test]
+    fn later_modules_and_the_separate_bridge_are_part_files() {
+        for name in ["oof_program.1.ll", "oof_program.12.opt.ll", "oof_program_ll.3.o", "oof_program_ll.3.su", "oof_entries.o"] {
+            assert!(is_part_file(name), "{name}");
+        }
+        for name in ["oof_program.ll", "oof_program.opt.ll", "oof_program_ll.o", "oof_bridge.c", "oof_bridge.bc", "oof_program.h"] {
+            assert!(!is_part_file(name), "{name}");
+        }
+        assert_eq!(part_name("oof_program", 0, "ll"), "oof_program.ll");
+        assert_eq!(part_name("oof_program_ll", 2, "o"), "oof_program_ll.2.o");
     }
 
     #[test]

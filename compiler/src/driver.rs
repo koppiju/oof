@@ -495,7 +495,7 @@ fn emit(
             Backend::C | Backend::Auto => {
                 let c = timing::time("C codegen", || {
                     let c = codegen::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
-                    let sources = c.sources(c_units(&c, &flags));
+                    let sources = c.sources(unit_count(c.size(), &flags));
                     let lines: usize = sources.units.iter().chain(&sources.header).map(|s| s.lines().count()).sum();
                     timing::note(|| format!("{lines} lines, {} bytes of C, {} units", c.size(), sources.units.len()));
                     sources
@@ -508,9 +508,12 @@ fn emit(
                     llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics, debug_info)
                 });
                 let generated = generated.map_err(|e| e.to_string())?;
-                timing::note(|| format!("{} bytes of IR, {} bytes of bridge", generated.ir.len(), generated.bridge.len()));
-                let units = c_units(&generated.c, &flags);
-                timing::time("LLVM build", || llvm::build::build(&generated, units, out, &flags, native, &symbols))?
+                let units = unit_count(generated.c.size(), &flags);
+                let modules = unit_count(generated.ir_size() / llvm::build::IR_BYTES_PER_C_BYTE, &flags);
+                timing::note(|| {
+                    format!("{} bytes of IR in {modules} modules, {} bytes of bridge", generated.ir_size(), generated.bridge_size())
+                });
+                timing::time("LLVM build", || llvm::build::build(&generated, units, modules, out, &flags, native, &symbols))?
             }
         };
         if let Some(stack) = &mut report.stack {
@@ -524,12 +527,13 @@ fn emit(
     Ok(report)
 }
 
-/// The number of translation units for the C code `c` compiled with the flags `flags` ([`codegen::unit_count`]): set
-/// by `OOFC_C_UNITS`, otherwise by the size of the code, the optimization level and the cores of the machine.
-fn c_units(c: &codegen::CProgram, flags: &[&str]) -> usize {
+/// The number of units that `size` bytes of C code compiled with the flags `flags` are split into
+/// ([`codegen::unit_count`]; the IR modules of the LLVM backend count by an equivalent size): set by `OOFC_C_UNITS`,
+/// otherwise by the size of the code, the optimization level and the cores of the machine.
+fn unit_count(size: usize, flags: &[&str]) -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let units_var = std::env::var(codegen::UNITS_VAR).ok();
-    codegen::unit_count(c.size(), codegen::optimizes_across_functions(flags), cores, units_var.as_deref())
+    codegen::unit_count(size, codegen::optimizes_across_functions(flags), cores, units_var.as_deref())
 }
 
 /// Prints the MIR bodies, the classified instrumentation table and the header layouts to stderr (`OOFC_DUMP_MIR`).

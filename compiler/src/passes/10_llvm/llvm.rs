@@ -47,7 +47,7 @@ use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items;
 
-use self::bridge::Bridge;
+use self::bridge::{Bridge, BridgeCode};
 use self::debug::DebugInfo;
 use self::layout::Layouts;
 use self::module::Module;
@@ -76,9 +76,32 @@ pub struct LlvmProgram {
     /// the C code of the program; its bodies are left out of the build ([`CProgram::without_bodies`])
     pub c: CProgram,
     /// the IR module with the functions of the bodies
-    pub ir: String,
+    module: Module,
+    /// the debug information of the module, if it has any
+    debug: Option<String>,
     /// the C bridge linked into the IR module
-    pub bridge: String,
+    bridge: BridgeCode,
+}
+
+impl LlvmProgram {
+    /// The size of the IR of the functions in bytes.
+    pub fn ir_size(&self) -> usize {
+        self.module.size()
+    }
+
+    /// The size of the C code of the bridge in bytes.
+    pub fn bridge_size(&self) -> usize {
+        self.bridge.len()
+    }
+
+    /// The IR in `count` modules ([`Module::parts`]), compiled at the same time; one module if it has debug
+    /// information, whose metadata is numbered over the whole module.
+    pub fn modules(&self, count: usize) -> Vec<String> {
+        match &self.debug {
+            Some(debug) => vec![self.module.text() + debug],
+            None => self.module.parts(count),
+        }
+    }
 }
 
 /// Generates the program for the LLVM backend (with debug information if `debug_info`, `debug.rs`), or names the
@@ -96,12 +119,13 @@ pub fn emit_program(
 ) -> Result<LlvmProgram, Unsupported> {
     let generate = |cx: &mut Cx, functions: &[CFunction]| generate(cx, functions, debug_info);
     let (c, generated) = codegen::emit_program_with(program, typed, bodies, ownership, headers, mirrors, diagnostics, generate);
-    let (ir, bridge) = generated?;
-    Ok(LlvmProgram { c, ir, bridge })
+    let (module, debug, bridge) = generated?;
+    Ok(LlvmProgram { c, module, debug, bridge })
 }
 
-/// The IR module and the bridge of the bodies whose C code is `functions`, generated with the C backend's context.
-fn generate(cx: &mut Cx, functions: &[CFunction], debug_info: bool) -> Result<(String, String), Unsupported> {
+/// The IR module (with its debug information, if asked for) and the bridge of the bodies whose C code is
+/// `functions`, generated with the C backend's context.
+fn generate(cx: &mut Cx, functions: &[CFunction], debug_info: bool) -> Result<(Module, Option<String>, BridgeCode), Unsupported> {
     let debug = debug_info.then(DebugInfo::default);
     let mut ll = Ll { cx, layouts: Layouts::default(), module: Module::default(), bridge: Bridge::default(), debug };
     for def in functions.iter().filter_map(|f| f.body) {
@@ -111,10 +135,9 @@ fn generate(cx: &mut Cx, functions: &[CFunction], debug_info: bool) -> Result<(S
             return Err(Unsupported { function, what });
         }
     }
-    let bridge = ll.bridge.text(ll.cx, &ll.layouts);
-    let mut ir = ll.module.text();
-    ir.extend(ll.debug.as_ref().map(DebugInfo::text));
-    Ok((ir, bridge))
+    let bridge = ll.bridge.code(ll.cx, &ll.layouts);
+    let debug = ll.debug.as_ref().map(DebugInfo::text);
+    Ok((ll.module, debug, bridge))
 }
 
 /// The state of LLVM code generation: the C backend's context (types, glue, data, names), the layouts used, the IR

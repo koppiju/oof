@@ -183,7 +183,7 @@ impl Ll<'_, '_> {
             (false, false) => _ = writeln!(code, "    {call};"),
         }
         code.push_str("}\n");
-        self.bridge.define(code);
+        self.bridge.define_entry(code);
     }
 
     /// The ABI of a call of the function `def` with a MIR body, or of an `extern` function (through an adapter in
