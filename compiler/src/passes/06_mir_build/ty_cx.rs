@@ -134,6 +134,18 @@ impl<'a> TyCx<'a> {
         self.children(ty, through_owners).into_iter().find_map(|c| self.find_from(c, through_owners, pred, seen))
     }
 
+    /// Whether a value of the type may hold (inline or in objects it owns) a value that is never destroyed
+    /// implicitly: a value of a type with an explicit destructor, a promise or an owning raw pointer.
+    pub fn may_hold_linear(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| match k {
+            TyKind::Promise(_) | TyKind::Raw { own: true, .. } => true,
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                self.typed.destructor(*def).is_some_and(|d| !d.implicit)
+            }
+            _ => false,
+        })
+    }
+
     /// Whether destroying a value of the type does anything at all (destructors, links to release, heap storage
     /// to check and free), or is subject to the rules for linear types (promises and owning raw pointers; drop
     /// elaboration reports their implicit destruction).
