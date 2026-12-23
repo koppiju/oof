@@ -31,8 +31,6 @@ mod thread_locals;
 mod uncounted;
 mod versioning;
 
-use std::collections::HashMap;
-
 use super::summaries;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{HbcMode, ReasonKind, Verdict};

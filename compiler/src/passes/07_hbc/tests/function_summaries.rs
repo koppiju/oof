@@ -2,73 +2,7 @@
 
 use super::*;
 
-#[test]
-fn summaries_detect_retained_parameters() {
-    // `hold` only puts the link into a local of its own, which ends with the call
-    let src = "@copy struct P(i32 x)\n@copy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
-               i32 read(&P p) { p.x }\nu0 hold(&P p) { h := new H(some(p)) }\n\
-               u0 forward(&P p, &mut H h) { keep(p, h) }\nu0 peek(&H h, &mut H g) { g.p = h.p }\n\
-               @tls\nmut ?&P G = none\nu0 stash(&P p) { G = some(p) }\nu0 leak(&H h) { G = h.p }\n\
-               u0 fetch(&mut H h) { h.p = G }\n\
-               struct B(?*mut B next)\nu0 give(&mut B b, *mut B n) { b.next = some(n) }\nu8 main() { 0 }";
-    let mut diags = Diags::default();
-    let program = load_source(src, &mut diags);
-    let typed = check_program(&program, &mut diags);
-    let mir = mir_build::build(&program, &typed);
-    let tcx = TyCx { program: &program, typed: &typed };
-    let rel = TypeRel::new(&tcx);
-    let s = summaries::compute(&rel, &mir.bodies);
-    let by_name: HashMap<&str, DefId> =
-        (program.defs.iter())
-            .filter(|(_, d)| d.kind == DefKind::Fn && d.module == program.root)
-            .map(|(id, d)| (d.name.as_str(), id))
-            .collect();
-    use summaries::Mix;
-    let mixes = |f: &str, j: usize| s.mixes(by_name[f], j).into_iter().collect::<Vec<_>>();
-    assert_eq!(s.retains(by_name["keep"], 0), Some(false), "the link stays behind `h`, which the caller follows");
-    assert_eq!(mixes("keep", 0), vec![Mix { found: false, below: false, behind: 1, reached: false }]);
-    assert_eq!(mixes("forward", 0), vec![Mix { found: false, below: false, behind: 1, reached: false }]);
-    assert_eq!(s.retains(by_name["read"], 0), Some(false));
-    assert_eq!(s.retains(by_name["hold"], 0), Some(false));
-    assert_eq!(s.retains(by_name["stash"], 0), Some(true), "a global is nobody's to follow");
-    // what `keep` stores behind `h` is its other parameter: the `mixes` summary says so exactly
-    assert_eq!(s.stores_into(by_name["keep"], 1), Some(false), "only a parameter's link is stored behind `h`");
-    assert_eq!(s.stores_into(by_name["keep"], 0), Some(false));
-    assert_eq!(s.stores_into(by_name["forward"], 1), Some(false));
-    assert_eq!(s.stores_into(by_name["fetch"], 0), Some(true), "a link of unknown origin is stored behind `h`");
-    assert_eq!(mixes("peek", 0), vec![Mix { found: true, below: false, behind: 1, reached: false }], "a link found behind `h`");
-    assert_eq!(s.leaks(by_name["peek"], 0), Some(false));
-    assert_eq!(s.leaks(by_name["leak"], 0), Some(true), "a link read from what `h` points at is kept");
-    assert_eq!(s.retains(by_name["leak"], 0), Some(false), "but not the link to `h` itself");
-    assert_eq!(s.departs(by_name["keep"]), Some(false));
-    assert_eq!(s.departs(by_name["give"]), Some(false), "the object stays in storage the callers know");
-    assert!(s.departs_into(by_name["give"], 0), "the object leaves the locals of `give` for what `b` points to");
-    assert!(!s.departs_into(by_name["give"], 1));
-}
-
-#[test]
-fn summaries_destroys_include_callees_and_destructors() {
-    let src = "struct Node(i32 v, ?*mut Node next)\n@copy struct Guard(i32 id)\n\
-               @tls\nmut ?*mut Node G = none\n\
-               impl Guard { @implicit pub u0 drop(Self self) { G = none } }\n\
-               u0 clear(&mut Node n) { n.next = none }\nu0 outer(&mut Node n) { clear(n) }\n\
-               u0 guarded() { g := Guard(1) }\ni32 read(&Node n) { n.v }\nu8 main() { 0 }";
-    let mut diags = Diags::default();
-    let program = load_source(src, &mut diags);
-    let typed = check_program(&program, &mut diags);
-    let mir = mir_build::build(&program, &typed);
-    let tcx = TyCx { program: &program, typed: &typed };
-    let rel = TypeRel::new(&tcx);
-    let s = summaries::compute(&rel, &mir.bodies);
-    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
-    let node = s.destroys(def("clear"));
-    assert!(!node.is_empty() && !node.all);
-    assert_eq!(s.destroys(def("outer")), node, "effects of callees are included");
-    assert_eq!(s.destroys(def("guarded")), node, "effects of destructors run by destruction glue are included");
-    assert!(s.destroys(def("read")).is_empty());
-}
-
-/// Summaries of a program's functions, by name.
+/// Runs `check` on the summaries of the functions of `src`, with the function of the root module of a given name.
 fn summaries_of(src: &str, check: impl FnOnce(&summaries::Summaries, &dyn Fn(&str) -> DefId)) {
     let mut diags = Diags::default();
     let program = load_source(src, &mut diags);
@@ -78,8 +12,62 @@ fn summaries_of(src: &str, check: impl FnOnce(&summaries::Summaries, &dyn Fn(&st
     let rel = TypeRel::new(&tcx);
     let mut s = summaries::compute(&rel, &mir.bodies);
     summaries::compute_metadata_uses(&rel, &mir.bodies, &mut s);
-    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
+    let def = |name: &str| {
+        let mut fns = program.defs.iter().filter(|(_, d)| d.kind == DefKind::Fn && d.module == program.root);
+        fns.find(|(_, d)| d.name == name).expect("a function of that name").0
+    };
     check(&s, &def);
+}
+
+#[test]
+fn summaries_detect_retained_parameters() {
+    // `hold` only puts the link into a local of its own, which ends with the call
+    let src = "@copy struct P(i32 x)\n@copy struct H(?&P p)\nu0 keep(&P p, &mut H h) { h.p = some(p) }\n\
+               i32 read(&P p) { p.x }\nu0 hold(&P p) { h := new H(some(p)) }\n\
+               u0 forward(&P p, &mut H h) { keep(p, h) }\nu0 peek(&H h, &mut H g) { g.p = h.p }\n\
+               @tls\nmut ?&P G = none\nu0 stash(&P p) { G = some(p) }\nu0 leak(&H h) { G = h.p }\n\
+               u0 fetch(&mut H h) { h.p = G }\n\
+               struct B(?*mut B next)\nu0 give(&mut B b, *mut B n) { b.next = some(n) }\nu8 main() { 0 }";
+    summaries_of(src, |s, def| {
+        use summaries::Mix;
+        let mixes = |f: &str, j: usize| s.mixes(def(f), j).into_iter().collect::<Vec<_>>();
+        assert_eq!(s.retains(def("keep"), 0), Some(false), "the link stays behind `h`, which the caller follows");
+        assert_eq!(mixes("keep", 0), vec![Mix { found: false, below: false, behind: 1, reached: false }]);
+        assert_eq!(mixes("forward", 0), vec![Mix { found: false, below: false, behind: 1, reached: false }]);
+        assert_eq!(s.retains(def("read"), 0), Some(false));
+        assert_eq!(s.retains(def("hold"), 0), Some(false));
+        assert_eq!(s.retains(def("stash"), 0), Some(true), "a global is nobody's to follow");
+        // what `keep` stores behind `h` is its other parameter: the `mixes` summary says so exactly
+        assert_eq!(s.stores_into(def("keep"), 1), Some(false), "only a parameter's link is stored behind `h`");
+        assert_eq!(s.stores_into(def("keep"), 0), Some(false));
+        assert_eq!(s.stores_into(def("forward"), 1), Some(false));
+        assert_eq!(s.stores_into(def("fetch"), 0), Some(true), "a link of unknown origin is stored behind `h`");
+        let found_behind_h = vec![Mix { found: true, below: false, behind: 1, reached: false }];
+        assert_eq!(mixes("peek", 0), found_behind_h, "a link found behind `h`");
+        assert_eq!(s.leaks(def("peek"), 0), Some(false));
+        assert_eq!(s.leaks(def("leak"), 0), Some(true), "a link read from what `h` points at is kept");
+        assert_eq!(s.retains(def("leak"), 0), Some(false), "but not the link to `h` itself");
+        assert_eq!(s.departs(def("keep")), Some(false));
+        assert_eq!(s.departs(def("give")), Some(false), "the object stays in storage the callers know");
+        assert!(s.departs_into(def("give"), 0), "the object leaves the locals of `give` for what `b` points to");
+        assert!(!s.departs_into(def("give"), 1));
+    });
+}
+
+#[test]
+fn summaries_destroys_include_callees_and_destructors() {
+    let src = "struct Node(i32 v, ?*mut Node next)\n@copy struct Guard(i32 id)\n\
+               @tls\nmut ?*mut Node G = none\n\
+               impl Guard { @implicit pub u0 drop(Self self) { G = none } }\n\
+               u0 clear(&mut Node n) { n.next = none }\nu0 outer(&mut Node n) { clear(n) }\n\
+               u0 guarded() { g := Guard(1) }\ni32 read(&Node n) { n.v }\nu8 main() { 0 }";
+    summaries_of(src, |s, def| {
+        let node = s.destroys(def("clear"));
+        assert!(!node.is_empty() && !node.all);
+        assert_eq!(s.destroys(def("outer")), node, "effects of callees are included");
+        assert_eq!(s.destroys(def("guarded")), node, "effects of destructors run by destruction glue are included");
+        assert!(s.destroys(def("read")).is_empty());
+    });
 }
 
 #[test]
@@ -106,27 +94,21 @@ fn summaries_lodge_links_to_objects_handed_to_the_callers() {
                u0 stray(&mut R r, i32 v) { mut p := new N(v)\n r.last = some(&mut *p)\n G = some(p) }\n\
                u0 shelve(&mut R r, &mut Shelf s, i32 v) { mut p := new N(v)\n r.last = some(&mut *p)\n\
                if some(o) = s.to { o.nodes.push(p) } }\nu8 main() { 0 }";
-    let mut diags = Diags::default();
-    let program = load_source(src, &mut diags);
-    let typed = check_program(&program, &mut diags);
-    let mir = mir_build::build(&program, &typed);
-    let tcx = TyCx { program: &program, typed: &typed };
-    let rel = TypeRel::new(&tcx);
-    let s = summaries::compute(&rel, &mir.bodies);
-    let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
-    use summaries::Lodge;
-    let lodges = |f: &str| s.lodges(def(f)).into_iter().collect::<Vec<_>>();
-    let behind_ring = vec![Lodge { behind: Some(0), reached: false }];
-    assert_eq!(lodges("join"), behind_ring, "the link to the new node is stored in the ring it moves into");
-    assert_eq!(s.stores_into(def("join"), 0), Some(false), "a lodged link is one the callers can follow");
-    assert!(s.departs_into(def("join"), 0), "which is where the node arrives");
-    assert_eq!(lodges("adopt"), behind_ring, "an object given by value is the function's own, too");
-    assert_eq!(lodges("make"), vec![Lodge { behind: None, reached: false }], "the result links into itself");
-    assert_eq!(s.returns_foreign(def("make")), Some(false));
-    assert!(s.settles(def("make")), "passing a link to `join` moves no owner out of sight");
-    assert!(!s.settles(def("stray")), "the node may end in a global");
-    assert!(lodges("stray").is_empty());
-    assert_eq!(s.stores_into(def("stray"), 0), Some(true), "so the link is one the callers cannot follow");
-    assert!(!s.settles(def("shelve")), "the node may end in storage found through a stored link");
-    assert!(lodges("shelve").is_empty());
+    summaries_of(src, |s, def| {
+        use summaries::Lodge;
+        let lodges = |f: &str| s.lodges(def(f)).into_iter().collect::<Vec<_>>();
+        let behind_ring = vec![Lodge { behind: Some(0), reached: false }];
+        assert_eq!(lodges("join"), behind_ring, "the link to the new node is stored in the ring it moves into");
+        assert_eq!(s.stores_into(def("join"), 0), Some(false), "a lodged link is one the callers can follow");
+        assert!(s.departs_into(def("join"), 0), "which is where the node arrives");
+        assert_eq!(lodges("adopt"), behind_ring, "an object given by value is the function's own, too");
+        assert_eq!(lodges("make"), vec![Lodge { behind: None, reached: false }], "the result links into itself");
+        assert_eq!(s.returns_foreign(def("make")), Some(false));
+        assert!(s.settles(def("make")), "passing a link to `join` moves no owner out of sight");
+        assert!(!s.settles(def("stray")), "the node may end in a global");
+        assert!(lodges("stray").is_empty());
+        assert_eq!(s.stores_into(def("stray"), 0), Some(true), "so the link is one the callers cannot follow");
+        assert!(!s.settles(def("shelve")), "the node may end in storage found through a stored link");
+        assert!(lodges("shelve").is_empty());
+    });
 }
