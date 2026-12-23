@@ -93,12 +93,22 @@ impl Digits {
         mut out := Digits([0; 64], 0, 0, 0)
         mut rest := v
         mut usize count = 0
-        while count < 64 {
-            digit := (rest % radix) as u8
-            out.bytes[count] = if digit < 10 { '0' as u8 +% digit } else { letters +% (digit -% 10) }
-            count += 1
-            rest /= radix
-            if rest == 0 { break }
+        if radix == 10 {
+            // decimal on its own: a division by the constant compiles to a multiplication
+            while count < 64 {
+                out.bytes[count] = '0' as u8 +% (rest % 10) as u8
+                count += 1
+                rest /= 10
+                if rest == 0 { break }
+            }
+        } else {
+            while count < 64 {
+                digit := (rest % radix) as u8
+                out.bytes[count] = if digit < 10 { '0' as u8 +% digit } else { letters +% (digit -% 10) }
+                count += 1
+                rest /= radix
+                if rest == 0 { break }
+            }
         }
         out.len = count
         mut usize lo = 0
