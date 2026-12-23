@@ -165,6 +165,11 @@ impl<'a> Slots<'a> {
         slot.has_deref()
     }
 
+    /// Whether some link, slice or raw pointer of the body points into the local.
+    pub fn addressed(&self, l: Local) -> bool {
+        self.addressed.contains(&l)
+    }
+
     /// Whether the slot may change without a statement naming it: through a link, or in a callee.
     pub fn exposed(&self, slot: &Slot) -> bool {
         Self::in_memory(slot) || self.addressed.contains(&slot.local)

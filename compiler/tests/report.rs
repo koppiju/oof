@@ -170,8 +170,9 @@ fn dlist_report_contents() {
     // the destruction of the list stays a lifetime check because of the stored `prev`/`tail` links
     assert!(text.contains("destroying `l` at the end of the scope"));
     assert!(text.contains("the fields `Node.prev` and `List.tail` can hold links into a `Node`"), "{text}");
-    // stored links stay counted
-    assert!(text.contains("counts the link stored in `prev` of the new `Node` in `node` so that the check"), "{text}");
+    // stored links stay counted; the new node's `prev` takes the count that the old tail link gives up
+    assert!(text.contains("counts the link stored in `new_tail` so that the check"), "{text}");
+    assert!(!text.contains("counts the link stored in `prev` of the new `Node` in `node`"), "{text}");
     // installs of fresh nodes are proven: no ownership checks or parent updates remain
     assert!(!text.contains("ownership"));
     // the traversals hold links into nodes that nothing destroys while they run: the links are uncounted
@@ -199,7 +200,7 @@ fn json_report() {
     assert_eq!(json["items"][0]["item"], "List::push_back");
     // one entry per operation; a bookkeeping entry names the checks that need it (D133)
     let entries = json["items"][0]["entries"].as_array().unwrap();
-    let count = entries.iter().find(|e| e["id"] == "l0001").expect("a link count");
+    let count = entries.iter().find(|e| e["id"] == "l0002").expect("a link count");
     let observers = count["observed_by"].as_array().unwrap();
     assert!(observers.contains(&serde_json::json!({ "item": "main", "check": "L0001" })), "{observers:?}");
     let check = entries.iter().find(|e| e["id"] == "L0001").expect("a check");

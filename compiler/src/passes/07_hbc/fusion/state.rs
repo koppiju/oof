@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::owned::Owned;
 use super::slots::Slot;
 use crate::datastructures::ir::mir::Local;
 use crate::datastructures::types::def::DefId;
@@ -81,6 +82,8 @@ pub(crate) struct State {
     pub second: BTreeSet<Slot>,
     /// `u1` locals holding the result of `is_some` on a slot
     pub tests: BTreeMap<Local, Slot>,
+    /// the heap objects that locals of the body own
+    pub owned: Owned,
 }
 
 /// Takes the tokens satisfying `pred` out of the list.
@@ -207,6 +210,7 @@ impl State {
         out.counted = self.counted.intersection(&other.counted).cloned().collect();
         out.second = self.second.union(&other.second).filter(|s| out.counted.contains(*s)).cloned().collect();
         out.tests = self.tests.iter().filter(|(l, s)| other.tests.get(l) == Some(s)).map(|(l, s)| (*l, s.clone())).collect();
+        out.owned = self.owned.meet(&other.owned);
         let mut lost = left_over(&self.classes, &used_a);
         lost.extend(left_over(&other.classes, &used_b));
         lost.extend(out.take_overlapping());

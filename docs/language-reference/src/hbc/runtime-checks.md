@@ -295,6 +295,13 @@ u0 mut.push_back(i64 value) {
 }
 ```
 
+The same stored link covers every copy of it at once. In `push_back` the link in `prev` of the new node is a second
+copy of `this.tail`: it is not counted when the node is built, and the store `this.tail = some(new_tail)` at the end
+does not release the old tail link — the copy in `prev` has its count from then on. This needs one more fact: the
+overwrite of `t.next` destroys nodes, but not the new one, because the local `node` still owns it, and an object has
+one owner. A link stored in an object that a local of the function owns is therefore not lost when another value is
+destroyed.
+
 The stored link covers the copy only as long as nothing can change it: a write that may reach it, or a call of a
 function that could, ends the cover, and the copy is counted as before. A test of `unlinked` reads the count
 itself, so it is never passed with a count left out.

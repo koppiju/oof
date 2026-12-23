@@ -220,6 +220,10 @@ fn a_link_to_a_destroyed_object_alone_stays_counted() {
     assert!(o.ops("drop_all").iter().any(|op| matches!(op, RtOpKind::Retain { .. })), "{:?}", o.ops("drop_all"));
 }
 
+/// The call of a function `f(&mut List, &mut Node)` over [`LIST`] for [`list`], followed by the destruction of a
+/// node that may be linked: links to a `Node` are counted.
+const CALL_F: &str = "mut o := new Node(7, none, none)\n f(&mut x, &mut *o)\n x.head = none\n x.tail = none";
+
 #[test]
 fn copies_of_a_stored_link_are_covered_together() {
     // `a` and `b` both copy `l.tail`, which stays stored while the nodes are destroyed: two deficits of one link,
@@ -235,4 +239,85 @@ fn copies_of_a_stored_link_are_covered_together() {
     // `same` may be `l`: with the stored link gone, one of the copies keeps its count and covers the other
     let o = run(&list(&two("same.tail = none"), "discard two(&mut x, &mut x)"));
     assert_eq!(o.retains("two"), 1, "{:?}", o.ops("two"));
+}
+
+/// Runs `src` without the inferred object invariants, which prove the checks of the small lists below and leave no
+/// counting to fuse.
+fn run_counted(src: &str) -> Out {
+    run_with(src, super::super::Settings { object_invariants: false, ..super::per_analysis(HbcMode::Optimized) })
+}
+
+/// Whether the link count `index` of `f(&mut List l, &mut Node other)` with the given body stays; in the tests
+/// below it is the count of the copy of `l.tail` that is stored in a node.
+fn count_stays(body: &str, index: usize) -> bool {
+    let o = run_counted(&list(&format!("u0 f(&mut List l, &mut Node other) {{ {body} }}"), CALL_F));
+    o.verdicts("f", RtKind::LinkCount)[index] != Verdict::Proven
+}
+
+#[test]
+fn a_link_in_an_object_a_local_owns_survives_other_destructions() {
+    // the list idiom: the new node's `prev` takes the link that `l.tail` gives up at the end, and `t` is a second
+    // copy of it. Overwriting `t.next` destroys nodes, but not the new one, which `node` still owns
+    let o = run_counted(&list(
+        "u0 push_back(&mut List l) { node := new Node(1, none, l.tail)\n &mut Node last = &mut *node\n \
+         if some(t) = &mut l.tail { t.next = some(node) } else { l.head = some(node) }\n l.tail = some(last) }",
+        "push_back(&mut x)",
+    ));
+    assert_eq!(o.retains("push_back"), 1, "only the new tail link is counted: {:?}", o.ops("push_back"));
+    // the same with the destruction of an unrelated local
+    assert!(!count_stays(
+        "node := new Node(1, none, l.tail)\n mut ?*mut Node hold = some(new Node(2, none, none))\n hold = none\n \
+         l.tail = some(other)\n l.head = some(node)",
+        0
+    ));
+    // and for a node that was moved into the local
+    assert!(!count_stays(
+        "mut ?*mut Node fresh = some(new Node(1, none, none))\n if some(mut node) = fresh { node.prev = l.tail\n \
+         mut ?*mut Node hold = some(new Node(2, none, none))\n hold = none\n l.tail = some(other)\n \
+         l.head = some(node) }",
+        0
+    ));
+}
+
+#[test]
+fn a_link_in_an_object_that_may_be_destroyed_stays_counted() {
+    // in each body the copy of `l.tail` is released by destruction glue, so the later store to `l.tail` (which
+    // gives up the stored link) must not be taken for its release
+    // the destroyed local is the one the owner of the new node was moved to
+    assert!(count_stays("node := new Node(1, none, l.tail)\n mut ?*mut Node hold = some(node)\n hold = none\n l.tail = some(other)", 0));
+    // the new node is moved into a struct, whose owner is destroyed
+    assert!(count_stays(
+        "node := new Node(1, none, l.tail)\n mut tmp := List(some(node), none)\n tmp.head = none\n l.tail = some(other)",
+        0
+    ));
+    // the new node is moved into another node, which is destroyed with it
+    assert!(count_stays(
+        "node := new Node(1, none, l.tail)\n mut ?*mut Node hold = some(new Node(2, none, none))\n \
+         if some(h) = &mut hold { h.next = some(node) }\n hold = none\n l.tail = some(other)",
+        0
+    ));
+    // the copy is stored in a node that the new node owns, and that node is destroyed
+    assert!(count_stays(
+        "mut node := new Node(1, some(new Node(5, none, none)), none)\n node.next?!.prev = l.tail\n node.next = none\n \
+         l.tail = some(other)\n l.head = some(node)",
+        0
+    ));
+    // on one path the new node is moved into the list, whose nodes are destroyed
+    assert!(count_stays(
+        "node := new Node(1, none, l.tail)\n mut ?*mut Node hold = none\n \
+         if other.v > 0 { hold = some(node) } else { l.head = some(node) }\n l.head = none\n l.tail = some(other)\n \
+         hold = none",
+        0
+    ));
+    // a link owns nothing: the node `t` points to is destroyed with the list
+    assert!(count_stays(
+        "mut ?&mut Node cur = l.tail\n if some(t) = cur { t.prev = l.tail\n l.head = none\n l.tail = some(other) }",
+        2
+    ));
+    // the owner is replaced through a link to the variable
+    assert!(count_stays(
+        "mut node := new Node(1, none, l.tail)\n p := &mut node\n *p = new Node(2, none, none)\n \
+         l.tail = some(other)\n l.head = some(node)",
+        0
+    ));
 }

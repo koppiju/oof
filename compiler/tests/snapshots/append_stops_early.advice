@@ -1,23 +1,15 @@
 Advice: runtime check L0001 in `Node::append`: overwriting `curr.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
-    ╭─[ tests/programs/append_stops_early.oof:27:9 ]
+    ╭─[ tests/programs/append_stops_early.oof:28:9 ]
     │
- 27 │         curr.next = new Node(value, none, curr)
+ 28 │         curr.next = new Node(value, none, curr)
     │         ───────────────────┬───────────────────  
     │                            ╰───────────────────── lifetime check
     │
-    ├─[ tests/programs/append_stops_early.oof:22:30 ]
+    ├─[ tests/programs/append_stops_early.oof:28:43 ]
     │
- 22 │         mut &mut Node curr = this
-    │                              ──┬─  
-    │                                ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0001)
-    │ 
- 25 │             curr = next
-    │                    ──┬─  
-    │                      ╰─── counts the link stored in `curr` so that the check in line 27 can see it (l0004)
-    │ 
- 27 │         curr.next = new Node(value, none, curr)
+ 28 │         curr.next = new Node(value, none, curr)
     │                                           ──┬─  
-    │                                             ╰─── counts the link stored in the new `Node` in `curr.next` so that the check in line 27 can see it (l0005)
+    │                                             ╰─── counts the link stored in the new `Node` in `curr.next` so that the check in line 28 can see it (l0005)
     │ 
     │ Note 1: What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
     │ 
@@ -28,4 +20,4 @@ Advice: runtime check L0001 in `Node::append`: overwriting `curr.next` destroys 
     │ Note 4: How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
 ────╯
 
-1 check (1 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 1 function; 14 of 18 runtime operations eliminated statically
+1 check (1 lifetime), 1 bookkeeping operation, 0 unsafe contexts, in 1 function; 16 of 18 runtime operations eliminated statically

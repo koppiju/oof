@@ -1,0 +1,25 @@
+//@ panic: L0003 in relink failed: the object is destroyed or relocated while links to it still exist
+// The new node holds a copy of the tail link in `prev` and is destroyed through the local its owner was moved
+// to: the copy is released there, not by the later store to `l.tail`. The list's first node is then destroyed
+// while `l.tail` still points to it.
+struct Node(i64 v, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail)
+
+u0 relink(&mut List l, &mut Node other) {
+    node := new Node(1, none, l.tail)
+    mut ?*mut Node _hold = some(node)
+    _hold = none
+    l.head = none
+    l.tail = some(other)
+}
+
+u8 main() {
+    mut x := List(none, none)
+    x.head = some(new Node(1, none, none))
+    if some(h) = &mut x.head { x.tail = some(&mut *h) }
+    o := new Node(7, none, none)
+    relink(&mut x, &mut *o)
+    x.tail = none
+    0
+}
