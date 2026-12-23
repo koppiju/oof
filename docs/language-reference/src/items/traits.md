@@ -155,7 +155,7 @@ overloaded. A struct or enum without `@copy` and without a written `drop` gets a
 ## Traits
 
 ```text
-trait_decl   = "trait" identifier [ generic_params ] "{" { trait_member } "}" ;
+trait_decl   = "trait" identifier [ generic_params ] [ ":" path { "+" path } ] "{" { trait_member } "}" ;
 trait_member = { attribute } [ "unsafe" ] type fn_name [ generic_params ] "(" [ params ] ")" [ error_clause ]
                ( terminator | block ) ;
 ```
@@ -248,12 +248,67 @@ pub trait Iterable[T] {
    arguments (`Response::from_error(FsErr::NotFound)`) and does not convert them; uses that need the arguments
    from the type alone (`for` over a type with several `Iterable` impls) are errors. `x!` chooses its `FromError`
    impl by the error type (see [`Fallible` and `FromError`](../errors.md#fallible-and-fromerror)).
-5. Not yet supported (planned with the rest of D162 for 0.0.10): bounds on the trait's parameters, a generic trait as
-   the bound of a type parameter (`T: Iterator[u32]`), and calling a member of a generic trait through a type
-   parameter.
+5. *Since 0.0.10, preview* the trait's parameters may have bounds, `trait Labeled[T: Fmt]`: the members may use the
+   bounds on `T` (a provided function formats `this.label()`), and every impl must give arguments that satisfy them
+   (`impl Labeled[u32] for Ticket`; `impl Labeled[Opaque] for Ticket` is an error that labels the bound if `Opaque`
+   does not implement `Fmt`). A bound includes the [supertraits](#supertraits) of the traits it names. Inside the
+   trait, the provided functions call the other members through `this` and `Self::`; the trait's arguments are then
+   its own parameters.
+6. Not yet supported (planned with the rest of D162): a generic trait as the bound of a type parameter or as a
+   supertrait (`T: Iterator[u32]`), and calling a member of a generic trait through a type parameter other than the
+   trait's own `Self`.
+
+```oof
+trait Labeled[T: Fmt] {
+    T .label()
+    u0 .print_label() { io::println(f"label: {this.label()}") }    // uses `Fmt` on `T`
+}
+
+struct Ticket(u32 number)
+
+impl Labeled[u32] for Ticket {
+    u32 .label() { this.number }
+}
+```
 
 The iterator traits of the prelude are generic traits; `for` loops use them (see
 [Iterators](../expr/control-flow.md#iterators)).
+
+### Supertraits
+
+*Since 0.0.10, preview (the rest of D162).* A trait may name other traits after a `:`, its *supertraits*:
+`trait Ranked: Named { .. }` says that every type implementing `Ranked` implements `Named` as well.
+
+```oof
+trait Named {
+    [char] .name()
+}
+
+trait Ranked: Named {
+    u32 .rank()
+    [char] .title() { f"{this.name()} (#{this.rank()})".to_str() }    // `Named` through `Self`
+}
+
+impl Named for Player { [char] .name() { this.nick.clone() } }
+impl Ranked for Player { u32 .rank() { this.place } }                 // needs the impl above
+
+u0 announce[T: Ranked](&T x) {
+    io::println(f"{x.name()} is ranked {x.rank()}")                   // `T: Ranked` includes `T: Named`
+}
+```
+
+1. Every impl of a trait needs an impl of each of its supertraits for the same type; a missing one is an error that
+   labels the supertrait in the trait's declaration. A generic impl meets the requirement through its own bounds
+   (`impl Ranked for Boxed[T: Ranked]` next to `impl Named for Boxed[T: Named]`: `T: Ranked` includes `T: Named`).
+2. A bound includes the supertraits of the traits it names, transitively: on a `T: Ranked`, the members of `Named`
+   are callable, and `T` satisfies a bound `Named` elsewhere. The same holds for `Self` inside the trait, so provided
+   functions call the members of the supertraits, and for the bounds of a trait's parameters.
+3. Method syntax on a concrete type needs the trait of the member in scope, as for other traits: the supertraits of
+   a trait in scope are not brought into scope by it.
+4. Supertraits cannot form a cycle (`trait A: B` and `trait B: A` is an error labelling both), and a supertrait is a
+   trait without type parameters (a generic one cannot be named without arguments, like a bound).
+5. The comparison traits of `std.cmp` have no supertraits: `Ord` does not include `Eq` (see
+   [Comparison traits](#comparison-traits)).
 
 ### `override`
 
@@ -428,7 +483,7 @@ struct Document([char] title, [[char]] paragraphs)
    field that differs decides (lexicographic order); an enum compares the positions of the variants in its
    declaration first and then, for equal variants, the payload fields in the same way. Every field type must
    implement `Ord`; an offending field is reported with a label at `Ord` in the attribute and a hint showing the
-   impl to write by hand. `Ord` does not imply `Eq` (there are no supertraits yet): `==` needs `@impl(Eq)` as well,
+   impl to write by hand. `Ord` does not imply `Eq` (it is not declared with `Eq` as a supertrait): `==` needs `@impl(Eq)` as well,
    and the two derived impls are consistent (`a.cmp(&b)` is `Equal` exactly when `a == b`).
 
    ```oof
@@ -486,9 +541,9 @@ arrays, slices and growable arrays of `Fmt` elements (`[1, 2, 3]`), so that `sho
 (see [Formatting](../expr/format.md#holes)). `std.cmp`
 also provides the generic functions `max` and `min`.
 
-`Ord` does not include `Eq`: traits have no supertraits, so a type parameter that is compared with `<` and with `==`
-names both bounds, `T: Ord + Eq` (the error for `==` on a `T: Ord` proposes to add `Eq` there). This keeps every
-operation of generic code visible in its bounds; supertraits may come with generic traits (planned).
+`Ord` does not include `Eq`: `std.cmp` declares `Ord` without `Eq` as a [supertrait](#supertraits), so a type
+parameter that is compared with `<` and with `==` names both bounds, `T: Ord + Eq` (the error for `==` on a `T: Ord`
+proposes to add `Eq` there). This keeps every operation of generic code visible in its bounds.
 
 ## The orphan rule
 

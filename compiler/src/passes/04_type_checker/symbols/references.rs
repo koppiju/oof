@@ -141,6 +141,7 @@ impl<'a> Walker<'a, '_> {
             }
             ItemKind::Trait(t) => {
                 self.generic_bounds(&t.generics);
+                t.supertraits.iter().for_each(|s| self.item_path(s));
                 self.items(&t.items);
             }
             ItemKind::Impl(imp) if !imp.provided => {

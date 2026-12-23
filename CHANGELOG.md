@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Supertraits and bounds on trait parameters (the rest of D162, *since 0.0.10, preview*): `trait Ranked: Named`
+  makes every ranked type a named one. Each impl of `Ranked` needs an impl of `Named` for the same type, a bound
+  `T: Ranked` includes `T: Named` (transitively), and the provided functions of `Ranked` call the members of `Named`
+  through `this`. The parameters of a generic trait take bounds, `trait Labeled[T: Fmt]`, which its members may use
+  and every impl's arguments must satisfy; provided functions of a generic trait call its other members through
+  `this`. Missing supertrait impls, cycles of supertraits and arguments violating a bound are errors that label the
+  requirement in the trait's declaration.
 - One lambda parameter without parentheses (D-2026-12-22h, 0.0.22 preview): `x => e` is `(x) => e`
   (`apply(2, x => x * 3)`); several or typed parameters keep the parentheses. After the head of `if`, `while`,
   `for` and in match arms, `=>` keeps its meaning (a body or an arm). A bare lambda captures like any closure

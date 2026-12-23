@@ -222,8 +222,8 @@ fn literal_arguments_take_the_expected_type() {
     err("T id[T](T x) { x }\nu8 main() { u8 a = id(300)\n a }", "integer literal `300` does not fit in `u8`");
 }
 
-/// `T: Ord` does not include `Eq` (no supertraits): `==` on `T` names the bounds and offers to add `Eq` there, in a
-/// function or in the header of its `impl` block.
+/// `T: Ord` does not include `Eq` (not a supertrait of `Ord`): `==` on `T` names the bounds and offers to add `Eq`
+/// there, in a function or in the header of its `impl` block.
 #[test]
 fn ord_does_not_include_eq() {
     let src = "u1 same[T: Ord](T a, T b) { a == b }\nu8 main() { 0 }";

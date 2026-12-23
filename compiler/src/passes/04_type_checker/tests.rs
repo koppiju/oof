@@ -39,6 +39,7 @@ mod programs;
 mod range_values;
 mod results;
 mod symbols;
+mod trait_bounds;
 mod traits;
 mod tuples;
 mod union_enums;

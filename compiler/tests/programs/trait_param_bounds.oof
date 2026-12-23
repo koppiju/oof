@@ -1,0 +1,62 @@
+//@ run
+// Bounds on the parameters of a generic trait: `Labeled[T: Fmt]` formats its argument type in its provided
+// functions, and every impl gives an argument implementing `Fmt`. A bound naming a trait with a supertrait includes
+// the supertrait (`Measure[U: Unit]` compares through `Same`).
+use std.io
+
+trait Labeled[T: Fmt] {
+    T .label()
+    u0 .print_label() { io::println(f"label: {this.label()}") }
+}
+
+struct Ticket(u32 number)
+struct Parcel([char] code)
+
+impl Labeled[u32] for Ticket {
+    u32 .label() { this.number }
+}
+
+impl Labeled[[char]] for Parcel {
+    [char] .label() { this.code.clone() }
+}
+
+trait Same {
+    u1 .same(&Self other)
+}
+
+trait Unit: Same {
+    [char] .symbol()
+}
+
+@copy
+struct Metre(u8 tag)
+
+impl Same for Metre {
+    u1 .same(&Metre other) { this.tag == other.tag }
+}
+
+impl Unit for Metre {
+    [char] .symbol() { "m" }
+}
+
+trait Measure[U: Unit] {
+    U .unit()
+    u1 .same_unit(&Self other) { this.unit().same(&other.unit()) }
+    u0 .print_unit() { io::println(f"unit: {this.unit().symbol()}") }
+}
+
+struct Length(u32 value)
+
+impl Measure[Metre] for Length {
+    Metre .unit() { Metre(1) }
+}
+
+u8 main() {
+    Ticket(7).print_label()
+    Parcel("XK-9").print_label()
+    a := Length(3)
+    b := Length(4)
+    a.print_unit()
+    io::println(f"same unit: {a.same_unit(&b)}")
+    0
+}

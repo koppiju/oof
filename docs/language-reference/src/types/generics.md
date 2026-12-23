@@ -38,7 +38,9 @@ parameter `T` can therefore only be used in ways that are valid for every type:
 1. it can be moved, linked to (`&x`, `&mut x`), stored and returned,
 2. it is a copy type only if `T` is bounded by `Copy` (explicitly, or implicitly as below),
 3. its methods and associated functions are those of the traits in the bounds of `T` (`x.cmp(&y)`, `T::zero()`);
-   a bound `Copy` implies `Clone`,
+   a bound `Copy` implies `Clone`, and *since 0.0.10, preview* a bound includes the
+   [supertraits](../items/traits.md#supertraits) of its traits (`T: Ranked` with `trait Ranked: Named` includes
+   `T: Named`),
 4. `==`, `!=` need the bound `Eq`, and `<`, `<=`, `>`, `>=` the bound `Ord`
    (see [Comparison operators](../expr/operators.md#comparison-operators)),
 5. it has no fields, and no other operators apply to it, unless it has a numeric bound (`T: int`, *since 0.0.8*):

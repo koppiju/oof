@@ -260,6 +260,8 @@ pub struct StaticItem {
 pub struct TraitItem {
     pub name: Ident,
     pub generics: Vec<GenericParam>,
+    /// the supertraits after `:` (`trait Ord: Eq`): every implementing type implements them too
+    pub supertraits: Vec<Path>,
     pub items: Vec<Item>,
 }
 

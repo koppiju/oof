@@ -25,11 +25,11 @@ impl<'p> Checker<'p> {
     // declarations
     // --------------------------------------------------------------------------------------------
 
-    /// Collects a trait and its members. Inside the trait, `Self` is the type parameter 0 bounded by the trait; the
-    /// parameters of a generic trait follow, then its hidden parameters (`generic_traits.rs`).
+    /// Collects a trait and its members. The members' generics follow once all traits are known
+    /// ([`Self::trait_member_generics`]).
     pub(super) fn collect_trait(&mut self, module: ModuleId, item: &'p ast::Item, t: &'p ast::TraitItem) {
         let Some(def) = self.def_of(module, item.id) else { return };
-        let self_generics = self.trait_generics(module, def, t);
+        self.trait_decls.insert(def, (module, t));
         let self_ty = self.types.intern(TyKind::Param { index: 0, name: "Self".into() });
         let params = t.generics.len();
         let mut sig = TraitSig { members: Vec::new(), provided: HashSet::new(), params, opaque: vec![] };
@@ -62,7 +62,6 @@ impl<'p> Checker<'p> {
             if !f.sig.generics.is_empty() {
                 self.unsupported(f.sig.name.span, "type parameters of trait functions are");
             }
-            self.item_generics.insert(d, self_generics.clone());
             if let Some(named) = self.opaque_trait(module, &f.sig.ret) {
                 // the hidden parameters follow `Self` and the declared ones, in the order of the members
                 let index = 1 + sig.params + sig.opaque.len();
@@ -276,6 +275,7 @@ impl<'p> Checker<'p> {
         }
         self.report_conflicting_impls();
         self.check_opaque_impls();
+        self.check_impl_requirements();
     }
 
     /// Checks the impl function `f` (in `impl tr[trait_args] for self_ty`) against the trait member of the same

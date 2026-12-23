@@ -36,6 +36,7 @@
 //! - `types.rs`: lowering of AST types, type display, type predicates (copy, numeric, ...),
 //! - `generics.rs`: type parameters, type arguments, type argument inference, trait bounds,
 //! - `traits.rs`: traits, trait impls (members, `override`, the orphan rule), method lookup through traits,
+//! - `trait_bounds.rs`: supertraits and the bounds of trait parameters, and what they require of impls,
 //! - `infer.rs`: inference variables for untyped literals,
 //! - `coerce.rs`: implicit conversions (`docs/language-reference/src/types/conversions.md`) and their ranking,
 //! - `place.rs`: places and their mutability,
@@ -99,6 +100,7 @@ mod termination;
 mod test_fns;
 mod test_inputs;
 mod test_suts;
+mod trait_bounds;
 mod traits;
 mod types;
 mod union_enums;
@@ -290,6 +292,12 @@ pub(super) struct Checker<'p> {
     exts: HashMap<DefId, ExtSig>,
     impl_items: Vec<ImplInfo<'p>>,
     traits: HashMap<DefId, TraitSig>,
+    /// the declaration of every trait, with its module
+    trait_decls: HashMap<DefId, (ModuleId, &'p ast::TraitItem)>,
+    /// the direct supertraits of every trait, with the spans naming them (`trait_bounds.rs`)
+    supertraits: HashMap<DefId, Vec<(DefId, Span)>>,
+    /// the generics the members of every trait inherit: `Self`, the declared and the hidden parameters
+    trait_params: HashMap<DefId, Generics>,
     /// the return types `Tr[args]` of the trait members that return an opaque type (see [`TraitSig`]), lowered
     /// with the signatures
     opaque_rets: HashMap<DefId, &'p ast::Type>,
@@ -389,6 +397,9 @@ impl<'p> Checker<'p> {
             exts: HashMap::new(),
             impl_items: Vec::new(),
             traits: HashMap::new(),
+            trait_decls: HashMap::new(),
+            supertraits: HashMap::new(),
+            trait_params: HashMap::new(),
             opaque_rets: HashMap::new(),
             module_static: HashMap::new(),
             trait_impls: Vec::new(),

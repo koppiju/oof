@@ -1,0 +1,66 @@
+//@ run
+// Supertraits: `Ranked: Named` makes every ranked type a named one. A bound `T: Ranked` includes `Named`, so generic
+// code and the provided functions of `Ranked` call `name` through it; supertraits are transitive (`Champion`), and a
+// generic impl meets the supertrait through its own bounds.
+use std.io
+
+trait Named {
+    [char] .name()
+}
+
+trait Ranked: Named {
+    u32 .rank()
+    [char] .title() { f"{this.name()} (#{this.rank()})".to_str() }
+}
+
+trait Champion: Ranked {
+    u1 .is_champion() { this.rank() == 1 }
+}
+
+struct Player([char] nick, u32 place)
+
+impl Named for Player {
+    [char] .name() { this.nick.clone() }
+}
+
+impl Ranked for Player {
+    u32 .rank() { this.place }
+}
+
+impl Champion for Player {}
+
+// a box of a ranked value is ranked itself
+struct Boxed[T](T inner)
+
+impl Named for Boxed[T: Named] {
+    [char] .name() { f"boxed {this.inner.name()}".to_str() }
+}
+
+impl Ranked for Boxed[T: Ranked] {
+    u32 .rank() { this.inner.rank() }
+}
+
+u0 announce[T: Ranked](&T x) {
+    io::println(f"{x.name()} is ranked {x.rank()}: {x.title()}")
+}
+
+u32 best[T: Champion]([]T players) {
+    mut u32 found = 0
+    for &p in players {
+        if p.is_champion() {
+            io::println(f"champion: {p.name()}")
+            found += 1
+        }
+    }
+    found
+}
+
+u8 main() {
+    a := Player("ada", 2)
+    announce(&a)
+    b := Boxed(Player("bob", 1))
+    announce(&b)
+    players := [Player("cy", 3), Player("dee", 1)]
+    io::println(f"{best(players[..])} champion(s)")
+    0
+}

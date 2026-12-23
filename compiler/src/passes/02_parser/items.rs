@@ -326,14 +326,17 @@ impl Parser {
     /// `T [: Bound {+ Bound}]`
     fn type_param(&mut self) -> PResult<GenericParam> {
         let name = self.expect_ident()?;
-        let mut bounds = Vec::new();
-        if self.eat(Punct::Colon) {
-            bounds.push(self.path()?);
-            while self.eat(Punct::Plus) {
-                bounds.push(self.path()?);
-            }
-        }
+        let bounds = if self.eat(Punct::Colon) { self.bound_list()? } else { vec![] };
         Ok(GenericParam::ty(name, bounds))
+    }
+
+    /// `Bound {+ Bound}`: the traits after the `:` of a type parameter or a trait (its supertraits).
+    fn bound_list(&mut self) -> PResult<Vec<Path>> {
+        let mut bounds = vec![self.path()?];
+        while self.eat(Punct::Plus) {
+            bounds.push(self.path()?);
+        }
+        Ok(bounds)
     }
 
     /// `type N [: cond]` (D164)
@@ -733,14 +736,15 @@ impl Parser {
         Ok(ItemKind::Fn(self.fn_item_after_ret(lo, is_override, is_unsafe, ret)?))
     }
 
-    /// `trait Tr [generics] { members }`
+    /// `trait Tr [generics] [: Super {+ Super}] { members }`
     fn trait_item(&mut self) -> PResult<TraitItem> {
         self.expect_kw(Keyword::Trait)?;
         let name = self.expect_ident()?;
         let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        let supertraits = if self.eat(Punct::Colon) { self.bound_list()? } else { vec![] };
         let items = self.members()?;
         self.reject_constants(&items, "a trait");
-        Ok(TraitItem { name, generics, items })
+        Ok(TraitItem { name, generics, supertraits, items })
     }
 
     /// `impl [generics] T { members }` or `impl [generics] Tr for T { members }`.

@@ -13,7 +13,8 @@
 //! associated types would be: a call of a member on a known type takes them from the impl
 //! ([`Checker::trait_member_args`]). Where it has several, a call infers them from its arguments and must match one
 //! of the impls ([`Checker::check_trait_call_args`]); `x!` picks the `FromError` impl by the error type of `x`
-//! (`expr/errors.rs`). Bounds naming a generic trait (`T: Iterator[u32]`) are planned (D162).
+//! (`expr/errors.rs`). The bounds of a trait's parameters are checked in `trait_bounds.rs`; bounds naming a generic
+//! trait (`T: Iterator[u32]`) are planned (D162).
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -25,10 +26,11 @@ use crate::passes::resolver::Binding;
 
 impl<'p> Checker<'p> {
     /// The type parameters of the members of the trait `def` (declared as `t` in `module`): `Self` bounded by the
-    /// trait, the declared parameters, then a hidden parameter, bounded by the named trait, for every member whose
-    /// return type is a trait. All of them are inherited by the members.
+    /// trait, the declared parameters with their bounds, then a hidden parameter, bounded by the named trait, for
+    /// every member whose return type is a trait. All of them are inherited by the members; every bound includes its
+    /// supertraits (`trait_bounds.rs`).
     pub(super) fn trait_generics(&mut self, module: ModuleId, def: DefId, t: &ast::TraitItem) -> Generics {
-        let mut params = vec![GenericParam::ty("Self", vec![def])];
+        let mut params = vec![GenericParam::ty("Self", self.with_supertraits(vec![def]))];
         for p in &t.generics {
             if p.name.name == "Self" || params.iter().any(|q| q.name == p.name.name) {
                 self.error_hint(
@@ -37,20 +39,15 @@ impl<'p> Checker<'p> {
                     "rename the type parameter (`Self` names the implementing type)",
                 );
             }
-            if let Some(b) = p.bounds.first() {
-                self.error_because(
-                    b.span,
-                    "the type parameters of a trait cannot have bounds yet",
-                    "the arguments of a generic trait are given by each impl, which states their requirements",
-                    "remove the bounds; write them on the impls' type parameters instead",
-                );
-            }
-            params.push(GenericParam::ty(p.name.name.clone(), vec![]));
+            let bounds: Vec<DefId> = p.bounds.iter().filter_map(|b| self.lower_bound(b)).collect();
+            let bounds = self.with_supertraits(bounds);
+            params.push(GenericParam { span: p.name.span, ..GenericParam::ty(p.name.name.clone(), bounds) });
         }
         for member in &t.items {
             let ast::ItemKind::Fn(f) = &member.kind else { continue };
             if let Some(tr) = self.opaque_trait(module, &f.sig.ret) {
-                params.push(GenericParam::ty(self.source_text(f.sig.ret.span), vec![tr]));
+                let bounds = self.with_supertraits(vec![tr]);
+                params.push(GenericParam::ty(self.source_text(f.sig.ret.span), bounds));
             }
         }
         let n = params.len();
@@ -92,7 +89,10 @@ impl<'p> Checker<'p> {
                 self.enter_generic_item(self.program.def(member).module, member);
                 let ast::TypeKind::Path { args, .. } = &ret.kind else { continue };
                 let lowered: Vec<TyId> = args.iter().map(|a| self.lower_ty(a)).collect();
-                self.check_trait_arity(named, lowered.len(), ret.span);
+                if self.check_trait_arity(named, lowered.len(), ret.span) {
+                    let spans: Vec<Span> = args.iter().map(|a| a.span).collect();
+                    self.check_trait_arg_bounds(named, &lowered, &spans, ret.span);
+                }
                 self.traits.get_mut(&tr).expect("a trait").opaque[k].args = lowered;
             }
         }
@@ -259,7 +259,9 @@ impl<'p> Checker<'p> {
         let mut known = vec![self_ty];
         if let Some(tr) = self.member_trait(member).filter(|tr| self.is_generic_trait(*tr)) {
             let ty = self.resolve(self_ty);
-            if !matches!(self.kind_of(ty), TyKind::Param { .. })
+            if self.is_own_self(ty, tr) {
+                known.extend((1..=self.traits[&tr].arity()).map(|i| self.param_ty(i)));
+            } else if !matches!(self.kind_of(ty), TyKind::Param { .. })
                 && let Some(args) = self.trait_args_of(ty, tr)
             {
                 known.extend(args);
@@ -268,9 +270,15 @@ impl<'p> Checker<'p> {
         known
     }
 
+    /// Whether `ty` is `Self` inside the trait `tr` itself (in its provided functions): the arguments of `tr` are
+    /// then the trait's own parameters.
+    fn is_own_self(&mut self, ty: TyId, tr: DefId) -> bool {
+        self.self_def == Some(tr) && matches!(self.kind_of(ty), TyKind::Param { index: 0, .. })
+    }
+
     /// For a call (at `span`) of a member `def` of a generic trait with the type arguments `ty_args`: checks that the
-    /// trait's arguments are the ones of the impl for the `Self` type (a call through a type parameter is not
-    /// supported yet).
+    /// trait's arguments are the ones of the impl for the `Self` type (a call through a type parameter other than the
+    /// trait's own `Self` is not supported yet).
     pub(super) fn check_trait_call_args(&mut self, def: DefId, ty_args: &[TyId], span: Span) {
         let Some(tr) = self.member_trait(def).filter(|tr| self.is_generic_trait(*tr)) else { return };
         let Some(&self_ty) = ty_args.first() else { return };
@@ -278,6 +286,8 @@ impl<'p> Checker<'p> {
         let tn = self.program.def(tr).name.clone();
         match self.kind_of(self_ty) {
             TyKind::Error => {}
+            // the trait's own parameters, given by `trait_member_args`
+            TyKind::Param { .. } if self.is_own_self(self_ty, tr) => {}
             TyKind::Param { .. } => {
                 self.unsupported(span, &format!("calls of the generic trait `{tn}` through a type parameter are"))
             }

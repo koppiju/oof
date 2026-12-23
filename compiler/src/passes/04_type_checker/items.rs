@@ -34,6 +34,8 @@ impl<'p> Checker<'p> {
                 self.collect_item(m.id, item, false);
             }
         }
+        self.resolve_supertraits();
+        self.trait_member_generics();
         for m in &program.modules {
             self.enter_module(m.id);
             for item in m.ast.items.iter().filter(|i| !matches!(i.kind, ast::ItemKind::Trait(_))) {

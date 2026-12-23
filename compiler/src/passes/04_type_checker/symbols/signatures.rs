@@ -139,9 +139,11 @@ fn cond(c: Option<&Condition>) -> String {
     c.map(|c| format!(": {}", c.text)).unwrap_or_default()
 }
 
-/// `trait Ord`.
+/// `trait Ord`, `trait Ord: Eq`.
 pub(super) fn trait_(t: &ast::TraitItem) -> String {
-    format!("trait {}{}", t.name.name, generics(&t.generics))
+    let supers: Vec<String> = t.supertraits.iter().map(path_str).collect();
+    let supers = if supers.is_empty() { String::new() } else { format!(": {}", supers.join(" + ")) };
+    format!("trait {}{}{supers}", t.name.name, generics(&t.generics))
 }
 
 /// `impl List[T]`, `impl Ord for Point` (types as written in `source`, so with the bounds written in the header).

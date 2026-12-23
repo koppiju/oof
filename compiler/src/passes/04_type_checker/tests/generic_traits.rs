@@ -59,7 +59,6 @@ fn opaque_return_types_must_implement_the_named_trait() {
 #[test]
 fn generic_traits_are_not_bounds_yet() {
     err("trait Src[T] { ?T mut.get() }\nu0 f[I: Src](I i) { }\nu8 main() { 0 }", "cannot be a bound yet");
-    err("trait Src[T: Copy] { ?T mut.get() }\nu8 main() { 0 }", "cannot have bounds yet");
 }
 
 #[test]

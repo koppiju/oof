@@ -59,6 +59,15 @@ fn const_generic_errors_are_rendered_with_their_declarations() {
     compare("const_generic_errors.errors", &errors);
 }
 
+/// The errors of supertraits and of bounds on trait parameters as rendered: each labels the impl and the
+/// requirement in the trait's declaration, and gives a hint.
+#[test]
+fn trait_bound_errors_are_rendered_with_their_declarations() {
+    let (_, errors) = check_output("trait_bounds_errors.oof", &[]);
+    assert_eq!(errors.matches("Error:").count(), 3, "{errors}");
+    compare("trait_bounds_errors.errors", &errors);
+}
+
 /// A place behind an optional is printed as written, with `?!` (`tail.prev?!.next`).
 #[test]
 fn report_prints_unwrapped_optionals_as_written() {

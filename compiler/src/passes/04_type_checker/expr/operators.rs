@@ -353,8 +353,8 @@ impl<'p> Checker<'p> {
                         let d = d.label(module, first.to(last), format!("`{name}` is bounded by `{written}` here"));
                         let d = match tr == "Eq" && bounds.iter().any(|b| path_str(b) == "Ord") {
                             true => d.note(
-                                "`Ord` does not include `Eq`: a bound names every trait whose operations the code uses \
-                                 (oof has no supertraits)",
+                                "`Ord` does not include `Eq`: `std.cmp` declares `Ord` without `Eq` as a supertrait, \
+                                 so a bound names every comparison the code uses",
                             ),
                             false => d,
                         };

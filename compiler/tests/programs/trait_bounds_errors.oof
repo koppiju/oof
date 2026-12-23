@@ -1,0 +1,40 @@
+//@ compile-fail: `Ticket` implements `Ranked` but not its supertrait `Named`
+//@ compile-fail: the trait `Left` is its own supertrait
+//@ compile-fail: the argument `Opaque` of `Labeled` does not implement `Fmt`
+// The diagnostics of supertraits and of bounds on trait parameters: an impl without the impl of a supertrait, a cycle
+// of supertraits, and an argument of a generic trait that does not satisfy the bound of its parameter.
+use std.io
+
+trait Named {
+    [char] .name()
+}
+
+trait Ranked: Named {
+    u32 .rank()
+}
+
+struct Ticket(u32 place)
+
+impl Ranked for Ticket {
+    u32 .rank() { this.place }
+}
+
+trait Left: Right {
+    u0 .left()
+}
+
+trait Right: Left {
+    u0 .right()
+}
+
+trait Labeled[T: Fmt] {
+    T .label()
+}
+
+struct Opaque(u32 v)
+
+impl Labeled[Opaque] for Ticket {
+    Opaque .label() { Opaque(this.place) }
+}
+
+u8 main() { 0 }

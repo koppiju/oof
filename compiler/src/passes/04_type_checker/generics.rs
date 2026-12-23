@@ -40,8 +40,8 @@ impl<'p> Checker<'p> {
     // declarations
     // --------------------------------------------------------------------------------------------
 
-    /// The generics of an item declaring `params`, after the `inherited` ones. Bounds must name traits; parameter
-    /// names must be unique.
+    /// The generics of an item declaring `params`, after the `inherited` ones. Bounds must name traits, and include
+    /// their supertraits; parameter names must be unique.
     pub(super) fn lower_generics(&mut self, inherited: &Generics, params: &[ast::GenericParam]) -> Generics {
         let mut out = inherited.clone();
         out.inherited = inherited.len();
@@ -54,6 +54,7 @@ impl<'p> Checker<'p> {
                 );
             }
             let bounds = p.bounds.iter().filter_map(|b| self.lower_bound(b)).collect();
+            let bounds = self.with_supertraits(bounds);
             let kind = p.kind.as_ref().map(|k| self.lower_const_kind(k, &p.name));
             out.params.push(GenericParam { kind, span: p.name.span, ..GenericParam::ty(p.name.name.clone(), bounds) });
         }
@@ -62,7 +63,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The trait named by a bound. A generic trait cannot be a bound yet: its arguments cannot be written there.
-    fn lower_bound(&mut self, path: &ast::Path) -> Option<DefId> {
+    pub(super) fn lower_bound(&mut self, path: &ast::Path) -> Option<DefId> {
         let tr = self.resolve_trait(path, path.span)?;
         if self.is_generic_trait(tr) {
             let name = self.program.def(tr).name.clone();
