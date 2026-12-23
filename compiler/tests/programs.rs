@@ -174,6 +174,8 @@ fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata, mirrors: Mi
         mirror_tier: mirrors,
         no_atomic_locks: d.no_atomic_locks,
         no_object_invariants: d.no_object_invariants,
+        // the count updates that skip the lookup in the table check their precondition
+        runtime_asserts: true,
         ..Options::default()
     };
     let options = Options { hbc: mode, ..base };

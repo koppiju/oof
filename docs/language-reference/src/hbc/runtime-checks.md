@@ -139,7 +139,9 @@ map inner addresses to roots are not needed for it. Allocating and freeing such 
 table. This is decided per type from the places the program takes links of (`&mut *owner` is the object,
 `&mut owner.field` is inside it) and the link types whose counting remains; links from `extern` functions, from
 calls through function pointers and from casts may point anywhere. `--no-start-roots` (compiler reference)
-registers these objects like every other root.
+registers these objects like every other root. If, in addition, every link of the target type itself comes from
+`&*owner` or from another such link (no link to a variable, to a field or element of that type, none from C), the
+update of such a link's count goes straight to the count byte of its address, without the lookup in the table.
 
 Shared-mutable objects always have metadata (their access state is the lock). In a program that starts a context
 every heap root has all of it, and so does every root under `--hbc=full`.

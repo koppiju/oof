@@ -149,6 +149,49 @@ fn objects_linked_only_as_a_whole_are_start_roots() {
     let o = run_counted(&format!("{LINKED}u8 main() {{ mut x := List(none, none)\n fill(&mut x)\n x.tail = none\n x.head = none\n 0 }}"));
     assert_eq!(layout(&o, "Node"), Count, "{:?}", layouts(&o));
     assert_eq!(start_roots(&o), ["Node"]);
+    assert_eq!(start_links(&o), ["Node"]);
+}
+
+/// The names of the start link types (typed count updates).
+fn start_links(o: &Out) -> Vec<String> {
+    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    o.hbc.headers.start_links().map(|t| tcx.ty_str(t)).collect()
+}
+
+#[test]
+fn a_counted_link_to_a_variable_keeps_the_lookup() {
+    // `x.tail` links the local node `n` once: the nodes stay start roots (nothing points inside one), but a link
+    // to a `Node` may point to a variable, so its count update looks the address up
+    let o = run_counted(&format!(
+        "{LINKED}u8 main() {{ mut x := List(none, none)\n fill(&mut x)\n mut n := Node(2, none)\n \
+         x.tail = some(&mut n)\n x.tail = none\n x.head = none\n 0 }}"
+    ));
+    assert_eq!(start_roots(&o), ["Node"]);
+    assert!(start_links(&o).is_empty(), "{:?}", start_links(&o));
+}
+
+#[test]
+fn a_counted_link_to_an_inline_value_keeps_the_lookup() {
+    // `Box.node` is a node stored inline in another heap object: a link to it has the target type `Node` and
+    // points inside a `Box`
+    let o = run_counted(&format!(
+        "{LINKED}struct Box(Node node)\n\
+         u8 main() {{ mut x := List(none, none)\n fill(&mut x)\n mut b := new Box(Node(3, none))\n \
+         x.tail = some(&mut b.node)\n x.tail = none\n x.head = none\n 0 }}"
+    ));
+    assert!(start_roots(&o).contains(&"Node".to_string()), "{:?}", start_roots(&o));
+    assert!(start_links(&o).is_empty(), "{:?}", start_links(&o));
+}
+
+#[test]
+fn a_link_from_c_keeps_the_lookup() {
+    // the node of `find_node` comes from C: neither its address nor its registration is known
+    let o = run_counted(&format!(
+        "{LINKED}extern \"C\" {{ #mut Node find_node() }}\n\
+         u8 main() {{ mut x := List(none, none)\n fill(&mut x)\n unsafe {{ x.tail = some(&mut *find_node()) }}\n \
+         x.tail = none\n x.head = none\n 0 }}"
+    ));
+    assert!(start_links(&o).is_empty(), "{:?}", start_links(&o));
 }
 
 #[test]
@@ -175,4 +218,5 @@ fn headers_have_no_start_roots() {
         settings,
     );
     assert!(start_roots(&o).is_empty());
+    assert!(start_links(&o).is_empty());
 }

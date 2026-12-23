@@ -601,6 +601,17 @@ static inline __attribute__((always_inline)) void oofrt_release_at(const void *a
         oofrt_count_at(addr, -1, false);
     }
 }
+/* l for a link that is NULL or points to the first byte of a live start root (`oofrt_count_start`) */
+static inline __attribute__((always_inline)) void oofrt_retain_start(const void *addr) {
+    if (addr && !oofrt_pinned(addr, 1)) {
+        oofrt_count_start(addr, 1);
+    }
+}
+static inline __attribute__((always_inline)) void oofrt_release_start(const void *addr) {
+    if (addr && !oofrt_pinned(addr, -1)) {
+        oofrt_count_start(addr, -1);
+    }
+}
 static inline void oofrt_retain_at_atomic(const void *addr) { oofrt_count_at(addr, 1, true); }
 static inline void oofrt_release_at_atomic(const void *addr) { oofrt_count_at(addr, -1, true); }
 #endif

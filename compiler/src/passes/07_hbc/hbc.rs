@@ -257,7 +257,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         (counted, locks) = hbc.optimize(mir, &failure_free, settings, (&lock_order, &mut disabled));
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
         if settings.start_roots {
-            root_headers.set_start_roots(start_roots::of_headers(&rel, &mir.bodies, &root_headers));
+            let starts = start_roots::of_headers(&rel, &mir.bodies, &root_headers);
+            root_headers.set_start_roots(starts.types, starts.links);
         }
     } else if !settings.cycle_checks {
         disabled = cycle_checks(mir);

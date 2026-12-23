@@ -66,6 +66,10 @@ pub struct Options {
     /// `--no-start-roots`: register every heap object that has metadata in the table, also those whose count is
     /// found without (`hbc::start_roots`); for measuring what the registration costs
     pub no_start_roots: bool,
+    /// `--runtime-asserts`: build the runtime with its internal assertions (`OOFRT_ASSERTS`): every count update
+    /// that the compiler emits without a lookup (`hbc::start_roots`, typed count updates) checks that its address is
+    /// the first byte of a live start root; for testing and fuzzing
+    pub runtime_asserts: bool,
     /// `--no-empty-slots`: end what is known about `none` slots at every write through a link and every call, as
     /// before the type-based rule and the field-write summaries (`hbc::facts`); for measurements and fuzzing
     pub no_empty_slots: bool,
@@ -351,8 +355,9 @@ fn emit(checked: &Checked, out: Option<&Path>, cflags: &[String], options: Optio
         let c = codegen::emit_c_with(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
+        let assert_flags = options.runtime_asserts.then_some("-DOOFRT_ASSERTS");
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
-        let flags: Vec<&str> = layout_flags.chain(user_flags).collect();
+        let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(user_flags).collect();
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
         report.stack = codegen::build_with_stack_bounds(&c, out, &flags, &symbols)?;
         if let Some(stack) = &mut report.stack {
@@ -397,10 +402,10 @@ fn dump_mir(checked: &Checked) {
 
 /// The command line synopsis, printed on usage errors.
 pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] \
-                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
-                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
+                     oofc check <file.oof> [--report[=text|json|all|waits|panics|allocs]] [--hbc=full|optimized] [--strict|--static[=bounds]] [--static-stack] [--no-cycle-checks] [--no-atomic-locks] [--no-count-fusion] [--no-pins] [--no-start-roots] [--no-empty-slots] [--runtime-asserts] [--no-thread-locals] [--no-untaken-counts] [--no-object-invariants] [--mirror-tier=off|walk] \
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
@@ -492,6 +497,7 @@ impl Job {
             "--no-error-traces" => self.options.no_error_traces = true,
             "--no-object-invariants" => self.options.no_object_invariants = true,
             "--no-start-roots" => self.options.no_start_roots = true,
+            "--runtime-asserts" => self.options.runtime_asserts = true,
             "--no-empty-slots" => self.options.no_empty_slots = true,
             _ if let Some(name) = flag.strip_prefix("--diagnostics=") => {
                 self.style = DiagStyle::from_name(name).ok_or_else(|| {
@@ -724,6 +730,7 @@ mod tests {
             "--no-untaken-counts",
             "--no-start-roots",
             "--no-empty-slots",
+            "--runtime-asserts",
             "--diagnostics=plain",
             "--warnings=error",
         ];
@@ -741,6 +748,7 @@ mod tests {
         assert!(job.options.no_untaken_counts);
         assert!(job.options.no_start_roots);
         assert!(job.options.no_empty_slots);
+        assert!(job.options.runtime_asserts);
         assert_eq!(job.style, DiagStyle::Plain);
         assert!(job.deny_warnings);
         assert_eq!(job.apply_flag("main.oof"), Ok(false));

@@ -37,11 +37,24 @@ impl<'a> Cx<'a> {
         if root == "NULL" {
             return String::new();
         }
-        let sfx = self.atomic_suffix(self.link_target(ty));
+        let target = self.link_target(ty);
+        let sfx = self.atomic_suffix(target);
         match self.headers.metadata() {
             Metadata::Header => format!("{op}{sfx}({root});"),
+            // the count is the byte of the address (typed count updates, `hbc::start_roots`)
+            Metadata::Table if sfx.is_empty() && self.points_to_start(ty) => format!("{op}_start({e});"),
             // the runtime finds the root and its count in one step
             Metadata::Table => format!("{op}_at{sfx}({});", self.counted_address(ty, e)),
+        }
+    }
+
+    /// Whether the link value of type `ty` (possibly optional; not a slice) points to the first byte of a live start
+    /// root whenever it is a link: its target type is a start link type.
+    fn points_to_start(&self, ty: TyId) -> bool {
+        match self.kind(ty) {
+            TyKind::Optional(inner) => self.points_to_start(*inner),
+            TyKind::Link { target, .. } => self.headers.start_link(*target),
+            _ => false,
         }
     }
 
