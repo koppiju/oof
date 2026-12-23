@@ -348,6 +348,19 @@ fn loops_that_input_ends_wait_for_input() {
     assert!(!text.contains("`count_lines`") && !text.contains("`count_reads`") && !text.contains("`main`"), "{text}");
 }
 
+/// The error of a `@halts` function that waits for input points to `@halts(input)`: the calls of functions that only
+/// wait say so, and the hint to prove them is left out, since nothing in them can be proven.
+#[test]
+fn a_halts_error_on_a_wait_points_to_halts_input() {
+    let text = errors("input_loops.oof", &[]);
+    assert!(text.contains("`lines_now` calls `io::Reader::read_line` here, which waits for input"), "{text}");
+    assert!(!text.contains("prove the functions it calls"), "{text}");
+    let text = errors("halts_input.oof", &[]);
+    assert!(text.contains("`one_read` calls `io::Reader::read` here, which waits for input"), "{text}");
+    assert!(text.contains("hint: if `one_read` may wait for input, declare it `@halts(input)`"), "{text}");
+    assert!(!text.contains("prove the functions it calls"), "{text}");
+}
+
 /// `@halts(input)` is checked without any `@halts` in the program: a loop that no input ends is an error.
 #[test]
 fn halts_input_alone_is_checked() {

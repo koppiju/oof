@@ -217,11 +217,13 @@ impl Inferred<'_> {
                 self.name(f)
             ));
         }
-        if !calls.is_empty() {
+        let waits = |g: DefId| self.result.proven_at(g, Strictness::GivenInput);
+        if calls.iter().any(|(_, g)| !waits(*g)) {
             d = d.hint("prove the functions it calls as well (declare them `@halts` to see what is missing there)");
         }
-        let waits_for_input = calls.iter().any(|(_, g)| self.result.proven_at(*g, Strictness::GivenInput));
-        if how == Strictness::Always && waits_for_input {
+        // the hint of a wait for input of the function itself says it already
+        let hinted = own.iter().take(MAX_LABELS).any(|s| s.waits_for_input());
+        if how == Strictness::Always && !hinted && calls.iter().any(|(_, g)| waits(*g)) {
             d = d.hint(format!(
                 "if `{}` may wait for input, declare it `@halts(input)`: it then has to halt once its inputs arrive",
                 self.name(f)
@@ -270,7 +272,11 @@ impl Inferred<'_> {
 
     /// What is wrong with calling `g` where halting matters.
     fn shortcoming(&self, g: DefId) -> &'static str {
-        if self.endless(g) { "never returns" } else { "is not proven to halt" }
+        match () {
+            _ if self.endless(g) => "never returns",
+            _ if self.result.proven_at(g, Strictness::GivenInput) => "waits for input",
+            _ => "is not proven to halt",
+        }
     }
 
     /// The diagnostic of the call of `g` at `span` in `f`, with the chain of calls from `g` down to a site.
@@ -298,6 +304,10 @@ impl Inferred<'_> {
                 ))
                 .hint("if this function is meant to run forever too, give it the return type `never` or declare \
                        it `@diverges`"),
+            false if self.result.proven_at(g, Strictness::GivenInput) => d.hint(format!(
+                "`{callee}` halts once its inputs arrive: declare this function `@halts(input)` if it may wait for \
+                 input"
+            )),
             false => d.hint(format!("prove `{callee}`: declare it `@halts` to see what is missing there")),
         }
     }

@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The error of a `@halts` function that waits for input points to `@halts(input)` (preview): a call of a function
+  that only waits for input says "which waits for input" instead of "is not proven to halt", and the hint to prove
+  such a function (which cannot be proven) is left out.
 - Loops that input ends (*since 0.2.8*, preview): a loop that is not proven otherwise and ends by what a wait for
   input returns (`while io::stdin().read_line(&mut line)`, `while console::read(&mut b)! > 0`) waits for input, also
   through functions that only wait: `@halts(input)` and `halts = "all"` accept it, and the library's `read_line`
