@@ -86,6 +86,7 @@ impl World {
             test_any: None,
             main: None,
             generic: Default::default(),
+            annotations: Default::default(),
         };
         World { program, typed, bodies: FxHashMap::default(), repr: OwnershipRepr::Parent }
     }

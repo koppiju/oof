@@ -716,6 +716,12 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
         "since 0.0.7",
     ),
     attr(
+        "implements",
+        "@implements(Parser)\nCode derive_parser(&Struct s) { .. }",
+        "language-reference/src/items/annotations.md#generators",
+        "preview: declared and checked, generators do not run yet",
+    ),
+    attr(
         "implicit",
         "@implicit pub u0 drop(Self self) { .. }            // at every scope end\n\
          @implicit(on_error) u0 drop(Self self) { .. }      // only at error exits\n\

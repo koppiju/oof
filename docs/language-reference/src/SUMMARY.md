@@ -16,6 +16,7 @@
     - [Functions](items/functions.md)
     - [Global variables](items/globals.md)
     - [Traits and implementations](items/traits.md)
+    - [Annotations in libraries](items/annotations.md)
     - [`ext`](items/ext.md)
     - [`extern`](items/extern.md)
     - [Capabilities: `@nowait`, `@nopanic`, `@noalloc`, `@pure`, `@halts`](items/capabilities.md)

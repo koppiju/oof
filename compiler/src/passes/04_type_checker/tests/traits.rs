@@ -138,7 +138,7 @@ fn impl_requests() {
          `Clone` from `@impl`]");
     warn("@impl(Copy)\n@copy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Copy)` is redundant");
     err("@impl(Copy)\nstruct C(i32 v)\nu8 main() { 0 }", "the move type `C` cannot implement `Copy`");
-    err("@impl(Affine)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Affine` for `C` [only `Clone`, `Fmt`, `Eq`, `Hash` and `Ord`");
+    err("@impl(Affine)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Affine` for `C` [only `Clone`, `Fmt`, `Eq`, `Hash`, `Ord` and the traits with a generator");
     // D143: `@impl(Eq)` compares the fields with `==`
     ok("@impl(Eq)\n@copy struct P(i32 x, u1 y)\nu8 main() { a := P(1, true) == P(1, true); 0 }");
     err("@impl(Clone, Nope)\nstruct C(i32 v)\nu8 main() { 0 }", "cannot find trait `Nope`");

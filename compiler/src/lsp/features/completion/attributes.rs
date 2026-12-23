@@ -59,9 +59,9 @@ impl FileView<'_> {
                     if t == AttrTarget::Fn && !self.in_extern_block(start) {
                         written.push("noescape");
                     }
-                    // tests are functions of a module
+                    // tests and generators are functions of a module
                     if t == AttrTarget::Fn && self.in_member_block(start) {
-                        written.push("test");
+                        written.extend(["test", "implements"]);
                     }
                     // entry hooks belong to SAL ports
                     let module = &self.analysis.program.module(self.module).name;

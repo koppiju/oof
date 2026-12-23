@@ -186,7 +186,7 @@ fn removed_and_misplaced_type_attributes() {
     // the attribute table (`datastructures::attributes`): unknown attributes and attributes in the wrong place
     err("@tls\nstruct S(i32 v)\nu8 main() { 0 }", "`@tls` cannot be written on structs [`@tls` applies to global variables");
     err("@inmpl(Clone)\nstruct S(i32 v)\nu8 main() { 0 }", "unknown attribute `@inmpl` [hint: did you mean `@impl`?");
-    err("@foo\nu8 main() { 0 }", "the attributes of functions are `@implicit`, `@implicit_discardable`, `@entry_hook`, `@export`, `@noescape`, `@static`, `@strict`");
+    err("@foo\nu8 main() { 0 }", "the attributes of functions are `@implements`, `@implicit`, `@implicit_discardable`, `@entry_hook`, `@export`, `@noescape`, `@static`, `@strict`");
     // `@readonly` is a contract of the compiler with the foreign functions of its own library
     err("extern \"C\" {\n @readonly usize ex_len(#u8 p)\n}\nu8 main() { 0 }", "`@readonly` applies only to functions of `extern` blocks of the standard library");
     err("@readonly\nu8 main() { 0 }", "`@readonly` applies only to functions of `extern` blocks of the standard library");

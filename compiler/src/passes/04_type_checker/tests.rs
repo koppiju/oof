@@ -21,6 +21,7 @@ mod exts;
 mod field_conds;
 mod error_unions;
 mod errors;
+mod generators;
 mod generic_traits;
 mod generics;
 mod growable;

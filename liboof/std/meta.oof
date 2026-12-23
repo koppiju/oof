@@ -1,0 +1,60 @@
+// Descriptions of declarations and pieces of code, for generators (`docs/language-reference/src/items/annotations.md`):
+// a function declared `@implements(Trait)` takes the description of a struct (`&Struct`), an enum (`&Enum`) or
+// either (`&Item`) and returns the `Code` of the impl. The compiler builds the descriptions; a generator only reads
+// them. Running generators needs compile-time evaluation and is planned; this version checks the declarations.
+
+/// A piece of code: an impl, functions, members of an impl or statements, written as a template `code { .. }`, or a
+/// name, a text or a number to splice into one with `$(..)`.
+pub enum Code(
+    /// a template: its text with the holes replaced by `$0`, `$1`, ..; the code spliced into them; what the text is
+    /// (`ITEMS`, `MEMBERS` or `BODY`)
+    Template([char] text, [Code] holes, u8 kind),
+    /// a name, e.g. of a field
+    Name([char] name),
+    /// a string literal with this content
+    Text([char] text),
+    /// an integer literal
+    Int(i64 value),
+    /// nothing, e.g. the start of code built in a loop
+    Empty,
+)
+
+/// `Code::Template` of items (impls, functions).
+pub u8 ITEMS = 0
+/// `Code::Template` of members of an impl.
+pub u8 MEMBERS = 1
+/// `Code::Template` of statements, optionally ending with a value.
+pub u8 BODY = 2
+
+/// A field of a struct or of an enum variant.
+pub struct Field(
+    /// its name (`_0`, `_1`, .. for the payload of a tuple variant)
+    pub Code name,
+    /// its position, from 0
+    pub u32 index,
+    /// its type, as written
+    pub Code ty,
+    pub u1 is_pub,
+)
+
+/// A variant of an enum.
+pub struct Variant(pub Code name, pub [Field] fields)
+
+/// A struct declared `@impl(Trait)`.
+pub struct Struct(
+    pub [char] name,
+    /// the type with its parameters, e.g. `Pair[A, B]`
+    pub Code ty,
+    pub [Field] fields,
+)
+
+/// An enum declared `@impl(Trait)`.
+pub struct Enum(pub [char] name, pub Code ty, pub [Variant] variants)
+
+/// A struct or an enum, for generators that take both.
+pub enum Item(
+    /// a struct
+    StructItem(Struct s),
+    /// an enum
+    EnumItem(Enum e),
+)

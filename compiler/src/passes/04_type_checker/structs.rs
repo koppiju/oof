@@ -161,7 +161,7 @@ impl<'p> Checker<'p> {
 
     /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement for structs and enums (D143):
     /// `Clone`, `Fmt` (D115), `Eq`, `Hash` and `Ord`; `Clone` (and `Copy`) on a copy type is redundant, and so is `@impl(Fmt)` on
-    /// a plain enum (D228).
+    /// a plain enum (D228). A trait with a generator is a request for its generator (D239, `generators.rs`).
     pub(super) fn collect_impl_requests(&mut self) {
         let structs = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, &s.name, s.copy, "struct"));
         let enums = self.enum_items.iter().map(|(d, (m, i, e))| (*d, *m, *i, &e.name, e.copy, "enum"));
@@ -264,9 +264,10 @@ impl<'p> Checker<'p> {
             if Some(tr) == self.lang.fmt && self.is_plain_enum_item(def) {
                 self.redundant_plain_enum_fmt(ty, attr, index);
             }
-        } else {
+        } else if !self.generator_request(def, tr, arg.span, ty.keyword == "struct") {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
-            let why = "only `Clone`, `Fmt`, `Eq`, `Hash` and `Ord` can be requested with `@impl`";
+            let why = "only `Clone`, `Fmt`, `Eq`, `Hash`, `Ord` and the traits with a generator (`@implements`) \
+                       can be requested with `@impl`";
             self.error_because(arg.span, msg, why, format!("write `impl {} for {} {{ .. }}`", tn, name));
         }
     }

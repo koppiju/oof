@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::annotations::Annotations;
 use super::aliases::TypeAliases;
 use super::conditions::{Condition, Measure, ParamNames};
 use super::def::{DefId, ModuleId};
@@ -314,6 +315,8 @@ pub struct Typed {
     /// generic items, traits and implementations; emptied by monomorphization, after which `structs`, `enums`,
     /// `fns` and `bodies` describe concrete items only
     pub generic: GenericItems,
+    /// the generators and their requests (D239)
+    pub annotations: Annotations,
     /// the instances of generic structs, enums and functions → their generic declarations (`Pair[u32, u1]` →
     /// `Pair`), filled by monomorphization: messages that ask to change a declaration name the declaration, and
     /// messages that suggest a call name the generic function, not the instance

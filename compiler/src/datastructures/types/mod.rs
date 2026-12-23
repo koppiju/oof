@@ -1,6 +1,7 @@
 //! Definitions, types and signatures shared by the passes of the oof pipeline.
 
 pub mod aliases;
+pub mod annotations;
 pub mod conditions;
 pub mod consts;
 pub mod def;

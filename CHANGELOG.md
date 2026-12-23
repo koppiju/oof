@@ -62,6 +62,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that lets the normal build prove it. `--own` lists only the function's body and its calls by what the callees may
   do; `--json` prints the result as JSON; `--require-proof` makes an open entry exit code 3. See the compiler
   reference, "`oofc check-fn`".
+- Generators (D239, 0.0.18 preview, first part): a library declares a free function `@implements(Trait)`
+  (`Code derive(&Struct s)`, with the descriptions of `std.meta`) the generator of its trait, and `@impl(Trait)` on a
+  struct or enum requests the impl from it. The compiler checks the declarations (one generator per trait, its
+  signature, the kind of type it serves) and records the requests; it does not run generators yet (that needs
+  compile-time evaluation), so a request is reported with a warning.
 - Compile-time evaluation, `@const` (D238, *since 0.0.17, preview*): where a constant is needed, calls with constant
   arguments are evaluated by the compiler on the MIR interpreter: array lengths and repetition counts (`[T; f(3)]`),
   values given for const parameters (`Matrix[f64, size(2)]`) and initializers of immutable integer or `char` globals.

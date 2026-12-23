@@ -1930,7 +1930,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use std.\nu8 main() { 0 }\n";
     // `fs` once: the module `std.fs`, which also stands for the directory of its submodule `std.fs.path`
     let std = [
-        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "net", "num",
+        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "meta", "net", "num",
         "prelude", "process", "random", "range", "slice", "str", "string", "term", "test", "thread", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);

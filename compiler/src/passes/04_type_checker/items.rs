@@ -45,6 +45,7 @@ impl<'p> Checker<'p> {
         }
         self.find_lang_items();
         self.add_implicit_bounds();
+        self.collect_generators();
         self.collect_impl_requests();
     }
 

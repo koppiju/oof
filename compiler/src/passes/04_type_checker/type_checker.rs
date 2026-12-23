@@ -77,6 +77,7 @@ mod variant_ids;
 mod expr;
 mod exts;
 mod generic_traits;
+mod generators;
 mod generics;
 mod growable;
 mod impl_headers;
@@ -130,6 +131,7 @@ use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
 use crate::datastructures::library::LibraryFns;
 use crate::datastructures::types::aliases::TypeAliases;
+use crate::datastructures::types::annotations::Annotations;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
@@ -163,6 +165,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.struct_sigs();
     cx.enum_sigs();
     cx.fn_sigs();
+    cx.check_generators();
     cx.check_overlapping_impl_fns();
     cx.trait_impl_rules();
     cx.inherit_purity();
@@ -324,6 +327,8 @@ pub(super) struct Checker<'p> {
     derived_hash: HashSet<DefId>,
     /// the structs and enums declared `@impl(Ord)`
     derived_ord: HashSet<DefId>,
+    /// the generators (`@implements(Trait)`) and the `@impl(Trait)` requests for them (D239, `generators.rs`)
+    annotations: Annotations,
     /// the functions declared `@intrinsic("..")` in `cix` modules, with their operation
     cix: HashMap<DefId, CixOp>,
     lang: LangItems,
@@ -420,6 +425,7 @@ impl<'p> Checker<'p> {
             derived_eq: HashSet::new(),
             derived_hash: HashSet::new(),
             derived_ord: HashSet::new(),
+            annotations: Annotations::default(),
             cix: HashMap::new(),
             lang: LangItems::default(),
             item_generics: HashMap::new(),
@@ -521,6 +527,7 @@ impl<'p> Checker<'p> {
             test_any: self.lang.test_any,
             main,
             generic,
+            annotations: self.annotations,
         }
     }
 
