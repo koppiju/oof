@@ -22,7 +22,7 @@ syn keyword oofConditional if else match
 syn keyword oofRepeat      while for loop
 syn keyword oofStatement   return break continue discard assume unsafe
 syn keyword oofKeyword     catch context lock in new oof use fn typeof sizeof
-syn keyword oofStructure   struct enum errset trait impl ext extern
+syn keyword oofStructure   struct enum trait impl ext extern
 " `class` (replaced by `struct`, 0.0.5) and `static` (0.0.2) are reserved without meaning: shown as errors.
 syn keyword oofObsolete    class static
 " `as` and `mut` share the colour of modifiers (0.0.7), `unsafe` that of control flow (D126)
@@ -31,20 +31,20 @@ syn keyword oofModifier    mut pub override as
 syn match   oofModifier    '\<smu\ze\s\+[[:alpha:]_?*&#[]'
 " `own` after `#`: the owning raw pointer `#own T` (0.0.7)
 syn match   oofModifier    '\%(#\s*\)\@<=own\ze\s\+[[:alpha:]_?*&#[]'
-" `empty` and `all` are the builtin error sets in error clauses (`!all`) and error set declarations.
-syn match   oofErrsetBuiltin '\%(!\s*\)\@<=\<\%(empty\|all\)\>'
-syn match   oofErrsetBuiltin '\%(^\s*\%(pub\s\+\)\=errset\s.*\)\@<=\<\%(empty\|all\)\>'
 syn keyword oofSelf        this
 syn keyword oofSelfType    Self
 syn keyword oofBoolean     true false
 syn keyword oofConstant    none some
+" The prelude's error handling (D228): `Result` and its traits like built-in types, its variants `Ok` / `Err` like `some`
+syn keyword oofResultType  Result Fallible FromError
+syn keyword oofConstant    Ok Err
 " The intrinsics of the prelude, incl. the memory predicates of `assume`
 syn keyword oofBuiltin     replace swap unlinked owns unviewed unlocked
 
 " Types: the primitive types and capitalized names (structs, enums, traits by convention)
 syn keyword oofPrimitive u0 u1 char u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64
 syn match   oofTypeName  display '\<\u\w*\>'
-" Error ids and constants are written in capitals: `EMPTY`, `BAD_DIGIT`
+" Constants (and the variants of some error enums) are written in capitals: `EMPTY`, `BAD_DIGIT`
 syn match   oofConstName display '\<\%(\u\u\|\u[[:upper:][:digit:]]*_\)[[:upper:][:digit:]_]*\>'
 
 " Attributes: `@static`, `@tls`, `@impl(Clone, Fmt)`, ..., and inner attributes such as `@!strict`
@@ -60,7 +60,7 @@ let s:type = '\%([?*&#]\s*\%(\%(mut\|smu\)\>\s*\)\=\|\[\s*\]\s*\%(mut\>\s*\)\=\|
       \ . '\%(\[[^]]*\]\|\%(unsafe\s\+\)\=fn\>[^(]*([^)]*)\%(\s*!\s*\h\w*\%(\s*|\s*\h\w*\)*\)\='
       \ . '\|\h\w*\%(::\h\w*\)*\%(\[[^]]*\]\)\=\|(\%([^()]\|([^()]*)\)*,\%([^()]\|([^()]*)\)*)\)'
 let s:not_type = '\%(\<\%(return\|break\|continue\|discard\|assume\|oof\|new\|unsafe\|if\|else\|while\|for\|loop'
-      \ . '\|match\|lock\|context\|use\|ext\|struct\|enum\|trait\|impl\|errset\|extern\|mut\|smu\|pub\|as\|in'
+      \ . '\|match\|lock\|context\|use\|ext\|struct\|enum\|trait\|impl\|extern\|mut\|smu\|pub\|as\|in'
       \ . '\|catch\|some\|none\|true\|false\|this\|typeof\|sizeof\)\>\)\@!'
 let s:prefix = '\%(@!\=\h\w*\%(([^)]*)\)\=\s\+\|\%(pub\|override\|unsafe\)\s\+\)*'
 execute 'syn match oofFunctionDef display ''\%(^\s*' . s:prefix . s:not_type . s:type
@@ -108,7 +108,7 @@ hi def link oofStatement    Statement
 hi def link oofKeyword      Keyword
 hi def link oofStructure    Structure
 hi def link oofObsolete     Error
-hi def link oofErrsetBuiltin Type
+hi def link oofResultType   Type
 hi def link oofFunction     Function
 hi def link oofFunctionDef  Function
 hi def link oofBadEscape    Error

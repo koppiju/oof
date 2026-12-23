@@ -6,7 +6,7 @@ Language support for oof (`.oof`) files:
   attributes (`@copy`, `@linear`, `@impl(Clone)`, `@!strict`), primitive and user types with their sigils (`?*mut Node`,
   `&smu i64`, `[]mut T`, `[T; N]`, `fn i32 (i32) !E`), function and method definitions (`T name(`, `T .name(`,
   `T mut.name(`), calls, move calls (`p->join()`), parameters and declared names, `::` paths, fields, numeric
-  literals with suffixes, character and string literals with escapes, f-strings with their holes as code, error ids and constants
+  literals with suffixes, character and string literals with escapes, f-strings with their holes as code, constants
   in capitals, the error operators (`!`, `!!`, `?!`), and doc, line and nested block comments; the reserved words
   `class` and `static` and invalid escapes are marked as errors. The scopes are the standard TextMate names
   (`keyword.control`, `storage.type`, `entity.name.function`, `support.type.primitive`, ...), so every common theme
@@ -31,10 +31,11 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 | Words | Scope (grammar) | Semantic token type | Colour |
 |---|---|---|---|
 | `if` `else` `match` `while` `for` `loop` `in` `return` `break` `continue` `oof` `catch` `assume` `context` `lock` `use` `ext` `unsafe` `discard` | `keyword.control.*` | `keyword` | violet `#C586C0` |
-| `struct` `enum` `trait` `impl` `errset` `extern` `fn` | `storage.type.*` | `declarationKeyword` | dark blue `#569CD6` |
+| `struct` `enum` `trait` `impl` `extern` `fn` | `storage.type.*` | `declarationKeyword` | dark blue `#569CD6` |
 | `mut` `smu` `override` `as` `own` (of `#own T`) | `storage.modifier.*` | `modifierKeyword` (`smu`: grammar only) | dark blue `#569CD6` |
 | `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
 | `pub` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
+| `Result` `Fallible` `FromError`, `Ok(..)` `Err(..)` (the prelude's error handling) | `support.type.result.oof`, `support.constant.result.oof` | none (grammar only; the server classifies them as types and variants) | as the theme colours these scopes |
 | `new` `typeof` `sizeof`, `this`, `Self` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self` | none (grammar only) | as the theme colours these scopes |
 | attributes with their arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)` | `entity.other.attribute-name.oof` (one token) | `attribute` (one token) | violet `#B180D7`, bold (a default of the extension) |
 | f-string holes `f"x = {x:>8}"` | `meta.embedded.line.oof` (code), `constant.other.placeholder.oof` (`:>8`) | the words in the hole | as code |
