@@ -80,12 +80,8 @@ impl<'p> Checker<'p> {
             );
         }
         if self.points_into_inline_payload(p) {
-            self.error_because(
-                t.place.span,
-                "a lock cannot be taken on the inline payload of an optional",
-                "the payload of `?T` lives inside the optional and goes away when it is set to `none`",
-                "store the payload behind an owner (`?*T`)",
-            );
+            let hint = "store the payload behind an owner (`?*T`)";
+            self.report_inline_payload(t.place.span, "a lock cannot be taken on", hint);
         }
         (p, smu)
     }

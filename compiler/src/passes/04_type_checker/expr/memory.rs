@@ -8,6 +8,7 @@ use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic, Lit}
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
+use crate::utils::diag::{Diag, Label};
 
 /// Whether a value of this kind can be indexed and sliced.
 pub(super) fn is_sequence(k: &TyKind) -> bool {
@@ -107,12 +108,18 @@ impl<'p> Checker<'p> {
     /// Reports an access to shared-mutable storage (a place of type `smu T`) outside of a `lock` target or link.
     pub(super) fn check_smu_access(&mut self, target: TyId, span: Span) {
         if !self.b.allow_smu && matches!(self.kind_of(target), TyKind::Smu(_)) {
-            let d = self
-                .err(span, "shared-mutable storage can only be accessed in a `lock` block")
-                .note("other threads may change shared-mutable storage at any time; the lock excludes them")
-                .hint("write `lock *p as v { .. }` (or `as mut v` to modify it)");
+            let d = self.smu_outside_lock(span, "shared-mutable storage", None, "*p");
             self.emit(d);
         }
+    }
+
+    /// The error for an access at `span` to shared-mutable storage outside of a `lock` block: `what` names the
+    /// storage, `declared` labels its `smu` declaration and `target` is the place the hint locks.
+    pub(super) fn smu_outside_lock(&self, span: Span, what: &str, declared: Option<Label>, target: &str) -> Diag {
+        self.err(span, format!("{what} can only be accessed in a `lock` block"))
+            .with_label_opt(declared)
+            .note("other threads may change shared-mutable storage at any time; the lock excludes them")
+            .hint(format!("write `lock {target} as v {{ .. }}` (or `as mut v` to modify it)"))
     }
 
     /// Inserts dereferences of owners and links until `stop` accepts the type.
@@ -204,11 +211,19 @@ impl<'p> Checker<'p> {
 
     /// D33 (book: `hbc/address-stability.md`): links into the inline payload of an optional are not allowed.
     fn report_link_into_payload(&mut self, span: Span) {
-        let d = self
-            .err(span, "a link cannot point into the inline payload of an optional")
-            .note("the payload of `?T` lives inside the optional and goes away when it is set to `none`")
-            .hint("store the payload behind an owner (`?*T`) and link to the owner's target");
-        self.emit(d);
+        let hint = "store the payload behind an owner (`?*T`) and link to the owner's target";
+        self.report_inline_payload(span, "a link cannot point into", hint);
+    }
+
+    /// Reports a link into the inline payload of an optional at `span` (see [`Self::report_link_into_payload`]):
+    /// the message is `what` followed by "the inline payload of an optional".
+    pub(super) fn report_inline_payload(&mut self, span: Span, what: &str, hint: &str) {
+        self.error_because(
+            span,
+            format!("{what} the inline payload of an optional"),
+            "the payload of `?T` lives inside the optional and goes away when it is set to `none`",
+            hint,
+        );
     }
 
     /// A link to the place `place` (as the receiver of a method), with the span of `place`.
