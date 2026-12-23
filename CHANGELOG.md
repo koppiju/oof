@@ -8,6 +8,15 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `poof run` and `poof build` summarize the runtime checks (D-2026-12-22m, 0.0.22 preview): after a build, one
+  line counts the checks per category with the change since the last build of the mode (`runtime checks: 2 (2
+  bounds); +1 / -0 since the last build`), followed by the checks that are new, with location and reason, on
+  stderr. The report of each build is kept in `target/<mode>/report.json`; checks are matched between builds by
+  function, kind, category, operation and message, with the line relative to the function as tie-breaker, so
+  shifted lines do not make checks new. `poof check` prints the diagnostics and the full report; `poof report` is
+  now its alias. The `report` setting gets `"new"` (the default) and `"summary"` (the line only; the default of
+  `release`) besides `"off"` (now: nothing on builds), `"text"`, `"json"` and `"all"` (the full report on builds,
+  as before); `--report=<setting>` overrides it per command.
 - Repetition of `Clone` values (*since 0.0.10, preview*): `[x; N]` and `new [x; N]` accept a value of a move type
   implementing `Clone`. `x` is evaluated once, cloned `N - 1` times and moved into the last element (destroyed for
   `N = 0`), also in generic code bounded by `T: Clone`. A move type without `Clone` is an error that proposes

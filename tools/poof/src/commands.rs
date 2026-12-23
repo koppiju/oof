@@ -1,8 +1,9 @@
-//! The commands working on a project: `build`, `run`, `debug`, `check`, `test`, `report` and `clean`. Each returns the exit
-//! code of `poof`: 0 on success, 1 if the project or the program has errors, else the exit code of the program
-//! (`run`). The commands that compile resolve the project's dependencies first ([`deps::resolve`]).
+//! The commands working on a project: `build`, `run`, `debug`, `check` (alias `report`), `test` and `clean`. Each
+//! returns the exit code of `poof`: 0 on success, 1 if the project or the program has errors, else the exit code of
+//! the program (`run`). The commands that compile resolve the project's dependencies first ([`deps::resolve`]).
+//! Builds print what the `report` setting asks for about the program's runtime checks ([`build_report`]).
 //!
-//! A library (`kind = "lib"`) has no executable: `check` and `report` check its modules, `test` runs its `@test`
+//! A library (`kind = "lib"`) has no executable: `check` checks its modules, `test` runs its `@test`
 //! functions and its integration tests, the programs `tests/<name>.oof` that use it as `dep.<name>`
 //! ([`library_tests`]).
 
@@ -15,12 +16,13 @@ use oof::testing::Selection;
 use oof::utils::debug_support;
 use oof::utils::suggest::closest;
 
+use crate::build_report;
 use crate::cli::{Debugger, Invocation, colors};
 use crate::deps::{self, Update};
 use crate::manifest::{DEFAULT_MODE, Kind};
 use crate::native::{self, Linking, PackageNative};
 use crate::project::Project;
-use crate::settings::Settings;
+use crate::settings::{ReportSetting, Settings};
 
 /// A project with the mode a command works in, the settings of that mode, the dependencies and the native libraries
 /// of the project and its dependencies.
@@ -38,10 +40,11 @@ impl Context {
     fn load(inv: &Invocation) -> Option<Context> {
         let project = Project::find().map_err(|e| e.print(colors(inv))).ok()?;
         let mode = inv.mode.clone().unwrap_or_else(|| DEFAULT_MODE.to_string());
-        let Some(settings) = project.manifest.mode(&mode) else {
+        let Some(mut settings) = project.manifest.mode(&mode) else {
             print_unknown_mode(&project, &mode);
             return None;
         };
+        settings.report = inv.report.or(settings.report);
         let resolved = deps::resolve(&project, Update::Locked).map_err(|e| e.print(colors(inv))).ok()?;
         resolved.lock.write(&project.dir).map_err(|e| eprintln!("error: {e}")).ok()?;
         deps::record(&project.dir, &resolved.deps);
@@ -52,6 +55,11 @@ impl Context {
         };
         let linking = native::collect(&[&[own][..], &resolved.native].concat());
         Some(Context { project, mode, settings, deps: resolved.deps, linking })
+    }
+
+    /// What builds print about the runtime checks: the `report` setting, by default that of the mode.
+    fn report(&self) -> ReportSetting {
+        self.settings.report.unwrap_or_else(|| ReportSetting::default_for(&self.mode))
     }
 
     /// The compilation job of the root file `file` in the project's mode, writing the executable `out` if given:
@@ -122,16 +130,24 @@ fn build_in(cx: &Context, inv: &Invocation) -> i32 {
     build_job(cx, &cx.job(inv, true))
 }
 
-/// Builds the project's executable with `job`.
+/// Builds the project's executable with `job`, then prints what the `report` setting asks for about its runtime
+/// checks and keeps its report for the next build ([`build_report::after_build`]).
 fn build_job(cx: &Context, job: &Job) -> i32 {
-    if !Context::create_dir(&cx.project.mode_dir(&cx.mode)) {
+    let dir = cx.project.mode_dir(&cx.mode);
+    if !Context::create_dir(&dir) {
         return 1;
     }
-    let code = driver::run(job);
-    if code == 0 {
-        eprintln!("built `{}` (mode `{}`)", cx.project.executable(&cx.mode).display(), cx.mode);
+    let setting = cx.report();
+    // the full report is printed by the compiler; the summaries by poof, instead of the compiler's summary line
+    let job = Job { summary_line: setting.is_full(), ..job.clone() };
+    match driver::run_with_report(&job) {
+        Ok(report) => {
+            eprintln!("built `{}` (mode `{}`)", cx.project.executable(&cx.mode).display(), cx.mode);
+            build_report::after_build(&dir, &report, setting, job.color.colors(&std::io::stderr()));
+            0
+        }
+        Err(code) => code,
     }
-    code
 }
 
 /// `poof run`: builds the project and runs it with the arguments after `--`; returns the exit code of the program.
@@ -214,12 +230,13 @@ fn exit_code(exe: &Path, status: std::process::ExitStatus) -> i32 {
     1
 }
 
-/// `poof check`: checks the project without producing an executable.
+/// `poof check` (and its alias `poof report`): checks the project without producing an executable and prints its
+/// full instrumentation report, as JSON if the `report` setting is `json`, else as text.
 pub fn check(inv: &Invocation) -> i32 {
-    match Context::load(inv) {
-        Some(cx) => driver::run(&cx.job(inv, false)),
-        None => 1,
-    }
+    let Some(cx) = Context::load(inv) else { return 1 };
+    let mut job = cx.job(inv, false);
+    job.report.get_or_insert(report::Format::Text);
+    driver::run(&job)
 }
 
 /// `poof test`: builds the project with its tests into `target/<mode>/<name>-test` and runs the tests `selection`
@@ -323,15 +340,6 @@ fn run_integration_test(exe: &Path, expected: &Path) -> Result<(), String> {
         Ok(text) if text != out.stdout => Err(format!("its output differs from `{}`", expected.display())),
         _ => Ok(()),
     }
-}
-
-/// `poof report`: checks the project and prints its instrumentation report (as text unless the settings or the
-/// command line ask for JSON).
-pub fn report(inv: &Invocation) -> i32 {
-    let Some(cx) = Context::load(inv) else { return 1 };
-    let mut job = cx.job(inv, false);
-    job.report.get_or_insert(report::Format::Text);
-    driver::run(&job)
 }
 
 /// `poof clean`: removes the build output: `target/`, or with `--mode` only `target/<mode>/`.

@@ -30,7 +30,7 @@ identifier, since its integration tests use it as `dep.<name>`; its users may gi
 
 ## Commands in a library
 
-- `poof check` and `poof report` check all modules of the library.
+- `poof check` (or its alias `poof report`) checks all modules of the library.
 - `poof test` runs the `@test` functions of the library and then its *integration tests*: every `tests/<test>.oof`
   is built as a program that depends on the library (as `dep.<name>`, with the library's own dependencies) into
   `target/<mode>/tests/<test>` and run. A test passes if it exits with 0 and, if there is a file

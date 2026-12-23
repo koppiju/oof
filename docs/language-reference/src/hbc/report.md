@@ -16,6 +16,10 @@ own: the sites that break a [capability](../items/capabilities.md#reports) (`--r
 (`--report=termination`, [termination](../items/capabilities.md#termination-halts-and-diverges)). These are no
 runtime checks and are not counted here.
 
+`oofc check --report` and `poof check` print the report. `poof run` and `poof build` print only a summary line and
+the checks that are new since the previous build (*since 0.0.22, preview*; see
+[Runtime checks after a build](../../../poof-reference/book/commands.html#runtime-checks-after-a-build)).
+
 ## Entries
 
 Each entry consists of

@@ -377,6 +377,7 @@ name = "poof"
 version = "0.0.9-preview"
 dependencies = [
  "oof",
+ "serde_json",
  "toml",
 ]
 

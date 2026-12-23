@@ -18,15 +18,50 @@ use oof::utils::diag::Diag;
 
 use crate::diag::{error, one_of};
 
-/// Which instrumentation report a command prints.
+/// What `poof build` and `poof run` print about the program's runtime checks (D-2026-12-22m); `poof check` always
+/// prints the full report (as JSON with `Json`, else as text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportSetting {
+    /// nothing
     Off,
+    /// the count of checks per category with the change since the last build (the default of `release`)
+    Summary,
+    /// the summary and the checks that are new since the last build (the default of `dev` and other modes)
+    New,
+    /// the full report as text
     Text,
+    /// the full report as JSON
     Json,
     /// the text report with the operations the program writes explicitly (locks, D141; `assume`, D157; like
     /// `oofc --report=all`)
     All,
+}
+
+impl ReportSetting {
+    /// The settings by their names in `poof.toml` and in `--report=<name>`.
+    pub const NAMES: [(&str, ReportSetting); 6] = [
+        ("new", ReportSetting::New),
+        ("summary", ReportSetting::Summary),
+        ("off", ReportSetting::Off),
+        ("text", ReportSetting::Text),
+        ("json", ReportSetting::Json),
+        ("all", ReportSetting::All),
+    ];
+
+    /// The setting named `name`.
+    pub fn from_name(name: &str) -> Option<ReportSetting> {
+        Self::NAMES.iter().find(|(n, _)| *n == name).map(|(_, r)| *r)
+    }
+
+    /// The setting of mode `mode` where no layer sets one: `summary` in `release`, else `new`.
+    pub fn default_for(mode: &str) -> ReportSetting {
+        if mode == "release" { ReportSetting::Summary } else { ReportSetting::New }
+    }
+
+    /// Whether builds print the full report (through the compiler) rather than poof's summary or nothing.
+    pub fn is_full(self) -> bool {
+        matches!(self, ReportSetting::Text | ReportSetting::Json | ReportSetting::All)
+    }
 }
 
 /// Compiler settings; a key that is `None` keeps the value of the layer below (in the end, the compiler's default).
@@ -64,7 +99,7 @@ pub(crate) struct Key {
 
 /// The keys of a settings table.
 const KEYS: [Key; 14] = [
-    Key { name: "report", about: "which instrumentation report is printed (like `oofc --report`)" },
+    Key { name: "report", about: "what builds print about the runtime checks (`poof check` prints them all)" },
     Key { name: "arith-report", about: "whether the report lists arithmetic checks (`false`: like `--no-arith-report`)" },
     Key { name: "hbc", about: "how much instrumentation hybrid borrow checking removes (like `oofc --hbc`)" },
     Key { name: "static", about: "which remaining runtime checks are errors (like `oofc --strict` / `--static=<categories>`)" },
@@ -103,15 +138,7 @@ impl Settings {
         };
         let v = Value { key: k, value };
         match k.name {
-            "report" => {
-                let names = [
-                    ("off", ReportSetting::Off),
-                    ("text", ReportSetting::Text),
-                    ("json", ReportSetting::Json),
-                    ("all", ReportSetting::All),
-                ];
-                self.report = Some(v.choice(&names)?);
-            }
+            "report" => self.report = Some(v.choice(&ReportSetting::NAMES)?),
             "arith-report" => self.arith_report = Some(v.boolean()?),
             "hbc" => self.hbc = Some(v.choice(&[("optimized", HbcMode::Optimized), ("full", HbcMode::Full)])?),
             "static" => self.static_mode = Some(v.static_mode()?),
@@ -171,7 +198,7 @@ impl Settings {
     pub fn apply(&self, job: &mut Job) {
         if let Some(r) = self.report {
             job.report = match r {
-                ReportSetting::Off => None,
+                ReportSetting::Off | ReportSetting::Summary | ReportSetting::New => None,
                 ReportSetting::Text => Some(report::Format::Text),
                 ReportSetting::Json => Some(report::Format::Json),
                 ReportSetting::All => Some(report::Format::Text),
@@ -383,6 +410,23 @@ mod tests {
         let mut job = oof::driver::Job::new("main.oof".into(), None);
         all.apply(&mut job);
         assert!(job.options.report_explicit && job.report == Some(report::Format::Text));
+    }
+
+    /// D-2026-12-22m: the summaries of builds compile without a report of the compiler.
+    #[test]
+    fn build_summaries_ask_the_compiler_for_no_report() {
+        for (name, setting) in [("new", ReportSetting::New), ("summary", ReportSetting::Summary)] {
+            let s = parse(&format!("report = \"{name}\"")).unwrap();
+            assert_eq!(s.report, Some(setting));
+            let mut job = Job::new("main.oof".into(), None);
+            s.apply(&mut job);
+            assert_eq!(job.report, None);
+        }
+        assert_eq!(ReportSetting::default_for("dev"), ReportSetting::New);
+        assert_eq!(ReportSetting::default_for("release"), ReportSetting::Summary);
+        assert_eq!(ReportSetting::default_for("profile"), ReportSetting::New);
+        let errs = parse("report = \"nwe\"").unwrap_err();
+        assert_eq!(errs[0].1.as_deref(), Some("did you mean `\"new\"`?"));
     }
 
     #[test]

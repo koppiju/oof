@@ -3,14 +3,14 @@
 ```text
 poof new <path>       create a project in the new directory <path>, named after it
 poof init [<name>]    create a project in the current directory (named after it by default)
-poof build            compile the project into target/<mode>/<name>
-poof run [-- <args>]  build the project and run it with <args>
+poof build            compile the project into target/<mode>/<name> and summarize its runtime checks
+poof run [-- <args>]  build the project like `build` and run it with <args>
 poof debug [--gdb] [-- <args>]
                       build the project with debug information and run it with <args> in lldb (gdb with --gdb)
-poof check            check the project without producing an executable
+poof check            check the project and print every runtime check (the instrumentation report)
 poof test [<test>] [--sut <path>] [--case <case>] [--budget=<time>]
                       build the project with its tests into target/<mode>/<name>-test and run each test (or <test>)
-poof report           check the project and print its instrumentation report
+poof report           an alias of `check`
 poof clean            remove target/ (with --mode: only target/<mode>/)
 poof add <source>     add a dependency (options --as <name>, --tag <tag>, --branch <branch>, --rev <commit>)
 poof remove <name>    remove the dependency <name>
@@ -38,7 +38,11 @@ directory or a parent directory. They take these options:
 - `poof build` writes the executable `target/<mode>/<name>` (and the generated C code next to it, in
   `<name>.c.d/`: `<name>.c`, and for a large program in `dev` mode further units `<name>.<k>.c` with the shared
   header `oof_program.h`, see
-  [`OOFC_C_UNITS`](../../compiler-reference/book/environment.html)). `check` and `report` write no files.
+  [`OOFC_C_UNITS`](../../compiler-reference/book/environment.html)), and keeps the program's report in
+  `target/<mode>/report.json` (the JSON form of `--report=json`). `check` writes no files.
+- After a build, `build`, `run` and `debug` print to stderr what the [`report` setting](poof-toml.md#settings) asks
+  for about the program's runtime checks (*since 0.0.22, preview, D-2026-12-22m*); the program's own output stays
+  alone on stdout. See [Runtime checks after a build](#runtime-checks-after-a-build).
 - `poof run` builds and then runs the executable with the arguments after `--`; it exits with the program's exit
   code (128 plus the signal number if the program was killed by a signal).
 - `poof debug` (*preview, D245*) builds the project with debug information (in every mode, by the LLVM backend) and
@@ -52,16 +56,49 @@ directory or a parent directory. They take these options:
   `--case <case>` and `--budget=<time>` select a case of a parameterized test and its time budget, as for
   `oofc test`; a failing case is shown with the `poof test <test> --case ..` command that reruns it.
   `--sut <path>` runs the tests of an item, those whose systems under test cover it, as for `oofc test`.
-- `poof report` prints the report as text unless the settings or the command line ask for JSON
-  (`report = "json"`, `--report=json`).
-- `build`, `run`, `check`, `test` and `report` first resolve the project's [dependencies](dependencies.md): from
+- `poof check` prints the diagnostics and the full instrumentation report: every runtime check with its reason and
+  how to remove it, as text, or as JSON with `report = "json"` or `--report=json`. It prints the report whatever
+  `report` says otherwise (also with `"off"`). `poof report` is an alias of `check` (before 0.0.22 a command of its
+  own).
+- `build`, `run`, `check` and `test` first resolve the project's [dependencies](dependencies.md): from
   `poof.lock` and the cache, fetching only what is missing. They record the directories of the dependencies in
   `target/dependencies`, where the language server finds them.
 - `poof add`, `poof remove` and `poof update` change the dependencies; see [Dependencies](dependencies.md).
 - `poof fmt` (*preview*) formats source files in place; `--check` and `--diff` only name or show the changes. See
   [Formatting](formatting.md).
-- In a [library](libraries.md), `build` and `run` are errors; `check` and `report` check its modules, and `test`
+- In a [library](libraries.md), `build` and `run` are errors; `check` checks its modules, and `test`
   also runs its integration tests.
+
+## Runtime checks after a build
+
+The full report is long, and on every run it is mostly what it was before; what a change needs to know is which
+checks it added. So by default a build prints one summary line and the checks that are new since the previous build
+of the same mode:
+
+```text
+built `target/dev/app` (mode `dev`)
+runtime checks: 2 (2 bounds); +1 / -0 since the last build
+  new bounds check at main.oof:8:5 in `second`: index into `xs`, and the compiler cannot prove that the index is smaller than the length
+  `poof check` lists every check with its reason and how to remove it
+```
+
+The summary counts the checks per category; `+k / -k` counts the checks added and removed since the last build
+(missing on the first build, which has no previous report). At most 10 new checks are listed, the rest are
+counted. What is printed depends on the `report` setting, `--report=<setting>` overrides it for one command:
+
+| `report` | after `build`, `run` and `debug` |
+|---|---|
+| `"new"` (default, except in `release`) | the summary line and the new checks |
+| `"summary"` (default in `release`) | the summary line |
+| `"off"` | nothing |
+| `"text"`, `"all"`, `"json"` | the full report, as before 0.0.22 |
+
+**Which checks are new.** A check is identified across builds by the function listing it, its kind, its category,
+its operation and its message (why it is needed); line numbers are not part of it, so that an edit elsewhere in the
+file does not make every check new. Among the checks with the same identity in one function, those at the same line
+relative to the function's first line are paired first, the others in source order. What remains of the new build
+is new, what remains of the previous build was removed. Each build overwrites `target/<mode>/report.json`, so the
+comparison is always with the last successful build of the mode; `poof clean` starts over.
 
 ## Exit codes
 

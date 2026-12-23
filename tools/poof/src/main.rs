@@ -15,7 +15,6 @@ fn main() -> ExitCode {
             Command::Debug(debugger) => commands::debug(&inv, *debugger),
             Command::Check => commands::check(&inv),
             Command::Test(selection) => commands::test(&inv, selection),
-            Command::Report => commands::report(&inv),
             Command::Clean => commands::clean(&inv),
             Command::Add(args) => deps::commands::add(&inv, args),
             Command::Remove(name) => deps::commands::remove(&inv, name),

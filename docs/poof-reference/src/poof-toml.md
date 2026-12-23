@@ -13,7 +13,7 @@ links = ["ssl", "crypto"]
 pkg-config = ["openssl"]
 
 [settings]              # compiler settings of every mode
-report = "text"
+report = "summary"      # builds print only the count of runtime checks
 cycle-checks = true
 
 [mode.release]          # a built-in mode: overrides keys of its own and of [settings]
@@ -94,7 +94,7 @@ The keys of `[settings]` and of every `[mode.<name>]` table ([Modes](modes.md)):
 
 | Key | Values | Like `oofc` | Default |
 |---|---|---|---|
-| `report` | `"off"`, `"text"`, `"json"`, `"all"` (*since 0.0.7*) | `--report[=text\|json\|all]` | `"off"` |
+| `report` | what `build`, `run` and `debug` print about the runtime checks: `"new"` (a summary line and the checks new since the last build), `"summary"` (the line only), `"off"` (nothing), or the full report `"text"`, `"json"`, `"all"` (*since 0.0.7*; `"new"` and `"summary"` *since 0.0.22, preview*, see [Runtime checks after a build](commands.md#runtime-checks-after-a-build)); `poof check` always prints the full report, as JSON with `"json"` | `--report[=new\|summary\|off\|text\|json\|all]` | `"new"`, in `release` `"summary"` |
 | `hbc` | `"optimized"`, `"full"` | `--hbc=...` | `"optimized"` |
 | `static` | `"off"` (or `false`), `"strict"`, `"on"` (or `true`), or [categories](../../language-reference/book/hbc/static-mode.html#categories) of further checks: `"all"`, a comma-separated list such as `"bounds,arith"`, or an array such as `["bounds", "stack"]` (categories other than `"bounds"` *since 0.0.9-preview*) | none, `--strict`, `--static`, `--static=<categories>` | `"off"` |
 | `arith-report` | `true`, `false` (*since 0.0.9-preview*) | `--no-arith-report` for `false`: the report leaves out the arithmetic checks | `true` |

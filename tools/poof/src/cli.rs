@@ -4,6 +4,7 @@ use oof::driver::Job;
 use oof::testing::Selection;
 
 use crate::deps::source::Pin;
+use crate::settings::ReportSetting;
 
 /// What `poof` is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,11 +17,11 @@ pub enum Command {
     Run,
     /// `poof debug [--gdb]`: build the project with debug information and run it in lldb (or gdb)
     Debug(Debugger),
+    /// `poof check` (or its alias `poof report`): check the project and print its full instrumentation report
     Check,
     /// `poof test [<test>] [--sut <path>] [--case <case>] [--budget=<time>]`: build the project with its `@test`
     /// functions and run them (or the one named, or those testing the item `--sut` names)
     Test(Selection),
-    Report,
     Clean,
     /// `poof add <source> [--as <name>] [--tag|--branch|--rev <x>]`: add a dependency
     Add(AddArgs),
@@ -68,6 +69,8 @@ pub struct Invocation {
     pub command: Command,
     /// the mode named with `--mode` (or `--release`)
     pub mode: Option<String>,
+    /// `--report[=<setting>]`: what builds print about the runtime checks (overrides poof.toml)
+    pub report: Option<ReportSetting>,
     /// options of the compiler, in the syntax of `oofc` (checked by [`Job::apply_flag`]); they override poof.toml
     pub compiler_flags: Vec<String>,
     /// the arguments after `--`, passed to the program by `poof run` and `poof debug`
@@ -77,7 +80,7 @@ pub struct Invocation {
 impl Invocation {
     /// `command` without a mode, compiler options or program arguments.
     fn of(command: Command) -> Self {
-        Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() }
+        Invocation { command, mode: None, report: None, compiler_flags: Vec::new(), run_args: Vec::new() }
     }
 }
 
@@ -88,17 +91,19 @@ usage: poof <command> [options]
 commands:
   new <path>       create a project in the new directory <path>, named after it
   init [<name>]    create a project in the current directory (named after it by default)
-  build            compile the project into target/<mode>/<name>
-  run [-- <args>]  build the project and run it with <args>
+  build            compile the project into target/<mode>/<name>, then print how many runtime checks it has and
+                   which are new since the last build (set by `report` in poof.toml)
+  run [-- <args>]  build the project and run it with <args>, printing what `build` prints
   debug [--gdb] [-- <args>]
                    build the project with debug information and run it with <args> in lldb (gdb with --gdb),
                    stopping where it panics or a runtime check fails
-  check            check the project without producing an executable
+  check            check the project without producing an executable and print every runtime check with its
+                   reason and how to remove it (the instrumentation report)
   test [<test>] [--sut <path>] [--case <case>] [--budget=<time>]
                    build the project with its tests into target/<mode>/<name>-test and run each test (or <test>;
                    --sut runs the tests of an item, --case reruns one case of a parameterized test, --budget limits
                    the time of its cases)
-  report           check the project and print its instrumentation report
+  report           an alias of `check`
   clean            remove target/ (with --mode: only target/<mode>/)
   add <source>     add a dependency: <git url>//<dir> (a directory of a git repository), <git url>, or a local
                    directory; options --as <name>, --tag <tag>, --branch <branch>, --rev <commit>
@@ -114,7 +119,7 @@ options:
   --mode <mode>    use the settings of <mode> (default `dev`; built in: `dev` and `release`)
   --release        short for `--mode release`
 
-The options of `oofc` override the settings of poof.toml: --report[=text|json|all], --hbc=full|optimized,
+The options of `oofc` override the settings of poof.toml: --report[=new|summary|off|text|json|all], --hbc=full|optimized,
 --strict, --static[=bounds|arith|bounds,arith], --no-arith-report, --halts=all|advice|off, --no-cycle-checks, --error-traces, --no-error-traces, --ownership-repr=<repr>,
 --metadata=table|header, --diagnostics=pretty|plain, --warnings=error, --color=auto|always|never.";
 
@@ -128,9 +133,9 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         "build" => Command::Build,
         "run" => Command::Run,
         "debug" => Command::Debug(Debugger::Lldb),
-        "check" => Command::Check,
+        // `report` is the old name of `check` (D-2026-12-22m)
+        "check" | "report" => Command::Check,
         "test" => Command::Test(Selection { command: "poof test".to_string(), ..Selection::default() }),
-        "report" => Command::Report,
         "clean" => Command::Clean,
         "help" | "--help" | "-h" => Command::Help(None),
         "new" | "init" => return parse_create(name, rest),
@@ -156,11 +161,21 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
             _ if let Command::Test(selection) = &mut inv.command
                 && (selection.take_option(arg, &mut it)? || test_name(selection, arg)) => {}
             _ if let Some(mode) = arg.strip_prefix("--mode=") => inv.mode = Some(mode.to_string()),
+            _ if inv.command != Command::Clean && let Some(report) = report_option(arg) => inv.report = Some(report),
             _ if inv.command != Command::Clean && probe.apply_flag(arg)? => inv.compiler_flags.push(arg.clone()),
             _ => return Err(format!("error: unexpected argument `{arg}` of `poof {name}`\n\n{USAGE}")),
         }
     }
     Ok(inv)
+}
+
+/// The setting of the option `arg` if it is `--report` (the text report) or `--report=<setting>` with a setting of
+/// poof.toml's `report`; the further forms of `oofc` (`--report=panics`, ...) are compiler options.
+fn report_option(arg: &str) -> Option<ReportSetting> {
+    match arg {
+        "--report" => Some(ReportSetting::Text),
+        _ => ReportSetting::from_name(arg.strip_prefix("--report=")?),
+    }
 }
 
 /// Takes `arg` as the name of the test `poof test` runs if it is the first argument that is no option.
@@ -315,6 +330,17 @@ mod tests {
         assert!(parse_args(&["run", "--gdb"]).is_err());
     }
 
+    /// D-2026-12-22m: `--report=<setting>` takes the settings of poof.toml; `report` is an alias of `check`.
+    #[test]
+    fn parses_report_settings_and_the_report_alias() {
+        let run = parse_args(&["run", "--report=summary", "--report=panics"]).unwrap();
+        assert_eq!((run.report, run.compiler_flags), (Some(ReportSetting::Summary), vec!["--report=panics".to_string()]));
+        assert_eq!(parse_args(&["build", "--report"]).unwrap().report, Some(ReportSetting::Text));
+        assert_eq!(parse_args(&["build", "--report=off"]).unwrap().report, Some(ReportSetting::Off));
+        assert_eq!(parse_args(&["report", "--release"]).unwrap().command, Command::Check);
+        assert!(parse_args(&["clean", "--report=new"]).is_err());
+    }
+
     #[test]
     fn parses_dependency_commands() {
         let add = parse_args(&["add", "git@h:o/estd.git//tui", "--as", "ui", "--tag=v1"]).unwrap();
@@ -357,7 +383,7 @@ mod tests {
         assert!(fmt.starts_with(synopsis), "{fmt}");
         assert!(fmt.ends_with("fail if a file is not formatted)"), "{fmt}");
         let build = command_help("build");
-        let synopsis = "usage: poof build\n\ncompile the project into target/<mode>/<name>\n\noptions:\n  --mode";
+        let synopsis = "usage: poof build\n\ncompile the project into target/<mode>/<name>, then print how many";
         assert!(build.starts_with(synopsis), "{build}");
         assert!(build.contains("The options of `oofc`"), "{build}");
         assert!(command_help("clean").ends_with("short for `--mode release`"));

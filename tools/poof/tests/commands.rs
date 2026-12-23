@@ -112,6 +112,76 @@ fn check_and_report_use_the_settings_and_the_command_line() {
     assert!(!dir.join("target").exists(), "check and report write no executable");
 }
 
+/// A program with one bounds check (in `pick`); `extra` is inserted before `main`.
+fn checked_program(extra: &str) -> String {
+    format!(
+        "use std.io\n\nu32 pick([]u32 xs, usize i) {{\n    xs[i]\n}}\n{extra}\nu8 main() {{\n    [u32; 3] a = [1, 2, 3]\n    \
+         io::println(f\"{{pick(a[..], 2)}}\")\n    0\n}}\n"
+    )
+}
+
+/// A second function with a bounds check, for [`checked_program`].
+const SECOND_CHECK: &str = "\nu32 second([]u32 xs, usize i) {\n    xs[i]\n}\n";
+
+/// D-2026-12-22m: builds summarize the runtime checks and list those that are new since the last build.
+#[test]
+fn builds_list_the_checks_new_since_the_last_build() {
+    let dir = project("new-checks", "[package]\nname = \"c\"\n", &checked_program(""));
+    // the first build: only the summary
+    let out = poof(&dir, &["run"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "3\n", "the summary goes to stderr");
+    let err = stderr(&out);
+    assert!(err.contains("runtime checks: 1 (1 bounds)\n"), "{err}");
+    assert!(err.contains("`poof check` lists every check") && !err.contains("hbc:"), "{err}");
+    assert!(dir.join("target/dev/report.json").is_file());
+    // a check added
+    std::fs::write(dir.join("main.oof"), checked_program(SECOND_CHECK)).unwrap();
+    let err = stderr(&poof(&dir, &["build"]));
+    assert!(err.contains("runtime checks: 2 (2 bounds); +1 / -0 since the last build"), "{err}");
+    assert!(err.contains("new bounds check at main.oof:8:5 in `second`: index into `xs`"), "{err}");
+    assert!(!err.contains("in `pick`"), "{err}");
+    // every line shifted: no new check
+    std::fs::write(dir.join("main.oof"), format!("// a comment\n\n{}", checked_program(SECOND_CHECK))).unwrap();
+    let err = stderr(&poof(&dir, &["build"]));
+    assert!(err.contains("; +0 / -0 since the last build"), "{err}");
+    assert!(!err.contains("new bounds check"), "{err}");
+    // a check removed
+    std::fs::write(dir.join("main.oof"), checked_program("")).unwrap();
+    let err = stderr(&poof(&dir, &["build"]));
+    assert!(err.contains("runtime checks: 1 (1 bounds); +0 / -1 since the last build"), "{err}");
+}
+
+/// D-2026-12-22m: `release` prints only the summary, `report = "off"` nothing, `--report=` overrides both.
+#[test]
+fn the_report_setting_chooses_what_builds_print() {
+    let dir = project("release-summary", "[package]\nname = \"c\"\n", &checked_program(""));
+    assert!(poof(&dir, &["build", "--release"]).status.success());
+    std::fs::write(dir.join("main.oof"), checked_program(SECOND_CHECK)).unwrap();
+    let err = stderr(&poof(&dir, &["build", "--release"]));
+    assert!(err.contains("runtime checks: 2 (2 bounds); +1 / -0 since the last build"), "{err}");
+    assert!(!err.contains("new bounds check"), "{err}");
+    assert!(dir.join("target/release/report.json").is_file() && !dir.join("target/dev").exists());
+    let dir = project("report-off", "[package]\nname = \"c\"\n\n[settings]\nreport = \"off\"\n", &checked_program(""));
+    let out = poof(&dir, &["run"]);
+    assert_eq!(stdout(&out), "3\n");
+    let err = stderr(&out);
+    assert!(!err.contains("runtime checks") && !err.contains("hbc:"), "{err}");
+    let err = stderr(&poof(&dir, &["build", "--report=summary"]));
+    assert!(err.contains("runtime checks: 1 (1 bounds); +0 / -0 since the last build"), "{err}");
+}
+
+/// D-2026-12-22m: `poof check` prints the full report whatever `report` says; `poof report` is its alias.
+#[test]
+fn check_prints_the_full_report_and_report_is_its_alias() {
+    let dir = project("check-alias", "[package]\nname = \"c\"\n\n[settings]\nreport = \"off\"\n", &checked_program(""));
+    let check = poof(&dir, &["check", "--diagnostics=plain"]);
+    assert!(check.status.success(), "{}", stderr(&check));
+    assert!(stdout(&check).contains("index into `xs`"), "{}", stdout(&check));
+    let report = poof(&dir, &["report", "--diagnostics=plain"]);
+    assert_eq!(stdout(&report), stdout(&check));
+}
+
 #[test]
 fn errors_in_the_program_fail_the_check() {
     let dir = project("broken", "[package]\nname = \"b\"\n", "u8 main() {\n    return true\n}\n");

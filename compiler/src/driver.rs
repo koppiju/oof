@@ -623,6 +623,9 @@ pub struct Job {
     /// `--time-passes` (or the environment variable `OOFC_TIME_PASSES`): print the wall time of every pass to stderr
     /// ([`timing`])
     pub time_passes: bool,
+    /// whether [`run`] prints the summary line of the report to stderr where it prints no text report (`poof`
+    /// prints a summary of its own, D-2026-12-22m)
+    pub summary_line: bool,
 }
 
 impl Job {
@@ -640,6 +643,7 @@ impl Job {
             native: NativeLibs::default(),
             deny_warnings: false,
             time_passes: std::env::var_os("OOFC_TIME_PASSES").is_some(),
+            summary_line: true,
         }
     }
 
@@ -829,23 +833,29 @@ pub fn main_build(args: &[String], check_only: bool) -> i32 {
 /// Runs `job`: prints the diagnostics to stderr, the report (if requested) to stdout and a one-line summary of it to
 /// stderr. Returns the exit code: 0 on success, 1 if the program has errors or the C compiler failed.
 pub fn run(job: &Job) -> i32 {
+    run_with_report(job).map_or_else(|code| code, |_| 0)
+}
+
+/// [`run`], returning the instrumentation report of a program that compiled (`poof` compares it with that of the
+/// previous build) or the exit code of a failure.
+pub fn run_with_report(job: &Job) -> Result<Report, i32> {
     if job.time_passes {
         timing::enable();
     }
-    let code = run_timed(job);
+    let result = run_timed(job);
     if let Some(report) = timing::take_report() {
         eprint!("{report}");
     }
-    code
+    result
 }
 
-/// [`run`], whose passes are timed if timing is on ([`Job::time_passes`]).
-fn run_timed(job: &Job) -> i32 {
+/// [`run_with_report`], whose passes are timed if timing is on ([`Job::time_passes`]).
+fn run_timed(job: &Job) -> Result<Report, i32> {
     let options = Options { binary: job.out.is_some(), ..job.options };
-    let Some(checked) = check_job(job, options) else { return 1 };
+    let Some(checked) = check_job(job, options) else { return Err(1) };
     if job.deny_warnings && checked.warnings.iter().any(|d| d.severity == Severity::Warning) {
         eprintln!("error: the program has warnings, and `--warnings=error` makes them errors");
-        return 1;
+        return Err(1);
     }
     match emit(&checked, job.out.as_deref(), &job.cflags, &job.native, options) {
         Ok(report) => {
@@ -858,11 +868,11 @@ fn run_timed(job: &Job) -> i32 {
                 timing::time("termination report", || print_termination(&checked, job, json));
             }
             print_report(&checked.program, &report, job);
-            0
+            Ok(report)
         }
         Err(e) => {
             eprintln!("{e}");
-            1
+            Err(1)
         }
     }
 }
@@ -1070,7 +1080,7 @@ fn print_termination(checked: &Checked, job: &Job, json: bool) {
 }
 
 /// Prints the report requested by `job` (if any) to stdout, and its summary line to stderr unless the text report
-/// (which ends with the summary) was printed.
+/// (which ends with the summary) was printed or `job` asks for no summary line ([`Job::summary_line`]).
 fn print_report(program: &Program, instr_report: &Report, job: &Job) {
     match (job.report, job.style) {
         (Some(report::Format::Text), DiagStyle::Pretty) => {
@@ -1082,7 +1092,7 @@ fn print_report(program: &Program, instr_report: &Report, job: &Job) {
         // printed by `run`, from the bodies
         (Some(report::Format::Sites(_) | report::Format::Termination { .. }) | None, _) => {}
     }
-    if job.report != Some(report::Format::Text) {
+    if job.summary_line && job.report != Some(report::Format::Text) {
         eprintln!("{}", report::summary_line(instr_report));
     }
     if let Some(stack) = &instr_report.stack {
