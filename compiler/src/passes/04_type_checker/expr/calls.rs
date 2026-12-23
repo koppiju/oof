@@ -164,20 +164,7 @@ impl<'p> Checker<'p> {
                 DefKind::Extension if let Some(Binding::Def(s)) = self.program.named_target(d)
                     && matches!(self.program.def(s).kind, DefKind::Struct | DefKind::Enum) =>
                 {
-                    let known = match explicit {
-                        Some(e) => e,
-                        // `ext Bag[u8] as Sack`: `Sack(..)` builds a `Bag[u8]`
-                        None if self.generics_of(d).is_empty() => {
-                            let repr = self.exts.get(&d).map(|e| e.repr);
-                            repr.map(|r| self.type_args_of(r)).unwrap_or_default()
-                        }
-                        None => vec![],
-                    };
-                    let v = match self.program.def(s).kind {
-                        DefKind::Enum => self.call_enum_ctor(s, known, args, Expect::None, span, origin),
-                        _ => self.call_ctor(s, known, args, Expect::None, span, origin),
-                    };
-                    self.as_ext_value(d, v)
+                    self.call_ext_ctor(d, s, explicit, args, span, origin)
                 }
                 DefKind::Variant => match self.ext_prefix(path) {
                     // a variant named through an `ext` type is a value of it (D150)
@@ -214,23 +201,55 @@ impl<'p> Checker<'p> {
                 Ok(Some((member, self_ty))) => self.call_trait_fn(member, Some(self_ty), args, ex, span, origin),
                 Ok(None) if self.reports_unknown_module(path, callee.span) => self.reject_call(args, span, origin),
                 Ok(None) => {
-                    let d = self.err(callee.span, format!("cannot find function `{}` in this scope", name));
-                    let d = match (self.type_member_of_module(path), self.retired_rename(path)) {
-                        (Some(member), _) => self.type_member_hint(d, path, callee.span, member),
-                        (None, Some(rename)) => rename.explain(d, callee.span),
-                        (None, None) => self.unknown_name_hint(
-                            d,
-                            path,
-                            "declare the function, or import its module with `use` and call it as `module::f(..)`",
-                        ),
-                    };
-                    self.emit(d);
+                    self.report_unknown_function(path, callee.span);
                     self.reject_call(args, span, origin)
                 }
                 Err(()) => self.reject_call(args, span, origin),
             },
         };
         Some(call)
+    }
+
+    /// The call of a constructor of the struct or enum `target` through the `ext` type `ext` (D150): a value of the
+    /// `ext` type. Without explicit type arguments, a non-generic `ext` type takes those of its representation
+    /// (`ext Bag[u8] as Sack`: `Sack(..)` builds a `Bag[u8]`).
+    fn call_ext_ctor(
+        &mut self,
+        ext: DefId,
+        target: DefId,
+        explicit: Option<Vec<TyId>>,
+        args: &[ast::Arg],
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let known = match explicit {
+            Some(e) => e,
+            None if self.generics_of(ext).is_empty() => {
+                let repr = self.exts.get(&ext).map(|e| e.repr);
+                repr.map(|r| self.type_args_of(r)).unwrap_or_default()
+            }
+            None => vec![],
+        };
+        let v = match self.program.def(target).kind {
+            DefKind::Enum => self.call_enum_ctor(target, known, args, Expect::None, span, origin),
+            _ => self.call_ctor(target, known, args, Expect::None, span, origin),
+        };
+        self.as_ext_value(ext, v)
+    }
+
+    /// Reports that the callee `path` (written at `span`) names no function, with the hint that fits it.
+    fn report_unknown_function(&mut self, path: &ast::Path, span: Span) {
+        let d = self.err(span, format!("cannot find function `{}` in this scope", path_str(path)));
+        let d = match (self.type_member_of_module(path), self.retired_rename(path)) {
+            (Some(member), _) => self.type_member_hint(d, path, span, member),
+            (None, Some(rename)) => rename.explain(d, span),
+            (None, None) => self.unknown_name_hint(
+                d,
+                path,
+                "declare the function, or import its module with `use` and call it as `module::f(..)`",
+            ),
+        };
+        self.emit(d);
     }
 
     /// `p::f` for a primitive type or a type parameter `p` (or `Self` in an impl of a built-in type) and an
