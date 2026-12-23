@@ -4,7 +4,7 @@
 //! file, which works in every editor, and the requests inside it are answered by the program that uses the module.
 //!
 //! The copies live in `<cache>/oof/liboof-<version>-<fingerprint>/`, laid out like `liboof/` in the repository
-//! (`std/io.oof`, `sal/posix/fs.oof`, `sal-api/fs.oof`, ..). The fingerprint is a hash of the embedded files, so
+//! (`std/io.oof`, `sal/ports/posix/fs.oof`, `sal/api/fs.oof`, ..). The fingerprint is a hash of the embedded files, so
 //! every build of the compiler gets a directory of its own and a stale copy is never shown. `<cache>` is the user's
 //! cache directory ([`user_cache::dir`]).
 
@@ -89,12 +89,12 @@ mod tests {
     #[test]
     fn the_files_are_written_read_only_and_restored_when_deleted() {
         let cache = scratch("write");
-        let files = [("std/io.oof", "pub u0 println() {}\n"), ("sal/posix/fs.oof", "// fs\n")];
+        let files = [("std/io.oof", "pub u0 println() {}\n"), ("sal/ports/posix/fs.oof", "// fs\n")];
         let library = LibraryFiles::write_into(&cache, &files).unwrap();
         let io = library.file("std.io").unwrap();
         assert_eq!(fs::read_to_string(&io).unwrap(), files[0].1);
         assert!(fs::metadata(&io).unwrap().permissions().readonly());
-        assert_eq!(library.file("sal.fs").unwrap(), library.root.join("sal/posix/fs.oof"));
+        assert_eq!(library.file("sal.fs").unwrap(), library.root.join("sal/ports/posix/fs.oof"));
         assert!(library.contains(&io) && !library.contains(&cache.join("main.oof")));
         fs::remove_file(&io).unwrap();
         let again = LibraryFiles::write_into(&cache, &files).unwrap();

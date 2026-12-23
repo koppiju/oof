@@ -45,7 +45,7 @@ appended to it:
 | `use src.app.config` | `src/app/config.oof` |
 | `use std.io` | `liboof/std/io.oof` of the compiler |
 | `use estd.tui` | `liboof/estd/tui.oof` of the compiler |
-| `use sal.fs` | `liboof/sal/posix/fs.oof` of the compiler (port `posix`) |
+| `use sal.fs` | `liboof/sal/ports/posix/fs.oof` of the compiler (port `posix`) |
 
 There is no way to name a parent directory relative to the current module; use a `src` path instead. The roots
 have this meaning only as the first component of a module path. Elsewhere they are ordinary identifiers.

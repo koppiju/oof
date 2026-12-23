@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 use crate::datastructures::ir::hir::Intrinsic;
 
 use super::PRELUDE;
-use super::layers::{DEFAULT_PORT, module_name};
+use super::layers::{DEFAULT_PORT, interface_module_name, module_name};
 use super::prelude_index::PreludeIndex;
 
 mod embedded {
@@ -22,15 +22,12 @@ mod embedded {
 pub const DEPENDENCY_ROOT: &str = "dep";
 
 /// The modules of liboof that a program can use: their dotted names and sources, and the SAL interface: the
-/// reference modules (`liboof/sal-api/x.oof` for `sal.x`) that every port's module must conform to.
+/// reference modules (`liboof/sal/api/x.oof` for `sal.x`) that every port's module must conform to.
 #[derive(Debug, Clone)]
 pub struct Library {
     modules: BTreeMap<String, Cow<'static, str>>,
     references: BTreeMap<String, Cow<'static, str>>,
 }
-
-/// The directory of the SAL reference modules, relative to `liboof/`.
-const REFERENCE_DIR: &str = "sal-api";
 
 impl Library {
     /// The library embedded in the compiler, with the SAL port [`DEFAULT_PORT`].
@@ -47,10 +44,7 @@ impl Library {
             .collect();
         let references = files
             .iter()
-            .filter_map(|(path, source)| {
-                let name = path.strip_prefix(REFERENCE_DIR)?.strip_prefix('/')?.strip_suffix(".oof")?;
-                Some((format!("sal.{}", name.replace('/', ".")), Cow::Borrowed(*source)))
-            })
+            .filter_map(|(path, source)| Some((interface_module_name(path)?, Cow::Borrowed(*source))))
             .collect();
         Library { modules, references }
     }
@@ -139,7 +133,7 @@ mod tests {
     #[test]
     fn module_files_invert_module_names() {
         assert_eq!(module_file("std.collections.fixed", "posix").as_deref(), Some("std/collections/fixed.oof"));
-        assert_eq!(module_file("sal.fs", "posix").as_deref(), Some("sal/posix/fs.oof"));
+        assert_eq!(module_file("sal.fs", "posix").as_deref(), Some("sal/ports/posix/fs.oof"));
         assert_eq!(module_file("src.main", "posix"), None);
         for (path, _) in embedded_files() {
             if let Some(name) = module_name(path, DEFAULT_PORT) {
@@ -150,9 +144,18 @@ mod tests {
 
     #[test]
     fn only_the_selected_port_is_visible() {
-        let files = [("sal/posix/rt.oof", "// posix"), ("sal/none/rt.oof", "// none"), ("std/io.oof", "")];
+        let files = [("sal/ports/posix/rt.oof", "// posix"), ("sal/ports/none/rt.oof", "// none"), ("std/io.oof", "")];
         let library = Library::from_files(&files, "none");
         assert_eq!(library.source("sal.rt"), Some("// none"));
+        assert_eq!(library.module_names().collect::<Vec<_>>(), ["sal.rt", "std.io"]);
+    }
+
+    #[test]
+    fn the_interface_holds_the_reference_modules() {
+        let files = [("sal/ports/posix/rt.oof", "// posix"), ("sal/api/rt.oof", "// interface"), ("std/io.oof", "")];
+        let library = Library::from_files(&files, "posix");
+        assert_eq!(library.source("sal.rt"), Some("// posix"));
+        assert_eq!(library.reference("sal.rt"), Some("// interface"));
         assert_eq!(library.module_names().collect::<Vec<_>>(), ["sal.rt", "std.io"]);
     }
 

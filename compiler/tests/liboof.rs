@@ -139,7 +139,7 @@ const PORT_INTERNAL: [&str; 2] = ["sal.sys", "sal.codes"];
 
 /// Every public item of liboof has a `///` doc comment, which hover shows wherever the item is used: the types,
 /// traits, functions, methods, globals, and enum variants of the `std`, `cix` and `sal` modules (of the
-/// port), and the public declarations of the SAL interface (`liboof/sal-api/`).
+/// port), and the public declarations of the SAL interface (`liboof/sal/api/`).
 #[test]
 fn every_public_library_item_has_a_doc_comment() {
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-all-modules.oof");
@@ -158,7 +158,7 @@ fn every_public_library_item_has_a_doc_comment() {
             missing.push(format!("{}:{line}: {}", module.name, docs.signature(id)));
         }
     }
-    let api = Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof/sal-api");
+    let api = Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof/sal/api");
     for entry in std::fs::read_dir(&api).unwrap() {
         let path = entry.unwrap().path();
         let source = std::fs::read_to_string(&path).unwrap();

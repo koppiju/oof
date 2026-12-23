@@ -812,7 +812,7 @@ fn definitions_lead_into_the_library_sources() {
         ("Duration", 1, "std/time.oof", "Duration(pub", 0),
         ("as_millis", 0, "std/time.oof", "as_millis", 0),
         ("popcount", 0, "cix/bits.oof", "popcount", 0),
-        ("monotonic_ns", 0, "sal/posix/time.oof", "monotonic_ns", 0),
+        ("monotonic_ns", 0, "sal/ports/posix/time.oof", "monotonic_ns", 0),
     ];
     for (needle, n, file, declaration, m) in cases {
         let (path, contents, start) = client.definition_in_file(&main, text, needle, n);
@@ -834,7 +834,7 @@ fn definitions_lead_into_the_library_sources() {
     let std_time = format!("file://{}", path.display());
     client.open(&std_time, &std_text);
     let (sal, _, _) = client.definition_in_file(&std_time, &std_text, "monotonic_ns", 0);
-    assert!(sal.ends_with("sal/posix/time.oof"), "{}", sal.display());
+    assert!(sal.ends_with("sal/ports/posix/time.oof"), "{}", sal.display());
     let hover = client.hover(&std_time, &std_text, "Duration", 2).unwrap();
     assert!(hover.contains("struct Duration"), "{hover}");
     let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": std_time } }));
@@ -1532,7 +1532,7 @@ fn completion_offers_re_exported_items() {
     let hover = client.hover(&main, text, "Kind", 1).unwrap();
     assert!(hover.contains("FileKind"), "{hover}");
     let (path, contents, start) = client.definition_in_file(&main, text, "Kind", 1);
-    assert!(path.ends_with("sal/posix/fs.oof"), "{}", path.display());
+    assert!(path.ends_with("sal/ports/posix/fs.oof"), "{}", path.display());
     let mut declaration = position(&contents, "enum FileKind", 0);
     declaration["character"] = json!(declaration["character"].as_u64().unwrap() + "enum ".len() as u64);
     assert_eq!(start, declaration);
