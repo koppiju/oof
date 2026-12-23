@@ -888,7 +888,6 @@ fn build_with_cache(name: &str, out: &std::path::Path, cache: &str, cflags: &str
         .args(["build", &format!("tests/programs/{name}.oof"), "-o"])
         .arg(out)
         .env("OOFC_RT_CACHE", cache)
-        .env("OOFC_RUNTIME", "oof")
         .env("OOFC_CFLAGS", cflags)
         .output()
         .expect("failed to run the compiler");
@@ -945,6 +944,28 @@ fn the_runtime_is_compiled_once_into_the_cache() {
     assert!(dir.join("d.c.d/oofrt.o").exists(), "without the cache the runtime is compiled next to the program");
     assert!(dir.join("d.c.d/rt_library/rt_library.o").exists(), "and so is the runtime library");
     assert_eq!(stack(&off), stack(&first));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `OOFC_RUNTIME=c` builds a program with the C runtime's versions of the functions of the runtime library (the
+/// oracle for the port): no library is compiled, and the program runs alike.
+#[test]
+fn the_c_runtime_stays_selectable() {
+    let dir = common::target_tmp().join("cli-c-runtime");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cache = dir.join("cache");
+    let built = common::command(env!("CARGO_BIN_EXE_oofc"))
+        .args(["build", "tests/programs/fstrings.oof", "-o"])
+        .arg(dir.join("c"))
+        .env("OOFC_RT_CACHE", &cache)
+        .env("OOFC_RUNTIME", "c")
+        .output()
+        .expect("failed to run the compiler");
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert!(cache_entries(&cache, "rt_library.o").is_empty(), "no runtime library with the C runtime");
+    let run = common::command(dir.join("c")).output().expect("run the program");
+    let expected = std::fs::read_to_string("tests/programs/fstrings.stdout").expect("the expected output");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

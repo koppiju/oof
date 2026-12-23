@@ -13,8 +13,8 @@
 //! to such a symbol is a compiler error naming it ([`undefined_program_symbols`]).
 //!
 //! **Selection.** While the C runtime still has its versions of the exported functions (weak definitions), the
-//! environment variable `OOFC_RUNTIME` chooses between them: `oof` links the library, which replaces them, anything
-//! else keeps the C versions ([`selected`]).
+//! environment variable `OOFC_RUNTIME` chooses between them: by default builds link the library, which replaces
+//! them; `c` keeps the C versions, the oracle for the port until they are removed ([`selected`]).
 //!
 //! **Cache.** The object and its frames are kept in the cache of the compiled runtime (`c_parts::rt_cache`), in an
 //! entry keyed by clang, the compiler executable, the flags and the sources of `rt`; without a cache (`OOFC_RT_CACHE=off`)
@@ -33,10 +33,10 @@ use crate::utils::timing;
 /// The environment variable that selects the runtime of the exported functions (`oof` or `c`).
 pub const RUNTIME_VAR: &str = "OOFC_RUNTIME";
 
-/// Whether builds link the runtime library (`OOFC_RUNTIME=oof`) instead of using the C runtime's versions of its
-/// functions.
+/// Whether builds link the runtime library (the default) instead of using the C runtime's versions of its functions
+/// (`OOFC_RUNTIME=c`).
 pub fn selected() -> bool {
-    std::env::var(RUNTIME_VAR).is_ok_and(|v| v.trim().eq_ignore_ascii_case("oof"))
+    !std::env::var(RUNTIME_VAR).is_ok_and(|v| v.trim().eq_ignore_ascii_case("c"))
 }
 
 /// The program whose exports are the runtime library: every module of `rt` with exported functions.

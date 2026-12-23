@@ -1985,9 +1985,9 @@ const void *oofrt_test_any(void) {
  * and `oofrt_text_len` panics, so that the incomplete text is never seen (the `try_` prints are free of panics also
  * when a value's `Fmt` writes to a text buffer of its own, and so is every write of formatted text).
  *
- * Ported to oof (`liboof/rt/text.oof`, D-2026-12-22j): the program's export of each `oofrt_text_*` replaces the weak
- * definition here, which serves programs that do not compile the port and calls the reference version
- * `oofrt_c_text_*`, against which the differential test `tests/programs/liboof_rt_text.oof` runs the port. */
+ * Ported to oof (`liboof/rt/text.oof`, D-2026-12-22j): the runtime library's export of each `oofrt_text_*` replaces
+ * the weak definition here, which serves builds with `OOFC_RUNTIME=c` (the oracle for one release) and calls the
+ * reference version `oofrt_c_text_*`, against which the differential test `tests/programs/liboof_rt_text.oof` runs the port. */
 typedef struct oofrt_text {
     char *data;
     size_t len;
@@ -2224,9 +2224,9 @@ void oofrt_c_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec) {
     oofrt_c_fmt_str(sink, (const uint8_t *)s, strlen(s), spec);
 }
 
-/* The integer, `bool`, `char` and string formats are ported to oof (`liboof/rt/fmt.oof`, D-2026-12-22j): the program's
- * exports replace these weak definitions, which serve programs that do not compile the port and call the reference
- * versions above, against which the differential test `tests/programs/liboof_rt_fmt.oof` runs the port. */
+/* The integer, `bool`, `char` and string formats are ported to oof (`liboof/rt/fmt.oof`, D-2026-12-22j): the runtime
+ * library's exports replace these weak definitions, which serve builds with `OOFC_RUNTIME=c` (the oracle for one
+ * release) and call the reference versions above, against which the differential test `tests/programs/liboof_rt_fmt.oof` runs the port. */
 OOFRT_WEAK void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec) { oofrt_c_fmt_u64(sink, v, spec); }
 OOFRT_WEAK void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec) { oofrt_c_fmt_i64(sink, v, spec); }
 OOFRT_WEAK void oofrt_fmt_bool(void *sink, bool v, const oofrt_spec *spec) { oofrt_c_fmt_bool(sink, v, spec); }

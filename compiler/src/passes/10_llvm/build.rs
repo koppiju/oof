@@ -1,7 +1,7 @@
 //! Building a program: the C parts are compiled in their units (`c_parts::build_with_foreign`); at the same time
 //! clang compiles the bridge to bitcode and the IR module, with the
-//! bridge linked in before optimizing (`-mlink-bitcode-file`), into one object file. With the runtime library
-//! selected, a program links it besides (`runtime_library`).
+//! bridge linked in before optimizing (`-mlink-bitcode-file`), into one object file. A program links the
+//! runtime library besides, unless the C runtime's versions of its functions are selected (`runtime_library`).
 //!
 //! **Stack bounds.** clang reports the frames of every part it compiles and the calls are read from the optimized IR
 //! (`c_parts::clang`): the module's functions take part in the stack bounds like those of the C parts.

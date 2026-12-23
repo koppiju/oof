@@ -101,11 +101,17 @@ symbol starts with `oofrt_`, and a program using its module compiles it even if 
 Hybrid borrow checking assumes nothing about its arguments: C may pass any. `@export` is allowed only in modules of
 `rt`; a program passes function pointers to C instead.
 
-The C runtime keeps a weak definition of each exported symbol, which calls its reference version (`oofrt_c_…`): a
-program that compiles the export replaces it. For now that is a program using the module, such as the differential
-tests that compare both versions; every program will link the exports once the compiled runtime layer is cached
-per target, so that compiling them with each program costs no build time (D-2026-12-22j: building them with every
-program made the build of a hello world a third slower in a measurement, 237 ms → 326 ms of CPU time).
+The exported functions form the *runtime library*: compiled once per compiler, C compiler and flags into the cache of
+the compiled runtime (`~/.cache/oof/rt`, `OOFC_RT_CACHE`) and linked into every program, so they cost build time
+only in the first build (compiling them with each program made the build of a hello world a third slower in a
+measurement, 237 ms → 326 ms of CPU time). Its functions are local to its object and never clash with the program's;
+a program that uses an `rt` module itself compiles its own copies, whose exports give way to the library's. A module
+of `rt` with exports has no globals and no string literals (its constants are functions), since the library takes
+nothing from the C parts of a program.
+
+For one release the C runtime keeps its versions of the ported functions as weak definitions: `OOFC_RUNTIME=c`
+builds a program with them instead of the library, as the oracle to compare against (the differential tests
+compare both versions directly, by their reference names `oofrt_c_…`).
 
 The runtime reaches the C library through its *system table* `rt.sys`: the few functions, constants and struct
 layouts it needs, declared in oof types (`f64 strtod(#char text, #mut usize end)`) instead of through C headers.

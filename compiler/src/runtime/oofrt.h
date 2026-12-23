@@ -73,8 +73,8 @@ static inline uint64_t oofrt_bitreverse64(uint64_t x) {
 #define OOFRT_STR_(x) #x
 #define OOFRT_STR(x) OOFRT_STR_(x)
 #define OOFRT_SYMBOL(name) OOFRT_STR(__USER_LABEL_PREFIX__) name
-/* A definition of the runtime that the program replaces with the export of its port to oof (`@export`,
- * D-2026-12-22j) while the C runtime is ported module by module. */
+/* A definition of the runtime that the runtime library replaces with the export of its port to oof (`@export`,
+ * D-2026-12-22j); it serves builds with `OOFC_RUNTIME=c`, the oracle for one release. */
 #define OOFRT_WEAK __attribute__((weak))
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1148,8 +1148,8 @@ void oofrt_fmt_char(void *sink, uint8_t c, const oofrt_spec *spec);
 void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spec *spec);
 /* a NUL-terminated name, e.g. of a variant */
 void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec);
-/* the reference versions of the formats ported to oof (`rt.fmt`), which defines the ones above or the runtime does
- * weakly */
+/* the reference versions of the formats ported to oof (`rt.fmt`), whose runtime library defines the ones above; the
+ * runtime's weak definitions serve `OOFC_RUNTIME=c` */
 void oofrt_c_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec);
 void oofrt_c_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec);
 void oofrt_c_fmt_bool(void *sink, bool v, const oofrt_spec *spec);
@@ -1158,7 +1158,8 @@ void oofrt_c_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_s
 void oofrt_c_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec);
 
 /* text buffers (`.to_str()`, used by `std.fmt`); `oofrt_text_len` panics if memory ran out while writing; writing
- * appends `len` bytes and never panics. Defined by the program (`rt.text`) or weakly by the runtime (`oofrt.c`); the
+ * appends `len` bytes and never panics. Defined by the runtime library (`rt.text`) or, with `OOFC_RUNTIME=c`, by
+ * the runtime (`oofrt.c`); the
  * `oofrt_c_text_*` functions are the runtime's reference versions. */
 void *oofrt_text_new(void);
 size_t oofrt_text_len(void *text);

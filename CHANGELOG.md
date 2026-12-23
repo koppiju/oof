@@ -50,6 +50,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   argument of the call and its address is never taken) writes the result straight into that local, and a function
   builds its aggregate result in the address it returns it through: the copies of the result after the call and at
   the `return` are gone.
+- The runtime in oof is the default (D-2026-12-22j, 0.0.21 preview): every program links the runtime library for
+  text buffers and the integer, `bool`, `char` and string formats; `OOFC_RUNTIME=c` selects the C runtime's
+  versions instead, kept for one release as the oracle.
 - The runtime library (D-2026-12-22j, 0.0.21 preview): the exported runtime functions in oof (`rt.text`, `rt.fmt`)
   are compiled once per compiler, clang and flags into the cache of the compiled runtime; `OOFC_RUNTIME=oof` links
   them into every program instead of the C runtime's versions. A module of `rt` with exports has no globals and no
