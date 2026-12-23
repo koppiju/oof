@@ -25,6 +25,7 @@
 //! its formatter on to the payload, so the flag reaches nested values (`Option::Some(Color::Red)`).
 
 use super::Expect;
+use crate::datastructures::dependencies::package_of;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Block, ExprId, ExprKind, Intrinsic, Lit, LocalId, LocalKind, Stmt};
 use crate::datastructures::types::def::DefId;
@@ -519,7 +520,20 @@ impl<'p> Checker<'p> {
     fn unformattable_hint(&mut self, d: Diag, k: TyKind, ts: &str) -> Diag {
         match k {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if !self.derived_fmt.contains(&def) => {
-                d.hint(format!("add `@impl(Fmt)` to the declaration of `{ts}`, or implement `Fmt` for it"))
+                match self.foreign_package(def) {
+                    Some(package) => {
+                        let decl = self.program.def(def);
+                        d.label(decl.module, decl.span, format!("`{ts}` is declared here, in the package `{package}`"))
+                            .note(format!(
+                                "`{package}` is a dependency: only that package can implement `Fmt` for `{ts}`"
+                            ))
+                            .hint(format!(
+                                "format the fields of `{ts}` that you need, or ask the authors of `{package}` to \
+                                 implement `Fmt` for it"
+                            ))
+                    }
+                    None => d.hint(format!("add `@impl(Fmt)` to the declaration of `{ts}`, or implement `Fmt` for it")),
+                }
             }
             TyKind::Param { name, .. } => d.hint(format!("add the bound `{name}: Fmt` to the type parameter")),
             TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
@@ -538,6 +552,14 @@ impl<'p> Checker<'p> {
             }
             _ => d.hint(format!("implement `Fmt` for `{ts}`, or format its parts")),
         }
+    }
+
+    /// The package that declares `def` if it is a dependency (`dep.<package>`) other than the one of the current
+    /// module: neither `@impl(Fmt)` nor an `impl Fmt` can be added to `def` there.
+    fn foreign_package(&self, def: DefId) -> Option<String> {
+        let declared = package_of(&self.program.module(self.program.def(def).module).name)?;
+        let here = package_of(&self.program.module(self.module).name);
+        (here != Some(declared)).then(|| declared.to_string())
     }
 
     /// The format specification must fit the value: a radix only for integers, the alternate form `#` only for error

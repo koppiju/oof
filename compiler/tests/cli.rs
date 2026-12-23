@@ -1088,6 +1088,33 @@ fn public_library_functions_with_inferred_error_sets_are_linted() {
     assert!(stderr.contains("its errors are `[char]`"), "{stderr}");
 }
 
+/// A value whose type comes from a dependency and does not implement `Fmt` cannot get `@impl(Fmt)` from the program:
+/// the error names the package and labels the declaration there, and only types of the program's own package get the
+/// `@impl(Fmt)` hint.
+#[test]
+fn unformattable_dependency_types_name_their_package() {
+    let dir = common::target_tmp().join("cli-unformattable-dependency");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("shapes/src")).unwrap();
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(dir.join("shapes/src/lib.oof"), "@copy\npub struct Square(pub u32 side)\n").unwrap();
+    let main = "use std.io\nuse dep.shapes::{ Square }\n\n@copy\nstruct Mine(u32 n)\n\n\
+                u8 main() {\n    io::println(Square(2))\n    io::println(Mine(1))\n    0\n}\n";
+    std::fs::write(dir.join("app/main.oof"), main).unwrap();
+    let out = common::command(env!("CARGO_BIN_EXE_oofc"))
+        .args(["check", "app/main.oof", "--diagnostics=plain", "--dep", "shapes=shapes"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let (square, mine) = stderr.split_once("`Mine` cannot be formatted").expect(&stderr);
+    assert!(square.contains("`Square` is declared here, in the package `shapes`"), "{stderr}");
+    assert!(square.contains("ask the authors of `shapes` to implement `Fmt`"), "{stderr}");
+    assert!(!square.contains("@impl(Fmt)"), "{stderr}");
+    assert!(mine.contains("add `@impl(Fmt)` to the declaration of `Mine`"), "{stderr}");
+}
+
 /// `--link-lib <name>` links a native library into the executable (here zlib, whose `crc32`
 /// the program declares as an extern function); a library the linker does not find is an error that names it and
 /// the system package to install.
