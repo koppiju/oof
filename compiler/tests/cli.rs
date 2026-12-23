@@ -498,21 +498,10 @@ fn program_executable(name: &str, flags: &[&str], cc: Option<&str>) -> std::path
     out_dir.join(format!("{name}{}{}", flags.concat(), cc.map(|c| format!("-{c}")).unwrap_or_default()))
 }
 
-/// Whether the C compiler reports frame sizes and calls, so that builds compute stack bounds. Asked once per test
-/// process: tests run in parallel, and builds of the same program into the same path would remove each other's frame
-/// reports (a build that finds none prints no bounds).
-fn stack_bounds_available() -> bool {
-    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *AVAILABLE.get_or_init(|| build_program("arithmetic", &[]).2.contains("\nstack: "))
-}
-
 /// A build prints the stack bounds of the entry points; `--report=json` lists them
 /// (docs/language-reference/src/hbc/stack.md).
 #[test]
 fn build_prints_the_stack_bounds() {
-    if !stack_bounds_available() {
-        return;
-    }
     let (code, stdout, stderr) = build_program("stack_bounded_recursion", &["--report=json"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stderr.contains("stack: proven, main needs at most "), "{stderr}");
@@ -537,74 +526,40 @@ fn static_stack_forbids_stack_checks() {
     assert!(stderr.contains("error: a proven stack bound forbids the runtime stack check P0001 in `even`"), "{stderr}");
     assert!(stderr.contains("note: `even` would check the stack here, when it is entered"), "{stderr}");
     assert!(stderr.contains("hint: bound the depth with a parameter"), "{stderr}");
-    // the check before a call that enters a recursion bounded by the input is a stack check too (it needs the frame
-    // sizes: without them the functions of the recursion check the stack themselves)
+    // the check before a call that enters a recursion bounded by the input is a stack check too
     let (code, _, stderr) = build_program("stack_measure_parser", &["--static-stack", "--diagnostics=plain"]);
     assert_eq!(code, Some(1));
-    if stack_bounds_available() {
-        let error =
-            "error: a proven stack bound forbids the runtime stack check P0001 in `main`: the call of `parse_sub_add`";
-        assert!(stderr.contains(error), "{stderr}");
-        assert!(stderr.contains("hint: bound the sequence by a precondition of `parse_sub_add`"), "{stderr}");
-    }
+    let error = "error: a proven stack bound forbids the runtime stack check P0001 in `main`: the call of `parse_sub_add`";
+    assert!(stderr.contains(error), "{stderr}");
+    assert!(stderr.contains("hint: bound the sequence by a precondition of `parse_sub_add`"), "{stderr}");
     // a depth bounded by a parameter, and one bounded by a cursor measure over fields
     for program in ["stack_bounded_recursion", "stack_measure_bounded"] {
         let (code, _, stderr) = build_program(program, &["--static-stack"]);
-        if stack_bounds_available() {
-            assert_eq!(code, Some(0), "{program}: {stderr}");
-        } else {
-            assert!(stderr.contains("hint: build with GCC"), "{program}: {stderr}");
-        }
+        assert_eq!(code, Some(0), "{program}: {stderr}");
     }
 }
 
-/// Where the C compiler reports no frame sizes (clang), a depth bounds no stack: a recursion bounded by the input
-/// keeps the checks of its functions, so that one with large frames panics instead of overflowing the stack.
+/// clang compiles every part of a program and reports the frames, so the stack bounds do not depend on the C
+/// compiler `$CC` that links the executable: `oofc check` reports the depths that bound the recursions, and a build
+/// with any `$CC` proves the same.
 #[test]
-fn without_frame_sizes_recursions_keep_their_checks() {
-    if common::command("clang").arg("--version").output().is_err() {
+fn the_stack_bounds_do_not_depend_on_the_linker() {
+    if common::command("gcc").arg("--version").output().is_err() {
         return;
     }
-    let (name, flags, cc) = ("stack_measure_large_frames", ["--report", "--diagnostics=plain"], Some("clang"));
-    let (code, report, stderr) = build_program_with(name, &flags, cc);
-    assert_eq!(code, Some(0), "{stderr}");
-    let entry = "`sum` calls itself; `s.toks.len - s.at` bounds how deep the recursion goes, but the frame sizes are \
-                 unknown for this C compiler";
-    assert!(report.contains(entry), "{report}");
-    let run = common::command(program_executable(name, &flags, cc)).output().expect("the program runs");
-    let stderr = String::from_utf8_lossy(&run.stderr);
-    assert!(stderr.contains("runtime check P0001 in sum failed: the stack is exhausted"), "{:?}: {stderr}", run.status);
-}
-
-/// `oofc check` builds nothing, so it reports what a build with the default toolchain (GCC 10 or later, which reports
-/// frame sizes) would: the depths bound the recursions, also where `$CC` is clang. The summary notes the stack checks
-/// that rely on that, and a build with clang keeps them.
-#[test]
-fn check_assumes_frame_sizes_where_a_build_with_clang_keeps_the_checks() {
-    if common::command("clang").arg("--version").output().is_err() {
-        return;
-    }
-    let summary = |out: &std::process::Output| {
-        let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("the report is JSON");
-        report["summary"].clone()
+    let summary = |json: &[u8]| {
+        let report: serde_json::Value = serde_json::from_slice(json).expect("the report is JSON");
+        report["summary"]["stack_checks"].clone()
     };
     let program = "tests/programs/stack_bounded_recursion.oof";
-    let check = common::command(env!("CARGO_BIN_EXE_oofc"))
-        .args(["check", program, "--report=json"])
-        .env("CC", "clang")
-        .output()
-        .expect("failed to run the compiler");
-    let (checked, stderr) = (summary(&check), String::from_utf8_lossy(&check.stderr));
-    assert_eq!(checked["stack_checks"], 0, "{checked}");
-    assert_eq!(checked["stack_checks_assuming_frames"], 2, "{checked}");
-    assert!(stderr.contains("2 stack checks left out by the depth of their recursions, assuming a C compiler that"), "{stderr}");
-
-    let (name, flags, cc) = ("stack_bounded_recursion", ["--report=json"], Some("clang"));
-    let (code, report, stderr) = build_program_with(name, &flags, cc);
-    assert_eq!(code, Some(0), "{stderr}");
-    let built: serde_json::Value = serde_json::from_str(&report).expect("the report is JSON");
-    assert_eq!(built["summary"]["stack_checks"], 2, "{report}");
-    assert!(built["summary"].get("stack_checks_assuming_frames").is_none(), "{report}");
+    let check = common::command(env!("CARGO_BIN_EXE_oofc")).args(["check", program, "--report=json"]).output().expect("failed to run the compiler");
+    assert_eq!(summary(&check.stdout), 0);
+    for cc in ["gcc", "clang"] {
+        let (code, report, stderr) = build_program_with("stack_bounded_recursion", &["--report=json"], Some(cc));
+        assert_eq!(code, Some(0), "{cc}: {stderr}");
+        assert_eq!(summary(report.as_bytes()), 0, "{cc}: {report}");
+        assert!(stderr.contains("stack: proven"), "{cc}: {stderr}");
+    }
 }
 
 /// The recursion of a destructor that destroys a value of its own type is planned like a call: under
@@ -617,9 +572,6 @@ fn static_stack_covers_the_recursion_of_destructors() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stderr.contains("the runtime stack check P0001 in `Node::drop`: `Node::drop` destroys a value whose destruction runs `Node::drop` again"), "{stderr}");
     assert!(stderr.contains("note: destroys a value here whose destruction runs `Node::drop` again"), "{stderr}");
-    if !stack_bounds_available() {
-        return;
-    }
     // destruction of recursive structures runs in bounded stack (a list of any length)
     let (code, _, stderr) = build_program("dlist", &["--static-stack"]);
     assert_eq!(code, Some(0), "{stderr}");
@@ -647,9 +599,6 @@ fn stack_checks_need_no_setup_before_main() {
 /// a weak constant into the reads of its own unit, so that the runtime kept the default).
 #[test]
 fn stack_checks_keep_the_computed_reserve() {
-    if !stack_bounds_available() {
-        return;
-    }
     let dir = common::target_tmp().join("cli-stack-reserve");
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("large_frame.oof");
@@ -1056,9 +1005,7 @@ fn the_c_code_may_be_split_into_units() {
     for file in ["oof_program.h", "tls.c", "tls.1.c", "tls.2.c"] {
         assert!(c_dir.join(file).exists(), "{file} in the build directory");
     }
-    if stack_bounds_available() {
-        assert!(stderr.contains("stack: proven"), "{stderr}");
-    }
+    assert!(stderr.contains("stack: proven"), "{stderr}");
     build_tls_program_in_units(&exe, "--backend=c", "1");
     assert!(!c_dir.join("oof_program.h").exists() && !c_dir.join("tls.1.c").exists(), "no stale units");
     let c = std::fs::read_to_string(c_dir.join("tls.c")).unwrap();
@@ -1079,9 +1026,7 @@ fn the_ir_may_be_split_into_modules() {
     for file in ["oof_program.ll", "oof_program.1.ll", "oof_program.2.ll", "oof_entries.o"] {
         assert!(build_dir.join(file).exists(), "{file} in the build directory");
     }
-    if stack_bounds_available() {
-        assert!(stderr.contains("stack: proven"), "{stderr}");
-    }
+    assert!(stderr.contains("stack: proven"), "{stderr}");
     build_tls_program_in_units(&exe, "--backend=llvm", "1");
     for file in ["oof_program.1.ll", "oof_program_ll.1.o", "oof_entries.o"] {
         assert!(!build_dir.join(file).exists(), "no stale {file}");

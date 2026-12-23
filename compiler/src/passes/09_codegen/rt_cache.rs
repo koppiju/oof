@@ -1,6 +1,6 @@
 //! The cache of the compiled runtime: the object files of the runtime's translation units (`oofrt.c` and the C
-//! helpers of the SAL port), with the frame reports the stack bounds are computed from, are the same for every
-//! program built with the same C compiler and flags. They are compiled once into a cache entry and linked from there.
+//! helpers of the SAL port), with the frames and calls the stack bounds are computed from, are the same for every
+//! program built with the same clang and flags. They are compiled once into a cache entry and linked from there.
 //!
 //! **Location:** `$OOFC_RT_CACHE` if it names a directory, otherwise `oof/rt` in the user's cache directory
 //! ([`user_cache::dir`]). `OOFC_RT_CACHE=off` (or `0`, `false`, `no`) turns the cache off: every build compiles the
@@ -11,12 +11,13 @@
 //! `<unit>.o` and its frame report `<unit>.ci` (when the compiler writes one).
 //!
 //! **Concurrent builds:** a unit is compiled into a directory of its own inside the entry, unique to the build, and
-//! the finished files are moved into the entry by renames (the report first, the object last), which replace a file
+//! the finished files are moved into the entry by renames (the frames first, the object last), which replace a file
 //! atomically. A unit is cached once its object file exists; builds that miss the same unit at the same time compile
 //! it each and move identical files into place.
 
 use std::path::{Path, PathBuf};
 
+use super::c_compiler::FRAMES_EXTENSION;
 use crate::utils::user_cache;
 
 /// The environment variable that names the cache directory or turns the cache off.
@@ -85,7 +86,7 @@ impl Entry {
         self.dir.join(Path::new(source).with_extension("o"))
     }
 
-    /// Whether the unit `source` is cached: its object file exists (its report is moved in before it).
+    /// Whether the unit `source` is cached: its object file exists (its frames are moved in before it).
     pub fn has(&self, source: &str) -> bool {
         self.object(source).is_file()
     }
@@ -98,14 +99,12 @@ impl Entry {
     }
 
     /// Moves the files of the unit `source` compiled in the directory `scratch` ([`Self::scratch`]) into the entry:
-    /// its report (if any), then its object file.
+    /// its frames, then its object file.
     pub fn keep(&self, scratch: &Path, source: &str) -> std::io::Result<()> {
         let object = Path::new(source).with_extension("o");
-        let report = Path::new(source).with_extension("ci");
+        let frames = Path::new(source).with_extension(FRAMES_EXTENSION);
         let from = self.dir.join(scratch);
-        if from.join(&report).exists() {
-            std::fs::rename(from.join(&report), self.dir.join(&report))?;
-        }
+        std::fs::rename(from.join(&frames), self.dir.join(&frames))?;
         std::fs::rename(from.join(&object), self.dir.join(&object))
     }
 
@@ -134,13 +133,13 @@ mod tests {
     #[test]
     fn the_key_changes_with_the_compiler_the_flags_and_the_sources() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let base = key("gcc 15", &args(&["-O1"]), &[("oofrt.c", "int x;")]);
-        assert_eq!(base, key("gcc 15", &args(&["-O1"]), &[("oofrt.c", "int x;")]));
+        let base = key("clang 21", &args(&["-O1"]), &[("oofrt.c", "int x;")]);
+        assert_eq!(base, key("clang 21", &args(&["-O1"]), &[("oofrt.c", "int x;")]));
         assert_eq!(base.len(), 32);
-        assert_ne!(base, key("gcc 14", &args(&["-O1"]), &[("oofrt.c", "int x;")]));
-        assert_ne!(base, key("gcc 15", &args(&["-O0"]), &[("oofrt.c", "int x;")]));
-        assert_ne!(base, key("gcc 15", &args(&["-O1", "-g"]), &[("oofrt.c", "int x;")]));
-        assert_ne!(base, key("gcc 15", &args(&["-O1"]), &[("oofrt.c", "int y;")]));
+        assert_ne!(base, key("clang 20", &args(&["-O1"]), &[("oofrt.c", "int x;")]));
+        assert_ne!(base, key("clang 21", &args(&["-O0"]), &[("oofrt.c", "int x;")]));
+        assert_ne!(base, key("clang 21", &args(&["-O1", "-g"]), &[("oofrt.c", "int x;")]));
+        assert_ne!(base, key("clang 21", &args(&["-O1"]), &[("oofrt.c", "int y;")]));
         // the parts are separated: moving text between them changes the key
         assert_ne!(key("a", &args(&["bc"]), &[]), key("ab", &args(&["c"]), &[]));
     }

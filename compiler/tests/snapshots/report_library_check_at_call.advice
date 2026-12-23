@@ -40,4 +40,4 @@ Advice: runtime check R0001 in `collections::Map[usize, usize]::insert` (called 
     │ Note 4: How to remove it: call `m.get_copy(&n)` instead of `m.get(&n)`: it returns a copy of the value instead of a link into the elements. The check disappears once your code takes no links into them.
 ────╯
 
-2 checks (1 arithmetic, 1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 48 of 49 runtime operations eliminated statically; 1 stack check left out by the depth of its recursion, assuming a C compiler that reports frame sizes (GCC 10 or later; a build with another, e.g. clang, keeps it)
+2 checks (1 arithmetic, 1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 48 of 49 runtime operations eliminated statically

@@ -428,10 +428,9 @@ besides the numbers of functions and of instrumented, eliminated and disabled op
 `unsafe` replaces `assumptions`. *Since 0.0.12 (preview)* the `summary` also counts `stack_checks` (the [stack checks](stack.md#stack-checks),
 included in `checks`), and the report of `oofc build` has a field `stack` with the [stack bounds](stack.md#bounds):
 `entries` (one per entry point, `main` first, each with `entry`, `bytes`, `checked` and `unbounded`, the reason
-where there is no bound), `reserve` and `external` (the allowance per call of a C function). It is missing where the
-C compiler reports no frame sizes. *Since 0.2.8 (preview)* the `summary` of `oofc check` counts
-`stack_checks_assuming_frames`: the stack checks that a bounded depth leaves out, which a build only leaves out where
-its C compiler reports frame sizes (missing where there are none). *Preview (D186):* the field `locks` lists every `lock` block on `sync` storage with
+where there is no bound), `reserve` and `external` (the allowance per call of a C function). *Since 0.0.19* every
+build has it (the field `stack_checks_assuming_frames` of 0.0.18 is gone: no build lacks the frame sizes any more).
+*Preview (D186):* the field `locks` lists every `lock` block on `sync` storage with
 what it costs at run time ([locks that cost nothing](../concurrency.md#locks-that-cost-nothing)): `item`,
 `location`, `lowering` (`"none"`: nothing is acquired, `"atomic"`, or `"lock"`) and `targets`, each with `target`
 and `lowering`. The text report only counts the blocks, with `--report=all`; the JSON `summary`

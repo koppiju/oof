@@ -1,7 +1,6 @@
 //! Stack bounds of the generated code (book: `hbc/stack.md`, "Bounds").
 //!
-//! The C compiler reports the frame size of every function it compiled and the calls between them
-//! ([`Frames::read`]). On this call graph — the one that runs: after inlining, with the runtime and the
+//! clang reports the frame size of every function it compiled and the calls between them (`clang.rs`). On this call graph — the one that runs: after inlining, with the runtime and the
 //! compiler-generated glue — the *need* of a function is its frame plus the largest need of a function it calls
 //! ([`Frames::need`]):
 //!
@@ -194,13 +193,6 @@ pub struct Frames {
     frames: BTreeMap<String, Frame>,
 }
 
-/// The value of the attribute `key` (`key: "value"`) in a line of a call graph file.
-fn attribute<'t>(line: &'t str, key: &str) -> Option<&'t str> {
-    let start = line.find(&format!("{key}: \""))? + key.len() + 3;
-    let len = line[start..].find('"')?;
-    Some(&line[start..start + len])
-}
-
 /// The name of the function of a node: without the file of a local function and without the suffix of a copy the
 /// C compiler specialized (`.constprop.0`).
 fn function_name(node: &str) -> &str {
@@ -209,23 +201,27 @@ fn function_name(node: &str) -> &str {
 }
 
 impl Frames {
-    /// Adds the nodes and edges of a call graph file of GCC (`-fcallgraph-info=su`, VCG format): a node with a
-    /// frame size is labelled `name\nfile:line:col\n<n> bytes (<kind>)`, where the kind `dynamic` (without
-    /// `bounded`) means that the size is not a bound.
-    pub fn read(&mut self, call_graph: &str) {
-        for line in call_graph.lines() {
-            if line.starts_with("node:") {
-                let (Some(title), Some(label)) = (attribute(line, "title"), attribute(line, "label")) else { continue };
-                let frame = self.frames.entry(title.to_string()).or_default();
-                let Some(size) = label.rsplit("\\n").next().filter(|s| s.contains(" bytes (")) else { continue };
-                frame.bytes = size.split(' ').next().and_then(|n| n.parse().ok());
-                frame.dynamic = size.contains("dynamic") && !size.contains("bounded");
-            } else if line.starts_with("edge:") {
-                let (Some(from), Some(to)) = (attribute(line, "sourcename"), attribute(line, "targetname")) else {
-                    continue;
-                };
-                self.frames.entry(from.to_string()).or_default().callees.insert(to.to_string());
-            }
+    /// The frames in a text form that [`Frames::parse`] reads back (the runtime cache keeps those of the runtime):
+    /// one function per line, `node<TAB>bytes<TAB>kind<TAB>callees`, where the bytes are `-` if unknown, the kind is
+    /// `dynamic` or `static`, and the callees are separated by spaces.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for (node, frame) in &self.frames {
+            let bytes = frame.bytes.map_or_else(|| "-".to_string(), |b| b.to_string());
+            let kind = if frame.dynamic { "dynamic" } else { "static" };
+            let callees: Vec<&str> = frame.callees.iter().map(String::as_str).collect();
+            let _ = writeln!(out, "{node}\t{bytes}\t{kind}\t{}", callees.join(" "));
+        }
+        out
+    }
+
+    /// Adds the functions of `text`, written by [`Frames::text`].
+    pub fn parse(&mut self, text: &str) {
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            let (Some(node), Some(bytes), Some(kind)) = (fields.next(), fields.next(), fields.next()) else { continue };
+            let callees = fields.next().unwrap_or("").split(' ').filter(|c| !c.is_empty()).map(str::to_string);
+            self.add(node, bytes.parse().ok(), kind == "dynamic", callees);
         }
     }
 
@@ -239,7 +235,7 @@ impl Frames {
             (a, b) => a.or(b),
         };
         frame.dynamic |= dynamic;
-        frame.callees.extend(callees.into_iter().filter(|c| c != name));
+        frame.callees.extend(callees);
     }
 
     /// Adds the functions and calls of `other`.
@@ -491,17 +487,14 @@ pub fn analyze(frames: &Frames, symbols: &Symbols) -> StackUse {
 }
 
 /// The C definitions of the constants of the runtime and of the generated code that hold the bounds of `stack`
-/// (`oofrt.h`, "stack"), or the defaults of the runtime if there is none, linked into every program. The reserve
+/// (`oofrt.h`, "stack"), linked into every program. The reserve
 /// of the stack checks is defined only here (the computed one, else the default of the runtime); the bounds of the
 /// contexts replace the weak definitions of the generated code that say "unknown". The stack of a context that
 /// reaches a stack check stays at the default size: how deep it recurses is not known.
-pub fn definitions(stack: Option<&StackUse>, symbols: &Symbols) -> String {
+pub fn definitions(stack: &StackUse, symbols: &Symbols) -> String {
     let mut out = String::from("/* generated by oofc: stack bounds */\n#include \"oofrt.h\"\n");
-    let reserve = stack.and_then(|s| s.reserve).map_or_else(|| "OOFRT_STACK_DEFAULT_RESERVE".into(), |r| r.to_string());
+    let reserve = stack.reserve.map_or_else(|| "OOFRT_STACK_DEFAULT_RESERVE".into(), |r| r.to_string());
     let _ = writeln!(out, "const size_t oofrt_stack_reserve = {reserve};");
-    let Some(stack) = stack else {
-        return out;
-    };
     for (k, budget) in stack.budgets.iter().enumerate() {
         if let Some([unit, base]) = budget {
             let _ = writeln!(out, "const size_t {}[2] = {{{unit}, {base}}};", need_budget_symbol(k));
@@ -520,18 +513,16 @@ pub fn definitions(stack: Option<&StackUse>, symbols: &Symbols) -> String {
 mod tests {
     use super::*;
 
-    /// A call graph file with the functions `nodes` (name, frame size; 0: not compiled) and the calls `edges`.
+    /// The frames of the functions `nodes` (name, frame size; 0: not compiled) with the calls `edges`.
     fn call_graph(nodes: &[(&str, u64)], edges: &[(&str, &str)]) -> Frames {
-        let mut text = String::new();
-        for (name, bytes) in nodes {
-            let size = if *bytes == 0 { String::new() } else { format!("\\n{bytes} bytes (static)") };
-            let _ = writeln!(text, "node: {{ title: \"{name}\" label: \"{name}\\nfile.c:1:1{size}\" }}");
-        }
-        for (from, to) in edges {
-            let _ = writeln!(text, "edge: {{ sourcename: \"{from}\" targetname: \"{to}\" label: \"file.c:2:3\" }}");
-        }
         let mut frames = Frames::default();
-        frames.read(&text);
+        for (name, bytes) in nodes {
+            let callees = edges.iter().filter(|(from, _)| from == name).map(|(_, to)| to.to_string());
+            frames.add(name, (*bytes != 0).then_some(*bytes), false, callees);
+        }
+        for (from, to) in edges.iter().filter(|(from, _)| !nodes.iter().any(|(n, _)| n == from)) {
+            frames.add(from, None, false, [to.to_string()]);
+        }
         frames
     }
 
@@ -545,18 +536,18 @@ mod tests {
     }
 
     #[test]
-    fn reads_frame_sizes_and_their_kinds() {
+    fn the_frames_text_reads_back() {
         let mut frames = Frames::default();
-        frames.read(
-            "node: { title: \"./a.c:f\" label: \"f\\n./a.c:3:1\\n48 bytes (dynamic,bounded)\" }\n\
-             node: { title: \"g\" label: \"g\\n./a.c:9:1\\n32 bytes (dynamic)\" }\n\
-             node: { title: \"free\" label: \"free\\n/usr/include/stdlib.h:687:13\" shape : ellipse }\n\
-             edge: { sourcename: \"./a.c:f\" targetname: \"free\" label: \"./a.c:4:5\" }\n",
-        );
-        let f = &frames.frames["./a.c:f"];
-        assert_eq!((f.bytes, f.dynamic, f.callees.len()), (Some(48), false, 1));
-        assert!(frames.frames["g"].dynamic);
-        assert_eq!(frames.frames["free"].bytes, None);
+        frames.add("a.opt.ll:f", Some(48), false, ["free".to_string(), "g".to_string()]);
+        frames.add("g", Some(32), true, []);
+        frames.add("free", None, false, []);
+        let mut read = Frames::default();
+        read.parse(&frames.text());
+        assert_eq!(read.text(), frames.text());
+        let f = &read.frames["a.opt.ll:f"];
+        assert_eq!((f.bytes, f.dynamic, f.callees.len()), (Some(48), false, 2));
+        assert!(read.frames["g"].dynamic);
+        assert_eq!(read.frames["free"].bytes, None);
     }
 
     #[test]
@@ -643,7 +634,7 @@ mod tests {
         assert_eq!(stack.entries[0].bytes, Some(16 + 40));
         assert!(stack.entries[0].checked && !stack.proven());
         assert_eq!(stack.budgets, vec![Some([48, 40 + 100])]);
-        assert!(definitions(Some(&stack), &known).contains("const size_t oof_stack_need_0[2] = {48, 140};"));
+        assert!(definitions(&stack, &known).contains("const size_t oof_stack_need_0[2] = {48, 140};"));
         let unchecked = analyze(&call_graph(&nodes, &[("main", "oof_f_3"), ("oof_f_3", "oof_f_2")]), &known);
         assert_eq!(unchecked.entries[0].unbounded.as_deref(), Some("oof_f_2 recurses as deep as its input, but no check precedes this call"));
     }
@@ -685,7 +676,7 @@ mod tests {
         known.contexts.push(context);
         let stack = analyze(&frames, &known);
         assert_eq!(stack.entries[1], EntryStack { entry: "worker".into(), bytes: Some(24 + 32 + 100), checked: false, unbounded: None });
-        let c = definitions(Some(&stack), &known);
+        let c = definitions(&stack, &known);
         assert!(c.contains("const size_t oof_stack_ctx_7 = 156;") && !c.contains("main"), "{c}");
         assert!(c.contains("const size_t oofrt_stack_reserve = OOFRT_STACK_DEFAULT_RESERVE;"), "no check: {c}");
     }
@@ -697,7 +688,7 @@ mod tests {
         known.contexts.push(Context { entry: context_entry(DefId(7)), bound_symbol: context_symbol(DefId(7)), shown: "worker".into() });
         let stack = analyze(&frames, &known);
         assert_eq!(stack.entries[1].bytes, None);
-        assert!(!definitions(Some(&stack), &known).contains("oof_stack_ctx_7"));
+        assert!(!definitions(&stack, &known).contains("oof_stack_ctx_7"));
     }
 
     #[test]

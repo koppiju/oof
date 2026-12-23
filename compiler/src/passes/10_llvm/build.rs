@@ -2,13 +2,8 @@
 //! (`codegen::build_with_foreign`); at the same time clang compiles the bridge to bitcode and the IR module, with the
 //! bridge linked in before optimizing (`-mlink-bitcode-file`), into one object file.
 //!
-//! **Stack bounds.** The C compiler reports the frames and calls of the C parts (GCC's `-fcallgraph-info`). For the
-//! IR module, clang reports the frame of every function it compiled (`-fstack-usage`), and the calls are read from the
-//! optimized IR itself: the module is optimized into IR first (`-S -emit-llvm`), then compiled without further IR
-//! passes (`-disable-llvm-passes`), so the calls in that IR are the calls of the machine code (the code generator
-//! inlines nothing; it may turn a large copy into a call of `memcpy`, which [`call_graph`] counts). An internal
-//! function `oofll_f_N` and its C entry point `oof_f_N` count as one function of both frames: the stack analysis
-//! knows the program's functions by their C names.
+//! **Stack bounds.** clang reports the frames of every part it compiles and the calls are read from the optimized IR
+//! (`codegen::clang`): the module's functions take part in the stack bounds like those of the C parts.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,24 +12,10 @@ use super::LlvmProgram;
 use super::bridge::BridgeParts;
 use crate::datastructures::native::NativeLibs;
 use crate::datastructures::stack::StackUse;
-use crate::passes::codegen::stack_usage::{Frames, POINTER_CALL, Symbols};
+use crate::passes::codegen::clang::{self, C_FLAGS, IR_FLAGS, Job, run};
+use crate::passes::codegen::stack_usage::Symbols;
 use crate::passes::codegen::{Foreign, build_with_foreign};
 use crate::utils::timing;
-
-/// The compiler of the IR module and the bridge.
-const CLANG: &str = "clang";
-
-/// The environment variable that names another clang (`OOFC_CLANG`).
-pub const CLANG_VAR: &str = "OOFC_CLANG";
-
-/// The copies of a constant size up to which the code generator inlines `memcpy`/`memset` (x86-64: 8 stores of 16
-/// bytes); larger ones may become calls of the C library.
-const INLINE_COPY_BYTES: u64 = 128;
-
-/// The clang command (`$OOFC_CLANG`, default `clang`).
-fn clang() -> String {
-    std::env::var(CLANG_VAR).ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| CLANG.to_string())
-}
 
 /// The IR of a function is about twice as large as its C code, and clang compiles it about twice as fast per byte
 /// as the C compiler the C code: the IR is split into modules by the rule of the C units (`codegen::unit_count`)
@@ -53,7 +34,7 @@ pub fn build(
     flags: &[&str],
     native: &NativeLibs,
     symbols: &Symbols,
-) -> Result<Option<StackUse>, String> {
+) -> Result<StackUse, String> {
     let sources = program.c.without_bodies(units);
     let foreign = |dir: &Path, frames: bool| compile_modules(program, modules, dir, flags, frames);
     build_with_foreign(&sources, out, flags, native, symbols, &foreign)
@@ -63,19 +44,6 @@ pub fn build(
 const BRIDGE: &str = "oof_bridge.c";
 const ENTRIES: &str = "oof_entries.c";
 
-/// The flags of clang for C sources (the bridge) and for IR.
-const C_FLAGS: [&str; 4] = ["-std=c11", "-w", "-pthread", "-O1"];
-const IR_FLAGS: [&str; 2] = ["-O1", "-Wno-override-module"];
-
-/// One compilation of clang into an object file: a module of the IR, or the bridge.
-struct Job {
-    source: PathBuf,
-    /// the optimized IR, from which the object is compiled when the frames are read
-    optimized: PathBuf,
-    object: PathBuf,
-    /// the flags before those of the build
-    args: Vec<std::ffi::OsString>,
-}
 
 /// Compiles the IR of `program` in `count` modules ([`LlvmProgram::modules`]) at the same time, together with the
 /// bridge, in the build directory `dir`; with `frames`, also reads their frames and calls.
@@ -96,7 +64,7 @@ fn compile_modules(program: &LlvmProgram, count: usize, dir: &Path, flags: &[&st
     let bitcode = dir.join("oof_bridge.bc");
     let include = [std::ffi::OsString::from("-I"), dir.as_os_str().to_owned()];
     timing::time("clang bridge", || {
-        run(Command::new(clang()).args(C_FLAGS).args(flags).args(&include).args(["-c", "-emit-llvm"]).arg(&bridge).arg("-o").arg(&bitcode))
+        run(Command::new(clang::program()).args(C_FLAGS).args(flags).args(&include).args(["-c", "-emit-llvm"]).arg(&bridge).arg("-o").arg(&bitcode))
     })?;
     let link = if split { "-mlink-builtin-bitcode" } else { "-mlink-bitcode-file" };
     let mut jobs = Vec::new();
@@ -106,12 +74,12 @@ fn compile_modules(program: &LlvmProgram, count: usize, dir: &Path, flags: &[&st
         args.extend(["-Xclang", link, "-Xclang"].map(Into::into));
         args.push(bitcode.clone().into_os_string());
         let (optimized, object) = (dir.join(part_name("oof_program", k, "opt.ll")), dir.join(part_name("oof_program_ll", k, "o")));
-        jobs.push(Job { source, optimized, object, args });
+        jobs.push(Job { source, optimized, object, args, cwd: None });
     }
     if split {
         let source = write(ENTRIES, &program.bridge.source(BridgeParts::Entries))?;
         let args = C_FLAGS.iter().map(Into::into).chain(include.iter().cloned()).collect();
-        jobs.push(Job { source, optimized: dir.join("oof_entries.opt.ll"), object: dir.join("oof_entries.o"), args });
+        jobs.push(Job { source, optimized: dir.join("oof_entries.opt.ll"), object: dir.join("oof_entries.o"), args, cwd: None });
     }
     let compiled: Vec<Result<Foreign, String>> = std::thread::scope(|scope| {
         let workers: Vec<_> = jobs.iter().map(|job| scope.spawn(move || compile_job(job, flags, frames))).collect();
@@ -154,191 +122,13 @@ fn is_part_file(name: &str) -> bool {
 
 /// Compiles the source of `job` into its object; with `frames`, also reads the frames and calls of its functions.
 fn compile_job(job: &Job, flags: &[&str], frames: bool) -> Result<Foreign, String> {
-    if !frames {
-        let mut cmd = Command::new(clang());
-        cmd.args(&job.args).args(flags).arg("-c").arg(&job.source).arg("-o").arg(&job.object);
-        timing::time("clang module", || run(&mut cmd))?;
-        return Ok(Foreign { objects: vec![job.object.clone()], frames: Frames::default() });
-    }
-    let optimized = &job.optimized;
-    let mut cmd = Command::new(clang());
-    // the names keep the printed IR valid (clang 21 may print two values of a function under one discarded name)
-    cmd.args(&job.args).args(flags).args(["-S", "-emit-llvm", "-fno-discard-value-names"]).arg(&job.source).arg("-o").arg(optimized);
-    timing::time("clang optimize", || run(&mut cmd))?;
-    let usage = job.object.with_extension("su");
-    let _ = std::fs::remove_file(&usage);
-    timing::time("clang module", || {
-        run(Command::new(clang())
-            .args(IR_FLAGS)
-            .args(flags)
-            .args(["-Xclang", "-disable-llvm-passes", "-fstack-usage", "-c"])
-            .arg(optimized)
-            .arg("-o")
-            .arg(&job.object))
-    })?;
-    let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()));
-    // clang writes no report for a source without functions (the entry points of a program that has none)
-    let usage = if usage.exists() { read(&usage)? } else { String::new() };
-    let frames = module_frames(&usage, &read(optimized)?);
+    let frames = job.compile(flags, frames)?;
     Ok(Foreign { objects: vec![job.object.clone()], frames })
-}
-
-/// Runs a compiler command; its output is the error if it fails.
-fn run(cmd: &mut Command) -> Result<(), String> {
-    let output = cmd.output().map_err(|e| format!("cannot run `{}`: {e}", cmd.get_program().to_string_lossy()))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(format!(
-        "`{}` failed ({}):\n{}{}",
-        cmd.get_program().to_string_lossy(),
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    ))
-}
-
-/// The name the stack analysis knows a function of the module by: the C name `oof_f_N` for an internal function
-/// `oofll_f_N` (which its C entry point calls).
-fn c_name(name: &str) -> String {
-    match name.strip_prefix("oofll_f_") {
-        Some(n) => format!("oof_f_{n}"),
-        None => name.to_string(),
-    }
-}
-
-/// The bytes a call takes besides the callee's frame: clang's stack usage report leaves out the return address that
-/// the call pushes (on x86-64; on targets with a link register the function saves it in its frame, and the extra
-/// word only overestimates), while GCC's report counts it.
-const RETURN_ADDRESS: u64 = 8;
-
-/// The frames of the module from clang's stack usage report (`file:function<TAB>bytes<TAB>kind` per function) and
-/// the calls in its optimized IR; each frame includes the return address (see [`RETURN_ADDRESS`]).
-fn module_frames(usage: &str, ir: &str) -> Frames {
-    let calls = call_graph(ir);
-    let mut frames = Frames::default();
-    for line in usage.lines() {
-        let mut fields = line.split('\t');
-        let (Some(node), Some(bytes), kind) = (fields.next(), fields.next(), fields.next().unwrap_or("")) else { continue };
-        let name = node.rsplit(':').next().unwrap_or(node);
-        let dynamic = kind.contains("dynamic") && !kind.contains("bounded");
-        let callees = calls.iter().filter(|(caller, _)| caller == name).flat_map(|(_, c)| c.iter().map(|c| c_name(c)));
-        let bytes = bytes.trim().parse::<u64>().ok().map(|b| b + RETURN_ADDRESS);
-        frames.add(&c_name(name), bytes, dynamic, callees.collect::<Vec<_>>());
-    }
-    frames
-}
-
-/// The calls of every function defined in the IR `ir`: the functions it calls by name, [`POINTER_CALL`] for a call
-/// through a pointer, and `memcpy`/`memset` for copies the code generator may not inline.
-fn call_graph(ir: &str) -> Vec<(String, Vec<String>)> {
-    let mut graph: Vec<(String, Vec<String>)> = Vec::new();
-    for line in ir.lines() {
-        if let Some(rest) = line.strip_prefix("define ") {
-            let Some(at) = rest.find(" @") else { continue };
-            let name = symbol(&rest[at + 2..]);
-            graph.push((name, Vec::new()));
-            continue;
-        }
-        let Some((_, callees)) = graph.last_mut() else { continue };
-        let trimmed = line.trim_start();
-        let call = match trimmed.strip_prefix("call ") {
-            Some(rest) => rest,
-            None => match line.find(" call ") {
-                Some(i) => &line[i + 6..],
-                None => continue,
-            },
-        };
-        match callee(call) {
-            Some(Callee::Named(name)) => match name.strip_prefix("llvm.") {
-                Some(intrinsic) if ["memcpy", "memmove", "memset"].iter().any(|m| intrinsic.starts_with(m)) => {
-                    if large_copy(call) {
-                        callees.push(intrinsic.split('.').next().unwrap_or("memcpy").to_string());
-                    }
-                }
-                Some(_) => {}
-                None => callees.push(name),
-            },
-            Some(Callee::Pointer) => callees.push(POINTER_CALL.to_string()),
-            None => {}
-        }
-    }
-    graph
-}
-
-/// The target of a call instruction.
-enum Callee {
-    Named(String),
-    Pointer,
-}
-
-/// The target of the call whose text (after `call `) is `call`: the first global or local name followed by the
-/// argument list (the result type may be a function type with a parenthesized parameter list of its own).
-fn callee(call: &str) -> Option<Callee> {
-    let bytes = call.as_bytes();
-    for (i, c) in call.char_indices() {
-        if c != '@' && c != '%' {
-            continue;
-        }
-        let name = symbol(&call[i + 1..]);
-        let quoted = usize::from(call[i + 1..].starts_with('"')) * 2;
-        if bytes.get(i + 1 + name.len() + quoted) == Some(&b'(') {
-            return Some(if c == '@' { Callee::Named(name) } else { Callee::Pointer });
-        }
-    }
-    None
-}
-
-/// The symbol at the start of `text` (after `@`): a bare name, or a quoted one.
-fn symbol(text: &str) -> String {
-    if let Some(quoted) = text.strip_prefix('"') {
-        return quoted.split('"').next().unwrap_or_default().to_string();
-    }
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$'))).next().unwrap_or_default().to_string()
-}
-
-/// Whether the arguments of a call of `llvm.memcpy`/`memset` (from the callee on) copy a size that is not a constant
-/// up to [`INLINE_COPY_BYTES`].
-fn large_copy(call: &str) -> bool {
-    let size = call.split("i64 ").nth(1).and_then(|s| s.split([',', ')']).next());
-    !size.and_then(|s| s.trim().parse::<u64>().ok()).is_some_and(|n| n <= INLINE_COPY_BYTES)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::passes::codegen::stack_usage::StackNeeds;
-
-    const IR: &str = "\
-define hidden i64 @oof_f_1(i64 %a0) #0 {
-  %t1 = call i64 @oof_f_2(i64 %a0)
-  tail call void @oofll_f_3(ptr %x)
-  call void %fp()
-  %t2 = call i32 (ptr, ...) @printf(ptr @fmt)
-  call void @llvm.memcpy.p0.p0.i64(ptr %a, ptr %b, i64 16, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr %a, ptr %b, i64 4096, i1 false)
-  ret i64 %t1
-}
-define hidden void @oofll_f_3(ptr %x) {
-  ret void
-}
-";
-
-    #[test]
-    fn the_call_graph_names_the_callees_and_large_copies() {
-        let graph = call_graph(IR);
-        assert_eq!(graph.len(), 2);
-        assert_eq!(graph[0].0, "oof_f_1");
-        assert_eq!(graph[0].1, ["oof_f_2", "oofll_f_3", POINTER_CALL, "printf", "memcpy"]);
-        assert!(graph[1].1.is_empty());
-    }
-
-    #[test]
-    fn internal_functions_count_as_their_c_entry_points() {
-        let frames = module_frames("oof_program.opt.ll:oof_f_1\t32\tstatic\noof_program.opt.ll:oofll_f_3\t16\tstatic\n", IR);
-        assert!(!frames.is_empty());
-        assert_eq!(c_name("oofll_f_3"), "oof_f_3");
-    }
 
     #[test]
     fn later_modules_and_the_separate_bridge_are_part_files() {
@@ -350,12 +140,5 @@ define hidden void @oofll_f_3(ptr %x) {
         }
         assert_eq!(part_name("oof_program", 0, "ll"), "oof_program.ll");
         assert_eq!(part_name("oof_program_ll", 2, "o"), "oof_program_ll.2.o");
-    }
-
-    #[test]
-    fn frames_include_the_return_address() {
-        let frames = module_frames("oof_program.opt.ll:oofll_f_3\t16\tstatic\n", IR);
-        let symbols = Symbols::default();
-        assert_eq!(StackNeeds::new(&frames, &symbols).of("oof_f_3"), Ok(16 + RETURN_ADDRESS));
     }
 }

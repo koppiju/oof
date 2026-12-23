@@ -63,10 +63,12 @@
 //! - `traces.rs`: the sites of error traces and their table,
 //! - `stack_usage.rs`: the stack bounds of the generated code (frame sizes and calls reported by the C compiler),
 //! - `units.rs`: the translation units: one, or several with a shared header (linkage, partition),
-//! - `c_compiler.rs`: compiling the C code and the runtime into an executable, with the stack bounds linked in.
+//! - `c_compiler.rs`: compiling the C code and the runtime into an executable, with the stack bounds linked in,
+//! - `clang.rs`: compiling with clang and reading the frames and calls of the compiled functions.
 
 mod body;
 mod c_compiler;
+pub mod clang;
 mod rt_cache;
 mod concurrency;
 mod descent;
@@ -105,7 +107,7 @@ use crate::utils::fx_hash::FxHashMap;
 
 pub use self::c_compiler::{
     Foreign, ForeignBuild, OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_foreign,
-    build_with_stack_bounds, reports_frame_sizes,
+    build_with_stack_bounds,
 };
 pub(crate) use self::body::c_spec;
 pub(crate) use self::destruction::{Phase, avail_bit};

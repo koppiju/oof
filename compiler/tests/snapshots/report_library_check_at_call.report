@@ -14,4 +14,4 @@ fib (report_library_check_at_call.oof:14)
          Called at: report_library_check_at_call.oof:17:50 `m.insert(n, r)`
          Link from: report_library_check_at_call.oof:16:23 `m.get(&n)`: returns a link that may point into the elements (R0001)
 
-2 checks (1 arithmetic, 1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 48 of 49 runtime operations eliminated statically; 1 stack check left out by the depth of its recursion, assuming a C compiler that reports frame sizes (GCC 10 or later; a build with another, e.g. clang, keeps it)
+2 checks (1 arithmetic, 1 relocation), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 48 of 49 runtime operations eliminated statically

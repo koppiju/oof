@@ -28,9 +28,6 @@ const HINT: &str = "bound the depth with a parameter: an unsigned integer with a
                     a precondition that bounds the sequence (`s.toks.len <= 4096`); or replace the recursion by a loop \
                     with an explicit work list.";
 
-const FRAMES_HINT: &str = "build with a C compiler that reports frame sizes, GCC 10 or later (`CC=gcc`): the depth \
-                           of the recursion then bounds its stack and the check disappears.";
-
 const DESTRUCTION_HINT: &str = "destroy the value outside of the destructor (for example, move it out to the \
                                  code that destroys the receiver), so that destroying one value runs the destructor \
                                  only once.";
@@ -92,11 +89,6 @@ fn call_labels(program: &Program, check: &StackCheck) -> Vec<(ModuleId, Span, St
 
 /// Why the depth of the cycle of `check` is not proven.
 fn why_unproven(check: &StackCheck) -> &'static str {
-    if check.depth_without_frames.is_some() {
-        return "Why it can't be proven: the depth of the recursion has a bound, but the stack it needs also depends \
-                on the size of each frame, and the C compiler of this build reports no frame sizes (only GCC 10 or \
-                later does).";
-    }
     match (check.through_pointer, through_destruction(check), check.cycle.len()) {
         (true, _, _) => {
             "Why it can't be proven: the compiler does not know which function the function pointer holds, so the \
@@ -122,22 +114,12 @@ fn why_unproven(check: &StackCheck) -> &'static str {
 
 /// How to remove the stack check of `check`.
 fn hint(check: &StackCheck) -> &'static str {
-    match check.depth_without_frames {
-        Some(_) => FRAMES_HINT,
-        None if through_destruction(check) => DESTRUCTION_HINT,
-        None => HINT,
-    }
+    if through_destruction(check) { DESTRUCTION_HINT } else { HINT }
 }
 
 /// The headline of the stack check `check`.
 fn message(program: &Program, check: &StackCheck) -> String {
-    match &check.depth_without_frames {
-        Some(measure) => format!(
-            "{}; `{measure}` bounds how deep the recursion goes, but the frame sizes are unknown for this C compiler",
-            cycle_text(program, check)
-        ),
-        None => format!("{}, and the compiler cannot bound how deep the recursion goes", cycle_text(program, check)),
-    }
+    format!("{}, and the compiler cannot bound how deep the recursion goes", cycle_text(program, check))
 }
 
 /// "`f`" or "`f`, `g` and `h`": the functions of a recursion.
@@ -242,10 +224,7 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
             explanation: vec![CHECKED.to_string(), why_unproven(check).to_string()],
             checks: Some("that enough stack remains for everything that runs before the next stack check".to_string()),
             reasons: vec![cycle_text(program, check)],
-            unproven: vec![match check.depth_without_frames {
-                Some(_) => "the size of the frames of the recursion".to_string(),
-                None => "how deep the recursion goes".to_string(),
-            }],
+            unproven: vec!["how deep the recursion goes".to_string()],
             hints: vec![hint(check).to_string()],
             observed_by: Vec::new(),
             rt: None,
@@ -346,19 +325,10 @@ fn source_names(program: &Program, text: &str) -> String {
     out
 }
 
-/// The error of a build that requires a proven stack bound (`--static=stack`) and has none: the C compiler reports
-/// no frame sizes (`stack` is `None`), or an entry point has no bound. `None` if every entry point has one.
-pub fn missing_bound(stack: Option<&StackUse>) -> Option<String> {
+/// The error of a build that requires a proven stack bound (`--static=stack`) and has none: an entry point of
+/// `stack` has no bound. `None` if every entry point has one.
+pub fn missing_bound(stack: &StackUse) -> Option<String> {
     const REQUESTED: &str = "error: a proven stack bound is requested (`--static=stack`)";
-    let Some(stack) = stack else {
-        return Some(format!(
-            "{REQUESTED}, but the C compiler does not report the frame sizes and calls of the generated code\n  \
-             note: the bounds are computed from the frame sizes and the call graph that GCC (version 10 or later) \
-             writes; other C compilers do not report them, so no bound can be proven\n  \
-             hint: build with GCC (`CC=gcc`), or without `--static=stack` (the stack checks then run with a default \
-             reserve)"
-        ));
-    };
     let (entry, why) = stack.entries.iter().find_map(|e| e.unbounded.as_ref().map(|why| (&e.entry, why)))?;
     Some(format!(
         "{REQUESTED}, but the generated code of `{entry}` has none: {why}\n  \
@@ -427,12 +397,11 @@ mod tests {
     fn a_missing_bound_explains_itself() {
         let why = "recursion without a stack check: oof_check_1 -> oofrt_work_run -> oof_check_1";
         let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, budgets: Vec::new() };
-        let error = missing_bound(Some(&stack)).expect("no bound");
+        let error = missing_bound(&stack).expect("no bound");
         assert!(error.contains(&format!("the generated code of `main` has none: {why}")), "{error}");
         assert!(error.contains("\n  note: ") && error.contains("\n  hint: "), "{error}");
-        assert!(missing_bound(None).expect("no frames").contains("hint: build with GCC"));
         let proven = StackUse { entries: vec![entry("main", Some(64), false, None)], reserve: None, external: 100, budgets: Vec::new() };
-        assert_eq!(missing_bound(Some(&proven)), None);
+        assert_eq!(missing_bound(&proven), None);
     }
 
     #[test]

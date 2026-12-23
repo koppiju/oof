@@ -15,9 +15,9 @@ file with `root = "..."` in `[package]`.
 **A setting seems to have no effect.** Settings are layered ([Modes](modes.md)): a key of the mode's table overrides
 `[settings]`, and an option on the command line overrides both. `cflags` replaces, it does not append.
 
-**The C compiler fails.** poof builds through the compiler, which needs a C compiler (`cc`, or the one named by
-`CC`). Flags of the mode's `cflags` and of `OOFC_CFLAGS` are passed to it as given; `poof build --time-passes`
-shows each C compiler run with its flags.
+**clang or the linker fails.** poof builds through the compiler, which needs clang (or the one named by
+`OOFC_CLANG`) to compile and a C compiler to link (`cc`, or the one named by `CC`). Flags of the mode's `cflags` and
+of `OOFC_CFLAGS` are passed to both as given; `poof build --time-passes` shows each run with its flags.
 
 **`there is no dependency 'x'`.** A `use dep.x` names a dependency the package does not declare. Add it with `poof
 add <git url>//<dir>` (or `--as x` if its directory has another name). If `x` is a dependency of a dependency, the

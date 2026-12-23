@@ -1,11 +1,13 @@
-//! Compilation of the generated C code together with the runtime `oofrt` into an executable.
+//! Compilation of the generated C code together with the runtime `oofrt` into an executable: clang compiles the
+//! C (`clang.rs`, which also reads the frames and calls for the stack bounds), the system C compiler `$CC` links.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
+use super::clang::{self, C_FLAGS, Job};
 use super::rt_cache;
 use super::stack_usage::{self, Frames, Symbols};
 use super::units::{CSources, HEADER_FILE};
@@ -57,16 +59,15 @@ pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&st
 /// links the native libraries `native` after the program's objects; also computes the stack bounds of the program
 /// with the functions `symbols`
 /// ([`stack_usage::analyze`]) and links them into the executable, where the runtime sizes the stacks of the contexts
-/// and the reserve of the stack checks by them. `None` if the C compiler does not report frames and calls (only GCC
-/// does, [`Family::reports_frames`]): the executable then links the defaults of the runtime. The runtime's units
-/// come from the cache of compiled runtimes when it is on ([`rt_cache`]).
+/// and the reserve of the stack checks by them. The runtime's units come from the cache of compiled runtimes when it
+/// is on ([`rt_cache`]).
 pub fn build_with_stack_bounds(
     sources: &CSources,
     out_path: &Path,
     extra_flags: &[&str],
     native: &NativeLibs,
     symbols: &Symbols,
-) -> Result<Option<StackUse>, String> {
+) -> Result<StackUse, String> {
     build_with_foreign(sources, out_path, extra_flags, native, symbols, &|_, _| Ok(Foreign::default()))
 }
 
@@ -79,8 +80,8 @@ pub struct Foreign {
 }
 
 /// Builds the foreign objects of a program in the build directory (the first argument, which holds the C sources
-/// and the runtime's headers); the second argument tells whether their frames and calls are needed (the C compiler
-/// reports its own, so the stack bounds are computed).
+/// and the runtime's headers); the second argument tells whether their frames and calls are needed for the stack
+/// bounds.
 pub type ForeignBuild<'f> = dyn Fn(&Path, bool) -> Result<Foreign, String> + Sync + 'f;
 
 /// Like [`build_with_stack_bounds`], linking the objects `foreign` builds, at the same time as the C units are
@@ -92,7 +93,7 @@ pub fn build_with_foreign(
     native: &NativeLibs,
     symbols: &Symbols,
     foreign: &ForeignBuild,
-) -> Result<Option<StackUse>, String> {
+) -> Result<StackUse, String> {
     let file_name = out_path
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
@@ -111,8 +112,7 @@ pub fn build_with_foreign(
     }
     drop(writing);
 
-    let program = c_compiler_program();
-    let cc = CCompiler { family: Family::of(&program), program, flags: extra_flags };
+    let cc = CCompiler { flags: extra_flags };
     let mut units: Vec<Unit> = program_units.into_iter().map(|source| Unit::beside(source, &dir)).collect();
     let mut runtime = Runtime::new(&cc, rt_cache::root_from_env().as_deref());
     for (name, text) in runtime_units(sources) {
@@ -121,39 +121,33 @@ pub fn build_with_foreign(
     if !runtime.cached.is_empty() {
         timing::note(|| format!("{} runtime units from the cache", runtime.cached.len()));
     }
-    let wants_frames = cc.family.reports_frames();
     let (frames, foreign) = std::thread::scope(|scope| {
-        let other = scope.spawn(|| foreign(&dir, wants_frames));
-        let frames = timing::time("compile", || cc.compile(&units, &runtime.reports()));
+        let other = scope.spawn(|| foreign(&dir, true));
+        let frames = timing::time("compile", || cc.compile(&units));
         (frames, other.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
     });
     let (mut frames, foreign) = (frames?, foreign?);
+    frames.extend(runtime.frames());
     frames.extend(foreign.frames);
-    let mut inputs: Vec<PathBuf> = units.iter().map(Unit::object_path).chain(runtime.objects()).collect();
+    let mut inputs: Vec<PathBuf> = units.iter().map(|u| u.job.in_cwd(&u.job.object)).chain(runtime.objects()).collect();
     inputs.extend(foreign.objects);
-    let stack = timing::time("stack bounds", || (!frames.is_empty()).then(|| stack_usage::analyze(&frames, symbols)));
+    let stack = timing::time("stack bounds", || stack_usage::analyze(&frames, symbols));
     let bounds = dir.join("oof_stack.c");
-    write_file(&bounds, &stack_usage::definitions(stack.as_ref(), symbols))?;
+    write_file(&bounds, &stack_usage::definitions(&stack, symbols))?;
     inputs.push(bounds);
-    let mut link = cc.command();
+    let mut link = cc.linker();
     // the math functions of `cix.math` (part of libc on macOS, where `-lm` is accepted as well)
     link.arg("-o").arg(out_path).args(&inputs).args(native.link_args()).arg("-lm");
     // the linker's messages untranslated, so that a missing native library is recognized
     link.env("LC_ALL", "C");
-    timing::time("link", || link_with(&cc.program, link.output(), native))?;
+    timing::time("link", || link_with(&linker_program(), link.output(), native))?;
     runtime.keep_compiled();
     Ok(stack)
 }
 
-/// The C compiler of the builds: `$CC`, by default `cc`.
-fn c_compiler_program() -> String {
+/// The program that links the executables: `$CC`, by default `cc`.
+fn linker_program() -> String {
     std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cc".to_string())
-}
-
-/// Whether the C compiler of the builds reports frame sizes ([`Family::reports_frames`]): without them a build
-/// knows the depth of a recursion but not the stack it needs (`StackPlan::forget_depths`).
-pub fn reports_frame_sizes() -> bool {
-    Family::of(&c_compiler_program()).reports_frames()
 }
 
 /// The result of the link step that ran with `output`: a library of `native` that the linker did not find is an
@@ -187,7 +181,7 @@ fn write_program(sources: &CSources, dir: &Path, name: &str) -> Result<Vec<PathB
         if std::fs::remove_file(&stale).is_err() {
             break;
         }
-        for derived in ["o", "ci"] {
+        for derived in ["o", "opt.ll", "su"] {
             let _ = std::fs::remove_file(stale.with_extension(derived));
         }
     }
@@ -250,8 +244,8 @@ impl Runtime {
     /// be identified).
     fn new(cc: &CCompiler, cache: Option<&Path>) -> Runtime {
         let entry = cache.and_then(|root| {
-            let identity = identity(&cc.program)?;
-            let key = rt_cache::key(&identity, &cc.args(&cc.report_flags()), &RUNTIME_SOURCES);
+            let identity = identity(&clang::program())?;
+            let key = rt_cache::key(&identity, &cc.args(), &RUNTIME_SOURCES);
             rt_cache::Entry::open(root, &key, &RUNTIME_SOURCES)
         });
         Runtime { entry, cached: Vec::new(), compiled: Vec::new() }
@@ -269,7 +263,7 @@ impl Runtime {
                 let object = scratch.join(Path::new(name).with_extension("o"));
                 self.compiled.push((scratch, name));
                 let cwd = Some(entry.dir().to_path_buf());
-                return Ok(Some(Unit { cwd, source: PathBuf::from(name), object, include: PathBuf::from(".") }));
+                return Ok(Some(Unit::new(PathBuf::from(name), object, Path::new("."), cwd)));
             }
         }
         let source = dir.join(name);
@@ -282,9 +276,13 @@ impl Runtime {
         self.cached.iter().filter_map(|name| Some(self.entry.as_ref()?.object(name)))
     }
 
-    /// The frame reports of the cached units.
-    fn reports(&self) -> Vec<PathBuf> {
-        self.objects().map(|o| o.with_extension("ci")).collect()
+    /// The frames and calls of the cached units (from the frames files the builds that compiled them wrote).
+    fn frames(&self) -> Frames {
+        let mut frames = Frames::default();
+        for text in self.objects().filter_map(|o| std::fs::read_to_string(o.with_extension(FRAMES_EXTENSION)).ok()) {
+            frames.parse(&text);
+        }
+        frames
     }
 
     /// Moves the units this build compiled into the cache entry, for the builds after it (a unit that cannot be
@@ -308,38 +306,36 @@ impl Drop for Runtime {
     }
 }
 
-/// One translation unit to compile: the C file, the object file and the directory of the runtime's headers, named
-/// relative to the working directory `cwd` of the compiler (the build's own if `None`).
+/// The extension of the file in which a unit compiled into the cache keeps its frames and calls
+/// ([`Frames::text`]), next to its object file.
+pub(super) const FRAMES_EXTENSION: &str = "frames";
+
+/// One translation unit to compile, by clang ([`Job`]), whose paths are named relative to its working directory (the
+/// build's own, or that of a cache entry).
 struct Unit {
-    cwd: Option<PathBuf>,
-    source: PathBuf,
-    object: PathBuf,
-    include: PathBuf,
+    job: Job,
 }
 
 impl Unit {
+    /// The C file `source` compiled into the object file `object` with the headers in `include`, in the working
+    /// directory `cwd` (the build's own if `None`).
+    fn new(source: PathBuf, object: PathBuf, include: &Path, cwd: Option<PathBuf>) -> Unit {
+        let mut args: Vec<OsString> = C_FLAGS.iter().map(Into::into).collect();
+        args.extend([OsString::from("-I"), include.as_os_str().to_owned()]);
+        let optimized = object.with_extension("opt.ll");
+        Unit { job: Job { source, optimized, object, args, cwd } }
+    }
+
     /// The C file `source` compiled into the object file next to it, with the headers in `include`.
     fn beside(source: PathBuf, include: &Path) -> Unit {
-        Unit { cwd: None, object: source.with_extension("o"), source, include: include.to_path_buf() }
+        Unit::new(source.clone(), source.with_extension("o"), include, None)
     }
 
-    /// The object file, named relative to the build's working directory.
-    fn object_path(&self) -> PathBuf {
-        self.cwd.as_ref().map_or_else(|| self.object.clone(), |cwd| cwd.join(&self.object))
-    }
-
-    /// The frame report the compiler writes next to the object file ([`CALL_GRAPH_FLAG`]).
-    fn report_path(&self) -> PathBuf {
-        self.object_path().with_extension("ci")
+    /// Whether the unit is compiled into a cache entry, which keeps its frames for the builds after it.
+    fn cached(&self) -> bool {
+        self.job.cwd.is_some()
     }
 }
-
-/// The flag that makes GCC (since version 10) write the frame size of every function and the calls between them
-/// next to the object file (`<name>.ci`); clang rejects it.
-const CALL_GRAPH_FLAG: &str = "-fcallgraph-info=su";
-
-/// The optimization level of the C compiler, before the flags of the build (which may override it).
-const OPT_LEVEL: &str = "-O1";
 
 /// What identifies the C compiler `program` for the runtime cache: its command and what it prints for `--version`
 /// (`None` if it prints nothing), asked once per compiler and process.
@@ -356,135 +352,46 @@ fn identity(program: &str) -> Option<String> {
         .clone()
 }
 
-/// The kind of C compiler `$CC` is, which decides the flags a build may pass to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Family {
-    /// GCC of the given major version
-    Gcc(u32),
-    /// clang, also Apple's (which defines `__GNUC__` as well)
-    Clang,
-    /// a compiler that defines neither, or one whose predefined macros could not be read
-    Other,
-}
-
-impl Family {
-    /// Whether the compiler accepts `-pipe` (GCC and clang do).
-    fn pipes_stages(self) -> bool {
-        matches!(self, Family::Gcc(_) | Family::Clang)
-    }
-
-    /// The family of the C compiler `program`, from the macros it predefines (`-dM -E`), detected once per
-    /// compiler and process.
-    fn of(program: &str) -> Family {
-        static KNOWN: Mutex<BTreeMap<String, Family>> = Mutex::new(BTreeMap::new());
-        let mut known = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        *known.entry(program.to_string()).or_insert_with(|| {
-            let output = Command::new(program).args(["-dM", "-E", "-x", "c", "-"]).stdin(Stdio::null()).output();
-            match output {
-                Ok(out) if out.status.success() => Family::from_macros(&String::from_utf8_lossy(&out.stdout)),
-                _ => Family::Other,
-            }
-        })
-    }
-
-    /// The family a compiler with the predefined macros `macros` (lines `#define NAME VALUE`) belongs to.
-    fn from_macros(macros: &str) -> Family {
-        let value = |name: &str| {
-            macros.lines().find_map(|line| line.strip_prefix("#define ")?.strip_prefix(name)?.strip_prefix(' '))
-        };
-        match (value("__clang__"), value("__GNUC__").and_then(|v| v.trim().parse().ok())) {
-            (Some(_), _) => Family::Clang,
-            (None, Some(major)) => Family::Gcc(major),
-            (None, None) => Family::Other,
-        }
-    }
-
-    /// Whether the compiler reports frame sizes and calls ([`CALL_GRAPH_FLAG`]).
-    fn reports_frames(self) -> bool {
-        matches!(self, Family::Gcc(major) if major >= 10)
-    }
-}
-
-/// The C compiler `$CC` (default `cc`) with the flags of a build.
+/// The compilers of a build: clang for the C units, `$CC` for the link, with the flags of the build.
 struct CCompiler<'a> {
-    program: String,
-    family: Family,
     flags: &'a [&'a str],
 }
 
 impl CCompiler<'_> {
-    /// The flags every invocation gets, then `more`.
-    fn args(&self, more: &[&str]) -> Vec<String> {
-        let mut args: Vec<&str> = vec!["-std=c11", OPT_LEVEL, "-w", "-pthread"];
-        args.extend(self.flags);
-        if self.family.pipes_stages() {
-            // the stages hand their output over through pipes, so no assembly file lands in the temporary directory
-            args.push("-pipe");
-        }
-        args.extend(more);
-        args.into_iter().map(str::to_string).collect()
+    /// The flags every compilation of a C unit gets: what identifies a compiled runtime unit besides the compiler.
+    fn args(&self) -> Vec<String> {
+        C_FLAGS.iter().chain(self.flags).map(|s| s.to_string()).collect()
     }
 
-    /// The compiler with the flags every invocation gets.
-    fn command(&self) -> Command {
-        let mut cmd = Command::new(&self.program);
-        cmd.args(self.args(&[]));
+    /// The linker with the flags of the build.
+    fn linker(&self) -> Command {
+        let mut cmd = Command::new(linker_program());
+        cmd.arg("-pthread").args(self.flags);
         cmd
     }
 
-    /// The flags that make the compiler report frames and calls, if it does ([`CALL_GRAPH_FLAG`]).
-    fn report_flags(&self) -> Vec<&'static str> {
-        if self.family.reports_frames() { vec![CALL_GRAPH_FLAG] } else { Vec::new() }
-    }
-
-    /// Compiles the `units` at the same time. Returns the frames and calls the compiler reports for them and in the
-    /// reports `cached` of units compiled before (none if it is not GCC).
-    fn compile(&self, units: &[Unit], cached: &[PathBuf]) -> Result<Frames, String> {
-        let reports: Vec<PathBuf> = units.iter().map(Unit::report_path).collect();
-        for report in &reports {
-            // a report of an earlier build with another compiler says nothing about this one
-            let _ = std::fs::remove_file(report);
-        }
-        self.compile_with(units, &self.report_flags())?;
+    /// Compiles the `units` at the same time; returns their frames and calls. A unit compiled into the cache keeps
+    /// them in its frames file.
+    fn compile(&self, units: &[Unit]) -> Result<Frames, String> {
+        let compiled: Vec<Result<Frames, String>> = std::thread::scope(|scope| {
+            let workers: Vec<_> = units.iter().map(|unit| scope.spawn(move || self.compile_unit(unit))).collect();
+            workers.into_iter().map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+        });
         let mut frames = Frames::default();
-        for text in reports.iter().chain(cached).filter_map(|r| std::fs::read_to_string(r).ok()) {
-            frames.read(&text);
+        for unit_frames in compiled {
+            frames.extend(unit_frames?);
         }
         Ok(frames)
     }
 
-    /// Runs one compiler per unit with the additional flags `flags` and waits for all of them.
-    fn compile_with(&self, units: &[Unit], flags: &[&str]) -> Result<(), String> {
-        let object = |unit: &Unit| {
-            let mut cmd = self.command();
-            cmd.args(flags).arg("-I").arg(&unit.include).arg("-c").arg(&unit.source).arg("-o").arg(&unit.object);
-            if let Some(cwd) = &unit.cwd {
-                cmd.current_dir(cwd);
-            }
-            cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
-        };
-        // all are started before the first is awaited, each by a thread of its own, which sees when it finishes
-        let started = Instant::now();
-        let running: Vec<_> = units.iter().map(object).collect();
-        let finished: Vec<(std::io::Result<Output>, Duration)> = std::thread::scope(|scope| {
-            let waiting: Vec<_> = running
-                .into_iter()
-                .map(|child| scope.spawn(move || (child.and_then(|c| c.wait_with_output()), started.elapsed())))
-                .collect();
-            waiting.into_iter().map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
-        });
-        for ((_, elapsed), unit) in finished.iter().zip(units) {
-            timing::record(&self.describe(&unit.source, flags), *elapsed);
+    /// Compiles one unit and reads its frames and calls.
+    fn compile_unit(&self, unit: &Unit) -> Result<Frames, String> {
+        let frames = unit.job.compile(self.flags, true)?;
+        if unit.cached() {
+            let path = unit.job.in_cwd(&unit.job.object.with_extension(FRAMES_EXTENSION));
+            write_file(&path, &frames.text())?;
         }
-        finished.into_iter().try_for_each(|(output, _)| Self::finish(&self.program, output))
-    }
-
-    /// The compilation of `unit` with the additional flags `flags`, for [`timing`]: the file and the flags that are
-    /// not the same for every build.
-    fn describe(&self, unit: &Path, flags: &[&str]) -> String {
-        let name = unit.file_name().map(|f| f.to_string_lossy()).unwrap_or_default();
-        let flags: Vec<&str> = [OPT_LEVEL].into_iter().chain(self.flags.iter().copied()).chain(flags.iter().copied()).collect();
-        format!("{} {name} {}", self.program, flags.join(" "))
+        Ok(frames)
     }
 
     /// The error of a compiler invocation that could not run or failed.
@@ -499,34 +406,5 @@ impl CCompiler<'_> {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_family_comes_from_the_predefined_macros() {
-        let gcc = "#define __STDC__ 1\n#define __GNUC__ 15\n#define __GNUC_MINOR__ 2\n";
-        assert_eq!(Family::from_macros(gcc), Family::Gcc(15));
-        let clang = "#define __GNUC__ 4\n#define __clang__ 1\n#define __clang_major__ 19\n";
-        assert_eq!(Family::from_macros(clang), Family::Clang);
-        assert_eq!(Family::from_macros("#define __TINYC__ 927\n"), Family::Other);
-    }
-
-    #[test]
-    fn only_gcc_10_and_later_reports_frames() {
-        assert!(Family::Gcc(10).reports_frames());
-        assert!(!Family::Gcc(9).reports_frames());
-        assert!(!Family::Clang.reports_frames());
-        assert!(!Family::Other.reports_frames());
-    }
-
-    #[test]
-    fn gcc_and_clang_pass_their_stages_through_pipes() {
-        assert!(Family::Gcc(9).pipes_stages());
-        assert!(Family::Clang.pipes_stages());
-        assert!(!Family::Other.pipes_stages());
     }
 }

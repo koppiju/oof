@@ -140,11 +140,6 @@ pub struct Options {
     /// left in a library function is an error. Internal and off until the library has no such check (some instances
     /// of its generic functions still have; the library's tests count them).
     pub static_library: bool,
-    /// the job produces an executable (`oofc build`, `oofc test`): its stack plan bounds the stack of a recursion by
-    /// its depth only where the C compiler of the build reports frame sizes. Without an executable (`oofc check`, the
-    /// language server, the playground) nothing runs, and the plan is that of a build with the default toolchain,
-    /// whose C compiler reports them (GCC 10 or later); the report notes the proofs that rely on it.
-    pub binary: bool,
 }
 
 impl Options {
@@ -157,7 +152,7 @@ impl Options {
 
     /// These options for a build for testing: with the `@test` functions, producing an executable.
     pub fn for_tests(self) -> Options {
-        Options { tests: true, binary: true, ..self }
+        Options { tests: true, ..self }
     }
 
     /// What the termination inference takes for granted with these options.
@@ -383,9 +378,6 @@ pub fn back_end(
         solver: options.solver,
     };
     let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
-    if options.binary && !codegen::reports_frame_sizes() {
-        hbc.stack.forget_depths();
-    }
     diags.list.append(&mut hbc.diags);
     return_on_errors!(diags);
     let whole_program = (options.static_mode, options.static_categories);
@@ -466,7 +458,6 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 /// Returns the instrumentation report and the warnings; on failure the plain rendered errors ([`plain::render`]) or
 /// the error of the C compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
-    let options = Options { binary: out.is_some(), ..options };
     let checked = check(path, &Dependencies::default(), &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
     let report = emit(&checked, out, &[], &NativeLibs::default(), options).map_err(|e| vec![e])?;
     let warnings = unique(&checked.warnings).into_iter().map(|d| plain::render(&checked.program, d)).collect();
@@ -498,10 +489,6 @@ fn emit(
         };
         let mut report = report::build(program, typed, hbc, &mir.bodies, contents);
         report.error_releases = report::error_releases(program, &mir.error_releases);
-        // without an executable the stack plan is that of the default toolchain ([`Options::binary`])
-        if !options.binary {
-            report.summary.stack_checks_assuming_frames = hbc.stack.checks_left_out_by_depths();
-        }
         report
     });
     if let Some(out) = out {
@@ -516,7 +503,7 @@ fn emit(
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
         let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(debug_flags).chain(user_flags).collect();
         let symbols = codegen::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
-        report.stack = match backend {
+        let mut stack = match backend {
             Backend::C => {
                 let c = timing::time("C codegen", || {
                     let c = codegen::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics);
@@ -541,13 +528,12 @@ fn emit(
                 timing::time("LLVM build", || llvm::build::build(&generated, units, modules, out, &flags, native, &symbols))?
             }
         };
-        if let Some(stack) = &mut report.stack {
-            report::stack::name_functions(program, stack);
-        }
+        report::stack::name_functions(program, &mut stack);
         let proven_stack = options.static_categories.contains(StaticCategory::Stack);
-        if proven_stack && let Some(error) = report::stack::missing_bound(report.stack.as_ref()) {
+        if proven_stack && let Some(error) = report::stack::missing_bound(&stack) {
             return Err(error);
         }
+        report.stack = Some(stack);
     }
     Ok(report)
 }
@@ -922,7 +908,7 @@ pub fn run_with_report(job: &Job) -> Result<Report, i32> {
 
 /// [`run_with_report`], whose passes are timed if timing is on ([`Job::time_passes`]).
 fn run_timed(job: &Job) -> Result<Report, i32> {
-    let options = Options { binary: job.out.is_some(), ..job.options };
+    let options = job.options;
     check_and_report(job, options).map(|(_, report)| report)
 }
 

@@ -111,11 +111,10 @@ pub(crate) fn plan(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> StackPlan 
         }
     }
     let roots = typed.main.iter().chain(&out.contexts).copied().collect::<Vec<_>>();
-    out.checks_of_all_cycles = cycle_heads(&graph, &roots);
     (out.bounded, out.measured) = recursions::bound(rel, bodies, &mut graph, &roots, &out.pointer_targets);
     out.checks = cycle_heads(&graph, &roots);
     recursions::number_need_checks(&mut out);
-    for check in out.checks.iter_mut().chain(&mut out.checks_of_all_cycles) {
+    for check in &mut out.checks {
         // the name of a declared function; a lifted one (a lambda, a `context` block) has its body only
         let declared = ((check.func.0 as usize) < program.defs.len()).then(|| program.def(check.func).span);
         check.span = declared.unwrap_or(bodies[&check.func].span);
@@ -224,7 +223,7 @@ fn cycle_heads(graph: &BTreeMap<DefId, Edges>, roots: &[DefId]) -> Vec<StackChec
                     let calls = cycle.iter().zip(next).map(call).collect();
                     let span = Span::default();
                     let check =
-                        StackCheck { func: callee, span, cycle, calls, through_pointer, depth_without_frames: None };
+                        StackCheck { func: callee, span, cycle, calls, through_pointer };
                     heads.entry(callee).or_insert(check);
                 }
                 None => {

@@ -1,8 +1,7 @@
 //@ panic: runtime check P0001 in main failed: the stack is exhausted
 //@ report: the call of `sum` enters a recursion as deep as `s.toks.len - s.at`
 // A recursion bounded by the input whose frames are large (2 KiB each): the check before the call that enters it
-// counts the frame sizes the C compiler reports and stops the program before the recursion starts. Where the C
-// compiler reports no frame sizes (clang), `sum` keeps its own check instead (tests/cli.rs; book: hbc/stack.md,
+// counts the frame sizes clang reports and stops the program before the recursion starts (book: hbc/stack.md,
 // "Recursion bounded by the input").
 use std.io
 

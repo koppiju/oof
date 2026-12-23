@@ -159,24 +159,10 @@ pub fn summary(sum: &ReportSummary) -> String {
         plural(sum.functions, "function", "functions"),
         sum.eliminated,
         sum.instrumented,
-        disabled_note(sum) + &locks_note(sum) + &solver_note(sum) + &frames_note(sum),
+        disabled_note(sum) + &locks_note(sum) + &solver_note(sum),
     )
 }
 
-/// `; 1 stack check left out by the depth of its recursion, assuming ..` if a report of `oofc check` relies on frame
-/// sizes, else empty.
-fn frames_note(sum: &ReportSummary) -> String {
-    match sum.stack_checks_assuming_frames {
-        0 => String::new(),
-        n => format!(
-            "; {} left out by the depth of {}, assuming a C compiler that reports frame sizes (GCC 10 or later; a \
-             build with another, e.g. clang, keeps {})",
-            plural(n, "stack check", "stack checks"),
-            if n == 1 { "its recursion" } else { "their recursions" },
-            if n == 1 { "it" } else { "them" },
-        ),
-    }
-}
 
 /// `; 2 conditions and 1 check proven by the solver` if the solver proved any, else empty.
 fn solver_note(sum: &ReportSummary) -> String {

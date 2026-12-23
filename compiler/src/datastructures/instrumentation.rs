@@ -905,11 +905,6 @@ pub struct ReportSummary {
     /// the runtime checks among `solver_proven` (overflow, division and bounds checks), the rest are conditions
     #[serde(skip_serializing_if = "is_zero")]
     pub solver_proven_checks: usize,
-    /// the stack checks that the depth of a recursion leaves out in a report of `oofc check` (no executable): they
-    /// assume a C compiler that reports frame sizes, as the default one does (GCC 10 or later); a build with
-    /// another keeps them
-    #[serde(skip_serializing_if = "is_zero")]
-    pub stack_checks_assuming_frames: usize,
     /// the checks by category (`lifetime`, `relocation`, `bounds`, `stack`, `arithmetic`, ...), adding up to `checks`
     pub by_category: BTreeMap<String, usize>,
     /// the lowering of the `lock` blocks on shared-mutable storage (only with the operations the program writes
@@ -927,7 +922,7 @@ pub struct Report {
     /// `--report=all` each has a group of its own; not part of the JSON form, which lists every entry)
     #[serde(skip)]
     pub group_arithmetic: bool,
-    /// the stack bounds, once the program is built with a C compiler that reports frame sizes
+    /// the stack bounds of the built program (none without an executable)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackUse>,
     /// every `lock` block on shared-mutable storage with its lowering (only in the JSON form: the text report counts

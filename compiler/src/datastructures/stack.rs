@@ -26,9 +26,6 @@ pub struct StackPlan {
     pub pointer_targets: BTreeSet<DefId>,
     /// the functions started as contexts (each runs on a stack of its own)
     pub contexts: BTreeSet<DefId>,
-    /// the checks if no recursion counts as bounded: one at the head of every cycle of calls
-    /// ([`StackPlan::forget_depths`])
-    pub checks_of_all_cycles: Vec<StackCheck>,
 }
 
 /// A residual stack check: `func` is the head of a cycle of the call graph.
@@ -43,9 +40,6 @@ pub struct StackCheck {
     pub calls: Vec<CycleCall>,
     /// whether a call of the cycle goes through a function pointer with unknown targets
     pub through_pointer: bool,
-    /// the measure that bounds the depth of the recursion, if the check stays only because the build knows no frame
-    /// sizes to turn the depth into bytes ([`StackPlan::forget_depths`])
-    pub depth_without_frames: Option<String>,
 }
 
 /// A call of a cycle of the call graph.
@@ -139,27 +133,6 @@ impl StackPlan {
         self.measured.iter().enumerate().flat_map(|(k, m)| m.entries.iter().map(move |e| (k, e)))
     }
 
-    /// The stack checks that the depths of the bounded and measured recursions leave out: the heads of cycles of
-    /// calls that check the stack without a depth bound ([`StackPlan::forget_depths`]) but not with one. Those proofs
-    /// hold only for a build whose C compiler reports frame sizes.
-    pub fn checks_left_out_by_depths(&self) -> usize {
-        let kept: BTreeSet<DefId> = self.checks.iter().map(|c| c.func).collect();
-        self.checks_of_all_cycles.iter().filter(|c| !kept.contains(&c.func)).count()
-    }
-
-    /// Drops the depths of the bounded and measured recursions, for a build whose C compiler reports no frame sizes:
-    /// a depth bounds the stack of a recursion only together with the sizes of its frames, so every cycle of calls
-    /// checks the stack again at its head, like a recursion without a bound. Each such check names the measure.
-    pub fn forget_depths(&mut self) {
-        let bounded = std::mem::take(&mut self.bounded).into_iter().map(|b| (b.funcs, b.measure));
-        let measured = std::mem::take(&mut self.measured).into_iter().map(|m| (m.funcs, m.measure));
-        let depths: Vec<(Vec<DefId>, String)> = bounded.chain(measured).collect();
-        self.checks = std::mem::take(&mut self.checks_of_all_cycles);
-        for check in &mut self.checks {
-            let recursion = depths.iter().find(|(funcs, _)| funcs.contains(&check.func));
-            check.depth_without_frames = recursion.map(|(_, measure)| measure.clone());
-        }
-    }
 }
 
 /// The stack bounds of a built program, in bytes of the target the program was built for.
