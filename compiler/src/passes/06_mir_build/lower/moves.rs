@@ -55,6 +55,11 @@ impl Forbidden {
 const WHY_IMMUTABLE: &str = "an immutable link only reads the value it reaches; moving the value out would change it";
 const HINT_IMMUTABLE: &str = "link to the value instead, or move it out through a mutable link (`&mut`); taking an \
                               optional out through a mutable link leaves `none`";
+/// The hint for a value reached through a link a call returned (`m[k]` of a user type, `*m.get_ref(k)`): the link
+/// cannot be made mutable at the use, and the value stays in the container the call links into.
+const HINT_RETURNED_LINK: &str = "link to the value instead (`&m[k]`), use a clone (`.clone()`, if the type \
+                                  implements `Clone`), or take the value out of its container with a method that moves \
+                                  it out (e.g. `remove` of a map)";
 const WHY_REPLACE: &str = "a value reached through a link cannot be left moved-out: its owner would later find no \
                            value there";
 const HINT_REPLACE: &str = "exchange it with `replace(&mut place, new_value)` or `swap(&mut a, &mut b)`, or make the \
@@ -228,7 +233,8 @@ impl Builder<'_, '_> {
     /// How the value of the move type `ty` is moved out of `p`, or why it cannot be.
     fn move_kind(&self, p: &Place, ty: TyId, unpacking: bool) -> Result<MoveOut, Forbidden> {
         let locals = &self.body.locals;
-        let what = || format!("cannot move the value of the move type `{}` out of `{}`", self.tcx.ty_str(ty), self.desc(p));
+        let place = self.tcx.place_ref(&self.body.locals, p);
+        let what = || format!("cannot move the value of the move type `{}` out of {place}", self.tcx.ty_str(ty));
         if let Some(g) = p.global {
             let name = &self.tcx.program.def(g).name;
             let msg = format!("{}: `{name}` is a global variable", what());
@@ -239,7 +245,8 @@ impl Builder<'_, '_> {
             && !self.is_mutable_link(l)
         {
             let msg = format!("{}: it is reached through the immutable link `{}`", what(), self.tcx.ty_str(l));
-            return Err(Forbidden::new(msg, WHY_IMMUTABLE, HINT_IMMUTABLE));
+            let returned = self.body.locals[p.local.0 as usize].name.is_none();
+            return Err(Forbidden::new(msg, WHY_IMMUTABLE, if returned { HINT_RETURNED_LINK } else { HINT_IMMUTABLE }));
         }
         if let Some(frozen) = self.tcx.freezing_ty(locals, p) {
             let by = self.freezer(frozen);
