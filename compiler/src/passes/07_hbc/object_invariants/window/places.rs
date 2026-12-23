@@ -25,14 +25,10 @@ impl<'r> Exec<'_, 'r> {
         let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
         self.sharpen();
         let above = self.st.above_at_start(&owner, q);
-        let owned: Vec<FieldRef> = inv
-            .set
-            .iter()
-            .filter_map(|c| match c {
-                Candidate::Owned(f) if inv.paths.contains(&field) && self.w.may_own(f.strukt, field.strukt) => Some(*f),
-                _ => None,
-            })
-            .collect();
+        let owned: Vec<FieldRef> = match inv.paths.contains(&field) {
+            true => inv.owned_fields.iter().filter(|f| self.w.may_own(f.strukt, field.strukt)).copied().collect(),
+            false => Vec::new(),
+        };
         // a struct in a variable is owned by nothing: no holder is above it
         let in_variable = self.st.objs[q].home.is_some_and(|l| self.st.locals.get(&l) == Some(&V::Agg(q)));
         // every object above `q` at the start, if the state knows all of them: the owners up to an object that a

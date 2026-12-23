@@ -950,7 +950,7 @@ impl Window<'_> {
         self.sharpen(&mut st);
         let violated = st.rare.violated.clone();
         let broken: Vec<Candidate> = self.inv.set.iter().filter(|c| violated.contains(c)).copied().collect();
-        let broken = self.inv.may_break(st.named_structs()).into_iter().filter(|c| self.broken(&st, c).is_some()).chain(broken);
+        let broken = self.inv.may_break(st.named_structs(), !st.rare.cuts.is_empty()).into_iter().filter(|c| self.broken(&st, c).is_some()).chain(broken);
         let broken: BTreeSet<Candidate> = broken.collect();
         for c in broken {
             self.windowless.entry(c).or_default().insert(f);
@@ -969,7 +969,7 @@ impl Window<'_> {
         for c in &st.rare.violated {
             failed.push((*c, format!("an owner field is written below an unknown holder in {name}")));
         }
-        for c in &self.inv.may_break(st.named_structs()) {
+        for c in &self.inv.may_break(st.named_structs(), !st.rare.cuts.is_empty()) {
             if (st.viewed.is_some() || !self.failed.contains_key(c))
                 && let Some(why) = self.broken(st, c)
             {

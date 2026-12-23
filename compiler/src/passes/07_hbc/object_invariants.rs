@@ -334,11 +334,18 @@ pub(crate) struct Candidates {
     by_struct: FxHashMap<TyId, Vec<Candidate>>,
     /// the candidates whose check at the end of a window looks at more than the named objects of some structs
     everywhere: Vec<Candidate>,
+    /// the candidates that a window may also break by its cuts ([`state::State`]'s `cuts`: objects that left their
+    /// holders), whatever objects it names: the `OwnedOrFree` candidates in `by_struct`
+    on_cuts: Vec<Candidate>,
     /// the link fields of each struct with an `Up` or a `Detached` candidate
     up_fields: FxHashMap<TyId, Vec<u32>>,
     /// the fields of the `Up` candidates, in the order of the set (what [`window`]'s feasibility check of the start
     /// part asks about every state)
     ups: Vec<FieldRef>,
+    /// the fields of the `Owned` candidates, in the order of the set (what a cut of an owner field asks about)
+    owned_fields: Vec<FieldRef>,
+    /// the fields of the `OwnedOrFree` candidates, in the order of the set ([`Candidates::owned_or_free`])
+    owned_or_free_fields: Vec<FieldRef>,
     /// the candidates that rule out states by what a path knows of keys and of the contents of indexes
     /// (`ArrDistinct`, `ElemMirror`), in the order of the set: if there are any, whether a state is possible depends
     /// on more than its start part
@@ -1282,6 +1289,7 @@ impl Candidates {
         let holder_fields = holder_fields.clone();
         let detached = set.iter().filter_map(|c| match c { Candidate::Detached(f) => Some(f.strukt), _ => None }).collect();
         let (mut by_struct, mut everywhere) = (FxHashMap::<TyId, Vec<Candidate>>::default(), Vec::new());
+        let mut on_cuts = Vec::new();
         let mut up_fields = FxHashMap::<TyId, Vec<u32>>::default();
         for c in &set {
             let mut structs: Vec<TyId> = match *c {
@@ -1292,6 +1300,15 @@ impl Candidates {
                 }
                 // (`window::displaced`: objects that left their holders unseen, arrays of such objects)
                 Candidate::Detached(f) => vec![f.strukt],
+                // (`window::broken_free`: the written links of the holders, the targets that come to be held, and
+                // the cuts; a field without a target fails everywhere)
+                Candidate::OwnedOrFree(f) => match field_ty(rel, f.strukt, f.field).and_then(|t| pointee(rel, t)) {
+                    Some(target) => {
+                        on_cuts.push(*c);
+                        vec![f.strukt, target]
+                    }
+                    None => Vec::new(),
+                },
                 _ => c.decided_by_structs().map(Vec::from).unwrap_or_default(),
             };
             structs.sort_unstable();
@@ -1307,6 +1324,9 @@ impl Candidates {
             }
         }
         let ups = set.iter().filter_map(|c| match *c { Candidate::Up(f) => Some(f), _ => None }).collect();
+        let owned_fields = set.iter().filter_map(|c| match *c { Candidate::Owned(f) => Some(f), _ => None }).collect();
+        let owned_or_free_fields =
+            set.iter().filter_map(|c| match *c { Candidate::OwnedOrFree(f) => Some(f), _ => None }).collect();
         let keyed = set.iter().filter(|c| matches!(c, Candidate::ArrDistinct { .. } | Candidate::ElemMirror { .. }));
         let keyed = keyed.copied().collect();
         Candidates {
@@ -1320,18 +1340,24 @@ impl Candidates {
             detached,
             by_struct,
             everywhere,
+            on_cuts,
             up_fields,
             ups,
+            owned_fields,
+            owned_or_free_fields,
             keyed,
             ..Candidates::default()
         }
     }
 
     /// The candidates a window may have broken at its end, given the structs its state names
-    /// ([`state::State::named_structs`]), in the order of the set: those about these structs, and those whose check
-    /// looks at more of the state.
-    fn may_break(&self, live: impl Iterator<Item = TyId>) -> Vec<Candidate> {
+    /// ([`state::State::named_structs`]) and whether it has cuts, in the order of the set: those about these structs,
+    /// those its cuts may break, and those whose check looks at more of the state.
+    fn may_break(&self, live: impl Iterator<Item = TyId>, cuts: bool) -> Vec<Candidate> {
         let mut out = self.everywhere.clone();
+        if cuts {
+            out.extend(&self.on_cuts);
+        }
         let mut structs: Vec<TyId> = live.collect();
         structs.sort_unstable();
         structs.dedup();
@@ -1654,10 +1680,7 @@ impl Candidates {
 
     /// The link fields with an `OwnedOrFree` candidate.
     fn owned_or_free(&self) -> impl Iterator<Item = FieldRef> + '_ {
-        self.set.iter().filter_map(|c| match c {
-            Candidate::OwnedOrFree(f) => Some(*f),
-            _ => None,
-        })
+        self.owned_or_free_fields.iter().copied()
     }
 
     /// The candidates that speak about the field.
