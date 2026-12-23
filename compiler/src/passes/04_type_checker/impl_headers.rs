@@ -87,7 +87,9 @@ impl<'p> Checker<'p> {
     /// Whether the visible name `n` denotes a type.
     fn is_type_name(&self, n: &str) -> bool {
         match self.program.lookup(self.module, n) {
-            Some(Binding::Def(d)) => matches!(self.program.def(d).kind, DefKind::Struct | DefKind::Enum),
+            Some(Binding::Def(d)) => {
+                matches!(self.program.def(d).kind, DefKind::Struct | DefKind::Enum | DefKind::UnionEnum)
+            }
             _ => false,
         }
     }

@@ -1625,6 +1625,20 @@ fn enum_set_types() {
 }
 
 #[test]
+fn union_enums() {
+    let item = only_item("pub enum IoErr = FsErr | io::NetErr | ConsoleErr");
+    assert!(item.is_pub);
+    let ItemKind::UnionEnum(n) = item.kind else { panic!() };
+    assert_eq!((ty_str(&n.target).as_str(), n.name.name.as_str()), ("FsErr | io::NetErr | ConsoleErr", "IoErr"));
+    // a type on the next line is no list of type arguments of the last member
+    let ItemKind::UnionEnum(n) = only_item("enum E = A | B[u8]").kind else { panic!() };
+    assert_eq!(ty_str(&n.target), "A | B[u8]");
+    let ItemKind::Fn(f) = m("enum E = A | B\n[]char f() { \"\" }").items[1].kind.clone() else { panic!() };
+    assert_eq!(f.sig.name.name, "f");
+    assert!(matches!(only_item("enum E(A, B)").kind, ItemKind::Enum(_)));
+}
+
+#[test]
 fn type_aliases() {
     let item = only_item("pub use [[f64]] as Matrix");
     assert!(item.is_pub);

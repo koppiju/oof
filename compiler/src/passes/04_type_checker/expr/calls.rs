@@ -129,6 +129,15 @@ impl<'p> Checker<'p> {
             return Some(call);
         }
         let name = path_str(path);
+        match self.variant_by_path(path, "", callee.span) {
+            // a variant with a payload named through a union enum or set alias (`X::V(..)`) builds a value of it
+            Ok(Some((id, via))) => {
+                let v = self.call_variant(id, &name, explicit.unwrap_or_default(), args, Expect::None, span, origin);
+                return Some(self.try_coerce_in_place(v, via).unwrap_or(v));
+            }
+            Err(()) => return Some(self.reject_call(args, span, origin)),
+            Ok(None) => {}
+        }
         let Ok(found) = self.value_path(path, ex) else { return Some(self.reject_call(args, span, origin)) };
         let call = match found {
             Some(Binding::Fns(fs))

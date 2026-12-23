@@ -53,6 +53,7 @@ fn attr_target(kind: &ast::ItemKind) -> Option<AttrTarget> {
         ast::ItemKind::Ext(_) => Some(AttrTarget::ExtEntry),
         ast::ItemKind::Use(_)
         | ast::ItemKind::Alias(_)
+        | ast::ItemKind::UnionEnum(_)
         | ast::ItemKind::Trait(_)
         | ast::ItemKind::Extern(_) => None,
     }
@@ -65,6 +66,7 @@ fn item_kind_name(kind: &ast::ItemKind) -> &'static str {
         None => match kind {
             ast::ItemKind::Use(_) | ast::ItemKind::Alias(_) => "`use` items",
             ast::ItemKind::Ext(_) => "`ext` items",
+            ast::ItemKind::UnionEnum(_) => "union enums",
             ast::ItemKind::Trait(_) => "traits",
             _ => "`extern` blocks",
         },

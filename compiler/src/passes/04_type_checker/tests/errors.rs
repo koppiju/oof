@@ -62,7 +62,7 @@ fn variants_through_set_aliases() {
     ok(&with_sets("u8 main() { AppErr a = AppErr::DENIED\n 0 }"));
     err(
         &with_sets("u8 main() { x := AppErr::NOT_FOUND\n 0 }"),
-        "`AppErr::NOT_FOUND` is ambiguous in the enum set `AppErr`",
+        "`AppErr::NOT_FOUND` is ambiguous: write one of",
     );
     err(&with_sets("u8 main() { x := AppErr::NOPE\n 0 }"), "the enum set `AppErr` has no variant `NOPE`");
 }
@@ -188,7 +188,7 @@ fn throwing_errors() {
     ok(&with_sets("u32 f() !AppErr { oof::ParseErr::NOT_FOUND }\nu8 main() { 0 }"));
     ok(&with_sets("u32 f(?u32 o) !AppErr { o else oof::AppErr::BAD }\nu8 main() { 0 }"));
     ok(&with_sets("u32 f() !AppErr { IoErr e = IoErr::DENIED\n oof e }\nu8 main() { 0 }"));
-    err(&with_sets("u32 f() !AppErr { oof::NOT_FOUND }\nu8 main() { 0 }"), "the variant `NOT_FOUND` is ambiguous");
+    err(&with_sets("u32 f() !AppErr { oof::NOT_FOUND }\nu8 main() { 0 }"), "`oof::NOT_FOUND` is ambiguous");
     err(&with_sets("u32 f() !IoErr { oof::OVERFLOW }\nu8 main() { 0 }"), "`OVERFLOW` is not a variant of `IoErr`");
     err(
         &with_sets("u32 f() !IoErr { oof::MathErr::OVERFLOW }\nu8 main() { 0 }"),

@@ -216,13 +216,9 @@ impl<'p> Checker<'p> {
             },
             ast::PatKind::Path(path) => {
                 let name = path_str(path);
-                match self.variant_by_path(path) {
-                    Ok(Some(id)) => return self.variant_pat(id, ty, span, origin),
-                    Err(msg) => {
-                        let d = self.err(span, msg).hint("name the variant through its enum: `Enum::Variant`");
-                        self.emit(d);
-                        return self.add_pat(PatKind::Wild, ty, span, origin);
-                    }
+                match self.variant_by_path(path, "", span) {
+                    Ok(Some((id, _))) => return self.variant_pat(id, ty, span, origin),
+                    Err(()) => return self.add_pat(PatKind::Wild, ty, span, origin),
                     Ok(None) => {}
                 }
                 if let Some(v) = self.set_variant_by_path(path, ty) {
@@ -316,19 +312,27 @@ impl<'p> Checker<'p> {
     /// The variant named `name` of the enum that a scrutinee of type `ty` holds (directly, or through an owner or a
     /// link): a bare name in a pattern names it (D116).
     fn scrutinee_variant(&mut self, name: &str, ty: TyId) -> Option<DefId> {
-        let target = match self.kind_of(ty) {
+        let target = self.pointee_or_self(ty);
+        self.enum_variant_named(target, name)
+    }
+
+    /// The target of the owner or link type `ty`, else `ty` itself.
+    fn pointee_or_self(&mut self, ty: TyId) -> TyId {
+        match self.kind_of(ty) {
             TyKind::Owner { target, .. } | TyKind::Link { target, .. } => target,
             _ => ty,
-        };
-        let TyKind::Enum { def, .. } = self.kind_of(target) else { return None };
-        self.enums.get(&def)?.variants.iter().map(|v| v.def).find(|v| self.program.def(*v).name == name)
+        }
     }
 
     /// The variant named by `path` in a pattern matching a value of type `ty`: a single name is looked up among the
     /// variants of the scrutinee first (D116), then in scope like any other path.
     fn pat_path_target(&mut self, path: &ast::Path, ty: TyId) -> Option<Binding> {
         let bare = match path.segments.as_slice() {
-            [name] => self.scrutinee_variant(&name.name, ty),
+            [name] => {
+                let target = self.pointee_or_self(ty);
+                self.report_ambiguous_bare_variant(target, &name.name, path.span);
+                self.scrutinee_variant(&name.name, ty)
+            }
             _ => None,
         };
         bare.map(Binding::Def).or_else(|| self.lookup_path(path))

@@ -43,8 +43,9 @@ pub fn render_ty_aliased(
             let args: Vec<String> = args.iter().map(|a| r(*a)).collect();
             format!("{}[{}]", name_of(def), args.join(", "))
         }
-        TyKind::EnumSet(EnumSetTy(sets)) if sets.is_empty() => "empty".into(),
-        TyKind::EnumSet(EnumSetTy(sets)) => sets.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
+        TyKind::EnumSet(EnumSetTy { nominal: Some(def), .. }) => name_of(def),
+        TyKind::EnumSet(EnumSetTy { atoms, .. }) if atoms.is_empty() => "empty".into(),
+        TyKind::EnumSet(EnumSetTy { atoms, .. }) => atoms.iter().map(|d| name_of(*d)).collect::<Vec<_>>().join(" | "),
         TyKind::Result { ok, err } => format!("Result[{}, {}]", r(ok), r(err)),
         TyKind::Array { elem, len } => format!("[{}; {}]", r(elem), len),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| r(*e)).collect::<Vec<_>>().join(", ")),

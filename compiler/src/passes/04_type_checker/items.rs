@@ -49,7 +49,7 @@ impl<'p> Checker<'p> {
         self.check_item_attrs(item);
         match &item.kind {
             ast::ItemKind::Use(_) => {}
-            ast::ItemKind::Alias(a) => {
+            ast::ItemKind::Alias(a) | ast::ItemKind::UnionEnum(a) => {
                 if let Some(d) = self.def_of(module, item.id) {
                     self.declare_named_type(d, a, "alias");
                     self.alias_items.insert(d, (module, item, a));
@@ -263,7 +263,15 @@ impl<'p> Checker<'p> {
             if is_builtin_receiver(&self.kind_of(self_ty)) {
                 return self.check_builtin_impl(module, imp, self_ty);
             }
-            if !self.is_error_or_never(self_ty) {
+            if let Some(union) = self.union_enum_of(self_ty) {
+                let name = self.program.def(union).name.clone();
+                self.error_because(
+                    imp.self_ty.span,
+                    format!("the union enum `{name}` cannot have methods yet"),
+                    "a union enum takes its variants from its members; methods for it are not supported yet (D234)",
+                    format!("write a function that takes a `{name}`"),
+                );
+            } else if !self.is_error_or_never(self_ty) {
                 self.error_because(
                     imp.self_ty.span,
                     "the type of an inherent `impl` must be a struct, an enum or an `ext` type",

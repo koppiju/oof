@@ -52,7 +52,7 @@ impl Checker<'_> {
         // the function takes the variant id of the error (`codegen`): an enum value is converted to it first
         let error = match self.kind_of(self.ety(error)) {
             TyKind::Enum { def, .. } => {
-                let word = self.types.intern(TyKind::EnumSet(EnumSetTy(vec![def])));
+                let word = self.types.intern(TyKind::EnumSet(EnumSetTy::of(vec![def])));
                 self.add_derived_expr(ExprKind::Coerce { kind: Coercion::EnumToSet, expr: error }, word, error)
             }
             _ => error,

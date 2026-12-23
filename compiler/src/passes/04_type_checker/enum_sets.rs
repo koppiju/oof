@@ -51,11 +51,11 @@ impl<'p> Checker<'p> {
 
     /// The atoms of an operand of type `ty` (written as `written`) of the set operator `op`; `None` after reporting
     /// that it is no enum set type.
-    fn set_operand(&mut self, ty: TyId, written: &ast::Type, op: ast::SetOp) -> Option<Vec<DefId>> {
+    pub(super) fn set_operand(&mut self, ty: TyId, written: &ast::Type, op: ast::SetOp) -> Option<Vec<DefId>> {
         let sym = op.symbol();
         let ts = self.ty_str(ty);
         let (msg, why, hint) = match self.kind_of(ty) {
-            TyKind::EnumSet(EnumSetTy(atoms)) if !atoms.is_empty() => return Some(atoms),
+            TyKind::EnumSet(EnumSetTy { atoms, .. }) if !atoms.is_empty() => return Some(atoms),
             TyKind::Enum { def, .. } if self.has_variant_ids(def) => return Some(vec![def]),
             // an enum with payloads: its values are held by the set (D228)
             TyKind::Enum { def, args } if args.is_empty() && self.is_affine(ty) => return Some(vec![def]),
@@ -66,14 +66,14 @@ impl<'p> Checker<'p> {
                 "match the values of the enum on their own".to_string(),
             ),
             TyKind::Enum { .. } => (
-                format!("the generic enum `{ts}` cannot be an operand of `{sym}`"),
+                format!("the generic enum `{ts}` cannot be an operand of `{sym}` yet"),
                 "the variants of a generic enum have no fixed numbering in the program".to_string(),
                 "declare an enum without type parameters".to_string(),
             ),
             _ => (
                 format!("`{sym}` combines enums, found `{ts}`"),
-                format!("`A {sym} B` is a set of the variants of enums without payloads"),
-                "name an enum without payloads, or wrap the value in a variant of one".to_string(),
+                format!("`A {sym} B` is a set of the variants of enums"),
+                "name an enum, or wrap the value in a variant of one".to_string(),
             ),
         };
         let d = self.err(written.span, msg).note(why).hint(hint);
@@ -87,7 +87,7 @@ impl<'p> Checker<'p> {
         atoms.dedup();
         match atoms.as_slice() {
             [def] => self.types.intern(TyKind::Enum { def: *def, args: vec![] }),
-            _ => self.types.intern(TyKind::EnumSet(EnumSetTy(atoms))),
+            _ => self.types.intern(TyKind::EnumSet(EnumSetTy::of(atoms))),
         }
     }
 
@@ -135,7 +135,7 @@ impl<'p> Checker<'p> {
     /// their enums (monomorphization makes the set an enum with one variant per atom), not as variant ids (D228).
     pub(in crate::passes::type_checker) fn set_holds_values(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::EnumSet(EnumSetTy(atoms)) => atoms.iter().any(|a| self.is_sum_type(*a)),
+            TyKind::EnumSet(EnumSetTy { atoms, .. }) => atoms.iter().any(|a| self.is_sum_type(*a)),
             _ => false,
         }
     }
@@ -149,7 +149,7 @@ impl<'p> Checker<'p> {
     /// The atoms of the enum set type `ty` (empty for other types).
     pub(in crate::passes::type_checker) fn set_atoms(&mut self, ty: TyId) -> Vec<DefId> {
         match self.kind_of(ty) {
-            TyKind::EnumSet(EnumSetTy(atoms)) => atoms,
+            TyKind::EnumSet(EnumSetTy { atoms, .. }) => atoms,
             _ => Vec::new(),
         }
     }
@@ -157,6 +157,13 @@ impl<'p> Checker<'p> {
     /// The smallest set type that both set-like types `a` and `b` convert to: the set of their atoms, where an enum
     /// is its own single atom (the common type of `a == b`).
     pub(super) fn set_join(&mut self, a: TyId, b: TyId) -> TyId {
+        // a union enum is kept where the other operand converts into it (D234)
+        if self.set_subset(a, b) {
+            return b;
+        }
+        if self.set_subset(b, a) {
+            return a;
+        }
         let mut atoms = Vec::new();
         for ty in [a, b] {
             match self.kind_of(ty) {
@@ -182,7 +189,7 @@ impl<'p> Checker<'p> {
     /// other types.
     pub(super) fn set_variants(&mut self, ty: TyId) -> Option<BTreeSet<DefId>> {
         match self.kind_of(ty) {
-            TyKind::EnumSet(EnumSetTy(atoms)) => Some(self.atom_members(&atoms)),
+            TyKind::EnumSet(EnumSetTy { atoms, .. }) => Some(self.atom_members(&atoms)),
             TyKind::Enum { def, .. } if self.has_variant_ids(def) => Some(self.members_of_atom(def)),
             // an enum with payloads, as a member of sets that hold values
             TyKind::Enum { def, args } if args.is_empty() && self.is_sum_type(def) => Some(self.members_of_atom(def)),
@@ -190,10 +197,24 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Whether every variant of the set-like type `a` is one of `b` (`docs/language-reference/src/items/enums.md#enum-sets`).
+    /// Whether a value of the set-like type `a` converts into `b`
+    /// (`docs/language-reference/src/items/enums.md#enum-sets`): every variant of `a` is one of `b`, and if `a` is a
+    /// union enum, `b` is not one of its members (D234).
     pub(super) fn set_subset(&mut self, a: TyId, b: TyId) -> bool {
         match (self.set_variants(a), self.set_variants(b)) {
-            (Some(x), Some(y)) => x.is_subset(&y),
+            (Some(x), Some(y)) => x.is_subset(&y) && self.union_converts(a, b),
+            _ => false,
+        }
+    }
+
+    /// Whether the nominal types allow converting `a` into `b` (D234): a union enum converts into itself, into the
+    /// union enums it is a member of and into enum set types; every other set-like type into any type with its
+    /// variants.
+    fn union_converts(&mut self, a: TyId, b: TyId) -> bool {
+        let Some(union) = self.union_enum_of(a) else { return true };
+        match self.kind_of(b) {
+            TyKind::EnumSet(EnumSetTy { nominal: Some(target), .. }) => self.union_contains(target, union),
+            TyKind::EnumSet(_) => true,
             _ => false,
         }
     }
@@ -227,7 +248,7 @@ impl<'p> Checker<'p> {
         }
         let ty = self.lower_ty(t);
         match self.kind_of(ty) {
-            TyKind::EnumSet(EnumSetTy(atoms)) if atoms.is_empty() => None,
+            TyKind::EnumSet(EnumSetTy { atoms, .. }) if atoms.is_empty() => None,
             TyKind::Error => None,
             _ if self.is_set_like(ty) => Some(ty),
             _ => self.check_error_value_type(ty, t.span).then_some(ty),

@@ -10,7 +10,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix};
-use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, FloatTy, FnTy, IntTy, TyId, TyKind};
 use crate::datastructures::types::numeric::NumClass;
 
 /// identical types (including an untyped literal taking its default type)
@@ -614,6 +614,11 @@ impl<'p> Checker<'p> {
             (_, TyKind::Never) => Some(
                 "hint: a value of type `never` does not exist: the expression must not complete, for example a call \
                  of a function that does not return (like `sal.rt::exit`), `return`, or an endless `loop`",
+            ),
+            (TyKind::EnumSet(EnumSetTy { nominal: Some(_), .. }), TyKind::Enum { .. } | TyKind::EnumSet(_)) => Some(
+                "a union enum is a type of its own: it converts only into the union enums it is a member of and into \
+                 enum set types with all its variants, never into one of its members; `match` on the variants to \
+                 get a value of a member",
             ),
             (TyKind::Optional(_), _) if self.ends_with_optional_if(e) => {
                 Some("an `if` without `else` is `none` when its condition does not hold; add an `else` branch")

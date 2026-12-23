@@ -239,7 +239,7 @@ impl FileView<'_> {
         let program = &self.analysis.program;
         let members = |atom: &DefId| program.children(*atom).to_vec();
         let ids: Vec<DefId> = match typed.types.kind(ty) {
-            TyKind::EnumSet(EnumSetTy(atoms)) => {
+            TyKind::EnumSet(EnumSetTy { atoms, .. }) => {
                 atoms.iter().flat_map(members).collect::<BTreeSet<DefId>>().into_iter().collect()
             }
             TyKind::Enum { def, .. } => members(def),
@@ -451,12 +451,19 @@ impl FileView<'_> {
             }
         }
         let program = &self.analysis.program;
+        let typed = self.analysis.typed.as_ref();
         match program.resolve_path(self.module, &path_of(segments.iter().copied())) {
             Some(Binding::Module(m)) => self.module_items(m),
+            // a union enum or an alias of an enum set (D228, D234)
+            Some(Binding::Def(d))
+                if let Some(set) = typed.and_then(|t| t.aliases.expansion(d))
+                    && matches!(typed.map(|t| t.types.kind(set)), Some(TyKind::EnumSet(_))) =>
+            {
+                self.variant_items(set)
+            }
             Some(Binding::Def(d)) => {
                 // the fields of a struct are not named by paths
                 let children = program.children(d).iter().copied().filter(|c| program.def(*c).kind != DefKind::Field);
-                let typed = self.analysis.typed.as_ref();
                 let is_assoc = |f: &DefId| typed.and_then(|t| fn_sig(t, *f)).is_some_and(|s| s.receiver.is_none());
                 let fns = self.inherent_fns(d).filter(is_assoc);
                 let members: Vec<DefId> = children.chain(fns).filter(|d| self.accessible(*d)).collect();
@@ -612,7 +619,7 @@ fn def_kind(kind: DefKind) -> Option<(CompletionItemKind, &'static str)> {
         DefKind::Struct | DefKind::Extension => (CompletionItemKind::STRUCT, "struct"),
         DefKind::Primitive => (CompletionItemKind::STRUCT, "primitive type"),
         DefKind::TypeAlias => (CompletionItemKind::TYPE_PARAMETER, "type alias"),
-        DefKind::Enum => (CompletionItemKind::ENUM, "enum"),
+        DefKind::Enum | DefKind::UnionEnum => (CompletionItemKind::ENUM, "enum"),
         DefKind::Variant => (CompletionItemKind::ENUM_MEMBER, "variant"),
         DefKind::Field => (CompletionItemKind::FIELD, "field"),
         DefKind::Fn | DefKind::AssocFn => (CompletionItemKind::FUNCTION, "function (implemented by the compiler)"),

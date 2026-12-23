@@ -91,6 +91,7 @@ mod symbols;
 mod test_fns;
 mod traits;
 mod types;
+mod union_enums;
 
 pub use self::lints::{lint_modules, lint_program};
 pub use self::queries::{
@@ -235,12 +236,15 @@ pub(super) struct Checker<'p> {
     /// D198); found by [`Checker::lookup_method`] through their self types
     builtin_methods: Vec<DefId>,
     static_items: BTreeMap<DefId, ItemOf<'p, ast::StaticItem>>,
-    /// the type aliases (`use <type> as Name`)
+    /// the type aliases (`use <type> as Name`) and union enums (`enum X = A | B`, D234), whose types are lowered
+    /// alike
     alias_items: BTreeMap<DefId, ItemOf<'p, ast::NamedType>>,
     /// the expansion of every alias lowered so far, in terms of its parameters
     alias_tys: HashMap<DefId, TyId>,
     /// the aliases whose expansion is being lowered (to detect aliases that refer to themselves)
     alias_lowering: HashSet<DefId>,
+    /// the members of each union enum that are union enums themselves (D234), as written
+    union_members: HashMap<DefId, Vec<DefId>>,
     /// see [`Typed::aliases`]
     aliases: TypeAliases,
     /// the `ext` declarations
@@ -328,6 +332,7 @@ impl<'p> Checker<'p> {
             alias_items: BTreeMap::new(),
             alias_tys: HashMap::new(),
             alias_lowering: HashSet::new(),
+            union_members: HashMap::new(),
             aliases: TypeAliases::default(),
             ext_items: BTreeMap::new(),
             exts: HashMap::new(),

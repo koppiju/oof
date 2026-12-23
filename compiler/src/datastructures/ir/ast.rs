@@ -57,6 +57,8 @@ pub enum ItemKind {
     Ext(ExtItem),
     Struct(StructItem),
     Enum(EnumItem),
+    /// `enum X = A | B ..` (D234): a union enum, a new enum with the variants of its members
+    UnionEnum(NamedType),
     Fn(FnItem),
     Static(StaticItem),
     Trait(TraitItem),

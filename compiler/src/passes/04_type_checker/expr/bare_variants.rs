@@ -21,7 +21,7 @@ impl Checker<'_> {
     pub(super) fn value_path(&mut self, path: &ast::Path, ex: Expect) -> Result<Option<Binding>, Reported> {
         let scoped = self.lookup_path(path);
         let [segment] = path.segments.as_slice() else { return Ok(scoped) };
-        let expected = ex.ty().and_then(|t| self.expected_variant(&segment.name, t));
+        let expected = ex.ty().and_then(|t| self.expected_variant(segment, t));
         match (scoped, expected) {
             (Some(Binding::Def(d)), Some(v)) if d == v => Ok(Some(Binding::Def(v))),
             (Some(other), Some(v)) => {
@@ -34,15 +34,16 @@ impl Checker<'_> {
         }
     }
 
-    /// The variant named `name` of the enum that the expected type `ty` is (or holds as an optional).
-    fn expected_variant(&mut self, name: &str, ty: TyId) -> Option<DefId> {
+    /// The variant named `name` of the enum that the expected type `ty` is (or holds as an optional); a name that
+    /// several members of a union enum declare is reported as ambiguous.
+    fn expected_variant(&mut self, name: &ast::Ident, ty: TyId) -> Option<DefId> {
         let ty = self.resolve(ty);
         let ty = match self.kind_of(ty) {
             TyKind::Optional(inner) => inner,
             _ => ty,
         };
-        let TyKind::Enum { def, .. } = self.kind_of(ty) else { return None };
-        self.enums.get(&def)?.variants.iter().map(|v| v.def).find(|v| self.program.def(*v).name == name)
+        self.report_ambiguous_bare_variant(ty, &name.name, name.span);
+        self.enum_variant_named(ty, &name.name)
     }
 
     /// The expectation for a value of an enum: an expected optional `?E` expects an `E` inside (`?E o = V(..)`

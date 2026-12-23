@@ -48,13 +48,22 @@ impl<'p> Checker<'p> {
     /// The type of the `what` `def` declared by `named` in `module`, in terms of its parameters (`Param 0 ..`).
     /// Can be called while other code is checked: the context is restored.
     pub(super) fn lower_named_type(&mut self, def: DefId, module: ModuleId, named: &ast::NamedType, what: &str) -> TyId {
+        self.in_declaration_of(def, module, |c| {
+            let ty = c.lower_ty(&named.target);
+            c.check_params_used(named, ty, what);
+            ty
+        })
+    }
+
+    /// Runs `f` in `module` with the type parameters of the declaration `def`. Can be called while other code is
+    /// checked: the context is restored.
+    pub(super) fn in_declaration_of<T>(&mut self, def: DefId, module: ModuleId, f: impl FnOnce(&mut Self) -> T) -> T {
         let outer = (self.module, self.self_ty, self.self_def, std::mem::take(&mut self.generics));
         self.enter_module(module);
         self.generics = self.generics_of(def);
-        let ty = self.lower_ty(&named.target);
-        self.check_params_used(named, ty, what);
+        let out = f(self);
         (self.module, self.self_ty, self.self_def, self.generics) = outer;
-        ty
+        out
     }
 
     /// Every parameter must occur in the type (it could not be inferred from the type otherwise).
