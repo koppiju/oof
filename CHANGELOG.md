@@ -8,6 +8,16 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Checked preconditions (D-2026-12-22l, *since 0.2.10, preview*): a call whose precondition the compiler cannot
+  prove is no longer an error. The compiler checks the condition at run time right before the call and lists the
+  check in the report, category *precondition* (`C0001`), with why it is not proven (the failing inputs, where the
+  solver finds some) and how to remove it: guard the call (`if x != 0 { div(10, x) }`, also as an editor fix), add
+  the condition to the caller's own preconditions, or require proofs with `@static`. A failing check panics with
+  the call's location and the condition (*the precondition `x != 0` of `div` does not hold*). Proven calls stay
+  free, and the callee still relies on its preconditions. `@static`, `--static` and strict mode keep the old error,
+  now with a note that it would be checked otherwise; a `@nopanic` function cannot contain such a check. Calls
+  through function pointers with conditions are checked at the call as well. Postconditions, loop invariants, the
+  conditions of variables and fields and `ensure` stay static.
 - `oofc check-fn <file> <fn>` (D-2026-12-21k, *since 0.2.9, preview*): runs the tests whose `@test(sut = ..)`
   covers the function (`--reaching`: also those whose systems under test call it; `--no-tests`: none), then lists
   everything that can go wrong in the function and the functions it calls, in groups — what may panic (the checks that remain, allocations, the stack,

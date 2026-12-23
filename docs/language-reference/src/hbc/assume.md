@@ -80,8 +80,10 @@ f32 ratio(f32 x, f32 y) {
 }
 ```
 
-The error of an unproven precondition offers the fix that inserts this `assume` before the call (and the one that
-guards the call with `if`). For a variable, the new value is computed into a variable without a condition first,
+*Since 0.2.10 (preview)* a precondition the compiler cannot prove is [checked at run time](../conditions.md#checked-preconditions)
+without an `assume`; writing the `assume` still moves that check to a place of the program's choice, where it can
+cover several calls, and makes it visible in the source (strict mode allows it, where the implicit check is an
+error). For a variable, the new value is computed into a variable without a condition first,
 assumed, and assigned (`t := y - 20`, `assume t != 0`, `z = t`). An `assume` the compiler proves anyway is a
 warning, as always. In static mode `assume` is forbidden, so only tests remain.
 

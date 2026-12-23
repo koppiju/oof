@@ -9,7 +9,7 @@ function states such a promise, and the compiler checks it:
 | Attribute | The function, and everything it may call, never ... |
 |---|---|
 | `@nowait` | blocks: no `lock` block that another thread may hold, no join or cancel of a task, no task start, no blocking system call (sleeping, reading the console or a file, waiting on an address or for a process) |
-| `@nopanic` | panics: no runtime check that may fail, no integer operation whose overflow (or division by zero, or out-of-range shift) is not excluded, no `!!` or `oof e!!`, no allocation that panics when memory is exhausted (the fallible growth `try_push`, `try_reserve`, `try_append` reports it as an error instead, *since 0.0.12, preview*) |
+| `@nopanic` | panics: no runtime check that may fail (also no [check of an unproven precondition](../conditions.md#checked-preconditions), *since 0.2.10, preview*), no integer operation whose overflow (or division by zero, or out-of-range shift) is not excluded, no `!!` or `oof e!!`, no allocation that panics when memory is exhausted (the fallible growth `try_push`, `try_reserve`, `try_append` reports it as an error instead, *since 0.0.12, preview*) |
 | `@noalloc` | allocates heap memory: no `new`, no growth of a growable array (`push`), no task start (its task), no formatted output (its text buffer), no destruction of a recursive structure (the runtime's work list may grow) |
 
 ```oof

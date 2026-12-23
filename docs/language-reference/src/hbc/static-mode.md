@@ -75,6 +75,11 @@ An [`unreachable`](../expr/control-flow.md#unreachable) that the compiler cannot
 static and in strict mode (*since 0.0.12, preview*): it is a claim the program makes, and both modes require the claims
 to be proven. A point that may be reached is written as an explicit panic, `oof "..."!!`.
 
+The [check of a precondition](../conditions.md#checked-preconditions) at a call (`C`, *since 0.2.10, preview*) is an
+error in static and in strict mode too: the error of 0.2.9, *the precondition `x != 0` of `div` is not known to hold
+here*, with its notes and fixes, a note that without static mode the precondition would be checked at run time, and
+where static mode is requested.
+
 ## Strict mode
 
 *Since 0.0.6* (D104). **Strict mode** sits between the default and static mode: every runtime check the *compiler*

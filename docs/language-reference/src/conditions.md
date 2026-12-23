@@ -4,7 +4,7 @@
 conditions as *preconditions*, variables and struct fields as *invariants*:
 
 ```oof
-f32 div(f32 a, f32 b: b != 0) { a / b }      // every call must establish `b != 0`
+f32 div(f32 a, f32 b: b != 0) { a / b }      // every call establishes `b != 0`, or checks it
 
 u8 main() {
     u32 x: x > 10 = 20                       // every value of `x` is greater than 10
@@ -15,10 +15,13 @@ u8 main() {
 }
 ```
 
-Wherever the compiler cannot prove a condition, the program is rejected; there are no implicit runtime checks. A
-program that wants a check writes [`assume`](hbc/assume.md), which is checked at run time and listed in the
-instrumentation report. Conditions are thus a way to move checks out of a function to its callers, where they are
-often known to hold (the caller tested the value already), and to name the remaining ones explicitly.
+Where the compiler cannot prove the precondition of a call, it checks it at run time before the call and lists the
+check in the instrumentation report, like a bounds check it cannot remove ([checked
+preconditions](#checked-preconditions), *since 0.2.10, preview*); [static mode](hbc/static-mode.md) makes such a call
+an error. Every other condition — of a variable, a field, a postcondition, a loop invariant, `ensure` — must be
+proven, or the program is rejected; a program that wants a check there writes [`assume`](hbc/assume.md), which is
+checked at run time and listed in the report. Conditions are thus a way to move checks out of a function to its
+callers, where they are often known to hold (the caller tested the value already), and to name the remaining ones.
 
 ## The fragment
 
@@ -103,7 +106,7 @@ u32 gap(&Pair p: p.ordered()) { p.b - p.a }
 u32 f(&mut Pair p) {
     if p.ordered() {
         p.a = 10
-        return gap(p)     // error: the precondition `p.ordered()` of `gap` is not known to hold here
+        return gap(p)     // checked at run time: `p.ordered()` is not known to hold here
     }
     0
 }
@@ -144,8 +147,8 @@ At a call, the compiler knows the value of an arithmetic term
 Up to 0.2.5 these were the only ways: products of *other* values were not related (`(n - 1) * n <= m.len` did not
 follow from `n * n <= m.len`). *Since 0.2.6 (preview)* an obligation that these rules leave open goes to
 [the solver](#the-solver), which multiplies, divides and compares bounded values exactly. A call whose arithmetic
-precondition is still not known gets the usual error with the fixes `if` and `assume`; the `assume` is one runtime
-check per call, and the function's loops are then free of checks.
+precondition is still not known is checked at run time before the call, like any [unproven
+precondition](#checked-preconditions): one check per call, and the function's loops are then free of checks.
 
 Which names a condition may use depends on where it is written:
 
@@ -229,9 +232,53 @@ u32 countdown(u32 n: n > 0) {
 ```
 
 A call whose precondition never holds is an error (*the precondition `0 != 0` of `div` never holds here*); a call
-whose precondition the compiler cannot show is an error that names the missing fact and offers two fixes: guard the
-call with `if cond { .. }`, or insert `assume cond` before it. In [static mode](hbc/static-mode.md) only the test is
-offered, since `assume` is a runtime check.
+whose precondition the compiler cannot show gets a runtime check, described next.
+
+### Checked preconditions
+
+*Since 0.2.10, preview* (D-2026-12-22l). Up to 0.2.9 a call whose precondition the compiler could not show was an
+error. Now the compiler checks the precondition at run time, right before the call, and the program panics if it
+does not hold. The panic names the call's location and the condition, written with the call's arguments:
+
+```oof
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u32 g(u32 x) {
+    div(10, x)          // check C0001: `x != 0` is not known to hold here
+}
+```
+
+```text
+panic: runtime check C0001 in g failed: the precondition `x != 0` of `div` does not hold
+  at a.oof:4:5
+```
+
+The check is an entry of the [instrumentation report](hbc/report.md) of category *precondition* (code `C`), like a
+bounds check the compiler cannot remove: its message names the condition, it says why the condition is not proven
+(the inputs for which it fails, where [the solver](#the-solver) finds some), and it offers the ways to remove it:
+
+- **guard the call** with `if x != 0 { .. }` (editors offer the fix where the call is a statement of its own);
+- **add the condition to the caller's own preconditions** (`u32 g(u32 x: x != 0)`): its callers then establish it,
+  or are checked in turn;
+- **require proofs**: in [static mode](hbc/static-mode.md) (`@static` on the function or module, `--static` for the
+  program) and in strict mode, the check is an error, the one of 0.2.9: *the precondition `x != 0` of `div` is not
+  known to hold here*, with a note that without static mode it would be a reported check.
+
+Nothing else changes. A call whose precondition the compiler proves has no check and costs nothing, and the function
+always relies on its preconditions as facts: either the compiler proved them, or the check stopped the program
+before the call. Calls through a [function pointer](#function-types) whose type has conditions are checked the same
+way, at the call. The check evaluates the condition as the program would: `&&` and `||` evaluate their right
+operand only where needed, `@pure` functions in it are called, and its arithmetic is checked (an overflow panics,
+reported like any other [arithmetic check](hbc/report.md#arithmetic-checks)).
+
+A check may panic, so a [`@nopanic`](items/capabilities.md) function cannot contain one: the error lists the check
+among the function's panic sites, with the same hints. `--report=panics` lists the checks among the sites that may
+panic, and the [test runs of preconditions](items/capabilities.md#test-runs-of-preconditions) count a checked call
+like any other site that may panic.
+
+Only preconditions are checked implicitly: postconditions, loop invariants, the conditions of variables and fields,
+and `ensure` stay static, since the code that must establish them is the function's own. `assume` remains the way to
+check one of them at run time.
 
 A precondition that admits inputs for which the function panics is too weak. *Since 0.2.2, preview* (D212),
 `--report=panics` runs pure functions with integer parameters for inputs their preconditions admit and shows such an
@@ -664,7 +711,7 @@ type is not proven:
 u8 twice(u8 x: x * 2 >= x) { x }
 
 u8 f(u8 y) {
-    twice(y)                                  // error: does not hold (it fails for y = 128: 256 does not fit into u8)
+    twice(y)                                  // checked: does not hold for y = 128 (256 does not fit into u8)
 }
 u8 g(u8 y) {
     if y < 128 { return twice(y) }            // proven: y * 2 fits
@@ -700,7 +747,9 @@ proof. The parameters must keep their values (no `mut` parameters), the precondi
 described by the facts exactly (no calls, no arithmetic in them), and the obligation must lie on every path through
 the function, so that the inputs really reach it; it is then an error that *does not hold*, with the inputs and the
 values they determine (*for a = 11, b = 11 (allowed by the preconditions) the result is 22*, *it fails for x = 0*),
-and hints to change the code or the condition rather than to `assume` it. Everything else is *not known to hold*:
+and hints to change the code or the condition rather than to `assume` it. For the precondition of a call, the inputs
+are the reason the report gives for its [runtime check](#checked-preconditions) instead (an error in static mode).
+Everything else is *not known to hold*:
 the solver found no such inputs (an obligation on one of several paths, a value the inputs do not determine), or it
 ran out of its resource limit.
 

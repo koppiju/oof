@@ -28,7 +28,7 @@ Each entry consists of
 |---|---|
 | identifier | category code and number, e.g. `L0003`; see below |
 | kind | *check* (also the check `N` of an [`unreachable`](../expr/control-flow.md#unreachable) the compiler cannot prove, category *reachability*), *check (assumed)* (the check of an [`assume`](assume.md), `S`, listed only with `--report=all`), *check (invariant)* (a check that states an invariant of the program's data, see [below](#invariants-and-gaps), *since 0.0.12*), *test* (a [memory predicate](assume.md#memory-predicates) outside of `assume`), *bookkeeping*, *unsafe* or *blocking* (an operation that may wait for another thread, `K`) |
-| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, stack ([the stack](stack.md), *since 0.0.12, preview*), blocking, condition (an assumed condition), reachability (an `unreachable`, *since 0.0.12, preview*), or arithmetic (an integer operation that may panic, [below](#arithmetic-checks), *since 0.0.9-preview*) |
+| category | lifetime, relocation, access, ownership, bounds, isolation, deadlock, stack ([the stack](stack.md), *since 0.0.12, preview*), blocking, condition (an assumed condition), reachability (an `unreachable`, *since 0.0.12, preview*), precondition (the [check of a precondition](../conditions.md#checked-preconditions) at a call, `C`, *since 0.2.10, preview*), or arithmetic (an integer operation that may panic, [below](#arithmetic-checks), *since 0.0.9-preview*) |
 | location | the source location of the operation that is instrumented |
 | operation | what is being done, e.g. "destroying `head` at the end of the scope" |
 | message | the headline as a sentence: what happens and why it needs a runtime operation, e.g. "overwriting `prev.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it" (*since 0.0.7*) |
@@ -589,7 +589,7 @@ The report ends with a summary of what remains, counted by kind, and of what the
 ```
 
 The checks are counted by category (`lifetime`, `relocation`, `access`, `ownership`, `bounds`, `stack`, `arithmetic`
-(*since 0.0.9-preview*), ...), and
+(*since 0.0.9-preview*), `precondition` (*since 0.2.10, preview*), ...), and
 how many of them are checks of `assume` statements or [invariants](#invariants-and-gaps) follows after a semicolon
 (`3 checks (2 lifetime, 1 condition; 1 assumed, 1 invariant)`); blocking operations and tests are added when there
 are any. "N of M runtime operations" covers every kind of runtime operation the report lists, stack checks included
