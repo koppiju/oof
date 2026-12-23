@@ -82,7 +82,18 @@ link keeps the extent it had before 0.0.6 where its end is part of what the prog
 - a link a task uses lives until the task is joined: the future holds it, and it ends where the future is
   joined or cancelled — in the function, by a function the future is passed to, or by a consuming loop over an
   array of futures (*since 0.0.7*);
-- a link variable that another link points into (`&r`) lives until the end of its scope.
+- a link variable that another link points into (`&r`) lives until the end of its scope. A temporary link value
+  that another link points into lives until the end of its statement, or less: if every such link is only passed
+  to calls that can keep it neither in their result nor through their other arguments (no mutable link, slice or
+  owner, raw pointer, function or shared storage among them), the temporary ends after the last of those calls
+  (*since 0.0.9, preview*). This is what a method of slices sees of its receiver: `x.concat("b")` passes a link to
+  the temporary slice `x[..]`, which therefore ends right after the call, so replacing the receiver by the result
+  needs no check:
+
+  ```oof
+  mut name := "ada".to_str()
+  name = name.concat("!")      // the slice of the old `name` ends with the call, before the old value is destroyed
+  ```
 
 Ending links early only removes failures: a lifetime check fails only while a link into the checked storage exists,
 and a link that has ended can no longer be followed. The other side of the rule is a **static obligation**: a link

@@ -1,0 +1,16 @@
+//@ panic: runtime check L0002 in main failed
+// The slice of `x` passed to `store` is not only read: `store` keeps it in `v`, which outlives the call. Replacing
+// `x` afterwards would leave `v[0]` dangling, so the slice of the receiver stays counted and the lifetime check of the
+// assignment fails (the passed link ends early only if no other argument can store it).
+use std.io
+
+u0 store(&mut [[]char] v, []char s) { v.push(s) }
+
+u8 main() {
+    mut x := "  ab  ".to_str()
+    mut [[]char] v = new [[]char]
+    store(&mut v, x.trim())
+    x = x.concat("b")
+    io::println(v[0])
+    return 0
+}

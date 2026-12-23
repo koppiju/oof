@@ -292,6 +292,45 @@ impl<'a> TyCx<'a> {
             })
     }
 
+    /// Whether a value of the type may hold a link (inline or in objects it owns): links, slices, raw pointers,
+    /// functions (closures), futures, shared-mutable storage, and unresolved type parameters. A call whose result has
+    /// none of these returns no link derived from its arguments (`mir_build::last_use`).
+    pub fn may_hold_links(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| {
+            matches!(
+                k,
+                TyKind::Link { .. }
+                    | TyKind::Slice { .. }
+                    | TyKind::Raw { .. }
+                    | TyKind::Fn(_)
+                    | TyKind::Future(_)
+                    | TyKind::Sync { .. }
+                    | TyKind::Param { .. }
+            )
+        })
+    }
+
+    /// Whether a callee given a value of the type may store a link into storage that outlives the call: the value
+    /// holds (inline or in objects it owns) a mutable link, slice or owner, a raw pointer, a function (closure), a
+    /// future, shared-mutable storage or an unresolved type parameter. Everything reached through read-only links,
+    /// slices and owners is frozen (book: `types/indirection.md`, "Frozen values").
+    pub fn may_store_links(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| {
+            matches!(k, TyKind::Link { target, .. } if matches!(self.kind(*target), TyKind::Sync { .. }))
+                || matches!(
+                k,
+                TyKind::Link { mutable: true, .. }
+                    | TyKind::Slice { mutable: true, .. }
+                    | TyKind::Owner { mutable: true, .. }
+                    | TyKind::Raw { .. }
+                    | TyKind::Fn(_)
+                    | TyKind::Future(_)
+                    | TyKind::Sync { .. }
+                    | TyKind::Param { .. }
+            )
+        })
+    }
+
     /// Whether a value of the type stores a link (by value, not behind owners).
     pub fn has_link(&self, ty: TyId) -> bool {
         self.reaches(ty, false, &|k| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. }))

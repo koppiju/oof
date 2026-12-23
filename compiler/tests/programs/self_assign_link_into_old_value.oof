@@ -1,0 +1,17 @@
+//@ hbc: full
+//@ panic: runtime check L0001 in main failed
+// The new value of `t` links into the old one: `mk` returns a `T` whose view is the slice of `t.buf` it is given,
+// so destroying the old `t` would leave `t.view` dangling (refuted at compile time by the optimizing analysis:
+// `self_assign_link_into_old_value_refuted.oof`).
+use std.io
+
+struct T([char] buf, []char view)
+
+T mk([]char v) { T(v.copy(), v) }
+
+u8 main() {
+    mut t := T("  ab  ".to_str(), "x")
+    t = mk(t.buf.trim())
+    io::println(t.view)
+    return 0
+}

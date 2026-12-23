@@ -1,0 +1,20 @@
+//@ panic: runtime check L0001 in main failed
+// A link passed to a generic function that hands it to a trait method, which keeps it in its receiver: the
+// slice of `x` stays counted while `k` may hold the link, so replacing `x` fails its lifetime check.
+use std.io
+
+trait Keep { u0 mut.keep(&[]char s) }
+struct K(?&[]char kept)
+impl Keep for K { u0 mut.keep(&[]char s) { this.kept = some(s) } }
+
+u0 relay[T: Keep](&mut T k, &[]char s) { k.keep(s) }
+
+u8 main() {
+    mut x := "  ab  ".to_str()
+    mut k := K(none)
+    s := x[..]
+    relay(&mut k, &s)
+    x = x.concat("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    if some(l) = k.kept { io::println(*l) }
+    return 0
+}

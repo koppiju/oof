@@ -17,14 +17,26 @@
 //! destroys, and every value that ended before its scope's end is destroyed exactly once (by the first end on its
 //! path; elaboration removes the others, which find the local uninitialized).
 //!
+//! **Links passed to calls** (`passed`). A local whose storage a link points into normally keeps its scope extent,
+//! as the link may read it later. A common case needs better: the link to the temporary slice of a method call's
+//! receiver (`x.concat("b")` passes a link to `x[..]`), whose slice would keep the old value of `x` counted until
+//! the end of the statement, so that `x = x.concat("b")` failed the lifetime check of the assignment. A link (or a
+//! call result that may carry it on) that is only passed to calls which can keep it neither in their result nor
+//! in what their other arguments reach is a *closed holder*; a use of it counts as a use of the temporary it points
+//! into, which then ends after the last such use instead of at the end of its statement.
+//!
 //! **What keeps its scope extent:** the return place; locals with storage of their own that a link or raw address
-//! points into (the link would read them); the bindings of `lock` blocks and in-place bindings of match arms, whose
-//! held views live until the end of their block (D31/D40, D121); the parameters of a context function, which hold
-//! the context's links until the join; the receiver of a destructor (destroyed by the destruction protocol); and
-//! values whose destruction does more than release links (owners, growable arrays, destructors, futures).
+//! other than a closed holder points into (the link would read them); the bindings of `lock` blocks and in-place
+//! bindings of match arms, whose held views live until the end of their block (D31/D40, D121); the parameters of a
+//! context function, which hold the context's links until the join; the receiver of a destructor (destroyed by the
+//! destruction protocol); and values whose destruction does more than release links (owners, growable arrays,
+//! destructors, futures).
+
+mod passed;
 
 use std::collections::{BTreeSet, HashSet};
 
+use self::passed::Holders;
 use super::{TyCx, predecessors, reachable, successors};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, Callee, Local, Operand, Origin, Place, Projection, RtOpKind, Rvalue, Statement,
@@ -35,7 +47,9 @@ use crate::datastructures::ir::mir::{
 /// documentation). `keep`: locals that keep their scope extent whatever their type (held views, context links);
 /// `destructor`: the body is a destructor (its receiver is not destroyed by the body).
 pub(crate) fn end_links_at_last_use(tcx: &TyCx, body: &mut Body, keep: &HashSet<Local>, destructor: bool) {
-    let ending = Ending::new(ending_locals(tcx, body, keep, destructor), body.locals.len());
+    let candidates = ending_candidates(tcx, body, keep, destructor);
+    let holders = Holders::of(tcx, body, &candidates);
+    let ending = Ending::new(unaddressed(body, candidates, &holders), body.locals.len(), holders);
     if ending.locals.is_empty() {
         return;
     }
@@ -49,7 +63,7 @@ pub(crate) fn end_links_at_last_use(tcx: &TyCx, body: &mut Body, keep: &HashSet<
         let succs: Vec<BlockId> = successors(&bb.terminator.kind).collect();
         // live at the end of the block, or mentioned by the terminator
         let mut out = ending.live_out(&succs, &live_in);
-        mentions_of_terminator(&bb.terminator).into_iter().for_each(|l| out.use_local(l));
+        ending.terminator_uses(&bb.terminator).into_iter().for_each(|l| out.use_local(l));
         for s in &succs {
             for l in out.locals().filter(|l| !live_in[s.0 as usize].contains(*l)) {
                 let starts = &mut at_start[s.0 as usize];
@@ -71,23 +85,9 @@ fn end_of(l: Local, origin: Origin) -> Statement {
     Statement { kind, origin }
 }
 
-/// The locals that end at their last use.
-fn ending_locals(tcx: &TyCx, body: &Body, keep: &HashSet<Local>, destructor: bool) -> BTreeSet<Local> {
-    let addressed: HashSet<Local> = body
-        .blocks
-        .iter()
-        .flat_map(|bb| &bb.statements)
-        .filter_map(|st| match &st.kind {
-            StatementKind::Assign(
-                _,
-                Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
-            ) if place.global.is_none() && !place.has_deref() =>
-            {
-                Some(place.local)
-            }
-            _ => None,
-        })
-        .collect();
+/// The locals that end at their last use unless a link points into them: those whose destruction does nothing but
+/// release links, except where the extent is part of what the program means (see the module documentation).
+fn ending_candidates(tcx: &TyCx, body: &Body, keep: &HashSet<Local>, destructor: bool) -> BTreeSet<Local> {
     let context_fn = tcx.typed.contexts.contains_key(&body.owner);
     (1..body.locals.len() as u32)
         .map(Local)
@@ -98,10 +98,34 @@ fn ending_locals(tcx: &TyCx, body: &Body, keep: &HashSet<Local>, destructor: boo
                 && !decl.sync
                 && !keep.contains(l)
                 && !body.in_place.contains(l)
-                && !addressed.contains(l)
                 && tcx.destroys_only_links(decl.ty)
         })
         .collect()
+}
+
+/// The locals that end at their last use: the `candidates` that no link or raw address other than a closed holder
+/// points into.
+fn unaddressed(body: &Body, mut candidates: BTreeSet<Local>, holders: &Holders) -> BTreeSet<Local> {
+    for (holder, target, raw) in addresses_taken(body) {
+        if raw || holder.whole_local().is_none_or(|h| !holders.contains(h)) {
+            candidates.remove(&target);
+        }
+    }
+    candidates
+}
+
+/// Every statement that takes the address of a local's own storage: the place assigned, the local, and whether the
+/// address is a raw one.
+fn addresses_taken(body: &Body) -> impl Iterator<Item = (&Place, Local, bool)> {
+    body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+        StatementKind::Assign(
+            dest,
+            rv @ (Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. }),
+        ) if place.global.is_none() && !place.has_deref() => {
+            Some((dest, place.local, matches!(rv, Rvalue::RawAddr { .. })))
+        }
+        _ => None,
+    })
 }
 
 /// The ending locals, numbered densely in increasing order: the sets of the liveness analysis are bit sets over
@@ -111,18 +135,20 @@ struct Ending {
     locals: Vec<Local>,
     /// the number of every local of the body among `locals`, [`Ending::NONE`] for the locals that are not ending
     number: Vec<u32>,
+    /// the closed holders: a use of one is a use of the locals it may link into
+    holders: Holders,
 }
 
 impl Ending {
     const NONE: u32 = u32::MAX;
 
-    fn new(ending: BTreeSet<Local>, local_count: usize) -> Ending {
+    fn new(ending: BTreeSet<Local>, local_count: usize, holders: Holders) -> Ending {
         let locals: Vec<Local> = ending.into_iter().collect();
         let mut number = vec![Ending::NONE; local_count];
         for (i, l) in locals.iter().enumerate() {
             number[l.0 as usize] = i as u32;
         }
-        Ending { locals, number }
+        Ending { locals, number, holders }
     }
 
     /// The number of `l`, if it is ending.
@@ -132,6 +158,17 @@ impl Ending {
 
     fn contains(&self, l: Local) -> bool {
         self.number(l).is_some()
+    }
+
+    /// The locals a terminator uses: those it mentions, and the sources of the closed holders among them.
+    fn terminator_uses(&self, term: &Terminator) -> Vec<Local> {
+        self.holders.with_sources(mentions_of_terminator(term))
+    }
+
+    /// The locals a statement uses, with the sources of the closed holders among them, and those it defines.
+    fn statement_effect_of(&self, kind: &StatementKind) -> (Vec<Local>, Vec<Local>) {
+        let (used, defined) = effect_of(kind);
+        (self.holders.with_sources(used), defined)
     }
 
     /// An empty set of ending locals.
@@ -222,10 +259,10 @@ fn with_drops_after_last_uses(
     ending: &Ending,
 ) -> Vec<Statement> {
     let mut live = ending.live_out(succs, live_in);
-    terminator_effect(term, &mut live);
+    terminator_effect(term, ending, &mut live);
     let mut out: Vec<Statement> = Vec::with_capacity(stmts.len());
     for st in stmts.into_iter().rev() {
-        let (used, _) = effect_of(&st.kind);
+        let (used, _) = ending.statement_effect_of(&st.kind);
         let mut ended: Vec<Local> = used
             .iter()
             .chain(&assigned(&st.kind))
@@ -237,7 +274,7 @@ fn with_drops_after_last_uses(
         for l in ended.into_iter().rev() {
             out.push(end_of(l, st.origin));
         }
-        statement_effect(&st.kind, &mut live);
+        statement_effect(&st.kind, ending, &mut live);
         out.push(st);
     }
     out.reverse();
@@ -286,9 +323,9 @@ struct BlockTransfer<'e> {
 impl<'e> BlockTransfer<'e> {
     fn of(bb: &BasicBlock, ending: &'e Ending) -> BlockTransfer<'e> {
         let mut transfer = BlockTransfer { defined: ending.empty(), used: ending.empty() };
-        terminator_effect(&bb.terminator, &mut transfer);
+        terminator_effect(&bb.terminator, ending, &mut transfer);
         for st in bb.statements.iter().rev() {
-            statement_effect(&st.kind, &mut transfer);
+            statement_effect(&st.kind, ending, &mut transfer);
         }
         transfer
     }
@@ -314,8 +351,8 @@ impl Live for BlockTransfer<'_> {
 }
 
 /// The liveness transfer of a statement (backward): definitions end the liveness, uses start it.
-fn statement_effect(kind: &StatementKind, live: &mut impl Live) {
-    let (used, defined) = effect_of(kind);
+fn statement_effect(kind: &StatementKind, ending: &Ending, live: &mut impl Live) {
+    let (used, defined) = ending.statement_effect_of(kind);
     for l in defined {
         live.define(l);
     }
@@ -325,13 +362,13 @@ fn statement_effect(kind: &StatementKind, live: &mut impl Live) {
 }
 
 /// The liveness transfer of a terminator (backward).
-fn terminator_effect(term: &Terminator, live: &mut impl Live) {
+fn terminator_effect(term: &Terminator, ending: &Ending, live: &mut impl Live) {
     if let TerminatorKind::Call { destination, .. } = &term.kind
         && let Some(l) = destination.whole_local()
     {
         live.define(l);
     }
-    for l in mentions_of_terminator(term) {
+    for l in ending.terminator_uses(term) {
         live.use_local(l);
     }
 }

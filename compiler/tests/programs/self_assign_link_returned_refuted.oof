@@ -1,0 +1,13 @@
+//@ compile-fail: overwriting `x` destroys its old value, but `t` may still link into it and is used afterwards
+// The optimizing twin of `self_assign_link_returned.oof`.
+use std.io
+
+[]char pick([]char s) { s }
+
+u8 main() {
+    mut x := "  ab  ".to_str()
+    t := pick(x.trim())
+    x = x.concat("b")
+    io::println(t)
+    return 0
+}

@@ -1,0 +1,53 @@
+//@ run
+//@ report: 0 checks
+// A value replaced by the result of a method that only reads it: the slice of the receiver passed to the method
+// ends after the call, before the assignment destroys the old value, so no lifetime check is left (D124, links
+// passed to calls). Also through nested and chained calls, a free function given a method's result, a slice
+// variable, struct fields, growable arrays given to a function with a lambda, and in a loop.
+use std.io
+
+struct P([char] name, u32 n)
+struct C([char] name)
+
+struct W([u32] items)
+
+impl W {
+    W .map(fn u32 (u32) f) {
+        mut [u32] out = new [u32]
+        for x in this.items { out.push(f(x)) }
+        W(out)
+    }
+}
+
+[u32] map([]u32 v, fn u32 (u32) f) {
+    mut [u32] out = new [u32]
+    for x in v { out.push(f(x)) }
+    out
+}
+
+[char] ident([]char s) { s.copy() }
+
+u8 main() {
+    mut x := "a".to_str()
+    x = x.concat("b")
+    x = x.to_upper()
+    x = x.concat(x.concat("c"))
+    x = x.replace("A", "z").concat("!")
+    x = ident(x.trim())
+    x = x[1..].copy()
+    for i in 0..3 {
+        if i % 2 == 0 { x = x.concat("+") } else { x = x.to_lower() }
+    }
+    mut s := "  hi  "[..]
+    s = s.trim()
+    mut p := P("p".to_str(), 1)
+    p.name = p.name.concat("q")
+    c := new C("c".to_str())
+    c.name = c.name.concat("d")
+    mut [u32] v = [1u32, 2, 3].to_array()
+    v = map(v[..], (u32 a) => a +% 1)
+    mut w := W(v.to_array())
+    w = w.map((u32 a) => a *% 2)
+    io::println(f"{x} {s} {p.name} {c.name} {v.len}")
+    return 0
+}

@@ -1,4 +1,4 @@
-//@ panic: runtime check L0005 in work failed
+//@ panic: runtime check L0006 in work failed
 //@ report: 5 checks (2 bounds, 3 lifetime; 1 invariant)
 // As `region_value_stored_behind_found_link_panics`, with a store into an element instead of a push.
 use std.io

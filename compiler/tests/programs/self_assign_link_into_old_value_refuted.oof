@@ -1,0 +1,14 @@
+//@ compile-fail: overwriting `t` destroys its old value
+// The optimizing twin of `self_assign_link_into_old_value.oof`.
+use std.io
+
+struct T([char] buf, []char view)
+
+T mk([]char v) { T(v.copy(), v) }
+
+u8 main() {
+    mut t := T("  ab  ".to_str(), "x")
+    t = mk(t.buf.trim())
+    io::println(t.view)
+    return 0
+}

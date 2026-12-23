@@ -1,0 +1,16 @@
+//@ hbc: full
+//@ panic: runtime check L0002 in main failed
+// `pick` returns the slice of `x` it is given: the result keeps the slice of the receiver counted while it is used,
+// so replacing `x` before the last use of `t` fails its lifetime check (refuted at compile time by the optimizing
+// analysis: `self_assign_link_returned_refuted.oof`).
+use std.io
+
+[]char pick([]char s) { s }
+
+u8 main() {
+    mut x := "  ab  ".to_str()
+    t := pick(x.trim())
+    x = x.concat("b")
+    io::println(t)
+    return 0
+}

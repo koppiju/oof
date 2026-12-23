@@ -1,0 +1,29 @@
+//@ run
+//@ report: 0 checks
+// Replacing a value by the result of a method that only reads it (links passed to calls, D124) in code the compiler
+// evaluates or writes itself: a function evaluated at compile time (`@const`) and at run time, and the methods
+// `@impl(Clone, Fmt)` generates.
+use std.io
+
+usize grown(usize n) {
+    mut x := "a".to_str()
+    for _ in 0..n { x = x.concat("b") }
+    x = x.to_upper()
+    x.len
+}
+
+@const
+usize LEN = grown(4)
+
+@impl(Clone, Fmt)
+struct Person([char] name, u32 age)
+
+u8 main() {
+    mut p := Person("ada".to_str(), 36)
+    p = p.clone()
+    p.name = p.name.concat("!")
+    mut text := f"{p}".to_str()
+    text = text.concat(".")
+    io::println(f"{LEN} {grown(2)} {text}")
+    return 0
+}

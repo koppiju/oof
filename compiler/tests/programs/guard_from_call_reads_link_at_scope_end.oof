@@ -1,0 +1,77 @@
+//@ run
+//@ report: 0 checks
+// A guard returned by a call that is given a link to a local slice reads the link in its `@implicit` destructor at
+// the end of the scope: the slice must live until then, also when the guard is held in a struct, an optional or a
+// tuple, returned by a method, or of a generic type. A value with a destructor is no closed holder of the link it
+// was built from (links passed to calls, D124): its destruction uses the link where liveness sees no use.
+use std.io
+
+struct G(&[]char l)
+impl G {
+    @implicit pub u0 drop(Self self) { io::println(*self.l) }
+}
+G guard(&[]char s) { G(s) }
+
+struct Outer(G g, u32 n)
+Outer outer(&[]char s) { Outer(G(s), 1) }
+?G maybe(&[]char s) { some(G(s)) }
+(G, u32) pair(&[]char s) { (G(s), 2) }
+
+struct Gen[T](&T at)
+impl Gen[T] {
+    @implicit pub u0 drop(Self self) { io::println("generic guard ends") }
+}
+Gen[[]char] gen(&[]char s) { Gen(s) }
+
+struct Maker(u32 id)
+impl Maker {
+    G .make(&[]char s) { G(s) }
+}
+
+u0 plain() {
+    x := "plain".to_str()
+    s := x[..]
+    _g := guard(&s)
+    io::println("body")
+}
+
+u0 in_struct() {
+    x := "in struct".to_str()
+    s := x[..]
+    _o := outer(&s)
+}
+
+u0 in_optional() {
+    x := "in optional".to_str()
+    s := x[..]
+    _o := maybe(&s)
+}
+
+u0 in_tuple() {
+    x := "in tuple".to_str()
+    s := x[..]
+    _p := pair(&s)
+}
+
+u0 from_method() {
+    x := "from method".to_str()
+    s := x[..]
+    m := Maker(1)
+    _g := m.make(&s)
+}
+
+u0 generic() {
+    x := "generic".to_str()
+    s := x[..]
+    _g := gen(&s)
+}
+
+u8 main() {
+    plain()
+    in_struct()
+    in_optional()
+    in_tuple()
+    from_method()
+    generic()
+    return 0
+}

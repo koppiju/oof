@@ -27,6 +27,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   order, `@tls` globals before the shared ones; book: `items/globals.md`, "Teardown order"), and code run by the
   destruction of a global that uses a global destroyed before it, or may follow a link into one (judged by type),
   is a compile error with the hint to declare that global first.
+- Fixed: replacing a growable array by the result of one of its own methods (`x = x.concat("b")`,
+  `p.name = p.name.to_upper()`) failed its lifetime check at run time, as the slice of the receiver passed to the
+  method stayed counted until the end of the statement. A link that is only passed to calls which can neither
+  return nor store it now ends with the last such call, so these assignments need no check; a slice that a callee
+  returns or stores keeps the old value counted as before.
 - Fixed (memory safety): an `@implicit` destructor runs on a copy of the destroyed value, and a link into that copy
   (`self.h.at = some(&self.room)`) that it stored elsewhere dangled once it returned, unchecked even with
   `--hbc=full`. The end of a destructor that links into `self` is now a lifetime check on the copy (`L`, proven

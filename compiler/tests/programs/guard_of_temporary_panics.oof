@@ -1,0 +1,18 @@
+//@ panic: runtime check L0001 in main failed
+// A guard built from a link to a temporary slice outlives the slice, which ends with its statement: the guard's
+// `@implicit` destructor would read it at the end of the scope, so the slice's destruction fails its lifetime check.
+// Passing the link to the call does not end the slice earlier (links passed to calls, D124): the guard holds it.
+use std.io
+
+struct G(&[]char l)
+impl G {
+    @implicit pub u0 drop(Self self) { io::println(*self.l) }
+}
+G guard(&[]char s) { G(s) }
+
+u8 main() {
+    x := "  ab  ".to_str()
+    _g := guard(&x.trim())
+    io::println("body")
+    return 0
+}
