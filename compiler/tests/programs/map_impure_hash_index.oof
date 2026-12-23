@@ -1,0 +1,34 @@
+//@ panic: error MissingKey
+// An unguarded `m[k]`: the `Hash` counts in a `@tls` global, so the lookup misses and the implementation panics.
+// A key type whose `Hash` has side effects (D-2026-12-22l): `Map.contains` is pure only where the key's `Hash` and
+// `Eq` are, so for this key type `m[&k]` has no precondition `this.contains(key)` (the instance drops it) and the
+// program compiles as before: no check at the call, the implementation panics where the key is missing.
+use std.io
+use std.hash::{ Hash, Hasher }
+use std.collections::Map
+
+@tls mut u64 counter = 0
+
+struct K(u32 v)
+
+impl Eq for K {
+    u1 .eq(&K other) { this.v == other.v }
+}
+
+impl Hash for K {
+    u0 .hash(&mut Hasher h) {
+        counter += 1
+        h.write_u64(counter)
+    }
+}
+
+u32 look(&Map[K, u32] m, &K k) {
+    m[k]
+}
+
+u8 main() {
+    mut Map[K, u32] m = Map[K, u32]()
+    discard m.insert(K(1), 10)
+    io::println(f"{look(&m, &K(1))}")
+    0
+}

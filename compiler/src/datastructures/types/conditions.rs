@@ -286,6 +286,17 @@ impl<B: Clone + PartialEq> CondExpr<B> {
         }
     }
 
+    /// The functions the terms of the condition call (also in the arguments of calls), in order.
+    pub fn called_fns(&self) -> Vec<DefId> {
+        match self {
+            CondExpr::Lit(_) => Vec::new(),
+            CondExpr::Not(c) => c.called_fns(),
+            CondExpr::And(a, b) | CondExpr::Or(a, b) => [a.called_fns(), b.called_fns()].concat(),
+            CondExpr::Cmp(_, a, b) => [a.called_fns(), b.called_fns()].concat(),
+            CondExpr::Test(t) => t.called_fns(),
+        }
+    }
+
     /// Whether `f` holds for one of the comparands of the condition (the terms it compares or tests, not their parts).
     pub fn any_comparand(&self, f: &dyn Fn(&Term<B>) -> bool) -> bool {
         match self {
@@ -416,6 +427,15 @@ impl<B> Term<B> {
             Term::Call { .. } => true,
             Term::Arith { lhs, rhs, .. } => lhs.has_calls() || rhs.has_calls(),
             _ => false,
+        }
+    }
+
+    /// The functions the term calls (also in its arguments and operands), in order.
+    pub fn called_fns(&self) -> Vec<DefId> {
+        match self {
+            Term::Call { func, args, .. } => std::iter::once(*func).chain(args.iter().flat_map(Term::called_fns)).collect(),
+            Term::Arith { lhs, rhs, .. } => [lhs.called_fns(), rhs.called_fns()].concat(),
+            _ => Vec::new(),
         }
     }
 

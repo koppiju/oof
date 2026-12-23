@@ -318,7 +318,11 @@ pub fn back_end(
     diags.list.append(&mut mir.diags);
     return_on_errors!(diags);
     // conditions rely on `@pure` (D213), so it is checked in every mode, before hybrid borrow checking
-    let purity = report::capabilities::purity::check(program, &typed, &mir.bodies);
+    let mut purity = report::capabilities::purity::check(program, &typed, &mir.bodies);
+    if report::capabilities::purity::drop_impure_preconditions(program, &mut typed, &purity.pure) {
+        mir = timing::time("MIR build", || mir_build::build(program, &typed));
+        purity = report::capabilities::purity::check(program, &typed, &mir.bodies);
+    }
     diags.list.extend(purity.diags);
     typed.pure_fns = purity.pure;
     let impure = purity.impure;

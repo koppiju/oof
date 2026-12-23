@@ -11,7 +11,8 @@
 //! traits (monomorphization selects them by type), destructors and error-path destructors, and the functions the
 //! compiler calls itself
 //! ([`LangItems::functions`](crate::datastructures::types::generics::LangItems::functions)). A library body is
-//! checked once a checked body names it (a call, a function pointer), until no new body is named. Monomorphization
+//! checked once a checked body names it (a call, a function pointer) or the conditions of a checked function call it
+//! (their checks call it, [`FnSig::condition_calls`]), until no new body is named. Monomorphization
 //! keeps a subset of these (`passes::monomorphization::reach`).
 
 use std::collections::HashSet;
@@ -21,6 +22,7 @@ use crate::datastructures::const_values::is_const_fn_name;
 use crate::datastructures::ir::hir;
 use crate::datastructures::library::LibraryFns;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::FnSig;
 
 impl Checker<'_> {
     /// Checks the bodies of the functions that `library` selects (see the module documentation).
@@ -50,6 +52,7 @@ impl Checker<'_> {
             }
             self.check_fn_body(def);
             let mut named = named_fns(&self.bodies[&def]);
+            named.extend(self.fns.get(&def).map(FnSig::condition_calls).unwrap_or_default());
             named.reverse();
             queue.extend(named);
         }

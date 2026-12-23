@@ -201,6 +201,14 @@ impl FnSig {
         ty
     }
 
+    /// The `@pure` functions its preconditions and postcondition call (D213): the checks of the conditions call them
+    /// at run time (a precondition's at every call it is not proven at, D-2026-12-22l; an assumed postcondition's at
+    /// every return), so they are needed wherever the function is.
+    pub fn condition_calls(&self) -> Vec<DefId> {
+        let conds = self.params.iter().filter_map(|p| p.cond.as_ref()).chain(&self.postcondition);
+        conds.flat_map(|c| c.expr.called_fns()).collect()
+    }
+
     /// Whether the function is an associated function whose first parameter is `Self` by value, which
     /// `x->f(..)` calls with `x` (D101).
     pub fn takes_self(&self) -> bool {

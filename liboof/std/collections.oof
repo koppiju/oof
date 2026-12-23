@@ -65,7 +65,8 @@ impl Map[K: Hash + Eq, V] {
         none
     }
 
-    /// Whether the map has an entry for `key`.
+    /// Whether the map has an entry for `key`. Pure where the key's `Hash` and `Eq` are (the precondition of `m[&k]`
+    /// calls it; for a key type whose `Hash` has side effects, `m[&k]` has no precondition and panics inside).
     pub u1 .contains(&K key) { this.position(key) != none }
 
     /// Sets the value of `key` to `value`; returns the value it had, if any.
@@ -217,11 +218,12 @@ impl Map[K: Hash + Eq + Copy, V] {
     }
 }
 
-// `m[&k]` (D-2026-12-21h): the value of `k`; panics if the map has no entry for `k` (`get` returns `none` there).
-// `m[&k] = v` changes an existing entry; `insert` adds one.
+// `m[&k]` (D-2026-12-21h): the value of `k`; `m[&k] = v` changes an existing entry (`insert` adds one). The map
+// must contain `k` (D-2026-12-22l): the precondition `this.contains(key)` is checked at the call where the compiler
+// does not prove it (after `if m.contains(&k)`, it does), and the program panics there if it does not hold.
 
 impl Index[&K, V] for Map[K: Hash + Eq, V] {
-    &V .index(&K key) {
+    &V .index(&K key: this.contains(key)) {
         k := this.position(key) else oof::MissingKey!!
         []Entry[K, V] entries = this.entries[..]
         if k < entries.len { return &entries[k].value }
@@ -230,7 +232,7 @@ impl Index[&K, V] for Map[K: Hash + Eq, V] {
 }
 
 impl IndexMut[&K, V] for Map[K: Hash + Eq, V] {
-    &mut V mut.index_mut(&K key) {
+    &mut V mut.index_mut(&K key: this.contains(key)) {
         k := this.position(key) else oof::MissingKey!!
         []mut Entry[K, V] entries = this.entries[..]
         if k < entries.len { return &mut entries[k].value }
@@ -432,6 +434,7 @@ impl Deque[T] {
     @implicit pub Self init([T] elements) { Self(new [T], elements) }
 
     /// The number of elements.
+    @pure
     pub usize .len() {
         // the lengths of two arrays in memory: the sum does not wrap
         this.front.len +% this.back.len
@@ -512,28 +515,31 @@ impl Deque[T: Copy] {
     }
 }
 
-// `q[i]` (D-2026-12-21h): the element at position `i` from the front; panics if `i` is not below `len`
-// (`get_copy` returns `none` there).
+// `q[i]` (D-2026-12-21h): the element at position `i` from the front. Like an index into an array, `i` must be
+// below the length (D-2026-12-22l): the precondition `i < this.len()` is proven at the call (in `for i in 0..q.len()`)
+// or checked there and reported, and the program panics there if it does not hold (`get_copy` returns `none`).
 
 impl Index[usize, T] for Deque[T] {
-    &T .index(usize i) {
+    &T .index(usize i: i < this.len()) {
         []T front = this.front[..]
-        if i < front.len {
-            // `i < len`: no wrap
-            return &front[front.len -% 1 -% i]
-        }
-        &this.back[i -% front.len]
+        if i < front.len { return &front[front.len - 1 - i] }
+        // the precondition puts `k` below the length of `back`; the test shows it without relating three lengths
+        k := i - front.len
+        []T back = this.back[..]
+        if k < back.len { return &back[k] }
+        oof::OutOfRange!!
     }
 }
 
 impl IndexMut[usize, T] for Deque[T] {
-    &mut T mut.index_mut(usize i) {
+    &mut T mut.index_mut(usize i: i < this.len()) {
         []mut T front = this.front[..]
-        if i < front.len {
-            // `i < len`: no wrap
-            return &mut front[front.len -% 1 -% i]
-        }
-        &mut this.back[i -% front.len]
+        if i < front.len { return &mut front[front.len - 1 - i] }
+        // as in `index`
+        k := i - front.len
+        []mut T back = this.back[..]
+        if k < back.len { return &mut back[k] }
+        oof::OutOfRange!!
     }
 }
 

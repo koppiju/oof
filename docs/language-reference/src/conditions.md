@@ -366,6 +366,11 @@ u32 first(&Row r) { r.pick(2) }                    // proven
 u32 second[C: Pick](&C c, usize k) { c.pick(k) }   // check C0001 in `second[Row]`: `k < 3` is not known
 ```
 
+A precondition of the library may also call a generic function without `@pure` whose purity depends on its type
+arguments: `Map.index` requires `this.contains(key)`, which hashes the key with the key type's `Hash`. Where an
+instance of such a call has side effects (a `Hash` that prints), that instance has no precondition: nothing checks
+it at the calls, and the function's body does not rely on it (it keeps its own tests).
+
 This is sound because no call reaches an implementation without naming it: the compiler has no dynamic dispatch
 through traits, a function pointer to a function with conditions has them in its type (above), and the functions
 the compiler calls implicitly (destructors, formatting, comparisons) take no parameters with conditions or are

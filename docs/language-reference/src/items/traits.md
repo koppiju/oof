@@ -584,8 +584,10 @@ pub trait IndexMut[K, V]: Index[K, V] {
    treats `x[k]` exactly like the call `x.index(k)`. A link to the element held across a change of `x` that may
    relocate it is counted, and the check is listed in the [instrumentation report](../hbc/report.md) with the
    index expression as the site that creates the link; uses that keep no link across such a change need no check.
-   Whether an element exists is the impl's business: the impls of the library panic where there is none (an index
-   past the end, a missing key).
+   Whether an element exists is the impl's business. An impl may state it as a precondition of `index`
+   (`&V .index(usize i: i < this.len())`, see [traits and generics](../conditions.md#traits-and-generics)): then
+   `x[k]` is like indexing an array, proven where the caller shows the condition and otherwise checked at the call
+   and reported.
 
 ```oof
 struct Matrix([f64] cells, usize cols)
@@ -603,8 +605,10 @@ m[(1, 0)] += 0.5            // m.index_mut((1, 0))
 io::println(f"{m[(0, 1)]}") // m.index((0, 1))
 ```
 
-The library implements both traits for `Map[K, V]` (`m[&k]`, a panic where the map has no entry for `k`; `get`
-returns `none` there) and `Deque[T]` (`q[i]`, counted from the front).
+The library implements both traits for `Map[K, V]` (`m[&k]`, with the precondition `this.contains(key)`; `get`
+returns `none` instead) and `Deque[T]` (`q[i]`, counted from the front, with the precondition `i < this.len()`).
+*Since 0.2.10 (preview)*, D-2026-12-22l: a loop over `0..q.len()` or a test `m.contains(&k)` proves them, and an
+unproven `q[i]` or `m[&k]` has one reported precondition check at the call instead of a panic inside the impl.
 
 ## The orphan rule
 

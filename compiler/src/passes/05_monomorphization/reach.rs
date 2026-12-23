@@ -24,7 +24,7 @@ use std::collections::HashSet;
 use super::Mono;
 use crate::datastructures::ir::hir::{Body, ExprKind};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::sigs::{FnSig, Typed};
 use crate::passes::resolver::Program;
 
 impl Mono<'_> {
@@ -82,6 +82,7 @@ impl Mono<'_> {
             for d in fresh {
                 scanned.insert(d);
                 named.extend(named_items(&self.typed, self.program, &self.typed.bodies[&d]));
+                named.extend(self.typed.fns.get(&d).map(FnSig::condition_calls).unwrap_or_default());
             }
         }
     }

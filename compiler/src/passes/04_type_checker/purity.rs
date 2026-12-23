@@ -5,6 +5,7 @@
 //! so a condition may also call a function without the attribute ([`Checker::pure_callee`]).
 
 use super::Checker;
+use super::conditions::{CondScope, PRECONDITION};
 use crate::datastructures::capabilities::{CapDecl, Capability, Caps};
 use crate::datastructures::ir::ast::{self, DeclModifier};
 use crate::datastructures::span::Span;
@@ -119,6 +120,20 @@ impl Checker<'_> {
             self.pure_uses.push(PureUse { callee: f, module: self.module, span });
         }
         inferable
+    }
+
+    /// Whether a precondition of the library may call the generic function `f`, which does not declare `@pure`, and
+    /// leave its purity to each instance: an instance whose call has side effects (a `Hash` of the key type that
+    /// prints) drops the precondition (`report::capabilities::purity::drop_impure_preconditions`), so that a `@pure` declaration does
+    /// not demand purity of what the program plugs in. The rules of the signature are those of [`Self::pure_callee`].
+    pub(super) fn pure_per_instance(&mut self, f: DefId, scope: &CondScope) -> bool {
+        let Some(sig) = self.fns.get(&f).cloned() else { return false };
+        let library = self.program.module(self.module).is_library();
+        library
+            && scope.what == PRECONDITION
+            && !sig.is_extern
+            && sig.receiver != Some(true)
+            && !sig.params.iter().any(|p| self.mutable_link_in(p.ty).is_some())
     }
 
     /// The first mutable link, mutable slice, mutable raw pointer or writable `sync` link stored in a value of type

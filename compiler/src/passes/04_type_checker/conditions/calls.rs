@@ -171,7 +171,7 @@ impl Checker<'_> {
             self.emit(d);
             return Err(Reported);
         };
-        self.check_cond_callee(f, &callee.name, span)?;
+        self.check_cond_callee(f, &callee.name, span, scope)?;
         let ret = self.fns[&f].ret;
         let mut terms = Vec::new();
         for (arg, p) in leading.into_iter().zip(self.param_tys(f)) {
@@ -250,8 +250,8 @@ impl Checker<'_> {
 
     /// Reports a callee that a condition cannot call: one that cannot be pure ([`Checker::pure_callee`]), has
     /// preconditions or may fail.
-    fn check_cond_callee(&mut self, f: DefId, name: &str, span: Span) -> Lowered<()> {
-        let pure = self.pure_callee(f, span);
+    fn check_cond_callee(&mut self, f: DefId, name: &str, span: Span, scope: &CondScope) -> Lowered<()> {
+        let pure = self.pure_callee(f, span) || self.pure_per_instance(f, scope);
         let Some(sig) = self.fns.get(&f) else {
             // an intrinsic such as a memory predicate: a test of the runtime state, not a value of its arguments
             let d = self

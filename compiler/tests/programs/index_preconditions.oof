@@ -1,0 +1,35 @@
+//@ panic: runtime check C0001 in at failed: the precondition `k < q.len()` of `Deque[u32]::index` does not hold
+//@ stderr: index_preconditions.oof:24:34
+//@ report: 2 checks (2 precondition)
+//@ report: calling `Deque[u32]::index`, whose precondition is `k < q.len()`, and the compiler cannot prove that it holds here
+//@ report: calling `Map[u32, u32]::index`, whose precondition is `m.contains(&k)`, and the compiler cannot prove that it holds here
+// Indexing a queue or a map is like indexing an array (D-2026-12-22l): `Deque.index` requires `i < this.len()` and
+// `Map.index` requires `this.contains(key)`. Where the caller shows the condition (the loop over `0..q.len()`, the
+// test `m.contains(&k)`), the call has no check, and neither has the implementation, which relies on its
+// precondition. An unguarded `q[k]` or `m[&k]` gets one reported precondition check at the call, which panics there.
+use std.io
+use std.collections::{ Deque, Map }
+
+u32 total(&Deque[u32] q) {
+    mut u32 s = 0
+    for i in 0..q.len() { s +|= q[i] }
+    s
+}
+
+u32 lookup(&Map[u32, u32] m, u32 k) {
+    if m.contains(&k) { return m[&k] }
+    0
+}
+
+u32 at(&Deque[u32] q, usize k) { q[k] }
+
+u32 raw(&Map[u32, u32] m, u32 k) { m[&k] }
+
+u8 main() {
+    mut Deque[u32] q = [1, 2]
+    q.push_front(5)
+    Map[u32, u32] m = [(1, 10)]
+    io::println(f"{total(&q)} {lookup(&m, 1)} {lookup(&m, 2)} {raw(&m, 1)} {at(&q, 0)} {at(&q, 2)}")
+    io::println(f"{at(&q, 3)}")
+    0
+}

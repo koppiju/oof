@@ -50,6 +50,7 @@ use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::conditions::CondExpr;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{PureUse, Typed};
 use crate::datastructures::types::ty::TyKind;
@@ -145,6 +146,26 @@ pub(crate) fn reasons(
 /// converted to a `@pure` function type.
 fn declares_pure(typed: &Typed, f: DefId) -> bool {
     typed.fns.get(&f).is_some_and(|s| s.caps.caps.contains(Capability::Pure))
+}
+
+/// Drops the preconditions of library functions that call a function with side effects in this program, from the
+/// signatures in `typed` (`pure`: the pure functions, [`Purity::pure`]); whether it dropped one. A precondition of the
+/// library may call a generic function without `@pure` (`Map.index`: `this.contains(key)`), whose purity depends on
+/// the type arguments (`Hash` of the key type); an instance where the call has side effects has no precondition, and
+/// MIR construction must run again: then no call checks it and the function's body does not rely on it.
+pub fn drop_impure_preconditions(program: &Program, typed: &mut Typed, pure: &FxHashSet<DefId>) -> bool {
+    let library = |f: DefId| program.module(program.def(f).module).is_library();
+    let impure = |c: &CondExpr| c.called_fns().iter().any(|g| !pure.contains(g));
+    let mut dropped = false;
+    for (_, sig) in typed.fns.iter_mut().filter(|(f, _)| library(**f)) {
+        for p in &mut sig.params {
+            if p.cond.as_ref().is_some_and(|c| impure(&c.expr)) {
+                p.cond = None;
+                dropped = true;
+            }
+        }
+    }
+    dropped
 }
 
 /// The check, with the summary of the functions that have side effects (themselves or through their callees).

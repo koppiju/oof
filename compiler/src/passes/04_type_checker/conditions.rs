@@ -76,6 +76,8 @@ pub(super) type Lowered<T> = Result<T, Reported>;
 
 /// The `what` of the scope of a postcondition (D214).
 const POSTCONDITION: &str = "a postcondition";
+/// What [`CondScope::what`] says in the preconditions of a function.
+pub(super) const PRECONDITION: &str = "a precondition";
 
 /// The `what` of the scope of a measure (`decreases e`).
 pub(super) const MEASURE: &str = "a measure";
@@ -175,7 +177,7 @@ impl Checker<'_> {
             names,
             fields: Vec::new(),
             globals: GlobalUse::Any,
-            what: "a precondition",
+            what: PRECONDITION,
             arithmetic: true,
             locals: None,
         }

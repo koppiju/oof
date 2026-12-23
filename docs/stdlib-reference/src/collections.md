@@ -63,7 +63,7 @@ entry into the gap; an open-addressing index over them is at most half full. The
 | `@implicit pub Self init([(K, V)] entries)` | The map with the entries `entries`; a list literal converts implicitly: `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. A later entry with the same key replaces an earlier one, as `insert` does. |
 | `pub usize .len()` | The number of entries. |
 | `pub u1 .is_empty()` | Whether the map has no entries. |
-| `pub u1 .contains(&K key)` | Whether the map has an entry for `key`. |
+| `pub u1 .contains(&K key)` | Whether the map has an entry for `key`. Pure where the key type's `Hash` and `Eq` are: the precondition of `m[&k]` calls it. |
 | `pub ?V mut.insert(K key, V value)` | Sets the value of `key` to `value` (both moved in) and returns the value it had, or `none` for a new key. The result must be used or dropped with `discard`. |
 | `pub ?V mut.remove(&K key)` | Removes the entry of `key` and returns its value, `none` if there was none. The last entry moves into the gap. |
 | `pub ?&V .get(&K key)` | A link to the value of `key`, or `none`. The map cannot be changed while the link is used. |
@@ -73,8 +73,8 @@ entry into the gap; an open-addressing index over them is at most half full. The
 | `pub ?V .get_copy(&K key)` | A copy of the value of `key`, or `none`. Needs `V: Copy`. |
 | `pub [V] .values()` | Copies of the values, in the order of the entries. Needs `V: Copy`. |
 | `pub [K] .keys()` | Copies of the keys, in the order of the entries. Needs `K: Copy`. |
-| `&V .index(&K key)` | `m[&k]` (`Index[&K, V]`): the value of `key`; panics if the map has no entry for it (`get` returns `none` there). |
-| `&mut V mut.index_mut(&K key)` | `m[&k] = v`, `m[&k] += 1`, `m[&k].push(x)` (`IndexMut[&K, V]`): changes the value of an existing entry; panics if there is none (`insert` adds entries). |
+| `&V .index(&K key: this.contains(key))` | `m[&k]` (`Index[&K, V]`): the value of `key`. The precondition is proven where the caller tested `m.contains(&k)`, and otherwise checked at the call and reported (*since 0.2.10, preview*, D-2026-12-22l): a panic there if the map has no entry for `key` (`get` returns `none` instead). For a key type whose `Hash` or `Eq` has side effects, `contains` is not pure and `m[&k]` has no precondition: no check at the call, a panic inside if the entry is missing. |
+| `&mut V mut.index_mut(&K key: this.contains(key))` | `m[&k] = v`, `m[&k] += 1`, `m[&k].push(x)` (`IndexMut[&K, V]`): changes the value of an existing entry, with the precondition of `index` (`insert` adds entries). |
 | `MapIter[K, V] .iter()` | An iterator over the entries `(&K, &V)` (`Iterable`): `for (k, v) in &m`. |
 | `MapIterMut[K, V] mut.iter_mut()` | An iterator over the entries with mutable values `(&K, &mut V)` (`IterableMut`): `for (k, v) in &mut m`. |
 | `MapDrain[K, V] into_iter(Self m)` | Consumes the map: an iterator over the entries `(K, V)` (`IntoIterator`): `for (k, v) in m`. |
@@ -115,7 +115,7 @@ time (amortized), and every element is an element of a growable array that an it
 |---|---|
 | `pub Self init()` | An empty queue: `Deque[i32]()`. |
 | `@implicit pub Self init([T] elements)` | The queue with the elements `elements`, the first in front; a list literal converts implicitly: `Deque[u8] q = [1, 2]`. |
-| `pub usize .len()` | The number of elements. |
+| `@pure pub usize .len()` | The number of elements. Conditions can call it (the precondition of `q[i]`). |
 | `pub u1 .is_empty()` | Whether the queue has no elements. |
 | `pub u0 mut.push_back(T x)` | Adds `x` at the back. |
 | `pub u0 mut.push_front(T x)` | Adds `x` at the front. |
@@ -125,8 +125,8 @@ time (amortized), and every element is an element of a growable array that an it
 | `pub ?T .get_copy(usize i)` | A copy of the element at position `i` from the front, `none` if `i` is not below `len()`. Needs `T: Copy`. |
 | `pub ?T .front_copy()` | A copy of the front element, `none` if the queue is empty. Needs `T: Copy`. |
 | `pub ?T .back_copy()` | A copy of the back element, `none` if the queue is empty. Needs `T: Copy`. |
-| `&T .index(usize i)` | `q[i]` (`Index[usize, T]`): the element at position `i` from the front; panics if `i` is not below `len()`. |
-| `&mut T mut.index_mut(usize i)` | `q[i] = x` (`IndexMut[usize, T]`): changes the element at position `i` from the front; panics if `i` is not below `len()`. |
+| `&T .index(usize i: i < this.len())` | `q[i]` (`Index[usize, T]`): the element at position `i` from the front. Like an index into an array, the precondition is proven where the caller shows it (`for i in 0..q.len()`), and otherwise checked at the call and reported (*since 0.2.10, preview*, D-2026-12-22l): a panic there if `i` is not below `len()`. |
+| `&mut T mut.index_mut(usize i: i < this.len())` | `q[i] = x` (`IndexMut[usize, T]`): changes the element at position `i` from the front, with the precondition of `index`. A loop that changes `q[i]` keeps the check: the call through `&mut q` may change the length, as far as the caller knows. |
 | `DequeIter[T] .iter()` | An iterator over links to the elements, front to back (`Iterable`): `for x in &q`. |
 | `DequeIterMut[T] mut.iter_mut()` | An iterator over mutable links to the elements, front to back (`IterableMut`): `for x in &mut q`. |
 | `DequeDrain[T] into_iter(Self q)` | Consumes the queue: an iterator over the elements, front to back (`IntoIterator`): `for x in q`. |

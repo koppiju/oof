@@ -63,6 +63,16 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   now with a note that it would be checked otherwise; a `@nopanic` function cannot contain such a check. Calls
   through function pointers with conditions are checked at the call as well. Postconditions, loop invariants, the
   conditions of variables and fields and `ensure` stay static.
+- Preconditions of trait implementations; `q[i]` and `m[&k]` like `a[i]` (D-2026-12-22l, *since 0.2.10, preview*):
+  an implementation of a trait member may state its own preconditions, also stronger ones than the trait's
+  (`u32 .pick(usize k: k < 3)`); every call names the implementation, in generic code once instantiated, and is
+  checked against them at the call. `Deque.index`/`index_mut` require `i < this.len()` and `Map.index`/`index_mut`
+  `this.contains(key)` (`Deque.len` is now `@pure`; `contains` is pure where the key's `Hash` and `Eq` are, and a key
+  type whose `Hash` has side effects keeps the old behaviour, without the precondition): `for i in 0..q.len() { s += q[i] }` and
+  `if m.contains(&k) { m[&k] }` have no checks, also none inside the implementations, and an unproven `q[k]` or
+  `m[&k]` has one reported precondition check at the call, which panics there. Fixed: a test of a method call on a
+  link (`if b.has(k)`) did not prove the same call in a precondition of a method called on it (`b.get(k)`), and the
+  `@pure` functions of the library that only a condition calls were left out of the program.
 - `oofc check-fn <file> <fn>` (D-2026-12-21k, *since 0.2.9, preview*): runs the tests whose `@test(sut = ..)`
   covers the function (`--reaching`: also those whose systems under test call it; `--no-tests`: none), then lists
   everything that can go wrong in the function and the functions it calls, in groups — what may panic (the checks that remain, allocations, the stack,
