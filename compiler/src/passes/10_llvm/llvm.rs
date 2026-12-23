@@ -40,6 +40,7 @@ mod module;
 
 use crate::datastructures::ir::mir;
 use crate::datastructures::layout::{MirrorPlan, OwnershipPlan, RootHeaders};
+use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::codegen::{self, CFunction, CProgram, Cx, Diagnostics};
@@ -47,7 +48,7 @@ use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items;
 
-use self::bridge::{Bridge, BridgeCode};
+use self::bridge::{Bridge, BridgeCode, BridgeParts};
 use self::debug::DebugInfo;
 use self::layout::Layouts;
 use self::module::Module;
@@ -94,6 +95,16 @@ impl LlvmProgram {
         self.bridge.len()
     }
 
+    /// The whole program as text, for looking into it: the C parts (in one unit, after their header), the bridge and
+    /// the IR.
+    pub fn text(&self) -> String {
+        let c = self.c.without_bodies(1);
+        let mut out: String = c.header.into_iter().chain(c.units).collect();
+        out.push_str(&self.bridge.source(BridgeParts::All));
+        out.extend(self.modules(1));
+        out
+    }
+
     /// The IR in `count` modules ([`Module::parts`]), compiled at the same time; one module if it has debug
     /// information, whose metadata is numbered over the whole module.
     pub fn modules(&self, count: usize) -> Vec<String> {
@@ -117,8 +128,36 @@ pub fn emit_program(
     diagnostics: Diagnostics,
     debug_info: bool,
 ) -> Result<LlvmProgram, Unsupported> {
+    emit(program, typed, bodies, (ownership, headers, mirrors), diagnostics, &[], debug_info)
+}
+
+/// The program of a probe executable (the test runs of preconditions, `passes::report::probe`): the program with the
+/// C `main` of the probe runner instead of its own, which runs the functions `probes` (by their index) for the
+/// inputs on its command line. Every probe is a function of the program with a body and integer parameters only.
+pub fn emit_probe_program(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, mir::Body>,
+    plans: (&OwnershipPlan, &RootHeaders, &MirrorPlan),
+    stack: &StackPlan,
+    probes: &[DefId],
+) -> Result<LlvmProgram, Unsupported> {
+    let diagnostics = Diagnostics { stack, error_traces: false };
+    emit(program, typed, bodies, plans, diagnostics, probes, false)
+}
+
+/// The program with the entry of `probes` if there are any ([`emit_probe_program`]).
+fn emit(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, mir::Body>,
+    plans: (&OwnershipPlan, &RootHeaders, &MirrorPlan),
+    diagnostics: Diagnostics,
+    probes: &[DefId],
+    debug_info: bool,
+) -> Result<LlvmProgram, Unsupported> {
     let generate = |cx: &mut Cx, functions: &[CFunction]| generate(cx, functions, debug_info);
-    let (c, generated) = codegen::emit_program_with(program, typed, bodies, ownership, headers, mirrors, diagnostics, generate);
+    let (c, generated) = codegen::emit_program_with(program, typed, bodies, plans, diagnostics, probes, generate);
     let (module, debug, bridge) = generated?;
     Ok(LlvmProgram { c, module, debug, bridge })
 }

@@ -365,17 +365,16 @@ fn cat_copies_standard_input_and_files() {
     assert_eq!(out.status.code(), Some(1));
 }
 
-/// The C code that `exe`'s build generated (with `main`) and, by the LLVM backend, the IR of its functions.
+/// The C parts that `exe`'s build generated (with `main`) and the IR of its functions.
 fn generated_code(exe: &Path) -> (String, String) {
     let dir = exe.with_extension("c.d");
     let c = std::fs::read_to_string(dir.join(exe.file_name().unwrap()).with_extension("c")).unwrap();
-    (c, std::fs::read_to_string(dir.join("oof_program.ll")).unwrap_or_default())
+    (c, std::fs::read_to_string(dir.join("oof_program.ll")).unwrap())
 }
 
-/// Whether the code of the function `name` (its path) is generated: as C by the C backend (marked `/* name */`) or
-/// as IR by the LLVM backend (marked `; name`).
-fn emits((c, ir): &(String, String), name: &str) -> bool {
-    c.contains(&format!("/* {name} */")) || ir.lines().any(|l| l.strip_prefix("; ") == Some(name))
+/// Whether the code of the function `name` (its path) is generated (the IR marks it `; name`).
+fn emits((_, ir): &(String, String), name: &str) -> bool {
+    ir.lines().any(|l| l.strip_prefix("; ") == Some(name))
 }
 
 #[test]

@@ -2,7 +2,6 @@ mod common;
 
 use std::path::Path;
 
-
 /// An unknown command, or a command without its file, is a usage error: the synopsis is printed and the exit code
 /// is 2.
 #[test]
@@ -973,11 +972,11 @@ fn the_report_and_the_invariant_trace_are_the_same_in_every_run() {
     }
 }
 
-/// Builds `concurrency_tls_globals.oof` into `exe` with the backend `backend` in `units` units (`OOFC_C_UNITS`) and
-/// runs it; asserts that it prints what it should and returns the compiler's stderr.
-fn build_tls_program_in_units(exe: &Path, backend: &str, units: &str) -> String {
+/// Builds `concurrency_tls_globals.oof` into `exe` in `units` C units and IR modules (`OOFC_C_UNITS`) and runs it;
+/// asserts that it prints what it should and returns the compiler's stderr.
+fn build_tls_program_in_units(exe: &Path, units: &str) -> String {
     let built = common::command(env!("CARGO_BIN_EXE_oofc"))
-        .args(["build", "tests/programs/concurrency_tls_globals.oof", backend, "-o"])
+        .args(["build", "tests/programs/concurrency_tls_globals.oof", "-o"])
         .arg(exe)
         .env("OOFC_C_UNITS", units)
         .output()
@@ -987,48 +986,29 @@ fn build_tls_program_in_units(exe: &Path, backend: &str, units: &str) -> String 
     let run = common::command(exe).output().expect("the program runs");
     assert!(run.status.success());
     let expected = std::fs::read_to_string("tests/programs/concurrency_tls_globals.stdout").unwrap();
-    assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{backend}, {units} units");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{units} units");
     stderr
 }
 
-/// The C code of a large program is split into units that are compiled at the same time (`OOFC_C_UNITS` forces a
-/// number): they share a header, the program runs as in one unit (globals, `@tls` globals, contexts, strings), and
-/// the stack bounds stay proven over the call graph of all units. A build with fewer units removes the old ones.
-/// (The C backend: with the LLVM backend, the function bodies are not C.)
+/// A large program is split into C units and IR modules that are compiled at the same time (`OOFC_C_UNITS` forces a
+/// number): the C units share a header, every module declares the functions of the others and links the bridge
+/// functions it calls as internal copies, the entry points of the bridge are compiled on their own, the program runs
+/// as in one unit (globals, `@tls` globals, contexts, strings), and the stack bounds stay proven over the call graph
+/// of all parts. A build with fewer parts removes the old ones.
 #[test]
-fn the_c_code_may_be_split_into_units() {
-    let dir = common::target_tmp().join("cli-c-units");
-    let _ = std::fs::remove_dir_all(&dir);
-    let exe = dir.join("tls");
-    let c_dir = dir.join("tls.c.d");
-    let stderr = build_tls_program_in_units(&exe, "--backend=c", "3");
-    for file in ["oof_program.h", "tls.c", "tls.1.c", "tls.2.c"] {
-        assert!(c_dir.join(file).exists(), "{file} in the build directory");
-    }
-    assert!(stderr.contains("stack: proven"), "{stderr}");
-    build_tls_program_in_units(&exe, "--backend=c", "1");
-    assert!(!c_dir.join("oof_program.h").exists() && !c_dir.join("tls.1.c").exists(), "no stale units");
-    let c = std::fs::read_to_string(c_dir.join("tls.c")).unwrap();
-    assert!(c.contains("#define OOF_INTERNAL static"), "one unit links the program internally");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// The IR of the LLVM backend is split into modules like the C code into units (`OOFC_C_UNITS`): every module
-/// declares the functions of the others and links the bridge functions it calls as internal copies, the entry points
-/// of the bridge are compiled on their own, the program runs as in one module, and the stack bounds stay proven. A build with fewer modules removes the old ones.
-#[test]
-fn the_ir_may_be_split_into_modules() {
-    let dir = common::target_tmp().join("cli-ir-modules");
+fn the_program_may_be_split_into_units_and_modules() {
+    let dir = common::target_tmp().join("cli-units");
     let _ = std::fs::remove_dir_all(&dir);
     let exe = dir.join("tls");
     let build_dir = dir.join("tls.c.d");
-    let stderr = build_tls_program_in_units(&exe, "--backend=llvm", "3");
-    for file in ["oof_program.ll", "oof_program.1.ll", "oof_program.2.ll", "oof_entries.o"] {
+    let stderr = build_tls_program_in_units(&exe, "3");
+    let parts = ["oof_program.h", "tls.c", "tls.1.c", "tls.2.c", "oof_program.ll", "oof_program.1.ll", "oof_program.2.ll", "oof_entries.o"];
+    for file in parts {
         assert!(build_dir.join(file).exists(), "{file} in the build directory");
     }
     assert!(stderr.contains("stack: proven"), "{stderr}");
-    build_tls_program_in_units(&exe, "--backend=llvm", "1");
-    for file in ["oof_program.1.ll", "oof_program_ll.1.o", "oof_entries.o"] {
+    build_tls_program_in_units(&exe, "1");
+    for file in ["tls.1.c", "tls.1.o", "oof_program.1.ll", "oof_program_ll.1.o", "oof_entries.o"] {
         assert!(!build_dir.join(file).exists(), "no stale {file}");
     }
     assert!(build_dir.join("oof_program_ll.o").exists());
@@ -1091,7 +1071,7 @@ fn public_library_functions_with_inferred_error_sets_are_linted() {
     assert!(stderr.contains("its errors are `[char]`"), "{stderr}");
 }
 
-/// `--link-lib <name>` links a native library into the executable, with both backends (here zlib, whose `crc32`
+/// `--link-lib <name>` links a native library into the executable (here zlib, whose `crc32`
 /// the program declares as an extern function); a library the linker does not find is an error that names it and
 /// the system package to install.
 #[test]
@@ -1103,12 +1083,10 @@ fn native_libraries_are_given_with_link_lib() {
                 u8 main() {\n    text := \"hello\"\n    io::println(f\"{unsafe crc32(0, (text as #char) as #u8, 5)}\")\n    0\n}\n";
     std::fs::write(dir.join("main.oof"), main).unwrap();
     let oofc = |args: &[&str]| common::command(env!("CARGO_BIN_EXE_oofc")).args(args).current_dir(&dir).output().unwrap();
-    for backend in ["--backend=c", "--backend=llvm"] {
-        let out = oofc(&["build", "main.oof", "-o", "crc", backend, "--link-lib", "z", "--link-search=/usr/lib"]);
-        assert!(out.status.success(), "{backend}: {}", String::from_utf8_lossy(&out.stderr));
-        let run = common::command(dir.join("crc")).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&run.stdout), "907060870\n", "{backend}");
-    }
+    let out = oofc(&["build", "main.oof", "-o", "crc", "--link-lib", "z", "--link-search=/usr/lib"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let run = common::command(dir.join("crc")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "907060870\n");
     let out = oofc(&["build", "main.oof", "-o", "crc", "--link-lib=z", "--link-lib", "oof_no_such_library"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");

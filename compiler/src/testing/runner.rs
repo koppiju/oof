@@ -1,5 +1,5 @@
 //! Running inputs in a runner executable: a probe executable (the program's C code with the `main` of the probe
-//! runner, `codegen::emit_probe_c`, built in a temporary directory that is removed again) or a program built for
+//! runner, `llvm::emit_probe_program`, built in a temporary directory that is removed again) or a program built for
 //! testing, whose `main` hands the cases of its parameterized tests to the same runner (`runtime/oofrt_probe_posix.c`).
 //! The runner writes one record per input that ran; it starts no input once its budget is spent, and is killed if it
 //! overruns the budget by more than [`GRACE`].
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::passes::codegen;
+use crate::passes::llvm::{self, LlvmProgram};
 use crate::utils::core_dumps::no_core_dump;
 
 /// How long the runner may overrun its budget before it is killed (the last run is stopped by its own timer).
@@ -42,14 +42,14 @@ pub(crate) struct Executable {
 }
 
 impl Executable {
-    /// Builds the C code `c_source` (from `codegen::emit_probe_c`) with the C compiler `flags` into a new temporary
-    /// directory.
-    pub fn build(c_source: &str, flags: &[&str]) -> Result<Executable, String> {
+    /// Builds the probe executable `program` (from `llvm::emit_probe_program`) with the C compiler `flags` into a new
+    /// temporary directory.
+    pub fn build(program: &LlvmProgram, flags: &[&str]) -> Result<Executable, String> {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let dir = std::env::temp_dir().join(format!("oofc-probe-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let executable = Executable { exe: dir.join("probe"), temp_dir: Some(dir), tests: false };
-        codegen::build_executable_with(c_source, &executable.exe, flags)?;
+        llvm::build::build_executable(program, &executable.exe, flags)?;
         Ok(executable)
     }
 

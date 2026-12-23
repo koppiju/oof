@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
 use oof::datastructures::layout::{Metadata, MirrorTier};
-use oof::driver::{Backend, compile, Options};
+use oof::driver::{compile, Options};
 use oof::passes::report;
 
 #[derive(Debug, Default)]
@@ -150,40 +150,27 @@ fn build_and_run(path: &Path, exe: &Path, options: Options, stdin: &str) -> Resu
     run_exe(exe, stdin)
 }
 
-/// How a run of the programs builds them: the lowering of the ownership checks, where the metadata lives, the use of
-/// mirrors and the code generator.
+/// How a run of the programs builds them: the lowering of the ownership checks, where the metadata lives and the use
+/// of mirrors.
 #[derive(Debug, Clone, Copy)]
 struct Lowering {
     repr: OwnershipRepr,
     metadata: Metadata,
     mirrors: MirrorTier,
-    backend: Backend,
 }
-
-impl Lowering {
-    /// The default lowering with the ownership representation `repr`, the metadata `metadata` and the mirror tier
-    /// `mirrors`, built by the C backend.
-    fn c(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) -> Lowering {
-        Lowering { repr, metadata, mirrors, backend: Backend::C }
-    }
-}
-
-/// The start of the error of a program that the LLVM backend does not compile yet.
-const LLVM_UNSUPPORTED: &str = "not yet supported by the LLVM backend";
 
 fn run_program(path: &Path, lowering: Lowering) -> Result<(), String> {
-    let Lowering { repr, metadata, mirrors, backend } = lowering;
+    let Lowering { repr, metadata, mirrors } = lowering;
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
     let out_dir = common::target_tmp()
-        .join(format!("programs-{repr:?}-{metadata:?}-{mirrors:?}-{backend:?}"));
+        .join(format!("programs-{repr:?}-{metadata:?}-{mirrors:?}"));
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let exe = out_dir.join(&name);
     let mode = if d.hbc_full { HbcMode::Full } else { HbcMode::Optimized };
 
     let base = Options {
-        backend,
         ownership_repr: repr,
         metadata,
         mirror_tier: mirrors,
@@ -280,10 +267,12 @@ fn check_warnings(expected: &[String], warnings: &[String]) -> Result<(), String
     }
 }
 
-/// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation,
-/// location of the metadata and use of mirrors.
+/// Builds and runs every program of `tests/programs` (checked against its directives: output, exit status, panic
+/// text, report, and the differential run with full instrumentation) with the ownership checks lowered as `repr`
+/// says, the metadata at `metadata` and the mirror tier `mirrors`. The programs run on a few threads: each build
+/// waits for clang. `OOF_PROGRAM` selects the programs whose name contains it.
 fn run_all(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) {
-    let lowering = Lowering::c(repr, metadata, mirrors);
+    let lowering = Lowering { repr, metadata, mirrors };
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .expect("tests/programs")
@@ -292,20 +281,23 @@ fn run_all(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) {
         .collect();
     files.sort();
     let filter = std::env::var("OOF_PROGRAM").ok();
-    let mut failures = Vec::new();
-    let mut passed = 0;
-    for f in &files {
-        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
-        if filter.as_ref().is_some_and(|flt| !name.contains(flt.as_str())) {
-            continue;
-        }
-        match run_program(f, lowering) {
-            Ok(()) => passed += 1,
-            Err(e) => failures.push(format!("{name}: {e}")),
-        }
-    }
+    files.retain(|f| filter.as_ref().is_none_or(|flt| f.file_stem().unwrap().to_string_lossy().contains(flt.as_str())));
+    let results: Vec<(String, Result<(), String>)> = std::thread::scope(|scope| {
+        let chunks: Vec<&[PathBuf]> = files.chunks(files.len().div_ceil(4).max(1)).collect();
+        let workers: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let name = |f: &PathBuf| f.file_stem().unwrap().to_string_lossy().into_owned();
+                    chunk.iter().map(|f| (name(f), run_program(f, lowering))).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().expect("a worker")).collect()
+    });
+    let failures: Vec<String> = results.iter().filter_map(|(name, r)| r.as_ref().err().map(|e| format!("{name}: {e}"))).collect();
     let lowering = format!("{repr:?} representation, {metadata:?} metadata, mirror tier {mirrors:?}");
-    eprintln!("{passed} programs passed, {} failed ({lowering})", failures.len());
+    eprintln!("{} programs passed, {} failed ({lowering})", results.len() - failures.len(), failures.len());
     if !failures.is_empty() {
         panic!("{} program(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
     }
@@ -341,95 +333,6 @@ fn programs_interleaved_repr() {
     run_all(OwnershipRepr::Interleaved, Metadata::Table, MirrorTier::default());
 }
 
-/// The programs the LLVM backend does not compile yet (`tests/programs/llvm_skipped.txt`).
-const LLVM_SKIPPED: &str = "tests/programs/llvm_skipped.txt";
-
-/// Every program with the LLVM backend (D72), checked like with the C backend (its directives: output, exit status,
-/// panic text, report, and the differential run with full instrumentation): both backends satisfy the same
-/// expectations. A program with a construct the backend does not translate yet must be listed in
-/// [`LLVM_SKIPPED`], and a listed program must not compile: the list only shrinks. `OOF_LLVM_SKIPPED=update`
-/// rewrites the list. Skipped if clang cannot be run.
-#[test]
-fn programs_llvm() {
-    if common::command("clang").arg("--version").output().is_err() {
-        eprintln!("skipping: clang cannot be run");
-        return;
-    }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let listed: Vec<String> = std::fs::read_to_string(root.join(LLVM_SKIPPED))
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(String::from)
-        .collect();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("tests/programs"))
-        .expect("tests/programs")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "oof"))
-        .collect();
-    files.sort();
-    let filter = std::env::var("OOF_PROGRAM").ok();
-    files.retain(|f| filter.as_ref().is_none_or(|flt| f.file_stem().unwrap().to_string_lossy().contains(flt.as_str())));
-    let lowering = Lowering { backend: Backend::Llvm, ..Lowering::c(OwnershipRepr::Parent, Metadata::Table, MirrorTier::default()) };
-    // the programs run on a few threads: each build waits for clang and the C compiler
-    let results: Vec<(String, Result<(), String>)> = std::thread::scope(|scope| {
-        let chunks: Vec<&[PathBuf]> = files.chunks(files.len().div_ceil(4).max(1)).collect();
-        let workers: Vec<_> = chunks
-            .into_iter()
-            .map(|chunk| {
-                scope.spawn(move || {
-                    let name = |f: &PathBuf| f.file_stem().unwrap().to_string_lossy().into_owned();
-                    chunk.iter().map(|f| (name(f), run_program(f, lowering))).collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        workers.into_iter().flat_map(|w| w.join().expect("a worker")).collect()
-    });
-    let unsupported: Vec<&String> =
-        results.iter().filter(|(_, r)| r.as_ref().is_err_and(|e| e.contains(LLVM_UNSUPPORTED))).map(|(n, _)| n).collect();
-    if std::env::var("OOF_LLVM_SKIPPED").as_deref() == Ok("update") && filter.is_none() {
-        let mut text = String::from(
-            "# The programs the LLVM backend does not compile yet (`programs_llvm` in tests/programs.rs), with the\n\
-             # construct it names; regenerate with `OOF_LLVM_SKIPPED=update cargo test --test programs programs_llvm`.\n",
-        );
-        for (name, result) in &results {
-            if let Err(e) = result
-                && unsupported.contains(&name)
-            {
-                let what = e.split(LLVM_UNSUPPORTED).nth(1).and_then(|w| w.split(" (in").next()).unwrap_or_default();
-                text.push_str(&format!("{name}\n# {}\n", what.trim_start_matches(": ")));
-            }
-        }
-        std::fs::write(root.join(LLVM_SKIPPED), text).expect("write the list of skipped programs");
-    }
-    let mut failures = Vec::new();
-    for (name, result) in &results {
-        let skipped = listed.contains(name);
-        match result {
-            Ok(()) if skipped => failures.push(format!("{name}: compiles with the LLVM backend, remove it from {LLVM_SKIPPED}")),
-            Err(e) if e.contains(LLVM_UNSUPPORTED) && !skipped => {
-                failures.push(format!("{name}: not listed in {LLVM_SKIPPED}:\n{e}"))
-            }
-            Err(e) if !e.contains(LLVM_UNSUPPORTED) => failures.push(format!("{name}: {e}")),
-            _ => {}
-        }
-    }
-    // the programs that compile with the C backend (the others are rejected before code generation)
-    let compiles = |f: &PathBuf| directives(&std::fs::read_to_string(f).unwrap_or_default()).compile_fail.is_none();
-    let runnable: Vec<String> = files.iter().filter(|f| compiles(f)).map(|f| f.file_stem().unwrap().to_string_lossy().into_owned()).collect();
-    let passed = results.iter().filter(|(n, r)| r.is_ok() && runnable.contains(n)).count();
-    eprintln!(
-        "LLVM backend: {passed} of {} compiling programs passed, {} not supported yet ({} programs in all)",
-        runnable.len(),
-        unsupported.len(),
-        results.len()
-    );
-    if !failures.is_empty() {
-        panic!("{} program(s) failed with the LLVM backend:\n\n{}", failures.len(), failures.join("\n\n"));
-    }
-}
-
 /// The programs to run (`//@ run`) whose source satisfies `select`, sorted.
 fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
@@ -446,8 +349,8 @@ fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
     files
 }
 
-/// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`, with the further
-/// arguments `build_args` and the environment `build_env` of the compiler, e.g. `--backend=c` and `CC`) in both modes of hybrid borrow checking (only in the one its `//@ hbc`
+/// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`, with the environment
+/// `build_env` of the compiler, e.g. `CC`) in both modes of hybrid borrow checking (only in the one its `//@ hbc`
 /// directive names, if any) and runs it in the environment `run_env`. Returns the runs that fail otherwise than their
 /// `//@ panic` / `//@ exit` directives expect or whose stderr mentions `sanitizer`, or `None` if the C compiler cannot
 /// build with the sanitizer.
@@ -455,7 +358,6 @@ fn sanitized_failures(
     files: &[PathBuf],
     cflags: &str,
     sanitizer: &str,
-    build_args: &[&str],
     build_env: &[(&str, &str)],
     run_env: &[(&str, &str)],
 ) -> Option<Vec<String>> {
@@ -480,7 +382,6 @@ fn sanitized_failures(
                 .arg("-o")
                 .arg(&exe)
                 .arg(format!("--hbc={mode}"))
-                .args(build_args)
                 .args(d.no_atomic_locks.then_some("--no-atomic-locks"))
                 .args(d.no_object_invariants.then_some("--no-object-invariants"))
                 .output()
@@ -513,18 +414,18 @@ fn sanitized_failures(
 fn concurrent_programs_are_race_free() {
     let concurrent = |src: &str| src.split(|c: char| !c.is_alphanumeric()).any(|w| w == "sync" || w == "spawn");
     let files = run_programs_where(|_, src| concurrent(src));
-    if let Some(failures) = sanitized_failures(&files, "-fsanitize=thread -g", "ThreadSanitizer", &[], &[], &[]) {
+    if let Some(failures) = sanitized_failures(&files, "-fsanitize=thread -g", "ThreadSanitizer", &[], &[]) {
         assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));
     }
 }
 
 /// The routine ThreadSanitizer run (D-2026-12-21g): every `//@ run` program that starts threads or takes locks — the
 /// `concurrency_*` programs and every program mentioning `sync`, `spawn`, `context`, `lock`, `thread` or a task —
-/// built with the C backend by clang with `-fsanitize=thread` in both modes of hybrid borrow checking, runs without a report. The
-/// runtime does not check the lock discipline of `sync` storage (the compiler enforces it statically), so this run
-/// is the dynamic oracle for it and for the runtime's own synchronization. Slow, hence ignored by `cargo test`; run
-/// it with `cargo test --release --test programs -- --ignored tsan` (needs clang; `OOF_TSAN_CC` names another C
-/// compiler). The reports go to the standard error stream of each run, which is checked; the runs work in
+/// built with `-fsanitize=thread` and linked by clang in both modes of hybrid borrow checking, runs without a
+/// report. The runtime does not check the lock discipline of `sync` storage (the compiler enforces it statically), so
+/// this run is the dynamic oracle for it and for the runtime's own synchronization. Slow, hence ignored by `cargo
+/// test`; run it with `cargo test --release --test programs -- --ignored tsan` (`OOF_TSAN_CC` names another linker
+/// than clang). The reports go to the standard error stream of each run, which is checked; the runs work in
 /// directories under `TMPDIR`.
 #[test]
 #[ignore = "slow: the routine ThreadSanitizer run, see the compiler reference (Testing)"]
@@ -538,7 +439,7 @@ fn tsan_concurrent_programs_with_clang() {
     // a report fails the run itself as well (exit status 66), also in programs that are expected to panic
     let run_env = [("TSAN_OPTIONS", "halt_on_error=1 second_deadlock_stack=1")];
     let (flags, sanitizer) = ("-fsanitize=thread -g", "ThreadSanitizer");
-    let failures = sanitized_failures(&files, flags, sanitizer, &["--backend=c"], &[("CC", &cc)], &run_env)
+    let failures = sanitized_failures(&files, flags, sanitizer, &[("CC", &cc)], &run_env)
         .unwrap_or_else(|| panic!("`{cc}` cannot build with ThreadSanitizer"));
     eprintln!("ThreadSanitizer ({cc}): {} programs, {} failing runs", files.len(), failures.len());
     assert!(failures.is_empty(), "data races or failures:\n{}", failures.join("\n"));
@@ -569,7 +470,7 @@ fn optional_operators_are_leak_free() {
 /// asserts that they run without reports. Does nothing if the C compiler cannot build with AddressSanitizer.
 fn assert_leak_free(files: &[PathBuf]) {
     let env = [("ASAN_OPTIONS", if cfg!(target_os = "macos") { "" } else { "detect_leaks=1" })];
-    if let Some(failures) = sanitized_failures(files, "-fsanitize=address -g", "Sanitizer", &[], &[], &env) {
+    if let Some(failures) = sanitized_failures(files, "-fsanitize=address -g", "Sanitizer", &[], &env) {
         assert!(failures.is_empty(), "leaks or failures:\n{}", failures.join("\n"));
     }
 }
@@ -584,7 +485,7 @@ fn raw_memory_programs_are_asan_clean() {
     let files = run_programs_where(|_, src| src.contains("malloc(") || src.contains("use cix.mem"));
     // leak detection is off: programs may keep raw blocks on purpose (macOS has no LeakSanitizer anyway)
     let env = [("ASAN_OPTIONS", "detect_leaks=0")];
-    if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "AddressSanitizer", &[], &[], &env) {
+    if let Some(failures) = sanitized_failures(&files, "-fsanitize=address -g", "AddressSanitizer", &[], &env) {
         assert!(failures.is_empty(), "memory errors or failures:\n{}", failures.join("\n"));
     }
 }

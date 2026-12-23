@@ -7,8 +7,7 @@
 //! root types ([`RootHeaders`]) and the lowering of the ownership checks ([`OwnershipPlan`]).
 //!
 //! **Output:** the C code in parts ([`emit_program`], [`CProgram`]), which a build turns into one or several
-//! translation units ([`CProgram::sources`]), or the C source of one unit ([`emit_c`]); [`build_executable`] compiles
-//! it with the system C compiler.
+//! translation units ([`CProgram::sources`]); [`build_with_stack_bounds`] compiles it with clang and links it.
 //!
 //! Representation of oof values in C:
 //!
@@ -105,10 +104,7 @@ use crate::passes::mir_build::{TyCx, viewed_globals};
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 
-pub use self::c_compiler::{
-    Foreign, ForeignBuild, OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_foreign,
-    build_with_stack_bounds,
-};
+pub use self::c_compiler::{Foreign, ForeignBuild, build_with_foreign, build_with_stack_bounds};
 pub(crate) use self::body::c_spec;
 pub(crate) use self::destruction::{Phase, avail_bit};
 pub(crate) use self::link_repr::EMPTY_BUFFER;
@@ -120,20 +116,6 @@ pub(crate) use self::units::partition;
 pub(crate) use self::units::CFunction;
 use self::units::DataDef;
 
-/// Generates one C11 translation unit for the program, with the ownership checks lowered as `ownership` says,
-/// the heap roots laid out as `headers` says and the back links of `mirrors` found through their mirrors.
-pub fn emit_c(
-    program: &Program,
-    typed: &Typed,
-    bodies: &FxHashMap<DefId, mir::Body>,
-    ownership: &OwnershipPlan,
-    headers: &RootHeaders,
-    mirrors: &MirrorPlan,
-) -> String {
-    let diagnostics = Diagnostics { stack: &StackPlan::default(), error_traces: false };
-    emit_program(program, typed, bodies, ownership, headers, mirrors, diagnostics).single_unit()
-}
-
 /// What the generated code adds to the program for diagnosing failures at run time.
 #[derive(Debug, Clone, Copy)]
 pub struct Diagnostics<'s> {
@@ -143,8 +125,9 @@ pub struct Diagnostics<'s> {
     pub error_traces: bool,
 }
 
-/// The C code of the program in parts, to be put into one or several translation units ([`CProgram::sources`]); like
-/// [`emit_c`], with the stack checks and the error traces `diagnostics` asks for.
+/// The C code of the program in parts, to be put into one or several translation units ([`CProgram::sources`]), with
+/// the ownership checks lowered as `ownership` says, the heap roots laid out as `headers` says, the back links of
+/// `mirrors` found through their mirrors, and the stack checks and the error traces `diagnostics` asks for.
 pub fn emit_program(
     program: &Program,
     typed: &Typed,
@@ -154,45 +137,29 @@ pub fn emit_program(
     mirrors: &MirrorPlan,
     diagnostics: Diagnostics,
 ) -> CProgram {
-    emit_program_with(program, typed, bodies, ownership, headers, mirrors, diagnostics, |_, _| ()).0
+    emit_program_with(program, typed, bodies, (ownership, headers, mirrors), diagnostics, &[], |_, _| ()).0
 }
 
 /// Like [`emit_program`], where another code generator (`passes::llvm`) translates the bodies as well: `backend` runs
 /// on the context after the C code of all functions has been generated (it is given them), before the C program is
-/// assembled, so that the glue, data and type definitions it requests become part of it.
-#[allow(clippy::too_many_arguments)]
+/// assembled, so that the glue, data and type definitions it requests become part of it. With `probes`, the entry is
+/// the C `main` of the test runs of preconditions instead of the program's own, which runs the functions `probes`
+/// (by their index) for the inputs on its command line (`probe_main.rs`; every probe is a function of the program
+/// with a body and integer parameters only).
 pub(crate) fn emit_program_with<'a, R>(
     program: &'a Program,
     typed: &'a Typed,
     bodies: &'a FxHashMap<DefId, mir::Body>,
-    ownership: &'a OwnershipPlan,
-    headers: &'a RootHeaders,
-    mirrors: &'a MirrorPlan,
+    plans: (&'a OwnershipPlan, &'a RootHeaders, &'a MirrorPlan),
     diagnostics: Diagnostics,
+    probes: &[DefId],
     backend: impl FnOnce(&mut Cx<'a>, &[CFunction]) -> R,
 ) -> (CProgram, R) {
-    let mut cx = Cx::prepared(program, typed, bodies, (ownership, headers, mirrors), diagnostics);
-    let generated = cx.generate();
-    let result = backend(&mut cx, &generated.functions);
-    (cx.assemble(generated), result)
-}
-
-/// The C code (one unit) of a probe executable: the program with the C `main` of the test runs of preconditions
-/// instead of its own, which runs the functions `probes` (by their index) for the inputs on its command line
-/// (`probe_main.rs`). Every probe is a function of the program with a body and integer parameters only.
-pub fn emit_probe_c(
-    program: &Program,
-    typed: &Typed,
-    bodies: &FxHashMap<DefId, mir::Body>,
-    plans: (&OwnershipPlan, &RootHeaders, &MirrorPlan),
-    stack: &StackPlan,
-    probes: &[DefId],
-) -> String {
-    let diagnostics = Diagnostics { stack, error_traces: false };
     let mut cx = Cx::prepared(program, typed, bodies, plans, diagnostics);
     cx.probes = probes.to_vec();
     let generated = cx.generate();
-    cx.assemble(generated).single_unit()
+    let result = backend(&mut cx, &generated.functions);
+    (cx.assemble(generated), result)
 }
 
 /// Whether `body` converts a link to a raw pointer whose target it records (`RtOpKind::Expose`).

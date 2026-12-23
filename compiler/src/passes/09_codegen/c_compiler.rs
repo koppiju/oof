@@ -16,11 +16,11 @@ use crate::datastructures::stack::StackUse;
 use crate::utils::timing;
 
 /// Source of the runtime, copied next to the generated C file.
-pub const OOFRT_H: &str = include_str!("../../runtime/oofrt.h");
+const OOFRT_H: &str = include_str!("../../runtime/oofrt.h");
 /// The part of the runtime's header for metadata kept in a table (included by `oofrt.h`).
 pub const OOFRT_TABLE_H: &str = include_str!("../../runtime/oofrt_table.h");
 /// Source of the runtime's C implementation.
-pub const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
+const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
 /// Source of the part of the SAL port `posix` the runtime stands on (heap, panic output, threads, waiting), included
 /// by `oofrt.c`.
 pub const OOFRT_PORT_C: &str = include_str!("../../runtime/oofrt_port_posix.c");
@@ -42,23 +42,11 @@ const SAL_NET_HELPER_PREFIX: &str = "oofsal_net_";
 /// The entry of the probe runner: [`OOFRT_PROBE_C`] is compiled only into the programs whose `main` calls it.
 pub(super) const PROBE_MAIN: &str = "oofrt_probe_main";
 
-/// Writes the C source (one unit) and the runtime into a directory next to `out_path` (`<out>.c.d`) and compiles
-/// them into the executable `out_path` with `$CC` (default `cc`).
-pub fn build_executable(c_source: &str, out_path: &Path) -> Result<(), String> {
-    build_executable_with(c_source, out_path, &[])
-}
-
-/// Like [`build_executable`], with additional compiler flags (e.g. `-fsanitize=address`).
-pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&str]) -> Result<(), String> {
-    let sources = CSources::single(c_source.to_string());
-    build_with_stack_bounds(&sources, out_path, extra_flags, &NativeLibs::default(), &Symbols::default()).map(|_| ())
-}
-
-/// Like [`build_executable_with`], for the program's C code in the units `sources` (compiled at the same time: the
-/// directory holds `<out>.c` for unit 0, `<out>.<k>.c` for unit `k` and [`HEADER_FILE`] if there are several); also
-/// links the native libraries `native` after the program's objects; also computes the stack bounds of the program
-/// with the functions `symbols`
-/// ([`stack_usage::analyze`]) and links them into the executable, where the runtime sizes the stacks of the contexts
+/// Builds the executable `out_path` from the program's C code in the units `sources`, compiled at the same time in a
+/// directory next to `out_path` (`<out>.c.d`: `<out>.c` for unit 0, `<out>.<k>.c` for unit `k` and [`HEADER_FILE`] if
+/// there are several) with the runtime; links the native libraries `native` after the program's objects; computes
+/// the stack bounds of the program with the functions `symbols` ([`stack_usage::analyze`]) and links them into the
+/// executable, where the runtime sizes the stacks of the contexts
 /// and the reserve of the stack checks by them. The runtime's units come from the cache of compiled runtimes when it
 /// is on ([`rt_cache`]).
 pub fn build_with_stack_bounds(

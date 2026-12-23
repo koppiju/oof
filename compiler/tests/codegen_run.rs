@@ -1,5 +1,5 @@
-//! End-to-end tests of the C code generator: MIR bodies are built by hand, translated to C, compiled with
-//! `$CC` together with the runtime and executed.
+//! End-to-end tests of code generation: MIR bodies are built by hand, translated by the LLVM backend (the IR of the
+//! bodies, the C parts and the bridge), compiled together with the runtime and executed.
 
 mod common;
 
@@ -7,7 +7,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Output;
 
-use oof::passes::codegen::{build_executable, build_executable_with, emit_c};
+use oof::datastructures::stack::StackPlan;
+use oof::passes::codegen::Diagnostics;
+use oof::passes::llvm::build::build_executable;
+use oof::passes::llvm::{self, LlvmProgram};
 use oof::datastructures::instrumentation::OwnershipRepr;
 use oof::datastructures::layout::{HeaderLayout, MirrorPlan, OwnershipPlan, RootHeaders};
 use oof::datastructures::ir::hir::Intrinsic;
@@ -129,23 +132,29 @@ impl World {
         List { node_def: def, node, own, opt_own }
     }
 
-    /// The struct `std.fmt::Formatter(#mut u8 sink)` that the formatting intrinsics write to (defined on first use).
+    /// The struct `std.fmt::Formatter(#mut u8 sink, u1 alt)` that the formatting intrinsics write to (defined on first
+    /// use).
     fn formatter(&mut self) -> (DefId, TyId) {
         let existing = self.program.defs.iter().find(|(_, d)| d.name == "Formatter").map(|(d, _)| d);
         if let Some(d) = existing {
             return (d, self.ty(TyKind::Struct { def: d, args: vec![] }));
         }
         let sink = self.ty(TyKind::Raw { mutable: true, own: false, target: self.typed.common.u8 });
-        self.struct_("Formatter", &[("sink", sink)])
+        self.struct_("Formatter", &[("sink", sink), ("alt", self.typed.common.bool)])
     }
 
     fn add(&mut self, b: B) {
         self.bodies.insert(b.body.owner, b.body);
     }
 
-    fn c(&self) -> String {
+    fn generated(&self) -> LlvmProgram {
         let plan = oof::passes::hbc::ownership_plan(&self.program, &self.typed, &self.bodies, self.repr);
-        emit_c(&self.program, &self.typed, &self.bodies, &plan, &RootHeaders::default(), &MirrorPlan::default())
+        generate(&self.program, &self.typed, &self.bodies, (&plan, &RootHeaders::default(), &MirrorPlan::default()))
+    }
+
+    /// The generated code as text: the C parts, the bridge and the IR.
+    fn c(&self) -> String {
+        self.generated().text()
     }
 }
 
@@ -247,13 +256,19 @@ fn str_(w: &World, s: &str) -> Operand {
     Operand::Const(Const::Str { bytes: s.as_bytes().to_vec(), ty: w.typed.common.str })
 }
 
-/// `Println(stdout, template, values..)` for a template with a `%` per value: the formatter writing to standard output
-/// is a `Formatter(#mut u8 sink)` with a null sink.
-fn println(w: &mut World, b: &mut B, template: &str, values: Vec<Operand>) {
+/// A local holding the formatter writing to standard output: a `Formatter(#mut u8 sink, u1 alt)` with a null sink.
+fn stdout_formatter(w: &mut World, b: &mut B) -> Local {
     let (formatter, formatter_ty) = w.formatter();
     let f = b.local(formatter_ty);
     let sink_ty = w.ty(TyKind::Raw { mutable: true, own: false, target: w.typed.common.u8 });
-    b.set(f, Rvalue::Aggregate(AggregateKind::Struct(formatter), vec![int(0, sink_ty)]));
+    let fields = vec![int(0, sink_ty), Operand::Const(Const::Bool(false))];
+    b.set(f, Rvalue::Aggregate(AggregateKind::Struct(formatter), fields));
+    f
+}
+
+/// `Println(stdout, template, values..)` for a template with a `%` per value, to [`stdout_formatter`].
+fn println(w: &mut World, b: &mut B, template: &str, values: Vec<Operand>) {
+    let f = stdout_formatter(w, b);
     let mut args = vec![copy(f), str_(w, &template.replace('%', "{}"))];
     args.extend(values);
     let tmp = b.local(w.typed.common.unit);
@@ -263,6 +278,18 @@ fn println(w: &mut World, b: &mut B, template: &str, values: Vec<Operand>) {
 // ------------------------------------------------------------------------------------------------
 // COMPILING AND RUNNING
 // ------------------------------------------------------------------------------------------------
+
+/// The program for the bodies `bodies` with the plans `plans` (ownership checks, header layouts, mirrors), without
+/// stack checks or error traces.
+fn generate(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, Body>,
+    (ownership, headers, mirrors): (&OwnershipPlan, &RootHeaders, &MirrorPlan),
+) -> LlvmProgram {
+    let diagnostics = Diagnostics { stack: &StackPlan::default(), error_traces: false };
+    llvm::emit_program(program, typed, bodies, ownership, headers, mirrors, diagnostics, false).expect("the LLVM backend translates the bodies")
+}
 
 fn have_cc() -> bool {
     let cc = std::env::var("CC").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "cc".into());
@@ -281,10 +308,10 @@ fn run(world: &World, name: &str) -> Option<Output> {
         eprintln!("skipping {name}: no C compiler");
         return None;
     }
-    let c = world.c();
+    let generated = world.generated();
     let exe = out_path(name);
-    if let Err(e) = build_executable(&c, &exe) {
-        panic!("{e}\n--- C source ---\n{c}");
+    if let Err(e) = build_executable(&generated, &exe, &[]) {
+        panic!("{e}\n--- generated code ---\n{}", generated.text());
     }
     Some(common::command(&exe).output().unwrap())
 }
@@ -299,13 +326,13 @@ fn run_asan(world: &World, name: &str) -> Option<Output> {
         eprintln!("skipping {name}: no C compiler");
         return None;
     }
-    let c = world.c();
+    let generated = world.generated();
     let exe = out_path(name);
-    let sanitized = build_executable_with(&c, &exe, &["-fsanitize=address", "-g"]).is_ok();
+    let sanitized = build_executable(&generated, &exe, &["-fsanitize=address", "-g"]).is_ok();
     if !sanitized {
         eprintln!("{name}: -fsanitize=address unavailable, running without");
-        if let Err(e) = build_executable(&c, &exe) {
-            panic!("{e}\n--- C source ---\n{c}");
+        if let Err(e) = build_executable(&generated, &exe, &[]) {
+            panic!("{e}\n--- generated code ---\n{}", generated.text());
         }
     }
     let output = common::command(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();
@@ -420,10 +447,7 @@ fn println_formats_arguments_by_type() {
         ],
     );
     let tmp = b.local(c.unit);
-    let (formatter, formatter_ty) = w.formatter();
-    let f = b.local(formatter_ty);
-    let sink_ty = w.ty(TyKind::Raw { mutable: true, own: false, target: c.u8 });
-    b.set(f, Rvalue::Aggregate(AggregateKind::Struct(formatter), vec![int(0, sink_ty)]));
+    let f = stdout_formatter(&mut w, &mut b);
     b.call(Callee::Intrinsic { kind: Intrinsic::Print, site: None }, vec![copy(f), str_(&w, "no newline")], Place::local(tmp));
     b.set(RETURN_PLACE, Rvalue::Use(int(0, c.u8)));
     b.ret();
@@ -589,7 +613,7 @@ fn missing_drop_is_detected_by_asan() {
         return;
     }
     let exe = out_path("leak");
-    if build_executable_with(&w.c(), &exe, &["-fsanitize=address"]).is_err() {
+    if build_executable(&w.generated(), &exe, &["-fsanitize=address"]).is_err() {
         return;
     }
     let o = common::command(&exe).env("ASAN_OPTIONS", ASAN_OPTIONS).output().unwrap();
@@ -1022,7 +1046,7 @@ fn constant_globals_are_c_constants() {
     let typed = check_program(&program, &mut diags);
     assert!(!diags.has_errors());
     let mir = mir_build::build(&program, &typed);
-    let c = emit_c(&program, &typed, &mir.bodies, &OwnershipPlan::default(), &RootHeaders::default(), &MirrorPlan::default());
+    let c = generate(&program, &typed, &mir.bodies, (&OwnershipPlan::default(), &RootHeaders::default(), &MirrorPlan::default())).text();
     let own = |d: &DefId| program.def(*d).module == program.root;
     let n = typed.statics.keys().copied().filter(own).find(|d| typed.static_consts.contains_key(d)).expect("folded global");
     let o = typed.statics.keys().copied().filter(own).find(|d| *d != n).expect("other global");
@@ -1049,7 +1073,7 @@ fn slices_of_headerless_storage_have_no_root() {
     let layouts: Vec<HeaderLayout> =
         checked.headers.buffer_elems().filter(|(t, _)| *t == typed.common.i64).map(|(_, l)| l).collect();
     assert_eq!(layouts, [HeaderLayout::None], "the storage of `[i64]` has no header");
-    let c = emit_c(&program, &typed, &mir.bodies, &checked.ownership, &checked.headers, &checked.mirrors);
+    let c = generate(&program, &typed, &mir.bodies, (&checked.ownership, &checked.headers, &checked.mirrors)).text();
     assert_eq!(c.matches("oof_hdr(").count(), 1, "{c}");
     assert_eq!(c.matches("oofrt_header_at(").count(), 1, "{c}");
 }
@@ -1072,7 +1096,7 @@ fn links_are_c_pointers() {
         assert!(!diags.has_errors());
         let mut mir = mir_build::build(&program, &typed);
         let checked = hbc::run(&program, &typed, &mut mir, hbc::Settings { mode, metadata, ..hbc::Settings::default() });
-        let c = emit_c(&program, &typed, &mir.bodies, &checked.ownership, &checked.headers, &checked.mirrors);
+        let c = generate(&program, &typed, &mir.bodies, (&checked.ownership, &checked.headers, &checked.mirrors)).text();
         let node = c.find("    uint32_t f0; /* value */\n").map(|i| &c[i..]).expect("the struct `Node`");
         let node = &node[..node.find("};").unwrap()];
         if mode == HbcMode::Optimized {
@@ -1109,7 +1133,7 @@ fn converted_links_to_shared_storage_keep_their_root() {
     let mut mir = mir_build::build(&program, &typed);
     let settings = hbc::Settings { metadata: Metadata::Header, ..hbc::Settings::default() };
     let checked = hbc::run(&program, &typed, &mut mir, settings);
-    let c = emit_c(&program, &typed, &mir.bodies, &checked.ownership, &checked.headers, &checked.mirrors);
+    let c = generate(&program, &typed, &mir.bodies, (&checked.ownership, &checked.headers, &checked.mirrors)).text();
     for field in ["oofrt_link f0; /* w */", "oofrt_link f0; /* r */"] {
         assert!(c.contains(field), "`{field}` in\n{c}");
     }
@@ -1131,7 +1155,7 @@ fn unread_link_counts_are_not_released() {
         assert!(!diags.has_errors());
         let mut mir = mir_build::build(&program, &typed);
         let checked = hbc::run(&program, &typed, &mut mir, hbc::Settings { unread_counts, ..hbc::Settings::default() });
-        let c = emit_c(&program, &typed, &mir.bodies, &checked.ownership, &checked.headers, &checked.mirrors);
+        let c = generate(&program, &typed, &mir.bodies, (&checked.ownership, &checked.headers, &checked.mirrors)).text();
         assert!(!c.contains("oofrt_retain"), "no link is retained:\n{c}");
         assert_eq!(c.contains("oofrt_release"), !unread_counts, "{c}");
     }

@@ -40,6 +40,12 @@ pub fn build(
     build_with_foreign(&sources, out, flags, native, symbols, &foreign)
 }
 
+/// Builds the executable `out` from `program` in one C unit and one IR module, with the C compiler flags `flags`
+/// (the build of a probe executable or of a test, which needs no stack bounds).
+pub fn build_executable(program: &LlvmProgram, out: &Path, flags: &[&str]) -> Result<(), String> {
+    build(program, 1, 1, out, flags, &NativeLibs::default(), &Symbols::default()).map(|_| ())
+}
+
 /// The C bridge in the build directory, and its entry points when they are compiled apart.
 const BRIDGE: &str = "oof_bridge.c";
 const ENTRIES: &str = "oof_entries.c";

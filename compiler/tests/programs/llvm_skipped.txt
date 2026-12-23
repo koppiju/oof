@@ -1,2 +1,0 @@
-# The programs the LLVM backend does not compile yet (`programs_llvm` in tests/programs.rs), with the
-# construct it names; regenerate with `OOF_LLVM_SKIPPED=update cargo test --test programs programs_llvm`.

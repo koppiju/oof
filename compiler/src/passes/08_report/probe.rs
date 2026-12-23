@@ -29,7 +29,7 @@ use crate::testing::runner::Executable;
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
-use crate::passes::codegen;
+use crate::passes::llvm;
 use crate::testing::domain::Plan;
 use crate::passes::hbc::HbcOutput;
 use crate::passes::resolver::Program;
@@ -92,8 +92,8 @@ pub fn findings(
     }
     let probes: Vec<DefId> = candidates.iter().map(|c| c.def).collect();
     let plans = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
-    let c = codegen::emit_probe_c(program, typed, bodies, plans, &hbc.stack, &probes);
-    let Ok(exe) = Executable::build(&c, flags) else { return Vec::new() };
+    let Ok(generated) = llvm::emit_probe_program(program, typed, bodies, plans, &hbc.stack, &probes) else { return Vec::new() };
+    let Ok(exe) = Executable::build(&generated, flags) else { return Vec::new() };
     let end = Instant::now() + budget;
     let mut out = Vec::new();
     for (i, candidate) in candidates.iter().enumerate() {

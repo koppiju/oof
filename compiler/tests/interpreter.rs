@@ -1,7 +1,7 @@
 //! The MIR interpreter (`oof::interpreter`) against the corpus: every program of `tests/programs` that runs (or
 //! panics) is interpreted, and must satisfy the same expectations as the native build (`programs.rs`): its standard
 //! output, exit status, panic text and the texts its standard error must contain. The native builds are checked
-//! against the same expectations, so this is a differential test of the interpreter against the C backend.
+//! against the same expectations, so this is a differential test of the interpreter against the native code.
 //!
 //! A program the interpreter cannot run yet (it stops with "not yet supported", exceeds a limit of the interpreter,
 //! or calls an extern it does not offer) must be listed in [`SKIPPED`]; a listed program must still be unsupported, so the list only shrinks.
