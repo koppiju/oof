@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use lsp_types::{
-    CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionParams, CodeActionProviderCapability,
-    CompletionOptions, CompletionParams, CompletionResponse, DocumentSymbolParams, DocumentSymbolResponse,
-    GotoDefinitionParams, GotoDefinitionResponse, HoverParams, HoverProviderCapability, InlayHintParams, Location, OneOf,
-    ReferenceParams, RenameOptions, RenameParams, SaveOptions, SemanticTokensParams, SemanticTokensResult,
+    ApplyWorkspaceEditParams, CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionParams,
+    CodeActionProviderCapability, CodeLensOptions, CodeLensParams, CompletionOptions, CompletionParams,
+    CompletionResponse, DocumentSymbolParams, DocumentSymbolResponse, ExecuteCommandOptions, ExecuteCommandParams,
+    GotoDefinitionParams, GotoDefinitionResponse, HoverParams, HoverProviderCapability, InlayHintParams, Location,
+    OneOf, ReferenceParams, RenameOptions, RenameParams, SaveOptions, SemanticTokensParams, SemanticTokensResult,
     SemanticTokensServerCapabilities, ServerCapabilities, SignatureHelpOptions, SignatureHelpParams,
     TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
     TextDocumentSyncSaveOptions, Url, WorkDoneProgressOptions, WorkspaceEdit,
@@ -21,7 +22,7 @@ use super::settings::Settings;
 use crate::passes::resolver::Overlay;
 
 /// The requests about a document that the server answers (besides the lifecycle requests).
-const DOCUMENT_REQUESTS: [&str; 11] = [
+const DOCUMENT_REQUESTS: [&str; 12] = [
     "textDocument/hover",
     "textDocument/definition",
     "textDocument/references",
@@ -33,6 +34,7 @@ const DOCUMENT_REQUESTS: [&str; 11] = [
     "textDocument/prepareRename",
     "textDocument/rename",
     "textDocument/inlayHint",
+    "textDocument/codeLens",
 ];
 
 /// Why a document request has no result.
@@ -49,7 +51,8 @@ pub fn is_document_request(method: &str) -> bool {
     DOCUMENT_REQUESTS.contains(&method)
 }
 
-/// The capabilities of the server: full document synchronization (diagnostics are pushed) and the document requests.
+/// The capabilities of the server: full document synchronization (diagnostics are pushed), the document requests and
+/// the command of the code lenses.
 pub fn capabilities() -> ServerCapabilities {
     let sync = TextDocumentSyncOptions {
         open_close: Some(true),
@@ -79,11 +82,30 @@ pub fn capabilities() -> ServerCapabilities {
         })),
         code_action_provider: Some(CodeActionProviderCapability::Options(code_actions)),
         inlay_hint_provider: Some(OneOf::Left(true)),
+        code_lens_provider: Some(CodeLensOptions { resolve_provider: Some(false) }),
+        execute_command_provider: Some(ExecuteCommandOptions {
+            commands: vec![features::INSERT_ATTRIBUTES.to_string()],
+            work_done_progress_options: WorkDoneProgressOptions::default(),
+        }),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
             features::semantic_tokens_legend(),
         )),
         ..ServerCapabilities::default()
     }
+}
+
+/// The edit that the command `workspace/executeCommand` with the parameters `params` has the client apply: the
+/// argument of [`features::INSERT_ATTRIBUTES`], the command of the code lenses of the inferred attributes.
+pub fn command_edit(params: Value) -> Result<ApplyWorkspaceEditParams, RequestError> {
+    let p: ExecuteCommandParams = request_params(params)?;
+    if p.command != features::INSERT_ATTRIBUTES {
+        return Err(RequestError::InvalidParams(format!("unknown command `{}`", p.command)));
+    }
+    let edit = p.arguments.into_iter().next().map(serde_json::from_value::<WorkspaceEdit>);
+    let Some(Ok(edit)) = edit else {
+        return Err(RequestError::InvalidParams(format!("`{}` takes the edit to apply", p.command)));
+    };
+    Ok(ApplyWorkspaceEditParams { label: Some("Insert inferred attributes".to_string()), edit })
 }
 
 /// The open documents with their analysis, as the subject of document requests.
@@ -165,6 +187,11 @@ impl Documents<'_> {
             "textDocument/inlayHint" => {
                 let p: InlayHintParams = request_params(params)?;
                 to_value(self.with_file(&p.text_document.uri, |file| file.inlay_hints(p.range, self.settings)))
+            }
+            "textDocument/codeLens" => {
+                let p: CodeLensParams = request_params(params)?;
+                let uri = &p.text_document.uri;
+                to_value(self.with_file(uri, |file| file.code_lenses(uri, self.settings)))
             }
             _ => unreachable!("`{method}` is not a document request"),
         };

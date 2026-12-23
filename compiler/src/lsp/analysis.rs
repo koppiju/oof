@@ -8,9 +8,9 @@
 //!    navigation and editing requests are answered from it;
 //! 2. a [`BackEndJob`] runs the passes after the front end, through hybrid borrow checking, on a copy of each
 //!    program the front end accepted; the runtime operations that remain become `oof-hbc` diagnostics, and the
-//!    values given up at error exits by error-path destructors become inlay hints, and so do the capabilities the
-//!    checks infer for each function (also on hover). The server runs the job in the background and publishes the
-//!    diagnostics when it is done.
+//!    values given up at error exits by error-path destructors become inlay hints; the capabilities the checks infer
+//!    for each function become code lenses (or inlay hints) and hover text. The server runs the job in the
+//!    background and publishes the diagnostics when it is done.
 //!
 //! Every open document is checked as the root of a program unless a program checked before already contains it. A
 //! program whose root declares `main` is a complete program: its diagnostics replace those of a document checked on

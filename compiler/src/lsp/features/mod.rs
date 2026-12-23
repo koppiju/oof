@@ -12,8 +12,8 @@
 //! - [`semantic_tokens`]: the classification of the names, keywords and attributes
 //! - [`error_releases`]: the values given up by error-path destructors at error exits (inlay hints and hover)
 //! - [`implicit_calls`]: the calls of `@implicit` constructors (hover, and inlay hints if enabled)
-//! - [`inferred_attributes`]: the attributes inferred for functions, such as `@pure` (hover, and inlay hints if
-//!   enabled)
+//! - [`inferred_attributes`]: the attributes inferred for functions, such as `@pure` (hover, and code lenses or
+//!   inlay hints as the settings ask)
 //! - [`type_hints`]: the inferred types of variables declared without one, and inferred type arguments (inlay hints
 //!   if enabled; [`declarations`]: the variables as written)
 
@@ -32,9 +32,10 @@ mod semantic_tokens;
 mod signature_help;
 mod type_hints;
 
+pub use inferred_attributes::INSERT_ATTRIBUTES;
 pub use semantic_tokens::legend as semantic_tokens_legend;
 
-use lsp_types::{InlayHint, Position, Range};
+use lsp_types::{CodeLens, InlayHint, Position, Range, Url};
 
 use crate::datastructures::ir::hir::Body;
 use crate::datastructures::span::Span;
@@ -47,7 +48,7 @@ use crate::passes::type_checker::SymbolDocs;
 
 use super::analysis::ProgramAnalysis;
 use super::convert::ProgramFiles;
-use super::settings::Settings;
+use super::settings::{AttributeDisplay, Settings};
 
 /// A file of an analysed program, as the subject of requests.
 pub struct FileView<'a> {
@@ -117,11 +118,20 @@ impl<'a> FileView<'a> {
         if settings.implicit_conversion_hints {
             hints.extend(self.implicit_call_hints(range));
         }
-        if settings.attribute_hints {
+        if settings.inferred_attributes == AttributeDisplay::Inlay {
             hints.extend(self.inferred_attribute_hints(range));
         }
         hints.sort_by_key(|h| (h.position.line, h.position.character));
         hints
+    }
+
+    /// The code lenses of this file, the document `uri`: the inferred attributes of the functions, if the
+    /// `settings` show them as code lenses.
+    pub fn code_lenses(&self, uri: &Url, settings: Settings) -> Vec<CodeLens> {
+        match settings.inferred_attributes {
+            AttributeDisplay::CodeLens => self.inferred_attribute_lenses(uri),
+            AttributeDisplay::Inlay | AttributeDisplay::Off => Vec::new(),
+        }
     }
 
     /// The symbol named at `position`, with the span of the name.

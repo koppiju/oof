@@ -2,6 +2,8 @@
 " Does nothing if vim-lsp is not installed. Options:
 "   g:oof_server_path   the compiler executable (default 'oofc')
 "   g:oof_lsp_vim_lsp   set to 0 to keep this plugin from registering the server
+"   g:oof_inferred_attributes   where the attributes inferred for a function show: 'codelens' (default, listed by
+"                               :LspCodeLens, which writes the chosen one), 'inlay' (inlay hints) or 'off'
 
 if exists('g:loaded_oof_lsp')
   finish
@@ -23,6 +25,7 @@ function! s:RegisterServer() abort
         \ 'name': 'oofc',
         \ 'cmd': {server_info -> [l:path, 'lsp']},
         \ 'allowlist': ['oof'],
+        \ 'initialization_options': {'inferredAttributes': get(g:, 'oof_inferred_attributes', 'codelens')},
         \ })
 endfunction
 

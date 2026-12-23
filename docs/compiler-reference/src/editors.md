@@ -153,10 +153,17 @@ functions and of their instances refer to the generic definitions.
 - **Inlay hints** show after an error exit the calls by which its error-path destructors (`@implicit(on_error)`)
   give values up (`on error: c->drop(), tx->abort()`)
   and, if the client enables them (setting `inlayHints.implicitConversions`, see below), the calls of `@implicit`
-  constructors around the converted value (`Celsius(` … `)`). *(since 0.2.8, preview)* Before the return type of
-  every function they show the attributes inferred for it that it does not declare (`@pure @nopanic @noalloc
-  @nowait @halts f32 div(f32 a, f32 b)`), with the hover text as the tooltip; setting
-  `inlayHints.inferredAttributes`, on by default.
+  constructors around the converted value (`Celsius(` … `)`). *(since 0.2.8, preview)* With the setting
+  `inferredAttributes` set to `inlay`, they show before the return type of every function the attributes inferred
+  for it that it does not declare (`@pure @nopanic @noalloc @nowait @halts f32 div(f32 a, f32 b)`), with the hover
+  text as the tooltip.
+- **Code lenses** *(since 0.2.8, preview)* show above every function the attributes inferred for it that it does
+  not declare (setting `inferredAttributes`, `codelens` by default): one lens per attribute and, for several, one
+  that writes them all (`inferred: @pure | @nopanic | @noalloc | @nowait | @halts | insert all`). Attributes are
+  written one per line above a function, which an inlay hint cannot show. Clicking a lens runs the command
+  `oof.insertAttributes` (`workspace/executeCommand`), and the server has the client apply its edit
+  (`workspace/applyEdit`): the attribute on a line of its own right above the signature, with its indentation. An
+  attribute the function declares takes only its own lens away.
 - **Type hints** (inlay hints, setting `inlayHints.types.enabled`, on by default) show the types the type checker infers
   where they would be written, so `x := 32` reads `i32 x := 32`; clicking a hint writes the type there (an
   inlay hint text edit). A variable declared without a type gets its type before the name: `x := e`, `mut x := e`,
@@ -291,12 +298,12 @@ The settings of the language server:
 | `oof.inlayHints.types.enabled` | on | the type hints |
 | `oof.inlayHints.types.whenObvious` | off | type hints also where the initializer names the type: `cmd := Command(program)`, `s := Shape::Circle(1.0)`, `start := Instant::now()` (pattern bindings, `catch e` and `lock .. as v` get none either way) |
 | `oof.inlayHints.implicitConversions` | off | the implicit constructor calls as inlay hints |
-| `oof.inlayHints.inferredAttributes` | on | *since 0.2.8 (preview)*: the attributes inferred for each function (`@pure @nopanic`) as inlay hints before its return type |
+| `oof.inferredAttributes` | `codelens` | *since 0.2.8 (preview)*: where the attributes inferred for each function that it does not declare show: `codelens` above it, `inlay` as an inlay hint before its return type, `off` only on hover |
 | `oof.diagnostics.delay` | 200 | *since 0.0.12 (preview)*: how many milliseconds the files must stay unchanged after an edit before they are checked for diagnostics (at most 10000; requests never wait for it) |
 
 The server takes its settings from the `initializationOptions` of `initialize` and from the `oof` section of
 `workspace/didChangeConfiguration`, in the form
-`{ "inlayHints": { "types": { "enabled": true, "whenObvious": false }, "implicitConversions": false, "inferredAttributes": true }, "diagnostics": { "delay": 200 } }`; other
+`{ "inlayHints": { "types": { "enabled": true, "whenObvious": false }, "implicitConversions": false }, "inferredAttributes": "codelens", "diagnostics": { "delay": 200 } }`; other
 clients pass them the same way (`"types": true` is short for `"types": { "enabled": true }`).
 
 ## Vim and Neovim
@@ -308,6 +315,10 @@ them, sets the comment string and indents by the nesting of brackets. It starts 
   `oof` buffer (`vim.lsp.start`); the workspace root is the nearest directory with a `.git` above the file;
 - in Vim (or Neovim) with [vim-lsp](https://github.com/prabirshrestha/vim-lsp): the server is registered for the
   filetype `oof`; `g:oof_server_path` (default `oofc`) names the compiler executable.
+
+The inferred attributes of the functions show as code lenses there too (option `inferred_attributes` of `setup`,
+`g:oof_inferred_attributes` for vim-lsp: `codelens`, `inlay` or `off`): Neovim shows them above the functions, and
+`vim.lsp.codelens.run()` on the line writes the chosen one; vim-lsp lists them with `:LspCodeLens`.
 
 ## Planned
 

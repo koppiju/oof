@@ -11,6 +11,9 @@ M.defaults = {
   args = {},
   --- files and directories whose nearest ancestor is the workspace root
   root_markers = { ".git" },
+  --- where the attributes inferred for a function that it does not declare show: "codelens" (above the function;
+  --- `vim.lsp.codelens.run()` on its line writes them), "inlay" (inlay hints before the return type) or "off"
+  inferred_attributes = "codelens",
   --- passed to `vim.lsp.start` as `on_attach`, `capabilities`, `settings`, ... (merged into the client config)
   client = {},
 }
@@ -47,8 +50,26 @@ function M.start(bufnr)
     name = "oofc",
     cmd = vim.list_extend({ path, "lsp" }, options.args),
     root_dir = root_dir(bufnr),
+    init_options = { inferredAttributes = options.inferred_attributes },
   }, options.client)
   vim.lsp.start(config, { bufnr = bufnr })
+end
+
+--- Shows the code lenses of `bufnr` and keeps them up to date (the server also asks for a refresh once it has
+--- inferred the attributes after an edit).
+local function show_code_lenses(bufnr, group)
+  local codelens = vim.lsp.codelens
+  if type(codelens.enable) == "function" then
+    codelens.enable(true, { bufnr = bufnr })
+    return
+  end
+  local refresh = function() codelens.refresh({ bufnr = bufnr }) end
+  vim.api.nvim_create_autocmd({ "BufEnter", "InsertLeave", "TextChanged" }, {
+    group = group,
+    buffer = bufnr,
+    callback = refresh,
+  })
+  refresh()
 end
 
 --- Configures the plugin and starts the server for every `oof` buffer, also for those already open.
@@ -59,6 +80,15 @@ function M.setup(opts)
     group = group,
     pattern = "oof",
     callback = function(args) M.start(args.buf) end,
+  })
+  vim.api.nvim_create_autocmd("LspAttach", {
+    group = group,
+    callback = function(args)
+      local client = vim.lsp.get_client_by_id(args.data.client_id)
+      if client and client.name == "oofc" and options.inferred_attributes == "codelens" then
+        show_code_lenses(args.buf, group)
+      end
+    end,
   })
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(bufnr) and vim.bo[bufnr].filetype == "oof" then

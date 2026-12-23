@@ -153,10 +153,16 @@
           "default": false,
           "description": "Show the calls of `@implicit` constructors as inlay hints around the converted value (`Celsius(` … `)`). Off: hovering the value names the conversion."
         },
-        "oof.inlayHints.inferredAttributes": {
-          "type": "boolean",
-          "default": true,
-          "description": "Show the attributes the compiler infers for each function that it does not declare (`@pure @nopanic @noalloc @nowait @halts`) as an inlay hint before its return type. Hovering a function names its inferred and declared attributes, and why the others do not hold, in any case."
+        "oof.inferredAttributes": {
+          "type": "string",
+          "enum": ["codelens", "inlay", "off"],
+          "enumDescriptions": [
+            "A code lens above the function (`inferred: @pure | @nopanic | … | insert all`); clicking an attribute writes it on a line of its own above the signature.",
+            "An inlay hint before the return type (`@pure @nopanic u32 f()`).",
+            "Not shown; hovering the function still names them."
+          ],
+          "default": "codelens",
+          "description": "Where the attributes the compiler infers for a function that it does not declare (`@pure`, `@nopanic`, `@noalloc`, `@nowait`, `@halts`) are shown. Hovering a function names its inferred and declared attributes, and why the others do not hold, in any case."
         },
         "oof.diagnostics.delay": {
           "type": "integer",

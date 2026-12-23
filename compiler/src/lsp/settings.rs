@@ -13,6 +13,32 @@ const DEFAULT_DIAGNOSTICS_DELAY: Duration = Duration::from_millis(200);
 /// The longest delay a client may set (longer ones are cut to it).
 const MAX_DIAGNOSTICS_DELAY: Duration = Duration::from_secs(10);
 
+/// Where the attributes inferred for a function that it does not declare are shown (`oof.inferredAttributes`).
+///
+/// A code lens is the default: attributes are written one per line above a function, and an inlay hint cannot
+/// start a line of its own, so a hint before the return type crowds the signature once several attributes hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttributeDisplay {
+    /// a code lens above the function; clicking an attribute writes it on a line of its own (`"codelens"`)
+    CodeLens,
+    /// an inlay hint before the return type (`"inlay"`)
+    Inlay,
+    /// only in the hover of the function (`"off"`)
+    Off,
+}
+
+impl AttributeDisplay {
+    /// The display named `name` in the settings, or `None` for an unknown name.
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "codelens" => Some(AttributeDisplay::CodeLens),
+            "inlay" => Some(AttributeDisplay::Inlay),
+            "off" => Some(AttributeDisplay::Off),
+            _ => None,
+        }
+    }
+}
+
 /// The settings of the server; each has a default that applies until the client gives the setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -26,9 +52,10 @@ pub struct Settings {
     /// whether the calls of `@implicit` constructors are shown as inlay hints around the converted value
     /// (`Celsius(` … `)`; `oof.inlayHints.implicitConversions`, off by default: the hover names the conversion)
     pub implicit_conversion_hints: bool,
-    /// whether the functions show the attributes inferred for them that they do not declare (`@pure @nopanic`) as
-    /// an inlay hint before their return type (`oof.inlayHints.inferredAttributes`, on by default)
-    pub attribute_hints: bool,
+    /// where the functions show the attributes inferred for them that they do not declare (`@pure`, `@nopanic`):
+    /// as a code lens above the function, as an inlay hint before its return type, or not at all
+    /// (`oof.inferredAttributes`: `"codelens"` by default, `"inlay"`, `"off"`)
+    pub inferred_attributes: AttributeDisplay,
     /// how long the documents must stay unchanged after an edit before the program is checked for its diagnostics
     /// (`oof.diagnostics.delay` in milliseconds, 200 by default), so that a burst of keystrokes is checked once;
     /// requests do not wait for it
@@ -41,7 +68,7 @@ impl Default for Settings {
             type_hints: true,
             obvious_type_hints: false,
             implicit_conversion_hints: false,
-            attribute_hints: true,
+            inferred_attributes: AttributeDisplay::CodeLens,
             diagnostics_delay: DEFAULT_DIAGNOSTICS_DELAY,
         }
     }
@@ -49,10 +76,11 @@ impl Default for Settings {
 
 impl Settings {
     /// Takes over the settings that `options` gives (`{ "inlayHints": { "implicitConversions": true } }`); the
-    /// others, and settings of the wrong type, keep their values. The type hints are switched by
-    /// `{ "types": { "enabled": b } }` (the form of the VS Code settings, where `oof.inlayHints.types.whenObvious`
-    /// sits under `oof.inlayHints.types`) or by the shorter `{ "types": b }`. The delay of the diagnostics is
-    /// `{ "diagnostics": { "delay": ms } }`.
+    /// others, and settings of the wrong type or with an unknown value, keep their values. The type hints are
+    /// switched by `{ "types": { "enabled": b } }` (the form of the VS Code settings, where
+    /// `oof.inlayHints.types.whenObvious` sits under `oof.inlayHints.types`) or by the shorter `{ "types": b }`. The
+    /// delay of the diagnostics is `{ "diagnostics": { "delay": ms } }`, the display of the inferred attributes
+    /// `{ "inferredAttributes": "inlay" }`.
     pub fn update(&mut self, options: &Value) {
         let flag = |pointer: &str| options.pointer(pointer).and_then(Value::as_bool);
         if let Some(on) = flag("/inlayHints/types").or_else(|| flag("/inlayHints/types/enabled")) {
@@ -64,8 +92,9 @@ impl Settings {
         if let Some(on) = flag("/inlayHints/implicitConversions") {
             self.implicit_conversion_hints = on;
         }
-        if let Some(on) = flag("/inlayHints/inferredAttributes") {
-            self.attribute_hints = on;
+        let display = options.pointer("/inferredAttributes").and_then(Value::as_str);
+        if let Some(display) = display.and_then(AttributeDisplay::parse) {
+            self.inferred_attributes = display;
         }
         if let Some(ms) = options.pointer("/diagnostics/delay").and_then(Value::as_u64) {
             self.diagnostics_delay = Duration::from_millis(ms).min(MAX_DIAGNOSTICS_DELAY);
@@ -117,13 +146,17 @@ mod tests {
     }
 
     #[test]
-    fn attribute_hints_are_on_until_switched_off() {
+    fn inferred_attributes_show_as_code_lenses_unless_set_otherwise() {
         let mut settings = Settings::default();
-        assert!(settings.attribute_hints, "on by default");
-        settings.update(&json!({ "inlayHints": { "inferredAttributes": false } }));
-        assert!(!settings.attribute_hints);
+        assert_eq!(settings.inferred_attributes, AttributeDisplay::CodeLens, "the default");
+        settings.update(&json!({ "inferredAttributes": "inlay" }));
+        assert_eq!(settings.inferred_attributes, AttributeDisplay::Inlay);
+        settings.update(&json!({ "inferredAttributes": "sideways" }));
+        assert_eq!(settings.inferred_attributes, AttributeDisplay::Inlay, "unknown: unchanged");
+        settings.update(&json!({ "inferredAttributes": "off" }));
+        assert_eq!(settings.inferred_attributes, AttributeDisplay::Off);
         settings.update(&json!({ "inlayHints": { "types": true } }));
-        assert!(!settings.attribute_hints, "not mentioned: unchanged");
+        assert_eq!(settings.inferred_attributes, AttributeDisplay::Off, "not mentioned: unchanged");
     }
 
     #[test]

@@ -55,11 +55,16 @@ require("oof").setup({
   server_path = "oofc",          -- the compiler executable (default: vim.g.oof_server_path, else "oofc")
   args = {},                     -- extra arguments after `lsp`
   root_markers = { ".git" },     -- the workspace root is the nearest directory above the file containing one
+  inferred_attributes = "codelens", -- the inferred attributes of functions: "codelens", "inlay" or "off"
   client = {                     -- merged into the configuration passed to vim.lsp.start
     on_attach = function(client, bufnr) end,
   },
 })
 ```
+
+The attributes the compiler infers for a function that it does not declare (`@pure`, `@nopanic`, ...) show as code
+lenses above it; `:lua vim.lsp.codelens.run()` on that line offers them and writes the chosen one above the
+signature.
 
 Without `setup` the plugin only provides the colouring, indentation and comment settings.
 
@@ -71,6 +76,7 @@ before vim-lsp starts, e.g. in `vimrc`):
 ```vim
 let g:oof_server_path = '/path/to/oofc'   " default 'oofc'
 let g:oof_lsp_vim_lsp = 0                 " do not register the server with vim-lsp
+let g:oof_inferred_attributes = 'inlay'   " inferred attributes as inlay hints ('codelens' by default, or 'off')
 ```
 
 If the executable cannot be found, a warning is shown once and the server is not started.

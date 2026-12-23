@@ -14,7 +14,7 @@ use lsp_types::{
     LogMessageParams, MessageType, PublishDiagnosticsParams, ServerInfo, Url,
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::passes::resolver::Overlay;
 
@@ -123,6 +123,8 @@ pub struct Server {
     last_edited: Option<PathBuf>,
     /// the settings given by the client
     settings: Settings,
+    /// how many requests the server sent to the client (their ids count them)
+    requests_sent: u64,
 }
 
 impl Default for Server {
@@ -139,6 +141,7 @@ impl Default for Server {
             run: None,
             last_edited: None,
             settings: Settings::default(),
+            requests_sent: 0,
         }
     }
 }
@@ -217,6 +220,13 @@ impl Server {
             (State::Running, "initialize") => {
                 out.respond_error(id, INVALID_REQUEST, "the server is already initialized")
             }
+            (State::Running, "workspace/executeCommand") => match requests::command_edit(params) {
+                Ok(edit) => {
+                    self.send_request(out, "workspace/applyEdit", to_value(edit))?;
+                    out.respond(id, Value::Null)
+                }
+                Err(error) => respond(out, id, method, Ok(Err(error))),
+            },
             (State::Running, _) if requests::is_document_request(method) => {
                 self.document_request(out, mailbox, id, method, params)
             }
@@ -407,6 +417,12 @@ impl Server {
             }
         }
         Ok(())
+    }
+
+    /// Sends the request `method` to the client; its response is ignored.
+    fn send_request<W: Write>(&mut self, out: &mut Sender<W>, method: &str, params: Value) -> io::Result<()> {
+        self.requests_sent += 1;
+        out.request(json!(format!("oofc-{}", self.requests_sent)), method, params)
     }
 
     /// Notes that the compiler failed on the texts of `generation` (so that their front end is not run again) and

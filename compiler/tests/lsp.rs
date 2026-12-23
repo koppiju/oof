@@ -432,7 +432,7 @@ fn unproven_loops_get_the_termination_advice() {
 #[test]
 fn error_exits_show_what_their_error_path_destructors_give_up() {
     let main = uri(&workspace("error_releases").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
+    let mut client = Client::start();
     let text = "@copy enum E(BAD)\n@linear\nstruct Res(i32 id)\nimpl Res {\n    u0 close(Self r) !E { _, .. := r }\n    \
                 @implicit(on_error) u0 drop(Self self) { _, .. := self }\n}\nu0 may_fail() !E { oof::BAD }\n\
                 u0 work() !E {\n    r := Res(1)\n    may_fail()!\n    r->close()!\n}\nu8 main() { work() catch {}; 0 }\n";
@@ -454,7 +454,7 @@ fn error_exits_show_what_their_error_path_destructors_give_up() {
 #[test]
 fn error_exit_hints_name_the_release_method() {
     let main = uri(&workspace("error_release_methods").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
+    let mut client = Client::start();
     let text = "@copy enum E(BAD)\n@linear\nstruct Tx(i32 id)\nimpl Tx {\n    u0 commit(Self t) !E { _, .. := t }\n    \
                 @implicit(on_error) u0 abort(Self self) { _, .. := self }\n}\nu0 may_fail() !E { oof::BAD }\n\
                 u0 work() !E {\n    stream := Tx(1)\n    may_fail()!\n    stream->commit()!\n}\n\
@@ -488,7 +488,7 @@ const CELSIUS: &str = "@copy struct Celsius(f64 deg)\nimpl Celsius {\n    @impli
 #[test]
 fn implicit_constructor_calls_show_on_hover() {
     let main = uri(&workspace("implicit_init").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "types": false, "inferredAttributes": false } }));
+    let mut client = Client::start_with(json!({ "inlayHints": { "types": false } }));
     client.open(&main, CELSIUS);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     assert_eq!(client.inlay_hints(&main, 9), Vec::<Value>::new(), "no conversion hints by default");
@@ -522,7 +522,7 @@ fn hover_shows_type_arguments_inferred_from_a_for() {
 #[test]
 fn implicit_constructor_calls_show_as_inlay_hints_if_enabled() {
     let main = uri(&workspace("implicit_init_hints").join("main.oof"));
-    let options = json!({ "inlayHints": { "implicitConversions": true, "types": false, "inferredAttributes": false } });
+    let options = json!({ "inlayHints": { "implicitConversions": true, "types": false } });
     let mut client = Client::start_with(options);
     client.open(&main, CELSIUS);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -557,7 +557,7 @@ fn type_hint(hint: &Value) -> (String, (u64, u64), Option<String>) {
 #[test]
 fn inferred_types_show_before_the_names() {
     let main = uri(&workspace("type_hints").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
+    let mut client = Client::start();
     let text = "struct Point(i32 x, i32 y)\nu8 main() {\n    x := 32\n    mut y := 2.5\n    p := Point(1, 2)\n    \
                 a, b := (1u8, true)\n    for i in 0..3 { if i > 1 { y += 1.0 } }\n    \
                 fn i32 (i32) twice = (n) => n *% 2\n    \
@@ -586,7 +586,7 @@ fn inferred_types_show_before_the_names() {
 #[test]
 fn inferred_type_arguments_show_after_the_type() {
     let main = uri(&workspace("type_argument_hints").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
+    let mut client = Client::start();
     let text = "use std.collections::{Map, Set}\nu8 main() {\n    Map m = for i in 0..10usize { (i, f\"{i}\") }\n    \
                 Set s = [1, 2]\n    Map deep = for i in 0..2usize { (f\"{i}\", [[i]]) }\n    \
                 (m.len() +% s.len() +% deep.len()) as u8\n}\n";
@@ -612,7 +612,7 @@ fn inferred_type_arguments_show_after_the_type() {
 #[test]
 fn long_type_hints_are_cut_off() {
     let main = uri(&workspace("type_hints_long").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
+    let mut client = Client::start();
     let text = "u8 main() {\n    rows := [(1u64, [true], 'c', 2.5f32, -1i16)]\n    rows.len as u8\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -630,7 +630,7 @@ fn long_type_hints_are_cut_off() {
 #[test]
 fn link_loop_variables_show_the_linked_type() {
     let main = uri(&workspace("type_hints_for_link").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
+    let mut client = Client::start();
     let text = "u8 main() {\n    mut n := 0u8\n    for &e in [1u8, 2] { n +%= *e }\n    n\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -646,7 +646,7 @@ fn link_loop_variables_show_the_linked_type() {
 #[test]
 fn type_hints_can_be_switched_off() {
     let main = uri(&workspace("type_hints_off").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "types": false, "inferredAttributes": false } }));
+    let mut client = Client::start_with(json!({ "inlayHints": { "types": false } }));
     let text = "u8 main() {\n    x := 32u8\n    x\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
@@ -663,7 +663,7 @@ fn type_hints_can_be_switched_off() {
 #[test]
 fn obvious_type_hints_follow_their_setting() {
     let main = uri(&workspace("type_hints_obvious").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "inferredAttributes": false } }));
+    let mut client = Client::start();
     let text = "use std.num\nuse std.process::Command\nuse std.time::Instant\n\nu8 main() {\n    \
                 cmd := Command(\"ls\")\n    start := Instant::now()\n    \
                 if some(x) = 1u8.try_add(2) { discard x }\n    \
@@ -883,6 +883,7 @@ fn the_capabilities_include_the_navigation_and_editing_requests() {
     assert_eq!(capabilities["completionProvider"]["triggerCharacters"], json!([".", ":", ">", "@", "(", ","]));
     assert_eq!(capabilities["semanticTokensProvider"]["full"], json!(true));
     assert_eq!(capabilities["inlayHintProvider"], json!(true));
+    assert_eq!(capabilities["codeLensProvider"]["resolveProvider"], json!(false));
     client.shutdown();
 }
 
@@ -1032,12 +1033,12 @@ fn hint_labels(client: &mut Client, uri: &str, lines: u32) -> Vec<(String, u64)>
     hints.iter().map(|h| (h["label"].as_str().unwrap().to_string(), h["position"]["line"].as_u64().unwrap())).collect()
 }
 
-/// The inferred attributes a function does not declare show before its return type (`oof.inlayHints.inferredAttributes`,
-/// on by default), with the hover section as the tooltip.
+/// With `oof.inferredAttributes` set to `inlay`, the inferred attributes a function does not declare show before its
+/// return type, with the hover section as the tooltip, and there are no code lenses; `off` shows neither.
 #[test]
-fn inferred_attributes_show_as_inlay_hints_unless_switched_off() {
+fn inferred_attributes_show_as_inlay_hints_if_set() {
     let main = uri(&workspace("attribute_hints").join("main.oof"));
-    let mut client = Client::start_with(json!({ "inlayHints": { "types": false } }));
+    let mut client = Client::start_with(json!({ "inlayHints": { "types": false }, "inferredAttributes": "inlay" }));
     client.open(&main, ATTRIBUTES);
     client.diagnostics(&main);
     let hints = client.inlay_hints(&main, 21);
@@ -1046,9 +1047,108 @@ fn inferred_attributes_show_as_inlay_hints_unless_switched_off() {
     assert!(div["tooltip"].as_str().unwrap().contains("*inferred*"), "{div}");
     let labels = hint_labels(&mut client, &main, 21);
     assert!(labels.contains(&("@pure @noalloc @nowait @halts".to_string(), 11)), "`one` declares `@nopanic`: {labels:?}");
-    let off = json!({ "settings": { "oof": { "inlayHints": { "inferredAttributes": false } } } });
+    assert_eq!(client.code_lenses(&main), Vec::<Value>::new(), "no code lenses");
+    let off = json!({ "settings": { "oof": { "inferredAttributes": "off" } } });
     client.notify("workspace/didChangeConfiguration", off);
     assert_eq!(client.inlay_hints(&main, 21), Vec::<Value>::new(), "switched off");
+    assert_eq!(client.code_lenses(&main), Vec::<Value>::new(), "switched off");
+    client.shutdown();
+}
+
+/// Functions with and without written attributes: `whole` declares every attribute it has, `one` one of them, the
+/// method `half` none (it is indented), and `idiv` may panic.
+const LENSES: &str = "struct Meter(f32 v)\n\nimpl Meter {\n    f32 half(Self self) { self.v / 2.0 }\n}\n\n\
+                      u32 idiv(u32 a, u32 b) {\n    a / b\n}\n\n\
+                      @nopanic\nu32 one() { 1 }\n\n\
+                      @pure\n@nopanic\n@noalloc\n@nowait\n@halts\nu32 whole() { 2 }\n\n\
+                      u8 main() {\n    m := Meter(4.0)\n    (idiv(6, 3) + one() + whole()) as u8 + m->half() as u8\n}\n";
+
+impl Client {
+    /// The code lenses of `uri`.
+    fn code_lenses(&mut self, uri: &str) -> Vec<Value> {
+        let lenses = self.request("textDocument/codeLens", json!({ "textDocument": { "uri": uri } }));
+        lenses.as_array().expect("code lenses").clone()
+    }
+
+    /// The next request the server sends to the client with the method `method` (skipping other messages).
+    fn server_request(&mut self, method: &str) -> Value {
+        loop {
+            let message = self.receive();
+            if message["method"] == json!(method) && message.get("id").is_some() {
+                return message;
+            }
+        }
+    }
+}
+
+/// Whether none of `diagnostics` is an error.
+fn no_errors(diagnostics: &[Value]) -> bool {
+    diagnostics.iter().all(|d| d["severity"] != json!(1))
+}
+
+/// The titles of the code lenses on the line `line`, in order.
+fn lens_titles(lenses: &[Value], line: u64) -> Vec<String> {
+    let on_line = lenses.iter().filter(|l| l["range"]["start"]["line"] == json!(line));
+    on_line.map(|l| l["command"]["title"].as_str().unwrap().to_string()).collect()
+}
+
+/// The text that the code lens titled `title` on the line `line` inserts into `uri`, with the position it inserts at.
+fn lens_insertion(lenses: &[Value], uri: &str, line: u64, title: &str) -> (Value, String) {
+    let lens = lenses.iter().find(|l| l["range"]["start"]["line"] == json!(line) && l["command"]["title"] == json!(title));
+    let command = &lens.unwrap_or_else(|| panic!("no lens `{title}` on line {line}: {lenses:#?}"))["command"];
+    assert_eq!(command["command"], json!("oof.insertAttributes"));
+    let edit = &command["arguments"][0]["changes"][uri][0];
+    assert_eq!(edit["range"]["start"], edit["range"]["end"], "an insertion");
+    (edit["range"]["start"].clone(), edit["newText"].as_str().unwrap().to_string())
+}
+
+/// By default the inferred attributes a function does not declare show as code lenses above it, one per attribute
+/// and one that inserts them all, each written on a line of its own above the signature, with its indentation. A
+/// function that declares all of its attributes has no lenses.
+#[test]
+fn inferred_attributes_show_as_code_lenses() {
+    let main = uri(&workspace("attribute_lenses").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, LENSES);
+    assert!(no_errors(&client.diagnostics(&main)));
+    assert!(client.inlay_hints(&main, 30).iter().all(|h| !h["label"].as_str().unwrap_or("").contains('@')));
+    let lenses = client.code_lenses(&main);
+    let all = ["inferred: @pure", "@nopanic", "@noalloc", "@nowait", "@halts", "insert all"];
+    assert_eq!(lens_titles(&lenses, 3), all, "the method `half`");
+    let (at, text) = lens_insertion(&lenses, &main, 3, "@noalloc");
+    assert_eq!((at, text.as_str()), (json!({ "line": 3, "character": 0 }), "    @noalloc\n"));
+    let (_, text) = lens_insertion(&lenses, &main, 3, "insert all");
+    assert_eq!(text, "    @pure\n    @nopanic\n    @noalloc\n    @nowait\n    @halts\n");
+    let idiv = ["inferred: @pure", "@noalloc", "@nowait", "@halts", "insert all"];
+    assert_eq!(lens_titles(&lenses, 6), idiv, "`idiv` may panic");
+    let one = ["inferred: @pure", "@noalloc", "@nowait", "@halts", "insert all"];
+    assert_eq!(lens_titles(&lenses, 10), one, "`one` declares `@nopanic`: the lens is above its attribute");
+    let (at, text) = lens_insertion(&lenses, &main, 10, "inferred: @pure");
+    assert_eq!((at, text.as_str()), (json!({ "line": 11, "character": 0 }), "@pure\n"), "below the written attribute");
+    assert_eq!(lens_titles(&lenses, 13), Vec::<String>::new(), "`whole` declares every attribute");
+    client.shutdown();
+}
+
+/// Clicking a code lens runs `oof.insertAttributes`, and the server has the client apply the edit of the lens.
+#[test]
+fn code_lens_commands_have_the_client_apply_their_edit() {
+    let main = uri(&workspace("attribute_lens_command").join("main.oof"));
+    let mut client = Client::start();
+    assert_eq!(client.capabilities["executeCommandProvider"]["commands"], json!(["oof.insertAttributes"]));
+    client.open(&main, LENSES);
+    client.diagnostics(&main);
+    let lenses = client.code_lenses(&main);
+    let lens = lenses.iter().find(|l| l["command"]["title"] == json!("@halts")).unwrap();
+    let command = &lens["command"];
+    let params = json!({ "command": command["command"], "arguments": command["arguments"] });
+    client.next_id += 1;
+    let id = client.next_id;
+    client.send(json!({ "jsonrpc": "2.0", "id": id, "method": "workspace/executeCommand", "params": params }));
+    let apply = client.server_request("workspace/applyEdit");
+    assert_eq!(apply["params"]["edit"], command["arguments"][0]);
+    let unknown = json!({ "command": "oof.unknown", "arguments": [] });
+    let response = client.response("workspace/executeCommand", unknown);
+    assert_eq!(response["error"]["code"], json!(-32602), "{response}");
     client.shutdown();
 }
 

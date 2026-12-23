@@ -268,7 +268,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   names the attributes the compiler infers for it, declared or not (`@pure`, `@nopanic`, `@noalloc`, `@nowait`,
   `@halts` or `@halts(input)`), and for each one that does not hold the first reason in one line ("not `@nopanic`:
   `a / b`: a division by zero (or an overflow) is not excluded (line 2)"). The same attributes, without the declared
-  ones, show as an inlay hint before the return type (setting `oof.inlayHints.inferredAttributes`, on by default).
+  ones, show as code lenses above the function, one per attribute and `insert all`; clicking one writes it on a
+  line of its own above the signature (command `oof.insertAttributes`, applied through `workspace/applyEdit`, so
+  Neovim's and vim-lsp's code lenses work too). The setting `oof.inferredAttributes` shows them as an inlay hint
+  before the return type instead (`inlay`) or not at all (`off`).
   They are read from the capability check, the purity check and the termination inference that the language server
   runs anyway. The signature in hover and signature help shows the postcondition (`ensure c`, `assume c`); the hover
   line on functions that halt only once their inputs arrive is now part of the attributes.

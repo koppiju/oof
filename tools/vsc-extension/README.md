@@ -115,9 +115,11 @@ override.
   (`if some(x) = ..`, match arms), `catch e` and `lock .. as v` get no type hints either way.
 - `oof.inlayHints.implicitConversions` (default off): show the calls of `@implicit` constructors as inlay hints
   around the converted value (`Celsius(` … `)`). Hovering a converted value names the conversion in any case.
-- `oof.inlayHints.inferredAttributes` (default on): show the attributes the compiler infers for each function that it
-  does not declare (`@pure @nopanic @noalloc @nowait @halts`) before its return type. Hovering a function names its
-  inferred and declared attributes, and why the others do not hold, in any case.
+- `oof.inferredAttributes` (default `codelens`): where the attributes the compiler infers for each function that it
+  does not declare (`@pure`, `@nopanic`, `@noalloc`, `@nowait`, `@halts`) show: `codelens` above the function
+  (`inferred: @pure | @nopanic | … | insert all`; clicking an attribute writes it on a line of its own above the
+  signature), `inlay` as an inlay hint before the return type, or `off`. Hovering a function names its inferred and
+  declared attributes, and why the others do not hold, in any case.
 
 ## Grammar
 

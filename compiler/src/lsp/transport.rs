@@ -26,7 +26,7 @@ pub enum Message {
     Request { id: Value, method: String, params: Value },
     /// a notification: no response
     Notification { method: String, params: Value },
-    /// a response to a request of the server (the server sends none yet, so responses are ignored)
+    /// a response to a request of the server (the server needs none of their results, so they are ignored)
     Response,
 }
 
@@ -116,6 +116,11 @@ impl<W: Write> Sender<W> {
     /// Sends an error response to the request `id`.
     pub fn respond_error(&mut self, id: Value, code: i64, message: &str) -> io::Result<()> {
         self.send(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }))
+    }
+
+    /// Sends the request `method` with the id `id`.
+    pub fn request(&mut self, id: Value, method: &str, params: Value) -> io::Result<()> {
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
     }
 
     /// Sends a notification.

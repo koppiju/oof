@@ -1,8 +1,15 @@
 //! The attributes the compiler infers for a function (`@pure`, `@nopanic`, `@noalloc`, `@nowait`, `@halts` or
 //! `@halts(input)`), whether it declares them or not: a hover section on the function (at its declaration and its
-//! calls) and, if `oof.inlayHints.inferredAttributes` is on (the default), an inlay hint before its return type with
-//! those it does not declare. They are read from the back end ([`ProgramAnalysis::inferred`]): the capability check,
+//! calls) and those it does not declare where `oof.inferredAttributes` asks for them: as a code lens above the
+//! function (the default), whose attributes are written on a line of their own when clicked, or as an inlay hint
+//! before its return type. They are read from the back end ([`ProgramAnalysis::inferred`]): the capability check,
 //! the purity check and the termination inference, which run there anyway.
+//!
+//! The code lens has one lens per attribute, the first titled `inferred: @pure`, then `@nopanic`, ..., and a last
+//! one, `insert all`, if there are several: most functions should declare only some of their attributes (those that
+//! callers rely on), so each is offered on its own. A lens runs the command [`INSERT_ATTRIBUTES`] with the edit that
+//! writes its attributes; the server has the client apply it (`workspace/applyEdit`), so that every client with code
+//! lenses can use them.
 //!
 //! The hover section names the inferred attributes, the declared ones, and for every attribute that does
 //! not hold the first reason ("not `@nopanic`: `a / b`: a division by zero (or an overflow) is not excluded
@@ -11,13 +18,23 @@
 //!
 //! [`ProgramAnalysis::inferred`]: crate::lsp::analysis::ProgramAnalysis::inferred
 
-use lsp_types::{InlayHint, InlayHintKind, InlayHintLabel, InlayHintTooltip, Range};
+use std::collections::HashMap;
+
+use lsp_types::{
+    CodeLens, Command, InlayHint, InlayHintKind, InlayHintLabel, InlayHintTooltip, Position, Range, TextEdit, Url,
+    WorkspaceEdit,
+};
 
 use crate::datastructures::capabilities::{Capability, CapDecl, Halting, Inferred};
 use crate::datastructures::ir::ast::{FnSig, Item, ItemKind};
 use crate::datastructures::types::def::DefId;
 
 use super::FileView;
+use crate::lsp::requests::to_value;
+
+/// The command of the code lenses that writes inferred attributes; its argument is the [`WorkspaceEdit`] that
+/// inserts them, which the server has the client apply.
+pub const INSERT_ATTRIBUTES: &str = "oof.insertAttributes";
 
 /// The capabilities in the order they are shown (`@halts` follows them).
 const SHOWN: [Capability; 4] = [Capability::Pure, Capability::NoPanic, Capability::NoAlloc, Capability::NoWait];
@@ -57,16 +74,13 @@ impl FileView<'_> {
     /// The inlay hints of the functions of this file that lie in `range`: the attributes inferred for each that it
     /// does not declare (`@pure @nopanic`), before its return type, with the hover section as the tooltip.
     pub(super) fn inferred_attribute_hints(&self, range: Range) -> Vec<InlayHint> {
-        let module = self.analysis.program.module(self.module);
         let mut hints = Vec::new();
-        for (item, sig) in module.ast.items.iter().flat_map(functions) {
-            let Some(&def) = self.analysis.program.node_defs.get(&(self.module, item.id)) else { continue };
-            let Some(attributes) = self.attributes(def).filter(|a| !a.inferred.is_empty()) else { continue };
+        for (_, sig, def, undeclared) in self.undeclared_attributes() {
             let Some(at) = self.range(sig.ret.span).map(|r| r.start) else { continue };
             if range.start <= at && at <= range.end {
                 hints.push(InlayHint {
                     position: at,
-                    label: InlayHintLabel::String(attributes.inferred.join(" ")),
+                    label: InlayHintLabel::String(undeclared.join(" ")),
                     kind: None::<InlayHintKind>,
                     text_edits: None,
                     tooltip: self.inferred_attributes_text(def).map(InlayHintTooltip::String),
@@ -77,6 +91,62 @@ impl FileView<'_> {
             }
         }
         hints
+    }
+
+    /// The code lenses of the functions of this file, the document `uri`: above each function (and its attributes),
+    /// one lens per attribute inferred for it that it does not declare, which writes the attribute on a line of its
+    /// own right above the signature, and if there are several a last lens that writes them all.
+    pub(super) fn inferred_attribute_lenses(&self, uri: &Url) -> Vec<CodeLens> {
+        let mut lenses = Vec::new();
+        for (item, sig, _, undeclared) in self.undeclared_attributes() {
+            let first = item.attrs.iter().map(|a| a.span).chain([item.span]).min_by_key(|span| span.lo);
+            let top = first.and_then(|span| self.range(span)).map(|r| r.start);
+            let (Some(top), Some(signature)) = (top, self.range(sig.ret.span)) else { continue };
+            let insert = |attributes: &[String]| self.insertion(uri, signature.start.line, attributes);
+            let lens = |title: String, attributes: &[String]| CodeLens {
+                range: Range::new(top, top),
+                command: Some(Command {
+                    title,
+                    command: INSERT_ATTRIBUTES.to_string(),
+                    arguments: Some(vec![to_value(insert(attributes))]),
+                }),
+                data: None,
+            };
+            for (i, attribute) in undeclared.iter().enumerate() {
+                let title = if i == 0 { format!("inferred: {attribute}") } else { attribute.clone() };
+                lenses.push(lens(title, std::slice::from_ref(attribute)));
+            }
+            if undeclared.len() > 1 {
+                lenses.push(lens("insert all".to_string(), &undeclared));
+            }
+        }
+        lenses
+    }
+
+    /// The edit of the document `uri` that writes `attributes`, one per line, before the line `line` and with its
+    /// indentation.
+    fn insertion(&self, uri: &Url, line: u32, attributes: &[String]) -> WorkspaceEdit {
+        let start = Position::new(line, 0);
+        let source = &self.analysis.program.module(self.module).source;
+        let text = self.offset(start).and_then(|offset| source.get(offset..)).unwrap_or_default();
+        let indentation: String = text.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let new_text = attributes.iter().map(|a| format!("{indentation}{a}\n")).collect();
+        let edit = TextEdit { range: Range::new(start, start), new_text };
+        WorkspaceEdit { changes: Some(HashMap::from([(uri.clone(), vec![edit])])), ..WorkspaceEdit::default() }
+    }
+
+    /// The functions of this file that do not declare some of the attributes inferred for them, with those
+    /// attributes.
+    fn undeclared_attributes(&self) -> Vec<(&Item, &FnSig, DefId, Vec<String>)> {
+        let module = self.analysis.program.module(self.module);
+        let mut functions_with = Vec::new();
+        for (item, sig) in module.ast.items.iter().flat_map(functions) {
+            let Some(&def) = self.analysis.program.node_defs.get(&(self.module, item.id)) else { continue };
+            if let Some(attributes) = self.attributes(def).filter(|a| !a.inferred.is_empty()) {
+                functions_with.push((item, sig, def, attributes.inferred));
+            }
+        }
+        functions_with
     }
 
     /// The attributes of the function `def`, from what the back end inferred and what the function declares.
