@@ -84,6 +84,7 @@ impl Defs {
         &self.defs[id.0 as usize]
     }
 
+    /// The number of definitions; ids are `0..len()`.
     pub fn len(&self) -> usize {
         self.defs.len()
     }
@@ -92,6 +93,7 @@ impl Defs {
         self.defs.is_empty()
     }
 
+    /// All definitions with their ids.
     pub fn iter(&self) -> impl Iterator<Item = (DefId, &Def)> {
         self.defs.iter().enumerate().map(|(i, d)| (DefId(i as u32), d))
     }

@@ -43,6 +43,7 @@ use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};
 use crate::datastructures::span::Span;
 use crate::utils::diag::Fix;
 
+/// A syntax error, reported like a diagnostic of the later passes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     pub msg: String,

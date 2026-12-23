@@ -302,22 +302,27 @@ impl Types {
         self.kinds.is_empty()
     }
 
+    /// The kind of the type `id`.
     pub fn kind(&self, id: TyId) -> &TyKind {
         &self.kinds[id.0 as usize]
     }
 
+    /// The integer type `int`.
     pub fn int(&mut self, int: IntTy) -> TyId {
         self.intern(TyKind::Int(int))
     }
 
+    /// The link type `&target` (`&mut target` if `mutable`).
     pub fn link(&mut self, mutable: bool, target: TyId) -> TyId {
         self.intern(TyKind::Link { mutable, target })
     }
 
+    /// The optional type `?inner`.
     pub fn optional(&mut self, inner: TyId) -> TyId {
         self.intern(TyKind::Optional(inner))
     }
 
+    /// The owner type `*target` (`*mut target` if `mutable`).
     pub fn owner(&mut self, mutable: bool, target: TyId) -> TyId {
         self.intern(TyKind::Owner { mutable, target })
     }

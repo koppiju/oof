@@ -12,6 +12,7 @@ use crate::datastructures::stack::StackUse;
 pub const OOFRT_H: &str = include_str!("../../runtime/oofrt.h");
 /// The part of the runtime's header for metadata kept in a table (included by `oofrt.h`).
 pub const OOFRT_TABLE_H: &str = include_str!("../../runtime/oofrt_table.h");
+/// Source of the runtime's C implementation.
 pub const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
 /// Source of the part of the SAL port `posix` the runtime stands on (heap, panic output, threads, waiting), included
 /// by `oofrt.c`.
