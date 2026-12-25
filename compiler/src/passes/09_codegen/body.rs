@@ -24,6 +24,7 @@ mod terminators;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+pub(crate) use self::intrinsics::c_spec;
 use super::symbols::{ORIGINAL_PARAM, UNPACKED_PARAM, lending_flag};
 use super::{Cx, c_str};
 use crate::datastructures::ir::mir::{
@@ -178,6 +179,15 @@ impl Cx<'_> {
             }
         }
         targets
+    }
+
+    /// The locals of `body` that are stored as roots, with a header (see [`Cx::find_headered`]): another backend
+    /// stores the same locals as roots (`passes::llvm`).
+    pub(crate) fn headered_locals(&mut self, body: &Body) -> HashSet<Local> {
+        let module = items::def_module(self.program, body.owner);
+        let mut f = FnCx::new(body, module);
+        self.find_headered(&mut f);
+        f.headered
     }
 
     /// Locals that are the storage root of a linked place or of a place inspected by a runtime operation.

@@ -103,7 +103,9 @@ pub use self::c_compiler::{
     Foreign, ForeignBuild, OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_foreign,
     build_with_stack_bounds,
 };
-pub(crate) use self::symbols::c_str;
+pub(crate) use self::body::c_spec;
+pub(crate) use self::symbols::{AVAIL_PARAM, ORIGINAL_PARAM, UNPACKED_PARAM, c_str, lending_flag};
+pub(crate) use self::types::OptRepr;
 pub use self::units::{CProgram, CSources, UNITS_VAR, optimizes_across_functions, unit_count};
 pub(crate) use self::units::CFunction;
 use self::units::DataDef;
