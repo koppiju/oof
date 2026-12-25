@@ -25,20 +25,20 @@ The language server needs the compiler executable `oofc` (`cargo build --release
 
 ```sh
 mkdir -p ~/.vim/pack/oof/start          # Neovim: ~/.local/share/nvim/site/pack/oof/start
-ln -s /path/to/oof-cc-compiler/tools/vim-extension ~/.vim/pack/oof/start/oof
+ln -s /path/to/oof/tools/vim-extension ~/.vim/pack/oof/start/oof
 ```
 
 ### vim-plug
 
 ```vim
-Plug '/path/to/oof-cc-compiler/tools/vim-extension'
+Plug '/path/to/oof/tools/vim-extension'
 ```
 
 ### lazy.nvim
 
 ```lua
 {
-  dir = "/path/to/oof-cc-compiler/tools/vim-extension",
+  dir = "/path/to/oof/tools/vim-extension",
   ft = "oof",
   config = function() require("oof").setup() end,
 }
