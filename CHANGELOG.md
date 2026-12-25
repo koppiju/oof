@@ -58,6 +58,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that `else` handles `none` and not an error, and offer `?.` or `catch`, which editors insert.
 - A task that the initializer of a shared global starts has its own `@tls` variables now, initialized before it runs,
   as the reference says. Before, it read variables without a value, which crashed if they owned something.
+- Fixed two wrong proofs about floats, which could remove a needed check in safe code. A literal of the type `f32` was
+  compared by the digits that are written instead of by its value: `0.0999999999999` counted as smaller than `0.1`,
+  although both are the same `f32`. And behind `if x != x` with a constant NaN in `x`, every condition counted as proven,
+  because the compiler took the branch for unreachable.
+- In conditions, a literal that is too large for `f32` or a whole number that a float cannot represent exactly is an error
+  now, as it is everywhere else (`a < 1e39`, `a < 16777217`).
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
   lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an

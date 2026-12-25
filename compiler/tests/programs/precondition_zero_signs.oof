@@ -1,0 +1,19 @@
+//@ run
+// `-0.0 == 0.0`, but the zeros are different values: a function can tell them apart.
+use std.io
+
+@pure
+u1 is_negative(f64 x) { 1.0 / x < 0.0 }
+
+u32 at_zero(f64 a: a == 0.0) { 1 }
+
+u1 same_sign(f64 a, f64 b) {
+    if a == b && is_negative(a) { return is_negative(b) }
+    true
+}
+
+u8 main() {
+    x := -0.0
+    io::println(f"{at_zero(x)} {same_sign(-0.0, 0.0)}")
+    0
+}

@@ -17,6 +17,7 @@ use std::cell::RefCell;
 
 use super::Checker;
 use super::expr::claims::clause_condition;
+use super::infer::{beyond_float_range, exact_in_float};
 use super::types::int_suffix_ty;
 use crate::datastructures::ir::ast::{self, BinOp, DeclModifier, UnOp};
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, LocalId};
@@ -469,8 +470,13 @@ impl Checker<'_> {
                 let v = if negative { -(*value as i128) } else { *value as i128 };
                 let suffixed = suffix.map(|s| self.types.intern(TyKind::Int(int_suffix_ty(s))));
                 match (kind, suffixed) {
-                    (Some(TyKind::Float(f)), None) if v.unsigned_abs() <= 1 << 53 => {
-                        Term::Float { bits: (v as f64).to_bits(), ty: self.float_ty(f) }
+                    (Some(TyKind::Float(f)), None) => {
+                        let ty = self.float_ty(f);
+                        if !exact_in_float(v, f) {
+                            self.inexact_int_literal(v, e.span, ty);
+                            return Err(Reported);
+                        }
+                        Term::Float { bits: (v as f64).to_bits(), ty }
                     }
                     (Some(TyKind::Int(it)), None) => self.int_literal(v, it, e.span)?,
                     (_, Some(ty)) => {
@@ -490,8 +496,12 @@ impl Checker<'_> {
                     (Some(TyKind::Float(f)), None) => f,
                     _ => FloatTy::F64,
                 };
-                let v = if f == FloatTy::F32 { v as f32 as f64 } else { v };
-                Term::Float { bits: v.to_bits(), ty: self.float_ty(f) }
+                let ty = self.float_ty(f);
+                if beyond_float_range(v, f) {
+                    self.float_out_of_range(v, e.span, ty);
+                    return Err(Reported);
+                }
+                Term::Float { bits: f.round(v).to_bits(), ty }
             }
             (Lit::Str(_), _) => return self.literal_mismatch(e.span, "a string literal", expected.unwrap_or(self.common.bool)),
             (_, _) => return self.literal_mismatch(e.span, "this literal", expected.unwrap()),

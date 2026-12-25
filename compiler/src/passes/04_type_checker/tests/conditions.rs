@@ -233,3 +233,15 @@ fn postconditions_need_a_body_and_values_from_the_start() {
     );
     ok("u32 f(mut u32 a) ensure f >= a { a }\nu8 main() { 0 }");
 }
+
+/// Float literals in conditions follow the rules of literals elsewhere: rounded to their type, but never silently to
+/// infinity, and whole numbers only if they are exact.
+#[test]
+fn float_literals_have_the_value_of_their_type() {
+    let t = ok("u0 g(f32 a: a < 0.1) { }\nu8 main() { 0 }");
+    let Some(CondExpr::Cmp(_, _, Term::Float { bits, .. })) = param_cond(&t, 0) else { panic!() };
+    assert_eq!(f64::from_bits(bits), f64::from(0.1f32));
+    err("u0 g(f32 a: a < 1e39) { }\nu8 main() { 0 }", "is out of the range of `f32`");
+    err("u0 g(f32 a: a < 16777217) { }\nu8 main() { 0 }", "`16777217` is not exactly representable in `f32`");
+    ok("u0 g(f32 a: a < 16777216, f64 b: b > -9007199254740992) { }\nu8 main() { 0 }");
+}

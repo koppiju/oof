@@ -544,6 +544,7 @@ impl Operand {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Const {
     Int { value: u128, ty: TyId },
+    /// a value of the type `ty`: that of an `f32` is rounded already
     Float { value: f64, ty: TyId },
     Bool(bool),
     Char(u8),

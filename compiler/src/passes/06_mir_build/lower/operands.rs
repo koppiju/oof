@@ -6,11 +6,12 @@ use crate::datastructures::ir::mir::{Const, Operand};
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl Builder<'_, '_> {
-    /// The constant of a literal of type `ty` (integer literals may have float or `char` type).
+    /// The constant of a literal of type `ty` (integer literals may have float or `char` type). It is the value the program
+    /// computes with, which the analyses compare: a float is rounded to its type here.
     fn lit_const(&self, lit: hir::Lit, ty: TyId) -> Const {
         match lit {
             hir::Lit::Int(v) => match self.kind(ty) {
-                TyKind::Float(_) => Const::Float { value: v as i128 as f64, ty },
+                TyKind::Float(f) => Const::Float { value: f.round(v as i128 as f64), ty },
                 TyKind::Char => Const::Char(v as u8),
                 TyKind::Int(it) => {
                     let (lo, hi) = it.range();
@@ -20,7 +21,10 @@ impl Builder<'_, '_> {
                 }
                 _ => Const::Int { value: v, ty },
             },
-            hir::Lit::Float(f) => Const::Float { value: f, ty },
+            hir::Lit::Float(v) => {
+                let value = if let TyKind::Float(f) = self.kind(ty) { f.round(v) } else { v };
+                Const::Float { value, ty }
+            }
             hir::Lit::Bool(b) => Const::Bool(b),
             hir::Lit::Char(c) => Const::Char(c),
             hir::Lit::Unit => Const::Unit,

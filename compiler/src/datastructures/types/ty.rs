@@ -75,6 +75,18 @@ pub enum FloatTy {
     F64,
 }
 
+impl FloatTy {
+    /// The value of the type that the literal `v` has: `v` rounded to the nearest one (`0.1` as an `f32` is
+    /// 0.100000001490116..). Whatever reasons about a constant of a program must use this value, not the digits that
+    /// are written: `0.0999999999999` and `0.1` are the same `f32`.
+    pub fn round(self, v: f64) -> f64 {
+        match self {
+            FloatTy::F32 => f64::from(v as f32),
+            FloatTy::F64 => v,
+        }
+    }
+}
+
 /// An inference variable of the type checker (an integer or float literal whose type is not decided yet).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InferVar(pub u32);

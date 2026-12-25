@@ -60,7 +60,7 @@ fn value<B>(types: &Types, t: &Term<B>, values: &PlaceValues<B>) -> Option<Value
         },
         // (a literal of an `f32` comparison is rounded to an `f32`)
         Term::Float { bits, ty } => Value::Float(match types.kind(*ty) {
-            TyKind::Float(FloatTy::F32) => f64::from(f64::from_bits(*bits) as f32),
+            TyKind::Float(f) => f.round(f64::from_bits(*bits)),
             _ => f64::from_bits(*bits),
         }),
         Term::Int { value, ty } => match types.kind(*ty) {

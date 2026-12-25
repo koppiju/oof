@@ -1,0 +1,9 @@
+//@ compile-fail: never holds here
+// The smallest `f32` above zero is 1.4e-45: the literal is zero.
+u0 divide(f32 a: a > 0.0) { }
+
+u8 main() {
+    f32 x = 1e-60
+    divide(x)
+    0
+}

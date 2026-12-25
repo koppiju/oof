@@ -19,7 +19,7 @@ use crate::datastructures::cix::{CixOp, cix_intrinsic};
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
 
 /// The value of a folded constant.
@@ -190,8 +190,8 @@ impl Checker<'_> {
                 let ty = self.lower_ty_in(scope, ty);
                 let TyKind::Float(f) = self.kind_of(ty) else { return None };
                 match self.eval_constant(expr, args, None)? {
-                    Int(v) => Float(round(v as f64, f)),
-                    Float(v) => Float(round(v, f)),
+                    Int(v) => Float(f.round(v as f64)),
+                    Float(v) => Float(f.round(v)),
                     Bool(_) => return None,
                 }
             }
@@ -256,8 +256,8 @@ impl Checker<'_> {
                 (lo..=hi).contains(&v).then_some(ConstValue::Int(v))
             }
             (ConstValue::Int(v), TyKind::Char) => (0..=u8::MAX as i128).contains(&v).then_some(ConstValue::Int(v)),
-            (ConstValue::Int(v), TyKind::Float(f)) => Some(ConstValue::Float(round(v as f64, f))),
-            (ConstValue::Float(v), TyKind::Float(f)) => Some(ConstValue::Float(round(v, f))),
+            (ConstValue::Int(v), TyKind::Float(f)) => Some(ConstValue::Float(f.round(v as f64))),
+            (ConstValue::Float(v), TyKind::Float(f)) => Some(ConstValue::Float(f.round(v))),
             (ConstValue::Bool(b), TyKind::Bool) => Some(ConstValue::Bool(b)),
             _ => None,
         }
@@ -277,14 +277,6 @@ fn generic_callee(callee: &ast::Expr) -> Option<(&ast::Path, ast::Type)> {
             _ => None,
         },
         _ => None,
-    }
-}
-
-/// `v` rounded to the float type `f`.
-fn round(v: f64, f: FloatTy) -> f64 {
-    match f {
-        FloatTy::F32 => v as f32 as f64,
-        FloatTy::F64 => v,
     }
 }
 

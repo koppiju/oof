@@ -1,0 +1,15 @@
+//@ compile-fail: never holds here
+//@ report: 1 precondition
+// NaN differs from itself: the branch is taken, so the check of the call in it must stay.
+use std.env
+
+[i64; 4] data = [1, 2, 3, 4]
+
+i64 get(&[i64; 4] d, usize i: i < 4) { d[i] }
+
+u8 main() {
+    x := f64::NAN
+    i := env::args().len + 1000
+    if x != x { discard get(&data, i) }
+    0
+}

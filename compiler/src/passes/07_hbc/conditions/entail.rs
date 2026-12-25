@@ -9,8 +9,8 @@
 //!
 //! *Floats.* A float may be NaN, which is not even equal to itself: two copies of a float are the same value, but
 //! `x <= x` does not hold. Order edges between floats only come from comparisons that held (no NaN involved),
-//! constants are never NaN, and the path from a float that is not a constant to itself is not assumed to be empty.
-//! `x != y` holds for NaN, so a difference fact needs no such care.
+//! and the path from a float that may be NaN to itself is not assumed to be empty: only from constants other than NaN.
+//! `x != y` holds for NaN: that a float differs from itself is a contradiction only if it is a constant other than NaN.
 //!
 //! *Contradictions.* A negative cycle (`a < a`) means that no execution reaches the point: everything holds there.
 //!
@@ -148,17 +148,25 @@ impl Known {
                 _ => {}
             }
         }
-        // constants need no bounds (and are never NaN); values that are the same lie in the ranges of all their types
+        // constants need no bounds; values that are the same lie in the ranges of all their types
         for (v, num) in nums {
             let r = rep(&v);
             if !r.is_const() {
                 known.nums.entry(r).and_modify(|n| *n = n.meet(num)).or_insert(num);
             }
         }
-        known.contradictory |= known.differ.iter().any(|(a, b)| a == b && known.nums.get(a) != Some(&Num::Float));
+        known.contradictory |= known.differ.iter().any(|(a, b)| a == b && known.equals_itself(a));
         let ends: Vec<(Val, Val, Weight)> = known.differ.iter().flat_map(|(a, b)| known.past_end(a, b)).collect();
         known.edges.extend(ends);
         known
+    }
+
+    /// Whether the representative `v` is known to be equal to itself: every value but NaN, which a float may be.
+    fn equals_itself(&self, v: &Val) -> bool {
+        match v {
+            Val::Float(bits) => !f64::from_bits(*bits).is_nan(),
+            _ => self.nums.get(v) != Some(&Num::Float),
+        }
     }
 
     /// The order that `x != y` gives where `y` is a constant at an end of the range of `x`'s type (or the other way
@@ -386,11 +394,7 @@ impl Graph {
         };
         // every value but a float that may be NaN is at most itself (a float constant is a number: `0.0 != 0.0` fails)
         for (i, v) in nodes.iter().enumerate() {
-            let reflexive = match v {
-                Val::Float(bits) => !f64::from_bits(*bits).is_nan(),
-                _ => known.nums.get(v) != Some(&Num::Float),
-            };
-            if reflexive {
+            if known.equals_itself(v) {
                 dist[i * n + i] = Some(Weight { k: 0, strict: false });
             }
         }
@@ -582,6 +586,17 @@ mod tests {
         let (zero, one) = (Val::Float(0f64.to_bits()), Val::Float(1f64.to_bits()));
         assert_eq!(k.compare(CmpOp::Lt, &zero, &one, true), Truth::Holds);
         assert_eq!(k.compare(CmpOp::Ne, &zero, &zero, true), Truth::Fails);
+        // a constant NaN differs from itself: no contradiction, from which everything would follow
+        let nan = Val::Float(f64::NAN.to_bits());
+        let k = known(&[Fact::Same(at(1), nan.clone()), Fact::Ne(at(1), at(1))], &[(at(1), Num::Float)]);
+        assert_eq!(k.compare(CmpOp::Eq, &at(3), &Val::Int(7), false), Truth::Unknown);
+        let k = known(&[Fact::Same(at(1), one.clone()), Fact::Ne(at(1), one)], &[(at(1), Num::Float)]);
+        assert_eq!(k.compare(CmpOp::Eq, &at(3), &Val::Int(7), false), Truth::Holds);
+        // the zeros are equal, but not the same value
+        let minus = Val::Float((-0f64).to_bits());
+        let k = known(&[], &[]);
+        assert_eq!(k.compare(CmpOp::Eq, &minus, &zero, true), Truth::Holds);
+        assert_eq!(k.compare(CmpOp::Lt, &minus, &zero, true), Truth::Fails);
     }
 
     #[test]

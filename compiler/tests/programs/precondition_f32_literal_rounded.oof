@@ -1,0 +1,12 @@
+//@ compile-fail: never holds here
+// As `f32`, 0.099999999999 and 0.1 are the same number: the precondition is false, and nothing may be concluded from the
+// digits that are written.
+i64 get(&[i64; 4] d, f32 a: a < 0.1) { if a < 0.1 { d[0] } else { d[3] } }
+
+[i64; 4] data = [1, 2, 3, 4]
+
+u8 main() {
+    f32 x = 0.099999999999
+    discard get(&data, x)
+    0
+}

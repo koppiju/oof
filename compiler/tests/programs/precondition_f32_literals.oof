@@ -1,0 +1,21 @@
+//@ panic: the precondition `a < b` of `less` does not hold
+// Literals of `f32` are compared as the numbers the program computes with, also after a test with other digits, and where
+// they round to zero.
+use std.io
+
+u32 below(f32 a: a <= 0.1) { if a <= 0.1 { 1 } else { 0 } }
+
+u32 less(f32 a, f32 b: a < b) { if a < b { 1 } else { 0 } }
+
+u32 positive(f32 a) { if a > 0.0 { 1 } else { 0 } }
+
+u32 tested(f32 a, f32 b) {
+    if a <= 0.099999999999 { return less(a, b) }
+    0
+}
+
+u8 main() {
+    io::println(f"{below(0.10000000001)} {less(0.09, 0.1)} {positive(1e-60)} {tested(0.09, 0.1)}")
+    io::println(tested(0.1, 0.1))
+    0
+}

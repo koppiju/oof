@@ -236,7 +236,7 @@ impl<'p> Checker<'p> {
 
     /// Reports the integer literal `value` at `span`, which is not exactly representable in the float type `ty` it
     /// takes (D119): it would be rounded silently.
-    fn inexact_int_literal(&mut self, value: i128, span: Span, ty: TyId) {
+    pub(super) fn inexact_int_literal(&mut self, value: i128, span: Span, ty: TyId) {
         let TyKind::Float(f) = self.kind_of(ty) else { return };
         let t = self.ty_str(ty);
         let rounded = match f {
