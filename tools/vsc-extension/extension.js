@@ -3,11 +3,13 @@
 // Thin client of the oof language server: starts `oofc lsp` (setting `oof.server.path`) and shows its diagnostics.
 // The `oof` settings go to the server as its initialization options and again whenever they change.
 // Syntax colouring comes from the TextMate grammar and works without the server. Debugging (debug type `oof`,
-// lldb-dap) is in `debug.js`, the indentation of poof projects in `indent.js`.
+// lldb-dap) is in `debug.js`, the indentation of poof projects in `indent.js`, formatting in
+// `format.js`.
 
 const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 const debug = require("./debug");
+const format = require("./format");
 const indent = require("./indent");
 const { withTooltips } = require("./lenses");
 
@@ -17,6 +19,7 @@ let client;
 function activate(context) {
   debug.register(context, vscode);
   indent.register(context, vscode, debug.readText);
+  format.register(context, vscode, () => vscode.workspace.getConfiguration("oof").get("debug.poofPath") || "poof");
   const settings = vscode.workspace.getConfiguration("oof");
   const path = settings.get("server.path", "oofc");
   if (!path) {

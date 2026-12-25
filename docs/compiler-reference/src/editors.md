@@ -49,6 +49,12 @@ How many milliseconds you must stop typing before the program is checked. The de
 
 The programs used for debugging; see the README of the extension.
 
+### Formatting on save {#setting-format}
+
+VS Code formats an `.oof` file with [`poof fmt`](../../poof-reference/book/formatting.html) whenever you save it. Switch this off with
+`"[oof]": { "editor.formatOnSave": false }`. The command "Format Document" works either way. The setting
+[`oof.debug.poofPath`](#setting-debug) names the program `poof`.
+
 ### Indentation {#indentation}
 
 In a poof project, VS Code indents `.oof` files as [`poof fmt`](../../poof-reference/book/formatting.html#indent) does: by the
@@ -193,4 +199,5 @@ You can delete old copies. Changing them has no effect.
 - **Colouring**: names are coloured by what they mean, so types, functions and variables can be told apart. Variables that can
   change are marked.
 
-The language server does not format code; use [`poof fmt`](../../poof-reference/book/formatting.html).
+The language server does not format code. VS Code uses [`poof fmt`](../../poof-reference/book/formatting.html#formatting-on-save)
+when you save a file.

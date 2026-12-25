@@ -124,11 +124,12 @@ debugger stops where the program panics or a runtime check fails. See
 ## `poof fmt`
 
 ```text
-poof fmt [<paths>] [--check] [--diff]
+poof fmt [<paths>] [--check] [--diff] [--stdin]
 ```
 
 Formats all source files of the project, or the files and directories given. With `--check`, it only names the files that are not
-formatted, and with `--diff` it shows what would change. See [Formatting](formatting.md).
+formatted, and with `--diff` it shows what would change. With `--stdin`, it reads a text from the standard input and prints it
+formatted, which is meant for editors. See [Formatting](formatting.md).
 
 ## `poof add`
 

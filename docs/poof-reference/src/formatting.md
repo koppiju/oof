@@ -26,9 +26,15 @@ formatted main.oof
 | `poof fmt src/net.oof lib` | formats these files and directories; this works outside of a project too |
 | `poof fmt --check` | names the files that are not formatted, and changes nothing |
 | `poof fmt --diff` | shows what would change, and changes nothing |
+| `poof fmt --stdin` | reads a text from the standard input and prints it formatted; for editors |
 
 With `--check` and `--diff`, the exit code is 1 if a file is not formatted. This is useful for automatic tests. A file with a syntax
 error is not formatted, and the exit code is 1 as well.
+
+## Formatting on save
+
+In VS Code, the oof extension formats an `.oof` file with `poof fmt` whenever you save it. To switch this off, put
+`"[oof]": { "editor.formatOnSave": false }` into the settings of VS Code. A file with a syntax error is saved unchanged.
 
 ## What the formatter does
 

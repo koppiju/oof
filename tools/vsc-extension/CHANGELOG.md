@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- *(preview)* `.oof` files are formatted with `poof fmt` on every save, and by "Format Document". Switch it off with
+  `"[oof]": { "editor.formatOnSave": false }`. Needs a poof with `poof fmt --stdin`.
 - *(preview)* In a poof project, editors indent `.oof` files by the `indent` of the table `[fmt]` in `poof.toml` (4 spaces
   if it is not set), also right after the file is changed. No settings file is written.
 - *(preview)* Setting `oof.inferredAttributes` (default `codelens`), passed to the language server: shows the

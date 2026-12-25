@@ -1,7 +1,8 @@
-//! `poof fmt [<paths>] [--check] [--diff]`: the source formatter of the compiler ([`oof::utils::formatter`]) on the
+//! `poof fmt [<paths>] [--check] [--diff] [--stdin]`: the source formatter of the compiler ([`oof::utils::formatter`]) on the
 //! sources of a package (every `.oof` file below its directory, `target/` and hidden directories aside) or on the
 //! files and directories given, configured by the `[fmt]` table of the `poof.toml` ([`config`]). Without a project,
-//! given paths are formatted with the default configuration.
+//! given paths are formatted with the default configuration. With `--stdin`, an editor passes the text of a file and
+//! gets it back formatted.
 
 pub mod config;
 mod diff;
@@ -30,12 +31,15 @@ pub fn run(inv: &Invocation, args: &FmtArgs) -> i32 {
     let color = colors(inv);
     let (config, dir) = match Project::find() {
         Ok(project) => (project.manifest.fmt, project.dir),
-        Err(LoadError::NotFound) if !args.paths.is_empty() => (Config::default(), PathBuf::new()),
+        Err(LoadError::NotFound) if args.stdin || !args.paths.is_empty() => (Config::default(), PathBuf::new()),
         Err(e) => {
             e.print(color);
             return 1;
         }
     };
+    if args.stdin {
+        return format_stdin(&config, color);
+    }
     let files = match source_files(&dir, &args.paths) {
         Ok(files) => files,
         Err(msg) => {
@@ -50,6 +54,29 @@ pub fn run(inv: &Invocation, args: &FmtArgs) -> i32 {
         eprintln!("{changed} of {} files would be reformatted; `poof fmt` formats them", files.len());
     }
     i32::from(outcomes.contains(&Outcome::Failed) || (only_report && changed > 0))
+}
+
+/// Formats the text of the standard input to the standard output; returns the exit code. If the text cannot be
+/// formatted, nothing is written to the standard output.
+fn format_stdin(config: &Config, color: bool) -> i32 {
+    const NAME: &str = "<stdin>";
+    let source = match std::io::read_to_string(std::io::stdin()) {
+        Ok(source) => source,
+        Err(e) => {
+            eprintln!("error: cannot read the standard input: {e}");
+            return 1;
+        }
+    };
+    match formatter::format(&source, config) {
+        Ok(text) => {
+            print!("{text}");
+            0
+        }
+        Err(e) => {
+            print_format_error(NAME, &source, &e, color);
+            1
+        }
+    }
 }
 
 /// Formats the file `path`: writes it, or with `--check` names it and with `--diff` prints the changes.

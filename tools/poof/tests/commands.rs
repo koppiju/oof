@@ -1,7 +1,8 @@
 //! End-to-end tests of the `poof` commands on projects in temporary directories (building needs a C compiler `cc`).
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 /// A fresh, empty directory `name` for one test.
 fn scratch(name: &str) -> PathBuf {
@@ -541,4 +542,25 @@ fn fmt_reports_syntax_errors_and_configuration_errors() {
     let out = poof(&dir, &["fmt"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("unknown rule `sort-use`") && stderr(&out).contains("did you mean `sort-uses`?"));
+}
+
+/// An editor passes a text and gets it back formatted by the `poof.toml` around the current directory.
+#[test]
+fn fmt_stdin_formats_a_text() {
+    let format_text = |dir: &Path, text: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_poof"));
+        command.args(["fmt", "--stdin"]).current_dir(dir);
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let dir = project("fmt-stdin", "[package]\nname = \"f\"\n[fmt]\nindent = 2\n", FORMATTED);
+    let out = format_text(&dir, UNFORMATTED);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), FORMATTED.replace("    ", "  "));
+    assert_eq!(std::fs::read_to_string(dir.join("main.oof")).unwrap(), FORMATTED);
+    let out = format_text(&dir, "u8 main() {\n");
+    assert_eq!((out.status.code(), stdout(&out).as_str()), (Some(1), ""));
+    // outside of a project, the defaults apply
+    assert_eq!(stdout(&format_text(&scratch("fmt-stdin-single"), UNFORMATTED)), FORMATTED);
 }

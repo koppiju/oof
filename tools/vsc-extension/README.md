@@ -105,7 +105,8 @@ override.
   `oofc` is not on the `PATH`; leave it empty to disable the language server.
 - `oof.debug.lldbDap` (default empty): the path of `lldb-dap`; empty: the first `lldb-dap` (or `lldb-dap-<N>`,
   `lldb-vscode`) on the `PATH`. Without one, a launch fails with a message that says so.
-- `oof.debug.poofPath` (default `poof`): the build tool that builds a project before it is debugged.
+- `oof.debug.poofPath` (default `poof`): the build tool that formats `.oof` files on save (`poof fmt`) and
+  builds a project before it is debugged.
 - `oof.inlayHints.types.enabled` (default on): show inferred types as inlay hints, before the name of a variable
   declared without a type (`i32 x := 32`, also `for` variables, lambda parameters and unpacked targets) and as the
   inferred type arguments after a generic type written without them (`Map[usize, [char]] m = for ..`). Clicking a

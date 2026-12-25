@@ -29,7 +29,7 @@ pub enum Command {
     Remove(String),
     /// `poof update [<name>]`: resolve the git dependencies (or the one named) again
     Update(Option<String>),
-    /// `poof fmt [<paths>] [--check] [--diff]`: format the package's sources (or the paths given)
+    /// `poof fmt [<paths>] [--check] [--diff] [--stdin]`: format the package's sources (or the paths given)
     Fmt(FmtArgs),
     /// `poof help`: the synopsis of every command; `poof <command> --help` (or `-h`): the help of that command
     Help(Option<String>),
@@ -61,6 +61,8 @@ pub struct FmtArgs {
     pub check: bool,
     /// `--diff`: print the changes instead of making them
     pub diff: bool,
+    /// `--stdin`: format the text of the standard input to the standard output (for editors)
+    pub stdin: bool,
 }
 
 /// A parsed command line.
@@ -109,10 +111,11 @@ commands:
                    directory; options --as <name>, --tag <tag>, --branch <branch>, --rev <commit>
   remove <name>    remove the dependency <name>
   update [<name>]  fetch the git dependencies (or <name>) again and pin their newest commits in poof.lock
-  fmt [<paths>] [--check] [--diff]
+  fmt [<paths>] [--check] [--diff] [--stdin]
                    format the package's sources (or the files and directories given) as configured in [fmt] of
                    poof.toml; --check names the files that are not formatted, --diff prints the changes (both
-                   change no file and fail if a file is not formatted)
+                   change no file and fail if a file is not formatted); --stdin formats the standard input to
+                   the standard output, for editors
   help             print this help
 
 options:
@@ -243,9 +246,13 @@ fn parse_fmt(rest: &[String]) -> Result<Invocation, String> {
         match arg.as_str() {
             "--check" => args.check = true,
             "--diff" => args.diff = true,
+            "--stdin" => args.stdin = true,
             _ if arg.starts_with('-') => return Err(format!("error: unexpected argument `{arg}` of `poof fmt`\n\n{USAGE}")),
             _ => args.paths.push(arg.clone()),
         }
+    }
+    if args.stdin && (args.check || args.diff || !args.paths.is_empty()) {
+        return Err(format!("error: `--stdin` of `poof fmt` takes no other arguments\n\n{USAGE}"));
     }
     Ok(Invocation::of(Command::Fmt(args)))
 }
@@ -364,7 +371,9 @@ mod tests {
         };
         assert_eq!(fmt(&["fmt"]).unwrap(), FmtArgs::default());
         let args = fmt(&["fmt", "src", "--check", "a.oof", "--diff"]).unwrap();
-        assert_eq!(args, FmtArgs { paths: vec!["src".into(), "a.oof".into()], check: true, diff: true });
+        assert_eq!(args, FmtArgs { paths: vec!["src".into(), "a.oof".into()], check: true, diff: true, stdin: false });
+        assert!(fmt(&["fmt", "--stdin"]).unwrap().stdin);
+        assert!(fmt(&["fmt", "--stdin", "a.oof"]).unwrap_err().contains("takes no other arguments"));
         assert!(fmt(&["fmt", "--release"]).unwrap_err().contains("unexpected argument `--release`"));
     }
 
@@ -379,9 +388,9 @@ mod tests {
         assert_eq!(parse_args(&["run", "--", "--help"]).unwrap().run_args, ["--help"]);
         assert!(help(&["bild", "--help"]).unwrap_err().contains("unknown command `bild`"));
         let fmt = command_help("fmt");
-        let synopsis = "usage: poof fmt [<paths>] [--check] [--diff]\n\nformat the package's sources";
+        let synopsis = "usage: poof fmt [<paths>] [--check] [--diff] [--stdin]\n\nformat the package's sources";
         assert!(fmt.starts_with(synopsis), "{fmt}");
-        assert!(fmt.ends_with("fail if a file is not formatted)"), "{fmt}");
+        assert!(fmt.ends_with("the standard output, for editors"), "{fmt}");
         let build = command_help("build");
         let synopsis = "usage: poof build\n\ncompile the project into target/<mode>/<name>, then print how many";
         assert!(build.starts_with(synopsis), "{build}");
