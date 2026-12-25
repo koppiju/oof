@@ -35,7 +35,10 @@ impl Builder<'_, '_> {
                 }
                 ExprKind::NewBuffer => Rvalue::NewBuffer,
                 ExprKind::Binary { op, lhs, rhs } if !matches!(op, BinOp::And | BinOp::Or | BinOp::Coalesce) => {
-                    let [a, b] = this.operand_pair(*lhs, *rhs);
+                    let [a, b] = match op {
+                        BinOp::Eq | BinOp::Ne => this.compared_pair(*lhs, *rhs),
+                        _ => this.operand_pair(*lhs, *rhs),
+                    };
                     Rvalue::Binary(*op, a, b)
                 }
                 // a link converted to a raw pointer ends there: the cast reads it (its holder releases the

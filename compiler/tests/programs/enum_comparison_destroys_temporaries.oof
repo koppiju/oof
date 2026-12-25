@@ -1,0 +1,17 @@
+//@ run
+// A comparison moves neither operand: a value made for it is destroyed at the end of the statement, one time.
+use std.io
+
+enum Light(On, Off)
+impl Light { @implicit pub u0 drop(Self self) { io::println("drop") } }
+
+Light make() { io::println("make"); Light::On }
+
+u8 main() {
+    same := make() == make()
+    io::println(f"{same}")
+    light := make()
+    io::println(f"{light != make()}")
+    io::println("end")
+    0
+}

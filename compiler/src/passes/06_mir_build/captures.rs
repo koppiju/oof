@@ -39,6 +39,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{
     self, BindingMode, Body, CaptureMode, Claim, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic,
     LocalId, LocalKind, LoopMeasure, PatId, PatKind,
@@ -372,6 +373,12 @@ impl Classifier<'_, '_> {
             ExprKind::Assign { place, value, .. } => {
                 self.walk(*place, Use::Write);
                 self.walk(*value, Use::Value)
+            }
+            // a comparison reads its operands and moves none
+            ExprKind::Binary { op: BinOp::Eq | BinOp::Ne, lhs, rhs } => {
+                for operand in [*lhs, *rhs] {
+                    self.walk(operand, if self.tcx.is_copy(self.ty(operand)) { Use::Value } else { Use::Read });
+                }
             }
             ExprKind::Slice { base, lo, hi, .. } => {
                 let bu = match (self.kind(self.ty(*base)), self.kind(ty)) {

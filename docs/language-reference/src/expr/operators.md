@@ -179,6 +179,7 @@ with ones. The program panics if `n` is negative or not smaller than the number 
 ## Comparison operators
 
 `==` and `!=` test whether two values are equal, `<`, `<=`, `>` and `>=` compare their order. The result is a `u1`.
+A comparison only reads its operands, it moves neither of them.
 
 | Type | `==`, `!=` | `<`, `<=`, `>`, `>=` |
 |---|---|---|

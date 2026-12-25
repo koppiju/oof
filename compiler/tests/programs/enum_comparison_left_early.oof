@@ -1,0 +1,36 @@
+//@ run
+// The right operand of a comparison changes the left one and leaves the statement early: each value is destroyed one time.
+use std.io
+
+enum Light(On, Off)
+impl Light {
+    @implicit
+    pub u0 drop(Self self) {
+        match self {
+            Light::On => io::println("drop on"),
+            Light::Off => io::println("drop off")
+        }
+    }
+}
+enum Error(Bad)
+
+Light fail() !Error { oof::Bad }
+
+u1 returns() !Error {
+    mut light := Light::On
+    light == { light = Light::Off; fail()! }
+}
+
+u0 breaks() {
+    mut light := Light::On
+    for i in 0..3 {
+        if light == { if i == 1 { light = Light::Off; break }; Light::On } { io::println("equal") }
+    }
+    io::println("loop ended")
+}
+
+u8 main() {
+    io::println(f"{returns() catch false}")
+    breaks()
+    0
+}

@@ -1,0 +1,30 @@
+//@ run
+// `==` and `!=` read enums without payload and do not move them, also inside of optionals, fields and closures
+// (docs/language-reference/src/expr/operators.md, "Comparison operators").
+use std.io
+
+enum Color(Red, Green)
+struct Pen(Color color, ?Color cap)
+
+u32 count_if([]u32 xs, fn u1 (u32) test) {
+    mut n := 0u32
+    for x in xs { if test(x) { n += 1 } }
+    n
+}
+
+u1 same(Color a, Color b) { a == b }
+
+u8 main() {
+    a := Color::Red
+    if a == Color::Green { io::println("green") }
+    if a != Color::Green { io::println("not green") }
+    b := Color::Red
+    io::println(f"{a == b} {a == b}")
+
+    pen := Pen(Color::Green, some(Color::Red))
+    io::println(f"{pen.color == a} {pen.cap == some(Color::Red)} {pen.cap == some(Color::Red)}")
+
+    io::println(f"{count_if([1u32, 2, 3], x => x > 1 && a == b)} {a == b}")
+    io::println(f"{same(a, b)}")
+    0
+}

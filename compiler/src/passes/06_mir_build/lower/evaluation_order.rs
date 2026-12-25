@@ -57,6 +57,22 @@ impl Builder<'_, '_> {
         self.operands(&[lhs, rhs]).try_into().expect("two expressions make two operands")
     }
 
+    /// The operands of the comparison `lhs op rhs`: a comparison reads its operands and does not move them (an enum
+    /// without payload can be compared whether or not it is copied). Any other value that is not copied is stored in
+    /// a temporary, so that it is destroyed after the comparison (or reported, if it is linear).
+    pub(super) fn compared_pair(&mut self, lhs: ExprId, rhs: ExprId) -> [Operand; 2] {
+        let compared = |this: &mut Self, e| {
+            if this.is_place(e) {
+                Operand::Copy(this.place(e))
+            } else if this.tcx.is_copy(this.ty(e)) {
+                this.operand(e)
+            } else {
+                Operand::Copy(this.eval_to_temp(e))
+            }
+        };
+        self.in_order(&[lhs, rhs], compared).try_into().expect("two expressions make two operands")
+    }
+
     /// The value assigned to `place`, read before evaluating the place can write what it is read from.
     pub(super) fn value_before_place(&mut self, value: ExprId, place: ExprId) -> Operand {
         if self.place_writes(place) { Operand::Move(self.eval_to_temp(value)) } else { self.operand(value) }
@@ -69,11 +85,14 @@ impl Builder<'_, '_> {
         writes.reachable.is_some() || !writes.locals.is_empty()
     }
 
-    /// The operand `op` of type `ty`, stored in a temporary.
+    /// The operand `op` of type `ty`, stored in a temporary. The copy of a value that is not copied otherwise (an operand
+    /// of a comparison) is a duplicate: its place still owns the value, so no scope destroys the temporary, not even
+    /// if a later operand leaves the statement early.
     fn stored_operand(&mut self, op: Operand, ty: TyId) -> Operand {
-        let t = Place::local(self.temp(ty));
+        let duplicate = matches!(op, Operand::Copy(_)) && !self.tcx.is_copy(ty);
+        let t = Place::local(if duplicate { self.temp_unscoped(ty) } else { self.temp(ty) });
         self.assign(t.clone(), Rvalue::Use(op));
-        Operand::Move(t)
+        if duplicate { Operand::Copy(t) } else { Operand::Move(t) }
     }
 
     /// What the expressions `es` after the first may write.

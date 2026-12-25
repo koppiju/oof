@@ -1,0 +1,11 @@
+//@ compile-fail: value of linear type `Token` must be consumed
+// A comparison does not consume its operands, so a linear value made for it would be lost.
+@linear enum Token(A, B)
+impl Token { pub u0 finish(Self self) { match self { Token::A => {}, Token::B => {} } } }
+
+Token make() { Token::A }
+
+u8 main() {
+    same := make() == make()
+    if same { 1 } else { 0 }
+}
