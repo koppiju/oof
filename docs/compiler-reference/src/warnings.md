@@ -1,87 +1,158 @@
 # Warnings
 
-*Since 0.0.12 (preview).* A warning points at code that compiles but most likely does not do what was meant: a
-variable nothing reads, a `mut` nothing needs, an import or a private function nothing uses, statements that never
-run. Warnings do not stop the build; with `--warnings=error` (see [Options](options.md)) a program with warnings
-fails like one with errors, for continuous integration.
+A warning points at code that compiles but probably does not do what you meant, such as a variable that is never used. It
+does not stop the build. With [`--warnings=error`](options.md#warnings), it does; this is useful for automatic builds.
 
-Every warning follows the rules of [Diagnostics](diagnostics.md): it says why the code is suspicious, labels the
-declaration and the other locations involved, and gives a hint; most carry a mechanical fix, which editors offer as
-a quick fix ([Editor support](editors.md)). Warnings are only reported for the program's own modules, never for the
-library shipped with the compiler (`std`, `sal`, `cix`), which is kept free of warnings itself.
+```oof,warning
+use std.io
 
-```text
-main.oof:2:5: warning: the variable `x` is never used
-main.oof:2:5: note: `x` is declared here
+u8 main() {
+    x := 2 + 3 // warning
+    io::println("done")
+    0
+}
+```
+
+```console
+$ oofc check main.oof --diagnostics=plain
+main.oof:4:5: warning: the variable `x` is never used
+main.oof:4:5: note: `x` is declared here
   note: a variable that is never read is most often a mistake: a forgotten use, or a use of another variable
   note: hint: remove the declaration if the variable is not needed (keep the initializer as a statement if it has an effect)
   note: hint: start the name with `_` to keep it unused on purpose: `_x`
   note: `@allow(unused_variable)` on the enclosing function or item silences this warning
 ```
 
-## The warnings
+For most warnings, [editors](editors.md) offer to fix the code with one click. Warnings are shown only for your own code,
+not for the library.
 
-| Name | Warning | Reported for | Silenced by |
-|---|---|---|---|
-| `unused_variable` | ``the variable `x` is never used``, ``the variable `x` is assigned but never read`` | a local variable or a binding (of a pattern, `for`, `catch`, `lock`, `with`) that nothing reads; assigning it (`x = ..`) is no read. Parameters are not reported (their names are part of the signature) | a name starting with `_` (`_x`); `for _ in 0..n` for a loop variable; `_` in patterns |
-| `unused_variable` | ``the changes to `e` are lost`` | a `mut` binding holding a value a pattern moved out of a place (`if some(mut e) = this.slot`) that is only changed, never read: the change is destroyed with the binding instead of reaching the place (D173, see [Bindings](../../language-reference/book/expr/match.html#bindings)) | the fix: match a mutable link, `&mut this.slot`; a name starting with `_` |
-| `unused_mut` | ``` `x` is declared `mut` but never changed ``` | a variable, binding or parameter declared `mut` that no assignment (to it, a field or an element of it), mutable link or slice (also the ones a mutating method, `push` or `for x in &mut a` takes) or mutable `lock`/`with` changes. Changing the target of an owner or a link held by the variable needs no `mut` on the variable | removing `mut` (the fix) |
-| `unused_import` | ``the import `max` is never used``, ``none of the imports `min`, `max` is used``, ``the module `std.io` is imported as `io` but `io` is never used``, ``nothing that `use std.math::*` imports is used`` | a name of a `use` item that no code of the module names; `pub use` (a re-export for other modules) is never reported | removing the name or the item (the fix) |
-| `unused_item` | ``the function `helper` is never used`` (also struct, enum, global variable) | a function, struct, enum or global variable without `pub` that no code of the module names outside its own declaration: a recursive call, a field of the struct's own type or the header of an `impl` block for it is no use. `main`, `@test`, `@entry_hook` and `@export` functions, the functions of `impl` blocks, traits and `extern` blocks are not reported | a name starting with `_`; `pub` if other modules should use it |
-| `unreachable_code` | `this code is never executed` | the statements of a block after a statement that never completes (its type is `never`): `return`, `break`, `continue`, a throw `oof::E`, a panic `!!`, a call of a function returning `never`, a `loop` without `break`. The diverging statement is labelled | removing the code (the fix) |
-| `duplicate_key` | ``the key `0` is given twice in this map literal`` | a map [collection literal](../../language-reference/book/types/arrays.html#collection-literals) that gives the same constant key (a literal number, character, `u1` or text) in two entries: the later entry replaces the earlier one, as a repeated `insert` does (*since 0.0.14*) | removing an entry (the fix) |
-| `cancel_without_check` | ``this `cancel` waits for the task to finish, like a `join` `` | a `cancel` of a future that comes from a `thread::spawn` in the same function, when neither the spawned code nor anything it calls checks `thread::cancelled()` or joins or cancels a task: cancellation is cooperative, so the task runs to its end (see [Cancellation](../../language-reference/book/concurrency.html#cancellation)). The spawns are labelled. Code the compiler does not follow (calls through function values, `extern` functions, futures passed in) counts as checking. Found after monomorphization, so it is reported only for programs without errors (*preview*) | checking `thread::cancelled()` in the task's loop; `join` if waiting is intended |
-| `inferred_error_set` | ``the public function `parse` infers its error set`` | a `pub` function of a library (liboof, a dependency, or a program whose root module is `lib.oof`) declared with a bare `!`: its callers would depend on an [error set inferred from its body](../../language-reference/book/errors.html#inferred-error-sets), which changes with the body (*since 0.0.20, preview*) | writing the set (the fix) |
+## Silencing a warning
 
-A variable gets at most one of these warnings (lost changes before unused before unneeded `mut`).
-
-Other warnings have no name and cannot be silenced with `@allow`; each is removed by the change its hint proposes:
-an [`assume`](../../language-reference/book/hbc/assume.html) the compiler proves, an unreachable `match` arm, a
-redundant `@impl(..)`, a type parameter of an `impl` whose name is close to a type, a bare `!` whose inferred error set
-is empty.
-
-## `@allow`
-
-`@allow(name, ..)` on a function, struct, enum, global variable or `impl` block silences the named warnings in it (on
-an `impl` block: in all its functions); `@!allow(name, ..)` at the start of a module silences them in the whole
-module. Imports belong to the module, so `unused_import` is silenced with `@!allow(unused_import)`. A name that is no
-warning is an error with the closest name as a hint.
+Every warning of this page has a name, `unused_variable` in the example. `@allow` with this name in front of a function,
+struct, enum, global variable or `impl` block silences the warning there:
 
 ```oof
 use std.io
 
 @allow(unreachable_code)
 u8 main() {
+    io::println("before")
     return 0
     io::println("kept for debugging")
     0
 }
 ```
 
+```text
+before
+```
+
+`@!allow(unused_variable)` at the start of a file silences it in the whole file. Several names are separated by commas.
+
+## The warnings
+
+### `unused_variable`
+
+A variable is never read. This includes variables in patterns, `for` loops and `catch`, but not parameters. A variable that
+is only assigned to counts as unused too.
+
+Remove the variable, or give it a name that starts with `_`. In a loop, write `for _ in 0..n`.
+
+The warning also appears as ``the changes to `t` are lost``: a pattern such as `if some(mut t) = this.text` moves the value into the
+new variable `t`, so changing `t` does not change `this.text`. Use a link instead: `if some(t) = &mut this.text`. See
+[bindings](../../language-reference/book/expr/match.html#bindings).
+
+### `unused_mut`
+
+A variable is declared `mut`, but nothing changes it. Remove `mut`. Changing the value that an owner or a link leads to does
+not require `mut` on the variable itself.
+
+### `unused_import`
+
+A name imported with `use` is not used in the file. Remove the name or the whole line. `pub use` is never reported, because
+it makes the name available to other modules. Since imports belong to the file, only `@!allow(unused_import)` silences this
+warning.
+
+### `unused_item`
+
+A function, struct, enum or global variable without `pub` is not used in its module. A function that is called only by
+itself counts as unused. Remove the item, declare it `pub` if other modules should use it, or start its name with `_`.
+
+Functions in `impl` blocks and traits are not reported.
+
+### `unreachable_code`
+
+The statements after a `return`, `break`, `continue`, a panic or an endless loop are never executed.
+
+### `duplicate_key`
+
+A map is created with the same key twice, as in `Map[u32, u32] m = [(0, 1), (0, 2)]`. The later entry replaces the earlier
+one.
+
+### `cancel_without_check`
+
+`f->cancel()` is called for a thread that never looks whether it was cancelled. `cancel` cannot interrupt a thread: it asks it
+to stop and then waits for its end. Without a check, that takes as long as `join`. Test `thread::cancelled()` in the loop of the
+thread, or call `join` if you want to wait. See
+[cancellation](../../language-reference/book/concurrency.html#cancellation).
+
+This warning appears only when the program has no errors.
+
+### `inferred_error_set`
+
+A public function of a library is declared with `!` but without its errors. The compiler then
+[finds them out](../../language-reference/book/errors.html#inferred-error-sets) from the body, so a change of the body can break
+programs that use the library. Write the errors: `pub u32 parse([]char text) !ParseErr`.
+
+## Warnings without a name
+
+A few warnings cannot be silenced. Each is solved by the change that it proposes: an
+[`assume`](../../language-reference/book/hbc/assume.html) that the compiler can prove, a `match` arm that is never reached, a
+trait listed in `@impl(..)` for no reason, a type parameter whose name looks like a misspelt type, and `!` on a function that
+never fails.
+
 ## Operations that always fail
 
-Arithmetic on constants that would panic whenever it runs is a compile error, with the computed values:
+Arithmetic that would panic whenever it runs is an error, not a warning:
 
-| Error | Meaning |
-|---|---|
-| ``this arithmetic always overflows: the result 300 does not fit `u8` `` | `+`, `-`, `*`, `/` (`-128i8 / -1`) or `%` with constant operands whose result lies outside the range of the type; the note shows the computation (`200 + 100` is 300) and the range. The hint proposes a wider type, or the wrapping (`+%`) and saturating (`+\|`) operators where overflow is intended |
-| `division by zero: the divisor is always 0` (`remainder by zero: ..`) | `/` or `%` (also `/=`, `%=`) by a constant zero, whatever the dividend |
-| ``shift by 9 is out of range for `u8` `` | `<<` or `>>` (also `<<=`, `>>=`) by a constant amount that is negative or not smaller than the bit width of the shifted type (`1u8 << 9`), whatever the shifted value; labels the shifted value with its type |
+```oof,error
+u8 main() {
+    x := 200u8 + 100 // error
+    y := x / 0 // error
+    z := 1u8 << 9 // error
+    y + z
+}
+```
 
-Constants are integer literals, immutable globals with constant initializers, and conversions (`as`) and operators of
-constants. A constant index out of the range of an array is an error too ([Arrays](../../language-reference/book/types/arrays.html)).
+```console
+$ oofc check main.oof --diagnostics=plain
+main.oof:2:10: error: this arithmetic always overflows: the result 300 does not fit `u8`
+…
+main.oof:3:10: error: division by zero: the divisor is always 0
+…
+main.oof:4:10: error: shift by 9 is out of range for `u8`
+…
+```
 
-*Preview:* the same errors are reported when the operands are not constants but the compiler's range analysis (the one
-that removes overflow checks, here applied to each function on its own) finds that the operation fails for every value
-they can have when it runs: `x + 3` after `u32 x = u32::MAX`, a division by a variable that is always 0, a shift by a
-variable that is always out of range, and also the negation `-x` of a signed `x` that is always the smallest value
-(``this arithmetic always overflows: the result 128 does not fit `i8` ``). Each variable whose value decides it is
-labelled at its declaration (``` `x` is always 4294967295 when `x + 3` runs ```); where every possible result
-overflows but the result is not unique, the message gives a bound (``the result is at least 400 and does not fit
-`u8` ``). An operation is reported only if every value the analysis considers possible fails, so a value that is the
-maximum on one path only, a loop counter or a guarded `if x < u32::MAX { x + 1 }` is never an error; an operation the
-analysis knows to be unreachable (after a `return`, behind a condition that is always false) is not reported. The
-code after an operation that always fails is analysed as if its check had passed, with its result unknown, so it gets
-its own errors (`y / z` after `y = x + 3` with `z` always 0 is a second error) and is not reported as unreachable. The
-errors are found by hybrid borrow checking after monomorphization, in both modes (`--hbc=optimized` and `--hbc=full`),
-so they appear only for programs without errors of the earlier passes.
+This also works if the values are in variables, as long as the compiler knows them:
+
+```oof,error
+use std.io
+
+u8 main() {
+    u32 x = u32::MAX
+    io::println(x + 3) // error
+    0
+}
+```
+
+The message then says which value leads to the problem: `` `x` is always 4294967295 when `x + 3` runs ``. Only operations
+that fail for every possible value are reported. An operation that fails only sometimes is checked when the program runs
+instead and appears in the [report](../../language-reference/book/hbc/report.html#arithmetic-checks).
+
+If overflow is intended, use the operators `+%`, `-%` and `*%`, which drop the bits that do not fit, or `+|` and `-|`, which
+stop at the limit of the type. See
+[arithmetic](../../language-reference/book/expr/operators.html#wrapping-and-saturating-arithmetic).
+
+An index that is outside of an array for certain is an error too; see
+[arrays](../../language-reference/book/types/arrays.html).

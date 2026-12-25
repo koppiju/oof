@@ -1,141 +1,262 @@
 # Diagnostics
 
-Every error and warning names the reason, points at every source location involved and, where possible, says how to
-fix it. With `--diagnostics=pretty` (the default) each one is printed with source excerpts:
+An error or warning of oof has three parts: *what* is wrong, *why* it is wrong, and *how* to fix it. This program uses a value
+after it was given away:
 
-```text
-Error: use of moved value `p`
-   ╭─[ tests/programs/use_after_move.oof:7:5 ]
-   │
- 5 │     p := new Point(1, 2)
-   │     ┬
-   │     ╰── `p` declared here
- 6 │     consume(p)
-   │     ─────┬────
-   │          ╰────── `p` is moved here
- 7 │     consume(p)
-   │     ─────┬────
-   │          ╰────── `p` is used here after the move
-   │
-   │ Help: where a link suffices, pass `&p` instead of moving the value; otherwise assign `p` a new value before using it again
-   │
-   │ Note: a move transfers the value to its new owner and leaves the place without a value
-───╯
+```oof,error
+use std.io
+
+u0 consume([char] text) {
+    io::println(text)
+}
+
+u8 main() {
+    [char] name = "Ada"
+    consume(name)
+    consume(name) // error
+    0
+}
 ```
 
-The header gives the severity, the message and the primary location (`file:line:col`); each further location the
-error talks about (the declaration, the earlier move, where a link was created, the conflicting lock, the parameter an
-argument is passed to, ...) is underlined with its own label; notes explain why the code is rejected, and `Help:` lines
-(hints) propose a fix.
+```console
+$ oofc check main.oof
+Error: use of moved value `name`
+    ╭─[ main.oof:10:5 ]
+    │
+  8 │     [char] name = "Ada"
+    │            ──┬─
+    │              ╰─── `name` declared here
+  9 │     consume(name)
+    │     ──────┬──────
+    │           ╰──────── `name` is moved here
+ 10 │     consume(name)
+    │     ──────┬──────
+    │           ╰──────── `name` is used here after the move
+    │
+    │ Help: where a link suffices, pass `&name` instead of moving the value; otherwise assign `name` a new value before using it again
+    │
+    │ Note: a move transfers the value to its new owner and leaves the place without a value
+────╯
+```
 
-With `--diagnostics=plain` the same diagnostic is one line per location, followed by indented notes:
+- The first line says what is wrong. The place follows as file, line and column.
+- The marked places in the source explain how the problem comes about: here the declaration, the first use and the second.
+- `Help` proposes a solution, `Note` explains the rule.
 
-```text
-tests/programs/use_after_move.oof:7:5: error: use of moved value `p`
-tests/programs/use_after_move.oof:7:5: note: `p` is used here after the move
-tests/programs/use_after_move.oof:6:5: note: `p` is moved here
-tests/programs/use_after_move.oof:5:5: note: `p` declared here
+The [warnings](warnings.md) have a page of their own.
+
+## The short form
+
+With `--diagnostics=plain`, each place takes one line. This form is meant for scripts and for tools that jump to a place in a
+file:
+
+```console
+$ oofc check main.oof --diagnostics=plain
+main.oof:10:5: error: use of moved value `name`
+main.oof:10:5: note: `name` is used here after the move
+main.oof:9:5: note: `name` is moved here
+main.oof:8:12: note: `name` declared here
   note: a move transfers the value to its new owner and leaves the place without a value
-  note: hint: where a link suffices, pass `&p` instead of moving the value; otherwise assign `p` a new value before using it again
+  note: hint: where a link suffices, pass `&name` instead of moving the value; otherwise assign `name` a new value before using it again
 ```
 
-Lines and columns count from 1; columns count bytes (so a non-ASCII character before the location counts more than once). Colours follow `--color` and the environment variable
-`NO_COLOR` (see [Options](options.md)). The language server sends the same diagnostics to the editor, with lines and
-columns converted to the editor's positions.
+Lines and columns are counted from 1. A column is the number of a byte, so a character outside of ASCII counts more than once.
+The [options](options.md#diagnostics) also control the colours.
 
-Diagnostics found in several instances of a generic function are printed once. The warnings and how to silence
-them are listed in [Warnings](warnings.md).
+## Errors about memory
 
-## Read-only owners
+oof checks most of its rules about memory when the program runs if it cannot prove them. Some violations are errors all the
+same: those that would happen in every run, and those of rules that must always be proven.
 
-*Since 0.0.7.* A change of a place that is frozen by a read-only owner `*T` (see
-[Frozen values](../../language-reference/book/types/indirection.html#frozen-values)) labels the read-only owner and
-the declaration of the variable or field holding it, and proposes the owner type `*mut T`:
+The rest of this page explains these errors. If a message is not here, its own notes should suffice.
 
-```text
-tests/programs/owner_frozen_write.oof:8:5: error: cannot assign to this place: it is owned by a value reached through the read-only owner `*Node`
-tests/programs/owner_frozen_write.oof:8:5: note: this owner has the read-only type `*Node`
-tests/programs/owner_frozen_write.oof:6:11: note: `l` is declared here
-  note: hint: give the owner the type `*mut Node` to change what it reaches (everything reached through `*T` is read-only)
+### `is owned by a value reached through the read-only owner` {#read-only-owners}
+
+An owner `*T` does not permit changes to the value it owns, nor to anything inside of it. The message also reads
+`it is the target of the read-only owner`.
+
+```oof,error
+struct Node(u32 value)
+
+u8 main() {
+    *Node node = new Node(1)
+    node.value = 2 // error
+    0
+}
 ```
 
-A write through a `&mut` link field of a frozen value labels the field's declaration and the read-only owner or link
-that freezes the value. A rejected conversion between owner types explains the rule: a `*T` never becomes `*mut T`
-again, and inside other types (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match exactly.
+Give the owner the type `*mut Node`, or write `mut node := new Node(1)`. A `*T` cannot be turned back into `*mut T`. See
+[frozen values](../../language-reference/book/types/indirection.html#frozen-values).
 
-## Checks that always fail
+### `lifetime check … always fails` {#checks-that-always-fail}
 
-With optimized hybrid borrow checking, a runtime check that would fail whenever it runs is a compile error instead
-(`--hbc=full` leaves it to run time):
+A value is destroyed or overwritten although a link to it is used afterwards:
 
-| Error | Meaning |
-|---|---|
-| ``` lifetime check L0001 always fails: overwriting `p` destroys its old value, but `r` still links into it ``` | a local link variable definitely links into the destroyed value; labels where the link was created, its uses afterwards and its end |
-| ``` lifetime check L0002 always fails: destroying `head` at the end of the scope, but the link stored in `this.tail` still points into it ``` | *since 0.0.7 (D158)*: a link stored in a field definitely points into the destroyed value; labels the move that brought the value into the variable, the store of the link and the destruction; for a value moved out of an optional by `if some(x) = p` (or `while`), the fix *bind by link: `if some(x) = &mut p`* |
+```oof,error
+use std.io
 
-*Preview* (D236). A relocation check fails only when the array has to grow, so it is never refuted; a link that is
-used after the operation on every path is rejected nonetheless, also with optimized instrumentation only:
+u8 main() {
+    mut p := new 5u32
+    r := &*p
+    p = new 6u32 // error
+    io::println(*r)
+    0
+}
+```
 
-| Error | Meaning |
-|---|---|
-| ``` `push` onto `players` may relocate its buffer, but `leader` still links into its elements and is used afterwards ``` (also *`pop` from `players` removes an element of its buffer, ..*) | a local link variable definitely links into the elements of the array (an element link, or a slice that cannot be empty) and is used after the operation on every path; labels where the link was created, the operation and the later uses; the hint proposes an index (`players[0]`), a copy, or the operation before the link ([relocation checks](../../language-reference/book/hbc/runtime-checks.html#relocation-checks)) |
-| ``` `add` may push onto `players` and relocate its buffer, but `leader` still links into its elements and is used afterwards ``` (also *`f` may pop an element from `b`, ..*) | the same for a call that lends the array to a function that may `push` onto it or `pop` from it (directly or in a function it passes the link on to); labels the link, the call, the `push` or `pop` inside the callee and the later uses |
+Use the link only before the change, or keep the old value. If the link is stored in a field and the value was taken out of an
+optional with `if some(x) = p`, write `if some(x) = &mut p`, so that the value stays in its place.
 
-## Static obligations
+With `--hbc=full`, this is not an error, but the program panics when it gets there.
 
-Some errors are *static obligations* of hybrid borrow checking: properties the compiler must prove, reported in
-every mode (also with `--hbc=full`) and never turned into runtime checks. `assume` states them where the compiler
-cannot see them (checked at run time):
+### `may relocate its buffer, but … still links into its elements`
 
-| Error | Rule |
-|---|---|
-| ``` `ps` holds linear elements and may not be empty when it is destroyed ``` | [arrays of linear elements](../../language-reference/book/ownership/lifecycle.html#arrays-of-linear-elements) |
-| ``` the global `g` holds linear values and may not be empty when `main` ends ``` (or *when the context ends*, for a `@tls` global) | [linear globals](../../language-reference/book/items/globals.html#linear-globals) (*since 0.0.6*) |
-| ``` the global `g` holds linear values, but the destruction of the global `h` may refill it after `main` has ended ``` | linear globals |
-| ``` `max` returns a link to the local variable `p`, which is destroyed when `max` returns ``` | [returned links](../../language-reference/book/items/functions.html) (*since 0.0.7*, D151); labels the local, the link creation and the return |
-| ``` overwriting `o` may change the variant of an enum while `p` links into its payload ``` (also *taking the value out of*, *destroying*, *calling `reset` with `&mut o`*, *calling `swap` ..*, *calling `kill` (which may write storage it is not given)*, *destroying `d` (whose destructor may write storage it is not given)*) | [links into a payload beyond the arm](../../language-reference/book/expr/match.html#links-into-a-payload-beyond-the-arm) (*since 0.0.9*, Q95): the frozen-variant duty; labels the write, the creation of the link and the variables holding it |
-| ``` the `lock` block on `o` ends while `keep` links into the payload of an enum in it ``` | the same duty for shared-mutable values: the link must not outlive the `lock` block |
-| ``` a link into the payload bound in place by `p` is kept where its variant cannot be guarded: .. ``` (stored behind a parameter, in a heap object, given to a context or to a function that may keep it) | the same rule: a link into an inline payload lives only in variables of the function holding the duty, or is returned to its callers |
+A growable array moves its elements to a larger block of memory when it is full. A link to an element would then lead to the
+old block:
 
-Each names the value, labels its declaration, the operations that may have refilled it and the point where it must
-be empty, and proposes how to empty it.
+```oof,error
+use std.io
 
-### Conditions
+u8 main() {
+    mut [[char]] names = ["Ada", "Alan"]
+    first := &names[0]
+    names.push("Grace") // error
+    io::println(first)
+    0
+}
+```
 
-*Since 0.0.8* (D86, D148). The [conditions](../../language-reference/book/conditions.html) of parameters and variables
-are static obligations too, checked in every mode. *Since 0.2.10 (preview)* a precondition at a call that is not
-known to hold (the first and the last error below) is an error only in static or strict mode (`@static`,
-`--static`, `@strict`, `--strict`), with a note that it would be checked at run time otherwise; in the default
-mode the compiler [checks it at run time](../../language-reference/book/conditions.html#checked-preconditions) and
-lists the check in the report (category *precondition*), with the same reason and the fix that guards the call:
+Use the index instead of a link (`names[0]`), copy the element, or call `push` first. The same applies to `pop` and to functions
+that call `push` or `pop` for an array that is passed to them. See
+[relocation checks](../../language-reference/book/hbc/runtime-checks.html#relocation-checks).
 
-| Error | Meaning |
-|---|---|
-| ``` the precondition `b != 0` of `div` is not known to hold here ``` | static or strict mode: no test, fact or `assume` before the call shows the condition (written with the arguments); labels the condition's declaration; the hint guards the call (fix: *guard the call with `if b != 0`*) or adds the condition to the calling function's preconditions; for arithmetic (`n * n <= a.len`) a note says where a computed term is known; a one-line note points to the language reference's conditions chapter for what the compiler proves conditions from |
-| ``` the precondition `0 != 0` of `div` never holds here ``` | the facts at the call contradict the condition |
-| ``` the precondition `x != 0` of `div` does not hold here ``` | *since 0.2.4 (preview)*; static or strict mode only *since 0.2.10*: the solver found inputs of the calling function for which the condition fails; a note shows them (*it fails for x = 0*), and the hints change the call or the preconditions instead of offering `assume` |
-| ``` the postcondition `add > 22` of `add` does not hold ``` (or *is not known to hold*, *never holds*) | *since 0.2.4 (preview)*: at the postcondition, labelling the return that does not establish it; a refuted one shows the inputs (*for a = 11, b = 11 (allowed by the preconditions) the result is 22*). A loop invariant is likewise the error's location, with the loop's start, the end of an iteration or the `continue` as the label |
-| (any of these, for a condition that compares floats) | *since 0.2.8 (preview)*: the inputs are found for floats too, written exactly and briefly (*for a = 1e-45, b = 2.0 (allowed by the preconditions) the result is 0.0*); a note says that float arithmetic rounds (underflow to 0, overflow to infinity, infinity and NaN pass through) and that float conditions are never proven from arithmetic |
-| ``` the condition `y > 3` of `y` is not known to hold after this assignment ``` (or *never holds*) | a write to a variable with a condition (also its initialization) does not establish it |
-| ``` this takes a mutable link to `y`, which has a condition ``` | a write through the link could not be checked; labels the condition |
-| ``` the condition `a < 5` is stronger than the precondition of the trait's `f` ``` | an implementation may only weaken a trait member's precondition |
-| ``` this part of a precondition calls a function ``` (computes with `<<`, indexes a sequence, ..; for a variable also computes with `+`) | outside the fragment of conditions |
-| ``` this operand of `*` has type `f32`, but arithmetic in a condition is on integers only ``` / ``` the operands of `*` have different types ``` | arithmetic in a precondition (since 0.0.9, Q101) is on integers of one type |
-| ``` this arithmetic of literals does not fit into `u8` ``` (or *divides by zero*) | the arithmetic of a precondition must be defined; literals are folded where they are written |
-| ``` the condition of a variable cannot read through a link ``` / ``` .. cannot read the global `g` ``` | a condition of a variable reads only the variable, literals and immutable globals |
+### `returns a link to the local variable`
 
-### Static and strict mode
+The variable is destroyed when the function returns, so the link would lead nowhere. Return the value itself. See
+[functions](../../language-reference/book/items/functions.html).
 
-[Static and strict mode](../../language-reference/book/hbc/static-mode.html) turn remaining runtime checks into errors.
-Each error carries the text and the advice of the check's report entry and names the attribute or flag that forbids it.
+### `may change the variant of an enum while … links into its payload`
 
-| Error | Meaning |
-|---|---|
-| ``` static mode forbids the runtime lifetime check L0001 in `f`: .. ``` (or *strict mode forbids*) | the compiler cannot prove a memory-safety check. In strict mode, a fix or hint gives the `assume` that states the check, where a memory predicate does |
-| ``` strict mode forbids the runtime bounds check B0001 in `at`: .. ``` (or *static mode forbids*) | the item requests the category `bounds`. The hints offer the missing precondition or a test and, in strict mode, the condition to `assume` (fix: *insert `assume i < xs.len`*) |
-| ``` strict mode forbids the runtime arithmetic check Z0001 in `ratio`: .. ``` (or *static mode forbids*) | the item requests the category `arith`; the hints are those of a bounds check |
-| ``` a proven stack bound forbids the runtime stack check P0001 in `even`: .. ``` | the item requests the category `stack`, in either mode: bound the depth of the recursion |
-| ``` static mode forbids the assumption S0001 in `at`: .. ``` | an `assume` is checked at run time, which static mode forbids and strict mode allows |
-| ``` the arguments of `@strict` are `all` or a comma-separated list of `bounds`, `arith` and `stack` ``` (or *of `@static`*) | an argument names no category |
+After a `match` on an enum, a link leads to the contents of the current variant. While it exists, nothing may replace the enum by
+another variant, because the contents would be gone. Messages that begin with *taking the value out of*, *destroying* or
+*calling* report the same problem. So do the messages that a `lock` block ends while such a link exists, and that the link
+is stored in a place that the compiler cannot watch.
 
-If one declaration requests the category and another one makes the function static, the error names both.
+Finish using the link before the change, or copy what you need. See
+[links into a payload](../../language-reference/book/expr/match.html#links-into-a-payload-beyond-the-arm).
+
+### `holds linear elements and may not be empty when it is destroyed`
+
+Values of a [linear type](../../language-reference/book/ownership/lifecycle.html), such as futures, must be used up
+explicitly. An array with such values must therefore be empty when it is destroyed. Take the elements out in a loop:
+`while some(f) = futures.pop() { f->join() }`. For
+[global variables](../../language-reference/book/items/globals.html#linear-globals), the same must be true at the end of the
+program.
+
+If you know that the array is empty but the compiler does not, state it with
+[`assume`](../../language-reference/book/hbc/assume.html): the program then checks it.
+
+## Errors about conditions {#conditions}
+
+A [condition](../../language-reference/book/conditions.html) limits the values of a parameter, a result or a variable, such as
+`u32 b: b != 0`.
+
+### `the precondition … never holds here`
+
+The call passes a value that violates the condition of the parameter in every run:
+
+```oof,error
+use std.io
+
+u8 half(u8 n: n % 2 == 0) => n / 2
+
+u8 main() {
+    n := 3u8
+    io::println(half(n)) // error
+    0
+}
+```
+
+Pass another value.
+
+### `the precondition … is not known to hold here`
+
+The compiler cannot prove that the value meets the condition. Normally this is not an error: the compiler inserts a check that
+runs with the program and lists it in the report (see
+[checked preconditions](../../language-reference/book/conditions.html#checked-preconditions)). It is an error in
+[static and strict mode](../../language-reference/book/hbc/static-mode.html).
+
+Test the condition before the call (`if b != 0 { .. }`), or give the calling function the same precondition. If the solver has
+found values with which the call fails, the message is `… does not hold here`, and a note shows them: `it fails for x = 0`.
+
+### `the postcondition … does not hold`
+
+A function promises something about its result that is not true, or that the compiler cannot prove (`is not known to hold`). If
+possible, a note shows an example:
+
+```oof,error
+u32 add(u32 a: a < 50, u32 b: b < 50) ensure add > 22 => a + b // error
+
+u8 main() => add(1, 2) as u8
+```
+
+```console
+$ oofc check main.oof --diagnostics=plain
+main.oof:1:46: error: the postcondition `add > 22` of `add` does not hold
+main.oof:1:58: note: returns `a + b` here
+  note: for a = 0, b = 0 (allowed by the preconditions) the result is 0
+  note: hint: weaken the postcondition, or strengthen the preconditions so that every input they admit gives a result that satisfies it
+```
+
+The same messages exist for loop invariants. With floating point numbers, note that their arithmetic rounds; the compiler does
+not prove conditions from it.
+
+### `the condition … of … is not known to hold after this assignment`
+
+A variable with a condition gets a value for which the compiler cannot prove it. Test the value before the assignment.
+
+### `this takes a mutable link to …, which has a condition`
+
+Through a mutable link, the variable could be changed without the compiler noticing. Pass the value and assign the result
+instead.
+
+### `is stronger than the precondition of the trait's …`
+
+The implementation of a trait demands more from its callers than the trait does. Callers who know only the trait would break
+that condition. An implementation may only demand the same or less.
+
+### Errors in the condition itself
+
+A condition compares values, uses `&&`, `||` and `!`, and does simple arithmetic on integers of one type. It can call functions
+without side effects. Anything else is an error, such as a shift, arithmetic on floating point numbers, or literals whose sum
+does not fit into the type. The condition of a variable is more limited: it uses the variable itself, literals and global
+constants, without arithmetic. See the [language reference](../../language-reference/book/conditions.html#the-fragment).
+
+## Errors of static and strict mode {#static-and-strict-mode}
+
+[Static and strict mode](../../language-reference/book/hbc/static-mode.html) turn runtime checks that remain into errors. The
+message contains what the [report](../../language-reference/book/hbc/report.html) says about the check, and names the attribute
+or option that forbids it.
+
+### `static mode forbids the runtime … check`, `strict mode forbids …` {#forbidden-check}
+
+The compiler cannot prove that the operation always succeeds:
+
+```oof,error
+@strict(bounds)
+u32 at([]u32 xs, usize i) => xs[i] // error
+
+u8 main() => at(&[1, 2, 3], 1) as u8
+```
+
+Add the precondition that the hint proposes, here `usize i: i < xs.len`, or test the value before. In strict mode, you can also
+write `assume i < xs.len`, which is checked when the program runs.
+
+### `a proven stack bound forbids the runtime stack check` {#forbidden-stack-check}
+
+The category `stack` is demanded, but the compiler does not know how deep a recursion goes. Limit the depth, for example with a
+precondition; see [the stack](../../language-reference/book/hbc/stack.html).
+
+### `static mode forbids the assumption` {#forbidden-assumption}
+
+An `assume` is checked when the program runs, and static mode does not permit this. Prove the condition, or use strict mode.
