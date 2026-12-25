@@ -61,13 +61,9 @@ enum Coverage {
 
 /// The pages of the language reference that do not follow these conventions yet and are not tested.
 const UNCONVERTED: &[&str] = &[
-    "hbc/address-stability.md",
     "hbc/assume.md",
     "hbc/destruction.md",
     "hbc/lifetime.md",
-    "hbc/links-views.md",
-    "hbc/overview.md",
-    "hbc/ownership-forest.md",
     "hbc/report.md",
     "hbc/runtime-checks.md",
     "hbc/stack.md",
