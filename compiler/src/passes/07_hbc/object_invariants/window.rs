@@ -16,6 +16,7 @@
 //! overlapping storage, [`facts`] the facts about locals and the views of loop heads, [`broken`] the check at the
 //! end of a window, [`feasible`] the pruning of impossible states, [`destroy`] the destruction checks.
 
+mod above;
 mod bags;
 mod broken;
 mod carried;
@@ -567,7 +568,10 @@ impl Window<'_> {
         for l in super::through::assigned_in(self.body, blocks) {
             let ty = self.body.locals[l.0 as usize].ty;
             // (the loop's statements are not executed before the state leaves it: what they may store counts here)
-            st.owner_stored |= self.rel.has_owners(ty);
+            if self.rel.has_owners(ty) {
+                st.owner_stored = true;
+                st.rare.moved_unnamed.insert(Some(ty));
+            }
             let scalar = matches!(self.rel.kind(ty), TyKind::Int(_) | TyKind::Char);
             let v = if scalar { V::Num(st.nums.fresh()) } else { V::Unknown };
             st.locals.insert(l, v);
@@ -1158,8 +1162,21 @@ impl<'w, 'r> Exec<'w, 'r> {
         }
     }
 
-    /// The value the operand reads; a move leaves its place without a known value.
+    /// The value the operand reads; a move leaves its place without a known value. Where the value goes is not known
+    /// here, so a moved value the state does not name is noted ([`Exec::moved_unnamed`]).
     fn operand(&mut self, o: &Operand) -> Res<V> {
+        let v = self.read(o)?;
+        if let Operand::Move(p) = o
+            && !matches!(v, V::Ptr(_) | V::Agg(_) | V::None)
+        {
+            self.moved_unnamed(self.w.rel.place_ty(&self.w.body.locals, p));
+        }
+        Ok(v)
+    }
+
+    /// [`Exec::operand`] for a value that goes into a variable of the function: nothing owns what it holds then, and
+    /// moving it on from there is a move of its own.
+    fn read(&mut self, o: &Operand) -> Res<V> {
         let (place, moved) = match o {
             Operand::Const(Const::None { .. }) => return Ok(V::None),
             Operand::Const(Const::Bool(b)) => return Ok(V::Bool(*b)),
@@ -1295,6 +1312,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     fn rvalue(&mut self, dest: &Place, rv: &Rvalue) -> Res<V> {
         let rel = self.w.rel;
         Ok(match rv {
+            Rvalue::Use(o) if dest.whole_local().is_some_and(|l| !self.is_cell(l)) => self.read(o)?,
             Rvalue::Use(o) => self.operand(o)?,
             Rvalue::Some(o) => match self.operand(o)? {
                 v @ (V::Ptr(_) | V::At(_)) => v,

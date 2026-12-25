@@ -125,11 +125,9 @@ impl<'r> Exec<'_, 'r> {
             return Err(Stop::GiveUp("a value changed and read by one statement"));
         }
         let from_start = pre.is_unwritten(slot);
-        // the target of an owner that a variable held at the start of the window was owned by no object (a cell
-        // that may be an element of an array in a field is no such variable)
-        let rooted = from_start
-            && matches!(slot, Slot::Local(l) if self.is_owner(self.local_ty(l))
-                && !(self.is_cell(l) && self.blind_element(PTy::Ty(self.local_ty(l))).is_some()));
+        // the target of an owner that a variable held at the start of the window was owned by no object (a cell may
+        // lie in an array or a payload in a field: it is no such variable)
+        let rooted = from_start && matches!(slot, Slot::Local(l) if self.is_owner(self.local_ty(l)) && !self.is_cell(l));
         let mut states = Vec::new();
         // (an object that a variable held was held by no object: its `Detached` links are `none`, unless it was just
         // passed to the window)
@@ -807,7 +805,10 @@ impl<'r> Exec<'_, 'r> {
                     None => V::None,
                 }
             }
-            None => V::Unknown,
+            None => {
+                self.moved_unnamed(Some(elem));
+                V::Unknown
+            }
         };
         self.store(destination, v)
     }

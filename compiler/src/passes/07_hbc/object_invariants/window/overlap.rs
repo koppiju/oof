@@ -32,7 +32,8 @@
 //! | in any other variable, or one of a calling function | none | not assumed: the roots its target type may lie in (`TypeRel::heap_containers`) |
 //! | from outside the frame | the exits ([`exits`](super::super::exits)) | not assumed: the roots its target type may lie in |
 //!
-//! A new rule belongs to one of these lines.
+//! A new rule belongs to one of these lines. That the target may have *become* a part of what is destroyed since the
+//! window started is a second question, about ownership: [`above`](super::above) answers it.
 //!
 //! What the types decide, they decide for the whole program, so some checks stay that a closer look could remove. With
 //! `[&mut Mark] marks` and a node that stores a `Mark`, the destruction of a node keeps its check even right after its

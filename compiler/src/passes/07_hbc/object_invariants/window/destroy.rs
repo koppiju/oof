@@ -6,6 +6,10 @@ use super::*;
 /// What a destruction proof misses when a destroyed value is a growable array of owners in a variable.
 const UNFOLLOWED_ARRAY: &str = "the invariant check does not follow a growable array of owners in a variable";
 
+/// What a destruction proof misses when an object that the path has changed may be destroyed without being named.
+const CHANGED_UNSEEN: &str = "an object that was moved, created or changed just before may be among the destroyed \
+    objects, in a field the invariant check does not follow (an array, an enum)";
+
 impl<'r> Exec<'_, 'r> {
     /// Whether every place is a local that holds `none`.
     pub(super) fn all_none(&mut self, places: &[Place]) -> Res<bool> {
@@ -228,6 +232,9 @@ impl<'r> Exec<'_, 'r> {
                 }));
             }
         }
+        if self.changed_unseen(&group) {
+            return Err(Gap::missing(CHANGED_UNSEEN.to_string()));
+        }
         let mut owners = BTreeSet::new();
         for r in &root_types {
             if inv.links.wild.all || inv.links.wild.set.contains(r) {
@@ -292,8 +299,8 @@ impl<'r> Exec<'_, 'r> {
     }
 
     /// Whether the object `o`, which a variable of this function links to, lies outside the storage the group gives up:
-    /// the group is closed and does not hold it, or it owned a root of the group when the window started (ownership is
-    /// a tree), or it was created in this window and is known to be elsewhere.
+    /// the group is closed and does not hold it, or it owns or owned a root of the group and cannot have been moved below
+    /// it ([`Exec::above_roots`]), or it was created in this window and is known to be elsewhere.
     fn apart(&self, group: &Group, o: Sym) -> bool {
         self.outside_closed(group, o)
             || self.above_roots(group).contains(&o)
@@ -322,13 +329,6 @@ impl<'r> Exec<'_, 'r> {
                 _ => field_ty(rel, strukt, i).is_some_and(holds),
             })
         })
-    }
-
-    /// The objects that owned the roots of the group at the start of the window (they are no members).
-    pub(super) fn above_roots(&self, group: &Group) -> Vec<Sym> {
-        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
-        let slots = group.roots.iter().filter_map(|g| self.st.parent(&owner, *g, When::Start));
-        slots.flat_map(|q| self.st.above_at_start(&owner, q)).collect()
     }
 
     /// Why no proof bounds the links of `class` (the first link class of the roots `root_types` that fails) into the
@@ -405,6 +405,16 @@ impl<'r> Exec<'_, 'r> {
         // a link written in this window whose value is not known may point anywhere
         let lost = |y: &Sym| st.objs[*y].cur.get(&h).is_some_and(|v| !matches!(v, V::None | V::Ptr(_)));
         if outside.iter().any(lost) {
+            return Err(None);
+        }
+        // one that is known, but whose target may be a member the path has not named (what holds its target is
+        // destroyed with it, if at all)
+        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
+        let unseen = |y: &Sym| match st.objs[*y].cur.get(&h) {
+            Some(V::Ptr(p)) => self.may_be_unnamed_member(group, *p) && !st.owned_by(&owner, *p, *y),
+            _ => false,
+        };
+        if outside.iter().any(unseen) {
             return Err(None);
         }
         let targets = || group.members.iter().copied().filter(|q| st.objs[*q].ty == r);
@@ -595,35 +605,6 @@ impl<'r> Exec<'_, 'r> {
         let owned = rel.heap_roots_of_value(t);
         let linked = |r: &TyId| links.wild.set.contains(r) || links.fields.contains_key(r) || self.w.inv.indexes.linking_into(*r).next().is_some();
         owned.all || links.wild.all || owned.set.iter().any(|r| linked(r) || !root_types.contains(r))
-    }
-
-    /// Whether the object is known to lie outside the group, which may be open: it is not below a member as far as the state
-    /// knows, and what it hangs below is above the roots, new and nowhere the state does not follow, or in a
-    /// variable.
-    pub(super) fn outside(&self, group: &Group, p: Sym) -> bool {
-        let st = &self.st;
-        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
-        let above = self.above_roots(group);
-        let mut top = p;
-        let mut seen = vec![p];
-        loop {
-            if group.members.contains(&top) {
-                return false;
-            }
-            if above.contains(&top) {
-                return true;
-            }
-            match st.parent(&owner, top, When::Now).filter(|q| !seen.contains(q)) {
-                Some(q) => {
-                    seen.push(q);
-                    top = q;
-                }
-                None => break,
-            }
-        }
-        let obj = &st.objs[top];
-        let in_variable = obj.home.is_some_and(|l| st.locals.get(&l) == Some(&V::Agg(top)));
-        (obj.kind == Kind::New && !obj.escaped) || (obj.rooted && !obj.moved) || in_variable
     }
 
     /// The `OwnedIn` route of [`Self::bounded`]: the links of `class`, a link field of the holder of the owning index

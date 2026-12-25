@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A further use after free in safe code is fixed: if a node was moved into the node it used to own
+  (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
+  lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an
+  enum and for a node further up the list. A link from a child to its parent had the same fault where the parent was
+  destroyed inside an array or an enum of another node, no matter whether it was moved there, created there or had been
+  there all along and only the child was taken out.
 - One more use after free in safe code is fixed: if a growable array links to structs stored *inside* the nodes of a list
   (`marks.push(&mut node.mark)`), destroying a node could lose its lifetime check although the array still linked into
   it. The compiler only asked about arrays that link to the nodes themselves.

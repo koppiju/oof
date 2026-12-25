@@ -1482,3 +1482,148 @@ fn an_overwritten_struct_has_another_key() {
     let src = list_linked_into("Mark", "Mark(id, 0)", ("[&mut Mark]", "new [&mut Mark]"), store, before);
     assert!(checks(&run(&src), "drop_newest") >= 1);
 }
+
+/// A list whose nodes have a further field of type `held` (with the start value `init`), and `f`, which takes the first
+/// node `a` and the node `g` it owned out of the list and links to `a` while it executes `steps` and destroys `g`.
+fn former_owner(held: &str, init: &str, steps: &str) -> usize {
+    let src = format!(
+        r#"enum Slot(Empty, Full(*mut Node))
+struct Node(u32 id, ?*mut Node next, ?&mut Node prev, {held} spare)
+struct List(?*mut Node first)
+impl List {{
+    u0 mut.push(u32 id) {{
+        n := new Node(id, none, none, {init})
+        if some(old) = this.first {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.first = some(n)
+    }}
+}}
+u32 f(*mut Node a) {{
+    link := &*a
+    g := a.next else return 0
+    a.next = none
+    g.prev = none
+    {steps}
+    {{ _gone := g }}
+    link.id
+}}
+u8 main() {{
+    mut l := List(none)
+    for i in 0..4 {{ l.push(i) }}
+    x := l.first else return 1
+    l.first = none
+    discard f(x)
+    0
+}}
+"#
+    );
+    checks(&run(&src), "f")
+}
+
+/// The former owner of a node is moved into that node and destroyed with it: that it owned the node when the window
+/// started says nothing about the time after.
+#[test]
+fn a_former_owner_moved_into_what_it_owned_keeps_the_check() {
+    let array = |steps: &str| former_owner("[?*mut Node; 2]", "[none, none]", steps);
+    assert!(array("g.spare = [none, some(a)]") >= 1);
+    assert!(array("g.spare[1] = some(a)") >= 1);
+    assert!(array("w := new Node(9, some(a), none, [none, none])\n    g.spare = [none, some(w)]") >= 1);
+    assert!(former_owner("Slot", "Empty", "g.spare = Full(a)") >= 1);
+    assert!(former_owner("?*mut Node", "none", "g.spare = some(a)") >= 1);
+    assert!(former_owner("(u32, ?*mut Node)", "(0, none)", "g.spare = (1, some(a))") >= 1);
+    assert!(former_owner("[*mut Node]", "new [*mut Node]", "g.spare.push(a)") >= 1);
+    assert!(former_owner("[*mut Node]", "new [*mut Node]", "mut v := new [*mut Node]\n    v.push(a)\n    g.spare = v") >= 1);
+}
+
+/// Where the former owner stays in its variable, or moves to another variable, it survives what it owned.
+#[test]
+fn a_former_owner_that_stays_in_a_variable_needs_no_check() {
+    let array = |steps: &str| former_owner("[?*mut Node; 2]", "[none, none]", steps);
+    assert_eq!(array("g.id = 1"), 0);
+    assert_eq!(array("_b := a"), 0);
+}
+
+/// A tree whose nodes have a further field of type `held`, and a function `f` that takes children out of nodes, destroys
+/// a node and reads the link of a child to its parent.
+fn orphan(held: &str, init: &str, f: &str, call: &str) -> usize {
+    let src = format!(
+        r#"enum Slot(Empty, Full(*mut Node))
+struct Node(u32 id, ?*mut Node left, ?*mut Node right, ?&mut Node parent, {held} spare)
+*mut Node leaf(u32 id) {{ new Node(id, none, none, none, {init}) }}
+u0 set_left(&mut Node p, *mut Node k) {{
+    k.parent = some(p)
+    p.left = some(k)
+}}
+u0 set_right(&mut Node p, *mut Node k) {{
+    k.parent = some(p)
+    p.right = some(k)
+}}
+u32 parent_id(&mut Node c) {{
+    mut id := 0u32
+    if some(p) = c.parent {{ id = p.id }}
+    c.parent = none
+    id
+}}
+{f}
+u8 main() {{
+    a := leaf(1)
+    set_left(&mut *a, leaf(2))
+    set_right(&mut *a, leaf(3))
+    {call}
+    0
+}}
+"#
+    );
+    checks(&run(&src), "f")
+}
+
+/// The node a child links to lies below the destroyed node in a field the check does not follow: it was moved there, is
+/// new there, or was there before and only lost the child. The child survives, with a link to it.
+#[test]
+fn a_child_of_a_node_destroyed_unseen_keeps_the_check() {
+    for (held, init, full) in [("[?*mut Node; 2]", "[none, none]", ["[none, some(", ")]"]), ("Slot", "Empty", ["Full(", ")"])] {
+        let hold = |n: &str| full.join(n);
+        let moved = format!(
+            "u32 f(*mut Node a) {{
+    g := a.left else return 0
+    a.left = none
+    g.parent = none
+    c := a.right else return 0
+    a.right = none
+    g.spare = {}
+    {{ _gone := g }}
+    parent_id(&mut *c)
+}}",
+            hold("a")
+        );
+        assert!(orphan(held, init, &moved, "discard f(a)") >= 1, "moved into {held}");
+        let new = format!(
+            "u32 f(*mut Node g) {{
+    n := leaf(5)
+    c := leaf(6)
+    c.parent = some(&mut *n)
+    g.spare = {}
+    {{ _gone := g }}
+    parent_id(&mut *c)
+}}",
+            hold("n")
+        );
+        assert!(orphan(held, init, &new, "discard f(a)") >= 1, "new in {held}");
+        let before = "u32 f(*mut Node g, &mut Node x) {
+    c := x.left else return 0
+    x.left = none
+    { _gone := g }
+    parent_id(&mut *c)
+}";
+        let call = format!(
+            "?&mut Node l = some(&mut *a)
+    g := leaf(4)
+    g.spare = {}
+    if some(x) = l {{ discard f(g, x) }}",
+            hold("a")
+        );
+        assert!(orphan(held, init, before, &call) >= 1, "in {held} before");
+    }
+}

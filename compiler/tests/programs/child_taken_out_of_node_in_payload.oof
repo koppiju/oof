@@ -1,0 +1,30 @@
+//@ panic: runtime check L0004 in f failed
+// `x` lies in an enum of `g` all along, and only its child `c` is taken out before `g` is destroyed. `c` still links to
+// `x`: the check of that link stays, and it fails.
+use std.io
+enum Slot(Empty, Full(*mut Node))
+struct Node(u32 id, ?*mut Node left, ?*mut Node right, ?&mut Node parent, Slot box)
+u0 adopt(&mut Node p, *mut Node k) {
+    k.parent = some(p)
+    p.left = some(k)
+}
+u32 f(*mut Node g, &mut Node x) {
+    c := x.left else return 0
+    x.left = none
+    { _h := g }
+    _n := leaf(77)
+    mut out := 0u32
+    if some(e) = c.parent { out = e.id }
+    c.parent = none
+    out
+}
+*mut Node leaf(u32 id) { new Node(id, none, none, none, Empty) }
+u8 main() {
+    a := leaf(1)
+    adopt(&mut *a, leaf(2))
+    ?&mut Node l = some(&mut *a)
+    g := leaf(4)
+    g.box = Full(a)
+    if some(x) = l { io::println(f"{f(g, x)}") }
+    0
+}

@@ -40,7 +40,7 @@ struct Blank {
 /// length the path knew to be zero would make what follows the loop that fills the array unreachable), the arrays of
 /// owners, the bags of links and the indexes it follows, the candidates it broke for objects it cannot name, the slots and cells it
 /// lost track of, the values it stored into arrays it does not know, the structs an object of which may have left
-/// its holder unseen, and where it stands in its window.
+/// its holder unseen, the types of the owners it moved without naming them, and where it stands in its window.
 #[derive(PartialEq)]
 struct Known {
     nums: Nums,
@@ -52,6 +52,7 @@ struct Known {
     cells: Shared<Vec<TyId>>,
     blind: Shared<Vec<(TyId, V)>>,
     unseen_free: Shared<BTreeSet<TyId>>,
+    moved_unnamed: Shared<BTreeSet<Option<TyId>>>,
     transit_out: Vec<Sym>,
     synced_at: Option<(usize, usize)>,
     started: bool,
@@ -99,6 +100,7 @@ fn parts(st: &State) -> (Blank, Known) {
         exposed,
         blind,
         unseen_free,
+        moved_unnamed,
         cuts,
         idents,
     } = &**rare;
@@ -135,6 +137,7 @@ fn parts(st: &State) -> (Blank, Known) {
         cells: cells.clone(),
         blind: blind.clone(),
         unseen_free: unseen_free.clone(),
+        moved_unnamed: moved_unnamed.clone(),
         transit_out: transit_out.clone(),
         synced_at: *synced_at,
         started: *started,
