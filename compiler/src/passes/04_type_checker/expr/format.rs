@@ -20,16 +20,20 @@
 //! prints (`io::try_println`) write to sinks that keep write errors and end with a call of `std.io::finish_try_print`,
 //! which fails with the kept error: the block is the outcome of that call, handled like any fallible call.
 //!
-//! The alternate form is a flag of the formatter (`Formatter.alt`, read by `out.alternate()`): the formatter of the
-//! writes has it off, and a hole `{v:#}` written by `Fmt::fmt` gets a formatter with it on. A derived `Fmt` passes
-//! its formatter on to the payload, so the flag reaches nested values (`Option::Some(Color::Red)`).
+//! A formatter owns its text buffer, and there is only one for each text: `out.write(..)` writes to `out` itself. It is a
+//! move type that no program can construct, so a program only ever has links to one, and no copy can outlive the
+//! buffer; two formatters exchanged with `swap` exchange their buffers, each of which is still freed once.
+//!
+//! The alternate form is a flag of the formatter (`Formatter.alt`, read by `out.alternate()`), set for the time of a call
+//! of `Fmt::fmt`: on for a hole `{v:#}`, else off. A derived `Fmt` passes its formatter on to the payload as it is, so
+//! the flag reaches nested values (`Option::Some(Color::Red)`).
 
 use super::Expect;
 use crate::datastructures::dependencies::package_of;
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{Block, ExprId, ExprKind, Intrinsic, Lit, LocalId, LocalKind, Stmt};
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::ir::hir::{Block, ExprId, ExprKind, Intrinsic, Joint, Lit, LocalId, LocalKind, Stmt};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::PrintStream;
 use crate::passes::type_checker::Checker;
@@ -139,7 +143,6 @@ impl<'p> Checker<'p> {
     /// its field `alt`.
     pub(super) fn formatter_alternate(
         &mut self,
-        formatter: DefId,
         out: ExprId,
         args: &[ast::Arg],
         span: Span,
@@ -153,10 +156,7 @@ impl<'p> Checker<'p> {
             self.check_args_unhinted(args);
             return self.reject(d, origin);
         }
-        let Some(alt) = self.structs.get(&formatter).and_then(|s| s.fields.get(1)).map(|f| (f.def, f.ty)) else {
-            return self.error_expr(span, origin);
-        };
-        self.add_expr(ExprKind::Field { base: out, field: Some(alt.0), index: 1 }, alt.1, span, origin)
+        self.alternate_flag(out, span, origin)
     }
 
     /// `f"..".to_str()`: the text of the f-string as a new `[char]`.
@@ -314,31 +314,37 @@ impl<'p> Checker<'p> {
             return self.error_expr(span, origin);
         };
         let formatter_ty = self.types.intern(TyKind::Struct { def: formatter, args: vec![] });
-        let init = match target {
+        let (ty, init) = match target {
             Target::Console(stream) => {
                 let usize = self.common.usize;
                 let address = self.add_expr(ExprKind::Lit(Lit::Int(console_sink(stream))), usize, span, origin);
                 let u8 = self.common.u8;
                 let sink_ty = self.types.intern(TyKind::Raw { mutable: true, own: false, target: u8 });
                 let sink = self.add_expr(ExprKind::Cast(address), sink_ty, span, origin);
-                self.formatter_value(formatter, sink, false, span, origin)
+                let alt = self.bool_lit(false, span, origin);
+                let init = ExprKind::StructInit { def: formatter, fields: vec![sink, alt], clone: false };
+                (formatter_ty, self.add_expr(init, formatter_ty, span, origin))
             }
             Target::Text => match self.lang.text_formatter {
                 Some(f) => {
-                    let ty_args = vec![self.common.char];
-                    self.add_expr(ExprKind::Call { callee: f, ty_args, args: vec![] }, formatter_ty, span, origin)
+                    let call = ExprKind::Call { callee: f, ty_args: vec![self.common.char], args: vec![] };
+                    (formatter_ty, self.add_expr(call, formatter_ty, span, origin))
                 }
                 None => return self.error_expr(span, origin),
             },
-            // the holes decide on the alternate form: `out` passes its own on only by `x.fmt(out)`
             Target::Formatter(place) => {
-                let sink = self.formatter_sink(formatter, place, span, origin);
-                self.formatter_value(formatter, sink, false, span, origin)
+                let link = self.link_to(place, formatter_ty, true);
+                (self.ety(link), link)
             }
         };
-        let f = self.b.add_local("<formatter>", formatter_ty, true, LocalKind::Var, span);
-        let mut w =
-            Writer { f, stmts: vec![Stmt::Local { local: f, init: Some(init) }], pieces: vec![], values: vec![] };
+        let f = self.b.add_local("<formatter>", ty, true, LocalKind::Var, span);
+        let mut w = Writer {
+            f,
+            is_link: matches!(target, Target::Formatter(_)),
+            stmts: vec![Stmt::Local { local: f, init: Some(init) }],
+            pieces: vec![],
+            values: vec![],
+        };
         for part in parts {
             match part {
                 Part::Text(t) => w.pieces.push(Piece::Text(t)),
@@ -419,10 +425,19 @@ impl<'p> Checker<'p> {
                 let (Some(fmt_fn), unit) = (self.lang.fmt_fn, self.common.unit) else { return };
                 self.flush(w, Intrinsic::Print, span, origin);
                 let this = self.link_to(v, t, false);
-                let f = if spec.alternate { self.alternate_formatter(w, span, origin) } else { w.f };
-                let fv = self.local_expr(f, span, origin);
-                let fty = self.ety(fv);
-                let out = self.link_to(fv, fty, true);
+                let place = self.written_formatter(w, span, origin);
+                let fty = self.ety(place);
+                let mut out = self.link_to(place, fty, true);
+                // the formatter of an f-string has the flag off already
+                let restored = (w.is_link || spec.alternate).then(|| self.saved_form(w, span, origin));
+                if restored.is_some() {
+                    // set after the value was evaluated, which may leave the f-string early (`{next() else return}`)
+                    let on = self.bool_lit(spec.alternate, span, origin);
+                    let set = self.set_alternate(w, on, span, origin);
+                    let ty = self.ety(out);
+                    let block = Block { stmts: vec![Stmt::Expr(set)], tail: Some(out) };
+                    out = self.add_expr(ExprKind::Block(block), ty, span, origin);
+                }
                 let call = self.add_expr(
                     ExprKind::Call { callee: fmt_fn, ty_args: vec![t], args: vec![this, out] },
                     unit,
@@ -430,42 +445,52 @@ impl<'p> Checker<'p> {
                     origin,
                 );
                 w.stmts.push(Stmt::Expr(call));
+                if let Some(saved) = restored {
+                    let reset = self.set_alternate(w, saved, span, origin);
+                    w.stmts.push(Stmt::Expr(reset));
+                }
             }
         }
     }
 
-    /// `Formatter(sink, alternate)`.
-    fn formatter_value(
-        &mut self,
-        formatter: DefId,
-        sink: ExprId,
-        alternate: bool,
-        span: Span,
-        origin: ast::NodeId,
-    ) -> ExprId {
-        let ty = self.types.intern(TyKind::Struct { def: formatter, args: vec![] });
-        let alt = self.add_expr(ExprKind::Lit(Lit::Bool(alternate)), self.common.bool, span, origin);
-        self.add_expr(ExprKind::StructInit { def: formatter, fields: vec![sink, alt], clone: false }, ty, span, origin)
+    /// The formatter that `w` writes to, as a place.
+    fn written_formatter(&mut self, w: &Writer, span: Span, origin: ast::NodeId) -> ExprId {
+        let f = self.local_expr(w.f, span, origin);
+        match self.kind_of(self.ety(f)) {
+            TyKind::Link { target, .. } => self.add_expr(ExprKind::Deref(f), target, span, origin),
+            _ => f,
+        }
     }
 
-    /// The sink of the formatter `place`, its first field.
-    fn formatter_sink(&mut self, formatter: DefId, place: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
-        let Some(sink) = self.structs.get(&formatter).and_then(|s| s.fields.first()).map(|f| (f.def, f.ty)) else {
-            return self.error_expr(span, origin);
-        };
-        self.add_expr(ExprKind::Field { base: place, field: Some(sink.0), index: 0 }, sink.1, span, origin)
+    /// The flag `alt` of the formatter `place`, its second field.
+    fn alternate_flag(&mut self, place: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
+        let alt = self.lang.formatter.and_then(|f| self.structs.get(&f)?.fields.get(1)).map(|f| (f.def, f.ty));
+        let Some((field, ty)) = alt else { return self.error_expr(span, origin) };
+        self.add_expr(ExprKind::Field { base: place, field: Some(field), index: 1 }, ty, span, origin)
     }
 
-    /// A new formatter writing to the sink of `w` in the alternate form, for a hole `{v:#}` written by `Fmt::fmt`.
-    fn alternate_formatter(&mut self, w: &mut Writer, span: Span, origin: ast::NodeId) -> LocalId {
-        let Some(formatter) = self.lang.formatter else { return w.f };
-        let place = self.local_expr(w.f, span, origin);
-        let sink = self.formatter_sink(formatter, place, span, origin);
-        let init = self.formatter_value(formatter, sink, true, span, origin);
-        let ty = self.ety(init);
-        let f = self.b.add_local("<alternate formatter>", ty, true, LocalKind::Var, span);
-        w.stmts.push(Stmt::Local { local: f, init: Some(init) });
-        f
+    /// `<formatter>.alt = value`.
+    fn set_alternate(&mut self, w: &Writer, value: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
+        let place = self.written_formatter(w, span, origin);
+        let place = self.alternate_flag(place, span, origin);
+        self.add_expr(ExprKind::Assign { op: None, place, value, joint: Joint::No }, self.common.unit, span, origin)
+    }
+
+    /// The value that the flag `alt` of the formatter of `w` has between the holes: that of the caller of `Fmt::fmt`,
+    /// saved in a local before the next hole is written, or off for the formatter of an f-string.
+    fn saved_form(&mut self, w: &mut Writer, span: Span, origin: ast::NodeId) -> ExprId {
+        if !w.is_link {
+            return self.bool_lit(false, span, origin);
+        }
+        let place = self.written_formatter(w, span, origin);
+        let flag = self.alternate_flag(place, span, origin);
+        let saved = self.b.add_local("<alternate form>", self.common.bool, false, LocalKind::Var, span);
+        w.stmts.push(Stmt::Local { local: saved, init: Some(flag) });
+        self.local_expr(saved, span, origin)
+    }
+
+    fn bool_lit(&mut self, value: bool, span: Span, origin: ast::NodeId) -> ExprId {
+        self.add_expr(ExprKind::Lit(Lit::Bool(value)), self.common.bool, span, origin)
     }
 
     /// How a value of type `t` is written; reports a type that cannot be formatted.
@@ -605,7 +630,7 @@ impl<'p> Checker<'p> {
         }
         let bytes = template(&std::mem::take(&mut w.pieces));
         let str_ty = self.types.intern(TyKind::Slice { mutable: false, elem: self.common.char });
-        let fv = self.local_expr(w.f, span, origin);
+        let fv = self.written_formatter(w, span, origin);
         let tmpl = self.add_expr(ExprKind::Str(bytes), str_ty, span, origin);
         let mut args = vec![fv, tmpl];
         args.append(&mut w.values);
@@ -673,10 +698,11 @@ fn console_sink(stream: PrintStream) -> u128 {
     u128::from(stream.stderr) + if stream.fallible { 2 } else { 0 }
 }
 
-/// The statements of a write in progress: the formatter local, the statements so far, and the pieces and values
-/// of the next intrinsic call.
+/// The statements of a write in progress: the local with the formatter (or, with `is_link`, the link to the one of
+/// `out.write(..)`), the statements so far, and the pieces and values of the next intrinsic call.
 struct Writer {
     f: LocalId,
+    is_link: bool,
     stmts: Vec<Stmt>,
     pieces: Vec<Piece>,
     values: Vec<ExprId>,

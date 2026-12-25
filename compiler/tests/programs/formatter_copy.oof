@@ -1,0 +1,19 @@
+//@ compile-fail: cannot move the value of the move type `Formatter` out of `*out`
+// A formatter cannot be copied: the copy could be written to after the text it writes to is gone.
+use std.io
+
+@tls mut ?Formatter SAVED = none
+
+struct P(u32 a)
+
+impl Fmt for P {
+    u0 .fmt(&mut Formatter out) {
+        SAVED = some(*out)
+        out.write(this.a)
+    }
+}
+
+u8 main() {
+    io::println(f"{P(1)}".to_str())
+    0
+}

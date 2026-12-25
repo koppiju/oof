@@ -15,7 +15,8 @@ use crate::interpreter::memory::{Addr, AllocKind};
 use crate::interpreter::values::{Val, float_value, int_value, truncate};
 use crate::utils::format_spec::{FormatSpec, Piece, Radix, pieces};
 
-/// The formatter a print writes to: its sink and whether it writes the alternate form.
+/// Where a value of a print goes: the sink of the formatter, and whether a variant is written in the alternate form
+/// without asking for it in its specification (for the values of a derived `Fmt`).
 #[derive(Debug, Clone, Copy)]
 struct Sink {
     sink: u64,
@@ -87,7 +88,7 @@ impl<'a> Machine<'a> {
         let (Val::Bytes(fb), Some(fty)) = (&fv, fty) else { return Err(self.unsupported("a formatter that is not in memory")) };
         let sink = super::operands::get_u64(fb, self.layouts.field_offset(fty, 0));
         let alternate = fb[self.layouts.field_offset(fty, 1) as usize] != 0;
-        let out = Sink { sink, alternate };
+        let out = Sink { sink, alternate: false };
         let mut values = args[2..].iter();
         for piece in pieces(template) {
             match piece {
@@ -95,6 +96,10 @@ impl<'a> Machine<'a> {
                 Piece::Hole(spec) => {
                     let Some(v) = values.next() else { continue };
                     self.format_operand(out, v, &spec)?;
+                }
+                Piece::Nested => {
+                    let Some(v) = values.next() else { continue };
+                    self.format_operand(Sink { alternate, ..out }, v, &FormatSpec::default())?;
                 }
             }
         }

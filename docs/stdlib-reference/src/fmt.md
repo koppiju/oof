@@ -101,12 +101,12 @@ Square(side: 2) or Shape::Square(side: 2)
 ### `Formatter` {#Formatter}
 
 ```oof,item
-@copy
 pub struct Formatter
 ```
 
 The destination of the text, passed to `fmt`: standard output, standard error, or a new text. Programs do not create
-one. The compiler provides its two methods:
+one, and they cannot copy it: it is used through the link that `fmt` gets, until `fmt` returns. The compiler provides
+its two methods:
 
 - `out.write(x)` writes a value or an f-string: `out.write(f"({this.x}, {this.y})")`.
 - `out.alternate()` returns whether the alternate form was asked for (`{x:#}`).

@@ -1,0 +1,39 @@
+//@ run
+// Two formatters that a program exchanges exchange their texts: each text still ends in exactly one place and is freed
+// once. A formatter of the console has no text; exchanged with it, the text is empty and what was written before is
+// not shown.
+use std.io
+
+@tls mut ?&mut Formatter OUTER = none
+
+// writes "inner" and exchanges its formatter with the one around it
+struct Inner(u32 n)
+
+impl Fmt for Inner {
+    u0 .fmt(&mut Formatter out) {
+        out.write(f"inner {this.n}")
+        if some(outer) = OUTER { swap(outer, out) }
+    }
+}
+
+struct Outer(u32 n)
+
+impl Fmt for Outer {
+    u0 .fmt(&mut Formatter out) {
+        out.write("outer,")
+        OUTER = some(out)
+        text := f"{Inner(this.n)}".to_str()
+        OUTER = none
+        for _ in 0..200 { out.write(".") }
+        out.write(f" <{text}>")
+    }
+}
+
+u8 main() {
+    text := f"{Outer(1)}".to_str()
+    io::println(text.len)
+    io::println(text[..12])
+    io::println(text[text.len - 9..])
+    io::println(f"[{Outer(2)}]")
+    0
+}

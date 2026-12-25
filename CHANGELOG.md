@@ -145,6 +145,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   the program (`n.try_mul(n)`), and a function that returns `u1`, an optional or a result is not advised to return an
   optional. The help for `-x` named the method `checked_neg`, which does not exist; it is `try_neg`.
 - A help that only repeated the title of a quick fix is no longer printed; editors show the fix as before.
+- `Formatter` is no longer a copy type. An implementation of `Fmt` could store a copy of the formatter and write to it
+  after the text had been freed (a use after free in safe code); `x = *out` is now an error. Implementations that write
+  to `out` or pass it on compile as before.
 - Messages explain themselves instead of naming files of the documentation: the note of an unproven condition says
   what the compiler proves conditions from, the error of an unknown library module lists the modules there are, and
   hovers name the page of the reference (`Language reference: Capabilities`).

@@ -20,7 +20,7 @@ use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::generics::range_fields;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::utils::format_spec::{FormatSpec, Piece, template};
+use crate::utils::format_spec::{Piece, template};
 
 impl Mono<'_> {
     /// The body of `Fmt::fmt` for `self_ty`: `this` is the first parameter, the formatter link `out` the second.
@@ -85,7 +85,7 @@ impl Mono<'_> {
         self.match_variants(b, place, enum_ty, unit, &mut |this, b, v, links| {
             let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
             if let Some(qualifier) = this.qualifier(b, &enum_name) {
-                w.pieces.push(Piece::Hole(FormatSpec::default()));
+                w.pieces.push(Piece::Nested);
                 w.values.push(qualifier);
             }
             let open = if links.is_empty() { String::new() } else { "(".to_string() };
@@ -170,7 +170,7 @@ impl Mono<'_> {
             _ => None,
         };
         if let Some(v) = value {
-            w.pieces.push(Piece::Hole(FormatSpec::default()));
+            w.pieces.push(Piece::Nested);
             w.values.push(v);
             return;
         }
@@ -272,7 +272,7 @@ impl Mono<'_> {
         let then = b.expr(ExprKind::Str(b"..=".to_vec()), str_ty);
         let else_ = b.expr(ExprKind::Str(b"..".to_vec()), str_ty);
         let sep = b.expr(ExprKind::If { cond: Cond::Expr(flag.0), then, else_: Some(else_) }, str_ty);
-        w.pieces.push(Piece::Hole(FormatSpec::default()));
+        w.pieces.push(Piece::Nested);
         w.values.push(sep);
         self.write_value(b, w, hi.0, hi.1);
     }

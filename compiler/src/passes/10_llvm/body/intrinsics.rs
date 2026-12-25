@@ -12,7 +12,8 @@ use crate::passes::llvm::ir::{Scalar, Value};
 use crate::passes::llvm::{Gen, Ll};
 use crate::utils::format_spec::{FormatSpec, Piece, Radix, pieces};
 
-/// The formatter a `Print` writes to: its sink and whether it writes the alternate form (an `i1`).
+/// Where a value of a `Print` goes: the sink of the formatter, and whether a variant is written in the alternate form
+/// without asking for it in its specification (an `i1`; for the values of a derived `Fmt`).
 struct Sink {
     sink: Value,
     alternate: Value,
@@ -106,8 +107,7 @@ impl Ll<'_, '_> {
         let (fv, fty) = self.operand_typed(f, formatter, None)?;
         let (Op::Address(fa), Some(fty)) = (fv, fty) else { return Err("a formatter that is not in memory".into()) };
         let sink = self.load_member(f, &fa, fty, "f0", Scalar::Ptr);
-        let alternate = self.load_member(f, &fa, fty, "f1", Scalar::I1);
-        let out = Sink { sink, alternate };
+        let out = Sink { sink, alternate: Value::int(Scalar::I1, 0) };
         let mut values = args[2..].iter();
         for piece in pieces(template) {
             match piece {
@@ -115,6 +115,11 @@ impl Ll<'_, '_> {
                 Piece::Hole(spec) => {
                     let Some(v) = values.next() else { continue };
                     self.format_operand(f, &out, v, &spec)?;
+                }
+                Piece::Nested => {
+                    let Some(v) = values.next() else { continue };
+                    let alternate = self.load_member(f, &fa, fty, "f1", Scalar::I1);
+                    self.format_operand(f, &Sink { sink: out.sink.clone(), alternate }, v, &FormatSpec::default())?;
                 }
             }
         }
