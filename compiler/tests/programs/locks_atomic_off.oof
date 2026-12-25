@@ -5,7 +5,7 @@
 use std.io
 use std.thread
 
-smu i64 hits = 0
+sync i64 hits = 0
 
 u0 work(i64 n) {
     for _ in 0..n { lock hits as mut h { h = (h + 3) % 1000 } }

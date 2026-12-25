@@ -55,7 +55,7 @@ impl World {
             variant_ids: Default::default(),
             statics: HashMap::new(),
             static_conds: HashMap::new(),
-            smu_statics: Default::default(),
+            sync_statics: Default::default(),
             tls_statics: Default::default(),
             contexts: HashMap::new(),
             joined_params: Default::default(),
@@ -159,9 +159,9 @@ fn origin(span: Span) -> Origin {
 
 impl B {
     fn new(owner: DefId, ret: TyId, params: &[TyId]) -> B {
-        let mut locals = vec![LocalDecl { ty: ret, mutable: true, smu: false, name: None, span: Span::default(), cond: None }];
+        let mut locals = vec![LocalDecl { ty: ret, mutable: true, sync: false, name: None, span: Span::default(), cond: None }];
         for p in params {
-            locals.push(LocalDecl { ty: *p, mutable: false, smu: false, name: None, span: Span::default(), cond: None });
+            locals.push(LocalDecl { ty: *p, mutable: false, sync: false, name: None, span: Span::default(), cond: None });
         }
         let terminator = Terminator { kind: TerminatorKind::Unreachable, origin: origin(Span::default()) };
         let entry = BasicBlock { statements: vec![], terminator };
@@ -170,7 +170,7 @@ impl B {
     }
 
     fn local(&mut self, ty: TyId) -> Local {
-        self.body.locals.push(LocalDecl { ty, mutable: true, smu: false, name: None, span: Span::default(), cond: None });
+        self.body.locals.push(LocalDecl { ty, mutable: true, sync: false, name: None, span: Span::default(), cond: None });
         Local(self.body.locals.len() as u32 - 1)
     }
 

@@ -5,7 +5,7 @@
 use std.io
 use std.thread
 
-smu i64 total = 0
+sync i64 total = 0
 
 u8 main() {
     for i in 0..1000 { lock total as mut t { t += i as i64 } }

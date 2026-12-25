@@ -98,7 +98,7 @@ impl<'p> Checker<'p> {
         const AFTER_MAIN: &str = "globals are destroyed after `main` returns";
         let (kind, end, destroyed) = match (tls, s.modifier) {
             (true, _) => ("`@tls` global", "its thread ends", "`@tls` globals are destroyed when their thread ends"),
-            (false, ast::DeclModifier::Smu) => ("`smu` global", "the program ends", AFTER_MAIN),
+            (false, ast::DeclModifier::Sync) => ("`sync` global", "the program ends", AFTER_MAIN),
             (false, _) => ("global", "the program ends", AFTER_MAIN),
         };
         let ts = self.ty_str(ty);

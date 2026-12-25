@@ -32,6 +32,7 @@ mod items;
 mod pat;
 mod spawn;
 mod stmt;
+mod sync;
 mod types;
 
 #[cfg(test)]

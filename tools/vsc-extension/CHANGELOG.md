@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Shared storage (D244): the contextual modifier `smu` is now `sync` (`sync i64 n`, `&sync T`, `&mut sync T`,
+  `*mut sync T`); `smu` is no longer coloured.
 - Threads (D232): `spawn` is coloured as a keyword after `thread::` and `.` when a block or a call follows
   (`thread::spawn { .. }`, `tp.spawn f(x)`); `context` is reserved without meaning and shown as an error.
 - `catch` takes a value without braces (D241): in `catch e { .. }` the name `e` is coloured as a declared variable,

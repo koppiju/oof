@@ -116,7 +116,7 @@ impl Mono<'_> {
             t.runtime_inits.remove(g);
             t.linear_globals.remove(g);
             t.tls_statics.remove(g);
-            t.smu_statics.remove(g);
+            t.sync_statics.remove(g);
             t.static_consts.remove(g);
             t.static_conds.remove(g);
         }

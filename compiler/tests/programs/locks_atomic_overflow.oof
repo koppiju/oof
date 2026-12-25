@@ -3,7 +3,7 @@
 // An overflow in an atomically lowered update panics for a value the global held, as under the lock (several
 // threads may report it).
 use std.thread
-smu i32 v = 1
+sync i32 v = 1
 
 u0 grow() {
     for _ in 0..100 { lock v as mut x { x = (x * 3 + 1) % 2000000000 * 2 } }

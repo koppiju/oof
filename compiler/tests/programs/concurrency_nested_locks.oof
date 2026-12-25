@@ -1,19 +1,19 @@
 //@ run
 //@ report: 0 checks
 // D142: nested `lock` blocks in the lock order. `rate` is locked around `total` (directly and through `add`), so
-// `rate` comes before `total` although it is declared after it; a `smu` local comes after every global. Every
+// `rate` comes before `total` although it is declared after it; a `sync` local comes after every global. Every
 // nesting is proven: no lock-order check remains.
 use std.io
 use std.thread
 
-smu i64 total = 0
-smu i64 rate = 2
+sync i64 total = 0
+sync i64 rate = 2
 
 u0 add(i64 n) {
     lock total as mut t { t += n }
 }
 
-u0 work(&smu i64 seen) {
+u0 work(&mut sync i64 seen) {
     for _ in 0..500 {
         lock rate as r {
             add(r)
@@ -24,9 +24,9 @@ u0 work(&smu i64 seen) {
 }
 
 u8 main() {
-    smu i64 seen = 0
-    a := thread::spawn { work(&seen) }
-    b := thread::spawn { work(&seen) }
+    sync i64 seen = 0
+    a := thread::spawn { work(&mut seen) }
+    b := thread::spawn { work(&mut seen) }
     Future::join(a)
     Future::join(b)
     lock rate as mut r, total as t {

@@ -22,7 +22,7 @@ fn ty_str(t: &Type) -> String {
         TypeKind::Buffer(t) => format!("[{}]", ty_str(t)),
         TypeKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_str(elem)),
-        TypeKind::Smu(t) => format!("smu {}", ty_str(t)),
+        TypeKind::Sync(t) => format!("sync {}", ty_str(t)),
         TypeKind::Tuple(elems) => format!("({})", elems.iter().map(ty_str).collect::<Vec<_>>().join(", ")),
         TypeKind::Raw { own: true, target, .. } => format!("#own {}", ty_str(target)),
         TypeKind::Raw { mutable, target, .. } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
@@ -1052,12 +1052,12 @@ fn types() {
     assert_eq!(t("unsafe fn (#char)"), "unsafe fn u0 (#char)");
     assert_eq!(t("?fn u1 (&Item, &Item)"), "?fn u1 (&Item, &Item)");
     assert_eq!(t("[u8; N * 2]"), "[u8; (* N 2)]");
-    assert_eq!(t("&smu Node"), "&smu Node");
-    assert_eq!(t("*smu Node"), "*smu Node");
-    assert_eq!(t("?&smu T"), "?&smu T");
-    assert_eq!(t("smu [i32; 4]"), "smu [i32; 4]");
-    assert_eq!(t("smu"), "smu");
-    assert_eq!(t("Vec[smu]"), "Vec[smu]");
+    assert_eq!(t("&sync Node"), "&sync Node");
+    assert_eq!(t("*sync Node"), "*sync Node");
+    assert_eq!(t("?&sync T"), "?&sync T");
+    assert_eq!(t("sync [i32; 4]"), "sync [i32; 4]");
+    assert_eq!(t("sync"), "sync");
+    assert_eq!(t("Vec[sync]"), "Vec[sync]");
     // capability qualifiers (D170)
     assert_eq!(t("@nowait fn u0 (u8)"), "@nowait fn u0 (u8)");
     assert_eq!(t("@nowait @noalloc unsafe fn (#u8)"), "@nowait @noalloc unsafe fn u0 (#u8)");
@@ -1154,7 +1154,7 @@ fn typed_walrus_declarations() {
         ("u32 n := 4;", "{(local None u32 n 4)}"),
         ("u32 n := 4\nn", "{(local None u32 n 4); tail n}"),
         ("mut u8 y := 42;", "{(local Mut u8 y 42)}"),
-        ("smu u32 x := 3;", "{(local Smu u32 x 3)}"),
+        ("sync u32 x := 3;", "{(local Sync u32 x 3)}"),
         ("?#mut u8 r := unsafe heap::find(16, 4);", "{(local None ?#mut u8 r (unsafe (call heap::find 16 4)))}"),
         ("?*Node n := none;", "{(local None ?*Node n none)}"),
         ("#own u8 p := q;", "{(local None #own u8 p q)}"),
@@ -1194,15 +1194,40 @@ fn typed_walrus_after_a_condition() {
 fn walrus_declarations() {
     assert_eq!(body("x := 3;"), "{(local None := x 3)}");
     assert_eq!(body("mut x := new Point(1, 2);"), "{(local Mut := x (new (call Point 1 2)))}");
-    assert_eq!(body("smu x := 3;"), "{(local Smu := x 3)}");
-    assert_eq!(body("smu u32 x = 3;"), "{(local Smu u32 x 3)}");
-    assert_eq!(body("smu *Node n;"), "{(local Smu *Node n _)}");
-    // `smu` is contextual: elsewhere it is an ordinary identifier
-    assert_eq!(body("smu;"), "{smu}");
-    assert_eq!(body("&smu Node n = x;"), "{(local None &smu Node n x)}");
-    assert_eq!(body("smu = 3;"), "{(= smu 3)}");
-    assert_eq!(body("smu(1);"), "{(call smu 1)}");
-    assert_eq!(body("smu := 1;"), "{(local None := smu 1)}");
+    assert_eq!(body("sync x := 3;"), "{(local Sync := x 3)}");
+    assert_eq!(body("sync u32 x = 3;"), "{(local Sync u32 x 3)}");
+    assert_eq!(body("sync *Node n;"), "{(local Sync *Node n _)}");
+    // `sync` is contextual: elsewhere it is an ordinary identifier
+    assert_eq!(body("sync;"), "{sync}");
+    assert_eq!(body("&sync Node n = x;"), "{(local None &sync Node n x)}");
+    assert_eq!(body("sync = 3;"), "{(= sync 3)}");
+    assert_eq!(body("sync(1);"), "{(call sync 1)}");
+    assert_eq!(body("sync := 1;"), "{(local None := sync 1)}");
+}
+
+/// D244: `sync` is the modifier of a shared variable; links and owners to shared storage say with `mut` whether they
+/// may write it. `mut sync` declarations and the former spelling `smu` are errors with fixes.
+#[test]
+fn sync_declarations_links_and_old_spelling() {
+    assert_eq!(t("&mut sync Node"), "&mut sync Node");
+    assert_eq!(t("*mut sync Node"), "*mut sync Node");
+    let fixed = |src: &str| {
+        let errors = parse_module(src).1;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        errors[0].fixes[0].apply(src)
+    };
+    assert_eq!(fixed("u0 f() { mut sync i64 n = 0 }"), "u0 f() { sync i64 n = 0 }");
+    assert_eq!(fixed("u0 f() { mut sync n := 0 }"), "u0 f() { sync n := 0 }");
+    assert_eq!(fixed("mut sync i64 total = 0"), "sync i64 total = 0");
+    assert_eq!(fixed("u0 f() { smu i64 n = 0 }"), "u0 f() { sync i64 n = 0 }");
+    assert_eq!(fixed("u0 f(&smu i64 c) { }"), "u0 f(&mut sync i64 c) { }");
+    assert_eq!(fixed("*smu Acc a = x"), "*mut sync Acc a = x");
+    assert_eq!(fixed("smu i64 total = 0"), "sync i64 total = 0");
+    // the former spelling still parses as it meant: shared and written through the link
+    let (module, _) = parse_module("u0 f(&smu i64 c) { }");
+    let ItemKind::Fn(f) = &module.items[0].kind else { panic!() };
+    assert_eq!(ty_str(&f.sig.params[0].ty), "&mut sync i64");
+    assert_eq!(body("mut sync, b := p;"), "{(unpack [Mut sync, b] p)}");
 }
 
 #[test]
@@ -1211,8 +1236,8 @@ fn walrus_unpacking() {
     assert_eq!(body("mut a, _, c := v;"), "{(unpack [Mut a, _, c] v)}");
     assert_eq!(body("first, .. := p;"), "{(unpack [first, ..] p)}");
     assert_eq!(body(".., mut last := Vec3(4, 5, 6);"), "{(unpack [.., Mut last] (call Vec3 4 5 6))}");
-    assert_eq!(body("_, smu b := p;"), "{(unpack [_, Smu b] p)}");
-    assert_eq!(body("smu, b := p;"), "{(unpack [smu, b] p)}");
+    assert_eq!(body("_, sync b := p;"), "{(unpack [_, Sync b] p)}");
+    assert_eq!(body("sync, b := p;"), "{(unpack [sync, b] p)}");
 }
 
 #[test]
@@ -1338,9 +1363,9 @@ fn structs_and_fields() {
     assert_eq!(s.generics.iter().map(|g| g.name.name.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
     assert_eq!(ty_str(&s.fields[0].ty), "A");
 
-    let ItemKind::Struct(s) = only_item("@copy struct Counter(smu i32 hits, pub smu &Node n)").kind else { panic!() };
+    let ItemKind::Struct(s) = only_item("@copy struct Counter(sync i32 hits, pub sync &Node n)").kind else { panic!() };
     let tys: Vec<_> = s.fields.iter().map(|f| ty_str(&f.ty)).collect();
-    assert_eq!(tys, vec!["smu i32", "smu &Node"]);
+    assert_eq!(tys, vec!["sync i32", "sync &Node"]);
 
     let errs = module_errors("@copy struct S(@implicit_discardable u32 x)");
     assert_eq!(errs, vec![("attributes are not allowed on fields".into(), "@implicit_discardable".into())]);
@@ -1467,7 +1492,7 @@ fn errset_declarations_are_removed() {
 }
 
 #[test]
-/// Global variables are written `[mut | smu] T name = value`, without a keyword (D75).
+/// Global variables are written `[mut | sync] T name = value`, without a keyword (D75).
 fn globals() {
     let item = only_item("@tls mut ?*Cache cache = none;");
     assert_eq!(item.attrs[0].name.name, "tls");
@@ -1479,11 +1504,11 @@ fn globals() {
     let ItemKind::Static(s) = only_item("[u8; 2] M = [0x7f, 'E' as u8];").kind else { panic!() };
     assert_eq!(s.modifier, DeclModifier::None);
     assert_eq!(sx(&s.value), "[127, (as 'E' u8)]");
-    let ItemKind::Static(s) = only_item("smu i32 hits = 0").kind else { panic!() };
-    assert_eq!(s.modifier, DeclModifier::Smu);
+    let ItemKind::Static(s) = only_item("sync i32 hits = 0").kind else { panic!() };
+    assert_eq!(s.modifier, DeclModifier::Sync);
     assert_eq!(ty_str(&s.ty), "i32");
-    let ItemKind::Static(s) = only_item("&smu Node n = x").kind else { panic!() };
-    assert_eq!((s.modifier, ty_str(&s.ty)), (DeclModifier::None, "&smu Node".to_string()));
+    let ItemKind::Static(s) = only_item("&sync Node n = x").kind else { panic!() };
+    assert_eq!((s.modifier, ty_str(&s.ty)), (DeclModifier::None, "&sync Node".to_string()));
     // `T name := value` is `T name = value`
     let ItemKind::Static(s) = only_item("mut ?#own u8 block := none;").kind else { panic!() };
     assert_eq!((s.modifier, ty_str(&s.ty), sx(&s.value)), (DeclModifier::Mut, "?#own u8".to_string(), "none".into()));
@@ -1897,7 +1922,7 @@ fn dlist_structure() {
 // ------------------------------------------------------------------------------------------------
 
 const SOUP: &[&str] = &[
-    "u32", "x", "Foo", "_", "smu", "(", ")", "[", "]", "{", "}", ";", ",", ".", "..", "..=", "::", ":", ":=", "=",
+    "u32", "x", "Foo", "_", "sync", "(", ")", "[", "]", "{", "}", ";", ",", ".", "..", "..=", "::", ":", ":=", "=",
     "==", "<", ">", "+", "-", "*", "&", "&&", "|", "||", "!", "!!", "?", "??", "?!", "#", "@", "@!", "=>", "'l", "1",
     "2.5", "'c'", "\"s\"", "if", "else", "while", "loop", "for", "in", "match", "with", "unsafe", "fn", "new",
     "return", "break", "continue", "oof", "catch", "as", "mut", "var", "unpack", "struct", "class", "enum", "errset",
@@ -2263,7 +2288,7 @@ fn function_types_with_named_parameters_and_conditions() {
 fn variable_conditions() {
     assert_eq!(body("u32 x: x > 10 = 20;"), "{(local None u32 x: (> x 10) 20)}");
     assert_eq!(body("mut y: y > 3 = 4;"), "{(local Mut := y: (> y 3) 4)}");
-    assert_eq!(body("smu u32 n: n > 10 = 20;"), "{(local Smu u32 n: (> n 10) 20)}");
+    assert_eq!(body("sync u32 n: n > 10 = 20;"), "{(local Sync u32 n: (> n 10) 20)}");
     assert_eq!(body("u32 z: z < 4;"), "{(local None u32 z: (< z 4) _)}");
     // the condition ends before `=`: assignments are no conditions
     assert_eq!(body("x: x == 1 = 1;"), "{(local None := x: (== x 1) 1)}");
@@ -2273,8 +2298,8 @@ fn variable_conditions() {
 fn global_conditions() {
     let ItemKind::Static(s) = only_item("u32 limit: limit > 10 = 20").kind else { panic!() };
     assert_eq!(sx(s.cond.as_ref().unwrap()), "(> limit 10)");
-    let ItemKind::Static(s) = only_item("smu u32 n: n > 10 = 20").kind else { panic!() };
-    assert_eq!((s.modifier, s.cond.is_some()), (DeclModifier::Smu, true));
+    let ItemKind::Static(s) = only_item("sync u32 n: n > 10 = 20").kind else { panic!() };
+    assert_eq!((s.modifier, s.cond.is_some()), (DeclModifier::Sync, true));
 }
 
 /// `T[] x` (as in C or Java) names the whole element type and is still parsed as a declaration.

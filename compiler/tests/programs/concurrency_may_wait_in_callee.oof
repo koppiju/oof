@@ -1,8 +1,8 @@
 //@ compile-fail: deadlock: `outer` may lock `total`, but it is called while a lock that comes later in the lock order is held
 // Q43 (D104), D142: a function that may lock out of order — on some path only, or through another function — must
 // not be called inside a `lock` block. The error shows the calls down to the lock (`outer` calls `maybe`, which locks
-// the global `total`, which comes before the held `smu` local `other`).
-smu i64 total = 0
+// the global `total`, which comes before the held `sync` local `other`).
+sync i64 total = 0
 
 u0 maybe(u1 add) {
     if add { lock total as mut t { t += 1 } }
@@ -11,7 +11,7 @@ u0 maybe(u1 add) {
 u0 outer(u1 add) { maybe(add) }
 
 u8 main() {
-    smu i64 other = 0
+    sync i64 other = 0
     lock other as mut o {
         outer(false)
     }

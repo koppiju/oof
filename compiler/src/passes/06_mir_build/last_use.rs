@@ -95,7 +95,7 @@ fn ending_locals(tcx: &TyCx, body: &Body, keep: &HashSet<Local>, destructor: boo
             let decl = body.local(*l);
             let param = l.0 as usize <= body.arg_count;
             !(param && (context_fn || destructor))
-                && !decl.smu
+                && !decl.sync
                 && !keep.contains(l)
                 && !body.in_place.contains(l)
                 && !addressed.contains(l)

@@ -1,0 +1,18 @@
+//@ run
+// D244: two tasks write a shared variable through `&mut sync` links (the call lends it with `&mut n`), then a reader
+// gets a `&sync` link (`&n`), which only takes read locks.
+use std.io
+use std.thread
+
+u0 adapt(&mut sync usize x) { for i in 0..20 { lock *x as mut xl { xl += i } } }
+u0 show(&sync usize x) { lock *x as v { io::println(f"n = {v}") } }
+
+u8 main() {
+    sync usize n = 300
+    f1 := thread::spawn adapt(&mut n)
+    f2 := thread::spawn adapt(&mut n)
+    f1->join()
+    f2->join()
+    show(&n)
+    0
+}

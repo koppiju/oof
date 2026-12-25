@@ -233,7 +233,7 @@ impl Access<'_> {
             if shared { under.conflicts(&types, self.write, lent) } else { (TySet::default(), BTreeSet::new()) };
         if roots.iter().any(|r| !matches!(r, ViewRoot::Frame(_))) && locked.intersects(&types) {
             conflicts.extend(&locked.intersection(&types));
-            holders.insert(ViewHolder::SmuLock);
+            holders.insert(ViewHolder::SyncLock);
         }
         if !conflicts.is_empty() {
             let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
@@ -292,7 +292,7 @@ impl Access<'_> {
                  future is not joined before the access to {accessed}"
             ),
             // the locks of shared-mutable storage are no views of the function: they are judged by root type
-            (ViewHolder::Lock | ViewHolder::SmuLock, _) => format!(
+            (ViewHolder::Lock | ViewHolder::SyncLock, _) => format!(
                 "a `lock` block holds a view of {on} during the access, and {accessed} {reaches} the same storage \
                  through another path than the block's binding"
             ),
@@ -312,7 +312,7 @@ fn held_by(holders: &BTreeSet<ViewHolder>, callers: CallerKind) -> String {
             ViewHolder::Arm => "in a match arm that binds it in place",
             ViewHolder::Context if callers == CallerKind::Known => "for a task it started and has not joined yet",
             ViewHolder::Context => "for a task that is still running",
-            ViewHolder::SmuLock => "in a `lock` block on shared-mutable storage",
+            ViewHolder::SyncLock => "in a `lock` block on shared-mutable storage",
         })
         .collect();
     match ways.as_slice() {

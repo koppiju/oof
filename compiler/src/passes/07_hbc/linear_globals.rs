@@ -552,16 +552,16 @@ impl Obligations<'_> {
             ));
         }
         let typed = self.rel.tcx.typed;
-        let (smu, tls) = (typed.smu_statics.contains(&g), typed.tls_statics.contains(&g));
+        let (sync, tls) = (typed.sync_statics.contains(&g), typed.tls_statics.contains(&g));
         let name = &decl.name;
-        let (take, assume) = match (self.rel.tcx.kind(ty), smu) {
-            _ if !smu && !tls => {
+        let (take, assume) = match (self.rel.tcx.kind(ty), sync) {
+            _ if !sync && !tls => {
                 let d = d.note(format!("the immutable global `{name}` keeps the value of its initializer")).note(
                     "linear values cannot be destroyed implicitly, but a global is destroyed when its thread ends",
                 );
                 return d.hint(format!(
                     "an immutable global cannot be emptied: initialize `{name}` with `none` (or `new [T]`), or \
-                     declare it `@tls mut` or `smu` and empty it before {place}"
+                     declare it `@tls mut` or `sync` and empty it before {place}"
                 ));
             }
             (TyKind::Buffer(_), false) => {

@@ -2,14 +2,14 @@
 // D45 through a function pointer whose targets are known (D155): `f` can only be `add_one`, so calling `apply`
 // inside the `lock` block waits for the lock on `total` while holding the lock on `other` — a compile error, as
 // for a direct call of `add_one`.
-smu i64 total = 0
+sync i64 total = 0
 
 u0 add_one() { lock total as mut t { t += 1 } }
 
 u0 apply(fn u0 () f) { f() }
 
 u8 main() {
-    smu i64 other = 0
+    sync i64 other = 0
     lock other as mut o {
         apply(add_one)
     }

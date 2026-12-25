@@ -1,9 +1,9 @@
 //@ compile-fail: deadlock: `b` is locked while a lock on other shared-mutable storage that is not a global is held
-// D142: two `smu` locals are ordered by their addresses only, so nesting their locks could deadlock by chance; two
+// D142: two `sync` locals are ordered by their addresses only, so nesting their locks could deadlock by chance; two
 // such locks are taken together by one `lock` block instead.
 u8 main() {
-    smu i64 a = 1
-    smu i64 b = 2
+    sync i64 a = 1
+    sync i64 b = 2
     lock a as mut x {
         lock b as mut y { y += x }
     }

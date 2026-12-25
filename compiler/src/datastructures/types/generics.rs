@@ -357,8 +357,8 @@ impl Types {
             (TyKind::Tuple(ps), TyKind::Tuple(az)) => ps.len() == az.len() && ps.iter().zip(az).all(|(p, a)| m(p, a)),
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Buffer(p), TyKind::Buffer(a))
-            | (TyKind::Future(p), TyKind::Future(a))
-            | (TyKind::Smu(p), TyKind::Smu(a)) => m(p, a),
+            | (TyKind::Future(p), TyKind::Future(a)) => m(p, a),
+            (TyKind::Sync { writable: wp, inner: p }, TyKind::Sync { writable: wa, inner: a }) => wp == wa && m(p, a),
             (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
             | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
             | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a }) => mp == ma && m(p, a),

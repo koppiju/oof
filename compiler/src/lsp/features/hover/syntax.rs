@@ -112,7 +112,7 @@ fn syntax_key(tokens: &[Token], i: usize) -> Option<(&'static str, Span)> {
         TokenKind::Keyword(Keyword::Else) if !after_if_block(tokens, i) => one("e else f"),
         TokenKind::Keyword(k) => one(KEYWORDS.iter().find(|(_, kw)| kw == k)?.0),
         TokenKind::Ident(name) if name == "own" && punct_before(Punct::Hash) => Some(("#own", with_prev())),
-        TokenKind::Ident(name) if name == "smu" => one(contextual(name)?),
+        TokenKind::Ident(name) if name == "sync" => one(contextual(name)?),
         TokenKind::Ident(_) if is_spawn_keyword(tokens, i) => one("spawn"),
         TokenKind::Punct(p) => {
             punct_key(tokens, i, *p, next).map(|(key, two)| (key, if two { with_next() } else { t.loc }))
@@ -340,12 +340,12 @@ mod tests {
 
     #[test]
     fn keywords_contextual_keywords_and_f_string_holes() {
-        let src = "u0 f() !IoErr {\n    smu n := 0\n    lock n as mut v { v += 1 }\n    \
+        let src = "u0 f() !IoErr {\n    sync n := 0\n    lock n as mut v { v += 1 }\n    \
                    io::println(f\"{x as u8}\")\n    for i in 0..3 {}\n}";
         assert_eq!(key(src, "lock", 0).as_deref(), Some("lock"));
         assert_eq!(key(src, "as mut", 0).as_deref(), Some("as"));
         assert_eq!(key(src, "mut v", 0).as_deref(), Some("mut"));
-        assert_eq!(key(src, "smu", 0).as_deref(), Some("smu"));
+        assert_eq!(key(src, "sync", 0).as_deref(), Some("sync"));
         assert_eq!(key(src, "as u8", 0).as_deref(), Some("as"));
         assert_eq!(key(src, "in 0", 0).as_deref(), Some("in"));
         assert_eq!(key(src, "..", 0).as_deref(), Some(".."));
@@ -384,6 +384,6 @@ mod tests {
             "{text}"
         );
         let (found, _) = syntax_at("x := 1", 2).unwrap();
-        assert!(found.markdown().starts_with("**`[mut|smu] x := e`**\n\nDeclares a variable"), "{}", found.markdown());
+        assert!(found.markdown().starts_with("**`[mut|sync] x := e`**\n\nDeclares a variable"), "{}", found.markdown());
     }
 }

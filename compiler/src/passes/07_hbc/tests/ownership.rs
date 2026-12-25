@@ -193,13 +193,13 @@ fn ownership_destination_behind_a_stored_link_stays() {
 #[test]
 fn ownership_put_back_of_a_value_owning_shared_storage_stays() {
     let o = run(
-        "struct Inner(?*mut Node a)\nstruct Hold(?*smu Inner held)\nstruct Node(i32 v, *smu Hold s)\n\
-         u0 f(&smu Inner l) { lock *l as mut v { mut ?*mut Node x = v.a\n v.a = x } }\nu8 main() { 0 }",
+        "struct Inner(?*mut Node a)\nstruct Hold(?*mut sync Inner held)\nstruct Node(i32 v, *mut sync Hold s)\n\
+         u0 f(&mut sync Inner l) { lock *l as mut v { mut ?*mut Node x = v.a\n v.a = x } }\nu8 main() { 0 }",
     );
     assert!(!o.reasons("f", RtKind::OwnershipCheck).is_empty());
     // shared storage that cannot own the destination does not matter
     let o = run(
-        "struct Node(i32 v, ?*mut Node next, *smu i64 hits)\n\
+        "struct Node(i32 v, ?*mut Node next, *mut sync i64 hits)\n\
          u0 unlink(&mut Node p) { mut ?*mut Node victim = p.next\n if some(mut v) = victim { p.next = v.next } }\n\
          u8 main() { 0 }",
     );

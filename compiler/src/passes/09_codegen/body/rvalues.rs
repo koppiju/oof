@@ -146,7 +146,7 @@ impl Cx<'_> {
             _ => return "/* new into a non-owner */".to_string(),
         };
         // shared-mutable storage starts unlocked
-        let init = if matches!(self.kind(target), TyKind::Smu(_)) { " oofrt_init_smu(o);" } else { "" };
+        let init = if matches!(self.kind(target), TyKind::Sync { .. }) { " oofrt_init_smu(o);" } else { "" };
         if self.is_zst(target) {
             let alloc = self.alloc_call(target, "0", "1");
             return format!("{{ void *o = {alloc};{init} {dst} = o; }}");

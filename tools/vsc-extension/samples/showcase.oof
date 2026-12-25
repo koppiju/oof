@@ -70,7 +70,7 @@ extern "C" {
     i32 puts(#char s)
 }
 
-smu i64 HITS = 0
+sync i64 HITS = 0
 @tls mut u32 calls = 0
 []char GREETING = "hello\tworld\n"
 
@@ -106,7 +106,7 @@ fn i32 (i32, i32) op_for(char c) {
     }
 }
 
-u0 count(&smu i64 counter, i64 n) {
+u0 count(&mut sync i64 counter, i64 n) {
     for _ in 0..n {
         lock *counter as mut v { v += 1 }
     }
@@ -179,10 +179,10 @@ u8 main() {
     l := Level::High
     io::println(f"{l as u8}")
 
-    // structured concurrency: spawned threads, `smu` storage, locks, futures (moved by `->`)
-    smu i64 counter = 0
-    a := thread::spawn { count(&counter, 100) }
-    b := thread::spawn { count(&counter, 100) }
+    // structured concurrency: spawned threads, `sync` storage, locks, futures (moved by `->`)
+    sync i64 counter = 0
+    a := thread::spawn { count(&mut counter, 100) }
+    b := thread::spawn { count(&mut counter, 100) }
     a->join()
     Future::join(b)
     lock counter as v, HITS as h { io::println(f"counter {v} hits {h}") }

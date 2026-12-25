@@ -4,13 +4,13 @@
 //! [`ExprKind::Spawn`], which MIR construction lowers to the start of a thread running the lifted function.
 //!
 //! - **Captures** ([`captures`]): each used local is passed as a copy, moved, or by link (`&x` for reads, `&mut x`
-//!   for writes, `&smu x` for shared-mutable variables). In the lifted body, the uses of a local captured by link
+//!   for writes, `&sync x` for shared-mutable variables). In the lifted body, the uses of a local captured by link
 //!   are uses of the target of its parameter (`x` becomes `*x`).
 //! - **Structured contexts** ([`structured`]): a future whose context uses locals by link must be joined in the
 //!   scope of those locals (directly, or by a function it is passed to), so that the context never outlives what it
 //!   links to.
-//! - **Storage rules** ([`storage`]): `smu` storage must not contain links to other storage (a link stored there
-//!   could be used by any thread without a view of its target), and neither `smu` storage nor globals hold futures.
+//! - **Storage rules** ([`storage`]): `sync` storage must not contain links to other storage (a link stored there
+//!   could be used by any thread without a view of its target), and neither `sync` storage nor globals hold futures.
 //!
 //! The lifted functions are named `<function>::task#<n>` (in the report and in runtime failures) and recorded
 //! in [`Typed::contexts`] with the mode of each parameter.
@@ -37,7 +37,7 @@ use crate::utils::items::def_module;
 /// the errors (uses a context cannot make, futures that may outlive the locals their context links to, links in
 /// shared-mutable storage).
 pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
-    let mut diags = storage::smu_storage_rule(&TyCx { program, typed });
+    let mut diags = storage::sync_storage_rule(&TyCx { program, typed });
     let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
     defs.sort();
     let mut queue: VecDeque<DefId> = defs.into();
@@ -123,9 +123,9 @@ fn make_parameter(body: &mut hir::Body, c: &captures::Captured, typed: &mut Type
     let ty = match c.mode {
         CaptureMode::Copy | CaptureMode::Move => decl.ty,
         CaptureMode::Read | CaptureMode::Write => typed.types.link(c.mode == CaptureMode::Write, decl.ty),
-        CaptureMode::Smu => {
-            let smu = typed.types.intern(TyKind::Smu(decl.ty));
-            typed.types.link(false, smu)
+        CaptureMode::Sync => {
+            let sync = typed.types.intern(TyKind::Sync { writable: decl.mutable, inner: decl.ty });
+            typed.types.link(false, sync)
         }
     };
     // a moved value is owned by the context (and as mutable as declared); a link parameter is not reassigned
@@ -137,7 +137,7 @@ fn make_parameter(body: &mut hir::Body, c: &captures::Captured, typed: &mut Type
     decl.ty = ty;
     decl.mutable = mutable;
     decl.kind = LocalKind::Param;
-    decl.smu = false;
+    decl.sync = false;
     ParamSig { name: decl.name.clone(), ty, mutable, cond: None }
 }
 

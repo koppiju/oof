@@ -1,18 +1,18 @@
 //@ run
-// A local `smu` variable used by contexts through links, then by `main` alone.
+// A local `sync` variable used by contexts through links, then by `main` alone.
 //@ report-all: 2 never contended (no lock), 0 atomic, 1 acquire a lock
 use std.io
 use std.thread
 
-u0 count(&smu i64 c, i64 n) {
+u0 count(&mut sync i64 c, i64 n) {
     for _ in 0..n { lock *c as mut v { v += 1 } }
 }
 
 u8 main() {
-    smu i64 counter = 0
+    sync i64 counter = 0
     lock counter as mut v { v = 5 }
-    a := thread::spawn { count(&counter, 1000) }
-    b := thread::spawn { count(&counter, 1000) }
+    a := thread::spawn { count(&mut counter, 1000) }
+    b := thread::spawn { count(&mut counter, 1000) }
     a->join()
     b->join()
     lock counter as v { io::println(f"counter {v}") }

@@ -210,8 +210,8 @@ pub struct Typed {
     pub statics: HashMap<DefId, (TyId, hir::Body)>,
     /// the conditions of global variables (D148): every value of the global satisfies it
     pub static_conds: HashMap<DefId, Condition>,
-    /// the shared-mutable (`smu`) global variables (`docs/language-reference/src/concurrency.md#global-variables`)
-    pub smu_statics: HashSet<DefId>,
+    /// the shared-mutable (`sync`) global variables (`docs/language-reference/src/concurrency.md#global-variables`)
+    pub sync_statics: HashSet<DefId>,
     /// the thread-local (`@tls`) global variables: every thread has its own instances, initialized when the thread
     /// starts and destroyed when it ends (`docs/language-reference/src/items/globals.md#tls`)
     pub tls_statics: HashSet<DefId>,
@@ -282,7 +282,7 @@ impl Typed {
             TyKind::Owner { .. }
             | TyKind::Buffer(_)
             | TyKind::Future(_)
-            | TyKind::Smu(_)
+            | TyKind::Sync { .. }
             | TyKind::Param { .. } => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
             TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),

@@ -7,7 +7,7 @@ use std.io
 use std.thread
 
 u1 VERBOSE = false
-smu u32 x = 0
+sync u32 x = 0
 
 Future[u0] worker(u8 id) {
     thread::spawn {

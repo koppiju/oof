@@ -50,7 +50,7 @@ pub fn ty_name(typed: &Typed, t: TyId) -> String {
         TyKind::Raw { mutable, target, .. } => format!("#{}{}", mut_prefix(*mutable), n(*target)),
         TyKind::Fn(_) => "fn".into(),
         TyKind::Future(i) => format!("Future[{}]", n(*i)),
-        TyKind::Smu(i) => format!("smu {}", n(*i)),
+        TyKind::Sync { writable, inner } => format!("{}sync {}", mut_prefix(*writable), n(*inner)),
         TyKind::Param { name, .. } => name.clone(),
         TyKind::Never => "never".into(),
         TyKind::IntVar(_) => "{integer}".into(),

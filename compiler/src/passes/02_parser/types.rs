@@ -86,8 +86,7 @@ impl Parser {
             }
             TokenKind::Punct(Punct::Star) => {
                 self.bump();
-                let mutable = self.eat_kw(Keyword::Mut);
-                let target = self.unary_ty()?;
+                let (mutable, target) = self.pointee()?;
                 if let TypeKind::Buffer(_) = target.kind {
                     let span = self.span_from(lo);
                     self.error_hint(
@@ -110,9 +109,9 @@ impl Parser {
                 let inner = Type { kind: inner, span: self.span_from(inner_lo) };
                 TypeKind::Link { mutable: false, target: Box::new(inner) }
             }
-            TokenKind::Ident(name) if name == "smu" && self.at_smu_qualifier() => {
-                self.bump();
-                TypeKind::Smu(Box::new(self.unary_ty()?))
+            TokenKind::Ident(_) if self.at_sync_qualifier() => {
+                self.eat_sync_word("sync");
+                TypeKind::Sync(Box::new(self.unary_ty()?))
             }
             TokenKind::Punct(Punct::Hash) => {
                 self.bump();
@@ -186,14 +185,8 @@ impl Parser {
             && (self.type_starts_at(1) || self.nth_is_kw(1, Keyword::Mut))
     }
 
-    /// `smu` is a type qualifier if the next token starts a type (`&smu Node`, `smu i32` in a field); otherwise it
-    /// is an ordinary type name.
-    pub(super) fn at_smu_qualifier(&self) -> bool {
-        matches!(self.peek(), TokenKind::Ident(name) if name == "smu") && self.type_starts_at(1)
-    }
-
     /// Whether the token `offset` tokens ahead can start a type (after a contextual modifier).
-    fn type_starts_at(&self, offset: usize) -> bool {
+    pub(super) fn type_starts_at(&self, offset: usize) -> bool {
         use crate::passes::lexer::Punct as P;
         matches!(
             self.peek_at(offset),
@@ -203,10 +196,10 @@ impl Parser {
         ) || self.at_fn_caps(offset)
     }
 
-    /// After `&`: `[mut] T`.
+    /// After `&`: `[mut] [sync] T`.
     fn link_type(&mut self) -> PResult<TypeKind> {
-        let mutable = self.eat_kw(Keyword::Mut);
-        Ok(TypeKind::Link { mutable, target: Box::new(self.unary_ty()?) })
+        let (mutable, target) = self.pointee()?;
+        Ok(TypeKind::Link { mutable, target: Box::new(target) })
     }
 
     /// The types written with brackets: a slice `[]T` / `[]mut T`, a growable array `[T]`, an array `[T; N]`.
@@ -446,7 +439,7 @@ pub(super) fn looks_like_type(ty: &Type) -> bool {
         TypeKind::Optional(t)
         | TypeKind::Owner { target: t, .. }
         | TypeKind::Buffer(t)
-        | TypeKind::Smu(t) => looks_like_type(t),
+        | TypeKind::Sync(t) => looks_like_type(t),
         TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => looks_like_type(target),
         TypeKind::Slice { elem, .. } => looks_like_type(elem),
         TypeKind::Tuple(elems) => elems.iter().all(looks_like_type),
@@ -488,7 +481,7 @@ pub(super) fn type_text(ty: &Type) -> String {
         TypeKind::Slice { mutable, elem } => format!("[]{}{}", m(*mutable), type_text(elem)),
         TypeKind::Array { elem, .. } => format!("[{}; ..]", type_text(elem)),
         TypeKind::Buffer(t) => format!("[{}]", type_text(t)),
-        TypeKind::Smu(t) => format!("smu {}", type_text(t)),
+        TypeKind::Sync(t) => format!("sync {}", type_text(t)),
         TypeKind::Tuple(elems) => format!("({})", elems.iter().map(type_text).collect::<Vec<_>>().join(", ")),
         TypeKind::Fn { .. } => "fn ..".into(),
         TypeKind::SetOp { op, lhs, rhs } => format!("{} {} {}", type_text(lhs), op.symbol(), type_text(rhs)),

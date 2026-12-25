@@ -129,7 +129,7 @@ pub struct LockLowering {
 pub struct LockOrder {
     /// the level of every shared-mutable global
     pub levels: std::collections::BTreeMap<DefId, u32>,
-    /// the globals of which the program takes a `&smu` link: a `lock` through a link may lock one of them
+    /// the globals of which the program takes a `&sync` link: a `lock` through a link may lock one of them
     pub linked: std::collections::BTreeSet<DefId>,
 }
 
@@ -215,8 +215,8 @@ impl Body {
 pub struct LocalDecl {
     pub ty: TyId,
     pub mutable: bool,
-    /// a shared-mutable (`smu`) variable: its storage is a root with a reader-writer lock
-    pub smu: bool,
+    /// a shared-mutable (`sync`) variable: its storage is a root with a reader-writer lock
+    pub sync: bool,
     /// `None` for temporaries
     pub name: Option<String>,
     pub span: Span,

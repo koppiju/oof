@@ -138,7 +138,7 @@ impl Renumber {
             TypeKind::Optional(t)
             | TypeKind::Owner { target: t, .. }
             | TypeKind::Buffer(t)
-            | TypeKind::Smu(t) => self.ty(t),
+            | TypeKind::Sync(t) => self.ty(t),
             TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => self.ty(target),
             TypeKind::Slice { elem, .. } => self.ty(elem),
             TypeKind::Tuple(elems) => self.types(elems),

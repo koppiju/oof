@@ -4,7 +4,7 @@
 use std.io
 use std.thread
 
-smu u1 started = false
+sync u1 started = false
 
 u8 main() {
     p := thread::spawn {

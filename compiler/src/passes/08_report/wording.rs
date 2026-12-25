@@ -70,14 +70,14 @@ fn access_goal(reasons: &[Reason]) -> String {
             ViewHolder::Lock => Some("`lock` block"),
             ViewHolder::Arm => Some("match arm binding in place"),
             ViewHolder::Context => Some("running task"),
-            ViewHolder::SmuLock => None,
+            ViewHolder::SyncLock => None,
         })
         .collect();
     let mut goals = Vec::new();
     if !names.is_empty() {
         goals.push(format!("that no {} holds a conflicting view of the value", or_list(&names)));
     }
-    if holders.contains(&ViewHolder::SmuLock) {
+    if holders.contains(&ViewHolder::SyncLock) {
         goals.push("that the access holds the lock of the shared-mutable storage it reaches".to_string());
     }
     goals.join(" and ")
@@ -88,10 +88,10 @@ fn access_checked(reasons: &[Reason]) -> String {
     let holders = view_holders(reasons);
     let instead = match holders.iter().collect::<Vec<_>>().as_slice() {
         [ViewHolder::Arm] => "letting a binding point into a payload that was overwritten or destroyed",
-        [ViewHolder::SmuLock] => "letting the access race with the thread that holds the lock",
+        [ViewHolder::SyncLock] => "letting the access race with the thread that holds the lock",
         _ => "letting the access conflict with the view",
     };
-    let fails = if holders.contains(&ViewHolder::SmuLock) { "if the check fails" } else { "if one does" };
+    let fails = if holders.contains(&ViewHolder::SyncLock) { "if the check fails" } else { "if one does" };
     format!(
         "before the access, the program checks at run time {}; {fails}, it stops with a panic instead of {instead}.",
         access_goal(reasons)
@@ -124,7 +124,7 @@ fn access_hints(reasons: &[Reason], bindings: &[String]) -> Vec<String> {
             ViewHolder::Context => "join the task's future before this access, or give the task a copy of the value \
                                     or move the value into it instead of a link."
                 .to_string(),
-            ViewHolder::SmuLock => "access shared-mutable storage only inside a `lock` block on it, and do not keep \
+            ViewHolder::SyncLock => "access shared-mutable storage only inside a `lock` block on it, and do not keep \
                                     links taken in the block after it ends."
                 .to_string(),
         })
@@ -175,7 +175,7 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
             "other runtime checks read what is recorded about this variable at run time, so links into it are counted"
         }
         ReasonKind::LockOrder => {
-            "the compiler orders only the locks of `smu` globals that `lock` blocks name and locks held on every path"
+            "the compiler orders only the locks of `sync` globals that `lock` blocks name and locks held on every path"
         }
         // the reason says it all
         ReasonKind::DynamicIndex
@@ -507,7 +507,7 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
              remove the `assume` once the compiler proves it.",
         ),
         RtKind::DeadlockCheck if is_order_check(reasons) => out.push(
-            "lock `smu` globals by name (not through links) and nest them in the same order everywhere, or take the \
+            "lock `sync` globals by name (not through links) and nest them in the same order everywhere, or take the \
              locks together in one `lock` block (`lock a as x, b as y { .. }`), which acquires them in the lock order.",
         ),
         RtKind::DeadlockCheck => out.push(

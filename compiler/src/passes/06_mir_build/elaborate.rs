@@ -115,7 +115,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
     let bool_ty = tcx.typed.common.bool;
     let mut flag_of: HashMap<usize, Local> = HashMap::new();
     for f in &flagged {
-        body.locals.push(LocalDecl { ty: bool_ty, mutable: true, smu: false, name: None, span: body.span, cond: None });
+        body.locals.push(LocalDecl { ty: bool_ty, mutable: true, sync: false, name: None, span: body.span, cond: None });
         flag_of.insert(*f, Local(body.locals.len() as u32 - 1));
     }
 

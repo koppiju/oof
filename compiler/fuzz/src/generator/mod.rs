@@ -271,12 +271,12 @@ mod tests {
         let sample: String = (0..200).map(|seed| generate(seed, Limits::default())).collect();
         for construct in [
             ":= thread::spawn {",
-            "fz_wait(&fz_f",
-            "fz_signal(&fz_f",
+            "fz_wait(&mut fz_f",
+            "fz_signal(&mut fz_f",
             "= replace(&mut ",
             "swap(&mut ",
             "fz_relink0(&mut x",
-            "smu i32 x",
+            "sync i32 x",
             "lock fz_shared as ",
             "= lock fz_shared as ",
             "fz_slot = ",

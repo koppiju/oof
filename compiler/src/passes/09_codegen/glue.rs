@@ -32,7 +32,7 @@ impl<'a> Cx<'a> {
                     let _ = write!(b, "    if (p->some) {{\n{inner_b}    }}\n");
                 }
             }
-            TyKind::Smu(inner) => visit(self, b, Part { ty: inner, ptr: "p", indent: "    " }),
+            TyKind::Sync { inner, .. } => visit(self, b, Part { ty: inner, ptr: "p", indent: "    " }),
             TyKind::Buffer(elem) if !self.is_zst(elem) => {
                 let ecty = self.cty(elem);
                 let mut inner_b = String::new();

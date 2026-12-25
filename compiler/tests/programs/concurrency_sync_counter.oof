@@ -1,0 +1,28 @@
+//@ run
+// Shared-mutable counters incremented by several contexts in `lock` blocks: a local `sync` variable (the contexts
+// use it by link, `&mut sync i64`) and a `sync` global; the totals are deterministic.
+use std.io
+use std.thread
+
+sync i64 hits = 0
+
+u0 count(&mut sync i64 c, i64 n) {
+    for _ in 0..n {
+        lock *c as mut v { v += 1 }
+        lock hits as mut h { h += 1 }
+    }
+}
+
+u8 main() {
+    sync i64 counter = 0
+    a := thread::spawn { count(&mut counter, 1000) }
+    b := thread::spawn { count(&mut counter, 1000) }
+    c := thread::spawn { for _ in 0..1000 { lock counter as mut v { v += 1 } } }
+    d := thread::spawn { count(&mut counter, 1000) }
+    Future::join(a)
+    Future::join(b)
+    Future::join(c)
+    Future::join(d)
+    lock counter as v, hits as h { io::println(f"counter {v} hits {h}") }
+    0
+}

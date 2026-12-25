@@ -19,7 +19,7 @@ pub(super) fn is_future_fn(name: &str) -> bool {
 
 impl<'p> Checker<'p> {
     /// `lock p as v, mut q as w { .. }` (`docs/language-reference/src/concurrency.md#lock-blocks`): the targets are places
-    /// (the only places where `smu` variables may be named); in the body, each binding stands for its place.
+    /// (the only places where `sync` variables may be named); in the body, each binding stands for its place.
     pub(super) fn check_lock(
         &mut self,
         targets: &[ast::LockTarget],
@@ -31,18 +31,18 @@ impl<'p> Checker<'p> {
         let places: Vec<(ExprId, bool)> = targets.iter().map(|t| self.check_lock_target(t)).collect();
         self.b.push_scope();
         let mut out = Vec::new();
-        for (t, (p, smu)) in targets.iter().zip(places) {
+        for (t, (p, sync)) in targets.iter().zip(places) {
             let pt = self.ety_default(p);
             // the binding of a shared-mutable target links to its contents
             let pt = match self.kind_of(pt) {
-                TyKind::Smu(inner) => inner,
+                TyKind::Sync { inner, .. } => inner,
                 _ => pt,
             };
             let ty = self.types.link(t.mutable, pt);
             let l = self.b.add_local(&t.binding.name, ty, false, LocalKind::Binding, t.binding.span);
             self.b.info_mut(l).lock_alias = true;
             self.declare_local(&t.binding.name, l, t.binding.span);
-            out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, smu });
+            out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync });
         }
         let body = self.check_block(body, ex);
         self.b.pop_scope();
@@ -53,11 +53,11 @@ impl<'p> Checker<'p> {
     /// The place of a `lock` target and whether it is shared-mutable storage. A mutable lock needs a mutable place
     /// or shared-mutable storage.
     fn check_lock_target(&mut self, t: &ast::LockTarget) -> (ExprId, bool) {
-        let saved = self.b.allow_smu;
-        self.b.allow_smu = true;
+        let saved = self.b.allow_sync;
+        self.b.allow_sync = true;
         let p = self.check_expr(&t.place, Expect::None);
-        self.b.allow_smu = saved;
-        let smu = self.is_smu_place(p);
+        self.b.allow_sync = saved;
+        let sync = self.is_sync_place(p);
         match self.place_mut(p) {
             None => {
                 let pt = self.ety(p);
@@ -70,12 +70,17 @@ impl<'p> Checker<'p> {
                     );
                 }
             }
-            Some(PlaceMut::Immutable(why)) if t.mutable && !smu => {
+            Some(PlaceMut::Immutable(why)) if t.mutable && !sync => {
                 self.report_immutable(p, t.place.span, format!("cannot lock this place mutably: {}", why));
+            }
+            _ if t.mutable && sync => {
+                if let Some(read_only) = self.read_only_sync(p) {
+                    self.report_read_only_sync(read_only, t.place.span, "cannot lock this place for writing");
+                }
             }
             _ => {}
         }
-        if !smu && self.is_inside_smu(p) {
+        if !sync && self.is_inside_sync(p) {
             self.error_because(
                 t.place.span,
                 "a part of shared-mutable storage cannot be locked on its own",
@@ -87,28 +92,100 @@ impl<'p> Checker<'p> {
             let hint = "store the payload behind an owner (`?*T`)";
             self.report_inline_payload(t.place.span, "a lock cannot be taken on", hint);
         }
-        (p, smu)
+        (p, sync)
     }
 
-    /// Whether the place `e` is (a whole) shared-mutable storage: a `smu` variable or global, or the target of a
-    /// link or owner of type `&smu T` / `*smu T`.
-    pub(super) fn is_smu_place(&mut self, e: ExprId) -> bool {
+    /// Whether the place `e` is (a whole) shared-mutable storage: a `sync` variable or global, or the target of a
+    /// link or owner of type `&sync T` / `*sync T`.
+    pub(super) fn is_sync_place(&mut self, e: ExprId) -> bool {
         match self.ex(e).kind.clone() {
-            ExprKind::Local(l) => self.b.local(l).smu,
-            ExprKind::Static(d) => self.is_smu_static(d),
+            ExprKind::Local(l) => self.b.local(l).sync,
+            ExprKind::Static(d) => self.is_sync_static(d),
             _ => {
                 let t = self.ety(e);
-                matches!(self.kind_of(t), TyKind::Smu(_))
+                matches!(self.kind_of(t), TyKind::Sync { .. })
             }
         }
     }
 
-    /// Whether the place `e` lies inside shared-mutable storage without being all of it (a field of a `smu`
+    /// `&x` / `&mut x` of the shared storage `place` (D244): `&sync T` lends it for read locks, `&mut sync T` also for
+    /// write locks, which needs writable storage. The link itself is read-only: the capability is part of the target
+    /// type (`TyKind::Sync`), so that no analysis takes a link to shared storage for an exclusive `&mut`. Where a
+    /// `&mut sync T` is expected, `&x` is an error with the fix `&mut x`: writes stay visible at the call.
+    pub(super) fn link_to_sync(
+        &mut self,
+        place: ExprId,
+        mutable: bool,
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let t = self.ety_default(place);
+        let inner = match self.kind_of(t) {
+            TyKind::Sync { inner, .. } => inner,
+            _ => t,
+        };
+        let expects_writable = ex.ty().is_some_and(|e| match self.kind_of(e) {
+            TyKind::Link { target, .. } => matches!(self.kind_of(target), TyKind::Sync { writable: true, .. }),
+            _ => false,
+        });
+        if mutable {
+            if let Some(read_only) = self.read_only_sync(place) {
+                self.report_read_only_sync(read_only, span, "cannot lend this shared storage for writing");
+            }
+        } else if expects_writable {
+            let text = self.source_text(self.ex(place).span);
+            let d = self
+                .err(span, "this link lends the shared storage for reading only, but `&mut sync` is expected")
+                .note("a function that writes shared storage takes `&mut sync T`, so that the call shows the write")
+                .fix(Fix::replace(format!("lend it for writing: `&mut {text}`"), Span::new(span.lo + 1, span.lo + 1), "mut "));
+            self.emit(d);
+        }
+        let target = self.types.intern(TyKind::Sync { writable: mutable || expects_writable, inner });
+        let ty = self.types.link(false, target);
+        self.add_expr(ExprKind::Link { mutable: false, place }, ty, span, origin)
+    }
+
+    /// If the shared storage `place` is read-only (reached through `&sync T` or `*sync T`), the link or owner that
+    /// makes it so. Shared variables and globals are always writable.
+    pub(super) fn read_only_sync(&mut self, place: ExprId) -> Option<ExprId> {
+        let ExprKind::Deref(via) = self.ex(place).kind else { return None };
+        let t = self.ety(place);
+        matches!(self.kind_of(t), TyKind::Sync { writable: false, .. }).then_some(via)
+    }
+
+    /// Reports `msg` at `span` for a write access to shared storage through the read-only link or owner `via`, with
+    /// the fix to make the parameter holding it writable (`&mut sync T`, `*mut sync T`).
+    pub(super) fn report_read_only_sync(&mut self, via: ExprId, span: Span, msg: &str) {
+        let ts = self.ty_str(self.ety(via));
+        let mut d = self
+            .err(span, format!("{msg}: it is reached through the read-only `{ts}`"))
+            .local_label(self.ex(via).span, format!("this has the type `{ts}`, which only reads"))
+            .note("`&sync T` lends shared storage for read locks (`lock *x as v`); writing it needs `&mut sync T`");
+        let param = match self.ex(via).kind {
+            ExprKind::Local(l) => self.b.info(l).declared_ty.map(|ty| (l, ty)),
+            _ => None,
+        };
+        let written = param.map(|(_, ty)| self.source_text(ty));
+        match (param, written) {
+            (Some((l, ty)), Some(text)) if text.starts_with('&') || text.starts_with('*') => {
+                let name = self.b.local(l).name.clone();
+                let writable = format!("{}mut {}", &text[..1], text[1..].trim_start());
+                d = d
+                    .local_label(ty, format!("the parameter `{name}` is declared here"))
+                    .fix(Fix::replace(format!("take a writable link: `{writable} {name}`"), Span::new(ty.lo + 1, ty.lo + 1), "mut "));
+            }
+            _ => d = d.hint("reach the storage through a `&mut sync T` link or a `*mut sync T` owner"),
+        }
+        self.emit(d);
+    }
+
+    /// Whether the place `e` lies inside shared-mutable storage without being all of it (a field of a `sync`
     /// variable).
-    fn is_inside_smu(&mut self, e: ExprId) -> bool {
+    fn is_inside_sync(&mut self, e: ExprId) -> bool {
         match self.ex(e).kind.clone() {
             ExprKind::Field { base, .. } | ExprKind::Index { base, .. } | ExprKind::Unwrap(base) => {
-                self.is_smu_place(base) || self.is_inside_smu(base)
+                self.is_sync_place(base) || self.is_inside_sync(base)
             }
             _ => false,
         }

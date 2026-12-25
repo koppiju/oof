@@ -382,7 +382,7 @@ impl<'p> Checker<'p> {
             | K::Optional(t)
             | K::Owner { target: t, .. }
             | K::Buffer(t)
-            | K::Smu(t)
+            | K::Sync(t)
             | K::Link { target: t, .. }
             | K::Raw { target: t, .. } => self.bounded_args(module, t, out),
             K::Fn { ret, params, .. } => {

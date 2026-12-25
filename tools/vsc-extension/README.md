@@ -2,9 +2,9 @@
 
 Language support for oof (`.oof`) files:
 
-- syntax colouring (TextMate grammar, works without the compiler): keywords and the contextual modifier `smu`,
+- syntax colouring (TextMate grammar, works without the compiler): keywords and the contextual modifier `sync`,
   attributes (`@copy`, `@linear`, `@impl(Clone)`, `@!strict`), primitive and user types with their sigils (`?*mut Node`,
-  `&smu i64`, `[]mut T`, `[T; N]`, `fn i32 (i32) !E`), function and method definitions (`T name(`, `T .name(`,
+  `&mut sync i64`, `[]mut T`, `[T; N]`, `fn i32 (i32) !E`), function and method definitions (`T name(`, `T .name(`,
   `T mut.name(`), calls, move calls (`p->join()`), parameters and declared names, `::` paths, fields, numeric
   literals with suffixes, character and string literals with escapes, f-strings with their holes as code, constants
   in capitals, the error operators (`!`, `!!`, `?!`), and doc, line and nested block comments; the reserved words
@@ -32,7 +32,7 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 |---|---|---|---|
 | `if` `else` `match` `while` `for` `loop` `in` `return` `break` `continue` `oof` `catch` `assume` `context` `lock` `use` `ext` `unsafe` `discard` | `keyword.control.*` | `keyword` | violet `#C586C0` |
 | `struct` `enum` `trait` `impl` `extern` `fn` | `storage.type.*` | `declarationKeyword` | dark blue `#569CD6` |
-| `mut` `smu` `override` `as` `own` (of `#own T`) | `storage.modifier.*` | `modifierKeyword` (`smu`: grammar only) | dark blue `#569CD6` |
+| `mut` `sync` `override` `as` `own` (of `#own T`) | `storage.modifier.*` | `modifierKeyword` (`sync`: grammar only) | dark blue `#569CD6` |
 | `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
 | `pub` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
 | `Result` `Fallible` `FromError`, `Ok(..)` `Err(..)` (the prelude's error handling) | `support.type.result.oof`, `support.constant.result.oof` | none (grammar only; the server classifies them as types and variants) | as the theme colours these scopes |

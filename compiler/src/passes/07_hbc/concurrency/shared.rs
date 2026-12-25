@@ -17,7 +17,7 @@ use crate::passes::mir_build::TyCx;
 pub(crate) fn shared_types(tcx: &TyCx, bodies: &HashMap<DefId, Body>) -> HashSet<TyId> {
     let mut seeds: Vec<TyId> = Vec::new();
     for body in bodies.values() {
-        seeds.extend(body.locals.iter().filter(|l| l.smu).map(|l| l.ty));
+        seeds.extend(body.locals.iter().filter(|l| l.sync).map(|l| l.ty));
         for bb in &body.blocks {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), args, .. } = &bb.terminator.kind {
                 for (a, op) in s.args.iter().zip(args) {
@@ -31,8 +31,8 @@ pub(crate) fn shared_types(tcx: &TyCx, bodies: &HashMap<DefId, Body>) -> HashSet
             }
         }
     }
-    seeds.extend(tcx.typed.smu_statics.iter().map(|d| tcx.static_ty(*d)));
-    seeds.extend((0..tcx.typed.types.len() as u32).map(TyId).filter(|t| matches!(tcx.kind(*t), TyKind::Smu(_))));
+    seeds.extend(tcx.typed.sync_statics.iter().map(|d| tcx.static_ty(*d)));
+    seeds.extend((0..tcx.typed.types.len() as u32).map(TyId).filter(|t| matches!(tcx.kind(*t), TyKind::Sync { .. })));
     let mut shared = HashSet::new();
     while let Some(t) = seeds.pop() {
         if !shared.insert(t) {

@@ -107,7 +107,7 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
                 for t in targets {
                     let ty = body.expr(t.place).ty;
                     held.all.insert(match tcx.kind(ty) {
-                        TyKind::Smu(inner) => *inner,
+                        TyKind::Sync { inner, .. } => *inner,
                         _ => ty,
                     });
                 }
@@ -200,7 +200,7 @@ pub(crate) fn lower_body(
     let value = hir.expr(hir.value);
     let span = value.span;
     let origin = Origin { span, node: value.origin };
-    let mut locals = vec![LocalDecl { ty: ret, mutable: true, smu: false, name: None, span, cond: None }];
+    let mut locals = vec![LocalDecl { ty: ret, mutable: true, sync: false, name: None, span, cond: None }];
     let mut map = HashMap::new();
     for (i, p) in hir.params.iter().enumerate() {
         let d = hir.local(*p);
@@ -208,7 +208,7 @@ pub(crate) fn lower_body(
             let through_link = matches!(tcx.kind(d.ty), TyKind::Link { .. });
             Box::new(VarCond { name: d.name.clone(), cond, module: tcx.def_module(owner), through_link })
         });
-        locals.push(LocalDecl { ty: d.ty, mutable: d.mutable, smu: false, name: Some(d.name.clone()), span: d.span, cond });
+        locals.push(LocalDecl { ty: d.ty, mutable: d.mutable, sync: false, name: Some(d.name.clone()), span: d.span, cond });
         map.insert(*p, Local(i as u32 + 1));
     }
     let arg_count = hir.params.len();

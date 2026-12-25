@@ -28,7 +28,7 @@ u8 main() {
         x += 1
         io::println(f"unviewed in lock: {unviewed(n.v)}")
     }
-    smu i32 c = 0
+    sync i32 c = 0
     io::println(f"unlocked: {unlocked} {unlocked()}")
     lock c as mut v {
         v += 1

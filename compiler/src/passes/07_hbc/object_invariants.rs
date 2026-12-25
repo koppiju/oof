@@ -762,7 +762,7 @@ impl LinkClasses {
                     let variants = rel.tcx.typed.enums.get(def).map_or(&[][..], |e| &e.variants);
                     variants.iter().flat_map(|v| v.fields.iter().map(|f| (None, *f))).collect()
                 }
-                TyKind::Array { elem: x, .. } | TyKind::Buffer(x) | TyKind::Future(x) | TyKind::Smu(x) => {
+                TyKind::Array { elem: x, .. } | TyKind::Buffer(x) | TyKind::Future(x) | TyKind::Sync { inner: x, .. } => {
                     vec![(None, *x)]
                 }
                 TyKind::Result { ok, err } => vec![(None, *ok), (None, *err)],
@@ -932,7 +932,7 @@ fn held_elsewhere(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
                 let element = if at == At::Field && owner_array(rel, t).is_some() { At::FieldElement } else { At::Elsewhere };
                 visit(rel, *x, element, seen, out);
             }
-            TyKind::Array { elem: x, .. } | TyKind::Future(x) | TyKind::Smu(x) => {
+            TyKind::Array { elem: x, .. } | TyKind::Future(x) | TyKind::Sync { inner: x, .. } => {
                 visit(rel, *x, At::Elsewhere, seen, out);
             }
             TyKind::Result { ok, err } => {
@@ -988,7 +988,7 @@ fn may_hold_free(rel: &TypeRel, t: TyId, s: TyId) -> bool {
             | TyKind::Buffer(x)
             | TyKind::Array { elem: x, .. }
             | TyKind::Future(x)
-            | TyKind::Smu(x) => go(rel, *x, s, seen),
+            | TyKind::Sync { inner: x, .. } => go(rel, *x, s, seen),
             TyKind::Result { ok, err } => go(rel, *ok, s, seen) || go(rel, *err, s, seen),
             TyKind::Tuple(xs) => xs.iter().any(|x| go(rel, *x, s, seen)),
             TyKind::Enum { def, .. } => {

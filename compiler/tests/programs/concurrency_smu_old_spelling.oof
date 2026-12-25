@@ -1,0 +1,13 @@
+//@ compile-fail: `smu` is now written `sync`
+// D244: the former modifier `smu` is reserved through 0.1.x; its fixes write `sync x` and `&mut sync T`.
+use std.io
+use std.thread
+u0 adapt(&smu usize x) { for i in 0 .. 20 { lock *x as mut xl { xl += i } } }
+u8 main() {
+    smu usize n = 300
+    f1 := thread::spawn adapt(&n)
+    f2 := thread::spawn adapt(&n)
+    f1->join()
+    f2->join()
+    0
+}

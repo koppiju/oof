@@ -1,7 +1,7 @@
 //! The storage rules for concurrency, checked on the HIR after context lifting
 //! (`docs/language-reference/src/concurrency.md`):
 //!
-//! - **Shared-mutable storage** holds no links to storage that is not shared-mutable (isolation of `smu` storage,
+//! - **Shared-mutable storage** holds no links to storage that is not shared-mutable (isolation of `sync` storage,
 //!   `concurrency-design.md` §4 (b)): any thread may read such a link under the lock and would reach storage that no
 //!   view protects.
 //! - **Futures are held along the spawn tree**: shared-mutable storage and global variables hold no futures. A
@@ -22,9 +22,9 @@ const WHY_FUTURE_HOLDING: &str = "a future taken from shared storage could be jo
                                    could wait for each other";
 const HINT_FUTURE_HOLDING: &str = "keep futures in local variables, owned objects, parameters and results";
 
-/// The storage rules: shared-mutable storage holds no links to other storage and no futures, for every `smu`
-/// variable and global and every `&smu T` / `*smu T` in the program; global variables hold no futures.
-pub(super) fn smu_storage_rule(tcx: &TyCx) -> Vec<Diag> {
+/// The storage rules: shared-mutable storage holds no links to other storage and no futures, for every `sync`
+/// variable and global and every `&sync T` / `*sync T` in the program; global variables hold no futures.
+pub(super) fn sync_storage_rule(tcx: &TyCx) -> Vec<Diag> {
     let mut checked: HashSet<TyId> = HashSet::new();
     let mut out = Vec::new();
     let mut check = |ty: TyId, module: ModuleId, span: Span, out: &mut Vec<Diag>| {
@@ -37,7 +37,7 @@ pub(super) fn smu_storage_rule(tcx: &TyCx) -> Vec<Diag> {
             out.push(
                 Diag::error(module, span, msg)
                     .note("any thread could follow a link stored in shared-mutable storage")
-                    .hint("store owners or values, or links to other shared-mutable storage (`&smu T`)"),
+                    .hint("store owners or values, or links to other shared storage (`&sync T`, `&mut sync T`)"),
             );
         }
         if tcx.stores_futures(ty) {
@@ -50,11 +50,11 @@ pub(super) fn smu_storage_rule(tcx: &TyCx) -> Vec<Diag> {
     for d in defs {
         let body = &tcx.typed.bodies[&d];
         let module = def_module(tcx.program, d);
-        for l in body.locals.iter().filter(|l| l.smu) {
+        for l in body.locals.iter().filter(|l| l.sync) {
             check(l.ty, module, l.span, &mut out);
         }
         for e in &body.exprs {
-            if let Some(inner) = smu_target(tcx, e.ty) {
+            if let Some(inner) = sync_target(tcx, e.ty) {
                 check(inner, module, e.span, &mut out);
             }
         }
@@ -63,7 +63,7 @@ pub(super) fn smu_storage_rule(tcx: &TyCx) -> Vec<Diag> {
     statics.sort();
     for d in statics {
         let (ty, module, span) = (tcx.static_ty(d), def_module(tcx.program, d), tcx.program.def(d).span);
-        if tcx.typed.smu_statics.contains(&d) {
+        if tcx.typed.sync_statics.contains(&d) {
             check(ty, module, span, &mut out);
         } else if tcx.stores_futures(ty) {
             let msg = format!("a global variable of type `{}` cannot hold futures", tcx.ty_str(ty));
@@ -78,11 +78,11 @@ fn future_holding(module: ModuleId, span: Span, msg: String) -> Diag {
     Diag::error(module, span, msg).note(WHY_FUTURE_HOLDING).hint(HINT_FUTURE_HOLDING)
 }
 
-/// `T` for a link or owner type `&smu T` / `*smu T`.
-fn smu_target(tcx: &TyCx, ty: TyId) -> Option<TyId> {
+/// `T` for a link or owner type `&sync T` / `*sync T`.
+fn sync_target(tcx: &TyCx, ty: TyId) -> Option<TyId> {
     match tcx.kind(ty) {
         TyKind::Link { target, .. } | TyKind::Owner { target, .. } => match tcx.kind(*target) {
-            TyKind::Smu(inner) => Some(*inner),
+            TyKind::Sync { inner, .. } => Some(*inner),
             _ => None,
         },
         _ => None,

@@ -45,7 +45,7 @@ fn mentioned(rel: &TypeRel, t: TyId, seen: &mut BTreeSet<TyId>) -> bool {
         | TyKind::Slice { elem: x, .. }
         | TyKind::Raw { target: x, .. }
         | TyKind::Future(x)
-        | TyKind::Smu(x) => visit(*x, seen),
+        | TyKind::Sync { inner: x, .. } => visit(*x, seen),
         TyKind::Tuple(xs) => xs.iter().for_each(|x| visit(*x, seen)),
         TyKind::Fn(f) => {
             f.params.iter().for_each(|x| visit(*x, seen));
@@ -103,7 +103,7 @@ pub(super) fn unsupported(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> bool 
             );
             locks || starts
         });
-        threads || body.locals.iter().any(|l| l.smu || mentioned(rel, l.ty, &mut seen))
+        threads || body.locals.iter().any(|l| l.sync || mentioned(rel, l.ty, &mut seen))
     })
 }
 

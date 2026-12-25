@@ -312,19 +312,19 @@ impl<'r> Facts<'r> {
     /// Whether the value at `p` may change without an assignment naming its place: through links, by callees or
     /// other threads.
     fn volatile(&self, p: &Place) -> bool {
-        p.global.is_some() || p.has_deref() || self.addressed.contains(&p.local) || self.smu(p)
+        p.global.is_some() || p.has_deref() || self.addressed.contains(&p.local) || self.sync(p)
     }
 
     /// Whether the length of the sequence at `p` may change without an assignment naming its place: the volatile
     /// lengths of the bounds analysis ([`Lengths::volatile`]), and the lengths of slices in locals whose address is
     /// taken (the slice may be replaced through the link).
     fn volatile_length(&self, p: &Place) -> bool {
-        self.lengths.volatile(p) || self.addressed.contains(&p.local) || self.smu(p)
+        self.lengths.volatile(p) || self.addressed.contains(&p.local) || self.sync(p)
     }
 
     /// Whether `p` lies in a shared-mutable local.
-    fn smu(&self, p: &Place) -> bool {
-        p.global.is_none() && self.body.locals.get(p.local.0 as usize).is_some_and(|d| d.smu)
+    fn sync(&self, p: &Place) -> bool {
+        p.global.is_none() && self.body.locals.get(p.local.0 as usize).is_some_and(|d| d.sync)
     }
 
     /// A write to (or a move out of) the place `p`. A write into an element leaves the length of the sequence as it

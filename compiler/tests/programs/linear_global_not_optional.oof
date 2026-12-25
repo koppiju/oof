@@ -3,6 +3,6 @@
 @linear
 struct Conn(i32 id)
 
-smu Conn conn = Conn(1)
+sync Conn conn = Conn(1)
 
 u8 main() { 0 }

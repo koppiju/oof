@@ -49,7 +49,7 @@ impl<'a> TyCx<'a> {
     pub fn is_zst(&self, ty: TyId) -> bool {
         match self.kind(ty) {
             TyKind::Unit | TyKind::Never => true,
-            TyKind::Smu(inner) => self.is_zst(*inner),
+            TyKind::Sync { inner, .. } => self.is_zst(*inner),
             _ => false,
         }
     }
@@ -100,7 +100,7 @@ impl<'a> TyCx<'a> {
                 .map(|e| e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect())
                 .unwrap_or_default(),
             TyKind::Array { elem, len } if *len > 0 => vec![*elem],
-            TyKind::Optional(t) | TyKind::Smu(t) => vec![*t],
+            TyKind::Optional(t) | TyKind::Sync { inner: t, .. } => vec![*t],
             TyKind::Result { ok, err } => vec![*ok, *err],
             TyKind::Owner { target: t, .. } | TyKind::Buffer(t) if through_owners => vec![*t],
             _ => vec![],
@@ -168,7 +168,7 @@ impl<'a> TyCx<'a> {
     /// shared-mutable (`docs/language-reference/src/concurrency.md`, "Isolation").
     pub fn stores_plain_links(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
-            TyKind::Link { target, .. } => !matches!(self.kind(*target), TyKind::Smu(_)),
+            TyKind::Link { target, .. } => !matches!(self.kind(*target), TyKind::Sync { .. }),
             TyKind::Slice { .. } => true,
             _ => false,
         })
@@ -178,7 +178,7 @@ impl<'a> TyCx<'a> {
     /// not shared-mutable.
     pub fn stores_mut_links(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
-            TyKind::Link { mutable: true, target } => !matches!(self.kind(*target), TyKind::Smu(_)),
+            TyKind::Link { mutable: true, target } => !matches!(self.kind(*target), TyKind::Sync { .. }),
             TyKind::Slice { mutable, .. } => *mutable,
             _ => false,
         })
@@ -205,7 +205,7 @@ impl<'a> TyCx<'a> {
             }
             match cx.kind(ty) {
                 TyKind::Owner { mutable, .. } => *mutable,
-                TyKind::Link { mutable, target } => *mutable && !matches!(cx.kind(*target), TyKind::Smu(_)),
+                TyKind::Link { mutable, target } => *mutable && !matches!(cx.kind(*target), TyKind::Sync { .. }),
                 TyKind::Slice { mutable, .. } => *mutable,
                 TyKind::Buffer(elem) => go(cx, *elem, seen),
                 _ => cx.children(ty, false).into_iter().any(|c| go(cx, c, seen)),
@@ -242,7 +242,7 @@ impl<'a> TyCx<'a> {
             if let (Projection::Deref, PTy::Ty(ty)) = (proj, t) {
                 match self.kind(ty) {
                     TyKind::Owner { target, .. } | TyKind::Link { target, .. }
-                        if matches!(self.kind(*target), TyKind::Smu(_)) =>
+                        if matches!(self.kind(*target), TyKind::Sync { .. }) =>
                     {
                         frozen = None
                     }
@@ -325,8 +325,8 @@ impl<'a> TyCx<'a> {
         };
         match (p, t) {
             // shared-mutable storage is accessed like its contents (through the binding of a `lock` block)
-            (_, PTy::Ty(ty)) if !matches!(p, Projection::Deref) && matches!(self.kind(ty), TyKind::Smu(_)) => {
-                let TyKind::Smu(inner) = self.kind(ty) else { unreachable!() };
+            (_, PTy::Ty(ty)) if !matches!(p, Projection::Deref) && matches!(self.kind(ty), TyKind::Sync { .. }) => {
+                let TyKind::Sync { inner, .. } = self.kind(ty) else { unreachable!() };
                 self.project_ty(PTy::Ty(*inner), p)
             }
             (Projection::Field(i), PTy::Ty(ty)) => match self.kind(ty) {

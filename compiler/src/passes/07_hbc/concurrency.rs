@@ -272,13 +272,13 @@ pub(crate) fn context_view_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>, e
     out
 }
 
-/// The root types locked by `lock` blocks on shared-mutable storage (with the contents of the `smu T` roots and the
+/// The root types locked by `lock` blocks on shared-mutable storage (with the contents of the `sync T` roots and the
 /// types of locked globals): accesses through links leaked from such a block must hold the lock.
 pub(crate) fn locked_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
     let mut out = TySet::default();
     let add = |t: TyId, out: &mut TySet| {
         out.extend(&TySet::one(t));
-        if let TyKind::Smu(inner) = rel.kind(t) {
+        if let TyKind::Sync { inner, .. } = rel.kind(t) {
             out.extend(&TySet::one(*inner));
         }
     };

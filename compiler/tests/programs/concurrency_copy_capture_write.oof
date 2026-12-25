@@ -1,6 +1,6 @@
 //@ compile-fail: `count` is a copy captured by the task: writes inside the task would not be seen outside
 // A context gets its own copy of the copy values it uses (D95), so writing one inside the context is an error: the
-// enclosing code would still see the old value. Shared state is declared `smu` instead.
+// enclosing code would still see the old value. Shared state is declared `sync` instead.
 use std.thread
 u8 main() {
     mut count := 0

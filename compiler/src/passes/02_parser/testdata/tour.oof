@@ -137,8 +137,8 @@ u0 statements(mut u32 n, &mut [u32] v) {
     y = 67;
     p := new Point(1, 2);
     mut q := new [u32];
-    smu shared := 0;
-    smu u32 shared2 = 1;
+    sync shared := 0;
+    sync u32 shared2 = 1;
     u32 z;
     if c { z = 1; } else { z = 2; }
     [u32; 3] a = [1, 2, 3];
@@ -150,7 +150,7 @@ u0 statements(mut u32 n, &mut [u32] v) {
     mul := (u32 a, mut u32 b) => { b *= a; b };
     a2, _, c2 := Vec3(1, 2, 3);
     .., mut last := Vec3(4, 5, 6);
-    mut f1, smu f2, .. := v3;
+    mut f1, sync f2, .. := v3;
     u32 first_even = loop {
         u32 x = next();
         if x % 2 == 0 { break x; }

@@ -282,7 +282,7 @@ fn bindings(body: &hir::Body, pat: PatId) -> Vec<LocalId> {
 
 /// The type after automatic dereferencing through owners, links and shared-mutable storage, as member access does.
 pub(super) fn dereferenced(typed: &Typed, mut ty: TyId) -> TyId {
-    while let TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Smu(target) = typed.types.kind(ty) {
+    while let TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Sync { inner: target, .. } = typed.types.kind(ty) {
         ty = *target;
     }
     ty

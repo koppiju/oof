@@ -95,11 +95,13 @@ fn generic_calls_freeze_inferred_owner_arguments_for_the_expected_type() {
     ok(&format!("{pair}T id[T](T x) {{ x }}\nu8 main() {{ *i32 a = id(new 1)\n 0 }}"));
 }
 
+/// D244: an owner of shared storage gives write access (through its lock) iff it is `*mut sync T`.
 #[test]
-fn shared_mutable_owners_have_no_mut() {
-    err_main("*mut smu i32 s = new 1", "an owner of shared-mutable storage is written `*smu T`");
-    // shared-mutable storage is written through its lock, also inside a frozen value
-    ok("struct Acc(i64 balance)\nstruct Bank(*smu Acc a)\n\
+fn shared_owners_carry_the_capability() {
+    ok_main("*mut sync i32 s = new 1\nlock *s as mut v { v += 1 }");
+    err_main("*sync i32 s = new 1\nlock *s as mut v { v += 1 }", "it is reached through the read-only `*sync i32`");
+    // shared storage is written through its lock, also inside a frozen value
+    ok("struct Acc(i64 balance)\nstruct Bank(*mut sync Acc a)\n\
         u8 main() { *Bank b = new Bank(new Acc(1))\n lock *b.a as mut w { w.balance += 1 }\n 0 }");
 }
 
@@ -139,7 +141,7 @@ fn the_freeze_is_deep_through_mutable_links() {
         "link field `n`",
     );
     // shared-mutable storage stays writable through its lock
-    ok("struct A(i64 b)\nstruct S(&smu A a)\n\
+    ok("struct A(i64 b)\nstruct S(&mut sync A a)\n\
         u0 f(&S s) { lock *s.a as mut w { w.b += 1 } }\nu8 main() { 0 }");
 }
 

@@ -4,7 +4,7 @@
 // `assume unlocked` proves the deadlock check of the `lock` that follows.
 use std.io
 
-smu i64 total = 0
+sync i64 total = 0
 
 @strict
 u0 add_one() {
@@ -15,7 +15,7 @@ u0 add_one() {
 u0 apply(fn u0 () f) { f() }
 
 u8 main() {
-    smu i64 other = 0
+    sync i64 other = 0
     lock other as mut o {
         if o > 0 { apply(add_one) }
     }

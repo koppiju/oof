@@ -35,12 +35,12 @@ fn variable_root(metadata: Metadata, name: &str) -> String {
 
 impl Cx<'_> {
     /// The C declaration of the local `_{local}` of C type `cty` stored as a root (`_{local}_r`, its value is
-    /// `_{local}_r.v`), with its initial metadata: a frame root, unlocked if it is shared-mutable (`smu`).
-    pub(crate) fn frame_root_decl(&self, local: u32, cty: &str, smu: bool) -> String {
+    /// `_{local}_r.v`), with its initial metadata: a frame root, unlocked if it is shared-mutable (`sync`).
+    pub(crate) fn frame_root_decl(&self, local: u32, cty: &str, sync: bool) -> String {
         let storage = variable_storage(self.headers.metadata(), cty);
         match self.headers.metadata() {
-            Metadata::Header => format!("{storage} _{local}_r = {{{}}};", frame_header(smu)),
-            Metadata::Table => format!("{storage} _{local}_r; {}", self.frame_root_reset(local, smu)),
+            Metadata::Header => format!("{storage} _{local}_r = {{{}}};", frame_header(sync)),
+            Metadata::Table => format!("{storage} _{local}_r; {}", self.frame_root_reset(local, sync)),
         }
     }
 
@@ -51,10 +51,10 @@ impl Cx<'_> {
 
     /// C statement giving the local `_{local}` stored as a root its initial metadata again (its storage starts
     /// anew).
-    pub(crate) fn frame_root_reset(&self, local: u32, smu: bool) -> String {
+    pub(crate) fn frame_root_reset(&self, local: u32, sync: bool) -> String {
         match self.headers.metadata() {
-            Metadata::Header => format!("_{local}_r.h = {};", frame_header(smu)),
-            Metadata::Table => format!("oofrt_variable_enter(&_{local}_r, sizeof _{local}_r, {smu}, true);"),
+            Metadata::Header => format!("_{local}_r.h = {};", frame_header(sync)),
+            Metadata::Table => format!("oofrt_variable_enter(&_{local}_r, sizeof _{local}_r, {sync}, true);"),
         }
     }
 
@@ -66,7 +66,7 @@ impl Cx<'_> {
 
     /// The C definition of the shared-mutable global `def` of C type `cty`, a root of its own: its value is
     /// `oof_g_N.v`, its lock is in its metadata.
-    pub(crate) fn smu_global_decl(&self, def: DefId, cty: &str) -> String {
+    pub(crate) fn sync_global_decl(&self, def: DefId, cty: &str) -> String {
         let storage = variable_storage(self.headers.metadata(), cty);
         match self.headers.metadata() {
             Metadata::Header => format!("static {storage} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};", def.0),
@@ -75,13 +75,13 @@ impl Cx<'_> {
     }
 
     /// The header expression of the shared-mutable global `def`.
-    pub(crate) fn smu_global_root(&self, def: DefId) -> String {
+    pub(crate) fn sync_global_root(&self, def: DefId) -> String {
         variable_root(self.headers.metadata(), &format!("oof_g_{}", def.0))
     }
 
     /// C statement that gives the shared-mutable global `def` its initial metadata before the globals are
     /// initialized, if it does not have it from its definition.
-    pub(crate) fn smu_global_enter(&self, def: DefId) -> Option<String> {
+    pub(crate) fn sync_global_enter(&self, def: DefId) -> Option<String> {
         (self.headers.metadata() == Metadata::Table)
             .then(|| format!("oofrt_variable_enter(&oof_g_{0}, sizeof oof_g_{0}, true, false);", def.0))
     }
@@ -155,8 +155,8 @@ impl Cx<'_> {
 }
 
 /// The initial header of a local stored with a header: unlocked for a shared-mutable variable.
-fn frame_header(smu: bool) -> &'static str {
-    if smu { "OOFRT_SMU_FRAME_HEADER" } else { "OOFRT_FRAME_HEADER" }
+fn frame_header(sync: bool) -> &'static str {
+    if sync { "OOFRT_SMU_FRAME_HEADER" } else { "OOFRT_FRAME_HEADER" }
 }
 
 /// C expression of the header of the heap root with `words` metadata fields at `payload` (possibly null).

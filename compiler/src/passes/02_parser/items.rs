@@ -166,7 +166,7 @@ impl Parser {
                 self.error_fixes("global variables are declared without `static`: write `u32 MAX = 10`", span, vec![fix]);
                 ItemKind::Static(self.global_item()?)
             }
-            _ if self.at_kw(Keyword::Mut) || self.at_smu_qualifier() => ItemKind::Static(self.global_item()?),
+            _ if self.at_kw(Keyword::Mut) || self.at_sync_qualifier() => ItemKind::Static(self.global_item()?),
             TokenKind::Keyword(Keyword::Trait) => ItemKind::Trait(self.trait_item()?),
             TokenKind::Keyword(kw @ (Keyword::Impl | Keyword::Extern)) => {
                 let kw = *kw;
@@ -634,17 +634,18 @@ impl Parser {
         self.push_error(error);
     }
 
-    /// `[mut | smu] T name = value`: a global variable (D75).
+    /// `[mut | sync] T name = value`: a global variable (D75, D244).
     fn global_item(&mut self) -> PResult<StaticItem> {
-        // `smu T x`: `smu` before a type is the modifier of the global, not a type qualifier
-        let modifier = if self.eat_kw(Keyword::Mut) {
+        // `sync T x`: `sync` before a type is the modifier of the global, not a type qualifier
+        let after_mut = usize::from(self.at_kw(Keyword::Mut));
+        let modifier = if self.is_sync_word_at(after_mut) && self.type_starts_at(after_mut + 1) {
+            DeclModifier::Sync
+        } else if after_mut == 1 {
             DeclModifier::Mut
-        } else if self.at_smu_qualifier() {
-            self.bump();
-            DeclModifier::Smu
         } else {
             DeclModifier::None
         };
+        self.eat_modifier(modifier);
         let ty = self.ty()?;
         self.global_item_rest(modifier, ty)
     }
@@ -719,13 +720,13 @@ impl Parser {
     }
 
     /// An impl member `T NAME = value` as an associated constant (D201): a function without parameters returning
-    /// the value, marked `constant`. Other members are returned unchanged; a mutable one (`mut`, `smu`) or one with
+    /// the value, marked `constant`. Other members are returned unchanged; a mutable one (`mut`, `sync`) or one with
     /// a condition is an error.
     fn associated_constant(&mut self, item: Item) -> Item {
         let Item { id, attrs, is_pub, kind: ItemKind::Static(s), span } = item else { return item };
         if s.modifier != DeclModifier::None || s.cond.is_some() {
             self.error_hint(
-                "an associated constant cannot be `mut` or `smu` or have a condition",
+                "an associated constant cannot be `mut` or `sync` or have a condition",
                 span,
                 "declare a constant `T NAME = value`, or a global variable outside the impl",
             );
@@ -985,7 +986,7 @@ fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
         | TypeKind::Buffer(t)
         | TypeKind::Link { target: t, .. }
         | TypeKind::Slice { elem: t, .. }
-        | TypeKind::Smu(t)
+        | TypeKind::Sync(t)
         | TypeKind::Raw { target: t, .. } => first_occurrence_in(t, name),
         TypeKind::Fn { ret, params, .. } => {
             std::iter::once(&**ret).chain(params.iter().map(|p| &p.ty)).find_map(|t| first_occurrence_in(t, name))

@@ -27,7 +27,7 @@ violation the optimized analysis refutes at compile time keep `//@ hbc: full` (s
 have a `*_refuted.oof` twin with `//@ compile-fail`. The report of `dlist.oof` is snapshot-tested in `tests/report.rs`
 (`tests/snapshots/dlist.report`, regenerate with `UPDATE_SNAPSHOTS=1`).
 
-The concurrent programs (`//@ run` programs that start contexts or use `smu` storage) are additionally built with ThreadSanitizer
+The concurrent programs (`//@ run` programs that start contexts or use `sync` storage) are additionally built with ThreadSanitizer
 (`OOFC_CFLAGS=-fsanitize=thread`) in both modes and must run without race reports (test
 `concurrent_programs_are_race_free`, skipped if the C compiler cannot build with ThreadSanitizer).
 The programs that manage raw memory (`//@ run` programs calling `malloc` or using `cix.mem`) are built with AddressSanitizer

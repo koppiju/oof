@@ -19,6 +19,8 @@ pub(super) struct LocalInfo {
     pub declared_uninit: bool,
     /// a `lock` binding: its uses denote the locked place (`*v`), see D42
     pub lock_alias: bool,
+    /// the written type of a parameter (for fixes that change it)
+    pub declared_ty: Option<Span>,
 }
 
 /// An enclosing loop, the target of `break` and `continue`.
@@ -87,8 +89,8 @@ pub(super) struct BodyCx {
     /// set while the initializer of a variable without a declared type is checked: a call's outcome there is stored
     /// as a result (`r := f()`, D228). Only the outermost expression sees it
     pub store_outcome: bool,
-    /// set while checking the place of a `lock` target: `smu` variables may be named
-    pub allow_smu: bool,
+    /// set while checking the place of a `lock` target: `sync` variables may be named
+    pub allow_sync: bool,
     /// the innermost enclosing lambda
     pub lambda: Option<LambdaCx>,
     /// the sources of the expected types of the expressions at these spans (see `sources.rs`)
@@ -160,7 +162,7 @@ impl BodyCx {
         span: Span,
     ) -> LocalId {
         let id = LocalId(self.locals.len() as u32);
-        self.locals.push(hir::LocalDecl { name: name.to_string(), ty, mutable, kind, smu: false, cond: None, span });
+        self.locals.push(hir::LocalDecl { name: name.to_string(), ty, mutable, kind, sync: false, cond: None, span });
         self.local_info.push(LocalInfo::default());
         id
     }

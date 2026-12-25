@@ -8,7 +8,7 @@ use std.num
 use sal.time
 use std.thread
 
-smu i64 ticks = 0
+sync i64 ticks = 0
 Atomic[u32] flag = Atomic[u32](0)
 
 // one access to a one-word global: an atomic access, which never waits

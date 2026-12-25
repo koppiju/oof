@@ -56,7 +56,7 @@
 //! # Other threads
 //!
 //! The facts describe the installs of this thread only. Another thread can install owners only into
-//! shared-mutable storage (contexts receive isolated values; everything else they reach is behind `smu`), and it
+//! shared-mutable storage (contexts receive isolated values; everything else they reach is behind `sync`), and it
 //! may do so while this thread holds any other lock, even between the move-out and the install inside one lock
 //! block. If the objects of `x` own shared-mutable storage that may own a root the destination may lie in (or own),
 //! another thread can make them own the destination at any time, so (F) says nothing about such a value. The rule

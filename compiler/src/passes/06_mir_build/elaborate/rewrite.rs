@@ -76,7 +76,7 @@ impl Rewriter<'_, '_, '_> {
     }
 
     fn temp(&mut self, ty: TyId, span: Span) -> Local {
-        self.locals.push(LocalDecl { ty, mutable: true, smu: false, name: None, span, cond: None });
+        self.locals.push(LocalDecl { ty, mutable: true, sync: false, name: None, span, cond: None });
         Local(self.locals.len() as u32 - 1)
     }
 

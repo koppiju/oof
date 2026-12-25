@@ -63,9 +63,9 @@ fn a_test_in_an_if_proves_the_checks_of_its_branch() {
 fn assumed_unlocked_proves_the_deadlock_check_of_a_wait() {
     let src = |assume: &str| {
         format!(
-            "smu i64 total = 0\nu0 add_one() {{ {assume}\n lock total as mut t {{ t += 1 }} }}\n\
+            "sync i64 total = 0\nu0 add_one() {{ {assume}\n lock total as mut t {{ t += 1 }} }}\n\
              u0 apply(fn u0 () f) {{ f() }}\n\
-             u8 main() {{ smu i64 other = 0\n lock other as mut o {{ apply(add_one) }}\n 0 }}"
+             u8 main() {{ sync i64 other = 0\n lock other as mut o {{ apply(add_one) }}\n 0 }}"
         )
     };
     let without = run(&src(""));

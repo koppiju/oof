@@ -406,10 +406,10 @@ impl<'p> Checker<'p> {
             exts: self.exts,
             fns: self.fns,
             variant_ids: self.variant_ids,
-            smu_statics: self
+            sync_statics: self
                 .static_items
                 .iter()
-                .filter(|(_, (_, _, s))| s.modifier == ast::DeclModifier::Smu)
+                .filter(|(_, (_, _, s))| s.modifier == ast::DeclModifier::Sync)
                 .map(|(d, _)| *d)
                 .collect(),
             tls_statics: self

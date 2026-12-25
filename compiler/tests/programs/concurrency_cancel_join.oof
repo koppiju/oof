@@ -5,7 +5,7 @@
 use std.io
 use std.thread
 
-smu i64 stopped = 0
+sync i64 stopped = 0
 
 u8 main() {
     outer := thread::spawn {

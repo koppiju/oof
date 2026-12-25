@@ -222,7 +222,7 @@ pub struct LambdaParam {
     pub span: Span,
 }
 
-/// `static [mut|smu] T name [: cond] = value;`
+/// `static [mut|sync] T name [: cond] = value;`
 #[derive(Debug, Clone, PartialEq)]
 pub struct StaticItem {
     pub modifier: DeclModifier,
@@ -293,8 +293,8 @@ pub enum TypeKind {
     Link { mutable: bool, target: Box<Type> },
     /// `[]T`, `[]mut T`
     Slice { mutable: bool, elem: Box<Type> },
-    /// `smu T` — shared-mutable qualifier (`&smu Node`, `smu i32` in a field)
-    Smu(Box<Type>),
+    /// `sync T` — shared-mutable qualifier (`&sync Node`, `sync i32` in a field)
+    Sync(Box<Type>),
     /// `#T`, `#mut T`, `#own T` (D128; `own` is a contextual keyword after `#`)
     Raw { mutable: bool, own: bool, target: Box<Type> },
     /// `[@cap ..] [unsafe] fn R (A, B) [!E]`, parameters optionally named and with conditions: `fn R (A a, B b: b
@@ -369,7 +369,7 @@ pub struct Stmt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
-    /// `[mut|smu] T name [: cond] [= init];`, `[mut|smu] name := init;` or `[mut|smu] name: cond = init;`
+    /// `[mut|sync] T name [: cond] [= init];`, `[mut|sync] name := init;` or `[mut|sync] name: cond = init;`
     /// (`ty == None`). `cond` is the condition every value of the variable satisfies (D148).
     Local {
         modifier: DeclModifier,
@@ -385,12 +385,13 @@ pub enum StmtKind {
     Expr { expr: Expr, semi: bool },
 }
 
-/// The modifier of a declared variable: none (immutable), `mut`, or `smu` (shared-mutable).
+/// The modifier of a declared variable: none (immutable), `mut`, or `sync` (shared by tasks and written in `lock`
+/// blocks, D244).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclModifier {
     None,
     Mut,
-    Smu,
+    Sync,
 }
 
 #[derive(Debug, Clone, PartialEq)]

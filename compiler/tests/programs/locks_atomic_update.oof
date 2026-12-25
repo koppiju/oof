@@ -6,8 +6,8 @@
 use std.io
 use std.thread
 
-smu i32 sum = 0
-smu i64 count = 0
+sync i32 sum = 0
+sync i64 count = 0
 
 u0 work(i32 t, i64 n) {
     for _ in 0..n {

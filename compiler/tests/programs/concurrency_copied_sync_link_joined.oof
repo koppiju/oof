@@ -4,13 +4,13 @@
 use std.io
 use std.thread
 
-i64 add(&smu i64 l, i64 n) {
+i64 add(&mut sync i64 l, i64 n) {
     lock *l as mut v { v += n; v }
 }
 
 u8 main() {
-    smu i64 c = 0
-    &smu i64 l = &c
+    sync i64 c = 0
+    &mut sync i64 l = &mut c
     p := thread::spawn { add(l, 2) }
     q := thread::spawn { add(l, 3) }
     discard Future::join(p)

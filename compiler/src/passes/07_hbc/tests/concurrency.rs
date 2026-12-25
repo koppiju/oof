@@ -5,8 +5,8 @@ use super::*;
 
 #[test]
 fn deadlock_checks_outside_of_locks_are_proven() {
-    let o = run("smu i64 c = 0\nu0 add() { lock c as mut v { v += 1 } }\n\
-                 u8 main() { p := thread::spawn { 1 }\n i32 r = Future::join(p)\n smu i64 d = 0\n lock d as mut v { v = 2 }\n 0 }");
+    let o = run("sync i64 c = 0\nu0 add() { lock c as mut v { v += 1 } }\n\
+                 u8 main() { p := thread::spawn { 1 }\n i32 r = Future::join(p)\n sync i64 d = 0\n lock d as mut v { v = 2 }\n 0 }");
     assert!(o.all_proven("main", RtKind::DeadlockCheck));
     // no context runs while `main` locks `d`: nothing is acquired
     assert!(o.all_proven("main", RtKind::LockAcquire));
@@ -32,7 +32,7 @@ fn erased(o: &Out, item: &str) -> Vec<bool> {
 #[test]
 fn locks_are_erased_where_no_other_context_is_alive() {
     // before the start, in the only context while `main` waits in the join, and after the join
-    let o = run("smu [i64] c = new [i64]
+    let o = run("sync [i64] c = new [i64]
                  u8 main() { lock c as mut v { v.push(1) }
  p := thread::spawn { lock c as mut v { v.push(2) } }
                   Future::join(p)
@@ -42,7 +42,7 @@ fn locks_are_erased_where_no_other_context_is_alive() {
     assert_eq!(erased(&o, "main::task#1"), [true]);
     assert_eq!(o.hbc.table.locks.erased, 3);
     // `main` locks while the task runs: both blocks keep the lock, the block after the join does not
-    let o = run("smu [i64] c = new [i64]
+    let o = run("sync [i64] c = new [i64]
                  u8 main() { p := thread::spawn { lock c as mut v { v.push(2) } }
  lock c as mut v { v.push(1) }
                   Future::join(p)
@@ -56,7 +56,7 @@ fn locks_are_erased_where_no_other_context_is_alive() {
 fn read_locks_do_not_contend_with_each_other() {
     let src = |write: &str| {
         format!(
-            "smu [i64] c = new [i64]
+            "sync [i64] c = new [i64]
 i64 len() {{ mut n := 0i64
  lock c as v {{ n = v.len as i64 }}
  n }}
@@ -74,7 +74,7 @@ i64 len() {{ mut n := 0i64
 
 #[test]
 fn contexts_started_in_a_loop_contend_with_themselves() {
-    let o = run("smu [i64] c = new [i64]
+    let o = run("sync [i64] c = new [i64]
                  u8 main() { mut ps := new [Future[u0]]
                   for i in 0..4 { ps.push(thread::spawn { lock c as mut v { v.push(1) } }) }
                   for p in ps { Future::join(p) }
@@ -86,7 +86,7 @@ fn contexts_started_in_a_loop_contend_with_themselves() {
 
 #[test]
 fn a_future_that_leaves_its_function_keeps_every_lock() {
-    let o = run("smu [i64] c = new [i64]
+    let o = run("sync [i64] c = new [i64]
                  Future[u0] start() { thread::spawn { lock c as mut v { v.push(1) } } }
                  u8 main() { p := start()
  Future::join(p)
@@ -98,8 +98,8 @@ fn a_future_that_leaves_its_function_keeps_every_lock() {
 
 #[test]
 fn blocks_held_around_a_call_that_starts_contexts_overlap_with_them() {
-    let o = run("smu [i64] c = new [i64]
-smu [i64] d = new [i64]
+    let o = run("sync [i64] c = new [i64]
+sync [i64] d = new [i64]
                  u0 work() { p := thread::spawn { lock c as mut v { v.push(1) }
  lock d as mut v { v.push(1) } }
                   Future::join(p) }
@@ -115,7 +115,7 @@ smu [i64] d = new [i64]
 fn one_word_globals_with_single_access_blocks_become_atomic() {
     let src = |block: &str| {
         format!(
-            "smu i64 hits = 0
+            "sync i64 hits = 0
 u0 work() {{ {block} }}
              u8 main() {{ p := thread::spawn {{ work() }}
  work()
@@ -139,7 +139,7 @@ u0 work() {{ {block} }}
 fn updates_computed_through_temporaries_become_atomic() {
     let src = |block: &str| {
         format!(
-            "smu i64 hits = 0
+            "sync i64 hits = 0
 u0 work(i64 t) {{ {block} }}
              u8 main() {{ p := thread::spawn {{ work(2) }}
  work(3)
@@ -163,11 +163,11 @@ u0 work(i64 t) {{ {block} }}
 
 #[test]
 fn waits_while_holding_a_lock_are_refuted() {
-    let o = run("u8 main() { smu i64 a = 1\n smu i64 b = 2\n lock a as mut x { lock b as mut y { y += x } }\n 0 }");
+    let o = run("u8 main() { sync i64 a = 1\n sync i64 b = 2\n lock a as mut x { lock b as mut y { y += x } }\n 0 }");
     assert!(o.verdicts("main", RtKind::DeadlockCheck).iter().any(|v| matches!(v, Verdict::Refuted(_))));
-    // two `smu` locals are ordered by address only (D142)
+    // two `sync` locals are ordered by address only (D142)
     assert!(o.errors().iter().any(|e| e.contains("`b` is locked while a lock on other shared-mutable storage")));
-    let src = "u8 main() { smu i64 a = 1\n p := thread::spawn { 2 }\n lock a as mut x { x += Future::join(p) }\n 0 }";
+    let src = "u8 main() { sync i64 a = 1\n p := thread::spawn { 2 }\n lock a as mut x { x += Future::join(p) }\n 0 }";
     let o = run(src);
     assert!(o.errors().iter().any(|e| e.contains("waiting for a task while holding a lock")));
     let d = &o.hbc.diags[0];
@@ -193,18 +193,18 @@ fn calls_under_locks_make_callee_waits_residual_or_errors() {
     // its type stay checked
     let src = "extern \"C\" { #mut u8 malloc(usize n) }\n@copy struct Cb(fn u0 () f)\n\
                u0 any() { p := unsafe malloc(8) as #mut Cb\n g := unsafe (*p).f\n g() }\n\
-               smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
-               u0 apply(fn u0 () f) { f() }\nu8 main() { smu i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }";
+               sync i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
+               u0 apply(fn u0 () f) { f() }\nu8 main() { sync i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }";
     let o = run(src);
     assert!(o.reasons("add", RtKind::DeadlockCheck).contains(&ReasonKind::LockOrder));
     assert!(o.errors().is_empty(), "{:?}", o.errors());
     // otherwise the call through the pointer calls `add` (its target set, D155): a definite wait under the lock
-    let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\nu0 apply(fn u0 () f) { f() }\n\
-                 u8 main() { smu i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }");
+    let o = run("sync i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\nu0 apply(fn u0 () f) { f() }\n\
+                 u8 main() { sync i64 o = 0\n lock o as mut v { apply(add) }\n add()\n 0 }");
     assert!(o.errors().iter().any(|e| e.contains("deadlock: `apply` may lock `t`")), "{:?}", o.errors());
     // a direct call of a function that waits is an error
-    let o = run("smu i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
-                 u8 main() { smu i64 o = 0\n lock o as mut v { add() }\n 0 }");
+    let o = run("sync i64 t = 0\nu0 add() { lock t as mut v { v += 1 } }\n\
+                 u8 main() { sync i64 o = 0\n lock o as mut v { add() }\n 0 }");
     assert!(o.errors().iter().any(|e| e.contains("deadlock: `add` may lock `t`")));
 }
 
@@ -214,9 +214,9 @@ fn calls_under_locks_make_callee_waits_residual_or_errors() {
 fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
     let src = |assume: &str| {
         format!(
-            "smu i64 t = 0\nu0 maybe(u1 b) {{ if b {{ {assume}\n lock t as mut v {{ v += 1 }} }} }}\n\
+            "sync i64 t = 0\nu0 maybe(u1 b) {{ if b {{ {assume}\n lock t as mut v {{ v += 1 }} }} }}\n\
              u0 outer(u1 b) {{ maybe(b) }}\n\
-             u8 main() {{ smu i64 o = 0\n lock o as mut v {{ outer(false) }}\n 0 }}"
+             u8 main() {{ sync i64 o = 0\n lock o as mut v {{ outer(false) }}\n 0 }}"
         )
     };
     let text = src("");
@@ -320,7 +320,7 @@ fn context_views_and_definite_conflicts() {
 /// the blocks of the thread that starts the context.
 #[test]
 fn blocks_in_initializers_of_thread_locals_overlap_with_the_surroundings_of_contexts() {
-    let o = run_locked("smu i64 c = 0
+    let o = run_locked("sync i64 c = 0
 i64 seed() { lock c as mut v { v += 1 }
  0 }
 @tls mut i64 t = seed()

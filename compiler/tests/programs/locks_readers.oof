@@ -5,7 +5,7 @@
 use std.io
 use std.thread
 
-smu [i64] table = new [i64]
+sync [i64] table = new [i64]
 
 i64 sum() {
     mut s := 0i64

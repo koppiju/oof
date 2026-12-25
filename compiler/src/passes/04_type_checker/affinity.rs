@@ -101,7 +101,7 @@ impl<'p> Checker<'p> {
             TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
             | TyKind::Optional(t)
-            | TyKind::Smu(t)
+            | TyKind::Sync { inner: t, .. }
             | TyKind::Array { elem: t, .. }
             | TyKind::Result { ok: t, .. } => self.affinity(t),
             // linear if an element is linear (D153)

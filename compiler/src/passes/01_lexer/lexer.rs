@@ -117,10 +117,10 @@ pub const KEYWORDS: &[(&str, Keyword)] = &[
     ("while", Keyword::While),
 ];
 
-/// The contextual keywords: identifiers that are keywords only in certain positions (`smu` as a modifier and type
+/// The contextual keywords: identifiers that are keywords only in certain positions (`sync` as a modifier and type
 /// qualifier, `own` right after `#`, `spawn` before a block or call, see [`is_spawn_keyword`]) and ordinary
 /// identifiers elsewhere.
-pub const CONTEXTUAL_KEYWORDS: &[&str] = &["smu", "own", "spawn"];
+pub const CONTEXTUAL_KEYWORDS: &[&str] = &["sync", "own", "spawn"];
 
 impl Keyword {
     /// The keyword spelled `s`, if `s` is one (contextual keywords are identifiers).

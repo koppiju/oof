@@ -15,7 +15,7 @@ The design rests on three constructs:
 
 - **spawned tasks** (`thread::spawn { .. }`, `executor.spawn { .. }`) run code concurrently and are always joined
   before the variables they use go away;
-- **shared-mutable variables** (`smu`) are the only storage that several threads may write;
+- **shared variables** (`sync`) are the only storage that several threads may write;
 - **lock blocks** give a block of code shared or exclusive access to a place.
 
 ## Spawning threads
@@ -126,10 +126,10 @@ point.x += 1                          // fine: the task has finished
 Such futures may also be collected in an array literal or pushed onto a growable array declared in the scope, if
 the array is only pushed to and finally consumed by a `for` loop that joins (or cancels) its elements
 (*since 0.0.7*). Since an array of futures must be empty when its scope ends, every task has finished then. The same
-holds for a task that copies a link to `smu` storage (`&smu T`): the link may point to a local `smu` variable, so the
-future must be joined or cancelled in the scope of the link variable; while the task runs, the copied link is counted
-like any other stored link. A future whose task only uses copies of values without links, moved (isolated) values and
-`smu` globals may be moved and returned freely.
+holds for a task that copies a link to `sync` storage (`&sync T`, `&mut sync T`): the link may point to a local `sync`
+variable, so the future must be joined or cancelled in the scope of the link variable; while the task runs, the copied
+link is counted like any other stored link. A future whose task only uses copies of values without links, moved
+(isolated) values and `sync` globals may be moved and returned freely.
 
 ### Executors
 
@@ -174,7 +174,7 @@ of the function may do with it while the task runs:
 | move of a value (incl. owners) | the value must be **isolated** (see below) | the variable is moved-out |
 | read through `x` or `&x` | — | the enclosing code may read `x` but not write it |
 | write through `x` or `&mut x` | `x` is a mutable place | the enclosing code may not access `x` |
-| a `smu` variable | — | both sides access it in `lock` blocks |
+| a `sync` variable | — | both sides access it in `lock` blocks |
 
 The restrictions in the last column are implemented as [held views](hbc/links-views.md#held-views) that the task
 holds on the storage roots it uses, from its start until it is joined. An access by the enclosing code that conflicts
@@ -221,7 +221,7 @@ p := thread::spawn { count += 1 }    // error: `count` is a copy captured by the
 ```
 
 A local copy (`mut c := count`) changes a value inside the task only; state shared with the enclosing code is
-declared `smu` and written in `lock` blocks. A task uses a copy value by link only where it links to it
+declared `sync` and written in `lock` blocks. A task uses a copy value by link only where it links to it
 explicitly (`&x`, `&mut x`, `with`, `for v in &x`); the enclosing code is then restricted as for any other variable
 used by link, and the future is structured. The links the compiler inserts for method receivers and comparisons
 do not count as explicit.
@@ -279,7 +279,7 @@ variable itself, which the task then uses by link, under a view.
 ### Isolation
 
 A value moved into a task is *isolated* if no link from outside points into the value or into anything it owns, and
-no link inside it points to storage outside of it (except to `smu` storage and to immutable static data). Links between
+no link inside it points to storage outside of it (except to `sync` storage and to immutable static data). Links between
 objects inside the value — including cycles — are allowed. A `mut` variable can therefore be moved into a task
 only if no link to it exists. The same holds for the objects owned by a variable a task uses by link: no link from
 outside may point into them (links into the variable's own storage are allowed: the task's view protects it).
@@ -307,29 +307,133 @@ p := thread::spawn {
 }
 ```
 
-## Shared-mutable variables
+## Shared variables
 
 ```oof
-smu i64 counter = 0
-smu stats := Stats(0, 0)
+sync i64 counter = 0
+sync stats := Stats(0, 0)
 ```
 
-The modifier `smu` declares a *shared-mutable* variable. Its storage carries a reader-writer lock and may be used by
-several tasks at the same time. `smu` is also part of types: a link to shared-mutable storage has type `&smu T`, an
-owner of a shared-mutable heap object `*smu T` (never `*mut smu T`: the lock, not the owner, gives write access; a
-`*smu T` inside a frozen value stays lockable for writing), and fields of structs without `@copy` can be declared `smu`.
-A `smu` place can only be accessed inside a `lock` block; a plain link `&T` to it cannot be formed.
+*Preview; D244 replaced the modifier `smu` (shared-mutable) by `sync`.* The modifier `sync` declares a *shared*
+variable: storage that several tasks may use at the same time, read and written in `lock` blocks. Its storage
+carries a reader-writer lock. A `sync` variable is always writable (through its lock); `mut sync` is an error with
+the fix to remove `mut`, and immutable data needs no `sync` at all: several tasks read it through plain `&T` links,
+without locks.
+
+`sync` is also part of the types of links and owners, and there `mut` says, as everywhere, whether they may write:
+
+| Type | Gives | Created by |
+|---|---|---|
+| `&sync T` | read locks (`lock *l as v`) | `&x` of shared storage |
+| `&mut sync T` | read and write locks (`lock *l as mut v`) | `&mut x` of shared storage |
+| `*sync T` | read locks on the object it owns | `new` where a `*sync T` is expected |
+| `*mut sync T` | read and write locks on the object it owns | `new` where a `*mut sync T` is expected |
+
+So a call shows whether the callee may write shared storage, like for any other storage: `add(&mut counter)` lends
+`counter` for writing, `show(&counter)` for reading only. `&mut sync T` converts to `&sync T`, never the other way
+round.
 
 ```oof
-smu i64 counter = 0
-&smu i64 c = &counter                  // `&` of shared-mutable storage: a `&smu` link
-*smu Account a = new Account(100, 0)   // `new` into a `*smu T`: the new object is shared-mutable storage
-lock *c as mut v, *a as w { v += w.balance }
+use std.io
+use std.thread
+
+u0 adapt(&mut sync usize x) { for i in 0..20 { lock *x as mut xl { xl += i } } }
+u0 show(&sync usize x) { lock *x as v { io::println(f"{v}") } }
+
+u8 main() {
+    sync usize n = 300
+    f1 := thread::spawn adapt(&mut n)          // lends `n` for writing
+    f2 := thread::spawn adapt(&mut n)
+    f1->join()
+    f2->join()
+    show(&n)                                    // lends `n` for reading: prints 680
+    0
+}
 ```
 
-Shared-mutable storage holds no links to other storage (only values, owners and `&smu` links): any thread could
-follow such a link under the lock and reach storage that no view protects. Tasks use shared-mutable variables
-of the enclosing function by link (`&smu`); shared-mutable globals are used directly.
+A shared place can only be accessed inside a `lock` block; a plain link `&T` to it cannot be formed. The mistakes
+are compile errors with fixes:
+
+```text
+error: cannot lock this place for writing: it is reached through the read-only `&sync usize`
+  hint: take a writable link: `&mut sync usize x`
+error: this link lends the shared storage for reading only, but `&mut sync` is expected
+  hint: lend it for writing: `&mut n`
+error: `smu` is now written `sync`             (`&smu T` becomes `&mut sync T`, `*smu T` becomes `*mut sync T`)
+```
+
+Read locks are shared: several tasks that hold a read lock on the same storage run at the same time, and a writer
+waits until they are done (see [Implementation](#implementation)). Pure readers therefore never wait for each other:
+a read lock waits only for a writer that holds the lock or arrived before it. The deadlock rules below apply to every
+lock, read or write. A
+`*mut sync T` or `&mut sync T` stored inside a frozen value (reached through `*T` or `&T`) still gives write
+locks: the lock, not the place holding the owner or link, protects shared storage
+([Frozen values](types/indirection.md#frozen-values)).
+
+Shared storage holds no links to other storage (only values, owners and `&sync` / `&mut sync` links): any thread
+could follow such a link under the lock and reach storage that no view protects. Tasks use shared variables of the
+enclosing function by link (`&mut sync`); shared globals are used directly. Struct fields cannot be declared `sync`
+yet (see [Open points](#open-points)).
+
+### Why `sync` is a modifier, not a wrapper type
+
+Rust shares mutable data between threads with library types: the marker trait `Sync` says that a type may be
+shared, and a wrapper such as `Mutex<T>` or `RwLock<T>`, usually inside an `Arc`, holds the data and its lock. The
+wrapper fixes the granularity of locking in the type. In oof, only the storage is declared shared, and how finely it
+is locked is chosen where it is used.
+
+*Hierarchical locks (D142) are planned for 0.1.0 and not implemented yet; see [Open points](#open-points).* Only the
+root is declared `sync`. Inside a read lock on it, any place within can be locked further, so several tasks write
+different parts at the same time:
+
+```oof
+struct Stats(u64 hits, u64 misses)
+struct Player([char] name, Stats stats)
+struct World([Player] players)
+
+sync World world = ..
+
+u0 score(&mut sync World w, usize i) {
+    lock *w as r {                                  // read lock: the structure stays as it is
+        lock r.players[i].stats as mut s {          // write lock on one player's statistics (planned)
+            s.hits += 1
+        }
+    }
+}
+```
+
+```rust
+struct Stats { hits: u64, misses: u64 }
+struct Player { name: String, stats: Mutex<Stats> }    // a lock in every element
+struct World { players: Vec<Player> }
+
+fn score(w: &Arc<RwLock<World>>, i: usize) {
+    let r = w.read().unwrap();
+    r.players[i].stats.lock().unwrap().hits += 1;
+}
+```
+
+- **Granularity at the use site.** In Rust, locking per player means changing the type of `Player` (and every
+  function that uses it) and paying for a lock in each element, also where it is never shared. In oof, `World` stays
+  an ordinary type with an unchanged layout: the inner locks live in a side table of the root, created on demand.
+- **The structure is guaranteed.** While the outer read lock is held, no task can add or remove players, so the
+  place `r.players[i]` stays valid while different tasks write different players' statistics.
+- **A checked lock order.** Inner locks may only be taken on places inside a held one, in tree order, and siblings
+  only together in one `lock` block, so the compiler proves that the locks cannot deadlock.
+
+The other advantages already hold today:
+
+- **Nothing to build or unwrap**: no wrapper to construct and no `.lock().unwrap()`; outside of `lock` a shared
+  variable cannot be named, so a forgotten lock is a compile error.
+- **No reference counting** for locals: tasks are joined before the variables they use go away, so a task uses a
+  `sync` local by link, where Rust needs an `Arc` (or `thread::scope`).
+- **Reads and writes visible at the call**: `show(&n)` lends `&sync T` (read locks only), `adapt(&mut n)` lends
+  `&mut sync T`; every holder of a `&Mutex<T>` may write.
+- **Locks the compiler sees**: `lock` is syntax, so the compiler proves deadlock freedom (D45), acquires the locks
+  of one block together, erases locks that are never contended and turns one-word accesses into atomic operations
+  ([Locks that cost nothing](#locks-that-cost-nothing)).
+- **No poisoning**: a panic inside a `lock` block ends the program in a controlled way (with its error trace), so
+  no thread ever sees half-updated data and no lock result needs checking.
 
 ## Lock blocks
 
@@ -355,18 +459,18 @@ lock from as mut a, to as mut b {       // both locks are acquired together
 view. Inside the block the place is accessed through the binding, which denotes the locked place itself (`c += 1`,
 `s.hits`, `&s` act directly on it).
 
-- On `smu` storage, a lock block acquires the storage's reader-writer lock and **waits** if another thread holds a
+- On `sync` storage, a lock block acquires the storage's reader-writer lock and **waits** if another thread holds a
   conflicting lock. Locks taken by one block are acquired together, in the [lock order](#nested-locks), so that
   two blocks locking the same places in a different order cannot deadlock each other (see
   [Deadlock freedom](#deadlock-freedom)).
 - Acquiring a lock that the *same* thread already holds can never succeed; it is a compile error or, if it cannot be
   detected statically, a panic.
-- On ordinary storage (not `smu`), a lock block is a [held view](hbc/links-views.md#held-views): conflicts are rejected
+- On ordinary storage (not `sync`), a lock block is a [held view](hbc/links-views.md#held-views): conflicts are rejected
   statically or panic, they never wait.
 
-A lock acquisition on `smu` storage may wait (code `K`); since the program writes it, the report lists it only with
+A lock acquisition on `sync` storage may wait (code `K`); since the program writes it, the report lists it only with
 `--report=all` (*since 0.0.7*, see [The instrumentation report](hbc/report.md#explicit-operations)). Links taken through the binding
-of a lock block on `smu` storage remain checked when they are used: an access to shared-mutable storage through a
+of a lock block on `sync` storage remain checked when they are used: an access to shared-mutable storage through a
 link outlasting the block (a check `A`) panics unless the thread holds the lock.
 
 ## Deadlock freedom
@@ -375,18 +479,18 @@ Safe oof code cannot deadlock. This follows from two rules:
 
 > **A thread never waits for a task while it holds a lock, and it acquires locks only in the lock order.**
 
-Waiting for a task means joining or cancelling a future. Consequently, inside a `lock` block on `smu` storage
+Waiting for a task means joining or cancelling a future. Consequently, inside a `lock` block on `sync` storage
 
 - no future may be joined or cancelled; a `context` started inside the block must therefore be joined after it, so
   its future must not capture links to variables local to the block;
-- further locks on `smu` storage may be acquired only if they come *after* every lock held in the
+- further locks on `sync` storage may be acquired only if they come *after* every lock held in the
   [lock order](#nested-locks) (*preview, D142*; before, no nested lock was allowed at all) — in particular, the same
   storage cannot be locked again;
 - no function may be called that may do what the block itself may not.
 
 ```oof
-smu Account from = ..
-smu Account to = ..
+sync Account from = ..
+sync Account to = ..
 
 lock from as mut a {
     lock to as mut b { .. }        // ok if no code nests them the other way round (see Nested locks)
@@ -407,7 +511,7 @@ task start and no blocking system call. The compiler checks it through the call 
 [Capabilities](items/capabilities.md).
 
 ```oof
-smu i64 ticks = 0
+sync i64 ticks = 0
 
 @nowait
 u0 tick() { lock ticks as mut t { t += 1 } }   // one access to a one-word global: atomic, never waits
@@ -419,18 +523,18 @@ u0 tick() { lock ticks as mut t { t += 1 } }   // one access to a one-word globa
 both acquire their locks in this order can never wait for each other in a cycle: the thread that holds the greatest
 lock among them can always proceed. The order is fixed without annotations:
 
-1. **`smu` globals named in `lock` blocks** come first. The compiler infers their order from the program: when a
+1. **`sync` globals named in `lock` blocks** come first. The compiler infers their order from the program: when a
    `lock` block on `b` runs while a block on `a` may be held — directly inside it, or in a function called there —
    then `a` comes before `b`. Globals that are never nested keep their declaration order.
-2. **All other shared-mutable storage** — `smu` locals and objects behind `*smu` owners — comes after every global,
+2. **All other shared-mutable storage** — `sync` locals and objects behind `*mut sync` owners — comes after every global,
    ordered by its address, which the program does not control.
 
 A `lock` block with several targets acquires them together in the lock order, so it never conflicts with the order.
 Nestings that contradict each other form a **cycle**, which is a compile error naming every nesting on it:
 
 ```oof
-smu i64 a = 1
-smu i64 b = 2
+sync i64 a = 1
+sync i64 b = 2
 u0 forward() { lock a as x { lock b as mut y { y += x } } }
 u0 backward() { lock b as y { lock a as mut x { x += y } } }
 ```
@@ -451,25 +555,25 @@ the thread would wait for itself. Every nested acquisition gets a **lock-order c
 - **erased** where the analysis proves the order: the outer locks are named globals that come before the inner ones
   (or the inner one is other storage, which comes after every global), here or in every caller;
 - a **compile error** where it is out of order on every path: a global locked while other storage is held (the global
-  comes first), or two `smu` locals or `*smu` objects nested (their order is that of their addresses, so the nesting
+  comes first), or two `sync` locals or `*mut sync` objects nested (their order is that of their addresses, so the nesting
   would deadlock by chance) — take such locks together in one block instead;
 - **kept** where the order depends on data: a lock reached through a link (`lock *to as mut t`) may be any linked
   global or other storage, and a function may be called under different locks. The check compares the keys at run
   time and panics if the lock comes before a held one: a reported, reproducible failure instead of a rare deadlock.
 
 ```oof
-smu i64 first = 1
-smu i64 second = 2
-u0 move_into(&smu i64 from, &smu i64 to) {
-    lock *from as mut f {
+sync i64 first = 1
+sync i64 second = 2
+u0 move_into(&sync i64 from, &mut sync i64 to) {
+    lock *from as f {
         lock *to as mut t { t += f }   // D: the order depends on the links
     }
 }
-move_into(&first, &second)             // ok: `first` comes before `second`
-move_into(&second, &first)             // panics in the check D: out of order
+move_into(&first, &mut second)         // ok: `first` comes before `second`
+move_into(&second, &mut first)         // panics in the check D: out of order
 ```
 
-A call made inside a `lock` block on `smu` storage to a function that **may join** a task, or that may lock storage
+A call made inside a `lock` block on `sync` storage to a function that **may join** a task, or that may lock storage
 that comes before a held lock, is a compile error as well (*since 0.0.6*, Q43). A function may do so if it does on
 *some* path, or calls a function that may — directly or through a destructor that a destruction in it runs. The error
 shows the chain of calls:
@@ -491,11 +595,11 @@ taken stay where the callers may hold locks. Like every other runtime check, `D`
 reported, reproducible failure at the point of the mistake, instead of a hang.
 
 ```oof
-smu i64 total = 0
+sync i64 total = 0
 u0 add_one() { lock total as mut t { t += 1 } }
 u0 apply(fn u0 () f) { f() }
 
-smu i64 other = 0                      // a local `smu` variable, after every global in the lock order
+sync i64 other = 0                      // a local `sync` variable, after every global in the lock order
 lock other as mut o {
     add_one()              // error: `add_one` may lock `total`, which comes before `other`
     apply(add_one)         // the lock in `add_one` keeps its check `D`, which panics here
@@ -503,13 +607,13 @@ lock other as mut o {
 ```
 
 Joins must not form a cycle either: two tasks that each join the other's future would wait forever without
-holding any lock. Futures therefore stay on the *spawn tree*: neither `smu` storage nor global variables may hold a
+holding any lock. Futures therefore stay on the *spawn tree*: neither `sync` storage nor global variables may hold a
 future (a compile error, also for futures inside the values or objects stored there). A future is held only by
 local variables, parameters, results and the objects they own, so it moves only along calls, returns and captures,
 from the code that started its task towards that code's own callers and tasks.
 
 ```oof
-smu [Future[i64]] waiting = new [Future[i64]]   // error: shared-mutable storage cannot hold futures
+sync [Future[i64]] waiting = new [Future[i64]]   // error: shared-mutable storage cannot hold futures
 @tls mut ?Future[i64] pending = none        // error: a global variable cannot hold futures
 ```
 
@@ -531,7 +635,7 @@ for the lock, as it would without locks.
 
 ## Global variables
 
-A mutable global variable must be either thread-local (`@tls`, each thread has its own copy) or `smu`. No global
+A mutable global variable must be either thread-local (`@tls`, each thread has its own copy) or `sync`. No global
 variable may hold a future (see [Deadlock freedom](#deadlock-freedom)). Globals may be initialized at run time
 (*since 0.0.6*): the shared ones before `main`, destroyed after `main` returns; the `@tls` ones on every thread —
 also the thread of each task — when it starts, destroyed when it ends. The initializer of a `@tls` global cannot
@@ -541,7 +645,7 @@ start a task. See [Global variables](items/globals.md#run-time-initializers).
 
 *Preview (D186), not in a released version yet.*
 
-A `lock` block on `smu` storage is written by the program, but what it costs is decided by the compiler, per block
+A `lock` block on `sync` storage is written by the program, but what it costs is decided by the compiler, per block
 and per target:
 
 - **No lock.** A target is *contended* if another `lock` block that may run at the same time on another thread locks
@@ -552,7 +656,7 @@ and per target:
   the `@tls` globals when it starts). Storage that is set up before the first task starts,
   used by one task at a time, read by several tasks at once (read locks never conflict), or used after the
   joins needs no lock in those phases.
-- **One atomic access.** A `smu` global of one machine word (an integer or `u1`) whose contended blocks all consist
+- **One atomic access.** A `sync` global of one machine word (an integer or `u1`) whose contended blocks all consist
   of one access needs no lock either: a read block that only computes on local variables works on a copy loaded
   once; a write block that assigns the variable once, computing the new value from the old one, constants and local
   variables (`c += 1`, `c = x`, `c = (c + t) % 1000`, `old := c` then `c = old * 2`), is a compare-and-swap loop
@@ -564,7 +668,7 @@ and per target:
 - **A lock.** Every other target acquires the reader-writer lock.
 
 ```oof
-smu i64 total = 0
+sync i64 total = 0
 
 u8 main() {
     for i in 0..1000 { lock total as mut t { t += i as i64 } }   // no task yet: no lock
@@ -594,7 +698,7 @@ a block it contends with:
 locks: 5 `lock` blocks: 4 never contended (no lock), 0 atomic, 1 acquire a lock
 ```
 
-Since a program without tasks has no contended block at all, `smu` with `lock` blocks is the recommended form of
+Since a program without tasks has no contended block at all, `sync` with `lock` blocks is the recommended form of
 mutable global state: in single-threaded code it costs as much as a plain variable, and once tasks use it the
 compiler adds exactly the locks they need.
 
@@ -619,8 +723,8 @@ The v1 implementation (compiler and runtime `oofrt`):
   The block is compiled into a function of its own (named `f::task#n` in the report) whose parameters are the
   variables it uses.
 - **Locks.** The reader-writer lock of shared-mutable storage is the access state in the metadata of its storage
-  root ([Runtime checks](hbc/runtime-checks.md#where-the-metadata-lives)): `smu T` is laid out like `T`. A `lock`
-  block locks all its `smu` targets in the lock order — by level (the inferred position of a global;
+  root ([Runtime checks](hbc/runtime-checks.md#where-the-metadata-lives)): `sync T` is laid out like `T`. A `lock`
+  block locks all its `sync` targets in the lock order — by level (the inferred position of a global;
   all other storage has the greatest level), then by address; a root named twice is locked once. Each thread keeps
   the greatest key it holds per `lock` block it is in (a small stack in thread-local storage, at most 64 nested
   blocks); the check `D` of a nested lock compares the new key with it. A lock through a link finds the level of
@@ -648,7 +752,7 @@ The v1 implementation (compiler and runtime `oofrt`):
   The value of a joined task may contain links derived from those it was given, so the result of the join is
   treated like the result of a call. Where the analysis cannot follow the future, its links and views are kept at
   run time as before.
-- **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` struct fields are not
+- **Shared storage** is a local variable, a global or a heap object (`*mut sync T`); `sync` struct fields are not
   supported yet.
 - **Cancellation** is only observed through `thread::cancelled()`; a cancelled task does not stop at waits. A
   task reads the flag of its own future and of the tasks that join it, one after the other (each of them
@@ -658,8 +762,12 @@ The v1 implementation (compiler and runtime `oofrt`):
 
 ## Open points
 
-- Unstructured (detached) tasks that may outlive their scope, restricted to isolated and `smu` captures.
+- Unstructured (detached) tasks that may outlive their scope, restricted to isolated and `sync` captures.
 - The behaviour of panics inside tasks (currently: the whole program aborts).
-- `smu` struct fields: a lock per field (a nested storage root) or per object.
+- `sync` struct fields: a lock per field (a nested storage root) or per object.
+- *Planned for 0.1.0 (D142):* hierarchical locks. Only a root is declared `sync`; under a read lock on it, places
+  inside it can be locked further (`lock r.players[i].stats as mut s`), nested only in tree order and siblings only
+  together. The inner locks live in a side table of the root with intention marks on the path, so the layout of the
+  data type does not change.
 - Fewer access checks on storage that is shared-mutable (links taken in a `lock` block that provably end in the
   block).

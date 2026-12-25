@@ -26,7 +26,7 @@
 //! | `[]T` | `struct oof_slice_<elem> { T* ptr; uint64_t len; }`; with headers also `oofrt_header* root` |
 //! | `[T]` | `oofrt_buffer` |
 //! | `Future[T]` | `oofrt_task *` (the context's thread; its value is stored in the context's environment) |
-//! | `smu T` (target of `&smu T`, `*smu T`) | like `T` (the lock is in the header of the root) |
+//! | `sync T` (target of `&sync T`, `*sync T`) | like `T` (the lock is in the header of the root) |
 //! | `#T` | `T*` |
 //! | function types | `typedef R (*oof_T_<ty>)(..)` |
 //! | `?*T`, `?&T`, `?[]T`, `?fn` | the inner representation, `NULL` pointer = `none` |

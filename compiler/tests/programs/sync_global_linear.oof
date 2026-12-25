@@ -1,10 +1,10 @@
 //@ compile-fail: the global `conns` holds linear values and may not be empty when `main` ends
-// `smu` globals are destroyed after `main` returns, so a linear one must be empty then: `main` leaves a `Conn` in
+// `sync` globals are destroyed after `main` returns, so a linear one must be empty then: `main` leaves a `Conn` in
 // `conns`.
 @linear
 struct Conn(u32 fd)
 
-smu [Conn] conns = new [Conn]
+sync [Conn] conns = new [Conn]
 
 u8 main() {
     lock conns as mut c { c.push(Conn(1)) }

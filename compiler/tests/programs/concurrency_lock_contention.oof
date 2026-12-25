@@ -5,7 +5,7 @@
 use std.io
 use std.thread
 
-smu i64 total = 0
+sync i64 total = 0
 
 i64 bump(i64 n) {
     for _ in 0..n {

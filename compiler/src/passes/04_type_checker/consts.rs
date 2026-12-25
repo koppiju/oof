@@ -37,7 +37,7 @@ pub(super) fn truncate(v: i128, bits: u32, signed: bool) -> i128 {
 }
 
 impl<'p> Checker<'p> {
-    /// Whether a global variable is mutable (`mut`, `smu` or `@tls`) and thus not a constant.
+    /// Whether a global variable is mutable (`mut`, `sync` or `@tls`) and thus not a constant.
     fn is_mutable_static(item: &ast::Item, s: &ast::StaticItem) -> bool {
         s.modifier != ast::DeclModifier::None || Self::has_attr(&item.attrs, "tls")
     }

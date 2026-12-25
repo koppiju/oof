@@ -536,10 +536,10 @@ impl<'p> Checker<'p> {
             self.check_value_ty(ty, s.ty.span, "a global variable");
             if s.modifier == ast::DeclModifier::Mut && !Self::has_attr(&item.attrs, "tls") {
                 let d = self
-                    .err(s.name.span, "a mutable global variable must be `@tls` or `smu`")
+                    .err(s.name.span, "a mutable global variable must be `@tls` or `sync`")
                     .note("a mutable global shared by all threads without a lock could be changed by two threads at \
                            once")
-                    .hint("share it with `smu T name = ..` and access it in `lock` blocks, or give each thread its own \
+                    .hint("share it with `sync T name = ..` and access it in `lock` blocks, or give each thread its own \
                            copy with `@tls mut T name = ..`");
                 self.emit(d);
             }

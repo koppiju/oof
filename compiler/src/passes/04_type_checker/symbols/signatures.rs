@@ -114,9 +114,9 @@ impl<'a> Signatures<'a> {
         format!("{}{ty} {}{}", modifier(s.modifier), s.name.name, cond(self.typed.static_conds.get(&def)))
     }
 
-    /// `mut u32 x`, `smu Counter c`, `&mut List this`.
+    /// `mut u32 x`, `sync Counter c`, `&mut List this`.
     pub fn local(&self, l: &hir::LocalDecl) -> String {
-        let modifier = if l.smu { "smu " } else if l.mutable { "mut " } else { "" };
+        let modifier = if l.sync { "sync " } else if l.mutable { "mut " } else { "" };
         format!("{modifier}{} {}{}", self.ty(l.ty), l.name, cond(l.cond.as_ref()))
     }
 }
@@ -160,7 +160,7 @@ fn modifier(m: ast::DeclModifier) -> &'static str {
     match m {
         ast::DeclModifier::None => "",
         ast::DeclModifier::Mut => "mut ",
-        ast::DeclModifier::Smu => "smu ",
+        ast::DeclModifier::Sync => "sync ",
     }
 }
 

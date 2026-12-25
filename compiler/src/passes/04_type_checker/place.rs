@@ -236,7 +236,7 @@ impl<'p> Checker<'p> {
             return PlaceMut::Immutable(format!("it is owned by a value reached through {through} `{ts}`"));
         }
         match self.kind_of(ty) {
-            TyKind::Owner { mutable: false, target } if !matches!(self.kind_of(target), TyKind::Smu(_)) => {
+            TyKind::Owner { mutable: false, target } if !matches!(self.kind_of(target), TyKind::Sync { .. }) => {
                 PlaceMut::Immutable(format!("it is the target of the read-only owner `{}`", self.ty_str(ty)))
             }
             _ => PlaceMut::Mutable,
@@ -299,9 +299,9 @@ impl<'p> Checker<'p> {
             ExprKind::Deref(inner) => {
                 let ity = self.ety(inner);
                 match self.kind_of(ity) {
-                    TyKind::Owner { target, .. } if matches!(self.kind_of(target), TyKind::Smu(_)) => None,
+                    TyKind::Owner { target, .. } if matches!(self.kind_of(target), TyKind::Sync { .. }) => None,
                     TyKind::Owner { mutable: false, .. } => Some(inner),
-                    TyKind::Link { target, .. } if matches!(self.kind_of(target), TyKind::Smu(_)) => None,
+                    TyKind::Link { target, .. } if matches!(self.kind_of(target), TyKind::Sync { .. }) => None,
                     TyKind::Owner { mutable: true, .. } | TyKind::Link { mutable: true, .. } => self.frozen(inner),
                     TyKind::Link { mutable: false, .. } | TyKind::Raw { mutable: false, .. } => Some(inner),
                     _ => None,
@@ -349,7 +349,7 @@ impl<'p> Checker<'p> {
     pub(super) fn freeze_ty(&mut self, ty: TyId, owners: bool) -> TyId {
         match self.kind_of(ty) {
             TyKind::Owner { mutable: true, target } if owners => self.types.owner(false, target),
-            TyKind::Link { mutable: true, target } if !matches!(self.kind_of(target), TyKind::Smu(_)) => {
+            TyKind::Link { mutable: true, target } if !matches!(self.kind_of(target), TyKind::Sync { .. }) => {
                 self.types.link(false, target)
             }
             TyKind::Slice { mutable: true, elem } => self.types.intern(TyKind::Slice { mutable: false, elem }),
@@ -400,8 +400,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Whether the global `d` is shared-mutable (`static smu T x`).
-    pub(super) fn is_smu_static(&self, d: DefId) -> bool {
-        self.static_items.get(&d).is_some_and(|(_, _, s)| s.modifier == DeclModifier::Smu)
+    /// Whether the global `d` is shared-mutable (`static sync T x`).
+    pub(super) fn is_sync_static(&self, d: DefId) -> bool {
+        self.static_items.get(&d).is_some_and(|(_, _, s)| s.modifier == DeclModifier::Sync)
     }
 }

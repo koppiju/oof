@@ -1333,12 +1333,12 @@ fn context_captures_follow_the_uses() {
     use oof::datastructures::ir::hir::CaptureMode::{self, *};
     let b = build(
         "struct S(i32 x, *i32 o)\n\
-         u8 main() {\n n := 1\n r := S(2, new 3)\n mut w := S(4, new 5)\n m := S(6, new 7)\n smu i64 c = 0\n\
+         u8 main() {\n n := 1\n r := S(2, new 3)\n mut w := S(4, new 5)\n m := S(6, new 7)\n sync i64 c = 0\n\
           p := thread::spawn {\n  i32 a = n + r.x + *r.o\n  w.x = a\n  t := m\n  lock c as mut v { v += 1 }\n  t.x\n }\n\
           i32 res = Future::join(p)\n 0\n}",
     );
     let modes: Vec<Vec<CaptureMode>> = b.typed.contexts.values().cloned().collect();
-    assert_eq!(modes, vec![vec![Copy, Read, Write, Move, Smu]]);
+    assert_eq!(modes, vec![vec![Copy, Read, Write, Move, Sync]]);
     let lifted = b.body("task#1");
     assert_eq!(lifted.arg_count, 5);
 }

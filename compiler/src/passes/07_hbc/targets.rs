@@ -156,7 +156,7 @@ impl<'r> Flow<'r> {
                 TyKind::Ext { args, .. } => todo.extend(args.iter().copied()),
                 TyKind::Result { ok, err } => todo.extend([*ok, *err]),
                 TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { elem, .. } => todo.push(*elem),
-                TyKind::Optional(t) | TyKind::Future(t) | TyKind::Smu(t) => todo.push(*t),
+                TyKind::Optional(t) | TyKind::Future(t) | TyKind::Sync { inner: t, .. } => todo.push(*t),
                 TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Raw { target, .. } => {
                     todo.push(*target)
                 }
@@ -492,7 +492,7 @@ fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
     };
     let span = body.span;
     let test = Local(body.locals.len() as u32);
-    body.locals.push(LocalDecl { ty: bool_ty, mutable: true, smu: false, name: None, span, cond: None });
+    body.locals.push(LocalDecl { ty: bool_ty, mutable: true, sync: false, name: None, span, cond: None });
     let origin = term.origin;
     let block = |statements: Vec<Statement>, kind: TerminatorKind| BasicBlock {
         statements,

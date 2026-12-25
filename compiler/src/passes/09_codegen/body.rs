@@ -128,7 +128,7 @@ impl Cx<'_> {
             let cty = self.cty(decl.ty);
             let comment = decl.name.as_ref().map(|n| format!(" /* {n} */")).unwrap_or_default();
             if f.headered.contains(&Local(i as u32)) {
-                let _ = writeln!(out, "    {}{comment}", self.frame_root_decl(i as u32, &cty, decl.smu));
+                let _ = writeln!(out, "    {}{comment}", self.frame_root_decl(i as u32, &cty, decl.sync));
             } else {
                 let _ = writeln!(out, "    {cty} _{i};{comment}");
             }
@@ -251,7 +251,7 @@ impl Cx<'_> {
                 }
                 StatementKind::StorageLive(l) => {
                     if f.headered.contains(l) {
-                        let _ = writeln!(f.out, "    {}", self.frame_root_reset(l.0, f.body.local(*l).smu));
+                        let _ = writeln!(f.out, "    {}", self.frame_root_reset(l.0, f.body.local(*l).sync));
                     }
                 }
                 StatementKind::StorageDead(l) => {

@@ -153,13 +153,13 @@ impl Gen {
             out.push(format!("i32 {CONSTANT} = 7"));
         }
         if self.globals.shared {
-            out.push(format!("smu i64 {SHARED} = 0"));
+            out.push(format!("sync i64 {SHARED} = 0"));
         }
         if let Some(s) = self.globals.slot {
             out.push(format!("@tls mut ?*mut {} {SLOT} = none", struct_name(s)));
         }
         if self.flags > 0 {
-            out.extend((1..=self.flags).map(|f| format!("smu u1 fz_f{f} = false")));
+            out.extend((1..=self.flags).map(|f| format!("sync u1 fz_f{f} = false")));
             out.extend(super::concurrency::SYNC_HELPERS.iter().map(|s| s.to_string()));
         }
         out
@@ -171,7 +171,7 @@ impl Gen {
             self.scope.declare_shared(CONSTANT.to_string(), Ty::Int, false);
         }
         if self.globals.shared {
-            self.scope.declare_shared(SHARED.to_string(), Ty::Smu, true);
+            self.scope.declare_shared(SHARED.to_string(), Ty::Sync, true);
         }
         if let Some(s) = self.globals.slot {
             self.scope.declare_shared(SLOT.to_string(), Ty::opt(Ty::owner(Ty::Struct(s))), true);
