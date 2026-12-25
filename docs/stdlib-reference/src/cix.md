@@ -1,237 +1,535 @@
 # cix: compiler intrinsics
 
-The modules under the root `cix` declare the machine-level operations that the compiler implements itself: bit
-operations, overflow-aware arithmetic, math functions, atomics, volatile accesses and hints. Each is declared with
-`@intrinsic("name")` and has no oof body; the compiler lowers it to one instruction or a small fixed pattern (the Clang
-builtin or C library function with the same meaning). `std` builds its safe modules on
-them; programs may use them directly:
+Operations that correspond to single machine instructions, or to a few of them: counting bits, arithmetic with defined
+overflow, atomic and volatile memory accesses, copying raw memory. The compiler implements them itself. The modules of
+`std` are built on them.
 
-```oof
-use cix.bits
-use cix.arith::{ Overflowing }
-```
-
-The rules for these declarations (only `cix` may declare intrinsics, every type parameter has a numeric bound,
-intrinsics cannot be used as function values, atomic orderings must be constants) are in the language reference,
-[Compiler intrinsics](../../language-reference/book/stdlib/cix.html).
-
-Every safe intrinsic is total: where the machine leaves a result undefined (the leading zeros of 0, the absolute
-value of the minimum, shift amounts beyond the width), `cix` defines it. None of them panics or adds an entry to
-the instrumentation report. The `unsafe` ones (`cix.mem`, `cix.atomic` apart from `fence`, `cix.volatile`, the
-unchecked division, `unreachable`) carry the obligations of [unsafe code](../../language-reference/book/unsafe.html):
-the caller guarantees what the description requires.
-
-## cix.num
-
-The [numeric bounds](../../language-reference/book/stdlib/numeric-bounds.html) and type queries. The compiler
-implements the traits for exactly the machine number types of their class; they cannot be implemented by hand. A
-bound `T: int` lets a generic body use the operators, literals and `as` conversions of the integer types, and
-implies `Copy`, `Eq` and `Ord`.
-
-| Item | Description |
-|---|---|
-| `pub trait num {}` | Every integer and floating point type. |
-| `pub trait int {}` | `u8`..`u64`, `usize`, `i8`..`i64`, `isize`. |
-| `pub trait signed {}` | `i8`..`i64`, `isize`. |
-| `pub trait unsigned {}` | `u8`..`u64`, `usize`. |
-| `pub trait float {}` | `f32`, `f64`. |
-| `@intrinsic("num.bits") pub u32 bits[T: num]()` | The width of `T` in bits (`bits[u16]()` is 16); a constant after monomorphization. |
-| `@intrinsic("num.min_value") pub T min_value[T: int]()` | The smallest value of `T` (`min_value[i8]()` is -128). |
-| `@intrinsic("num.max_value") pub T max_value[T: int]()` | The largest value of `T` (`max_value[u8]()` is 255). |
-| `@intrinsic("num.is_signed") pub u1 is_signed[T: num]()` | Whether `T` has negative values: the signed integer types and the float types. |
-
-## cix.arith
-
-Integer arithmetic that never panics: with an overflow flag, saturating or wrapping. Plain `+`, `-` and `*` stay
-checked; these are the explicit alternatives.
-
-| Item | Description |
-|---|---|
-| `@copy pub struct Overflowing[T: int](pub T value, pub u1 overflowed)` | The wrapped result of an operation and whether the exact result was out of range. |
-| `pub Overflowing[T] add_overflow[T: int](T a, T b)` | `a + b` modulo 2^width, and whether the exact sum is out of range. |
-| `pub Overflowing[T] sub_overflow[T: int](T a, T b)` | `a - b` modulo 2^width, and whether the exact difference is out of range. |
-| `pub Overflowing[T] mul_overflow[T: int](T a, T b)` | `a * b` modulo 2^width, and whether the exact product is out of range. |
-| `pub T add_sat[T: int](T a, T b)` | `a + b`, clamped to the range of `T`. |
-| `pub T sub_sat[T: int](T a, T b)` | `a - b`, clamped to the range of `T`. |
-| `pub T shl_sat[T: int](T a, T n)` | `a << n`, clamped to the range of `T` if bits would be lost (an `n` of at least the width saturates any nonzero `a`). |
-| `pub T add_wrap[T: int](T a, T b)` | `a + b` modulo 2^width. |
-| `pub T sub_wrap[T: int](T a, T b)` | `a - b` modulo 2^width. |
-| `pub T mul_wrap[T: int](T a, T b)` | `a * b` modulo 2^width. |
-| `pub T shl_wrap[T: int](T a, u32 n)` | `a << (n mod width)`. |
-| `pub T shr_wrap[T: int](T a, u32 n)` | `a >> (n mod width)`, arithmetic for signed and logical for unsigned types. |
-| `pub unsafe T div_unchecked[T: int](T a, T b)` | `a / b` rounded toward zero. The caller guarantees that `b` is not zero and that the quotient is in range (not `min_value() / -1`). |
-| `pub unsafe T rem_unchecked[T: int](T a, T b)` | The remainder of `a / b`, with the precondition of `div_unchecked`. |
-
-Each function is declared with its intrinsic name: `@intrinsic("add.with.overflow") pub Overflowing[T]
-add_overflow[T: int](T a, T b)`, `@intrinsic("wrapping.add")`, `@intrinsic("add.sat")`,
-`@intrinsic("unchecked.div")`, and so on.
-
-## cix.bits
-
-| Function | Description |
-|---|---|
-| `@intrinsic("llvm.ctpop") pub T popcount[T: int](T x)` | The number of one bits. |
-| `@intrinsic("llvm.ctlz") pub T leading_zeros[T: int](T x)` | The number of zero bits above the highest one bit; the width of `T` for zero. |
-| `@intrinsic("llvm.cttz") pub T trailing_zeros[T: int](T x)` | The number of zero bits below the lowest one bit; the width of `T` for zero. |
-| `@intrinsic("llvm.bswap") pub T byte_swap[T: int](T x)` | The bytes of `x` in reverse order (`x` itself for 8-bit types). |
-| `@intrinsic("llvm.bitreverse") pub T bit_reverse[T: int](T x)` | The bits of `x` in reverse order. |
-| `@intrinsic("llvm.fshl") pub T funnel_shl[T: int](T hi, T lo, T n)` | The upper half of the double-width value `hi:lo` shifted left by `n` modulo the width; with `hi == lo` a left rotation. |
-| `@intrinsic("llvm.fshr") pub T funnel_shr[T: int](T hi, T lo, T n)` | The lower half of `hi:lo` shifted right by `n` modulo the width; with `hi == lo` a right rotation. |
-| `@intrinsic("target.little_endian") pub u1 little_endian()` | Whether the target stores the least significant byte of a number first (a constant of the target). |
-
-## cix.cmp
-
-| Function | Description |
-|---|---|
-| `@intrinsic("cmp") pub i8 compare[T: int](T a, T b)` | -1, 0 or 1 as `a` is less than, equal to or greater than `b`. |
-| `@intrinsic("llvm.floor") pub T floor[T: float](T x)` | The largest integral value not above `x`. |
-| `@intrinsic("llvm.ceil") pub T ceil[T: float](T x)` | The smallest integral value not below `x`. |
-| `@intrinsic("llvm.trunc") pub T trunc[T: float](T x)` | `x` rounded toward zero. |
-| `@intrinsic("llvm.round") pub T round[T: float](T x)` | `x` rounded to the nearest integral value, halfway cases away from zero. |
-| `@intrinsic("llvm.roundeven") pub T round_even[T: float](T x)` | `x` rounded to the nearest integral value, halfway cases to the even one. |
-
-## cix.float
-
-| Function | Description |
-|---|---|
-| `@intrinsic("llvm.fma") pub T fma[T: float](T a, T b, T c)` | `a * b + c` with a single rounding. |
-| `@intrinsic("llvm.fmuladd") pub T mul_add[T: float](T a, T b, T c)` | `a * b + c`, with a single rounding where that is faster than two. |
-| `@intrinsic("llvm.copysign") pub T copy_sign[T: float](T a, T b)` | The magnitude of `a` with the sign of `b`. |
-| `@intrinsic("fpclass.nan") pub u1 is_nan[T: float](T x)` | Whether `x` is NaN. |
-| `@intrinsic("fpclass.infinite") pub u1 is_infinite[T: float](T x)` | Whether `x` is positive or negative infinity. |
-| `@intrinsic("fpclass.finite") pub u1 is_finite[T: float](T x)` | Whether `x` is neither infinite nor NaN. |
-
-## cix.math
-
-| Function | Description |
-|---|---|
-| `@intrinsic("abs") pub T abs[T: num](T x)` | The absolute value. The minimum of a signed integer type is its own absolute value (it wraps). |
-| `@intrinsic("min") pub T min[T: num](T a, T b)` | The smaller value; for floats, a NaN operand is ignored. |
-| `@intrinsic("max") pub T max[T: num](T a, T b)` | The larger value; for floats, a NaN operand is ignored. |
-| `@intrinsic("llvm.minimum") pub T minimum[T: float](T a, T b)` | The smaller value, NaN if either is NaN; -0.0 is below 0.0. |
-| `@intrinsic("llvm.maximum") pub T maximum[T: float](T a, T b)` | The larger value, NaN if either is NaN; 0.0 is above -0.0. |
-| `@intrinsic("llvm.pow") pub T pow[T: float](T a, T b)` | `a` to the power `b`. |
-| `@intrinsic("llvm.powi") pub T powi[T: float](T a, i32 n)` | `a` to the integer power `n`. |
-| `@intrinsic("llvm.sqrt") pub T sqrt[T: float](T x)` | The square root; NaN for negative values. |
-| `@intrinsic("llvm.sin") pub T sin[T: float](T x)` | The sine of `x` (radians). |
-| `@intrinsic("llvm.cos") pub T cos[T: float](T x)` | The cosine of `x` (radians). |
-| `@intrinsic("llvm.tan") pub T tan[T: float](T x)` | The tangent of `x` (radians). |
-| `@intrinsic("llvm.exp") pub T exp[T: float](T x)` | e to the power `x`. |
-| `@intrinsic("llvm.exp2") pub T exp2[T: float](T x)` | 2 to the power `x`. |
-| `@intrinsic("llvm.log") pub T log[T: float](T x)` | The natural logarithm. |
-| `@intrinsic("llvm.log2") pub T log2[T: float](T x)` | The base-2 logarithm. |
-| `@intrinsic("llvm.log10") pub T log10[T: float](T x)` | The base-10 logarithm. |
-
-## cix.mem
-
-Raw memory operations, typed by their elements like [`sal.heap`](sal.md) (*since 0.0.9*): `count` is a number of
-values of type `T`, not of bytes. They copy the bytes of the values, not the values: copying a value that contains
-links skips their link counts, which is one of the obligations of
-[unsafe code](../../language-reference/book/unsafe.html). Safe code uses [`std.mem`](mem.md).
-
-Raw pointers lend themselves as weaker ones, so no casts are needed: a block `#own T` from `sal.heap` is passed as
-`dst` or `src` and stays owned (the call only reads its address), a `#mut T` is passed as `src`. A count whose size
-`count * sizeof(T)` does not fit into a `usize` panics (`integer overflow`) before any memory is touched. For raw
-bytes, convert both pointers with `as #u8` (or `as #mut u8`).
-
-| Function | Description |
-|---|---|
-| `pub unsafe u0 copy[T](#mut T dst, #T src, usize count)` | Copies `count` values of type `T` from `src` to `dst`. Both ranges must be valid and must not overlap. |
-| `pub unsafe u0 move[T](#mut T dst, #T src, usize count)` | Copies `count` values of type `T` from `src` to `dst`. Both ranges must be valid; they may overlap. |
-| `pub unsafe u0 set[T](#mut T dst, u8 byte, usize count)` | Sets every byte of `count` values of type `T` at `dst` to `byte`. The range must be valid. |
-
-```oof
-use sal.heap
-use cix.mem
-
-pub struct Vector[T](#own T buf, usize cap, usize len)
-
-impl Vector[T: Copy] {
-    pub Self .clone() {
-        buf := unsafe heap::alloc[T](this.cap)!!
-        unsafe mem::copy(buf, this.buf, this.len)   // `buf` lends `#mut T`, `this.buf` lends `#T`
-        Self(buf, this.cap, this.len)               // `buf` is still owned: it moves into the clone
-    }
-}
-```
-
-Calls written for the byte-level functions of earlier versions (`copy(#mut u8 dst, #u8 src, usize n)`) that no longer
-fit are errors that explain the typed signature.
-
-## cix.atomic
-
-Atomic operations on raw pointers. The pointer must be valid and aligned, and every concurrent access to the
-location must be atomic. The ordering arguments must be constants. Safe code uses [`std.atomic`](atomic.md).
-
-| Item | Description |
-|---|---|
-| `@copy pub enum Ordering(Relaxed, Acquire, Release, AcqRel, SeqCst)` | The memory ordering of an atomic operation, from the weakest to the strongest. |
-| `@copy pub struct Exchange[T: int](pub T previous, pub u1 exchanged)` | The previous value of a compare-exchange and whether the new value was written. |
-| `pub unsafe T load[T: int](#T p, Ordering order)` | Reads `*p` (not `Release` or `AcqRel`). |
-| `pub unsafe u0 store[T: int](#mut T p, T v, Ordering order)` | Writes `v` to `*p` (not `Acquire` or `AcqRel`). |
-| `pub unsafe T swap[T: int](#mut T p, T v, Ordering order)` | Writes `v` to `*p` and returns the previous value. |
-| `pub unsafe Exchange[T] compare_exchange[T: int](#mut T p, T expected, T desired, Ordering success, Ordering fail)` | Writes `desired` to `*p` if it holds `expected`. `fail` orders the read of a failed exchange: not `Release` or `AcqRel`, and not stronger than `success`. |
-| `pub unsafe T fetch_add[T: int](#mut T p, T v, Ordering order)` | Adds `v` to `*p` (wrapping) and returns the previous value. |
-| `pub unsafe T fetch_sub[T: int](#mut T p, T v, Ordering order)` | Subtracts `v` from `*p` (wrapping) and returns the previous value. |
-| `pub unsafe T fetch_and[T: int](#mut T p, T v, Ordering order)` | `*p &= v`; returns the previous value. |
-| `pub unsafe T fetch_or[T: int](#mut T p, T v, Ordering order)` | `*p \|= v`; returns the previous value. |
-| `pub unsafe T fetch_xor[T: int](#mut T p, T v, Ordering order)` | `*p ^= v`; returns the previous value. |
-| `pub unsafe T fetch_min[T: int](#mut T p, T v, Ordering order)` | `*p = min(*p, v)`; returns the previous value. |
-| `pub unsafe T fetch_max[T: int](#mut T p, T v, Ordering order)` | `*p = max(*p, v)`; returns the previous value. |
-| `pub u0 fence(Ordering order)` | A memory fence (not `Relaxed`). Safe. |
-
-The functions are declared `@intrinsic("atomic.load")`, `@intrinsic("atomic.store")`, `@intrinsic("atomic.swap")`,
-`@intrinsic("atomic.cmpxchg")`, `@intrinsic("atomic.fetch_add")` ... `@intrinsic("atomic.fence")`.
-
-## cix.volatile
-
-Volatile accesses, for memory-mapped device registers: the compiler never removes, merges or reorders them with
-each other. The pointer must be valid and aligned.
-
-| Function | Description |
-|---|---|
-| `@intrinsic("volatile.read") pub unsafe T read[T: int](#T p)` | Reads `*p`. |
-| `@intrinsic("volatile.write") pub unsafe u0 write[T: int](#mut T p, T v)` | Writes `v` to `*p`. |
-
-## cix.hint
-
-Hints to the optimizer and the processor, and traps. None of them changes what a correct program computes, except
-`trap` and `unreachable`.
-
-| Function | Description |
-|---|---|
-| `@intrinsic("llvm.expect") pub u1 expect(u1 value, u1 expected)` | `value`; tells the optimizer that it is probably `expected` (for the more likely branch of an `if`). |
-| `@intrinsic("black_box") pub T black_box[T: num](T x)` | `x`, through an operation the optimizer cannot see into (for benchmarks). |
-| `@intrinsic("spin_loop") pub u0 spin_loop()` | Tells the processor that the thread waits in a busy loop. |
-| `@intrinsic("llvm.prefetch") pub u0 prefetch(#u8 p)` | Asks the processor to load the cache line of `p`; `p` need not be valid. |
-| `@intrinsic("llvm.trap") pub never trap()` | Stops the program abnormally, without running anything else (no output, no destructors). |
-| `@intrinsic("llvm.debugtrap") pub u0 debug_trap()` | Stops in an attached debugger; the program continues when the debugger resumes it. |
-| `@intrinsic("unreachable") pub unsafe never unreachable()` | Tells the optimizer that the call is never reached. Reaching it is undefined behaviour. Not to be confused with the expression [`unreachable`](../../language-reference/book/expr/control-flow.html#unreachable), which the compiler proves or checks at run time; the hint is always called through its module (`hint::unreachable()`). |
-
-## Example
+Most programs should use `std` instead: [`std.num`](num.md) and [`std.bits`](bits.md) for integers, [`std.math`](math.md)
+for floating point numbers, [`std.mem`](mem.md) for memory and [`std.atomic`](atomic.md) for atomics. They offer the same
+operations as methods. `cix` is for code that needs exactly these operations, such as device drivers and allocators.
 
 ```oof
 use std.io
-use cix.bits
 use cix.arith
-use cix.cmp
+use cix.bits
 
 u8 main() {
-    o := arith::add_overflow(250u8, 10u8)
-    io::println(f"{o.value} {o.overflowed} {arith::add_sat(250u8, 10u8)} {arith::shr_wrap(-16i32, 2)}")
-    io::println(f"{bits::popcount(0xf0u8)} {bits::leading_zeros(0u16)} {bits::funnel_shl(0x81u8, 0x81u8, 1u8)}")
-    io::println(f"{cmp::compare(3, 7)} {cmp::round(2.5)} {cmp::round_even(2.5)}")
+    r := arith::add_overflow(250u8, 10u8)
+    io::println(f"{r.value} {r.overflowed}")
+    io::println(arith::add_sat(250u8, 10u8))
+    io::println(bits::popcount(0xf0u8))
     0
 }
 ```
 
 ```text
-4 true 255 -4
-4 16 3
--1 3 2
+4 true
+255
+4
 ```
 
-## Planned
+The functions that are not marked `unsafe` have a defined result for every input. They never panic and add nothing to the
+[report](../../language-reference/book/hbc/report.html). For the `unsafe` ones, the caller must make sure that the
+conditions in the description hold; see [unsafe code](../../language-reference/book/unsafe.html). The rules for intrinsics
+are in the [language reference](../../language-reference/book/stdlib/cix.html).
 
-`cix.fixed` (fixed-point arithmetic), `cix.arch` (architecture-specific instructions such as wait-for-interrupt)
-and `cix.libcalls` (the support routines of targets without a C library).
+`T` stands for any type of the kind that is given in the brackets, such as `T: int` for an integer type.
+
+## cix.num
+
+Kinds of numbers and questions about number types. See
+[numeric bounds](../../language-reference/book/stdlib/numeric-bounds.html).
+
+### `num`, `int`, `signed`, `unsigned`, `float` {#num}
+
+```oof,item
+pub trait num {}
+pub trait int {}
+pub trait signed {}
+pub trait unsigned {}
+pub trait float {}
+```
+
+Bounds for type parameters: all numbers; the integer types; those with a sign (`i8` to `i64`, `isize`); those without
+(`u8` to `u64`, `usize`); `f32` and `f64`. The compiler implements them, and only for these types.
+
+### `bits`, `is_signed` {#num-bits}
+
+```oof,item
+pub u32 bits[T: num]()
+pub u1 is_signed[T: num]()
+```
+
+The width of the type in bits, and whether it has negative values: `num::bits[u16]()` is 16.
+
+### `min_value`, `max_value` {#num-min_value}
+
+```oof,item
+pub T min_value[T: int]()
+pub T max_value[T: int]()
+```
+
+The smallest and the largest value of the type.
+
+## cix.arith
+
+Integer arithmetic that never panics. As methods, these operations are in [`std.num`](num.md).
+
+### `add_overflow`, `sub_overflow`, `mul_overflow` {#arith-add_overflow}
+
+```oof,item
+pub Overflowing[T] add_overflow[T: int](T a, T b)
+pub Overflowing[T] sub_overflow[T: int](T a, T b)
+pub Overflowing[T] mul_overflow[T: int](T a, T b)
+```
+
+The result without the bits that do not fit, and whether there were any.
+
+### `Overflowing` {#arith-Overflowing}
+
+```oof,item
+@copy
+pub struct Overflowing[T: int](pub T value, pub u1 overflowed)
+```
+
+The result of these functions.
+
+### `add_sat`, `sub_sat` {#arith-add_sat}
+
+```oof,item
+pub T add_sat[T: int](T a, T b)
+pub T sub_sat[T: int](T a, T b)
+```
+
+The exact result, or the largest or smallest value of the type if it is out of range.
+
+### `shl_sat` {#arith-shl_sat}
+
+```oof,item
+pub T shl_sat[T: int](T a, T n)
+```
+
+`a` shifted left by `n` bits, or the largest or smallest value of the type if bits would be lost.
+
+### `add_wrap`, `sub_wrap`, `mul_wrap` {#arith-add_wrap}
+
+```oof,item
+pub T add_wrap[T: int](T a, T b)
+pub T sub_wrap[T: int](T a, T b)
+pub T mul_wrap[T: int](T a, T b)
+```
+
+The result without the bits that do not fit.
+
+### `shl_wrap`, `shr_wrap` {#arith-shl_wrap}
+
+```oof,item
+pub T shl_wrap[T: int](T a, u32 n)
+pub T shr_wrap[T: int](T a, u32 n)
+```
+
+`a` shifted by the remainder of `n` divided by the width of the type. For signed types, `shr_wrap` fills the upper bits
+with the sign.
+
+### `div_unchecked`, `rem_unchecked` {#arith-div_unchecked}
+
+```oof,item
+pub unsafe T div_unchecked[T: int](T a, T b)
+pub unsafe T rem_unchecked[T: int](T a, T b)
+```
+
+The quotient, rounded toward zero, and the remainder. The caller must make sure that `b` is not 0, and that `a` is not
+the smallest value of a signed type while `b` is -1.
+
+## cix.bits
+
+As methods, most of these operations are in [`std.bits`](bits.md).
+
+### `popcount` {#bits-popcount}
+
+```oof,item
+pub T popcount[T: int](T x)
+```
+
+The number of bits that are 1.
+
+### `leading_zeros`, `trailing_zeros` {#bits-leading_zeros}
+
+```oof,item
+pub T leading_zeros[T: int](T x)
+pub T trailing_zeros[T: int](T x)
+```
+
+The number of 0 bits above the highest 1 bit, and below the lowest one. For 0, the result is the width of the type.
+
+### `byte_swap`, `bit_reverse` {#bits-byte_swap}
+
+```oof,item
+pub T byte_swap[T: int](T x)
+pub T bit_reverse[T: int](T x)
+```
+
+The bytes or the bits of `x` in reverse order.
+
+### `funnel_shl`, `funnel_shr` {#bits-funnel_shl}
+
+```oof,item
+pub T funnel_shl[T: int](T hi, T lo, T n)
+pub T funnel_shr[T: int](T hi, T lo, T n)
+```
+
+Shift the double-width number made of `hi` and `lo` by `n` bits and return its upper half (`funnel_shl`) or its lower
+half (`funnel_shr`). With the same value for `hi` and `lo`, they rotate it. `n` counts modulo the width.
+
+### `little_endian` {#bits-little_endian}
+
+```oof,item
+pub u1 little_endian()
+```
+
+Whether the processor stores the lowest byte of a number first.
+
+## cix.cmp
+
+### `compare` {#cmp-compare}
+
+```oof,item
+pub i8 compare[T: int](T a, T b)
+```
+
+-1, 0 or 1 if `a` is less than, equal to or greater than `b`.
+
+### `floor`, `ceil`, `trunc`, `round`, `round_even` {#cmp-floor}
+
+```oof,item
+pub T floor[T: float](T x)
+pub T ceil[T: float](T x)
+pub T trunc[T: float](T x)
+pub T round[T: float](T x)
+pub T round_even[T: float](T x)
+```
+
+Round to an integral value: down, up, toward zero, to the nearest one with halves away from zero, and to the nearest one
+with halves to the even one.
+
+## cix.float
+
+### `fma`, `mul_add` {#float-fma}
+
+```oof,item
+pub T fma[T: float](T a, T b, T c)
+pub T mul_add[T: float](T a, T b, T c)
+```
+
+`a * b + c`. `fma` always rounds once; `mul_add` does so only where that is faster than rounding twice.
+
+### `copy_sign` {#float-copy_sign}
+
+```oof,item
+pub T copy_sign[T: float](T a, T b)
+```
+
+The absolute value of `a` with the sign of `b`.
+
+### `is_nan`, `is_infinite`, `is_finite` {#float-is_nan}
+
+```oof,item
+pub u1 is_nan[T: float](T x)
+pub u1 is_infinite[T: float](T x)
+pub u1 is_finite[T: float](T x)
+```
+
+Whether `x` is NaN, infinite, or neither of them.
+
+## cix.math
+
+Mathematical functions; as methods, those for floating point numbers are in [`std.math`](math.md).
+
+### `abs` {#math-abs}
+
+```oof,item
+pub T abs[T: num](T x)
+```
+
+The absolute value. For the smallest value of a signed integer type, whose absolute value does not fit, the result is that
+value itself.
+
+### `min`, `max` {#math-min}
+
+```oof,item
+pub T min[T: num](T a, T b)
+pub T max[T: num](T a, T b)
+```
+
+The smaller and the larger value. If one of two floating point numbers is NaN, the result is the other.
+
+### `minimum`, `maximum` {#math-minimum}
+
+```oof,item
+pub T minimum[T: float](T a, T b)
+pub T maximum[T: float](T a, T b)
+```
+
+The smaller and the larger number, or NaN if one of them is NaN. -0.0 is smaller than 0.0.
+
+### `pow`, `powi` {#math-pow}
+
+```oof,item
+pub T pow[T: float](T a, T b)
+pub T powi[T: float](T a, i32 n)
+```
+
+`a` to the power `b`, and to the integer power `n`.
+
+### `sqrt` {#math-sqrt}
+
+```oof,item
+pub T sqrt[T: float](T x)
+```
+
+The square root; NaN for a negative number.
+
+### `sin`, `cos`, `tan` {#math-sin}
+
+```oof,item
+pub T sin[T: float](T x)
+pub T cos[T: float](T x)
+pub T tan[T: float](T x)
+```
+
+Sine, cosine and tangent of an angle in radians.
+
+### `exp`, `exp2` {#math-exp}
+
+```oof,item
+pub T exp[T: float](T x)
+pub T exp2[T: float](T x)
+```
+
+e and 2 to the power `x`.
+
+### `log`, `log2`, `log10` {#math-log}
+
+```oof,item
+pub T log[T: float](T x)
+pub T log2[T: float](T x)
+pub T log10[T: float](T x)
+```
+
+The logarithms to the base e, 2 and 10.
+
+## cix.mem
+
+Copying and filling raw memory. The safe counterparts are in [`std.mem`](mem.md).
+
+`count` is a number of values of the type `T`, not of bytes. If their size does not fit into a `usize`, the functions
+panic. They copy the bytes of the values and nothing else; for values that contain links or own memory, this has
+consequences that [unsafe code](../../language-reference/book/unsafe.html) describes. To copy bytes, convert both pointers
+with `as #mut u8` and `as #u8`.
+
+```oof
+use std.io
+use cix.mem
+
+u8 main() {
+    src := [1u32, 2, 3]
+    mut dst := [0u32; 3]
+    unsafe mem::copy(&mut dst as #mut u32, &src as #u32, 3)
+    io::println(dst)
+    0
+}
+```
+
+```text
+[1, 2, 3]
+```
+
+### `copy` {#mem-copy}
+
+```oof,item
+pub unsafe u0 copy[T](#mut T dst, #T src, usize count)
+```
+
+Copies `count` values from `src` to `dst`. Both ranges must be valid and must not overlap.
+
+### `move` {#mem-move}
+
+```oof,item
+pub unsafe u0 move[T](#mut T dst, #T src, usize count)
+```
+
+Like `copy`, for ranges that may overlap.
+
+### `set` {#mem-set}
+
+```oof,item
+pub unsafe u0 set[T](#mut T dst, u8 byte, usize count)
+```
+
+Sets every byte of `count` values at `dst` to `byte`. The range must be valid.
+
+## cix.atomic
+
+Atomic operations on raw pointers. [`std.atomic`](atomic.md) offers them as a safe type and explains the memory order.
+
+The pointer must be valid and aligned, and all threads must access the location only atomically while others may use it.
+The memory order must be a constant.
+
+### `Ordering` {#atomic-Ordering}
+
+```oof,item
+@copy
+pub enum Ordering(
+    /// Atomicity only: orders no other access.
+    Relaxed,
+    /// For a load: the accesses after it are not moved before it.
+    Acquire,
+    /// For a store: the accesses before it are not moved after it.
+    Release,
+    /// For a read-modify-write: both `Acquire` and `Release`.
+    AcqRel,
+    /// `AcqRel`, and one total order of all `SeqCst` operations.
+    SeqCst,
+)
+```
+
+How an atomic operation orders the other memory accesses of its thread, from the weakest to the strongest.
+
+### `load`, `store` {#atomic-load}
+
+```oof,item
+pub unsafe T load[T: int](#T p, Ordering order)
+pub unsafe u0 store[T: int](#mut T p, T v, Ordering order)
+```
+
+Reads or writes the value. `load` does not accept `Release` and `AcqRel`, and `store` does not accept `Acquire` and
+`AcqRel`.
+
+### `swap` {#atomic-swap}
+
+```oof,item
+pub unsafe T swap[T: int](#mut T p, T v, Ordering order)
+```
+
+Writes `v` and returns the previous value.
+
+### `compare_exchange` {#atomic-compare_exchange}
+
+```oof,item
+pub unsafe Exchange[T] compare_exchange[T: int](
+    #mut T p,
+    T expected,
+    T desired,
+    Ordering success,
+    Ordering fail,
+)
+```
+
+Writes `desired` if the value is `expected`. `success` is the order if it was written, `fail` if not; `fail` cannot be
+`Release` or `AcqRel`, nor stronger than `success`.
+
+### `Exchange` {#atomic-Exchange}
+
+```oof,item
+@copy
+pub struct Exchange[T: int](pub T previous, pub u1 exchanged)
+```
+
+The result of `compare_exchange`: the previous value, and whether `desired` was written.
+
+### `fetch_add`, `fetch_sub`, … {#atomic-fetch_add}
+
+```oof,item
+pub unsafe T fetch_add[T: int](#mut T p, T v, Ordering order)
+pub unsafe T fetch_sub[T: int](#mut T p, T v, Ordering order)
+pub unsafe T fetch_and[T: int](#mut T p, T v, Ordering order)
+pub unsafe T fetch_or[T: int](#mut T p, T v, Ordering order)
+pub unsafe T fetch_xor[T: int](#mut T p, T v, Ordering order)
+pub unsafe T fetch_min[T: int](#mut T p, T v, Ordering order)
+pub unsafe T fetch_max[T: int](#mut T p, T v, Ordering order)
+```
+
+Combine the value with `v`, write the result and return the previous value. Additions and subtractions wrap around.
+
+### `fence` {#atomic-fence}
+
+```oof,item
+pub u0 fence(Ordering order)
+```
+
+Orders the memory accesses before and after it without accessing memory itself. Does not accept `Relaxed`.
+
+## cix.volatile
+
+Memory accesses that the compiler never removes, combines or reorders with each other. They are needed for the registers
+of devices, where every access has an effect. The pointer must be valid and aligned.
+
+### `read`, `write` {#volatile-read}
+
+```oof,item
+pub unsafe T read[T: int](#T p)
+pub unsafe u0 write[T: int](#mut T p, T v)
+```
+
+Read from and write to `p`.
+
+## cix.hint
+
+### `expect` {#hint-expect}
+
+```oof,item
+pub u1 expect(u1 value, u1 expected)
+```
+
+Returns `value` and tells the compiler that it is probably `expected`, so that this case can be made faster.
+
+### `black_box` {#hint-black_box}
+
+```oof,item
+pub T black_box[T: num](T x)
+```
+
+Returns `x` in a way the compiler cannot see through. In measurements, this keeps a computation from being removed because
+its result is not used.
+
+### `spin_loop` {#hint-spin_loop}
+
+```oof,item
+pub u0 spin_loop()
+```
+
+Tells the processor that the thread waits in a loop.
+
+### `prefetch` {#hint-prefetch}
+
+```oof,item
+pub u0 prefetch(#u8 p)
+```
+
+Asks the processor to load the memory at `p` into its cache. `p` need not be valid.
+
+### `trap` {#hint-trap}
+
+```oof,item
+pub never trap()
+```
+
+Ends the program at once and abnormally, without a message and without destructors.
+
+### `debug_trap` {#hint-debug_trap}
+
+```oof,item
+pub u0 debug_trap()
+```
+
+Stops the program in a debugger, which can let it continue.
+
+### `unreachable` {#hint-unreachable}
+
+```oof,item
+pub unsafe never unreachable()
+```
+
+Promises the compiler that this place is never reached; if it is, anything can happen. The expression
+[`unreachable`](../../language-reference/book/expr/control-flow.html#unreachable) of the language is the safe
+alternative: the compiler proves or checks it.

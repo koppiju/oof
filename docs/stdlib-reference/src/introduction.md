@@ -1,111 +1,102 @@
 # Introduction
 
-This book is the reference of *liboof*, the library that comes with the oof compiler: the standard library `std`,
-the system abstraction layer `sal` and the compiler intrinsics `cix`. Each module page lists every public item
-with its exact declaration, says what it does, how it fails and what it takes ownership of, and shows an example.
-The examples are complete programs; the test suite of the compiler builds and runs every one of them and compares
-their output with the output shown here.
+This book describes the library that comes with the oof compiler. It is for looking things up: every page begins with
+what a module is for and a small program that uses it, followed by an entry for each function and type.
 
-The language itself is described in the [language reference](../../language-reference/book/introduction.html),
-the compiler program `oofc` in the [compiler reference](../../compiler-reference/book/introduction.html), the build
-tool `poof` in the [poof reference](../../poof-reference/book/introduction.html).
-
-## The layers
-
-liboof is organized in three layers. Each layer builds only on the layers below it, and the compiler enforces
-this for the library's own modules.
-
-| Layer | Path root | Contents | Builds on |
-|---|---|---|---|
-| standard library | `std` | portable, safe modules written once for every target: text, numbers, collections, files, processes, time, ... | `sal`, `cix` |
-| system abstraction layer | `sal` | the small interface to the operating system: console, files, environment, clocks, processes, heap, threads. One *port* implements it per target. | `cix`, the C library |
-| compiler intrinsics | `cix` | machine-level operations the compiler implements itself: bit counting, overflow-aware arithmetic, math functions, atomics, volatile accesses, hints | nothing |
-
-`std` reaches the operating system only through `sal`; it contains no foreign function declarations apart from
-calls into the compiler's own runtime. Programs normally import only `std` modules; larger libraries such as a
-terminal user interface are dependencies from the repository `oof-cc-estd` (`poof add
-git@github.com:koppiju/oof-cc-estd.git//tui`, then `use dep.tui`). `sal` and `cix` are open to
-programs too, because drivers, allocators and other low-level code need them; see [Lower layers](cix.md).
+If you are new to oof, start with the [language reference](../../language-reference/book/introduction.html). The compiler
+`oofc` is described in the [compiler reference](../../compiler-reference/book/introduction.html), and the build tool
+`poof` in the [poof reference](../../poof-reference/book/introduction.html).
 
 ## Using the library
 
-The library is embedded in the compiler: an installed `oofc` needs no other files. A module is imported with
-`use`, and its items are then named through the last component of its path:
+The library is part of the compiler; there is nothing to install. A module is imported with `use`, and its functions are
+then called through the last part of its name:
 
 ```oof
 use std.io
 use std.time::{ Duration }
-use std.time
 
 u8 main() {
     io::println("waiting")
     Duration::from_millis(10).sleep()
-    io::println(f"done: {time::unix_secs() > 0}")
+    io::println("done")
     0
 }
 ```
 
 ```text
 waiting
-done: true
+done
 ```
 
-A few names need no import at all: those of the [prelude](prelude.md) (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`,
-`replace`, `swap`, ...).
+`use std.time::{ Duration }` imports a single type, which is then used without the module name.
 
-Wherever an operation has a natural subject, it is a method of the subject's type, so typing `.` after a value
-shows what can be done with it: `p.read_dir()` for a path, `s.trim()` for text, `a.sort()` for an array,
-`x.try_add(y)` for a number, `d.as_millis()` for a duration. Functions that make a value of a type are its
-associated functions: `File::open(p)`, `u32::parse("42")`. The methods, functions and constants of the built-in
-types (`u32::MAX`) are declared by modules of the standard library, which the prelude loads into every program, so
-they need no `use` ([Built-in types](builtin-types.md)). Module-level functions remain for entry points without a
-subject: `env::args`, `process::exit`, `io::println`.
+Some things need no `use`:
 
-Build and run a program with the compiler:
+- the items of the [prelude](prelude.md), such as `Clone`, `Eq` and `swap`,
+- the methods and constants of the [built-in types](builtin-types.md): `"a,b".split(',')`, `u32::MAX`.
 
-```sh
-oofc build hello.oof -o hello     # compile to an executable
-./hello
-oofc check hello.oof --report     # check only, and print the instrumentation report
+Most operations are methods of the value they work on, so typing `.` after a value in an
+[editor](../../compiler-reference/book/editors.html) shows what it can do. Functions that create a value belong to its
+type: `File::open("notes.txt")`, `u32::parse("42")`.
+
+## Which module for what
+
+| Task | Module |
+|---|---|
+| print and read input | [std.io](io.md) |
+| numbers: limits, conversion from text, overflow | [std.num](num.md) |
+| mathematics | [std.math](math.md) |
+| text | [std.str](str.md), [std.string](string.md) |
+| sort and search arrays | [std.slice](slice.md) |
+| maps, sets and queues | [std.collections](collections.md) |
+| files and directories | [std.fs](fs.md) |
+| command-line arguments, environment variables | [std.env](env.md) |
+| start other programs | [std.process](process.md) |
+| network | [std.net](net.md) |
+| time | [std.time](time.md) |
+| random numbers | [std.random](random.md) |
+| threads | [std.thread](thread.md), [std.atomic](atomic.md) |
+
+## How to read an entry
+
+An entry begins with the declaration as it is in the source of the library:
+
+```oof,item
+pub Duration .plus(Duration other)
 ```
 
-or, in a project with a `poof.toml`, with [`poof run`](../../poof-reference/book/commands.html). Only the library functions a program actually uses are
-compiled into it: a program that never reads its command-line arguments, for example, gets a C `main` without
-parameters.
+The type comes before the name: this function returns a `Duration`. The dot before the name marks a method, called as
+`d.plus(other)`. A method written `mut.name()` changes its receiver, which must therefore be mutable. A function of a type
+without a dot is called through the type: `Duration::from_secs(2)`. `!E` after the parameters means that the function can
+fail with an error of the type `E`, see [error handling](../../language-reference/book/errors.html).
 
-## Static by construction
+For a type with private fields, only the name is shown. Attributes such as `@nopanic`, which promises that a function never
+panics, are explained under [capabilities](../../language-reference/book/items/capabilities.html).
 
-Hybrid borrow checking lets a program use memory freely and inserts a runtime check wherever the compiler cannot
-prove an access safe, reporting every such check. The library holds itself to the strictest standard: **liboof
-contains no runtime check at all**. Using it adds no entry to a program's
-[instrumentation report](../../language-reference/book/hbc/report.html), so a program whose own code is free of
-checks stays free of them.
+**Functions in two forms.** Many operations can fail but rarely do, such as reading from an open file. They exist twice:
+the plain function panics if there is an error, and the one whose name starts with `try_` returns the error. Operations
+that often fail, such as opening a file, always return the error.
 
-Concretely, no library function contains
+Every program on these pages is complete. The tests of the compiler run each of them and compare the output with the one
+shown.
 
-- a memory-safety check of hybrid borrow checking (lifetime, ownership, relocation or access check), a `lock` or an
-  `assume`,
-- integer arithmetic that could overflow or divide by zero (the library uses the wrapping and saturating
-  operators, the functions of [`cix.arith`](cix.md#cixarith) and explicit guards instead),
-- an index or a slice the compiler cannot prove in range, or a failed unwrap.
+## No hidden checks
 
-Where an interface could not be proven statically, its shape was changed instead: the caller passes the buffer,
-or a function returns a copy rather than a link. A library function may still count a link it creates, but only
-when a check in the program's own code needs that count.
+The oof compiler proves that a program uses memory safely, and where it cannot, it inserts a check that runs with the
+program; the [report](../../language-reference/book/hbc/report.html) lists them all. The library itself contains none of
+these checks, and the tests of the compiler make sure that this stays true. Checks in the report are always about your
+own code.
 
-The test suite of the compiler checks this: it compiles programs that use every module (`tests/liboof.rs`) with the
-full report (`--report=all`) and fails if a report entry or an operation that may panic lies in library code. It
-also fails if the library has a warning. The functions that never wait, panic or allocate are declared with the
-[capability attributes](../../language-reference/book/items/capabilities.html) `@nowait`, `@nopanic` and
-`@noalloc`, which the compiler checks like those of a program, so code with capabilities can call them.
+## The three layers
 
-## Platforms
+The library consists of three parts, each built on the ones after it:
 
-The `sal` root resolves to the *port* of the target. One port exists so far, `posix`, built on the C library. It
-supports **Linux** and **macOS** (and in principle other Unix systems with a POSIX C library), and it is selected
-automatically for every hosted target; there is no option to choose another one yet. Where Linux and macOS differ
-(the location of `errno`, the values of the `O_*` constants, the layouts of `struct stat` and `struct dirent`, the
-futex call), the port uses small C helpers that the compiler builds into the programs that need them.
+- `std`, the standard library: portable modules for programs. Most programs use nothing else.
+- [`sal`](sal.md), the *system abstraction layer*: the small set of functions through which `std` reaches the operating
+  system.
+- [`cix`](cix.md), the *compiler intrinsics*: operations that correspond to single machine instructions.
 
-Ports for bare metal, WASI and Windows are planned, as are the modules `std.utf` (Unicode), `std.net`,
-`std.thread`, `std.sync`, `std.alloc` and fixed-capacity collections.
+`sal` and `cix` are open to all programs, but only low-level code such as a memory allocator needs them.
+
+The library supports Linux and macOS.
