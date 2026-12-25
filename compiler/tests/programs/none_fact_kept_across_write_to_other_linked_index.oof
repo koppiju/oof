@@ -1,0 +1,15 @@
+//@ run
+//@ report: 0 checks
+// A write through a link to one index variable leaves what is known about `a[i]`, which is found with another.
+use std.io
+u8 main() {
+    mut [?*mut u64; 2] a = [none, none]
+    i := 1usize
+    mut j := 0usize
+    jl := &mut j
+    a[i] = none
+    *jl = 1
+    a[i] = some(new 5u64)
+    io::println(f"{a[1]?!} {j}")
+    0
+}

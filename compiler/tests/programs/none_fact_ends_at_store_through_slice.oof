@@ -1,0 +1,22 @@
+//@ panic: runtime check L0004 in main failed: the object is destroyed or relocated while links to it still exist
+// An element of a slice lies behind the slice's pointer: the store `s[0] = some(o)` fills `a[0]`, so the second
+// `a[0] = none` destroys the node while the stashed link still points to it. What is known about `a[0]` (it was
+// `none`) ends at the store.
+use std.io
+struct Node(u64 v, [u64] xs)
+struct Holder(?&Node l)
+
+u0 stash(&mut Holder h, &Node n) { h.l = some(n) }
+
+u8 main() {
+    h := new Holder(none)
+    mut [?*mut Node; 2] a = [none, none]
+    []mut ?*mut Node s = a[..]
+    o := new Node(7, [1, 2, 3])
+    stash(&mut *h, &*o)
+    a[0] = none
+    s[0] = some(o)
+    a[0] = none
+    if some(k) = h.l { io::println(f"{k.v} {k.xs[0]}") }
+    0
+}

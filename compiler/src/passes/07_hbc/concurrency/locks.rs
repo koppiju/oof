@@ -463,8 +463,10 @@ mod shape {
             })
     }
 
-    /// Whether the place lies in the frame storage of a local other than the link binding `link`.
+    /// Whether the place lies in the frame storage of a local other than the link binding `link`. (An element of a
+    /// slice or growable array is named without a dereference too, but with a bounds check before it, which ends the
+    /// shape.)
     fn local_place(p: &Place, link: Local) -> bool {
-        p.global.is_none() && !p.has_deref() && !p.uses_local(link)
+        p.global.is_none() && !p.has_explicit_deref() && !p.uses_local(link)
     }
 }

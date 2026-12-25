@@ -1,0 +1,20 @@
+//@ panic: runtime check L0004 in main failed: the object is destroyed or relocated while links to it still exist
+// The store through the slice fills a field of an element (`s[0].n`), which `a[0].n` names as well.
+use std.io
+struct Node(u64 v, [u64] xs)
+struct Holder(?&Node l)
+
+u0 stash(&mut Holder h, &Node n) { h.l = some(n) }
+struct Cell(?*mut Node n, u64 k)
+u8 main() {
+    h := new Holder(none)
+    mut [Cell; 2] a = [Cell(none, 1), Cell(none, 2)]
+    []mut Cell s = a[..]
+    o := new Node(7, [1, 2, 3])
+    stash(&mut *h, &*o)
+    a[0].n = none
+    s[0].n = some(o)
+    a[0].n = none
+    if some(k) = h.l { io::println(f"{k.v} {k.xs[0]}") }
+    0
+}

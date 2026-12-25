@@ -550,7 +550,7 @@ impl<'a> Walker<'a> {
     /// local that stores nothing but links (and plain data), all of them in slots.
     fn released_slots(&self, place: &Place) -> Option<Vec<Slot>> {
         let ty = self.slots.ty(place)?;
-        let in_local = place.global.is_none() && !self.rel().tcx.explicit_derefs(&self.body().locals, place).has_deref();
+        let in_local = place.global.is_none() && !self.rel().tcx.through_pointer(&self.body().locals, place);
         let plain = in_local && self.rel().tcx.destroys_only_links(ty);
         let counted = !place.whole_local().is_some_and(|l| self.body().uncounted_links.contains(&l));
         if !plain || !counted {
@@ -569,7 +569,7 @@ impl<'a> Walker<'a> {
         match self.slots.ty(place) {
             // a value in a local: the slots in the heap storage it owns, which the objects that other locals own
             // are no part of
-            Some(ty) if !normalized.has_deref() => {
+            Some(ty) if !normalized.has_explicit_deref() => {
                 if self.rel().has_owners(ty) {
                     let freed = self.rel().heap_roots_of_value(ty);
                     let owned = self.state.owned.clone();

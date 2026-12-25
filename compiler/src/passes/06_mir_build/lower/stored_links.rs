@@ -291,7 +291,7 @@ impl Flow<'_, '_, '_> {
         if !self.prog.carries_links(ty) {
             return;
         }
-        if dest.global.is_some() || dest.has_deref() {
+        if dest.global.is_some() || dest.has_explicit_deref() {
             return self.store(labels);
         }
         if dest.local == RETURN_PLACE {

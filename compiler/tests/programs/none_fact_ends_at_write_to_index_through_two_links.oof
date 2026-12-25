@@ -1,0 +1,21 @@
+//@ panic: runtime check L0004 in main failed: the object is destroyed or relocated while links to it still exist
+// As none_fact_ends_at_write_to_linked_index.oof, with the index written through a link to its link.
+use std.io
+struct Node(u64 v, [u64] xs)
+struct Holder(?&Node l)
+u0 stash(&mut Holder h, &Node n) { h.l = some(n) }
+u8 main() {
+    h := new Holder(none)
+    mut [?*mut Node; 2] a = [none, none]
+    o := new Node(7, [1, 2, 3])
+    stash(&mut *h, &*o)
+    a[1] = some(o)
+    mut i := 0usize
+    mut il := &mut i
+    ill := &mut il
+    a[i] = none
+    **ill = 1
+    a[i] = none
+    if some(k) = h.l { io::println(f"{k.v} {k.xs[0]}") }
+    0
+}

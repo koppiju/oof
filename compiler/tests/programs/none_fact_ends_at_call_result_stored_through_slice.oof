@@ -1,0 +1,20 @@
+//@ panic: runtime check L0004 in main failed: the object is destroyed or relocated while links to it still exist
+// The result of a call is stored through the slice: the destination of the call lies behind the slice's pointer.
+use std.io
+struct Node(u64 v, [u64] xs)
+struct Holder(?&Node l)
+
+u0 stash(&mut Holder h, &Node n) { h.l = some(n) }
+?*mut Node hand(*mut Node o) { some(o) }
+u8 main() {
+    h := new Holder(none)
+    mut [?*mut Node; 2] a = [none, none]
+    []mut ?*mut Node s = a[..]
+    o := new Node(7, [1, 2, 3])
+    stash(&mut *h, &*o)
+    a[0] = none
+    s[0] = hand(o)
+    a[0] = none
+    if some(k) = h.l { io::println(f"{k.v} {k.xs[0]}") }
+    0
+}

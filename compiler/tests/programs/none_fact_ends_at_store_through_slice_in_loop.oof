@@ -1,0 +1,23 @@
+//@ panic: runtime check L0004 in main failed: the object is destroyed or relocated while links to it still exist
+// As none_fact_ends_at_store_through_slice.oof, in a loop over the elements.
+use std.io
+struct Node(u64 v, [u64] xs)
+struct Holder(?&Node l)
+
+u0 stash(&mut Holder h, &Node n) { h.l = some(n) }
+u8 main() {
+    h := new Holder(none)
+    mut [?*mut Node; 2] a = [none, none]
+    []mut ?*mut Node s = a[..]
+    mut usize i = 0
+    while i < 2 {
+        o := new Node(7 + i as u64, [1, 2, 3])
+        stash(&mut *h, &*o)
+        a[i] = none
+        s[i] = some(o)
+        a[i] = none
+        i += 1
+    }
+    if some(k) = h.l { io::println(f"{k.v} {k.xs[0]}") }
+    0
+}

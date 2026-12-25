@@ -161,7 +161,7 @@ impl<'a> Slots<'a> {
 
     /// Whether the slot is reached through memory.
     pub fn in_memory(slot: &Slot) -> bool {
-        slot.has_deref()
+        slot.has_explicit_deref()
     }
 
     /// Whether some link, slice or raw pointer of the body points into the local.
@@ -226,7 +226,7 @@ impl<'a> Slots<'a> {
                     t == ty || self.rel.inline_in(t, ty)
                 })
         };
-        match (place.has_deref(), Self::in_memory(slot)) {
+        match (place.has_explicit_deref(), Self::in_memory(slot)) {
             (false, false) => place.global.is_none() && place.may_overlap(slot),
             (true, false) => reaches(place, slot.local),
             (false, true) => place.global.is_some() || reaches(slot, place.local),
@@ -274,12 +274,12 @@ impl<'a> Slots<'a> {
     pub fn changed_by_write(&self, dest: &Place) -> impl Fn(&Slot) -> bool + '_ {
         let written = self.normal(dest);
         let stored = self.stored(self.ty(dest));
-        let direct = written.global.is_none() && !written.has_deref();
+        let direct = written.global.is_none() && !written.has_explicit_deref();
         // the write may change storage that other places name too
         let in_memory = !direct || self.addressed.contains(&written.local);
         // a write to a global, through a raw pointer or to a place of unknown shape may hit anything exposed
         let wild = written.global.is_some()
-            || (written.has_deref() && (self.object(&written).is_none() || self.through_raw(&written)));
+            || (written.has_explicit_deref() && (self.object(&written).is_none() || self.through_raw(&written)));
         move |slot: &Slot| {
             // the slot lies in the written local, or is found through it
             let found_through = direct
@@ -314,7 +314,7 @@ impl<'a> Slots<'a> {
 /// never assigns. The address of such a place does not depend on anything the body can change, so every
 /// execution of the assignment stores the same pointer.
 fn fixed_pointers(rel: &TypeRel, body: &Body, addressed: &FxHashSet<Local>) -> FxHashMap<Local, Place> {
-    let in_local = |place: &Place| place.global.is_none() && !rel.tcx.explicit_derefs(&body.locals, place).has_deref();
+    let in_local = |place: &Place| place.global.is_none() && !rel.tcx.through_pointer(&body.locals, place);
     // the locals whose value changes other than by one assignment of a link to a place
     let mut varying: FxHashSet<Local> = addressed.clone();
     let mut links: FxHashMap<Local, Vec<&Place>> = FxHashMap::default();
@@ -364,7 +364,7 @@ fn fixed_pointers(rel: &TypeRel, body: &Body, addressed: &FxHashSet<Local>) -> F
 /// stored into a whole local.
 fn pointers_into_locals(rel: &TypeRel, body: &Body) -> Vec<(Option<Local>, Local)> {
     // a pointer to a place behind another pointer does not point into the local holding that pointer
-    let in_local = |place: &Place| place.global.is_none() && !rel.tcx.explicit_derefs(&body.locals, place).has_deref();
+    let in_local = |place: &Place| place.global.is_none() && !rel.tcx.through_pointer(&body.locals, place);
     let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
     statements
         .filter_map(|st| match &st.kind {

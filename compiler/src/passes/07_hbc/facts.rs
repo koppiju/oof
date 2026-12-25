@@ -280,7 +280,7 @@ fn targets_at_returns(returns: &[AtReturn]) -> Vec<(Option<bool>, Place)> {
 fn fixed_links(rel: &TypeRel, body: &Body, aliasing: &Aliasing) -> FxHashSet<Local> {
     let mut assigned: FxHashSet<Local> = FxHashSet::default();
     let mut assign = |p: &Place| {
-        if p.global.is_none() && !rel.tcx.explicit_derefs(&body.locals, p).has_deref() {
+        if p.global.is_none() && !rel.tcx.through_pointer(&body.locals, p) {
             assigned.insert(p.local);
         }
     };
@@ -313,11 +313,6 @@ fn fact_of(op: &RtOp) -> Option<Fact> {
         }
         _ => None,
     }
-}
-
-/// Whether the fact `Unviewed(q)` covers an access to `p`: the same place, or places in the same frame root.
-fn same_root(q: &Place, p: &Place) -> bool {
-    q == p || (q.local == p.local && !q.has_deref() && !p.has_deref() && p.global.is_none())
 }
 
 /// How many times the in-state of a block may change by an entailment join ([`join_entailed`]) before its joins fall
@@ -376,16 +371,6 @@ fn is_unlinked(f: &Fact) -> bool {
     matches!(f, Fact::Unlinked(_))
 }
 
-/// Whether a write through a link may change what the fact says: the value of a place (also of a local a link
-/// points into), or the root a place reached through a link lies in (the link may be overwritten).
-fn about_values(f: &Fact) -> bool {
-    match f {
-        Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) | Fact::Same(..) => true,
-        Fact::Unviewed(p) => p.has_deref(),
-        Fact::Unlinked(_) | Fact::Unlocked | Fact::Fresh(_) | Fact::Clean => false,
-    }
-}
-
 /// The facts an unknown callee or destructor may invalidate: all but `Unlocked` (a callee releases the locks it
 /// acquires).
 fn not_unlocked(f: &Fact) -> bool {
@@ -419,6 +404,33 @@ struct Facts<'r> {
 }
 
 impl Facts<'_> {
+    /// Whether the place lies behind a pointer (an explicit dereference, or an element of a slice or growable
+    /// array): a write to it may reach places of other locals, and it lies in another root than its local.
+    fn through_pointer(&self, p: &Place) -> bool {
+        self.rel.tcx.through_pointer(&self.body.locals, p)
+    }
+
+    /// Whether the fact `Unviewed(q)` covers an access to `p`: the same place, or places in the same frame root.
+    fn same_root(&self, q: &Place, p: &Place) -> bool {
+        q == p || (q.local == p.local && p.global.is_none() && !self.through_pointer(q) && !self.through_pointer(p))
+    }
+
+    /// Whether a write through a link may change what the fact says: the value of a place (also of a local a link
+    /// points into), or the root a place reached through a pointer lies in (the pointer may be overwritten).
+    fn about_values(&self, f: &Fact) -> bool {
+        match f {
+            Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) | Fact::Same(..) => true,
+            Fact::Unviewed(p) => self.through_pointer(p),
+            Fact::Unlinked(_) | Fact::Unlocked | Fact::Fresh(_) | Fact::Clean => false,
+        }
+    }
+
+    /// Whether a write to (or a move out of) `dest` may reach places of other locals: it goes through a pointer or
+    /// into a global.
+    fn writes_memory(&self, dest: &Place) -> bool {
+        dest.global.is_some() || self.through_pointer(dest)
+    }
+
     /// The checks of the body proven by facts, and what the body returns.
     fn run(&self) -> (Vec<InstrId>, Option<Returned>) {
         let joins = std::cell::RefCell::new(vec![0usize; self.body.blocks.len()]);
@@ -438,7 +450,7 @@ impl Facts<'_> {
             let Some(mut s) = s else { continue };
             let bb = &self.body.blocks[b];
             for st in &bb.statements {
-                out.extend(discharged(&s, &st.kind));
+                out.extend(self.discharged(&s, &st.kind));
                 self.statement(&mut s, &st.kind);
             }
             if let TerminatorKind::Call {
@@ -464,6 +476,33 @@ impl Facts<'_> {
             returned.targets = targets_at_returns(&at_returns);
         }
         (out, returned)
+    }
+
+    /// The checks the statement performs that the facts `s` prove.
+    fn discharged(&self, s: &State, st: &StatementKind) -> Vec<InstrId> {
+        let holds = |f: &Fact| s.contains(&(None, f.clone()));
+        // destroying an optional that is `none` destroys nothing (D132)
+        let unlinked = |p: &Place| holds(&Fact::Unlinked(p.clone())) || holds(&Fact::IsNone(p.clone()));
+        // the check of a group also inspects the root containing each place, which `unlinked` of a part of a root does
+        // not cover (D159)
+        let destroyable = |p: &Place| holds(&Fact::IsNone(p.clone())) || (p.is_whole_root() && unlinked(p));
+        match st {
+            StatementKind::DestroyGroup { places, check: Some(id), .. } if places.iter().all(destroyable) => vec![*id],
+            StatementKind::Rt(op) => {
+                let proven = match &op.kind {
+                    RtOpKind::CheckUnlinked { place } => unlinked(place),
+                    RtOpKind::CheckBufferUnlinked { buffer } => holds(&Fact::Unlinked(buffer.clone())),
+                    // a thread that holds no lock may take any lock
+                    RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => holds(&Fact::Unlocked),
+                    RtOpKind::CheckAccess { place, .. } => {
+                        s.iter().any(|(c, f)| c.is_none() && matches!(f, Fact::Unviewed(q) if self.same_root(q, place)))
+                    }
+                    _ => false,
+                };
+                if proven { vec![op.id] } else { vec![] }
+            }
+            _ => vec![],
+        }
     }
 
     /// What the facts `s` at a return say about the targets of the fixed link parameters: the places in them
@@ -497,7 +536,7 @@ impl Facts<'_> {
                 }
                 let constructed = constructed_facts(s, dest, rv);
                 let linked = link_creation(rv);
-                let through_links = dest.has_deref() || dest.global.is_some();
+                let through_links = self.writes_memory(dest);
                 if linked.is_some() || through_links {
                     kill(s, is_unlinked);
                 }
@@ -516,7 +555,7 @@ impl Facts<'_> {
                 self.disturbed(s, st);
             }
             StatementKind::SetNone(p) => {
-                self.write(s, p, p.has_deref());
+                self.write(s, p, self.writes_memory(p));
                 if p.global.is_none() {
                     s.insert((None, Fact::IsNone(p.clone())));
                 }
@@ -626,10 +665,14 @@ impl Facts<'_> {
         let partial = dest.whole_local().is_none();
         let linked_local = dest.global.is_none() && self.aliasing.slot_linked(dest.local);
         let written = self.writes.map(|_| writes::written(self.rel, self.body, &self.aliasing, dest));
+        // whether the write may change the variable a fact is conditional on
+        let changes = |x: Local| {
+            (dest.global.is_none() && x == dest.local) || (through_links && self.aliasing.slot_linked(x))
+        };
         s.retain(|(c, f)| {
-            let conditional = dest.global.is_none() && c.is_some_and(|(x, _)| x == dest.local);
+            let conditional = c.is_some_and(|(x, _)| changes(x));
             let in_local = dest.global.is_none() && f.uses_local(dest.local);
-            let elsewhere = about_values(f) && (through_links || (linked_local && self.behind_link(f)));
+            let elsewhere = self.about_values(f) && (through_links || (linked_local && self.behind_link(f)));
             if !in_local && !elsewhere && !conditional {
                 return true;
             }
@@ -722,7 +765,7 @@ impl Facts<'_> {
         for a in args {
             self.read(s, a);
         }
-        self.write(s, destination, destination.has_deref() || destination.global.is_some());
+        self.write(s, destination, self.writes_memory(destination));
         // a call is a sync point: every invariant holds when it returns (unless the callee is executed as a part
         // of its callers, which restore what it leaves broken later)
         kill(s, |f| *f == Fact::Clean);
@@ -762,7 +805,7 @@ impl Facts<'_> {
     ) -> Vec<(Option<Cond>, Fact)> {
         let writes = self.call_writes(callee);
         let stable = |p: &Place| match self.aliasing.seat(p) {
-            Some(Seat::Root(_)) => !(p.has_deref() && self.aliasing.slot_linked(p.local)),
+            Some(Seat::Root(_)) => !(self.through_pointer(p) && self.aliasing.slot_linked(p.local)),
             // found through links: the callee writes neither the place nor a pointer on the way to it
             Some(Seat::Memory(_)) => writes.is_some_and(|w| self.aliasing.kept(p, w.linked.iter(), w.owned.iter())),
             None => false,
@@ -971,33 +1014,6 @@ fn none_places(s: &State, p: &Place) -> Vec<Place> {
         }
     }
     out
-}
-
-/// The checks the statement performs that the facts `s` prove.
-fn discharged(s: &State, st: &StatementKind) -> Vec<InstrId> {
-    let holds = |f: &Fact| s.contains(&(None, f.clone()));
-    // destroying an optional that is `none` destroys nothing (D132)
-    let unlinked = |p: &Place| holds(&Fact::Unlinked(p.clone())) || holds(&Fact::IsNone(p.clone()));
-    // the check of a group also inspects the root containing each place, which `unlinked` of a part of a root does
-    // not cover (D159)
-    let destroyable = |p: &Place| holds(&Fact::IsNone(p.clone())) || (p.is_whole_root() && unlinked(p));
-    match st {
-        StatementKind::DestroyGroup { places, check: Some(id), .. } if places.iter().all(destroyable) => vec![*id],
-        StatementKind::Rt(op) => {
-            let proven = match &op.kind {
-                RtOpKind::CheckUnlinked { place } => unlinked(place),
-                RtOpKind::CheckBufferUnlinked { buffer } => holds(&Fact::Unlinked(buffer.clone())),
-                // a thread that holds no lock may take any lock
-                RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => holds(&Fact::Unlocked),
-                RtOpKind::CheckAccess { place, .. } => {
-                    s.iter().any(|(c, f)| c.is_none() && matches!(f, Fact::Unviewed(q) if same_root(q, place)))
-                }
-                _ => false,
-            };
-            if proven { vec![op.id] } else { vec![] }
-        }
-        _ => vec![],
-    }
 }
 
 /// The effect of a runtime operation: retains, view registrations and lock acquisitions kill facts; a check that

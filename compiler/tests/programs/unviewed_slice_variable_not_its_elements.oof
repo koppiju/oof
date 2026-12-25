@@ -1,0 +1,16 @@
+//@ panic: runtime check A0003 in main failed: access conflicts with a held view
+// `unviewed(s)` of a slice variable tests the variable's own storage, not the elements it points to: the write to
+// `s[0]` under the shared view of the `lock` block keeps its access check.
+use std.io
+
+u8 main() {
+    mut a := [1u64, 2]
+    []mut u64 s = a[..]
+    lock a[0] as x {
+        if unviewed(s) {
+            s[0] = 9
+            io::println(f"wrote under a shared view: {x}")
+        }
+    }
+    0
+}

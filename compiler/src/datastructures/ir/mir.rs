@@ -287,7 +287,7 @@ impl Body {
                 StatementKind::Assign(
                     _,
                     rv @ (Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. }),
-                ) if place.global.is_none() && !place.has_deref() && taken(rv) =>
+                ) if place.global.is_none() && !place.has_explicit_deref() && taken(rv) =>
                 {
                     Some(place.local)
                 }
@@ -428,14 +428,28 @@ impl Place {
             && self.projection.iter().zip(&other.projection).all(|(x, y)| same(x, y))
     }
 
-    /// whether the place goes through a link, owner or raw pointer
-    pub fn has_deref(&self) -> bool {
+    /// Whether the path of the place names a dereference. It does not see the implicit ones: an element of a slice
+    /// or growable array (`s[i]`) lies behind the sequence's pointer without a `Deref`. Whether a place lies behind
+    /// a pointer is a question of types: `TyCx::through_pointer`. Places that `TyCx::explicit_derefs` made are
+    /// asked here.
+    pub fn has_explicit_deref(&self) -> bool {
         self.projection.iter().any(|p| matches!(p, Projection::Deref))
+    }
+
+    /// The locals whose values decide which storage the place names: the one it starts at (unless it is a global's)
+    /// and those it indexes with. What is known about a place holds only as long as none of them changes, through a
+    /// statement that names it or through a link to it.
+    pub fn locals(&self) -> impl Iterator<Item = Local> + '_ {
+        let indices = self.projection.iter().filter_map(|p| match p {
+            Projection::Index(l) => Some(*l),
+            _ => None,
+        });
+        self.global.is_none().then_some(self.local).into_iter().chain(indices)
     }
 
     /// Whether the place depends on the value of the local `l`: it lies in `l`, or indexes with `l`.
     pub fn uses_local(&self, l: Local) -> bool {
-        (self.global.is_none() && self.local == l) || self.projection.contains(&Projection::Index(l))
+        self.locals().any(|x| x == l)
     }
 
     /// Whether the place is a whole storage root: a whole local or global, or the whole target of an owner, link or
@@ -455,7 +469,9 @@ impl Place {
 pub enum Projection {
     /// field by index
     Field(u32),
-    /// array/slice/buffer element; the index is a local of type `usize`
+    /// array/slice/buffer element; the index is a local of type `usize`. In the places of a body it is a temporary
+    /// that nothing links to; an analysis that renames indices (to a variable with the same value) has to look at
+    /// all locals of a place ([`Place::locals`])
     Index(Local),
     /// array element with a constant index
     ConstIndex(u64),

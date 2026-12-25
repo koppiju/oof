@@ -170,7 +170,7 @@ fn statement_keeps_rules(kind: &StatementKind, holders: &HashMap<Local, Vec<Loca
         StatementKind::Assign(dest, _) if dest.whole_local() == Some(h) => true,
         // linked to by a closed holder
         StatementKind::Assign(dest, Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. })
-            if place.local == h && place.global.is_none() && !place.has_deref() =>
+            if place.local == h && place.global.is_none() && !place.has_explicit_deref() =>
         {
             dest.whole_local().is_some_and(|d| holders.contains_key(&d))
         }

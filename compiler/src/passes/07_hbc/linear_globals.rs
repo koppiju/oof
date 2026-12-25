@@ -304,7 +304,7 @@ impl Obligations<'_> {
         if p.global.is_none() {
             out.extend(self.links.get(&p.local).into_iter().flatten().copied());
         }
-        if p.has_deref() {
+        if p.has_explicit_deref() {
             out.extend(self.escaping_globals());
         }
         out
@@ -324,7 +324,7 @@ impl Obligations<'_> {
             StatementKind::Assign(p, _) | StatementKind::SetNone(p) | StatementKind::Drop(p) => Some(p),
             _ => None,
         };
-        for g in written.filter(|p| p.has_deref()).map(|p| self.reached_through_links(p)).unwrap_or_default() {
+        for g in written.filter(|p| p.has_explicit_deref()).map(|p| self.reached_through_links(p)).unwrap_or_default() {
             s.refill(g, span, false);
         }
         match st {
@@ -362,7 +362,7 @@ impl Obligations<'_> {
             }),
             _ => None,
         };
-        if dest_global.is_some() || dest.has_deref() {
+        if dest_global.is_some() || dest.has_explicit_deref() {
             if let Some(g) = dest_global {
                 s.refill(g, span, false);
             }

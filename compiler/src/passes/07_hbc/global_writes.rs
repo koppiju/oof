@@ -315,7 +315,7 @@ fn escaping(body: &Body, links: &HashMap<Local, BTreeSet<DefId>>) -> BTreeSet<De
     for bb in &body.blocks {
         for st in &bb.statements {
             if let StatementKind::Assign(dest, rv) = &st.kind
-                && (dest.global.is_some() || dest.has_deref() || dest.local == RETURN_PLACE)
+                && (dest.global.is_some() || dest.has_explicit_deref() || dest.local == RETURN_PLACE)
             {
                 out.extend(read_locals(rv).iter().flat_map(|l| links.get(l).cloned().unwrap_or_default()));
             }

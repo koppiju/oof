@@ -214,7 +214,8 @@ fn view_conflicts(
             let StatementKind::Rt(op) = &st.kind else { continue };
             let RtOpKind::CheckAccess { place, write, .. } = &op.kind else { continue };
             // a test (`unviewed`) is false there, not an error
-            if place.global.is_some() || place.has_deref() || infeasible.contains(&op.id) || op.test.is_some() {
+            let elsewhere = place.global.is_some() || rel.tcx.through_pointer(&body.locals, place);
+            if elsewhere || infeasible.contains(&op.id) || op.test.is_some() {
                 continue;
             }
             let Some(exclusive) = s.get(place.local) else { continue };

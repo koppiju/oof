@@ -33,7 +33,7 @@ pub(crate) struct Owned {
 
 /// Whether the place is the local `l` or a part of its frame storage (not a place behind a pointer stored in it).
 fn in_frame(slots: &Slots, place: &Place, l: Local) -> bool {
-    place.global.is_none() && place.local == l && !slots.rel.tcx.explicit_derefs(&slots.body.locals, place).has_deref()
+    place.global.is_none() && place.local == l && !slots.rel.tcx.through_pointer(&slots.body.locals, place)
 }
 
 /// The local whose value the operand moves as a whole: `move h`, or `move (h as some)`.

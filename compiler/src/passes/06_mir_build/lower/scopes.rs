@@ -196,7 +196,8 @@ impl Builder<'_, '_> {
                 releases.push(StatementKind::ReleaseInner { root, frame, places });
             }
             for l in s.locals.iter().rev() {
-                let globals = !s.locks.is_empty() && s.locks.iter().all(|(p, _)| p.global.is_some() && !p.has_deref());
+                let global = |p: &Place| p.global.is_some() && !p.has_explicit_deref();
+                let globals = !s.locks.is_empty() && s.locks.iter().all(|(p, _)| global(p));
                 // likewise the bindings of inner locks (D142): the root outlives them under its frame lock, and a
                 // thread that gets the place next may relocate it
                 let binding = (globals || s.inner.is_some()) && self.lock_bindings.contains(l);

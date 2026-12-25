@@ -1,0 +1,22 @@
+//@ panic: runtime check L0004 in main failed: the object is destroyed or relocated while links to it still exist
+// As none_fact_ends_at_write_to_linked_index.oof, with the elements in a growable array.
+use std.io
+struct Node(u64 v, [u64] xs)
+struct Holder(?&Node l)
+u0 stash(&mut Holder h, &Node n) { h.l = some(n) }
+u8 main() {
+    h := new Holder(none)
+    mut a := new [?*mut Node]
+    a.push(none)
+    a.push(none)
+    o := new Node(7, [1, 2, 3])
+    stash(&mut *h, &*o)
+    a[1] = some(o)
+    mut i := 0usize
+    il := &mut i
+    a[i] = none
+    *il = 1
+    a[i] = none
+    if some(k) = h.l { io::println(f"{k.v} {k.xs[0]}") }
+    0
+}

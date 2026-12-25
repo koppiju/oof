@@ -39,7 +39,7 @@ impl<'b> SingleAssignments<'b> {
 
     /// Records a write of `dest`: of `value` if it is known. `written`: the locals written before.
     fn write(&mut self, dest: &Place, value: Option<(&'b Rvalue, Span)>, written: &mut FxHashSet<Local>) {
-        if dest.global.is_some() || dest.has_deref() {
+        if dest.global.is_some() || dest.has_explicit_deref() {
             return;
         }
         let first = written.insert(dest.local);

@@ -194,7 +194,7 @@ fn confined(rel: &TypeRel, body: &Body, dest: &Place, depth: u32) -> bool {
     let statements_ok = body.blocks.iter().flat_map(|bb| &bb.statements).all(|st| {
         let StatementKind::Assign(d, rv) = &st.kind else { return true };
         let read = rv.operands().into_iter().filter_map(Operand::place).chain(rv.place()).any(reads);
-        let through = d.local == t && d.global.is_none() && d.has_deref();
+        let through = d.local == t && d.global.is_none() && rel.tcx.through_pointer(&body.locals, d);
         match rv {
             _ if through => false,
             _ if !read => true,

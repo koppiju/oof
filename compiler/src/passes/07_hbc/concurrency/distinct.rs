@@ -56,6 +56,8 @@ fn same_storage(flow: &LinkFlow, s: &Pts, a: &Place, b: &Place) -> Option<Reason
         return None;
     }
     let (roots_a, roots_b) = (flow.link_root(s, a), flow.link_root(s, b));
+    // a global named directly (an element of a slice or growable array stored in one lies elsewhere)
+    let is_global = |p: &Place| p.global.is_some() && !flow.rel.tcx.through_pointer(&flow.body.locals, p);
     if is_global(a) && local_storage(&roots_b) || is_global(b) && local_storage(&roots_a) {
         return None;
     }
@@ -81,11 +83,6 @@ fn pairs_of(st: &StatementKind) -> Option<(InstrId, &[(Place, Place)])> {
         },
         _ => None,
     }
-}
-
-/// Whether the place is a global named directly.
-fn is_global(p: &Place) -> bool {
-    p.global.is_some() && !p.has_deref()
 }
 
 /// Whether storage with the possible roots `roots` lies in the frame of the function or in heap storage its locals

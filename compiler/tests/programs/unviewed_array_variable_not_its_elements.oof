@@ -1,0 +1,16 @@
+//@ panic: runtime check A0006 in main failed: access conflicts with a held view
+// `unviewed(b)` of a growable array tests the storage of its handle; the elements lie in their own root, on which
+// the `lock` block holds a shared view.
+use std.io
+
+u8 main() {
+    mut b := new [u64]
+    b.push(1)
+    lock b[0] as v {
+        if unviewed(b) {
+            b[0] = 9
+            io::println(f"wrote under a shared view: {v}")
+        }
+    }
+    0
+}

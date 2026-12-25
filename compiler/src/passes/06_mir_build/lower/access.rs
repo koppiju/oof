@@ -214,7 +214,7 @@ impl Builder<'_, '_> {
             Some(g) => self.tcx.typed.sync_statics.contains(&g),
             None => self.body.local(p.local).sync,
         };
-        if sync && !p.has_deref() {
+        if sync && !p.has_explicit_deref() {
             return false;
         }
         let path = self.path_types(p);

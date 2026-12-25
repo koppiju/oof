@@ -86,7 +86,7 @@ pub(super) enum Written {
 pub(super) fn written(rel: &TypeRel, body: &Body, aliasing: &Aliasing, place: &Place) -> Written {
     let locals = &body.locals;
     let explicit = rel.tcx.explicit_derefs(locals, place);
-    if !explicit.has_deref() {
+    if !explicit.has_explicit_deref() {
         return match explicit.global {
             // a link into the global may name the same storage
             Some(_) => {

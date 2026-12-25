@@ -137,7 +137,7 @@ impl Ll<'_, '_> {
     /// its root header `root` (`lock_level`).
     fn lock_level(&self, f: &FnLl, p: &Place, root: &str) -> String {
         let order = &f.body.locks.order;
-        if !p.has_deref() {
+        if !p.has_explicit_deref() {
             return match p.global.and_then(|g| order.levels.get(&g)) {
                 Some(level) => level.to_string(),
                 None => "OOFRT_LEVEL_UNNAMED".to_string(),

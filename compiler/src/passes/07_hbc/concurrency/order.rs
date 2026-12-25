@@ -100,7 +100,7 @@ fn linked_globals(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<De
     for body in bodies.values() {
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Assign(dest, Rvalue::Link { place, .. }) = &st.kind
-                && let Some(g) = place.global.filter(|_| !place.has_deref())
+                && let Some(g) = place.global.filter(|_| !rel.tcx.through_pointer(&body.locals, place))
                 && let Some(t) = rel.place_ty(&body.locals, dest)
                 && let TyKind::Link { target, .. } = rel.kind(t)
                 && matches!(rel.kind(*target), TyKind::Sync { .. })

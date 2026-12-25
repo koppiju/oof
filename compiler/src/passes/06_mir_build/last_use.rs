@@ -121,7 +121,7 @@ fn addresses_taken(body: &Body) -> impl Iterator<Item = (&Place, Local, bool)> {
         StatementKind::Assign(
             dest,
             rv @ (Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. }),
-        ) if place.global.is_none() && !place.has_deref() => {
+        ) if place.global.is_none() && !place.has_explicit_deref() => {
             Some((dest, place.local, matches!(rv, Rvalue::RawAddr { .. })))
         }
         _ => None,

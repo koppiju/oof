@@ -282,7 +282,7 @@ pub(crate) fn decreasing_parameters(rel: &TypeRel, body: &Body) -> Vec<(usize, L
 /// The number of statements and calls of `body` that write the whole local `local` or a part of it (a place behind
 /// a link the local holds is not a part of it).
 pub(super) fn local_writes(body: &Body, local: Local) -> usize {
-    let hits = |place: &Place| place.global.is_none() && place.local == local && !place.has_deref();
+    let hits = |place: &Place| place.global.is_none() && place.local == local && !place.has_explicit_deref();
     let assigned = body.blocks.iter().flat_map(|bb| &bb.statements).filter(|st| match &st.kind {
         StatementKind::Assign(place, _) | StatementKind::SetNone(place) => hits(place),
         _ => false,

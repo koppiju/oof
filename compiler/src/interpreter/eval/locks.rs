@@ -101,7 +101,7 @@ impl<'a> Machine<'a> {
     fn lock_key(&mut self, p: &Place) -> Run<LockKey> {
         let root = self.place_root(p)?.map_or(0, |a| a.0);
         let order = self.frame().body.locks.order.clone();
-        let level = if !p.has_deref() {
+        let level = if !p.has_explicit_deref() {
             p.global.and_then(|g| order.levels.get(&g).copied()).unwrap_or(LEVEL_UNNAMED)
         } else {
             let mut level = LEVEL_UNNAMED;

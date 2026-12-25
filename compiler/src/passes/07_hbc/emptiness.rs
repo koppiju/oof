@@ -41,7 +41,7 @@ use std::collections::HashSet;
 
 use super::dataflow::{Edges, Visit, calls_before, forward, on_all_edges};
 use super::feasibility::feasible_blocks;
-use super::types::TypeRel;
+use super::types::{Crossing, TypeRel};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
@@ -175,7 +175,7 @@ impl<'r> Emptiness<'r> {
 
     /// Why the array at `p` gets no facts, if it does not.
     fn untracked(&self, p: &Place) -> Option<&'static str> {
-        if p.global.is_some() || p.has_deref() {
+        if p.global.is_some() || self.behind_link(p) {
             Some("the array is reached through a dereference or is a global; its length is tracked at run time only")
         } else if self.body.local(p.local).sync {
             Some("the array is `sync` storage; other threads may change it")
@@ -184,6 +184,13 @@ impl<'r> Emptiness<'r> {
         } else {
             None
         }
+    }
+
+    /// Whether the place leaves its local by more than the elements of growable arrays stored in it (which only
+    /// the local reaches, unless it is addressed): a dereference, or an element of a slice.
+    fn behind_link(&self, p: &Place) -> bool {
+        let crossings = self.rel.crossings(&self.body.locals, p);
+        p.has_explicit_deref() || crossings.iter().any(|(_, c)| !matches!(c, Crossing::Buffer(_)))
     }
 
     fn is_buffer(&self, p: &Place) -> bool {
@@ -199,14 +206,14 @@ impl<'r> Emptiness<'r> {
         s.retain(|f| !self.addressed.iter().any(|l| mentions(f, *l)));
     }
 
-    /// Whether the statement may write through a link: an assignment through a dereference, or a destruction (which
-    /// may run a destructor), except the end of locals that only hold links (D124).
+    /// Whether the statement may write through a link: an assignment through a dereference or to an element of a
+    /// slice, or a destruction (which may run a destructor), except the end of locals that only hold links (D124).
     fn writes_through_links(&self, st: &StatementKind) -> bool {
         let only_links = |p: &Place| {
             p.whole_local().is_some_and(|l| self.rel.tcx.destroys_only_links(self.body.local(l).ty))
         };
         match st {
-            StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => dest.has_deref(),
+            StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) => self.behind_link(dest),
             StatementKind::DestroyGroup { places, .. } => !places.iter().all(only_links),
             StatementKind::Drop(_) => true,
             _ => false,

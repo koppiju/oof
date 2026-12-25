@@ -44,7 +44,7 @@ impl References {
             out.of.insert(*f, refs);
             out.data.insert(*f, data(&tcx, body));
             each_place(body, |p| {
-                if p.has_deref() || p.global.is_some() {
+                if p.has_explicit_deref() || p.global.is_some() {
                     out.memory.insert(*f);
                 }
             });

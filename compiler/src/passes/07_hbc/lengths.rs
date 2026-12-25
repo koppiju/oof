@@ -276,7 +276,7 @@ pub(crate) fn linked_in_place(rel: &TypeRel, body: &Body, st: &StatementKind) ->
         _ => return None,
     };
     let is_slice = matches!(rel.kind(body.local(place.local).ty), TyKind::Slice { .. });
-    let own = place.global.is_none() && !place.has_deref() && (place.projection.is_empty() || !is_slice);
+    let own = place.global.is_none() && !place.has_explicit_deref() && (place.projection.is_empty() || !is_slice);
     own.then_some(place.local)
 }
 

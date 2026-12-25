@@ -556,7 +556,7 @@ impl<'r> Facts<'r> {
     /// Whether no code but the body's own can change the value at `p`: a place in a local that no link, slice or raw
     /// address is taken of, not reached through a pointer (a callee gets copies of such values only).
     pub fn private(&self, p: &Place) -> bool {
-        !p.has_deref() && !self.linkable(p)
+        !p.has_explicit_deref() && !self.linkable(p)
     }
 
     fn linkable(&self, p: &Place) -> bool {
@@ -584,7 +584,7 @@ impl<'r> Facts<'r> {
     /// a write through a dereference the facts that code reaching the body's storage through links may invalidate.
     fn kill_written(&self, s: &mut State, p: &Place, kept: &dyn Fn(&Val) -> bool) {
         // (a write through a link leaves the links on the way, and the conditions, untouched)
-        let local = (p.global.is_none() && !p.has_deref()).then_some(p.local);
+        let local = (p.global.is_none() && !p.has_explicit_deref()).then_some(p.local);
         let overwritten = self.overwritten_by(p);
         let memory = !self.private_write(p);
         let ending = self.ending(&overwritten, kept, memory);
@@ -687,7 +687,7 @@ impl<'r> Facts<'r> {
     /// address is taken, also by a shared link) — those that a link with an unknown target reads
     /// ([`TypeRel::write_may_reach`]): `*r` of a link `r` returned by a call may be the written place.
     fn overwritten_by(&self, p: &Place) -> impl Fn(&Val) -> bool + '_ {
-        let written = (!p.has_deref() && self.linkable(p)).then(|| self.rel.place_ty(&self.body.locals, p));
+        let written = (!p.has_explicit_deref() && self.linkable(p)).then(|| self.rel.place_ty(&self.body.locals, p));
         let p = p.clone();
         move |v: &Val| {
             let reached = |q: &Place| {

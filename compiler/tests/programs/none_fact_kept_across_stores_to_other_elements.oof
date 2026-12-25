@@ -1,0 +1,19 @@
+//@ run
+//@ report: 1 check (1 bounds), 0 bookkeeping operations
+// Stores to the elements of a slice and of a growable array that hold no owners leave `p.n` known to be `none`: the
+// store of the new node destroys nothing and needs no lifetime check.
+use std.io
+struct Node(u64 v, [u64] xs)
+struct Pair(?*mut Node n, u64 k)
+u8 main() {
+    mut p := Pair(none, 1)
+    mut nums := [1u64, 2]
+    []mut u64 t = nums[..]
+    mut v := new [3u64]
+    p.n = none
+    t[0] = 5
+    v[0] = 6
+    p.n = some(new Node(7, [1, 2, 3]))
+    io::println(f"{p.n?!.v} {nums[0]} {v[0]} {p.k}")
+    0
+}

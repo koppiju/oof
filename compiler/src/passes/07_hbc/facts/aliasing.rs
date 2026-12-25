@@ -8,7 +8,8 @@
 //! - A *protected* place is a place of a local whose frame storage no link of the body ever points into, that either
 //!   stays in the frame or crosses exactly one owner, the local itself, whose target is *fresh* (`Fresh`: allocated
 //!   by `new` in this body, and no link into the local was created since). Nothing but the local reaches it: not a
-//!   callee, a destructor, another thread or a link. The kills then reduce to writes to the local's own places.
+//!   callee, a destructor, another thread or a link. No link points to a variable it is indexed with either: `a[i]`
+//!   is another element once `i` changes. The kills then reduce to writes to the place's own locals.
 //! - *By type* ([`Aliasing::kept`], the rule `--no-empty-slots` turns off): a write changes the part of an object that
 //!   its place names ([`Part`]). Where the place of a fact lies is its [`Seat`]:
 //!   - a *root* seat is a part of a whole storage root: a place in the frame storage of a local, or in the heap
@@ -85,7 +86,7 @@ impl<'r> Aliasing<'r> {
     /// Whether only the local itself reaches the place `q` (see the module documentation), given the locals whose
     /// owner targets are fresh.
     pub(super) fn protected(&self, fresh: &FxHashSet<Local>, q: &Place) -> bool {
-        if q.global.is_some() || self.slot_linked(q.local) || self.aliased_binding(q.local) {
+        if q.global.is_some() || q.locals().any(|l| self.slot_linked(l)) || self.aliased_binding(q.local) {
             return false;
         }
         match self.rel.crossings(&self.body.locals, q)[..] {
@@ -96,7 +97,8 @@ impl<'r> Aliasing<'r> {
     }
 
     /// Whether writing (or moving out of) `dest` leaves the value at `q` unchanged, given the fresh locals: the
-    /// places do not overlap syntactically, and either both are owned paths or only `q`'s local reaches `q`.
+    /// places do not overlap syntactically, and either both are owned paths or only `q`'s local reaches `q`. (`dest`
+    /// is no variable that `q` is indexed with, and as an owned path it does not lead to one.)
     pub(super) fn independent(&self, fresh: &FxHashSet<Local>, dest: &Place, q: &Place) -> bool {
         diverge(dest, q) && ((self.owned_path(dest) && self.owned_path(q)) || self.protected(fresh, q))
     }

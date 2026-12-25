@@ -209,7 +209,7 @@ impl Subsumption<'_> {
     /// ends the checks resolved through or indexed with it; a write through a dereference or into a global ends
     /// those it may redirect ([`Passed::reached_through_memory`]).
     fn write(&self, s: &mut State, dest: &Place) {
-        if dest.global.is_none() && !dest.has_deref() {
+        if dest.global.is_none() && !dest.has_explicit_deref() {
             s.retain(|p| !p.uses_local(dest.local));
             return;
         }

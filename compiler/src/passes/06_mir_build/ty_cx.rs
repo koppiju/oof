@@ -477,6 +477,33 @@ impl<'a> TyCx<'a> {
         place.projection.len()
     }
 
+    /// Whether the projection `p` of a place of type `ty` goes through the pointer in it without a `Deref`: a field or
+    /// an element of the target of a link, owner or raw pointer, an element of a slice or growable array.
+    fn derefs_implicitly(&self, ty: TyId, p: &Projection) -> bool {
+        let index = matches!(p, Projection::Index(_) | Projection::ConstIndex(_));
+        match self.kind(ty) {
+            k if is_pointer(k) => index || matches!(p, Projection::Field(_) | Projection::Downcast(_)),
+            TyKind::Slice { .. } | TyKind::Buffer(_) => index,
+            _ => false,
+        }
+    }
+
+    /// Whether the path of `place` dereferences a pointer, explicitly or implicitly (see [`Self::explicit_derefs`]):
+    /// its storage then lies outside of its local or global.
+    pub fn through_pointer(&self, locals: &[mir::LocalDecl], place: &Place) -> bool {
+        if place.has_explicit_deref() {
+            return true;
+        }
+        let mut t = PTy::Ty(self.base_ty(locals, place));
+        for p in &place.projection {
+            if matches!(t, PTy::Ty(ty) if self.derefs_implicitly(ty, p)) {
+                return true;
+            }
+            t = self.project_ty(t, p);
+        }
+        false
+    }
+
     /// `place` with every implicit dereference made explicit: field and index projections through links, owners
     /// and raw pointers, and index projections into slices and growable arrays, get a `Deref` before them.
     pub fn explicit_derefs(&self, locals: &[mir::LocalDecl], place: &Place) -> Place {
@@ -484,13 +511,7 @@ impl<'a> TyCx<'a> {
         let mut t = PTy::Ty(self.base_ty(locals, place));
         for p in &place.projection {
             while let PTy::Ty(ty) = t {
-                let index = matches!(p, Projection::Index(_) | Projection::ConstIndex(_));
-                let implicit = match self.kind(ty) {
-                    k if is_pointer(k) => index || matches!(p, Projection::Field(_) | Projection::Downcast(_)),
-                    TyKind::Slice { .. } | TyKind::Buffer(_) => index,
-                    _ => false,
-                };
-                if !implicit {
+                if !self.derefs_implicitly(ty, p) {
                     break;
                 }
                 out.projection.push(Projection::Deref);
