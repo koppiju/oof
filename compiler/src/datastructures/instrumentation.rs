@@ -258,7 +258,7 @@ pub enum ViewHolder {
     /// a match arm (or the pattern of an `if` or `while`) that binds a payload in place (D121), until the arm ends:
     /// the matched value must keep its variant and payload while the bindings point into it
     Arm,
-    /// a running context that uses the storage by link, until its promise is joined
+    /// a running context that uses the storage by link, until its future is joined
     Context,
     /// the lock of shared-mutable storage: an access through a link taken in its `lock` block must hold it
     SmuLock,

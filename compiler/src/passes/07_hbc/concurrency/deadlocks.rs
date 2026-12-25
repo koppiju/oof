@@ -166,7 +166,7 @@ impl Checker<'_, '_> {
                     "a thread that holds a lock on shared-mutable storage must not wait for a context (D45): the \
                      context might wait for the lock",
                 )
-                .hint("join or cancel promises after the `lock` block");
+                .hint("join or cancel futures after the `lock` block");
             return (Verdict::Refuted(msg), Some(diag));
         }
         let v = if possibly {

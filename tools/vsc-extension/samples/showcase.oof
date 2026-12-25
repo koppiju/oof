@@ -178,12 +178,12 @@ u8 main() {
     l := Level::High
     io::println(f"{l as u8}")
 
-    // structured concurrency: contexts, `smu` storage, locks, promises (moved by `->`)
+    // structured concurrency: contexts, `smu` storage, locks, futures (moved by `->`)
     smu i64 counter = 0
     a := context { count(&counter, 100) }
     b := context { count(&counter, 100) }
     a->join()
-    Promise::join(b)
+    Future::join(b)
     lock counter as v, HITS as h { io::println(f"counter {v} hits {h}") }
 
     // loops, `discard`, `typeof` / `sizeof`

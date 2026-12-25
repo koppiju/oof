@@ -161,7 +161,7 @@ impl Unanalysed {
                 | TyKind::Link { target: t, .. }
                 | TyKind::Slice { elem: t, .. }
                 | TyKind::Raw { target: t, .. }
-                | TyKind::Promise(t)
+                | TyKind::Future(t)
                 | TyKind::Smu(t) => reached.push(*t),
                 TyKind::Fn(f) => reached.extend(f.params.iter().copied().chain([f.ret])),
                 _ => {}

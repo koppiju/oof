@@ -135,10 +135,10 @@ impl<'a> TyCx<'a> {
     }
 
     /// Whether a value of the type may hold (inline or in objects it owns) a value that is never destroyed
-    /// implicitly: a value of a type with an explicit destructor, a promise or an owning raw pointer.
+    /// implicitly: a value of a type with an explicit destructor, a future or an owning raw pointer.
     pub fn may_hold_linear(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
-            TyKind::Promise(_) | TyKind::Raw { own: true, .. } => true,
+            TyKind::Future(_) | TyKind::Raw { own: true, .. } => true,
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
                 self.typed.destructor(*def).is_some_and(|d| !d.implicit)
             }
@@ -147,7 +147,7 @@ impl<'a> TyCx<'a> {
     }
 
     /// Whether destroying a value of the type does anything at all (destructors, links to release, heap storage
-    /// to check and free), or is subject to the rules for linear types (promises and owning raw pointers; drop
+    /// to check and free), or is subject to the rules for linear types (futures and owning raw pointers; drop
     /// elaboration reports their implicit destruction).
     pub fn needs_destroy(&self, ty: TyId) -> bool {
         self.reaches(ty, true, &|k| match k {
@@ -155,7 +155,7 @@ impl<'a> TyCx<'a> {
             | TyKind::Buffer(_)
             | TyKind::Link { .. }
             | TyKind::Slice { .. }
-            | TyKind::Promise(_)
+            | TyKind::Future(_)
             | TyKind::Raw { own: true, .. } => {
                 true
             }
@@ -184,9 +184,9 @@ impl<'a> TyCx<'a> {
         })
     }
 
-    /// Whether a value of the type stores a promise (inline or in objects it owns).
-    pub fn stores_promises(&self, ty: TyId) -> bool {
-        self.reaches(ty, true, &|k| matches!(k, TyKind::Promise(_)))
+    /// Whether a value of the type stores a future (inline or in objects it owns).
+    pub fn stores_futures(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| matches!(k, TyKind::Future(_)))
     }
 
     /// Whether destroying a value of the type destroys heap storage (which needs a lifetime check).
@@ -260,12 +260,12 @@ impl<'a> TyCx<'a> {
     }
 
     /// Whether destroying a value of the type does nothing but release links: it stores links (inline), but no
-    /// owners, growable arrays, promises, and no struct or enum with a destructor. Local variables of such types end
+    /// owners, growable arrays, futures, and no struct or enum with a destructor. Local variables of such types end
     /// at their last use (D124, `mir_build::last_use`).
     pub fn destroys_only_links(&self, ty: TyId) -> bool {
         self.has_link(ty)
             && !self.reaches(ty, true, &|k| match k {
-                TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Promise(_) => true,
+                TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Future(_) => true,
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
                 _ => false,
             })

@@ -191,7 +191,7 @@ impl<'p> Checker<'p> {
                         .err(item.span, format!("`{name}` cannot be implemented explicitly"))
                         .with_label(label)
                         .note(note)
-                        .note("the numeric marker traits promise machine numbers: one register, built-in operators")
+                        .note("the numeric marker traits future machine numbers: one register, built-in operators")
                         .hint("declare a trait of your own for the operations the type needs");
                     self.emit(d);
                     continue;

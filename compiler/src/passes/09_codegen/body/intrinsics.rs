@@ -1,4 +1,4 @@
-//! Intrinsics: printing, length, growable-array operations, `replace`, `swap`, and the promise operations (see
+//! Intrinsics: printing, length, growable-array operations, `replace`, `swap`, and the future operations (see
 //! `concurrency.rs`).
 
 use std::fmt::Write as _;

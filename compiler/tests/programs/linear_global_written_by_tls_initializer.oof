@@ -17,7 +17,7 @@ i32 fill() {
 u8 main() {
     lock pool as mut v { while some(c) = v.pop() { Conn::drop(c) } }
     p := context { io::println("ctx") }
-    Promise::join(p)
+    Future::join(p)
     lock pool as v { io::println(f"pool len at end: {v.len}") }
     0
 }

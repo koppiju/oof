@@ -18,10 +18,10 @@ u8 main() {
     b := context { count(&counter, 1000) }
     c := context { for _ in 0..1000 { lock counter as mut v { v += 1 } } }
     d := context { count(&counter, 1000) }
-    Promise::join(a)
-    Promise::join(b)
-    Promise::join(c)
-    Promise::join(d)
+    Future::join(a)
+    Future::join(b)
+    Future::join(c)
+    Future::join(d)
     lock counter as v, hits as h { io::println(f"counter {v} hits {h}") }
     0
 }

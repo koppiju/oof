@@ -1,0 +1,7 @@
+//@ compile-fail: a global variable of type `?Future[i64]` cannot hold futures
+// A future in a global variable could be joined by any function, so joins would no longer follow the spawn tree.
+@tls mut ?Future[i64] pending = none
+
+u8 main() {
+    0
+}

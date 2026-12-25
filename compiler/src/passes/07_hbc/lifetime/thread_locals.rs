@@ -41,7 +41,7 @@
 //!    global is left alone then.
 //! 3. *The instance of another thread is another variable.* A context never reaches the instance of the thread
 //!    that started it by naming `g`; a link into it can only be given to the context, which the link-flow analysis
-//!    of the threaded program sees as an escape (or a loan to the promise) like for any local.
+//!    of the threaded program sees as an escape (or a loan to the future) like for any local.
 //! 4. *Nothing else names the instance.* The end of the thread destroys the instance after the root has
 //!    returned; no body runs then except `@implicit` destructors, which are no users by (1).
 //!

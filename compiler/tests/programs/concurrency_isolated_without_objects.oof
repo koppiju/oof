@@ -11,6 +11,6 @@ u8 main() {
         mine := replace(&mut links, new [&Node])
         mine.len
     }
-    io::println(f"{Promise::join(p)}")
+    io::println(f"{Future::join(p)}")
     0
 }

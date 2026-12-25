@@ -1,5 +1,5 @@
 //@ run
-// Promises of contexts that use locals by link may be collected in an array literal or pushed onto a growable
+// Futures of contexts that use locals by link may be collected in an array literal or pushed onto a growable
 // array, which a consuming `for` loop joins (D149): after the loop every context has finished, so the locals are
 // used again.
 use std.io
@@ -9,10 +9,10 @@ struct Point(u32 x, u32 y)
 u8 main() {
     mut p := Point(23, 56)
     mut q := Point(1, 2)
-    promises := [context { p.x += 1 }, context { q.x += 1 }]
-    for pr in promises { pr->join() }
+    futures := [context { p.x += 1 }, context { q.x += 1 }]
+    for pr in futures { pr->join() }
     p.x += 1
-    mut workers := new [Promise[u0]]
+    mut workers := new [Future[u0]]
     workers.push(context { p.y += 1 })
     workers.push(context { q.y += 1 })
     io::println(f"started {workers.len}")

@@ -272,7 +272,7 @@ fn contention_reasons(
             0 => String::new(),
             n => format!(" (and {n} more)"),
         };
-        let unbounded = if alive.unbounded > 0 { "; a context whose promise leaves its function may run at any time" } else { "" };
+        let unbounded = if alive.unbounded > 0 { "; a context whose future leaves its function may run at any time" } else { "" };
         let why = format!(
             "another thread may be in the `lock` block at {}{more} while this block locks {}{unbounded}",
             locate(**first),

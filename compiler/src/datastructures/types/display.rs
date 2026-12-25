@@ -78,7 +78,7 @@ pub fn render_ty_aliased(
             let unsafe_ = if f.is_unsafe { "unsafe " } else { "" };
             format!("{caps}{unsafe_}fn {} ({}){}", r(f.ret), params.join(", "), error_ty)
         }
-        TyKind::Promise(t) => format!("Promise[{}]", r(t)),
+        TyKind::Future(t) => format!("Future[{}]", r(t)),
         TyKind::Smu(t) => format!("smu {}", r(t)),
         TyKind::Param { name, .. } => name,
         TyKind::Never => "never".into(),

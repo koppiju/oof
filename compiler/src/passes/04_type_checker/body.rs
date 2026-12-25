@@ -343,7 +343,7 @@ impl<'p> Checker<'p> {
             TyKind::Optional(t) => TyKind::Optional(self.resolve_inner(t, default)),
             TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.resolve_inner(target, default) },
             TyKind::Buffer(t) => TyKind::Buffer(self.resolve_inner(t, default)),
-            TyKind::Promise(t) => TyKind::Promise(self.resolve_inner(t, default)),
+            TyKind::Future(t) => TyKind::Future(self.resolve_inner(t, default)),
             TyKind::Array { elem, len } => TyKind::Array { elem: self.resolve_inner(elem, default), len },
             TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|e| self.resolve_inner(*e, default)).collect()),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.resolve_inner(target, default) },

@@ -21,7 +21,7 @@
 //! points into (the link would read them); the bindings of `lock` blocks and in-place bindings of match arms, whose
 //! held views live until the end of their block (D31/D40, D121); the parameters of a context function, which hold
 //! the context's links until the join; the receiver of a destructor (destroyed by the destruction protocol); and
-//! values whose destruction does more than release links (owners, growable arrays, destructors, promises).
+//! values whose destruction does more than release links (owners, growable arrays, destructors, futures).
 
 use std::collections::{BTreeSet, HashSet};
 

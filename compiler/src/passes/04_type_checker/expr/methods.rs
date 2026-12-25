@@ -2,10 +2,10 @@
 //! owners and links until a type is reached that has a method `m`, first among its inherent methods, then among the
 //! methods of the traits in scope implemented for it (`docs/language-reference/src/items/traits.md#method-resolution`; for a type
 //! parameter, the traits of its bounds). The receiver is passed as a link. Growable arrays have the built-in methods
-//! `push` and `pop`; promises have none (they are consumed by `p->join()`, see `move_calls.rs`).
+//! `push` and `pop`; futures have none (they are consumed by `p->join()`, see `move_calls.rs`).
 
 use super::Expect;
-use super::concurrency::is_promise_fn;
+use super::concurrency::is_future_fn;
 use super::memory::{is_builtin_receiver, is_sequence};
 use super::overloads::Cand;
 use crate::datastructures::ir::ast;
@@ -134,12 +134,12 @@ impl<'p> Checker<'p> {
                 TyKind::Buffer(elem) if matches!(name.name.as_str(), "push" | "pop" | "swap_remove") => {
                     return self.call_buffer_method(recv, elem, name, args, span, origin);
                 }
-                TyKind::Promise(_) if is_promise_fn(&name.name) => {
+                TyKind::Future(_) if is_future_fn(&name.name) => {
                     let msg = format!("`{}` is not a method: methods never consume their receiver", name.name);
                     let d = self
                         .err(name.span, msg)
-                        .local_label(op.span, "`.` passes a link to the promise")
-                        .note(format!("`{}` consumes the promise, so it takes the promise itself", name.name))
+                        .local_label(op.span, "`.` passes a link to the future")
+                        .note(format!("`{}` consumes the future, so it takes the future itself", name.name))
                         .fix(move_call_fix(op.span, &name.name));
                     self.emit(d);
                     return self.reject_call(args, span, origin);

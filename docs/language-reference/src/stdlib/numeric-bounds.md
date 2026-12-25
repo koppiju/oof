@@ -29,7 +29,7 @@ A stronger bound satisfies a weaker one: a `T: signed` can be passed where `int`
 ## Closed membership
 
 The compiler implements the traits for exactly the listed types. They cannot be implemented by hand, not even for
-an `ext` type of a number: the bounds promise a machine number, one register with built-in operations.
+an `ext` type of a number: the bounds future a machine number, one register with built-in operations.
 
 ```text
 error: `int` cannot be implemented explicitly

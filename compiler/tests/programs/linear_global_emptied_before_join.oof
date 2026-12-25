@@ -10,6 +10,6 @@ u8 main() {
         while some(c) = v.pop() { Conn::drop(c) }
         assume v.len == 0
     }
-    Promise::join(p)
+    Future::join(p)
     0
 }

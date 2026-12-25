@@ -18,7 +18,7 @@
 //! A context's thread first runs the initializers of the `@tls` globals: starting a context may also write what they
 //! may write.
 //!
-//! A function *may join* a context if it calls `Promise::join` or `Promise::cancel`, calls through a function
+//! A function *may join* a context if it calls `Future::join` or `Future::cancel`, calls through a function
 //! pointer, or calls (or runs as a destructor) a function that may join. The globals that *contexts may write* are
 //! those that any context body may write, transitively (its `@tls` instances aside): until it is joined, a context
 //! may have written them at any time.
@@ -78,7 +78,7 @@ struct Calls {
     runs: Vec<DefId>,
     spawns: Vec<DefId>,
     indirect: bool,
-    /// `Promise::join` or `Promise::cancel`
+    /// `Future::join` or `Future::cancel`
     joins: bool,
 }
 

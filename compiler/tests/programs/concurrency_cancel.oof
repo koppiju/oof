@@ -1,5 +1,5 @@
 //@ run
-// Cooperative cancellation: the context checks `context::cancelled()` and stops; `Promise::cancel` waits for it and
+// Cooperative cancellation: the context checks `context::cancelled()` and stops; `Future::cancel` waits for it and
 // discards its value. The shared-mutable flag tells the main thread that the context is running.
 use std.io
 
@@ -18,9 +18,9 @@ u8 main() {
     while waiting {
         lock started as s { waiting = !s }
     }
-    Promise::cancel(p)
+    Future::cancel(p)
     io::println("cancelled")
     q := context { context::cancelled() }
-    io::println(f"not cancelled: {!Promise::join(q)}")
+    io::println(f"not cancelled: {!Future::join(q)}")
     0
 }

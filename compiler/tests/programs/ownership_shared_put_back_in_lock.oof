@@ -20,6 +20,6 @@ u8 main() {
         ?*Node x = v.a
         v.a = x
     }
-    Promise::join(p)
+    Future::join(p)
     0
 }

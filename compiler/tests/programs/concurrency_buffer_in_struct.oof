@@ -1,9 +1,9 @@
 //@ compile-fail: the values of `Pool` cannot be destroyed implicitly: field `ps` cannot
 // Only a growable array of linear elements destroyed on its own has an emptiness obligation; an affine type whose
 // field-wise destructor would destroy one implicitly is rejected where it is declared.
-struct Pool([Promise[i32]] ps)
+struct Pool([Future[i32]] ps)
 
 u8 main() {
-    pool := Pool(new [Promise[i32]])
+    pool := Pool(new [Future[i32]])
     0
 }

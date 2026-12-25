@@ -65,7 +65,7 @@ fn lambdas_hide_the_enclosing_control_flow() {
         u8 main() { 0 }");
     err("u0 f() { g := (u1 x) => { if x { oof 1u8 }\n oof \"text\" } }\nu8 main() { 0 }", "cannot infer the error type of this lambda");
     // `return` returns from the lambda, also in a context block
-    ok_main("p := context { f := (u32 x) => { return x }; f(1) }\nv := Promise::join(p)");
+    ok_main("p := context { f := (u32 x) => { return x }; f(1) }\nv := Future::join(p)");
 }
 
 #[test]

@@ -10,7 +10,7 @@ A struct is a nominal product type: a named sequence of named fields. Every stru
   [destructor](../ownership/lifecycle.md#destructors) that runs implicitly where a value goes out of scope.
 - a **linear struct**, declared `@linear struct` (*since 0.0.7*), is a move type whose values are never destroyed
   implicitly but must be consumed explicitly, for example with `T::drop(x)`. It may hold anything, also linear
-  values such as promises and owning raw pointers.
+  values such as futures and owning raw pointers.
 
 ```text
 struct_decl  = { attribute } [ "pub" ] "struct" identifier [ generic_params ]
@@ -93,7 +93,7 @@ error: `class` is gone: write `struct` (a move type whose values are destroyed i
 4. Fields are private unless marked `pub`. See [Visibility](visibility.md).
 5. Every field type of a copy struct must be a copy type: a primitive type, a link (`&T`, `&mut T`, `[]T`), a raw
    pointer, a function type, a copy struct, a copy enum (see [Enums](enums.md)), or an array or optional
-   of copy types. Owners (`*T`, `[T]`), move types, promises and `smu` values are not allowed:
+   of copy types. Owners (`*T`, `[T]`), move types, futures and `smu` values are not allowed:
 
    ```oof
    @copy
@@ -149,7 +149,7 @@ u8 main() {
 ```
 
 The provided destructor destroys the fields implicitly, so each field must be affine in the declaring module.
-A field of a linear type (or one that stores a linear value, such as a promise) is a compile error that names every
+A field of a linear type (or one that stores a linear value, such as a future) is a compile error that names every
 such field; such a struct writes its own destructor, which consumes those fields:
 
 ```oof
@@ -225,7 +225,7 @@ File first(Path p) !IoErr {
    fields out of `self` (leaving `none`); a linear field of an affine struct is therefore declared optional:
 
    ```oof
-   struct Worker(i32 id, ?Promise[i32] job)
+   struct Worker(i32 id, ?Future[i32] job)
 
    impl Worker {
        @implicit pub u0 drop(Self self) {

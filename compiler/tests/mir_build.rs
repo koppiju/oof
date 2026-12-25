@@ -717,12 +717,12 @@ fn moving_out_by_indexing_or_of_a_global_is_an_error() {
 /// once per variable; consuming the value on every path is accepted.
 #[test]
 fn implicit_destruction_of_linear_values_is_an_error() {
-    let msg = "value of linear type `Promise[i32]` must be consumed: call `Promise::join` or `Promise::cancel`";
+    let msg = "value of linear type `Future[i32]` must be consumed: call `Future::join` or `Future::cancel`";
     let sites = [
         // scope exit, early return, overwrite, discarded temporary, inside an optional and an array
         "u8 main() { p := context { 1 }\n 0 }",
-        "u0 f(Promise[i32] p) { return }\nu8 main() { 0 }",
-        "u8 main() { mut p := context { 1 }\n p = context { 2 }\n i32 r = Promise::join(p)\n 0 }",
+        "u0 f(Future[i32] p) { return }\nu8 main() { 0 }",
+        "u8 main() { mut p := context { 1 }\n p = context { 2 }\n i32 r = Future::join(p)\n 0 }",
         "u8 main() { discard context { 1 }\n 0 }",
         "u8 main() { x := some(context { 1 })\n 0 }",
         "u8 main() { x := [context { 1 }, context { 2 }]\n 0 }",
@@ -731,9 +731,9 @@ fn implicit_destruction_of_linear_values_is_an_error() {
         let e = single_error(src);
         assert!(e.contains(msg), "{src}: {e}");
     }
-    let e = single_error("u8 main() { p := context { 1 }\n if true { i32 r = Promise::join(p) }\n 0 }");
+    let e = single_error("u8 main() { p := context { 1 }\n if true { i32 r = Future::join(p) }\n 0 }");
     assert!(e.contains("consumed on some paths only"), "{e}");
-    let ok = build("u8 main() { p := context { 1 }\n mut i32 r = 0\n if true { r = Promise::join(p) } else { r = Promise::join(p) }\n 0 }");
+    let ok = build("u8 main() { p := context { 1 }\n mut i32 r = 0\n if true { r = Future::join(p) } else { r = Future::join(p) }\n 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
@@ -821,12 +821,12 @@ fn copied_payload_arms_consume_linear_enums() {
 /// Optionals whose payload a pattern took out (or that are `none` on the failing branch) hold no linear value.
 #[test]
 fn linear_elements_and_payloads_need_no_implicit_destruction() {
-    let b = build("u8 main() { mut ps := new [Promise[i32]]\n ps.push(context { 1 })\n while some(p) = ps.pop() { i32 r = Promise::join(p) }\n 0 }");
+    let b = build("u8 main() { mut ps := new [Future[i32]]\n ps.push(context { 1 })\n while some(p) = ps.pop() { i32 r = Future::join(p) }\n 0 }");
     assert!(b.errors().is_empty(), "{:?}", b.errors());
     assert!(b.pretty("main").contains("EmptyObligation(_"), "{}", b.pretty("main"));
-    let ok = build("?Promise[i32] f() { none }\nu8 main() { o := f()\n if some(p) = o { i32 r = Promise::join(p) }\n 0 }");
+    let ok = build("?Future[i32] f() { none }\nu8 main() { o := f()\n if some(p) = o { i32 r = Future::join(p) }\n 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
-    let e = single_error("?Promise[i32] f() { none }\nu8 main() { o := f()\n if false { if some(p) = o { Promise::cancel(p) } }\n 0 }");
+    let e = single_error("?Future[i32] f() { none }\nu8 main() { o := f()\n if false { if some(p) = o { Future::cancel(p) } }\n 0 }");
     assert!(e.contains("must be consumed"), "{e}");
 }
 
@@ -1014,10 +1014,10 @@ fn#0(_1: i32) -> u0 {
 /// An explicit destructor's body destroys only the fields of `self`, which must not be linear themselves.
 #[test]
 fn explicit_destructors_destroy_the_fields_of_self() {
-    let src = "@linear struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { }\n}\n\
+    let src = "@linear struct H(i32 fd, Future[i32] p)\nimpl H {\n u0 drop(Self self) { }\n}\n\
                u8 main() { H::drop(H(1, context { 2 }))\n 0 }";
-    assert!(single_error(src).contains("value of linear type `Promise[i32]` must be consumed"));
-    let ok = build("@linear struct H(i32 fd, Promise[i32] p)\nimpl H {\n u0 drop(Self self) { i32 r = Promise::join(self.p) }\n}\n\
+    assert!(single_error(src).contains("value of linear type `Future[i32]` must be consumed"));
+    let ok = build("@linear struct H(i32 fd, Future[i32] p)\nimpl H {\n u0 drop(Self self) { i32 r = Future::join(self.p) }\n}\n\
                     u8 main() { H::drop(H(1, context { 2 }))\n 0 }");
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
@@ -1329,7 +1329,7 @@ fn context_captures_follow_the_uses() {
         "struct S(i32 x, *i32 o)\n\
          u8 main() {\n n := 1\n r := S(2, new 3)\n mut w := S(4, new 5)\n m := S(6, new 7)\n smu i64 c = 0\n\
           p := context {\n  i32 a = n + r.x + *r.o\n  w.x = a\n  t := m\n  lock c as mut v { v += 1 }\n  t.x\n }\n\
-          i32 res = Promise::join(p)\n 0\n}",
+          i32 res = Future::join(p)\n 0\n}",
     );
     let modes: Vec<Vec<CaptureMode>> = b.typed.contexts.values().cloned().collect();
     assert_eq!(modes, vec![vec![Copy, Read, Write, Move, Smu]]);
@@ -1346,59 +1346,59 @@ fn lift_contexts(src: &str) -> Vec<Diag> {
     mir_build::lift(&mut program, &mut typed)
 }
 
-/// Structured contexts: a promise whose context uses locals by link must be consumed in their scope; links cannot
+/// Structured contexts: a future whose context uses locals by link must be consumed in their scope; links cannot
 /// be copied into a context.
 #[test]
 fn context_lifting_rejects_unstructured_uses() {
     let lift = lift_contexts;
     let msgs = |src: &str| lift(src).into_iter().map(|d| d.msg).collect::<Vec<_>>();
-    let src = "@copy struct B(i32 v)\nu8 main() { mut Promise[i32] p = context { 0 }\n {\n b := B(1)\n \
+    let src = "@copy struct B(i32 v)\nu8 main() { mut Future[i32] p = context { 0 }\n {\n b := B(1)\n \
                p = context { &B l = &b\n l.v } }\n \
-               i32 r = Promise::join(p)\n 0 }";
+               i32 r = Future::join(p)\n 0 }";
     let (labels, hints) = labels_of(src, &lift(src)[0]);
     assert_eq!(labels, vec![
-        "2: the promise is stored in `p`, declared here",
+        "2: the future is stored in `p`, declared here",
         "4: `b` is declared here, in a scope that ends before the one of `p`",
     ]);
-    assert!(hints[0].starts_with("consume its promise with `Promise::join`"), "{hints:?}");
+    assert!(hints[0].starts_with("consume its future with `Future::join`"), "{hints:?}");
     let lift = msgs;
-    let errs = lift("@copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { &B l = &b\n l.v } }\n\
-                     u8 main() { i32 r = Promise::join(f())\n 0 }");
+    let errs = lift("@copy struct B(i32 v)\nFuture[i32] f() { b := B(1)\n context { &B l = &b\n l.v } }\n\
+                     u8 main() { i32 r = Future::join(f())\n 0 }");
     assert!(errs.iter().any(|e| e.contains("must be stored in a local variable or joined right away")), "{errs:?}");
-    // D149: a function that joins its promise parameter may be given the promise, one that passes it on may not
-    let errs = lift("@copy struct B(i32 v)\nu0 g(Promise[i32] p) { i32 r = Promise::join(p) }\n\
+    // D149: a function that joins its future parameter may be given the future, one that passes it on may not
+    let errs = lift("@copy struct B(i32 v)\nu0 g(Future[i32] p) { i32 r = Future::join(p) }\n\
                      u8 main() { b := B(1)\n p := context { &B l = &b\n l.v }\n g(p)\n 0 }");
     assert!(errs.is_empty(), "{errs:?}");
-    let src = "@copy struct B(i32 v)\nPromise[i32] g(Promise[i32] p) { p }\n\
-               u8 main() { b := B(1)\n p := context { &B l = &b\n l.v }\n i32 r = Promise::join(g(p))\n 0 }";
+    let src = "@copy struct B(i32 v)\nFuture[i32] g(Future[i32] p) { p }\n\
+               u8 main() { b := B(1)\n p := context { &B l = &b\n l.v }\n i32 r = Future::join(g(p))\n 0 }";
     let errs = lift(src);
     assert!(errs.iter().any(|e| e.contains("can only be joined or cancelled, or passed to a function that joins it")));
     let (labels, _) = labels_of(src, &lift_contexts(src)[0]);
     assert!(labels.contains(&"2: `g` does not only join or cancel `p`".to_string()), "{labels:?}");
-    // copies and moves only: the promise may go anywhere
-    let errs = lift("@copy struct B(i32 v)\nPromise[i32] f() { b := B(1)\n context { c := b\n c.v } }\n\
-                     u8 main() { i32 r = Promise::join(f())\n 0 }");
+    // copies and moves only: the future may go anywhere
+    let errs = lift("@copy struct B(i32 v)\nFuture[i32] f() { b := B(1)\n context { c := b\n c.v } }\n\
+                     u8 main() { i32 r = Future::join(f())\n 0 }");
     assert!(errs.is_empty(), "{errs:?}");
-    let errs = lift("u8 main() { x := 1\n &i32 l = &x\n p := context { *l }\n i32 r = Promise::join(p)\n 0 }");
+    let errs = lift("u8 main() { x := 1\n &i32 l = &x\n p := context { *l }\n i32 r = Future::join(p)\n 0 }");
     assert!(errs.iter().any(|e| e.contains("cannot use a copy of the link `l`")), "{errs:?}");
 }
 
 /// D95: a context captures the copy values it reads in place (printed, fields read, receivers) by value, so its
-/// promise may leave the scope; writing such a copy is an error. Move types are still moved, and explicit links
+/// future may leave the scope; writing such a copy is an error. Move types are still moved, and explicit links
 /// keep the structured rule (see `context_lifting_rejects_unstructured_uses`).
 #[test]
 fn contexts_capture_copy_values_by_value() {
     use oof::datastructures::ir::hir::CaptureMode::*;
     let b = build(
         "use std.io\n@copy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\nstruct M(i32 x)\n\
-         Promise[i32] worker(u8 id) {\n b := B(2)\n m := M(3)\n \
+         Future[i32] worker(u8 id) {\n b := B(2)\n m := M(3)\n \
          context {\n  io::print(f\"{id}\")\n  n := m\n  b.get() + n.x\n }\n}\n\
-         u8 main() { i32 r = Promise::join(worker(1))\n 0 }",
+         u8 main() { i32 r = Future::join(worker(1))\n 0 }",
     );
     let modes: Vec<_> = b.typed.contexts.values().cloned().collect();
     assert_eq!(modes, vec![vec![Copy, Copy, Move]], "`id` (printed) and `b` (a receiver) are copied, `m` is moved");
     // a write in place to a copied value is an error; through an explicit mutable link it is a capture by link
-    let src = "u8 main() {\n mut n := 1\n p := context {\n  n += 1\n  n\n }\n i32 r = Promise::join(p)\n 0\n}";
+    let src = "u8 main() {\n mut n := 1\n p := context {\n  n += 1\n  n\n }\n i32 r = Future::join(p)\n 0\n}";
     let errs = lift_contexts(src);
     let msg = "`n` is a copy captured by the context: writes inside the context would not be seen outside";
     assert_eq!(errs[0].msg, msg);
@@ -1408,7 +1408,7 @@ fn contexts_capture_copy_values_by_value() {
     assert!(hints[0].starts_with("to change the value only inside the context"), "{hints:?}");
     let errs = lift_contexts(
         "u8 main() {\n mut n := 1\n p := context {\n  &mut i32 l = &mut n\n  n += 1\n  *l\n }\n \
-         i32 r = Promise::join(p)\n 0\n}",
+         i32 r = Future::join(p)\n 0\n}",
     );
     assert!(errs.is_empty(), "{errs:?}");
 }

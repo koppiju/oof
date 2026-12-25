@@ -63,17 +63,17 @@ to a constant array (`&[char; 3]`) that converts to `[]char` wherever a slice is
 but converts to a new one where a `[char]` is expected.
 An f-string becomes a new `[char]` where text is expected (`[char] s = f"x = {x}"`) or with `.to_str()`.
 
-## Promises: `Promise[T]`
+## Futures: `Future[T]`
 
-The value of a `context { .. }` block ([concurrency](../../language-reference/book/concurrency.html)). A promise
+The value of a `context { .. }` block ([concurrency](../../language-reference/book/concurrency.html)). A future
 is linear: it must be consumed by exactly one of
 
 ```oof
-pub T  Promise::join(Promise[T] p)      // waits for the context and returns its value
-pub u0 Promise::cancel(Promise[T] p)    // requests cancellation, waits for the context to stop, discards the value
+pub T  Future::join(Future[T] p)      // waits for the context and returns its value
+pub u0 Future::cancel(Future[T] p)    // requests cancellation, waits for the context to stop, discards the value
 ```
 
-called as `p->join()` and `p->cancel()` (the move-call operator, *since 0.0.6*; `Promise::join(p)` is the same
+called as `p->join()` and `p->cancel()` (the move-call operator, *since 0.0.6*; `Future::join(p)` is the same
 call).
 
 ## Example

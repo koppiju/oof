@@ -1,18 +1,18 @@
 //! Structured contexts (`docs/language-reference/src/concurrency.md`, "Context blocks"), checked on the HIR after
 //! context lifting: a context that uses locals of the enclosing function by link must be joined (or cancelled)
-//! while those locals live. Its promise is therefore consumed in their scope by a *visible join* (D149):
+//! while those locals live. Its future is therefore consumed in their scope by a *visible join* (D149):
 //!
-//! - `Promise::join` / `Promise::cancel`, or
+//! - `Future::join` / `Future::cancel`, or
 //! - a call that passes it to a parameter its callee joins ([`joined_params`]),
 //!
-//! directly (`Promise::join(context { .. })`) or through a local variable declared in the scope of every such local
-//! (or a scope nested in it) that is used only in these ways. Since promises are linear, the variable is consumed
+//! directly (`Future::join(context { .. })`) or through a local variable declared in the scope of every such local
+//! (or a scope nested in it) that is used only in these ways. Since futures are linear, the variable is consumed
 //! before its scope ends, hence before the linked locals are destroyed.
 //!
-//! The local variable may also hold an array or a growable array of promises (an array literal of them, or promises
+//! The local variable may also hold an array or a growable array of futures (an array literal of them, or futures
 //! pushed onto it) that is used only by `push`, `len` and a consuming `for` loop whose variable is used in these
 //! ways. An array of linear elements must be empty (or moved out) when its scope ends (D100), and the loop is the
-//! only way out of it, so every promise in it is joined in the scope as well.
+//! only way out of it, so every future in it is joined in the scope as well.
 //!
 //! A context that copies a link (to shared-mutable storage, the only links it may copy) is structured as well: the
 //! link may point to a local of this or a calling function (rule (S5) of the structured-contexts model).
@@ -30,31 +30,31 @@ use crate::utils::items::def_module;
 
 const WHY_STRUCTURED: &str = "a context that uses local variables by link, or copies links, must finish while they \
                               live";
-const HINT_STRUCTURED: &str = "consume its promise with `Promise::join` or `Promise::cancel` in their scope, \
+const HINT_STRUCTURED: &str = "consume its future with `Future::join` or `Future::cancel` in their scope, \
                                directly, through a local variable declared there, or by passing it to a function \
                                that joins it";
 
 /// A parameter of a function: the function and the position.
 type Param = (DefId, usize);
 
-/// The promise parameters every function joins ([`JoinedParams`]): the greatest fixpoint over the call graph.
+/// The future parameters every function joins ([`JoinedParams`]): the greatest fixpoint over the call graph.
 /// A parameter that is joined on some paths and passed on to the function itself on the others is joined: when
-/// such a call returns, the promise has been joined (by induction on the depth of the calls).
+/// such a call returns, the future has been joined (by induction on the depth of the calls).
 pub(super) fn joined_params(typed: &Typed) -> JoinedParams {
     let mut defs: Vec<DefId> = typed.bodies.keys().copied().collect();
     defs.sort();
     let mut out: JoinedParams = HashMap::new();
-    // per promise parameter whose uses are all joins or calls: the parameters of the calls it is passed to
+    // per future parameter whose uses are all joins or calls: the parameters of the calls it is passed to
     let mut passed: Vec<(Param, Vec<Param>)> = Vec::new();
     for def in defs {
         let body = &typed.bodies[&def];
         out.insert(def, vec![false; body.params.len()]);
         let tree = Tree::new(body);
         for (i, p) in body.params.iter().enumerate() {
-            if !matches!(typed.types.kind(body.local(*p).ty), TyKind::Promise(_)) {
+            if !matches!(typed.types.kind(body.local(*p).ty), TyKind::Future(_)) {
                 continue;
             }
-            // a promise moved into a context is joined (if at all) by that context, which may outlive the call
+            // a future moved into a context is joined (if at all) by that context, which may outlive the call
             let captured = body.exprs.iter().any(|x| {
                 matches!(&x.kind, ExprKind::Spawn { captures, .. } if captures.iter().any(|c| c.local == *p))
             });
@@ -94,9 +94,9 @@ struct Unstructured {
     hint: Option<&'static str>,
 }
 
-const HINT_ARRAY: &str = "join the promises of the array with a consuming loop: `for p in promises { p->join() }`";
+const HINT_ARRAY: &str = "join the futures of the array with a consuming loop: `for p in futures { p->join() }`";
 
-/// The structured-context rule for the spawns of one body (`joined`: the promise parameters functions join).
+/// The structured-context rule for the spawns of one body (`joined`: the future parameters functions join).
 pub(super) fn check(tcx: &TyCx, body: &Body, joined: &JoinedParams) -> Vec<Diag> {
     let module = def_module(tcx.program, body.owner);
     let rule = Rule { tcx, body, module, tree: Tree::new(body), joined };
@@ -194,7 +194,7 @@ impl Tree {
         }
     }
 
-    /// The parent of `e`, skipping conversions (a promise converted to its own type).
+    /// The parent of `e`, skipping conversions (a future converted to its own type).
     fn consumer(&self, body: &Body, mut e: ExprId) -> Option<ExprId> {
         loop {
             let p = *self.parent.get(&e)?;
@@ -213,7 +213,7 @@ impl Tree {
         }
     }
 
-    /// Whether `e` is the argument of `Promise::join` or `Promise::cancel`.
+    /// Whether `e` is the argument of `Future::join` or `Future::cancel`.
     fn joined(&self, body: &Body, e: ExprId) -> bool {
         self.consumer(body, e).is_some_and(|p| {
             matches!(body.expr(p).kind, ExprKind::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. })
@@ -232,7 +232,7 @@ impl Tree {
     }
 }
 
-/// What consumes the value of a promise expression.
+/// What consumes the value of a future expression.
 enum Consumer {
     /// a join, a cancel, or a call that joins it
     Joined,
@@ -263,7 +263,7 @@ struct Started<'l> {
 }
 
 impl Rule<'_> {
-    /// What consumes the value of the promise expression `e`.
+    /// What consumes the value of the future expression `e`.
     fn consumer(&self, e: ExprId) -> Consumer {
         let (body, tree) = (self.body, &self.tree);
         if tree.joined(body, e) {
@@ -313,16 +313,16 @@ impl Rule<'_> {
         }
     }
 
-    /// Whether the local holds an array or a growable array of promises.
-    fn promise_array(&self, l: LocalId) -> bool {
+    /// Whether the local holds an array or a growable array of futures.
+    fn future_array(&self, l: LocalId) -> bool {
         let elem = match self.tcx.kind(self.body.local(l).ty) {
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) => *elem,
             _ => return false,
         };
-        matches!(self.tcx.kind(elem), TyKind::Promise(_))
+        matches!(self.tcx.kind(elem), TyKind::Future(_))
     }
 
-    /// How the use `e` of an array of promises keeps its promises joined: `Some(None)` if it pushes onto the array
+    /// How the use `e` of an array of futures keeps its futures joined: `Some(None)` if it pushes onto the array
     /// or reads its length, `Some(Some(x))` if it is consumed by a `for` loop whose variable `x` holds each element.
     fn array_use(&self, e: ExprId) -> Option<Option<LocalId>> {
         let (body, tree) = (self.body, &self.tree);
@@ -341,7 +341,7 @@ impl Rule<'_> {
         }
     }
 
-    /// A label at the parameter `param` of `callee` saying that it does not join the promise.
+    /// A label at the parameter `param` of `callee` saying that it does not join the future.
     fn not_joined_label(&self, callee: DefId, param: usize) -> Option<(ModuleId, Span, String)> {
         let body = self.tcx.typed.bodies.get(&callee)?;
         let decl = body.local(*body.params.get(param)?);
@@ -355,7 +355,7 @@ impl Rule<'_> {
         (self.module, span, msg)
     }
 
-    /// Checks that the promise of the spawn `spawn`, whose context uses the locals `linked` by link, is consumed in
+    /// Checks that the future of the spawn `spawn`, whose context uses the locals `linked` by link, is consumed in
     /// their scope (see the module documentation).
     fn consumed_in_scope(&self, spawn: ExprId, linked: &[Linked]) -> Result<(), Unstructured> {
         let body = self.body;
@@ -366,7 +366,7 @@ impl Rule<'_> {
             Consumer::Stored(p) | Consumer::Collected(p) => self.held_in_scope(p, &start),
             c => {
                 let msg = format!(
-                    "the promise of a context that uses {} must be stored in a local variable or joined right away",
+                    "the future of a context that uses {} must be stored in a local variable or joined right away",
                     start.uses
                 );
                 let mut labels: Vec<_> = linked.iter().map(|l| self.here(l.label(body))).collect();
@@ -378,15 +378,15 @@ impl Rule<'_> {
         }
     }
 
-    /// Checks that the promises stored in the local `p` (a promise variable, or an array of promises) are joined in
+    /// Checks that the futures stored in the local `p` (a future variable, or an array of futures) are joined in
     /// the scope of the locals the context `start` uses by link: `p` is declared there, and every use of it joins
     /// them or keeps them in such a local.
     fn held_in_scope(&self, p: LocalId, start: &Started) -> Result<(), Unstructured> {
         let body = self.body;
-        let array = self.promise_array(p);
+        let array = self.future_array(p);
         let pname = &body.local(p).name;
-        let what = if array { format!("the promises in `{pname}`") } else { format!("the promise `{pname}`") };
-        let holder = (body.local(p).span, format!("the promise is stored in `{pname}`, declared here"));
+        let what = if array { format!("the futures in `{pname}`") } else { format!("the future `{pname}`") };
+        let holder = (body.local(p).span, format!("the future is stored in `{pname}`, declared here"));
         for l in start.linked {
             let fits = match (self.tree.scope.get(&p), self.tree.scope.get(&l.local)) {
                 (_, None) => true,
@@ -425,13 +425,13 @@ impl Rule<'_> {
             };
             let msg = if array {
                 format!(
-                    "the array `{pname}` of promises of a context that uses {} can only be pushed to and consumed by a \
+                    "the array `{pname}` of futures of a context that uses {} can only be pushed to and consumed by a \
                      `for` loop that joins its elements",
                     start.uses
                 )
             } else {
                 format!(
-                    "the promise `{pname}` of a context that uses {} can only be joined or cancelled, or passed to a \
+                    "the future `{pname}` of a context that uses {} can only be joined or cancelled, or passed to a \
                      function that joins it",
                     start.uses
                 )

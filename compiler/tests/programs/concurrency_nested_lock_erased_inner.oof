@@ -15,7 +15,7 @@ u8 main() {
             lock log as mut l { l += t }
         }
     }
-    Promise::join(p)
+    Future::join(p)
     lock total as t { io::println(f"total {t}") }
     0
 }

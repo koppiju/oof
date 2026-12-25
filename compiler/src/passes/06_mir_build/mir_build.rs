@@ -36,7 +36,7 @@
 //! - `lambdas.rs`: lambda lifting,
 //! - `init_order.rs`: the initialization order of the globals with run-time initializers (D103),
 //! - `contexts.rs`: context lifting, with the sub-modules in `contexts/`: `captures` (how a context uses the locals
-//!   of the enclosing body), `structured` (structured contexts) and `storage` (links and promises in shared-mutable
+//!   of the enclosing body), `structured` (structured contexts) and `storage` (links and futures in shared-mutable
 //!   storage and globals),
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
 //!   descriptions), shared with `hbc` and code generation,

@@ -1,7 +1,0 @@
-//@ compile-fail: replace `.` by `->`
-// Methods never consume their receiver (D46): a promise is joined with `p->join()` (D101), not `p.join()`.
-u8 main() {
-    p := context { 1 }
-    i32 r = p.join()
-    0
-}

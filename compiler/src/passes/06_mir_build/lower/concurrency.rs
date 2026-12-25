@@ -5,9 +5,9 @@
 //!   order, D45/D142). The views and locks are released at the exit of the block's scope.
 //! - A context start ([`hir::ExprKind::Spawn`]) passes the captured locals to the lifted function: copies, moves, or
 //!   links (`&x`, `&mut x`, `&smu x`). The start registers the context's view on every local passed by link for
-//!   reading or writing (`a`, released when the promise is joined) and checks the isolation (`T`) of the values the
+//!   reading or writing (`a`, released when the future is joined) and checks the isolation (`T`) of the values the
 //!   context may reach through them; both sites are part of the call ([`Spawn`]).
-//! - `Promise::join` / `Promise::cancel` wait for the context, after the deadlock check `D`; the value of a cancelled
+//! - `Future::join` / `Future::cancel` wait for the context, after the deadlock check `D`; the value of a cancelled
 //!   context is destroyed at the end of the statement.
 
 use super::Builder;
@@ -81,16 +81,16 @@ impl Builder<'_, '_> {
         self.rt(RtKind::DeadlockCheck, RtOpKind::CheckNoLocksHeld, desc);
     }
 
-    /// `Promise::join(p)` / `Promise::cancel(p)`: the deadlock check, then the wait. The value of a cancelled context
+    /// `Future::join(p)` / `Future::cancel(p)`: the deadlock check, then the wait. The value of a cancelled context
     /// goes to a temporary of the statement (destroyed at its end).
-    pub(super) fn join_into(&mut self, dest: &Place, kind: Intrinsic, promise: ExprId) {
-        let p = self.operand(promise);
-        let what = if kind == Intrinsic::Cancel { "Promise::cancel" } else { "Promise::join" };
+    pub(super) fn join_into(&mut self, dest: &Place, kind: Intrinsic, future: ExprId) {
+        let p = self.operand(future);
+        let what = if kind == Intrinsic::Cancel { "Future::cancel" } else { "Future::join" };
         self.deadlock_check(what);
         let callee = Callee::Intrinsic { kind, site: None };
         if kind == Intrinsic::Cancel {
-            let value = match self.kind(self.ty(promise)) {
-                TyKind::Promise(t) => *t,
+            let value = match self.kind(self.ty(future)) {
+                TyKind::Future(t) => *t,
                 _ => self.tcx.typed.common.unit,
             };
             let t = Place::local(self.temp(value));

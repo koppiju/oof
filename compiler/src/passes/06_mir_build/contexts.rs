@@ -6,11 +6,11 @@
 //! - **Captures** ([`captures`]): each used local is passed as a copy, moved, or by link (`&x` for reads, `&mut x`
 //!   for writes, `&smu x` for shared-mutable variables). In the lifted body, the uses of a local captured by link
 //!   are uses of the target of its parameter (`x` becomes `*x`).
-//! - **Structured contexts** ([`structured`]): a promise whose context uses locals by link must be joined in the
+//! - **Structured contexts** ([`structured`]): a future whose context uses locals by link must be joined in the
 //!   scope of those locals (directly, or by a function it is passed to), so that the context never outlives what it
 //!   links to.
 //! - **Storage rules** ([`storage`]): `smu` storage must not contain links to other storage (a link stored there
-//!   could be used by any thread without a view of its target), and neither `smu` storage nor globals hold promises.
+//!   could be used by any thread without a view of its target), and neither `smu` storage nor globals hold futures.
 //!
 //! The lifted functions are named `<function>::context#<n>` (in the report and in runtime failures) and recorded
 //! in [`Typed::contexts`] with the mode of each parameter.
@@ -34,7 +34,7 @@ use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
 
 /// Lifts every `context` block of the program into a function of its own (see the module documentation). Returns
-/// the errors (uses a context cannot make, promises that may outlive the locals their context links to, links in
+/// the errors (uses a context cannot make, futures that may outlive the locals their context links to, links in
 /// shared-mutable storage).
 pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     let mut diags = storage::smu_storage_rule(&TyCx { program, typed });

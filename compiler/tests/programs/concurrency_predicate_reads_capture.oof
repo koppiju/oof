@@ -17,7 +17,7 @@ u8 main() {
         io::println("context")
         1
     }
-    i32 r = Promise::join(p)
+    i32 r = Future::join(p)
     io::println(f"joined {r} {n.v}")
     0
 }

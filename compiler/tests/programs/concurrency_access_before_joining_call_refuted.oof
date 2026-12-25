@@ -1,14 +1,14 @@
-//@ compile-fail: `p` cannot be written here: a running context uses it until its promise is joined
+//@ compile-fail: `p` cannot be written here: a running context uses it until its future is joined
 // The context writes `p` until `finish` joins it (D149): an access between the start and that call conflicts on
 // every run.
 struct Point(u32 x, u32 y)
 
-u0 finish(Promise[u0] p) { p->join() }
+u0 finish(Future[u0] p) { p->join() }
 
 u8 main() {
     mut p := Point(23, 56)
-    promise := context { p.x += 1 }
+    future := context { p.x += 1 }
     p.y += 1
-    finish(promise)
+    finish(future)
     0
 }

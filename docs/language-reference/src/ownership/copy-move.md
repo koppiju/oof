@@ -12,7 +12,7 @@ return a        // transfer to the caller
 ```
 
 Which types are copy types is fixed by their declarations: primitive types, links, and the
-[structs](../items/structs.md) and [enums](../items/enums.md) declared `@copy` are copied; owners, buffers, promises and
+[structs](../items/structs.md) and [enums](../items/enums.md) declared `@copy` are copied; owners, buffers, futures and
 all other structs and enums are moved.
 
 - If the value's type is a **copy type**, the transfer copies the bits; `a` remains usable.

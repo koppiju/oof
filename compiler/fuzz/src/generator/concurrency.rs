@@ -19,9 +19,9 @@ use super::scope::Place;
 use super::types::{SHARED, SLOT, Ty};
 
 /// Helper items of programs with contexts: `fz_signal(&f)` sets a flag, `fz_wait(&f)` spins until it is set and
-/// clears it; `fz_join(p)` joins a promise passed to it (D149: the join of the caller's context is visible there).
+/// clears it; `fz_join(p)` joins a future passed to it (D149: the join of the caller's context is visible there).
 pub const SYNC_HELPERS: &[&str] = &[
-    "i32 fz_join(Promise[i32] p) { p->join() }",
+    "i32 fz_join(Future[i32] p) { p->join() }",
     "u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }",
     "u0 fz_wait(&smu u1 f) {",
     "    mut waiting := true",
@@ -43,14 +43,14 @@ impl Gen {
         if self.cur.context_depth >= MAX_CONTEXT_DEPTH {
             return false;
         }
-        let promise = self.fresh("p");
+        let future = self.fresh("p");
         self.flags += 1;
         let flag = format!("fz_f{}", self.flags);
         let context_first = self.rng.chance(50);
         let result = self.context_result_type();
 
         let body_start = self.out.len();
-        self.line(format!("{promise} := context {{"));
+        self.line(format!("{future} := context {{"));
         self.context_body(&flag, context_first, &result);
         self.line("}");
         let used = self.names_used_since(body_start);
@@ -73,7 +73,7 @@ impl Gen {
         if !context_first {
             self.line(format!("fz_signal(&{flag})"));
         }
-        self.join(&promise, result);
+        self.join(&future, result);
         true
     }
 
@@ -159,11 +159,11 @@ impl Gen {
         self.scope.vars.iter().map(|v| &v.name).filter(|n| words.contains(&n.as_str())).cloned().collect()
     }
 
-    /// Joins `promise` and uses its value.
-    fn join(&mut self, promise: &str, result: Ty) {
+    /// Joins `future` and uses its value.
+    fn join(&mut self, future: &str, result: Ty) {
         let joined = match result == Ty::Int && self.rng.chance(40) {
-            true => format!("fz_join({promise})"),
-            false => format!("Promise::join({promise})"),
+            true => format!("fz_join({future})"),
+            false => format!("Future::join({future})"),
         };
         if result != Ty::Int {
             let name = self.fresh("x");

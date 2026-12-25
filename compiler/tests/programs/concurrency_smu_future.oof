@@ -1,0 +1,11 @@
+//@ compile-fail: shared-mutable storage of type `[Future[i64]]` cannot hold futures
+// Futures are held along the spawn tree: if shared-mutable storage could hold them, two contexts could each take
+// the other's future out of it and join it, and both would wait forever.
+i64 work() { 1 }
+
+u8 main() {
+    smu [Future[i64]] slot = new [Future[i64]]
+    p := context { work() }
+    lock slot as mut s { s.push(p) }
+    0
+}

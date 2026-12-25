@@ -9,6 +9,8 @@ use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
 use crate::datastructures::types::display::render_ty_aliased;
 use crate::passes::resolver::{Binding, Program};
+use crate::datastructures::span::Span;
+use crate::utils::diag::Fix;
 
 /// The name of an item, qualified with its module if `qualified`.
 fn def_name(program: &Program, def: DefId, qualified: bool) -> String {
@@ -195,18 +197,21 @@ impl<'p> Checker<'p> {
                 }
                 return param;
             }
-            if self.is_builtin_promise(name) {
+            if self.is_retired_promise(name) {
+                self.report_promise_renamed(path.segments[0].span);
+            }
+            if self.is_builtin_future(name) || self.is_retired_promise(name) {
                 if args.len() != 1 {
                     self.error_because(
                         t.span,
-                        "`Promise` takes exactly one type argument: `Promise[T]`",
+                        "`Future` takes exactly one type argument: `Future[T]`",
                         "`T` is the type of the value the context computes",
-                        "write `Promise[T]`",
+                        "write `Future[T]`",
                     );
                     return self.common.error;
                 }
                 let inner = self.lower_ty(&args[0]);
-                return self.types.intern(TyKind::Promise(inner));
+                return self.types.intern(TyKind::Future(inner));
             }
         }
         let binding = self.program.resolve_path(self.module, path);
@@ -295,9 +300,25 @@ impl<'p> Checker<'p> {
         render_ty_aliased(ty, &mut |t| types.kind(t).clone(), &|d| def_name(program, d, qualified), &alias_of)
     }
 
-    /// Whether `name` denotes the built-in `Promise` type (not shadowed by an item of the current module).
-    pub(super) fn is_builtin_promise(&self, name: &str) -> bool {
+    /// Whether `name` denotes the built-in `Future` type (not shadowed by an item of the current module).
+    pub(super) fn is_builtin_future(&self, name: &str) -> bool {
+        name == "Future" && self.program.lookup(self.module, name).is_none()
+    }
+
+    /// Whether `name` is `Promise`, the name of `Future` before D232 (not shadowed by an item of the current module).
+    /// It is reserved for the results of coroutines (D114), so it is an error that is read as `Future`.
+    pub(super) fn is_retired_promise(&self, name: &str) -> bool {
         name == "Promise" && self.program.lookup(self.module, name).is_none()
+    }
+
+    /// Reports the retired type name `Promise` at `span`, with the fix to write `Future`.
+    pub(super) fn report_promise_renamed(&mut self, span: Span) {
+        let d = self
+            .err(span, "`Promise` is now called `Future`")
+            .local_label(span, "a task gives its result as a `Future[T]`")
+            .note("`Promise[T]` is reserved for the results of coroutines (planned); threads give futures")
+            .fix(Fix::replace("write `Future`", span, "Future"));
+        self.emit(d);
     }
 
     /// Whether values of the type are copied (rather than moved) on transfer.
@@ -330,7 +351,7 @@ impl<'p> Checker<'p> {
                         self.generics.params.get(index as usize).is_some_and(|p| p.bounds.contains(&c))
                     })
             }
-            TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Promise(_) | TyKind::Smu(_) => false,
+            TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Future(_) | TyKind::Smu(_) => false,
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
         }
     }
@@ -474,7 +495,7 @@ impl<'p> Checker<'p> {
             TyKind::Optional(t)
             | TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
-            | TyKind::Promise(t) => self.contains_never(*t),
+            | TyKind::Future(t) => self.contains_never(*t),
             TyKind::Array { elem, .. } | TyKind::Slice { elem, .. } => self.contains_never(*elem),
             TyKind::Tuple(elems) => elems.iter().any(|e| self.contains_never(*e)),
             TyKind::Link { target, .. } | TyKind::Raw { target, .. } => self.contains_never(*target),

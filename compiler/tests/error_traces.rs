@@ -102,8 +102,8 @@ u32 f() !E { oof::A }
 u8 main() {
     mut E caught = E::A
     u32 _v = f() catch e { caught = e; 0 }
-    promise := context { oof caught!! }
-    promise->join()
+    future := context { oof caught!! }
+    future->join()
     0
 }
 ";

@@ -61,9 +61,9 @@ const FORMATTER_METHODS: [(&str, CompletionItemKind, &str); 2] = [
     ("alternate", CompletionItemKind::METHOD, "u1 .alternate()"),
 ];
 
-/// The functions consuming a promise, `p->join()` and `p->cancel()`, with their details.
-const PROMISE_FNS: [(&str, &str); 2] =
-    [("join", "T Promise::join(Promise[T] p)"), ("cancel", "u0 Promise::cancel(Promise[T] p)")];
+/// The functions consuming a future, `p->join()` and `p->cancel()`, with their details.
+const FUTURE_FNS: [(&str, &str); 2] =
+    [("join", "T Future::join(Future[T] p)"), ("cancel", "u0 Future::cancel(Future[T] p)")];
 
 /// How the items are ordered when the client does not reorder them: locals first, keywords last.
 #[derive(Debug, Clone, Copy)]
@@ -349,11 +349,11 @@ impl FileView<'_> {
     }
 
     /// The functions that `x->f(..)` may call for a receiver of type `ty` (no dereferencing, D101): the associated
-    /// functions taking `Self` by value, `join` and `cancel` of a promise.
+    /// functions taking `Self` by value, `join` and `cancel` of a future.
     fn consuming_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
         match typed.types.kind(ty) {
-            TyKind::Promise(_) => PROMISE_FNS
+            TyKind::Future(_) => FUTURE_FNS
                 .iter()
                 .map(|(name, detail)| plain_item(name, CompletionItemKind::METHOD, detail, Rank::Member))
                 .collect(),

@@ -8,8 +8,8 @@ struct Point(u32 x, u32 y)
 
 u8 main() {
     mut p := Point(23, 56)
-    promise := context { p.x += 1 }
-    promise->join()
+    future := context { p.x += 1 }
+    future->join()
     p.x += 1
     io::println(f"{p.x} {p.y}")
     0

@@ -57,7 +57,7 @@ impl Cx<'_> {
         out
     }
 
-    /// `Promise::join(p)` / `Promise::cancel(p)`: waits for the context (after requesting cancellation), moves its
+    /// `Future::join(p)` / `Future::cancel(p)`: waits for the context (after requesting cancellation), moves its
     /// value into `d` and frees the context.
     pub(super) fn join(&mut self, f: &FnCx, kind: Intrinsic, args: &[Operand], d: &PlaceC) -> String {
         let Some(p) = args.first() else { return String::new() };

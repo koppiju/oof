@@ -1,6 +1,6 @@
 //@ run
 // Parallel sum (docs/language-reference/src/concurrency.md, "Context blocks"): two contexts read the same growable array (shared
-// views on `data`) while the main thread sums a third part; the promises are joined before `data` goes away. Nothing
+// views on `data`) while the main thread sums a third part; the futures are joined before `data` goes away. Nothing
 // writes `data` while the contexts run, so their views need no registration (D149).
 use std.io
 
@@ -21,7 +21,7 @@ u8 main() {
         s
     }
     i64 right = sum_range(&data, 2 * n / 3, n)
-    i64 total = Promise::join(left) + Promise::join(middle) + right
+    i64 total = Future::join(left) + Future::join(middle) + right
     io::println(f"sum {total}")
     0
 }

@@ -12,8 +12,8 @@ u8 main() {
     &smu i64 l = &c
     p := context { add(l, 2) }
     q := context { add(l, 3) }
-    discard Promise::join(p)
-    discard Promise::join(q)
+    discard Future::join(p)
+    discard Future::join(q)
     lock c as v { io::println(f"{v}") }
     0
 }

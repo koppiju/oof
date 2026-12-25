@@ -178,8 +178,8 @@ struct Duo[A, B](A first, B second)
 Pair[u8, u1] p = Pair(1, true)        // ok
 Pair[u8, *i32] q = Pair(1, new 2)       // error: the trait bound `*i32: Copy` is not satisfied
 Couple[u8, *i32] c = Couple(1, new 2)   // ok: an owner is affine
-Couple[u8, Promise[i32]] d = Couple(1, context { 2 })   // error: the trait bound `Promise[i32]: Affine` is not satisfied
-Duo[u8, Promise[i32]] e = Duo(1, context { 3 })         // ok: no implicit bound (but `e` must be consumed)
+Couple[u8, Future[i32]] d = Couple(1, context { 2 })   // error: the trait bound `Future[i32]: Affine` is not satisfied
+Duo[u8, Future[i32]] e = Duo(1, context { 3 })         // ok: no implicit bound (but `e` must be consumed)
 ```
 
 So that generic code over such types need not repeat the bound, it is *implied* for the type parameters that appear
@@ -213,7 +213,7 @@ exhibits them, at the location in the generic code.
 
 *Preview.* Linear values whose linearity does not depend on the type arguments are checked on the generic item
 itself, whether or not anything instantiates it (a library, code being written): a variable of type `#own u8` or
-`Promise[T]` that a generic function does not consume, or a field `#own T` that the `@implicit` destructor of a
+`Future[T]` that a generic function does not consume, or a field `#own T` that the `@implicit` destructor of a
 generic struct leaves behind, is an error of the generic item ("the destructor of `Vector[T]` must consume field
 `data`"), reported once and not again per instantiation. Whether a value of type `T` itself must be consumed depends
 on the type argument (it may be linear or affine) and is checked per instantiation.

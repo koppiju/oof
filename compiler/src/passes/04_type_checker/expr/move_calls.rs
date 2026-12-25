@@ -3,10 +3,10 @@
 //! and then of the traits in scope that it implements; `x` is passed as that first argument, moved (or copied, for
 //! a value of a copy type) like any argument: `x->f(a)` means `T::f(x, a)`. The value is not dereferenced: `->`
 //! consumes the value itself. Methods never consume their receiver (D46), so `->` is the explicit consuming form of
-//! a call with receiver syntax; promises are consumed by `p->join()` and `p->cancel()`.
+//! a call with receiver syntax; futures are consumed by `p->join()` and `p->cancel()`.
 
 use super::Expect;
-use super::concurrency::is_promise_fn;
+use super::concurrency::is_future_fn;
 use super::methods::MemberCall;
 use super::overloads::Cand;
 use crate::datastructures::ir::ast;
@@ -26,16 +26,16 @@ impl<'p> Checker<'p> {
         let ty = self.ety_default(value);
         match self.kind_of(ty) {
             TyKind::Error => return self.reject_call(args, span, origin),
-            TyKind::Promise(inner) if is_promise_fn(&name.name) => {
+            TyKind::Future(inner) if is_future_fn(&name.name) => {
                 if !args.is_empty() || !explicit.is_empty() {
                     let d = self
                         .err(span, format!("`p->{}()` takes no arguments", name.name))
-                        .note("the promise before `->` is the only argument")
+                        .note("the future before `->` is the only argument")
                         .hint(format!("write `p->{}()`", name.name));
                     self.emit(d);
                     return self.reject_call(args, span, origin);
                 }
-                return self.promise_intrinsic(&name.name, value, inner, span, origin);
+                return self.future_intrinsic(&name.name, value, inner, span, origin);
             }
             TyKind::Raw { own: true, .. } if name.name == "ignore" && args.is_empty() => {
                 return self.ignore_value(value, receiver.span, span, origin);

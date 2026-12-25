@@ -6,7 +6,7 @@ use std.io
 @linear
 struct Lease(i32 id)
 
-struct Worker(i32 id, ?Lease lease, ?Promise[i32] job, ?[Promise[i32]] helpers)
+struct Worker(i32 id, ?Lease lease, ?Future[i32] job, ?[Future[i32]] helpers)
 
 impl Worker {
     @implicit pub u0 drop(Self self) {
@@ -14,16 +14,16 @@ impl Worker {
             io::println(f"worker {self.id} returns lease {l.id}")
             Lease::drop(l)
         }
-        if some(p) = self.job { io::println(f"job result {Promise::join(p)}") }
+        if some(p) = self.job { io::println(f"job result {Future::join(p)}") }
         if some(taken) = self.helpers {
             mut hs := taken
-            while some(h) = hs.pop() { io::println(f"helper result {Promise::join(h)}") }
+            while some(h) = hs.pop() { io::println(f"helper result {Future::join(h)}") }
         }
     }
 }
 
 u8 main() {
-    mut hs := new [Promise[i32]]
+    mut hs := new [Future[i32]]
     hs.push(context { 3 })
     {
         _w := Worker(1, some(Lease(7)), some(context { 2 }), some(hs))

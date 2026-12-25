@@ -19,6 +19,6 @@ u0 backward() {
 u8 main() {
     p := context { forward() }
     backward()
-    Promise::join(p)
+    Future::join(p)
     0
 }

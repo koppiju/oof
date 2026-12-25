@@ -10,9 +10,9 @@ u8 main() {
     mut n := 0
     for i in 0..3 { n += i }
     &mut Point l = if n > 2 { &mut p } else { &mut q }
-    promise := context { p.x += 1 }
+    future := context { p.x += 1 }
     l.y += 1
-    promise->join()
+    future->join()
     io::println(f"{p.x} {p.y}")
     0
 }

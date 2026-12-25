@@ -200,7 +200,7 @@ fn view_conflicts(
             let name = body.local(place.local).name.clone().unwrap_or_else(|| "a temporary".into());
             let use_ = if *exclusive { "uses" } else { "reads" };
             let what = if *write { "written" } else { "read" };
-            let msg = format!("`{name}` cannot be {what} here: a running context {use_} it until its promise is joined");
+            let msg = format!("`{name}` cannot be {what} here: a running context {use_} it until its future is joined");
             let span = instrs.iter().find(|i| i.id == op.id).map(|i| i.origin.span).unwrap_or(st.origin.span);
             let given = |temps: &[Local]| temps.iter().any(|t| linked.get(t) == Some(&place.local));
             let starts = context_start_sites(body, b, given);
@@ -208,17 +208,17 @@ fn view_conflicts(
                 d.local_label(s, format!("the context started here {use_} `{name}` by link"))
             });
             diags.push(
-                d.note("a context holds a view on the variables it uses by link until its promise is joined, so that \
+                d.note("a context holds a view on the variables it uses by link until its future is joined, so that \
                         the enclosing code cannot change them while the context runs")
-                    .hint("join (or cancel) the promise before this access, or let the context use a copy"),
+                    .hint("join (or cancel) the future before this access, or let the context use a copy"),
             );
             verdicts.insert(op.id, Verdict::Refuted(msg));
         }
     }
 }
 
-/// Whether a call of `callee` joins or cancels the promise it is given as argument `i` (D149): `Promise::join`,
-/// `Promise::cancel`, or a function that joins that parameter (`Typed::joined_params`). The context has finished
+/// Whether a call of `callee` joins or cancels the future it is given as argument `i` (D149): `Future::join`,
+/// `Future::cancel`, or a function that joins that parameter (`Typed::joined_params`). The context has finished
 /// when the call returns.
 pub(crate) fn joins_argument(rel: &TypeRel, callee: &Callee, i: usize) -> bool {
     match callee {

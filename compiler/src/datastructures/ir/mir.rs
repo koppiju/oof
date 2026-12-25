@@ -721,7 +721,7 @@ pub enum Callee {
     /// (the relocation check `R` of `push`)
     Intrinsic { kind: Intrinsic, site: Option<InstrId> },
     /// starts a context: the function `func` (lifted from a `context` block) on a thread of its own, with the
-    /// arguments as its parameters; the destination receives the promise
+    /// arguments as its parameters; the destination receives the future
     Spawn(Box<Spawn>),
 }
 

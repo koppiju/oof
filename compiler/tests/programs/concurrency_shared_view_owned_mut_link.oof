@@ -1,4 +1,4 @@
-//@ compile-fail: `t` cannot be read here: a running context uses it until its promise is joined
+//@ compile-fail: `t` cannot be read here: a running context uses it until its future is joined
 // The objects a value owns count when deciding whether it stores mutable links (D63): `Leaf` stores a `&mut i32`,
 // so a context that only reads `t` still holds an exclusive view on it, and the enclosing code cannot read `t` while
 // the context runs (it could read a leaf's link and write through it). With `--hbc=full` the read panics instead.
@@ -12,6 +12,6 @@ u8 main() {
     Tree t = Tree(1, new [*mut Leaf])
     p := context { t.v + 1 }
     i32 outside = t.v * 10
-    io::println(f"{outside} {Promise::join(p)}")
+    io::println(f"{outside} {Future::join(p)}")
     0
 }

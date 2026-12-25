@@ -13,8 +13,8 @@ struct File(i32 fd, *Buf buf)
 @linear
 enum Mode(Read, Write(*Buf))
 
-// a generic @linear struct has no implicit bound: it may hold a promise, as long as its values are consumed without
-// its provided destructor (which could not destroy the promise)
+// a generic @linear struct has no implicit bound: it may hold a future, as long as its values are consumed without
+// its provided destructor (which could not destroy the future)
 @linear
 struct Job[T](T work, i32 id)
 
@@ -36,7 +36,7 @@ u8 main() {
     Mode::drop(m)
     Mode::drop(Mode::Read)
     work, id := Job(context { 42 }, 9)
-    io::println(f"job {id} returned {Promise::join(work)}")
+    io::println(f"job {id} returned {Future::join(work)}")
     io::println("done")
     0
 }

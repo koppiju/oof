@@ -11,7 +11,7 @@ u0 add(&smu i64 c, i64 n) {
 @static
 u8 main() {
     smu i64 counter = 0
-    mut workers := new [Promise[u0]]
+    mut workers := new [Future[u0]]
     for _ in 0..4 { workers.push(context { add(&counter, 100) }) }
     extra := context { lock counter as mut v { v += 1 } }
     for w in workers { w->join() }

@@ -296,7 +296,7 @@ impl Types {
             TyKind::Optional(t) => TyKind::Optional(m(self, t)),
             TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: m(self, target) },
             TyKind::Buffer(t) => TyKind::Buffer(m(self, t)),
-            TyKind::Promise(t) => TyKind::Promise(m(self, t)),
+            TyKind::Future(t) => TyKind::Future(m(self, t)),
             TyKind::Link { mutable, target } => TyKind::Link { mutable, target: m(self, target) },
             TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: m(self, elem) },
             TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: m(self, target) },
@@ -357,7 +357,7 @@ impl Types {
             (TyKind::Tuple(ps), TyKind::Tuple(az)) => ps.len() == az.len() && ps.iter().zip(az).all(|(p, a)| m(p, a)),
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Buffer(p), TyKind::Buffer(a))
-            | (TyKind::Promise(p), TyKind::Promise(a))
+            | (TyKind::Future(p), TyKind::Future(a))
             | (TyKind::Smu(p), TyKind::Smu(a)) => m(p, a),
             (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
             | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
@@ -394,7 +394,7 @@ impl Types {
             | TyKind::Optional(t)
             | TyKind::Owner { target: t, .. }
             | TyKind::Buffer(t)
-            | TyKind::Promise(t)
+            | TyKind::Future(t)
             | TyKind::Link { target: t, .. }
             | TyKind::Slice { elem: t, .. }
             | TyKind::Raw { target: t, .. } => self.visit_ty(*t, f),

@@ -128,7 +128,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
     });
     // Shared-mutable variables carry their lock in the header, so they are never header-free. Their lifetime
     // checks need no reason of their own: another thread reaches the variable only through a link it was given,
-    // and such a link is either lent to the promise of a quiet context (it ends at the join, like the links the
+    // and such a link is either lent to the future of a quiet context (it ends at the join, like the links the
     // context derives from it) or an escape, which is `unseen` already.
     for l in out.linked.iter().filter(|l| body.local(**l).smu) {
         let r = Reason::new(ReasonKind::Threads, format!("`{}` is shared-mutable storage", name(*l)));

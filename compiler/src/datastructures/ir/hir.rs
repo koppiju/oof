@@ -359,11 +359,11 @@ pub enum ExprKind {
     /// `lock p as [mut] v, .. { body }`: all targets are locked together; each binding is a link (`&T` / `&mut T`)
     /// to its place
     Lock { targets: Vec<LockTarget>, body: ExprId },
-    /// `context { body }`: evaluates `body` concurrently; the expression has type `Promise[T]`. Replaced by
+    /// `context { body }`: evaluates `body` concurrently; the expression has type `Future[T]`. Replaced by
     /// [`ExprKind::Spawn`] before MIR construction (`mir_build::contexts`).
     Context(ExprId),
     /// a `context` block after context lifting: starts the lifted function `func` on a thread of its own, passing
-    /// the captured locals of the enclosing body as its arguments (in order); type `Promise[T]`
+    /// the captured locals of the enclosing body as its arguments (in order); type `Future[T]`
     Spawn { func: DefId, captures: Vec<Capture> },
     /// `(params) => body`: a function without captures (`docs/language-reference/src/expr/lambdas.md`) whose parameters are locals
     /// of the enclosing body; the expression has a function pointer type. Replaced by [`ExprKind::FnRef`] to a function
@@ -624,10 +624,10 @@ pub enum Intrinsic {
     Push,
     /// `buf.pop()`; `args[0]` is `&mut buf`; the result has type `?T`
     Pop,
-    /// `Promise::join(p)`: waits for the context and yields its value (consumes the promise)
+    /// `Future::join(p)`: waits for the context and yields its value (consumes the future)
     Join,
-    /// `Promise::cancel(p)`: requests cancellation, waits for the context and yields its value, which the caller
-    /// discards (consumes the promise)
+    /// `Future::cancel(p)`: requests cancellation, waits for the context and yields its value, which the caller
+    /// discards (consumes the future)
     Cancel,
     /// `context::cancelled()`: whether the running context has been cancelled
     Cancelled,
@@ -658,8 +658,8 @@ impl Intrinsic {
             Intrinsic::Len => "len",
             Intrinsic::Push => "push",
             Intrinsic::Pop => "pop",
-            Intrinsic::Join => "Promise::join",
-            Intrinsic::Cancel => "Promise::cancel",
+            Intrinsic::Join => "Future::join",
+            Intrinsic::Cancel => "Future::cancel",
             Intrinsic::Cancelled => "context::cancelled",
             Intrinsic::Unlinked => "unlinked",
             Intrinsic::Owns => "owns",

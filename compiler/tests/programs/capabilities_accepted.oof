@@ -35,7 +35,7 @@ u32 library(u32 x) {
 u1 clock_runs() { time::monotonic_ns() >= 0 }
 
 u8 main() {
-    mut ps := new [Promise[u0]]
+    mut ps := new [Future[u0]]
     for _ in 0..2 { ps.push(context { for _ in 0..100 { tick() } }) }
     for p in ps { p->join() }
     mut acc := 1u32

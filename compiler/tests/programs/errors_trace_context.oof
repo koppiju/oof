@@ -20,7 +20,7 @@ u32 skip() !JobErr { oof::SKIPPED }
 
 u8 main() {
     io::println(f"{skip() catch { 0 }}")
-    promise := context { step(5)!! }
-    io::println(f"{promise->join()}")
+    future := context { step(5)!! }
+    io::println(f"{future->join()}")
     0
 }

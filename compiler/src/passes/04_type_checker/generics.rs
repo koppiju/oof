@@ -188,7 +188,7 @@ impl<'p> Checker<'p> {
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Owner { target: p, .. }, TyKind::Owner { target: a, .. })
             | (TyKind::Buffer(p), TyKind::Buffer(a))
-            | (TyKind::Promise(p), TyKind::Promise(a))
+            | (TyKind::Future(p), TyKind::Future(a))
             | (TyKind::Array { elem: p, .. }, TyKind::Array { elem: a, .. })
             | (TyKind::Link { target: p, .. }, TyKind::Link { target: a, .. } | TyKind::Owner { target: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Slice { elem: a, .. } | TyKind::Array { elem: a, .. })

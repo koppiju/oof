@@ -163,7 +163,7 @@ fn copy_types_hold_copy_types_only() {
     err("@copy struct S([u8] bytes)\nu8 main() { 0 }", "field `bytes` of the copy type `S` has type `[u8]`");
     err("struct C(i32 v)\n@copy struct S(C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `C`");
     err("struct C(i32 v)\n@copy struct S(?C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `?C`");
-    err("@copy struct S(Promise[i32] p)\nu8 main() { 0 }", "field `p` of the copy type `S` has type `Promise[i32]`");
+    err("@copy struct S(Future[i32] p)\nu8 main() { 0 }", "field `p` of the copy type `S` has type `Future[i32]`");
     err("@copy enum E(A(*i32))\nu8 main() { 0 }", "payload 1 of variant `A` of the copy type `E` has type `*i32`");
     err("@copy enum E(R(*i32 p))\nu8 main() { 0 }", "field `p` of variant `R` of the copy type `E` has type `*i32`");
     err_labeled(

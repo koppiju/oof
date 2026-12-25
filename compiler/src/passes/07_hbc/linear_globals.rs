@@ -2,7 +2,7 @@
 //! (`?T`, `[T]`) must be empty when its thread ends — a static obligation like the emptiness of arrays of linear
 //! elements (`emptiness`), checked in every mode.
 //!
-//! **Obligation points.** The end of `main` for every linear global (all contexts have been joined there: promises
+//! **Obligation points.** The end of `main` for every linear global (all contexts have been joined there: futures
 //! are linear and held along the spawn tree); for a `@tls` global also the end of every context body, where the
 //! context's thread destroys its instance. Besides, no destructor of another global, which runs after `main`, may
 //! write the global.
@@ -17,10 +17,10 @@
 //! **Invalidation.** Every statement and call that may write the global (`global_writes`: direct writes, mutable
 //! links to it, `push`, calls of functions that may write it, also through destructors, started contexts and
 //! function pointers) ends its facts. A context runs concurrently from its start until it is joined, so every
-//! operation that may join a context — `Promise::join`, `Promise::cancel`, and calls of functions that may join one,
+//! operation that may join a context — `Future::join`, `Future::cancel`, and calls of functions that may join one,
 //! also through destructors and function pointers — counts as a write of every global that some context may write.
 //!
-//! *Soundness of the end of `main`.* A context writes a global only between its start and its join. Promises are
+//! *Soundness of the end of `main`.* A context writes a global only between its start and its join. Futures are
 //! linear (they must be joined or cancelled) and are held only along the spawn tree (no global and no shared-mutable
 //! storage holds one), so every context started by `main`, by a function it calls or by another context has been
 //! joined, by a join that `main` executes or calls, before `main` ends — a context joins the contexts it starts before

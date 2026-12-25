@@ -126,7 +126,7 @@ impl Mono<'_> {
             }
             (TyKind::Optional(p), TyKind::Optional(a))
             | (TyKind::Buffer(p), TyKind::Buffer(a))
-            | (TyKind::Promise(p), TyKind::Promise(a)) => self.match_concrete(*p, *a, subst),
+            | (TyKind::Future(p), TyKind::Future(a)) => self.match_concrete(*p, *a, subst),
             (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => {
                 lp == la && self.match_concrete(*p, *a, subst)
             }

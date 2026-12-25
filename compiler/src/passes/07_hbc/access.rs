@@ -256,7 +256,7 @@ impl Access<'_> {
             ),
             (ViewHolder::Context, _) => format!(
                 "a context started here may still be running and {uses} the storage accessed here by link: its \
-                 promise is not joined before the access to {accessed}"
+                 future is not joined before the access to {accessed}"
             ),
             // the locks of shared-mutable storage are no views of the function: they are judged by root type
             (ViewHolder::Lock | ViewHolder::SmuLock, _) => format!(
@@ -418,7 +418,7 @@ fn readers(
 /// remaining access checks and view registrations (including the views of other context starts) that conflict with
 /// it and
 ///
-/// - lie in the starting function where the view may be held (from the start until the promise is joined,
+/// - lie in the starting function where the view may be held (from the start until the future is joined,
 ///   [`BodyViews`]) and may concern its root — the start itself among them, if it may run again while the view of
 ///   an earlier run is held; or
 /// - concern a shared root of an intersecting root type anywhere: code that reached the root through a link (a

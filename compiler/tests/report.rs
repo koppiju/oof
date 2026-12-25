@@ -374,7 +374,7 @@ fn invariant_checks_are_marked() {
 fn site_reports_list_what_breaks_a_capability() {
     let (waits, _) = check_output("locks_kept.oof", &["--report=waits"]);
     assert!(waits.contains("locks_kept.oof:12:5: in `note`: acquires a lock that another thread may hold"), "{waits}");
-    assert!(waits.contains("in `main`: waits for a context to end (`Promise::join`)"), "{waits}");
+    assert!(waits.contains("in `main`: waits for a context to end (`Future::join`)"), "{waits}");
     assert!(waits.lines().last().is_some_and(|l| l.ends_with("sites may wait")), "{waits}");
     let (allocs, _) = check_output("locks_kept.oof", &["--report=allocs"]);
     assert!(allocs.contains("in `note`: may grow a growable array (`push`)"), "{allocs}");

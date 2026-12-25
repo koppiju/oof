@@ -7,6 +7,6 @@ u8 main() {
     b := Box(1)
     &Box l = &b
     p := context { l.v }
-    i32 r = Promise::join(p)
+    i32 r = Future::join(p)
     0
 }

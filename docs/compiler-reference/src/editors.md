@@ -146,7 +146,7 @@ Modules of the program outside the workspace are files on disk and are opened di
   value of a copy type, which stays usable); accepting one writes the name and replaces the `.` by `->` (a
   [move call](../../language-reference/book/expr/calls.html#move-calls)). Only the functions of impls covering the
   receiver's instance are offered (`impl Box[u32]` not for a `Box[i64]`). After `->`, only those functions are
-  offered (`join` and `cancel` for a promise); `>` triggers completion. *Since 0.0.9*, completion also offers
+  offered (`join` and `cancel` for a future); `>` triggers completion. *Since 0.0.9*, completion also offers
   postfix calls of the free functions visible here (those bound by name in the module, its imports and the prelude,
   and the public functions of the modules imported by name, such as `heap::dealloc`), ranked after the members: after
   `x->` the functions whose first parameter takes `x` by value, after `x.` those taking a link to it. Each is

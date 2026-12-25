@@ -1,7 +1,7 @@
 //@ compile-fail: `ps` holds linear elements and is destroyed while it still holds an element
-// A growable array of promises destroyed while it definitely holds an element: a compile error (D100).
+// A growable array of futures destroyed while it definitely holds an element: a compile error (D100).
 u8 main() {
-    mut ps := new [Promise[i32]]
+    mut ps := new [Future[i32]]
     ps.push(context { 1 })
     0
 }

@@ -76,7 +76,7 @@ impl<'p> Checker<'p> {
             (_, TyKind::IntVar(y) | TyKind::FloatVar(y)) => self.bind_var(y.0, a, commit),
             (TyKind::Optional(x), TyKind::Optional(y))
             | (TyKind::Buffer(x), TyKind::Buffer(y))
-            | (TyKind::Promise(x), TyKind::Promise(y)) => self.eq_infer(*x, *y, commit),
+            | (TyKind::Future(x), TyKind::Future(y)) => self.eq_infer(*x, *y, commit),
             (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) if lx == ly => {
                 self.eq_infer(*x, *y, commit)
             }

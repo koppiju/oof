@@ -86,7 +86,7 @@ impl<'p> Checker<'p> {
     /// ends, which hybrid borrow checking proves (`passes::hbc::linear_globals`). A non-optional linear value can
     /// never be taken out of a global.
     pub(super) fn require_destroyable_global(&mut self, def: DefId, ty: TyId, item: &ast::Item, s: &ast::StaticItem) {
-        if self.affinity(ty).holds_in(self.program.def(def).module) || self.wraps_promise(ty) {
+        if self.affinity(ty).holds_in(self.program.def(def).module) || self.wraps_future(ty) {
             return;
         }
         let resolved = self.resolve(ty);
@@ -119,14 +119,14 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
-    /// Whether `ty` is a promise or an optional, array, growable array or tuple of them: a global cannot hold one at all,
+    /// Whether `ty` is a future or an optional, array, growable array or tuple of them: a global cannot hold one at all,
     /// which the rules of contexts report with the reason (`mir_build::contexts::structured`).
-    fn wraps_promise(&mut self, ty: TyId) -> bool {
+    fn wraps_future(&mut self, ty: TyId) -> bool {
         let ty = self.resolve(ty);
         match self.kind_of(ty) {
-            TyKind::Promise(_) => true,
-            TyKind::Optional(t) | TyKind::Array { elem: t, .. } | TyKind::Buffer(t) => self.wraps_promise(t),
-            TyKind::Tuple(elems) => elems.into_iter().any(|e| self.wraps_promise(e)),
+            TyKind::Future(_) => true,
+            TyKind::Optional(t) | TyKind::Array { elem: t, .. } | TyKind::Buffer(t) => self.wraps_future(t),
+            TyKind::Tuple(elems) => elems.into_iter().any(|e| self.wraps_future(e)),
             _ => false,
         }
     }

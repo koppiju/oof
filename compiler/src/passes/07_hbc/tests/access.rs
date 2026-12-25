@@ -57,7 +57,7 @@ fn functions_run_under_the_views_of_their_callers() {
 fn a_local_lent_to_a_running_context_stays_checked() {
     let o = run("u8 main() { mut i64 n = 1\n mut i64 m = 2\n p := context { n + 1 }\n \
                  q := context { &i64 l = &m\n *l }\n \
-                 i64 a = Promise::join(q)\n m += 1\n i64 b = Promise::join(p)\n 0 }");
+                 i64 a = Future::join(q)\n m += 1\n i64 b = Future::join(p)\n 0 }");
     assert!(o.verdicts("main", RtKind::AccessCheck).iter().all(|v| *v == Verdict::Proven), "`m` after the join");
 }
 

@@ -1,5 +1,5 @@
 //@ run
-// Spawning N contexts into a growable array of promises and joining them all: an array of linear elements may be
+// Spawning N contexts into a growable array of futures and joining them all: an array of linear elements may be
 // destroyed once it is empty. Its emptiness is proven statically here (`pop` returned `none` right before the end of
 // its scope), and so is that of the array that is cancelled element by element with `match`.
 use std.io
@@ -11,7 +11,7 @@ i64 work(i64 k) {
 }
 
 u8 main() {
-    mut ps := new [Promise[i64]]
+    mut ps := new [Future[i64]]
     for i in 1..9 {
         k := i as i64
         ps.push(context { work(k) })
@@ -19,7 +19,7 @@ u8 main() {
     io::println(f"spawned {ps.len}")
     mut total := 0i64
     while some(p) = ps.pop() {
-        total += Promise::join(p)
+        total += Future::join(p)
     }
     io::println(f"total {total}")
 
@@ -28,7 +28,7 @@ u8 main() {
     loop {
         match idle.pop() {
             some(p) => {
-                Promise::cancel(p)
+                Future::cancel(p)
                 cancelled += 1
             }
             none => break,

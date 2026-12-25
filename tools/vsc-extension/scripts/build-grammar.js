@@ -60,7 +60,7 @@ const RESULT_TYPES = alt(['Result', 'Fallible', 'FromError']);
 
 /**
  * A type, as the named capture group `ty` (it calls itself for nested types). It covers named types with type
- * arguments (`Promise[i32]`), `Self`, the prefixes `?` `*` `&` `#` (each optionally `mut`/`smu`), `[]T` / `[]mut T`,
+ * arguments (`Future[i32]`), `Self`, the prefixes `?` `*` `&` `#` (each optionally `mut`/`smu`), `[]T` / `[]mut T`,
  * `smu T`, growable and fixed arrays `[T]` / `[T; N]`, function pointers `[unsafe] fn T (T, ..) !E`, and tuples
  * `(T, U, ..)` (0.0.7).
  */

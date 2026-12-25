@@ -31,6 +31,6 @@ u8 main() {
         r44
     }
     fz_wait(&fz_f1)
-    cs = (cs * 1 + Promise::join(p43)) % 100003
+    cs = (cs * 1 + Future::join(p43)) % 100003
     0
 }

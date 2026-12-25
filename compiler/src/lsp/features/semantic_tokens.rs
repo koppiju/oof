@@ -113,8 +113,8 @@ impl FileView<'_> {
         let module = self.analysis.program.module(self.module);
         let (lexed, _) = lex(&module.source);
         let mut tokens = self.symbol_tokens();
-        let promise_fns = move_call_tokens(&lexed, &mut tokens);
-        tokens.extend(promise_fns);
+        let future_fns = move_call_tokens(&lexed, &mut tokens);
+        tokens.extend(future_fns);
         tokens.extend(tuple_element_tokens(&lexed));
         let names: Vec<(Span, &str)> = lexed
             .iter()
@@ -228,7 +228,7 @@ fn type_parameter_tokens(items: &[ast::Item], names: &[(Span, &str)]) -> Vec<Tok
 }
 
 /// The functions called with `->` (D101) are classified as methods, like the functions called with `.`: the
-/// symbol tokens among `tokens` at those names become methods, and the functions of promises (`p->join()`,
+/// symbol tokens among `tokens` at those names become methods, and the functions of futures (`p->join()`,
 /// `p->cancel()`, which have no symbols) are returned as methods of the standard library.
 fn move_call_tokens(lexed: &[crate::passes::lexer::Token], tokens: &mut [Token]) -> Vec<Token> {
     let called = lexed.windows(2).filter_map(|w| match (&w[0].kind, &w[1].kind) {

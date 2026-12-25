@@ -35,7 +35,7 @@ u64 sum_parallel(u64 n) {
         for i in 0..n { s += i }
         s
     }
-    Promise::join(p)
+    Future::join(p)
 }
 
 u8 main() {

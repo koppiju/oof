@@ -177,7 +177,7 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_name(t, *elem)),
         TyKind::Array { elem, len } => format!("[{}; {}]", ty_name(t, *elem), len),
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| ty_name(t, *e)).collect::<Vec<_>>().join(", ")),
-        TyKind::Promise(i) => format!("Promise[{}]", ty_name(t, *i)),
+        TyKind::Future(i) => format!("Future[{}]", ty_name(t, *i)),
         TyKind::Smu(i) => format!("smu {}", ty_name(t, *i)),
         TyKind::Struct { .. } => "struct".into(),
         TyKind::Enum { .. } => "enum".into(),

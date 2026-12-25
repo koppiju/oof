@@ -18,7 +18,7 @@ fn nestings_in_one_order_are_proven() {
     let o = run("smu i64 b = 0\nsmu i64 a = 1\nsmu i64 c = 2\n\
                  u0 add() { lock a as x { lock b as mut y { y += x } } }\n\
                  u0 add_twice() { lock a as x { add_b(x) } }\nu0 add_b(i64 n) { lock b as mut y { y += n } }\n\
-                 u8 main() { p := context { add() }\n add_twice()\n Promise::join(p)\n 0 }");
+                 u8 main() { p := context { add() }\n add_twice()\n Future::join(p)\n 0 }");
     assert!(o.errors().is_empty(), "{:?}", o.errors());
     assert_eq!(by_level(&o), ["a", "b", "c"]);
     for f in ["add", "add_twice", "add_b", "main"] {
@@ -31,7 +31,7 @@ fn opposite_nestings_are_a_cycle() {
     let src = "smu i64 a = 1\nsmu i64 b = 2\n\
                u0 forward() { lock a as x {\n lock b as mut y { y += x } } }\n\
                u0 backward() { lock b as y {\n add_a(y) } }\nu0 add_a(i64 n) { lock a as mut x { x += n } }\n\
-               u8 main() { p := context { forward() }\n backward()\n Promise::join(p)\n 0 }";
+               u8 main() { p := context { forward() }\n backward()\n Future::join(p)\n 0 }";
     let o = run(src);
     let [d] = o.hbc.diags.as_slice() else { panic!("one error expected: {:?}", o.errors()) };
     assert_eq!(d.msg, "deadlock: `a` and `b` are locked in opposite orders");
@@ -105,7 +105,7 @@ fn erased_inner_locks_keep_the_order() {
     // `b` is only used by `main`: its lock is erased, the nesting stays proven
     let o = run("smu i64 a = 1\nsmu i64 b = 2\nu0 work() { lock a as mut x { x += 1 } }\n\
                  u8 main() { p := context { work() }\n lock a as x { lock b as mut y { y += x } }\n \
-                 Promise::join(p)\n 0 }");
+                 Future::join(p)\n 0 }");
     assert!(o.errors().is_empty(), "{:?}", o.errors());
     assert!(o.all_proven("main", RtKind::DeadlockCheck));
     assert_eq!((o.hbc.table.locks.erased, o.hbc.table.locks.kept), (1, 2));
