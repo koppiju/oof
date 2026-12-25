@@ -1,0 +1,34 @@
+// A variable that only holds links and is never used ends right after it gets its value, also if a call fills it
+// directly: the temporary that its link leads to ends with the statement. A parameter that is never used ends at the
+// start of the function.
+use std.io
+
+struct Leaf(u32 id)
+impl Leaf { @implicit pub u0 drop(Self self) { io::println(f"~leaf {self.id}") } }
+
+&Leaf same(&Leaf l) { l }
+?&Leaf maybe(&Leaf l) { some(l) }
+
+u32 used(&Leaf kept, u1 early) {
+    _again := same(kept)
+    if early { return 1 }
+    _last := maybe(&Leaf(4))
+    2
+}
+
+u0 renew(&mut *mut Leaf place, &Leaf _old) { *place = new Leaf(5) }
+
+u8 main() {
+    _unused := same(&Leaf(1))
+    io::println("next")
+    _optional := maybe(&Leaf(2))
+    mut target := new Leaf(3)
+    for _ in 0..2 {
+        _round := same(&*target)
+        target = new Leaf(target.id + 10)
+    }
+    io::println(f"{used(&*target, true)} {used(&*target, false)}")
+    linked := &*target
+    renew(&mut target, linked)
+    0
+}

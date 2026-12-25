@@ -74,6 +74,9 @@ shapes.push(Shape(2))                  // fine: no link into the array exists
 # }
 ```
 
+A variable that is never used does not keep its link at all, and a parameter that is never used ends at the start of
+the function.
+
 Other links live as long as the place that stores them:
 
 - Links in fields of heap objects, in growable arrays and in globals live until they are overwritten or their holder is

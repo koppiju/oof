@@ -16,6 +16,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   and an index or an argument inside of a `lock` target or a link could read a `sync` variable. All of this is an error
   now, which shows the block to write: `lock s as mut v { .. }`. The compiler also checks its own code for it: every
   use of `sync` storage has to lie between taking and releasing the lock.
+- A variable that only holds links and is never used ends right after a call has filled it, and a parameter that is never
+  used at the start of the function. Before, `l := first(&Item(1))` failed a lifetime check if `l` was not used, because
+  the link outlived the temporary value.
 - Fixed a crash of the compiler: code after a `return` that matches a value behind a link and binds a part of it stopped
   it with "no entry found for key".
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links

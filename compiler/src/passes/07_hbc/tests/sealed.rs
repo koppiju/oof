@@ -71,8 +71,11 @@ fn links_that_leave_or_enter_the_list_keep_the_check() {
         assert!(!o.verdicts("main", RtKind::IsolationCheck).is_empty());
         assert!(!o.all_proven("main", RtKind::IsolationCheck), "{then}");
     };
-    // a link of the function still points into the list
-    residual("held := l.last()");
+    // a link of the function still points into the list (a variable that only holds links ends with its last use, an
+    // array at the end of the block)
+    residual("held := new [l.last()]");
+    let ended = moving("", "mut l := List::empty()\n l.push_back(1)\n held := l.last()");
+    assert!(ended.all_proven("main", RtKind::IsolationCheck));
     // the tail of another list
     residual("mut o := List::empty()\n o.push_back(2)\n l.borrow_tail(&mut o)");
     // on some paths only

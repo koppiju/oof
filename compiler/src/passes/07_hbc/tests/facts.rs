@@ -269,12 +269,15 @@ fn the_none_fact_ends_at_a_possible_write() {
     // the new node links to the last node, which the store at the head may destroy
     let moved_back = append("last := curr\n curr = head").replace("none, curr) }", "none, last) }");
     assert!(!run(&moved_back).all_proven("append", RtKind::LifetimeCheck), "curr = head");
-    // a new node that links to the head itself puts no link into the nodes anywhere. The store is checked all the
-    // same: the nodes hold links to the frame of `h`, the callee could read one and reach a node through it, and
-    // such a link would not be labelled with the region of `head` (its region is not closed for `append`)
-    let o = run(&append("curr = head"));
-    assert!(!o.all_proven("append", RtKind::LifetimeCheck), "the nodes of `h` hold links to `h`");
-    let o = run(&append("fill(&mut curr.next)\n curr.next = none"));
+    // a new node that links to the head itself puts no link into the nodes anywhere. The store is checked while
+    // `other` is still used: it may lead into a node that the store destroys. If it is not used, it has ended
+    let at_head = append("curr = head");
+    let using_other = |src: &str| src.replace("none, curr) }", "none, curr)\n fill(other) }");
+    let o = run(&using_other(&at_head));
+    assert!(!o.all_proven("append", RtKind::LifetimeCheck), "`other` may lead into a node of `h`");
+    let o = run(&at_head);
+    assert!(o.all_proven("append", RtKind::LifetimeCheck), "`other` has ended: {:?}", o.verdicts("append", RtKind::LifetimeCheck));
+    let o = run(&using_other(&append("fill(&mut curr.next)\n curr.next = none")));
     let verdicts = o.verdicts("append", RtKind::LifetimeCheck);
     assert_eq!(residual(&verdicts), 1, "only the overwrite with `none` is checked: {verdicts:?}");
 }

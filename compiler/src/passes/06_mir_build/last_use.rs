@@ -13,7 +13,8 @@
 //! place, an operand or a runtime operation, also through its links or in a projection) before the whole local is
 //! assigned, destroyed or its storage ends. An end is placed after every statement that mentions or defines a local
 //! which is not live after it, and at the start of every successor block a local live at the end of a block (or
-//! mentioned by its terminator) is not live in. An inserted end therefore never precedes a use of the value it
+//! mentioned or assigned by its terminator) is not live in; a parameter that is not live at the start of the function
+//! ends there. An inserted end therefore never precedes a use of the value it
 //! destroys, and every value that ended before its scope's end is destroyed exactly once (by the first end on its
 //! path; elaboration removes the others, which find the local uninitialized).
 //!
@@ -57,14 +58,18 @@ pub(crate) fn end_links_at_last_use(tcx: &TyCx, body: &mut Body, keep: &HashSet<
     let live_in = live_in(body, &ending);
     let live = reachable(body);
     let mut at_start: Vec<Vec<(Local, Origin)>> = vec![Vec::new(); body.blocks.len()];
+    // parameters that are never used, or get a new value first
+    let params = (1..=body.arg_count as u32).map(Local).filter(|l| ending.contains(*l) && !live_in[0].contains(*l));
+    at_start[0].extend(params.map(|l| (l, body.blocks[0].terminator.origin)));
     for (b, bb) in body.blocks.iter_mut().enumerate() {
         if !live[b] {
             continue;
         }
         let succs: Vec<BlockId> = successors(&bb.terminator.kind).collect();
-        // live at the end of the block, or mentioned by the terminator
+        // live at the end of the block, or mentioned or assigned by the terminator
         let mut out = ending.live_out(&succs, &live_in);
-        ending.terminator_uses(&bb.terminator).into_iter().for_each(|l| out.use_local(l));
+        let ended = ending.terminator_uses(&bb.terminator).into_iter().chain(call_result(&bb.terminator));
+        ended.for_each(|l| out.use_local(l));
         for s in &succs {
             for l in out.locals().filter(|l| !live_in[s.0 as usize].contains(*l)) {
                 let starts = &mut at_start[s.0 as usize];
@@ -291,6 +296,14 @@ fn assigned(kind: &StatementKind) -> Option<Local> {
     }
 }
 
+/// The local that a call assigns its result to as a whole.
+fn call_result(term: &Terminator) -> Option<Local> {
+    match &term.kind {
+        TerminatorKind::Call { destination, .. } => destination.whole_local(),
+        _ => None,
+    }
+}
+
 /// What the liveness transfers act on: the live locals at a point, or the transfer of a sequence of statements.
 /// Both keep only ending locals: the others are never live.
 trait Live {
@@ -365,9 +378,7 @@ fn statement_effect(kind: &StatementKind, ending: &Ending, live: &mut impl Live)
 
 /// The liveness transfer of a terminator (backward).
 fn terminator_effect(term: &Terminator, ending: &Ending, live: &mut impl Live) {
-    if let TerminatorKind::Call { destination, .. } = &term.kind
-        && let Some(l) = destination.whole_local()
-    {
+    if let Some(l) = call_result(term) {
         live.define(l);
     }
     for l in ending.terminator_uses(term) {
