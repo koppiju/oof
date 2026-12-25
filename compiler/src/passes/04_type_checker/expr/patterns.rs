@@ -127,11 +127,17 @@ impl<'p> Checker<'p> {
     fn in_place_modes(&self, p: PatId) -> Vec<bool> {
         match &self.b.pat(p).kind {
             PatKind::Binding { mode: BindingMode::Link { mutable, in_place: true }, .. } => vec![*mutable],
-            PatKind::Some(sub) => self.in_place_modes(*sub),
+            PatKind::Some(sub) | PatKind::Member { pat: sub, .. } => self.in_place_modes(*sub),
             PatKind::Variant { fields: subs, .. } | PatKind::Tuple(subs) | PatKind::Or(subs) => {
                 subs.iter().flat_map(|sub| self.in_place_modes(*sub)).collect()
             }
-            _ => Vec::new(),
+            PatKind::Binding { .. }
+            | PatKind::Wild
+            | PatKind::Lit { .. }
+            | PatKind::Range { .. }
+            | PatKind::Bool(_)
+            | PatKind::None
+            | PatKind::Const(_) => Vec::new(),
         }
     }
 

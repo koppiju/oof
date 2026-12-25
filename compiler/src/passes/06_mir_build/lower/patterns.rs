@@ -210,7 +210,8 @@ impl Builder<'_, '_> {
             let explicit = self.tcx.explicit_derefs(&self.body.locals, &b.place);
             let last_deref = explicit.projection.iter().rposition(|p| matches!(p, Projection::Deref)).map_or(0, |i| i + 1);
             let root = Place { projection: explicit.projection[..last_deref].to_vec(), ..explicit };
-            debug_assert!(matches!(self.place_ty(&root), PTy::Ty(_)), "a view on elements of an array");
+            // (a view on the elements themselves would be registered on other storage than theirs)
+            assert!(matches!(self.place_ty(&root), PTy::Ty(_)), "the view of an arm on the elements of an array");
             match roots.iter_mut().find(|(r, _, _)| *r == root) {
                 Some((_, m, locals)) => {
                     *m |= mutable;

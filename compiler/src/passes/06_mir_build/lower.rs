@@ -252,11 +252,17 @@ pub(super) fn in_place_view_types(body: &hir::Body) -> Vec<TyId> {
     fn contains_in_place(body: &hir::Body, pat: &hir::Pat) -> bool {
         let inner = |sub: &PatId| has_in_place(body, body.pat(*sub));
         match &pat.kind {
-            hir::PatKind::Some(sub) => inner(sub),
+            hir::PatKind::Some(sub) | hir::PatKind::Member { pat: sub, .. } => inner(sub),
             hir::PatKind::Variant { fields: subs, .. } | hir::PatKind::Tuple(subs) | hir::PatKind::Or(subs) => {
                 subs.iter().any(inner)
             }
-            _ => false,
+            hir::PatKind::Binding { .. }
+            | hir::PatKind::Wild
+            | hir::PatKind::Lit { .. }
+            | hir::PatKind::Range { .. }
+            | hir::PatKind::Bool(_)
+            | hir::PatKind::None
+            | hir::PatKind::Const(_) => false,
         }
     }
     body.pats.iter().filter(|p| contains_in_place(body, p)).map(|p| p.ty).collect()

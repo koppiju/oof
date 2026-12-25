@@ -1,0 +1,28 @@
+//@ panic: access conflicts with a held view
+// A pattern that names a member of an error union binds in place like a variant: the write to the matched result is
+// found, also for an element of an array.
+use std.io
+
+struct Results([Result[u32, [char] | u32]] all)
+
+u32 fail() ![char] | u32 {
+    oof "abcdefghijklmnopqrstuvwxyz".clone()
+}
+
+u0 change(&mut Results results, &mut Result[u32, [char] | u32] first) {
+    match results.all[0] {
+        Err([char] message) => {
+            *first = Ok(1)
+            io::println(f"{message.len}")
+        }
+        _ => {}
+    }
+}
+
+u8 main() {
+    Result[u32, [char] | u32] failed = fail()
+    mut results := Results(new [Result[u32, [char] | u32]])
+    results.all.push(failed)
+    change(&mut results, &mut results.all[0])
+    0
+}
