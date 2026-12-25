@@ -26,13 +26,14 @@
 use super::Builder;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    BasicBlock, Callee, InstrId, Lent, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement, StatementKind,
-    TerminatorKind,
+    BasicBlock, Callee, InstrId, Lent, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement,
+    StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 use crate::passes::mir_build::cfg::successors;
 use crate::passes::mir_build::open_views::{OpenView, step_views};
+use crate::passes::mir_build::single_assignments::SingleAssignments;
 
 /// The places an assignment's rvalue reads, for access checks.
 fn reads(rv: &Rvalue) -> Vec<Place> {
@@ -264,23 +265,35 @@ impl Builder<'_, '_> {
         let matched = bound.iter().map(|p| {
             let payload = |q: &Projection| matches!(q, Projection::Payload | Projection::Downcast(_));
             let end = p.projection[in_root..].iter().position(payload).map_or(p.projection.len(), |i| in_root + i);
-            self.linked_place(Place { projection: p.projection[..end].to_vec(), ..p.clone() })
+            Place { projection: p.projection[..end].to_vec(), ..p.clone() }
         });
         self.matched_by_view.insert(id, matched.collect());
     }
 
-    /// `p`, or if it is reached through a link in a temporary (that of a scrutinee `&x`), the place it links to.
-    fn linked_place(&self, mut p: Place) -> Place {
-        while p.projection.first() == Some(&Projection::Deref) && p.global.is_none() && self.body.local(p.local).name.is_none() {
-            let statements = self.body.blocks.iter().flat_map(|b| &b.statements);
-            let mut links = statements.filter_map(|s| match &s.kind {
-                StatementKind::Assign(dest, Rvalue::Link { place, .. }) if dest.whole_local() == Some(p.local) => Some(place),
-                _ => None,
-            });
-            let (Some(target), None) = (links.next(), links.next()) else { break };
-            let mut projection = target.projection.clone();
-            projection.extend_from_slice(&p.projection[1..]);
-            p = Place { projection, ..target.clone() };
+    /// Names the values the arms protect by the places that the links in temporaries lead to ([`Self::linked_place`]).
+    /// This waits until the body is lowered, so that its assignments are collected once.
+    fn resolve_matched(&mut self) {
+        if self.matched_by_view.is_empty() {
+            return;
+        }
+        let mut matched = std::mem::take(&mut self.matched_by_view);
+        let assigned = SingleAssignments::new(&self.body);
+        for p in matched.values_mut().flatten() {
+            *p = self.linked_place(&assigned, std::mem::replace(p, Place::local(p.local)));
+        }
+        self.matched_by_view = matched;
+    }
+
+    /// `p`, or if it is reached through a link in a temporary (that of a scrutinee `&x`), the place it links to. Only a
+    /// temporary with a single assignment counts: one that gets its link on several ways, as from
+    /// `if c { &mut a } else { f() }`, may lead elsewhere.
+    fn linked_place(&self, assigned: &SingleAssignments, mut p: Place) -> Place {
+        while p.projection.first() == Some(&Projection::Deref)
+            && p.global.is_none()
+            && self.body.local(p.local).name.is_none()
+            && let Some((target, _)) = assigned.link(p.local)
+        {
+            p = target.project_all(&p.projection[1..]);
         }
         self.tcx.explicit_derefs(&self.body.locals, &p)
     }
@@ -344,6 +357,7 @@ impl Builder<'_, '_> {
     /// Inserts the access checks into the lowered body: before assignments (reads, then the write, then the place
     /// a link is created to) and before calls (the arguments, then what the call writes).
     pub(super) fn access_checks(&mut self) {
+        self.resolve_matched();
         let mut blocks = std::mem::take(&mut self.body.blocks);
         let held = views_held(&blocks);
         for (bb, mut open) in blocks.iter_mut().zip(held) {

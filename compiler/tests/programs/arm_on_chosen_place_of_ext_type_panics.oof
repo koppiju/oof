@@ -1,0 +1,24 @@
+//@ panic: access conflicts with a held view
+// The same for an `ext` type of the struct around the fields.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Pair(Slot left, Slot right)
+ext Pair as Player
+
+&mut Slot pick(&mut Player p) { &mut p.right }
+
+u0 change(&mut Player p, u1 first) {
+    if Slot::Full(inventory) = if first { &mut p.left } else { pick(p) } {
+        p.right = Slot::Empty
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut p := Pair(Slot::Full(Inventory([1])), Slot::Full(Inventory([1, 2]))) as Player
+    change(&mut p, false)
+    0
+}

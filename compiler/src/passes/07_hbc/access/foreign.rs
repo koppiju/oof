@@ -70,6 +70,7 @@ use crate::passes::hbc::lifetime::regions::{Regions, RootsAt, ViewRoot};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
+use crate::passes::mir_build::SingleAssignments;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// A parameter of a function.
@@ -85,66 +86,31 @@ pub(crate) enum LinkSource {
     Unknown,
 }
 
-/// The single definitions of the locals of a body: the locals assigned exactly once (as a whole) and nowhere else
-/// written, with the value they are assigned. Parameters are never assigned.
+/// Where the links in the locals of a body come from, as far as each has a single value ([`SingleAssignments`]).
 pub(crate) struct Definitions<'b> {
     body: &'b Body,
-    defs: FxHashMap<Local, (&'b Rvalue, Span)>,
-    /// locals written more than once, written in part, or whose address is taken
-    unstable: FxHashSet<Local>,
+    assigned: SingleAssignments<'b>,
 }
 
 impl<'b> Definitions<'b> {
     pub(crate) fn new(body: &'b Body) -> Definitions<'b> {
-        let mut writes: FxHashMap<Local, usize> = FxHashMap::default();
-        let mut defs = FxHashMap::default();
-        let mut unstable: FxHashSet<Local> = body.addressed_locals().into_iter().collect();
-        let mut write = |p: &Place, unstable: &mut FxHashSet<Local>| {
-            if p.global.is_none() && !p.has_deref() {
-                *writes.entry(p.local).or_insert(0) += 1;
-                if !p.projection.is_empty() {
-                    unstable.insert(p.local);
-                }
-            }
-        };
-        for bb in &body.blocks {
-            for st in &bb.statements {
-                match &st.kind {
-                    StatementKind::Assign(p, rv) => {
-                        write(p, &mut unstable);
-                        if let Some(l) = p.whole_local() {
-                            defs.insert(l, (rv, st.origin.span));
-                        }
-                    }
-                    StatementKind::SetNone(p) => write(p, &mut unstable),
-                    _ => {}
-                }
-            }
-            if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
-                // a local assigned a call result has no single definition to follow
-                write(destination, &mut unstable);
-            }
-        }
-        unstable.extend(writes.iter().filter(|(_, n)| **n > 1).map(|(l, _)| *l));
-        unstable.extend(body.args().filter(|a| writes.contains_key(a)));
-        Definitions { body, defs, unstable }
+        Definitions { body, assigned: SingleAssignments::new(body) }
     }
 
     /// Whether `l` is a parameter that the body never assigns.
     pub(crate) fn fixed_param(&self, l: Local) -> bool {
-        self.body.args().any(|a| a == l) && !self.unstable.contains(&l)
+        self.body.args().any(|a| a == l) && !self.assigned.varies(l)
     }
 
     /// The value of the single assignment of `l` (`None` if it is assigned more than once or written otherwise).
     fn single(&self, l: Local) -> Option<&'b Rvalue> {
-        if self.unstable.contains(&l) { None } else { self.defs.get(&l).map(|(rv, _)| *rv) }
+        self.assigned.assignment(l).map(|(value, _)| value)
     }
 
     /// The source location where the link the operand passes was taken (if it was, [`Self::source`]).
     pub(crate) fn taken_at(&self, op: &Operand) -> Option<Span> {
-        let l = *self.copies(op).last()?;
-        match self.defs.get(&l) {
-            Some((Rvalue::Link { .. } | Rvalue::SliceOf { .. }, span)) if !self.unstable.contains(&l) => Some(*span),
+        match self.assigned.assignment(*self.copies(op).last()?)? {
+            (Rvalue::Link { .. } | Rvalue::SliceOf { .. }, span) => Some(span),
             _ => None,
         }
     }

@@ -154,8 +154,14 @@ u8 main() {
 }
 ```
 
-The link belongs to the view of this one block or arm. If it is kept and used while a later arm runs on the same place,
-the access is checked and conflicts with the view of that arm.
+The link belongs to the view of this one block or arm. It can be kept and used while a later arm runs on the same place.
+What happens then depends on the type it points to:
+
+- If the target has a type that is matched somewhere in the program, or stores such a value, the access is checked and
+  conflicts with the view of the later arm.
+- A link to another part of the payload, such as a number or an array in it, gets no check at run time. Such links are
+  covered at compile time: the matched value must keep its variant as long as a link into its payload is in use, see
+  [Matching a link](../expr/match.md#matching-a-link).
 
 An access on any *other* way to the same storage is still checked, even in the same function. The other fields of a
 matched struct are the exception: while an arm works on `p.slot`, the function may read and write `p.gold`, because that

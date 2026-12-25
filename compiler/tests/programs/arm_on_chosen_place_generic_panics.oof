@@ -1,0 +1,23 @@
+//@ panic: access conflicts with a held view
+// The same in a generic function.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot[T](Full(T value), Empty)
+struct Pair[T](Slot[T] left, Slot[T] right)
+
+&mut Slot[T] pick[T](&mut Pair[T] p) { &mut p.right }
+
+u0 change[T](&mut Pair[T] p, u1 first, T other) {
+    if Slot::Full(value) = if first { &mut p.left } else { pick(p) } {
+        p.right = Slot::Empty
+        value = other
+        io::println("not reached")
+    }
+}
+
+u8 main() {
+    mut p := Pair(Slot::Full(Inventory([1])), Slot::Full(Inventory([1, 2])))
+    change(&mut p, false, Inventory([3]))
+    0
+}

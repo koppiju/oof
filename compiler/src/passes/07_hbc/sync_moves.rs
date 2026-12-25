@@ -56,6 +56,7 @@
 //! and a callee's own links into what it stores die when it returns, or are returned or stored where the link flow
 //! of the caller sees them as links derived from the binding (lodged links, `lock_links`).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lifetime::regions::RegionSummary;
@@ -72,7 +73,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::mir_build::MirOutput;
+use crate::passes::mir_build::{MirOutput, SingleAssignments};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
@@ -112,7 +113,7 @@ pub(crate) fn plan(
             continue;
         }
         let flow = LinkFlow::new(rel, body, sums.get()).scoping_locks();
-        let moves = Moves { rel, program, body, blocks: blocks(body), flow, sums };
+        let moves = Moves { rel, program, body, blocks: blocks(body), flow, sums, assigned: OnceCell::new() };
         let (checks, diags) = moves.find();
         if !checks.is_empty() {
             plan.checks.insert(d, checks);
@@ -238,6 +239,8 @@ struct Moves<'c> {
     /// the call summaries; their region summaries say what a callee may move into the storage it is lent (computed
     /// for the first call that lends locked storage)
     sums: &'c summaries::Shared<'c>,
+    /// what the temporaries of the body link to, for messages
+    assigned: OnceCell<SingleAssignments<'c>>,
 }
 
 impl<'c> Moves<'c> {
@@ -547,24 +550,12 @@ impl<'c> Moves<'c> {
         }
         // the target of a link temporary: `t = &mut x; f(.., move t)`
         if place.projection == [Projection::Deref]
-            && let Some(target) = self.linked_place(place.local)
+            && let Some((target, _)) = self.assigned.get_or_init(|| SingleAssignments::new(self.body)).link(place.local)
             && (target.global.is_some() || named(target.local))
         {
             return format!("`{}`", self.flow.desc(target));
         }
         tcx.place_ref_in(self.body, place)
-    }
-
-    /// The place the link temporary `l` is created to, if it is assigned once.
-    fn linked_place(&self, l: Local) -> Option<&Place> {
-        let mut links = self.body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
-            StatementKind::Assign(dest, rv) if dest.whole_local() == Some(l) => Some(rv),
-            _ => None,
-        });
-        match (links.next(), links.next()) {
-            (Some(Rvalue::Link { place, .. }), None) => Some(place),
-            _ => None,
-        }
     }
 
     /// The error of a call that lends the storage locked as `binding` to a callee that may move into it a value no

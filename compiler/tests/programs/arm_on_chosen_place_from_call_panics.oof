@@ -1,0 +1,24 @@
+//@ panic: access conflicts with a held view
+// Which place the arm matches is decided at run time: the field `left`, or what a function returns. A write to `right` is
+// not known to be beside it.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot left, Slot right)
+
+&mut Slot pick(&mut Player player) { &mut player.right }
+
+u0 change(&mut Player player, u1 first) {
+    if Slot::Full(inventory) = if first { &mut player.left } else { pick(player) } {
+        player.right = Slot::Empty
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1])), Slot::Full(Inventory([1, 2])))
+    change(&mut player, false)
+    0
+}

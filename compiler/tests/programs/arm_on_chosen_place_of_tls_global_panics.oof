@@ -1,0 +1,25 @@
+//@ panic: access conflicts with a held view
+// The fields of a global variable: one is named, the other comes from a function.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot left, Slot right)
+
+@tls mut Player PLAYER = Player(Slot::Empty, Slot::Empty)
+
+&mut Slot pick() { &mut PLAYER.right }
+
+u0 change(u1 first) {
+    if Slot::Full(inventory) = if first { &mut PLAYER.left } else { pick() } {
+        PLAYER.right = Slot::Empty
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    PLAYER.right = Slot::Full(Inventory([1, 2]))
+    change(false)
+    0
+}

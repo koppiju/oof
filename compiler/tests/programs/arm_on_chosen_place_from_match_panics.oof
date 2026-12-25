@@ -1,0 +1,35 @@
+//@ panic: access conflicts with a held view
+// The place is the value of a `match` with a block, a call and a link, one of them behind a loop.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot left, Slot right)
+
+Player player() { Player(Slot::Full(Inventory([1])), Slot::Full(Inventory([1, 2]))) }
+
+&mut Slot pick(&mut Player p) { &mut p.right }
+
+u0 change(&mut Player p, u32 n) {
+    match match n {
+        0 => &mut p.left,
+        1 => {
+            mut rounds := 0
+            loop { rounds += 1; if rounds == 3 { break pick(p) } }
+        }
+        _ => pick(p)
+    } {
+        Slot::Full(inventory) => {
+            p.right = Slot::Empty
+            inventory.items.push(1)
+            io::println(f"{inventory.items.len}")
+        }
+        Slot::Empty => {}
+    }
+}
+
+u8 main() {
+    mut p := player()
+    change(&mut p, 1)
+    0
+}

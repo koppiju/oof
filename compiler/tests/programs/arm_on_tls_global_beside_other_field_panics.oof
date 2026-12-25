@@ -1,0 +1,26 @@
+//@ panic: access conflicts with a held view
+// A global that a function writes while an arm matches one of its fields: the write of the matched field is found.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct World(Slot slot, u32 rounds)
+
+@tls mut World WORLD = World(Slot::Empty, 0)
+
+u0 count() { WORLD.rounds += 1 }
+u0 empty() { WORLD.slot = Slot::Empty }
+
+u8 main() {
+    WORLD.slot = Slot::Full(Inventory([1]))
+    if Slot::Full(inventory) = &mut WORLD.slot {
+        WORLD.rounds += 1
+        inventory.items.push(WORLD.rounds)
+        io::println(f"{inventory.items.len} {WORLD.rounds}")
+        empty()
+        inventory.items.push(1)
+        io::println(f"BAD {inventory.items.len}")
+    }
+    count()
+    0
+}

@@ -1,0 +1,28 @@
+//@ panic: access conflicts with a held view
+// The second place comes from a trait method of a generic parameter.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot left, Slot right)
+
+Player player() { Player(Slot::Full(Inventory([1])), Slot::Full(Inventory([1, 2]))) }
+
+trait Choose { &mut Slot mut.choose() }
+impl Choose for Player { &mut Slot mut.choose() { &mut this.right } }
+
+&mut Slot chosen[T: Choose](&mut T value) { value.choose() }
+
+u0 change(&mut Player p, u1 first) {
+    if Slot::Full(inventory) = if first { &mut p.left } else { chosen(p) } {
+        p.right = Slot::Empty
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut p := player()
+    change(&mut p, false)
+    0
+}

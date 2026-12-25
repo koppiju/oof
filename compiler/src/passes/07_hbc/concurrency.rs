@@ -53,10 +53,11 @@ use super::{lifetime, sorted_defs};
 use crate::datastructures::instrumentation::{InstrInfo, Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
+use crate::passes::mir_build::SingleAssignments;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
@@ -170,16 +171,10 @@ fn view_conflicts(
         return (verdicts, diags);
     }
     // the local each link temporary passed to a context start links to
-    let mut linked: HashMap<Local, Local> = HashMap::new();
-    for bb in &body.blocks {
-        for st in &bb.statements {
-            if let StatementKind::Assign(dest, Rvalue::Link { place, .. }) = &st.kind
-                && let (Some(t), Some(x)) = (dest.whole_local(), place.whole_local())
-            {
-                linked.insert(t, x);
-            }
-        }
-    }
+    let assigned = SingleAssignments::new(body);
+    let locals = (0..body.locals.len() as u32).map(Local);
+    let linked: HashMap<Local, Local> =
+        locals.filter_map(|t| Some((t, assigned.link(t)?.0.whole_local()?))).collect();
     let join = |acc: &mut HeldViews, new: &HeldViews| acc.meet(new);
     let terminator = |s: &mut HeldViews, t: &TerminatorKind| match t {
         TerminatorKind::Call { callee: Callee::Spawn(sp), args, .. } => {

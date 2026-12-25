@@ -17,9 +17,9 @@
 use std::collections::BTreeSet;
 
 use crate::datastructures::ir::hir::CaptureMode;
-use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use super::super::dataflow::Reachable;
-use super::super::types::TypeRel;
+use super::super::types::{Crossing, TypeRel};
 use crate::utils::fx_hash::FxHashMap;
 
 /// The context starts of a body that lend a local other than for reading (by a mutable link, as `sync` storage, or
@@ -61,13 +61,18 @@ impl Writers {
     }
 }
 
-/// The values assigned to the places of every local of a body (the local itself or a projection of it), in the order
-/// of the statements.
-fn assignments(body: &Body) -> FxHashMap<Local, Vec<&Rvalue>> {
-    let mut out: FxHashMap<Local, Vec<&Rvalue>> = FxHashMap::default();
-    for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
-        if let StatementKind::Assign(d, rv) = &st.kind {
-            out.entry(d.local).or_default().push(rv);
+/// The values assigned to the places of every local of a body (the local itself or a projection of it); `None` for the
+/// result of a call.
+fn assignments(body: &Body) -> FxHashMap<Local, Vec<Option<&Rvalue>>> {
+    let mut out: FxHashMap<Local, Vec<Option<&Rvalue>>> = FxHashMap::default();
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            if let StatementKind::Assign(d, rv) = &st.kind {
+                out.entry(d.local).or_default().push(Some(rv));
+            }
+        }
+        if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
+            out.entry(destination.local).or_default().push(None);
         }
     }
     out
@@ -75,24 +80,28 @@ fn assignments(body: &Body) -> FxHashMap<Local, Vec<&Rvalue>> {
 
 /// The locals whose storage the argument `op` of a context start gives the context: a variable that holds no link
 /// itself, the base locals of every place a temporary argument is assigned a link to. `None` where this does not
-/// show (a variable holding a link, a temporary assigned anything else). (`assigned`: the [`assignments`] of the
+/// show (a variable holding a link, a temporary assigned anything else or a link to what another link points to). (`assigned`: the [`assignments`] of the
 /// body.)
 fn lent_locals(
     rel: &TypeRel,
     body: &Body,
-    assigned: &FxHashMap<Local, Vec<&Rvalue>>,
+    assigned: &FxHashMap<Local, Vec<Option<&Rvalue>>>,
     op: &Operand,
 ) -> Option<Vec<Local>> {
     let t = op.place()?.whole_local()?;
     if body.local(t).name.is_some() {
         return (!rel.is_linkish(body.local(t).ty)).then(|| vec![t]);
     }
+    let crosses_link = |p: &Place| {
+        let crossings = rel.crossings(&body.locals, p);
+        crossings.iter().any(|(_, c)| matches!(c, Crossing::Link(_) | Crossing::Unknown))
+    };
     assigned
         .get(&t)
         .into_iter()
         .flatten()
         .map(|rv| match rv {
-            Rvalue::Link { place, .. } if place.global.is_none() => Some(place.local),
+            Some(Rvalue::Link { place, .. }) if place.global.is_none() && !crosses_link(place) => Some(place.local),
             _ => None,
         })
         .collect()

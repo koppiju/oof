@@ -1,0 +1,27 @@
+//@ panic: access conflicts with a held view
+// A destructor that runs in the arm writes the field that the arm has matched by way of a function.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot left, Slot right, ?*mut Guard guard)
+struct Guard(&mut Player player)
+
+impl Guard { @implicit pub u0 drop(Self self) { self.player.right = Slot::Empty } }
+
+&mut Slot pick(&mut Player p) { &mut p.right }
+
+u0 change(&mut Player p, u1 first) {
+    if Slot::Full(inventory) = if first { &mut p.left } else { pick(p) } {
+        p.guard = none
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut p := Player(Slot::Full(Inventory([1])), Slot::Full(Inventory([1, 2])), none)
+    p.guard = new Guard(&mut p)
+    change(&mut p, false)
+    0
+}

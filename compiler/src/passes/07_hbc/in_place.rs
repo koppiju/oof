@@ -45,6 +45,7 @@
 //!
 //! Checked in every mode; not in the instrumentation table.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::mir::{
@@ -56,6 +57,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::lifetime::{Escape, Event, LinkFlow, PinnedResults, Point, Pts, Tgt};
 use crate::passes::hbc::summaries::{self, Summaries, destroyed_values};
 use crate::passes::hbc::types::TypeRel;
+use crate::passes::mir_build::SingleAssignments;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
@@ -185,11 +187,13 @@ struct Conflict {
 }
 
 /// The pin sources of one body.
-struct Pins {
+struct Pins<'b> {
     by_source: BTreeMap<Local, Pin>,
+    /// what the temporaries of the body link to, for messages: computed for the first call while a pin source is live
+    assigned: OnceCell<SingleAssignments<'b>>,
 }
 
-impl Pins {
+impl<'b> Pins<'b> {
     /// Whether `body` has a statement or a call that [`Pins::of`] may find a pin source at (without the link flow:
     /// a body without one has no pins).
     fn may_have(rel: &TypeRel, body: &Body, pinned: &PinnedResults) -> bool {
@@ -212,7 +216,7 @@ impl Pins {
         })
     }
 
-    fn of(flow: &LinkFlow, pinned: &PinnedResults) -> Pins {
+    fn of(flow: &LinkFlow<'b>, pinned: &PinnedResults) -> Pins<'b> {
         let body = flow.body;
         let mut by_source: BTreeMap<Local, Pin> = BTreeMap::new();
         flow.before_each(&mut |s, point| match point {
@@ -266,7 +270,7 @@ impl Pins {
                 break;
             }
         }
-        Pins { by_source }
+        Pins { by_source, assigned: OnceCell::new() }
     }
 
     /// The pin sources whose links are among `targets`.
@@ -323,7 +327,7 @@ impl Pins {
     fn conflicts(
         &self,
         program: &Program,
-        flow: &LinkFlow,
+        flow: &LinkFlow<'b>,
         exposed: &BTreeSet<Local>,
         s: &Pts,
         point: Point,
@@ -334,7 +338,10 @@ impl Pins {
         }
         let (span, written) = match point {
             Point::Statement(st) => (st.origin.span, written_by_statement(flow, s, &st.kind)),
-            Point::Call(t) => (t.origin.span, written_by_call(program, flow, s, &t.kind)),
+            Point::Call(t) => {
+                let assigned = self.assigned.get_or_init(|| SingleAssignments::new(flow.body));
+                (t.origin.span, written_by_call(program, flow, assigned, s, &t.kind))
+            }
         };
         let mut out = Vec::new();
         for w in written {
@@ -445,7 +452,14 @@ fn written_by_statement(flow: &LinkFlow, s: &Pts, st: &StatementKind) -> Vec<Wri
     out
 }
 
-fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKind) -> Vec<Written> {
+/// (`assigned`: the single assignments of the body, for messages.)
+fn written_by_call(
+    program: &Program,
+    flow: &LinkFlow,
+    assigned: &SingleAssignments,
+    s: &Pts,
+    t: &TerminatorKind,
+) -> Vec<Written> {
     let TerminatorKind::Call { callee, args, destination, .. } = t else { return Vec::new() };
     let rel = flow.rel;
     let mut out = Vec::new();
@@ -479,11 +493,12 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
             _ if rel.carries_links(ty) => rel.carried_link_targets(ty),
             _ => continue,
         };
-        let temporary = p.whole_local().is_some_and(|t| flow.body.local(t).name.is_none());
-        let given = match link_source(flow.body, p) {
+        // (`&mut o` passed to a call: the message names `o`)
+        let temporary = p.whole_local().filter(|t| flow.body.local(*t).name.is_none());
+        let given = match temporary.and_then(|t| assigned.link(t)) {
             Some((src, true)) => format!("`&mut {}`", flow.desc(src)),
             Some((src, false)) => format!("`&{}`", flow.desc(src)),
-            None if temporary => "a value that carries a mutable link".to_string(),
+            None if temporary.is_some() => "a value that carries a mutable link".to_string(),
             None => flow.rel.tcx.place_ref_in(flow.body, p),
         };
         let what = match callee {
@@ -495,17 +510,6 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
         out.push(Written { targets, types, deep: true, outside: false, what });
     }
     out
-}
-
-/// The place a temporary link argument was created from (`&mut o` passed to a call), and whether the link is `mut`.
-fn link_source<'b>(body: &'b Body, p: &Place) -> Option<(&'b Place, bool)> {
-    let t = p.whole_local().filter(|t| body.local(*t).name.is_none())?;
-    body.blocks.iter().flat_map(|b| &b.statements).find_map(|st| match &st.kind {
-        StatementKind::Assign(dest, Rvalue::Link { place, mutable }) if dest.whole_local() == Some(t) => {
-            Some((place, *mutable))
-        }
-        _ => None,
-    })
 }
 
 /// The part of a place (not a whole local) that the operand moves out of.
