@@ -13,7 +13,7 @@ To try oof before installing it, follow the [Tour d'oof](https://oof-lang.dev/to
 
 ## Installation
 
-oof runs on Linux and macOS; Windows will be supported soon. You need a C compiler, clang and the solver z3
+oof runs on Linux and macOS; Windows will be supported soon. You need clang and the solver z3
 ([package names](tools/install/README.md)). Then build oof from source:
 
 ```sh
