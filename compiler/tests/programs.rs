@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oof::datastructures::instrumentation::{HbcMode, OwnershipRepr};
 use oof::datastructures::layout::{Metadata, MirrorTier};
-use oof::driver::{compile, Options};
+use oof::driver::{Backend, compile, Options};
 use oof::passes::report;
 use oof::utils::core_dumps::disable_core_dumps;
 
@@ -156,19 +156,42 @@ fn build_and_run(path: &Path, exe: &Path, options: Options, stdin: &str) -> Resu
     run_exe(exe, stdin)
 }
 
-fn run_program(path: &Path, repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) -> Result<(), String> {
+/// How a run of the programs builds them: the lowering of the ownership checks, where the metadata lives, the use of
+/// mirrors and the code generator.
+#[derive(Debug, Clone, Copy)]
+struct Lowering {
+    repr: OwnershipRepr,
+    metadata: Metadata,
+    mirrors: MirrorTier,
+    backend: Backend,
+}
+
+impl Lowering {
+    /// The default lowering with the ownership representation `repr`, the metadata `metadata` and the mirror tier
+    /// `mirrors`, built by the C backend.
+    fn c(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) -> Lowering {
+        Lowering { repr, metadata, mirrors, backend: Backend::C }
+    }
+}
+
+/// The start of the error of a program that the LLVM backend does not compile yet.
+const LLVM_UNSUPPORTED: &str = "not yet supported by the LLVM backend";
+
+fn run_program(path: &Path, lowering: Lowering) -> Result<(), String> {
+    let Lowering { repr, metadata, mirrors, backend } = lowering;
     // expected panics abort: no core dumps for them
     disable_core_dumps();
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-    let out_dir =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("programs-{repr:?}-{metadata:?}-{mirrors:?}"));
+    let out_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("programs-{repr:?}-{metadata:?}-{mirrors:?}-{backend:?}"));
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let exe = out_dir.join(&name);
     let mode = if d.hbc_full { HbcMode::Full } else { HbcMode::Optimized };
 
     let base = Options {
+        backend,
         ownership_repr: repr,
         metadata,
         mirror_tier: mirrors,
@@ -268,6 +291,7 @@ fn check_warnings(expected: &[String], warnings: &[String]) -> Result<(), String
 /// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation,
 /// location of the metadata and use of mirrors.
 fn run_all(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) {
+    let lowering = Lowering::c(repr, metadata, mirrors);
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .expect("tests/programs")
@@ -283,7 +307,7 @@ fn run_all(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) {
         if filter.as_ref().is_some_and(|flt| !name.contains(flt.as_str())) {
             continue;
         }
-        match run_program(f, repr, metadata, mirrors) {
+        match run_program(f, lowering) {
             Ok(()) => passed += 1,
             Err(e) => failures.push(format!("{name}: {e}")),
         }
@@ -323,6 +347,95 @@ fn programs_descent_repr() {
 #[test]
 fn programs_interleaved_repr() {
     run_all(OwnershipRepr::Interleaved, Metadata::Table, MirrorTier::default());
+}
+
+/// The programs the LLVM backend does not compile yet (`tests/programs/llvm_skipped.txt`).
+const LLVM_SKIPPED: &str = "tests/programs/llvm_skipped.txt";
+
+/// Every program with the LLVM backend (D72), checked like with the C backend (its directives: output, exit status,
+/// panic text, report, and the differential run with full instrumentation): both backends satisfy the same
+/// expectations. A program with a construct the backend does not translate yet must be listed in
+/// [`LLVM_SKIPPED`], and a listed program must not compile: the list only shrinks. `OOF_LLVM_SKIPPED=update`
+/// rewrites the list. Skipped if clang cannot be run.
+#[test]
+fn programs_llvm() {
+    if std::process::Command::new("clang").arg("--version").output().is_err() {
+        eprintln!("skipping: clang cannot be run");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listed: Vec<String> = std::fs::read_to_string(root.join(LLVM_SKIPPED))
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(String::from)
+        .collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("tests/programs"))
+        .expect("tests/programs")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "oof"))
+        .collect();
+    files.sort();
+    let filter = std::env::var("OOF_PROGRAM").ok();
+    files.retain(|f| filter.as_ref().is_none_or(|flt| f.file_stem().unwrap().to_string_lossy().contains(flt.as_str())));
+    let lowering = Lowering { backend: Backend::Llvm, ..Lowering::c(OwnershipRepr::Parent, Metadata::Table, MirrorTier::default()) };
+    // the programs run on a few threads: each build waits for clang and the C compiler
+    let results: Vec<(String, Result<(), String>)> = std::thread::scope(|scope| {
+        let chunks: Vec<&[PathBuf]> = files.chunks(files.len().div_ceil(4).max(1)).collect();
+        let workers: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let name = |f: &PathBuf| f.file_stem().unwrap().to_string_lossy().into_owned();
+                    chunk.iter().map(|f| (name(f), run_program(f, lowering))).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().expect("a worker")).collect()
+    });
+    let unsupported: Vec<&String> =
+        results.iter().filter(|(_, r)| r.as_ref().is_err_and(|e| e.contains(LLVM_UNSUPPORTED))).map(|(n, _)| n).collect();
+    if std::env::var("OOF_LLVM_SKIPPED").as_deref() == Ok("update") && filter.is_none() {
+        let mut text = String::from(
+            "# The programs the LLVM backend does not compile yet (`programs_llvm` in tests/programs.rs), with the\n\
+             # construct it names; regenerate with `OOF_LLVM_SKIPPED=update cargo test --test programs programs_llvm`.\n",
+        );
+        for (name, result) in &results {
+            if let Err(e) = result
+                && unsupported.contains(&name)
+            {
+                let what = e.split(LLVM_UNSUPPORTED).nth(1).and_then(|w| w.split(" (in").next()).unwrap_or_default();
+                text.push_str(&format!("{name}\n# {}\n", what.trim_start_matches(": ")));
+            }
+        }
+        std::fs::write(root.join(LLVM_SKIPPED), text).expect("write the list of skipped programs");
+    }
+    let mut failures = Vec::new();
+    for (name, result) in &results {
+        let skipped = listed.contains(name);
+        match result {
+            Ok(()) if skipped => failures.push(format!("{name}: compiles with the LLVM backend, remove it from {LLVM_SKIPPED}")),
+            Err(e) if e.contains(LLVM_UNSUPPORTED) && !skipped => {
+                failures.push(format!("{name}: not listed in {LLVM_SKIPPED}:\n{e}"))
+            }
+            Err(e) if !e.contains(LLVM_UNSUPPORTED) => failures.push(format!("{name}: {e}")),
+            _ => {}
+        }
+    }
+    // the programs that compile with the C backend (the others are rejected before code generation)
+    let compiles = |f: &PathBuf| directives(&std::fs::read_to_string(f).unwrap_or_default()).compile_fail.is_none();
+    let runnable: Vec<String> = files.iter().filter(|f| compiles(f)).map(|f| f.file_stem().unwrap().to_string_lossy().into_owned()).collect();
+    let passed = results.iter().filter(|(n, r)| r.is_ok() && runnable.contains(n)).count();
+    eprintln!(
+        "LLVM backend: {passed} of {} compiling programs passed, {} not supported yet ({} programs in all)",
+        runnable.len(),
+        unsupported.len(),
+        results.len()
+    );
+    if !failures.is_empty() {
+        panic!("{} program(s) failed with the LLVM backend:\n\n{}", failures.len(), failures.join("\n\n"));
+    }
 }
 
 /// The programs to run (`//@ run`) whose source satisfies `select`, sorted.
