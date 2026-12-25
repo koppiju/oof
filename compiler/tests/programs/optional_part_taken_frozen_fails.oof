@@ -1,0 +1,15 @@
+//@ compile-fail: it is frozen by the read-only owner
+// A part that stores a `*mut` owner itself must not leave a frozen value: it would give write access to the item.
+use std.io
+
+struct Item(i64 id)
+struct Inner(*mut Item item)
+struct Outer(Inner inner, i64 n)
+struct Holder(?Outer outer)
+
+u8 main() {
+    *Holder h = new Holder(some(Outer(Inner(new Item(1)), 2)))
+    inner := (h.outer?!).inner
+    io::println(f"{inner.item.id}")
+    0
+}

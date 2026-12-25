@@ -1,0 +1,18 @@
+//@ compile-fail: it is reached through the immutable link `&Holder`
+// Taking a part would empty the optional, which a read-only link must not change.
+use std.io
+
+struct Item(i64 id)
+struct Two(*Item a, *Item b)
+struct Holder(?Two two)
+
+i64 first(&Holder h) {
+    a := (h.two?!).a
+    a.id
+}
+
+u8 main() {
+    h := Holder(some(Two(new Item(1), new Item(2))))
+    io::println(f"{first(&h)}")
+    0
+}

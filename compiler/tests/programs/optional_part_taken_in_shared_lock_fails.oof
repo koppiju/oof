@@ -1,0 +1,16 @@
+//@ compile-fail: it is reached through the immutable link
+// A shared `lock` only reads: no part can be taken out of the optional.
+use std.io
+
+struct Item(i64 id)
+struct Two(*Item a, *Item b)
+struct Holder(?Two two)
+
+u8 main() {
+    sync ?Two o = some(Two(new Item(1), new Item(2)))
+    lock o as v {
+        a := (v?!).a
+        io::println(f"{a.id}")
+    }
+    0
+}

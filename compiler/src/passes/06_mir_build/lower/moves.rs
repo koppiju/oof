@@ -3,8 +3,8 @@
 //!
 //! - a place reached through an *immutable* link (or slice, or raw pointer) cannot be moved out of at all;
 //! - an optional (or the payload of one) reached through a mutable link is *taken*: it is left `none`;
-//! - a move out of the target of an optional owner (`*o?!`, `(*o?!).f`) takes the owner out of the optional first
-//!   (leaving `none`) and moves out of the target of the taken owner, a tracked temporary;
+//! - a move out of a part of an optional's payload (`(o?!).f`, `*o?!`, the parts that `some((a, _))` binds) takes
+//!   the payload out of the optional first (leaving `none`) and moves out of the tracked temporary that holds it;
 //! - no other value reached through a link can be moved out (D14), a non-optional field of a struct neither (since
 //!   0.0.6; before, its availability was tracked at run time by the checks `I`): the place would be left moved-out
 //!   where the compiler cannot see it; `replace`/`swap` exchange it for a new value instead, and an optional field
@@ -18,12 +18,19 @@
 //!   see `patterns::bind`), not out of an enum nested in another payload. Consuming an enum this way, like
 //!   unpacking a struct (`a, b := s`), skips its destructor: the code taking it apart owns the fields.
 //!
+//! A value is only ever moved out of a place that drop elaboration tracks, or out of a temporary that is taken apart
+//! completely; from any other place, the smallest whole value around it is moved into such a temporary first, or the
+//! move is rejected. A place for which no rule decides that is an internal error (`Builder::move_kind`):
+//! elaboration would destroy the moved value a second time.
+//!
 //! Places reached from a local through fields and owners only are tracked by drop elaboration, which reports uses
 //! of moved-out places. A tracked place cannot be moved out of inside a `lock` block locking it (or a part of it);
 //! links to it are covered by the lifetime checks of moves (`elaborate::move_checks`).
 
 use super::Builder;
 use super::guards::GuardAccess;
+use super::patterns::Bind;
+use crate::datastructures::ir::hir::BindingMode;
 use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, Rvalue, StatementKind};
 use crate::utils::diag::Diag;
 use crate::datastructures::types::def::DefId;
@@ -31,7 +38,8 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// How a value of a move type is moved out of a place.
 enum MoveOut {
-    /// the place is tracked statically (or is not a place the rules restrict): a plain move
+    /// elaboration tracks the place, or something else answers for what is left there: the lowering, for a temporary
+    /// it unpacks a value from (`Body::unpacked`), or unsafe code, for memory behind a raw pointer
     Plain,
     /// an optional or the payload of one: the value is taken, leaving `none`
     Take,
@@ -117,8 +125,10 @@ impl Builder<'_, '_> {
             return Operand::Copy(p);
         }
         self.check_guard_access(&p, GuardAccess::Move);
-        if let Some(rebased) = self.take_optional_owner(&p) {
-            return self.transfer(rebased, ty, unpacking);
+        if let Some(payload) = self.payload_to_take(&p, ty, unpacking) {
+            let taken = self.take_payload(&payload);
+            let part = self.in_taken_payload(&p, &payload, taken).expect("a part of the payload");
+            return self.transfer(part, ty, unpacking);
         }
         match self.move_kind(&p, ty, unpacking) {
             Err(f) => {
@@ -142,30 +152,94 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// For a move out of (a part of) the target of an optional owner, `*o?!` or `(*o?!).f`: takes the owner out of
-    /// the optional into a temporary, leaving `none`, and returns the moved place rebased onto the temporary's
-    /// target. The payload of an optional is not a tracked place, so a move out of the target in place would go
-    /// unnoticed by drop elaboration: the optional would destroy the target again later (releasing its links twice,
-    /// or destroying a moved-out owner). The temporary is a local owner, so the move out of its target is tracked
-    /// and the temporary ends as a shell whose storage is checked and freed. `None` if `p` is not such a place or
-    /// the owner cannot be taken (the move out of `p` is then judged as it is).
-    fn take_optional_owner(&mut self, p: &Place) -> Option<Place> {
-        if p.global.is_some() {
+    /// The payload of an optional, on the way to the place `p` of the move type `ty`, that has to be taken as a whole
+    /// before `p` can be moved out: `o?!` for `(o?!).f`, `*o?!` and `(*o?!).f`. `None` if there is none, if `p` can
+    /// be taken in place (which leaves a whole value behind), or if the payload cannot be taken or `p` not be moved out
+    /// of it (the move out of `p` is then judged as it is, and rejected).
+    ///
+    /// Elaboration does not track the payload of an optional, so a move out of a part of it would go unnoticed: the
+    /// optional would destroy the part again later. A temporary that holds the payload is tracked.
+    ///
+    /// Of several payloads the innermost is taken, so that as little as possible is, but an owner as soon as the way
+    /// leads through it. The way may end in the field of an enum variant: the arm that binds the field unpacks the
+    /// enum then ([`Self::consume_enums`]).
+    ///
+    /// The payload is moved to be taken apart, so a frozen one may store mutable owners. The part at `p` leaves the
+    /// frozen value as it is and must not store any, unless it is taken apart itself (`unpacking`).
+    fn payload_to_take(&self, p: &Place, ty: TyId, unpacking: bool) -> Option<Place> {
+        let frozen = || self.tcx.freezing_ty(&self.body.locals, p).is_some();
+        if p.global.is_some() || (!unpacking && self.tcx.stores_mutable_handles(ty) && frozen()) {
             return None;
         }
-        let explicit = self.tcx.explicit_derefs(&self.body.locals, p);
-        let k = explicit.projection.windows(2).position(|w| w == [Projection::Payload, Projection::Deref])?;
-        let owner = Place { local: explicit.local, projection: explicit.projection[..=k].to_vec(), global: None };
-        let owner_ty = self.tcx.place_ty_id(&self.body.locals, &owner)?;
-        if !matches!(self.kind(owner_ty), TyKind::Owner { .. })
-            || !matches!(self.move_kind(&owner, owner_ty, false), Ok(MoveOut::Take))
-        {
+        let p = self.tcx.explicit_derefs(&self.body.locals, p);
+        let payload_at = |k: usize| Place { projection: p.projection[..=k].to_vec(), ..p.clone() };
+        let is_owner = |k: &usize| matches!(self.place_kind(&payload_at(*k)), Some(TyKind::Owner { .. }));
+        let on_the_way = p.projection.len().saturating_sub(1);
+        let mut payloads = (0..on_the_way).filter(|k| p.projection[*k] == Projection::Payload);
+        let owner = payloads.clone().find(|k| p.projection[k + 1] == Projection::Deref && is_owner(k));
+        let k = match owner {
+            Some(k) => k,
+            None if self.is_taken_in_place(&p, ty) => return None,
+            None => payloads.next_back()?,
+        };
+        let payload = payload_at(k);
+        let payload_ty = self.place_ty_id(&payload);
+        let rest = match &p.projection[k + 1..] {
+            [rest @ .., Projection::Downcast(_), Projection::Field(_)] => rest,
+            rest => rest,
+        };
+        if owner.is_none() && self.tcx.tracked_projections(payload_ty, rest) != rest.len() {
             return None;
         }
-        let Operand::Move(taken) = self.transfer(owner, owner_ty, false) else { return None };
-        let mut projection = taken.projection;
-        projection.extend_from_slice(&explicit.projection[k + 1..]);
-        Some(Place { local: taken.local, projection, global: None })
+        let takeable =
+            self.is_call_value(&payload) || matches!(self.move_kind(&payload, payload_ty, true), Ok(MoveOut::Take));
+        takeable.then_some(payload)
+    }
+
+    /// Takes `payload` ([`Self::payload_to_take`]) into a temporary, which the innermost scope destroys with what is
+    /// left in it; the optional is left `none`.
+    fn take_payload(&mut self, payload: &Place) -> Local {
+        let ty = self.place_ty_id(payload);
+        let taken = self.transfer(payload.clone(), ty, true);
+        if let Some(l) = taken.place().and_then(Place::whole_local) {
+            return l;
+        }
+        let t = self.temp(ty);
+        self.assign(Place::local(t), Rvalue::Use(taken));
+        t
+    }
+
+    /// The place `p`, if it lies in `payload`, after that was taken into the temporary `taken`.
+    fn in_taken_payload(&self, p: &Place, payload: &Place, taken: Local) -> Option<Place> {
+        let p = self.tcx.explicit_derefs(&self.body.locals, p);
+        let rest = p.starts_with(payload).then(|| &p.projection[payload.projection.len()..])?;
+        Some(Place::local(taken).project_all(rest))
+    }
+
+    /// Takes the payloads of optionals that the by-value bindings `binds` of an arm move parts out of, each once, and
+    /// redirects the bindings of its parts to the temporary: the parts could not be taken one by one, since the first
+    /// one would leave `none`.
+    pub(super) fn take_payloads(&mut self, binds: &mut [Bind]) {
+        let next = |this: &Self, binds: &[Bind]| {
+            let values = binds.iter().filter(|b| b.mode == BindingMode::Value);
+            // (a binding to a part of a frozen value has the frozen type of the part: `*U` for a `*mut U`)
+            let mut places = values.map(|b| (&b.place, this.hir.local(b.local).ty));
+            places.find_map(|(p, ty)| (!this.tcx.is_copy(ty)).then(|| this.payload_to_take(p, ty, false))?)
+        };
+        while let Some(payload) = next(self, binds) {
+            let taken = self.take_payload(&payload);
+            for b in binds.iter_mut() {
+                if let Some(p) = self.in_taken_payload(&b.place, &payload, taken) {
+                    b.place = p;
+                }
+            }
+        }
+    }
+
+    /// Whether the value of the move type `ty` at `p` is taken out in place, leaving `none`: an optional, or the
+    /// payload of one.
+    fn is_taken_in_place(&self, p: &Place, ty: TyId) -> bool {
+        matches!(self.kind(ty), TyKind::Optional(_)) || matches!(p.projection.last(), Some(Projection::Payload))
     }
 
     /// Reports the forbidden transfer out of `p`, with the declarations involved.
@@ -265,8 +339,7 @@ impl Builder<'_, '_> {
             // answers for (writing through the pointer does not destroy the old value, D139)
             return Ok(MoveOut::Plain);
         }
-        let optional = matches!(self.kind(ty), TyKind::Optional(_));
-        if optional || matches!(p.projection.last(), Some(Projection::Payload)) {
+        if self.is_taken_in_place(p, ty) {
             return Ok(MoveOut::Take);
         }
         if link.is_none() && p.local == Local(1) && p.projection.is_empty() && self.is_implicit_destructor() {
@@ -296,14 +369,21 @@ impl Builder<'_, '_> {
         if p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
             return Err(Forbidden::new(format!("{} by indexing", what()), WHY_INDEX, HINT_INDEX));
         }
-        if let Some(k) = p.projection.iter().position(|x| matches!(x, Projection::Downcast(_))) {
-            let e = Place { local: p.local, projection: p.projection[..k].to_vec(), global: None };
-            if p.projection.len() != k + 2 || self.tcx.tracked_prefix_len(locals, &e) != k {
-                let msg = format!("{}: the enum holding it is nested in another value's payload", what());
-                return Err(Forbidden::new(msg, WHY_PAYLOAD, HINT_PAYLOAD));
+        if p.projection.iter().any(|x| matches!(x, Projection::Downcast(_))) {
+            // an arm unpacks the enum from a temporary and destroys the other fields ([`Self::unpacked_temp`])
+            let field_of_variant = matches!(p.projection[..], [Projection::Downcast(_), Projection::Field(_)]);
+            if field_of_variant && self.body.unpacked.contains(&p.local) {
+                return Ok(MoveOut::Plain);
             }
+            let msg = format!("{}: the enum holding it is nested in another value's payload", what());
+            return Err(Forbidden::new(msg, WHY_PAYLOAD, HINT_PAYLOAD));
         }
-        Ok(MoveOut::Plain)
+        if let Some(k) = p.projection.iter().rposition(|x| matches!(x, Projection::Payload)) {
+            // a part of a payload that cannot be taken as a whole ([`Self::payload_to_take`]): for the same reason
+            let payload = Place { projection: p.projection[..=k].to_vec(), ..p.clone() };
+            self.move_kind(&payload, self.place_ty_id(&payload), true)?;
+        }
+        unreachable!("{}: elaboration does not track this place, and no rule decides on it ({p:?})", what())
     }
 
     /// Moves the value at `whole`, of the move type `ty`, into a new temporary that the unpacking of the value takes

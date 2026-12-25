@@ -91,6 +91,47 @@ none some(7)
 some(8)
 ```
 
+The same happens if only a part of the value moves out. The optional is `none` afterwards, and the parts that did not
+move are destroyed at the end of the statement, or of the arm whose pattern took the value apart:
+
+```oof
+use std.io
+
+struct Item(u32 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"destroy {self.id}") }
+}
+
+struct Pair(*Item first, *Item second, u32 size)
+
+u8 main() {
+    ?Pair pair = some(Pair(new Item(1), new Item(2), 20))
+    size := (pair?!).size                // copies the number: `pair` keeps its value
+    first := (pair?!).first              // moves a part: `pair` is `none` now, `second` is destroyed
+    io::println(f"{size} {first.id} {pair == none}")
+    0
+}
+```
+
+```text
+destroy 2
+20 1 true
+destroy 1
+```
+
+If the part is an optional itself, only this part becomes `none`, and the value around it stays where it is. There is one
+exception: if the way to the part leads through a `*mut T` owner in the optional, the owner is taken out, and the outer
+optional becomes `none` too. For a variable `*mut Node s`, `n := (*s.next?!).next` takes the next node out of `s` and
+destroys what is left of it. If `s` is a `*Node`, whose parts are read-only, `s.next` keeps its value.
+
+An optional variable doesn't have to be `mut` for this: taking a value is a move, not an assignment. Copying a part or
+linking to it takes nothing, and neither does a pattern that doesn't match or whose guard is false. It is an error to
+take a value, or a part of it, through a `&` link or out of a global variable.
+
+A [closure](../expr/lambdas.md) that takes a value or a part of it out of an optional variable takes the whole optional
+when it is called. So the variable is empty after the call, even if the pattern in the closure doesn't match.
+
 So an owner can be taken out of an object that is only reachable through a link: declare the field optional. The
 object stays complete, with `none` in the field.
 

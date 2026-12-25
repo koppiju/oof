@@ -1,0 +1,25 @@
+// An enum behind an optional owner is unpacked from the taken owner, whatever number of its fields an arm binds. An arm
+// that binds nothing takes nothing.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+enum Both(Yes(*Item a, *Item b), No)
+
+u0 unpack(?*Both both) {
+    match *both?! {
+        Both::Yes(a, b) => { io::println(f"both {a.id} {b.id}") }
+        Both::No => { io::println("no") }
+    }
+    io::println(f"none: {both == none}")
+}
+
+u8 main() {
+    unpack(some(new Both::Yes(new Item(1), new Item(2))))
+    unpack(some(new Both::No))
+    0
+}

@@ -1,0 +1,70 @@
+// Nothing is taken out of an optional by copying a part of its payload, by linking to one, or by a pattern that binds only
+// copied parts, doesn't match, or has a guard that fails: the optional keeps its value until it ends.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Two(*Item a, *Item b, i64 n)
+
+Two two(i64 i) { Two(new Item(i), new Item(i + 1), i * 10) }
+
+u0 copied_field() {
+    o := some(two(1))
+    io::println(f"n {(o?!).n}, some: {o != none}")
+}
+
+u0 linked_part() {
+    o := some(two(3))
+    {
+        a := &*(o?!).a
+        io::println(f"link {a.id}")
+    }
+    io::println(f"some: {o != none}")
+}
+
+u0 copied_in_pattern() {
+    ?(*Item, i64) o = some((new Item(5), 50))
+    if some((_, n)) = o { io::println(f"n {n}") }
+    if some((_, _)) = o { io::println("matches") }
+    if some(p) = &o { io::println(f"link {p.1}") }
+    io::println(f"some: {o != none}")
+}
+
+u0 copied_field_of_owned() {
+    ?*Two o = some(new two(6))
+    io::println(f"n {(*o?!).n}, some: {o != none}")
+}
+
+u0 failing_guard() {
+    ?(*Item, *Item) o = some((new Item(8), new Item(9)))
+    match o {
+        some((a, _)) if a.id == 0 => { io::println("guard") }
+        some(_) => { io::println(f"some: {o != none}") }
+        none => { io::println("none") }
+    }
+    io::println(f"some: {o != none}")
+}
+
+u0 failing_pattern() {
+    ?(*Item, ?*Item) o = some((new Item(10), none))
+    match o {
+        some((a, some(b))) => { io::println(f"both {a.id} {b.id}") }
+        some(_) => { io::println("only one") }
+        none => { io::println("none") }
+    }
+    io::println(f"some: {o != none}")
+}
+
+u8 main() {
+    copied_field()
+    linked_part()
+    copied_in_pattern()
+    copied_field_of_owned()
+    failing_guard()
+    failing_pattern()
+    0
+}

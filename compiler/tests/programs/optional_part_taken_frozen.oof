@@ -1,0 +1,18 @@
+//@ run
+// A part moves out of a payload that is frozen by a `*T` owner, although the payload stores `*mut` owners: the part
+// comes out frozen.
+use std.io
+
+struct Item(i64 id)
+struct Holder(?(*mut Item, *mut Item) pair)
+
+u8 main() {
+    *Holder h = new Holder(some((new Item(1), new Item(2))))
+    a := (h.pair?!).0
+    *Item frozen = a
+    io::println(f"{frozen.id} {h.pair == none}")
+    *Holder g = new Holder(some((new Item(3), new Item(4))))
+    if some((_, b)) = g.pair { io::println(f"{b.id}") }
+    io::println(f"{g.pair == none}")
+    0
+}

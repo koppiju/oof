@@ -163,6 +163,7 @@ impl Builder<'_, '_> {
     /// [`Self::unpacked_variants`]).
     /// `matched`: the matched expression (the scrutinee), where the views of in-place bindings are explained.
     pub(super) fn bind(&mut self, mut binds: Vec<Bind>, matched: ExprId, unpacked: Vec<(Place, u32)>) {
+        self.take_payloads(&mut binds);
         let consumed = self.consume_enums(&mut binds, unpacked);
         // payload fields moved into bindings (copied fields stay in the enum and are destroyed with the rest)
         let taken: Vec<Place> = binds

@@ -59,8 +59,9 @@ u8 main() {
 Ada, London
 ```
 
-If the object behind an *optional* owner is taken apart, as in `x := (*o?!).name`, the owner itself is taken first:
-`o` is `none` afterwards.
+A part of the value inside an *optional* cannot move out on its own, since an optional holds a whole value or none. The
+value is taken out first, and then the part moves: after `x := (o?!).name` or `x := (*o?!).name`, `o` is `none`, and the
+rest of the value is destroyed. [Moving out of optionals](../types/optionals.md#moving-out-of-optionals) has an example.
 
 ### Refilling a moved-out value
 

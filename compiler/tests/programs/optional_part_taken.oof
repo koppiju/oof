@@ -1,0 +1,68 @@
+// A move out of a part of an optional's payload takes the whole payload: the optional is `none` afterwards, and the parts
+// that did not move are destroyed at the end of the statement or of the arm. The variable doesn't have to be `mut`.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Two(*Item a, *Item b, i64 n)
+
+Two two(i64 i) { Two(new Item(i), new Item(i + 1), i * 10) }
+struct Holder(?Two two)
+
+u0 field_through_link(&mut Holder h) {
+    a := (h.two?!).a
+    io::println(f"took {a.id}, none: {h.two == none}")
+}
+
+u0 field() {
+    ?Two o = some(two(1))
+    a := (o?!).a
+    io::println(f"took {a.id}, none: {o == none}")
+}
+
+u0 field_of_owned() {
+    ?*Two o = some(new two(3))
+    b := (*o?!).b
+    io::println(f"took {b.id}, none: {o == none}")
+}
+
+u0 pattern() {
+    ?(*Item, *Item) o = some((new Item(5), new Item(6)))
+    if some((_, b)) = o { io::println(f"took {b.id}, none: {o == none}") }
+    match o {
+        some((_, b)) => { io::println(f"took {b.id} again") }
+        none => { io::println("empty") }
+    }
+}
+
+u0 pattern_after_guards() {
+    ?(*Item, *Item) o = some((new Item(7), new Item(8)))
+    match o {
+        some((a, _)) if a.id == 0 => { io::println(f"guard {a.id}") }
+        some((a, b)) if a.id == 7 => { io::println(f"took {a.id} {b.id}, none: {o == none}") }
+        _ => { io::println("not taken") }
+    }
+}
+
+u0 locked() {
+    sync ?(*Item, *Item) o = some((new Item(9), new Item(10)))
+    lock o as mut v {
+        if some((a, _)) = v { io::println(f"took {a.id}") }
+        io::println(f"none: {v == none}")
+    }
+}
+
+u8 main() {
+    field()
+    field_of_owned()
+    pattern()
+    pattern_after_guards()
+    locked()
+    mut h := Holder(some(two(11)))
+    field_through_link(&mut h)
+    0
+}

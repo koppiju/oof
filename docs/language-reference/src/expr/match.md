@@ -219,7 +219,8 @@ gives a `&Node`.
 
 ### Matching a value
 
-- Taking the content out of an **optional** leaves `none` in it. The optional can be used further.
+- Taking the content out of an **optional** leaves `none` in it, also if the pattern takes only a part of it, as in
+  `some((a, _))`. The parts without a variable are then destroyed when the arm ends. The optional can be used further.
 - Taking the parts out of an **enum** uses it up. Parts without a variable are destroyed at once. If only parts of copy
   types are taken, the enum stays as it is.
 - When an enum is taken apart, its [destructor](../ownership/lifecycle.md#destructors) does not run. If it has one that

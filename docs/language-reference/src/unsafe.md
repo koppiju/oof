@@ -127,7 +127,8 @@ buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
   `v`; for a place reached through a link or an owner, an assignment destroys the old value first, as everywhere;
 - **a value can be moved out** of `*p` (`old := *p`, for `p` of type `#mut T` or `#own T`): afterwards the memory
   counts as uninitialized again, and the program must not read it before it is written. Moving out is how an
-  initialized old value is destroyed: `old` destroys it at the end of its scope.
+  initialized old value is destroyed: `old` destroys it at the end of its scope. An optional behind a raw pointer is not
+  set to `none` when its value, or a part of it (`a := (*p)?!.first`), moves out: it still looks full.
 
 Links stored through a raw pointer are counted like all others, and what is not destroyed keeps its counts: writing a
 value that holds links to `*p` counts them, and neither overwriting the value nor `heap::dealloc` gives the counts back.

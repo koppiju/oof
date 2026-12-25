@@ -479,8 +479,13 @@ impl<'a> TyCx<'a> {
     /// Number of leading projections of `place` that keep it inside storage whose state is tracked statically:
     /// fields of structs and targets of owners (book: `hbc/destruction.md`, "Partially moved objects").
     pub fn tracked_prefix_len(&self, locals: &[mir::LocalDecl], place: &Place) -> usize {
-        let mut t = PTy::Ty(locals[place.local.0 as usize].ty);
-        for (i, p) in place.projection.iter().enumerate() {
+        self.tracked_projections(locals[place.local.0 as usize].ty, &place.projection)
+    }
+
+    /// [`Self::tracked_prefix_len`] for the place that `projections` lead to from a local of type `ty`.
+    pub fn tracked_projections(&self, ty: TyId, projections: &[Projection]) -> usize {
+        let mut t = PTy::Ty(ty);
+        for (i, p) in projections.iter().enumerate() {
             let tracked = match (p, t) {
                 (Projection::Field(_), PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Struct { .. }),
                 (Projection::Deref, PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Owner { .. }),
@@ -491,7 +496,7 @@ impl<'a> TyCx<'a> {
             }
             t = self.project_ty(t, p);
         }
-        place.projection.len()
+        projections.len()
     }
 
     /// Whether the projection `p` of a place of type `ty` goes through the pointer in it without a `Deref`: a field or

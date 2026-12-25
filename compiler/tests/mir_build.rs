@@ -1775,6 +1775,35 @@ fn unpacked_values_are_not_destroyed_as_a_whole() {
     }
 }
 
+/// Parts of an optional's payload are moved out of a temporary that holds the whole payload: no move leaves the payload
+/// itself, except for the one that takes it, and the optional is `none` once, however many parts move. (Tuples are
+/// structs after monomorphization.)
+#[test]
+fn a_part_of_a_payload_is_moved_out_of_a_temporary() {
+    let b = build_monomorphized(
+        "struct Two(*i64 a, *i64 b)\n\
+         i64 field(?Two o) { a := (o?!).a\n *a }\n\
+         i64 pattern(?(*i64, *i64) o) { if some((a, b)) = o { *a + *b } else { 0 } }\n\
+         i64 of_owned(?*Two o) { b := (*o?!).b\n *b }\n\
+         i64 copied(?(*i64, i64) o) { if some((_, n)) = o { n } else { 0 } }\n\
+         u8 main() { 0 }",
+    );
+    for (name, taken) in [("field", 1), ("pattern", 1), ("of_owned", 1), ("copied", 0)] {
+        let statements: Vec<&StatementKind> =
+            b.body(name).blocks.iter().flat_map(|bb| &bb.statements).map(|st| &st.kind).collect();
+        let emptied = statements.iter().filter(|k| matches!(k, StatementKind::SetNone(_))).count();
+        assert_eq!(emptied, taken, "{}", b.pretty(name));
+        let moved_whole = statements.iter().all(|k| match k {
+            StatementKind::Assign(_, mir::Rvalue::Use(mir::Operand::Move(p))) => {
+                let payload = p.projection.iter().position(|x| *x == mir::Projection::Payload);
+                payload.is_none_or(|i| i + 1 == p.projection.len())
+            }
+            _ => true,
+        });
+        assert!(moved_whole, "{}", b.pretty(name));
+    }
+}
+
 /// A `lock` block releases the storage that it acquired: if the way there may change in the block, it locks the target
 /// through a link of its own. The link in an immutable variable needs none.
 #[test]

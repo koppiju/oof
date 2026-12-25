@@ -1,0 +1,533 @@
+// Every shape of a place that a value can be moved out of (a field, the payload of an optional, an enum or a result, the
+// target of an owner), alone and in pairs, e.g. `field_of_optional`: `(o?!).0`. The parts that stay behind are destroyed
+// once, and every link is given on or released once, so that the point can be replaced after each move.
+use std.io
+
+struct Point(i64 x)
+struct Holder(*mut Point point)
+
+@tls
+mut i64 alive = 0
+
+struct Counted(i64 n)
+impl Counted {
+    @implicit
+    pub u0 drop(Self self) { alive -= 1 }
+}
+
+struct Part(&Point link, *Counted owned)
+
+@copy
+enum Bad(Failed)
+
+Part part(&Point p) {
+    alive += 1
+    Part(p, new Counted(1))
+}
+
+i64 field(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    (Part, Part) whole = (v1, v2)
+    v3 := whole.0
+    s += v3.link.x + v3.owned.n
+    s
+}
+
+i64 optional(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    ?Part whole = some(v1)
+    v2 := whole?!
+    s += v2.link.x + v2.owned.n
+    s
+}
+
+enum Variant(V(Part a, Part b), No)
+
+i64 variant(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    Variant whole = Variant::V(v1, v2)
+    match whole {
+        Variant::V(v3, _) => {
+            v4 := v3
+            s += v4.link.x + v4.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+Part make1_result(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    part(a)
+}
+
+i64 result(&Point a) {
+    mut i64 s = 0
+    v1 := make1_result(a)
+    Result[Part, Bad] whole = v1
+    v2 := whole!!
+    s += v2.link.x + v2.owned.n
+    s
+}
+
+i64 owner(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    *Part whole = new v1
+    v2 := *whole
+    s += v2.link.x + v2.owned.n
+    s
+}
+
+i64 field_of_field(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    (Part, Part) v3 = (v1, v2)
+    Part v4 = part(a)
+    Part v5 = part(a)
+    (Part, Part) v6 = (v4, v5)
+    ((Part, Part), (Part, Part)) whole = (v3, v6)
+    v7 := (whole.0).0
+    s += v7.link.x + v7.owned.n
+    s
+}
+
+i64 optional_of_field(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    ?Part v2 = some(v1)
+    Part v3 = part(a)
+    ?Part v4 = some(v3)
+    (?Part, ?Part) whole = (v2, v4)
+    v5 := (whole.0)?!
+    s += v5.link.x + v5.owned.n
+    s
+}
+
+enum VariantOfField(V(Part a, Part b), No)
+
+i64 variant_of_field(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    VariantOfField v3 = VariantOfField::V(v1, v2)
+    Part v4 = part(a)
+    Part v5 = part(a)
+    VariantOfField v6 = VariantOfField::V(v4, v5)
+    (VariantOfField, VariantOfField) whole = (v3, v6)
+    match whole.0 {
+        VariantOfField::V(v7, _) => {
+            v8 := v7
+            s += v8.link.x + v8.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+Part make1_result_of_field(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    part(a)
+}
+
+i64 result_of_field(&Point a) {
+    mut i64 s = 0
+    v1 := make1_result_of_field(a)
+    Result[Part, Bad] v2 = v1
+    v3 := make1_result_of_field(a)
+    Result[Part, Bad] v4 = v3
+    (Result[Part, Bad], Result[Part, Bad]) whole = (v2, v4)
+    v5 := (whole.0)!!
+    s += v5.link.x + v5.owned.n
+    s
+}
+
+i64 owner_of_field(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    *Part v2 = new v1
+    Part v3 = part(a)
+    *Part v4 = new v3
+    (*Part, *Part) whole = (v2, v4)
+    v5 := (*whole.0)
+    s += v5.link.x + v5.owned.n
+    s
+}
+
+i64 field_of_optional(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    (Part, Part) v3 = (v1, v2)
+    ?(Part, Part) whole = some(v3)
+    v4 := (whole?!).0
+    s += v4.link.x + v4.owned.n
+    s
+}
+
+enum VariantOfOptional(V(Part a, Part b), No)
+
+i64 variant_of_optional(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    VariantOfOptional v3 = VariantOfOptional::V(v1, v2)
+    ?VariantOfOptional whole = some(v3)
+    match whole?! {
+        VariantOfOptional::V(v4, _) => {
+            v5 := v4
+            s += v5.link.x + v5.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+Part make1_result_of_optional(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    part(a)
+}
+
+i64 result_of_optional(&Point a) {
+    mut i64 s = 0
+    v1 := make1_result_of_optional(a)
+    Result[Part, Bad] v2 = v1
+    ?Result[Part, Bad] whole = some(v2)
+    v3 := (whole?!)!!
+    s += v3.link.x + v3.owned.n
+    s
+}
+
+i64 owner_of_optional(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    *Part v2 = new v1
+    ?*Part whole = some(v2)
+    v3 := (*whole?!)
+    s += v3.link.x + v3.owned.n
+    s
+}
+
+enum FieldOfVariant(V((Part, Part) a, (Part, Part) b), No)
+
+i64 field_of_variant(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    (Part, Part) v3 = (v1, v2)
+    Part v4 = part(a)
+    Part v5 = part(a)
+    (Part, Part) v6 = (v4, v5)
+    FieldOfVariant whole = FieldOfVariant::V(v3, v6)
+    match whole {
+        FieldOfVariant::V(v7, _) => {
+            v8 := (v7).0
+            s += v8.link.x + v8.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+enum OptionalOfVariant(V(?Part a, ?Part b), No)
+
+i64 optional_of_variant(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    ?Part v2 = some(v1)
+    Part v3 = part(a)
+    ?Part v4 = some(v3)
+    OptionalOfVariant whole = OptionalOfVariant::V(v2, v4)
+    match whole {
+        OptionalOfVariant::V(v5, _) => {
+            v6 := (v5)?!
+            s += v6.link.x + v6.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+enum VariantOfVariant1(V(Part a, Part b), No)
+enum VariantOfVariant2(V(VariantOfVariant1 a, VariantOfVariant1 b), No)
+
+i64 variant_of_variant(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    VariantOfVariant1 v3 = VariantOfVariant1::V(v1, v2)
+    Part v4 = part(a)
+    Part v5 = part(a)
+    VariantOfVariant1 v6 = VariantOfVariant1::V(v4, v5)
+    VariantOfVariant2 whole = VariantOfVariant2::V(v3, v6)
+    match whole {
+        VariantOfVariant2::V(v7, _) => {
+            match v7 {
+                VariantOfVariant1::V(v8, _) => {
+                    v9 := v8
+                    s += v9.link.x + v9.owned.n
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    s
+}
+
+enum ResultOfVariant(V(Result[Part, Bad] a, Result[Part, Bad] b), No)
+
+Part make1_result_of_variant(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    part(a)
+}
+
+i64 result_of_variant(&Point a) {
+    mut i64 s = 0
+    v1 := make1_result_of_variant(a)
+    Result[Part, Bad] v2 = v1
+    v3 := make1_result_of_variant(a)
+    Result[Part, Bad] v4 = v3
+    ResultOfVariant whole = ResultOfVariant::V(v2, v4)
+    match whole {
+        ResultOfVariant::V(v5, _) => {
+            v6 := (v5)!!
+            s += v6.link.x + v6.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+enum OwnerOfVariant(V(*Part a, *Part b), No)
+
+i64 owner_of_variant(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    *Part v2 = new v1
+    Part v3 = part(a)
+    *Part v4 = new v3
+    OwnerOfVariant whole = OwnerOfVariant::V(v2, v4)
+    match whole {
+        OwnerOfVariant::V(v5, _) => {
+            v6 := *v5
+            s += v6.link.x + v6.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+(Part, Part) make2_field_of_result(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    Part v1 = part(a)
+    Part v2 = part(a)
+    (v1, v2)
+}
+
+i64 field_of_result(&Point a) {
+    mut i64 s = 0
+    v3 := make2_field_of_result(a)
+    Result[(Part, Part), Bad] whole = v3
+    v4 := (whole!!).0
+    s += v4.link.x + v4.owned.n
+    s
+}
+
+?Part make2_optional_of_result(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    Part v1 = part(a)
+    some(v1)
+}
+
+i64 optional_of_result(&Point a) {
+    mut i64 s = 0
+    v2 := make2_optional_of_result(a)
+    Result[?Part, Bad] whole = v2
+    v3 := (whole!!)?!
+    s += v3.link.x + v3.owned.n
+    s
+}
+
+enum VariantOfResult(V(Part a, Part b), No)
+
+VariantOfResult make2_variant_of_result(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    Part v1 = part(a)
+    Part v2 = part(a)
+    VariantOfResult::V(v1, v2)
+}
+
+i64 variant_of_result(&Point a) {
+    mut i64 s = 0
+    v3 := make2_variant_of_result(a)
+    Result[VariantOfResult, Bad] whole = v3
+    match whole!! {
+        VariantOfResult::V(v4, _) => {
+            v5 := v4
+            s += v5.link.x + v5.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+*Part make2_owner_of_result(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    Part v1 = part(a)
+    new v1
+}
+
+i64 owner_of_result(&Point a) {
+    mut i64 s = 0
+    v2 := make2_owner_of_result(a)
+    Result[*Part, Bad] whole = v2
+    v3 := (*whole!!)
+    s += v3.link.x + v3.owned.n
+    s
+}
+
+i64 field_of_owner(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    (Part, Part) v3 = (v1, v2)
+    *(Part, Part) whole = new v3
+    v4 := ((*whole)).0
+    s += v4.link.x + v4.owned.n
+    s
+}
+
+i64 optional_of_owner(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    ?Part v2 = some(v1)
+    *?Part whole = new v2
+    v3 := ((*whole))?!
+    s += v3.link.x + v3.owned.n
+    s
+}
+
+enum VariantOfOwner(V(Part a, Part b), No)
+
+i64 variant_of_owner(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    Part v2 = part(a)
+    VariantOfOwner v3 = VariantOfOwner::V(v1, v2)
+    *VariantOfOwner whole = new v3
+    match (*whole) {
+        VariantOfOwner::V(v4, _) => {
+            v5 := v4
+            s += v5.link.x + v5.owned.n
+        }
+        _ => {}
+    }
+    s
+}
+
+Part make1_result_of_owner(&Point a) !Bad {
+    if a.x == 9 { oof::Failed }
+    part(a)
+}
+
+i64 result_of_owner(&Point a) {
+    mut i64 s = 0
+    v1 := make1_result_of_owner(a)
+    Result[Part, Bad] v2 = v1
+    *Result[Part, Bad] whole = new v2
+    v3 := ((*whole))!!
+    s += v3.link.x + v3.owned.n
+    s
+}
+
+i64 owner_of_owner(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    *Part v2 = new v1
+    **Part whole = new v2
+    v3 := (*(*whole))
+    s += v3.link.x + v3.owned.n
+    s
+}
+
+i64 optional_of_element(&Point a) {
+    mut i64 s = 0
+    Part v1 = part(a)
+    ?Part v2 = some(v1)
+    Part v3 = part(a)
+    ?Part v4 = some(v3)
+    [?Part; 2] whole = [v2, v4]
+    v5 := (whole[0])?!
+    s += v5.link.x + v5.owned.n
+    s
+}
+
+u8 main() {
+    mut h := Holder(new Point(7))
+    io::println(f"field {field(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"optional {optional(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"variant {variant(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"result {result(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"owner {owner(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"field_of_field {field_of_field(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"optional_of_field {optional_of_field(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"variant_of_field {variant_of_field(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"result_of_field {result_of_field(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"owner_of_field {owner_of_field(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"field_of_optional {field_of_optional(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"variant_of_optional {variant_of_optional(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"result_of_optional {result_of_optional(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"owner_of_optional {owner_of_optional(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"field_of_variant {field_of_variant(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"optional_of_variant {optional_of_variant(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"variant_of_variant {variant_of_variant(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"result_of_variant {result_of_variant(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"owner_of_variant {owner_of_variant(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"field_of_result {field_of_result(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"optional_of_result {optional_of_result(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"variant_of_result {variant_of_result(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"owner_of_result {owner_of_result(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"field_of_owner {field_of_owner(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"optional_of_owner {optional_of_owner(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"variant_of_owner {variant_of_owner(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"result_of_owner {result_of_owner(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"owner_of_owner {owner_of_owner(&*h.point)} {alive}")
+    h.point = new Point(7)
+    io::println(f"optional_of_element {optional_of_element(&*h.point)} {alive}")
+    h.point = new Point(7)
+    0
+}
