@@ -1,8 +1,6 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/oof-dark.svg">
-    <img alt="The oof Programming Language" src="docs/images/oof.svg" width="70%">
-  </picture>
+
+# <img alt="" src="docs/images/oof.png" height="48" align="center"> The oof Programming Language
 
 [Installation](#installation) | [Getting Started](#getting-started) | [Documentation](#documentation) | [Changelog](CHANGELOG.md)
 </div>
@@ -11,9 +9,12 @@ oof is a modern systems programming language built around the concept of gradual
 and runs without a single proof: whatever the compiler cannot prove becomes a reported runtime check. You then remove
 these checks step by step, as far as you need, up to full verification at compile time.
 
+To try oof before installing it, follow the [Tour d'oof](https://oof-lang.dev/tour.html).
+
 ## Installation
 
-oof runs on Linux and macOS. You need [Rust](https://rustup.rs) and a C compiler. Then build oof from source:
+oof runs on Linux and macOS; Windows will be supported soon. You need [Rust](https://rustup.rs) and clang. Then build oof
+from source:
 
 ```sh
 git clone https://github.com/koppiju/oof-cc-compiler.git
