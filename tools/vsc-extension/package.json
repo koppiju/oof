@@ -87,8 +87,8 @@
         "rules": {
           "attribute:oof": { "foreground": "#B180D7", "bold": true }
         },
-        "[oof Light]": { "rules": { "attribute:oof": { "foreground": "#8F6100", "bold": true } } },
-        "[oof Dark]": { "rules": { "attribute:oof": { "foreground": "#F2C879", "bold": true } } }
+        "[oof Light]": { "rules": { "attribute:oof": { "foreground": "#434A6E", "bold": true } } },
+        "[oof Dark]": { "rules": { "attribute:oof": { "foreground": "#E8D0AF", "bold": false } } }
       },
       "editor.tokenColorCustomizations": {
         "textMateRules": [
@@ -101,7 +101,7 @@
           "textMateRules": [
             {
               "scope": "entity.other.attribute-name.oof",
-              "settings": { "foreground": "#8F6100", "fontStyle": "bold" }
+              "settings": { "foreground": "#434A6E", "fontStyle": "bold" }
             }
           ]
         },
@@ -109,7 +109,7 @@
           "textMateRules": [
             {
               "scope": "entity.other.attribute-name.oof",
-              "settings": { "foreground": "#F2C879", "fontStyle": "bold" }
+              "settings": { "foreground": "#E8D0AF", "fontStyle": "" }
             }
           ]
         }

@@ -51,7 +51,7 @@ The programs used for debugging; see the README of the extension.
 
 ### Colour themes and icon {#themes}
 
-The extension contains the themes "oof Light" and "oof Dark" with the colours of the oof website. Choose one with the command
+The extension contains the themes "oof Light" and "oof Dark". Choose one with the command
 "Preferences: Color Theme". `.oof` files show the logo of oof, if the file icon theme supports icons of languages, as the default
 theme Seti does.
 

@@ -1,9 +1,10 @@
 "use strict";
 
 // Generates the colour themes "oof Light" and "oof Dark" (themes/*.json) from the palettes below: `node
-// scripts/build-themes.js`. The first two groups are the colours of the website (its variables `--oof-*`), except that
-// strings have the colour of numbers there, and numbers a green like that of VS Code's "Dark Modern"; the others extend
-// them to what the editor tells apart in addition, and the colours of the window are mixed from them.
+// scripts/build-themes.js`. The colours of words have about the same lightness and saturation (in OKLCH) and differ in
+// hue; declaration keywords are a little darker, and the variants of enums are a paler shade of `pub`. Variables and
+// fields have the colour of the text. The background is tinted with the violet of the website, and the colours of the
+// window are mixed from the palette.
 // `npm test` checks that the committed themes are the generated ones and that their text is readable.
 
 const fs = require("fs");
@@ -12,18 +13,18 @@ const path = require("path");
 const PALETTES = {
   "oof Light": {
     type: "light",
-    bg: "#FCFBFF", surface: "#F3F0FF", border: "#E4DDFB", text: "#2D2645", muted: "#686180",
+    bg: "#FBFAFF", surface: "#F3F1FF", border: "#E2DDF7", text: "#2F2945", muted: "#645F78",
     primary: "#7C5FE0", onPrimary: "#FFFFFF", accent: "#2F9C92", link: "#6E52D1",
-    keyword: "#6747D2", typeName: "#1F7A72", string: "#AD3F68", number: "#4C6E3C", comment: "#857D9E", func: "#3A5EC4",
-    modifier: "#4338B8", visibility: "#686180", variant: "#0B7296", attribute: "#8F6100",
+    keyword: "#8840C6", typeName: "#087B6E", string: "#BE2765", number: "#367B14", comment: "#817C97", func: "#0169C1",
+    modifier: "#4246C2", visibility: "#01769F", variant: "#47738B", attribute: "#434A6E",
     green: "#43701F", magenta: "#A02BA8", error: "#C22F4D", warning: "#9A5B00",
   },
   "oof Dark": {
     type: "dark",
-    bg: "#1A1726", surface: "#232035", border: "#363150", text: "#EEEAFB", muted: "#ADA6C8",
+    bg: "#141120", surface: "#1C182B", border: "#2F2847", text: "#E8E6F3", muted: "#ABA7C2",
     primary: "#C4B5FD", onPrimary: "#1A1726", accent: "#7DD3C8", link: "#D6CCFE",
-    keyword: "#C4B5FD", typeName: "#7DD3C8", string: "#F5B3CB", number: "#B5CEA8", comment: "#6F6890", func: "#A5C8FF",
-    modifier: "#8C9BFF", visibility: "#ADA6C8", variant: "#5CCBF0", attribute: "#F2C879",
+    keyword: "#D0A9FD", typeName: "#48D4C0", string: "#FB98B4", number: "#93CD7F", comment: "#787390", func: "#8AC3FE",
+    modifier: "#91A1FE", visibility: "#4DCCF2", variant: "#8CC2DC", attribute: "#E8D0AF",
     green: "#BEE3A0", magenta: "#F09CF0", error: "#FF8A9E", warning: "#F0B860",
   },
 };
@@ -145,13 +146,13 @@ function tokenColors(p) {
     rule(p.string, ["string", "punctuation.definition.string"]),
     rule(p.number, ["constant.numeric", "constant.character.escape", "constant.other.placeholder"]),
     rule(p.keyword, ["keyword", "keyword.control", "keyword.operator.new", "keyword.operator.expression", "variable.language"]),
-    rule(p.modifier, ["storage.type", "storage.modifier", "constant.language"]),
+    rule(p.modifier, ["storage.type", "storage.modifier"]),
     rule(p.typeName, [
       "entity.name.type", "entity.name.class", "entity.other.inherited-class", "entity.name.namespace", "support.type",
       "support.class", "entity.name.tag",
     ]),
     rule(p.func, ["entity.name.function", "support.function", "meta.function-call.generic"]),
-    rule(p.variant, ["variable.other.enummember", "variable.other.constant", "support.constant"]),
+    rule(p.variant, ["variable.other.enummember", "variable.other.constant", "support.constant", "constant.language"]),
     // the grammar gives `pub` the scope of variants as well, for themes without a colour for it
     rule(p.visibility, ["storage.modifier.pub variable.other.enummember", "storage.modifier.override"]),
     rule(p.attribute, ["entity.other.attribute-name", "meta.decorator", "entity.name.function.decorator"]),
@@ -161,7 +162,7 @@ function tokenColors(p) {
     { scope: "markup.italic", settings: { fontStyle: "italic" } },
     rule(p.func, ["markup.inline.raw", "markup.fenced_code"]),
     rule(p.link, ["markup.underline.link"]),
-    rule(p.string, ["markup.inserted"]),
+    rule(p.green, ["markup.inserted"]),
     rule(p.error, ["markup.deleted"]),
   ];
 }
@@ -174,7 +175,7 @@ function semanticTokenColors(p) {
     property: p.text, parameter: p.text, variable: p.text, enumMember: p.variant, keyword: p.keyword,
     declarationKeyword: p.modifier, modifierKeyword: p.modifier, visibilityModifier: p.visibility,
     overrideModifier: p.visibility,
-    constantKeyword: p.modifier, attribute: p.attribute, decorator: p.attribute,
+    constantKeyword: p.variant, attribute: p.attribute, decorator: p.attribute,
     string: p.string, number: p.number, comment: p.comment,
   };
 }
