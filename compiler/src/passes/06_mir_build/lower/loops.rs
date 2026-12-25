@@ -106,6 +106,12 @@ impl Builder<'_, '_> {
                 let buffer = matches!(self.kind(sty), TyKind::Buffer(_));
                 let s = if buffer { self.temp(sty) } else { self.temp_unscoped(sty) };
                 self.temp_scope(|this| this.expr_into(&Place::local(s), *seq));
+                // (elements of a copy type stay in the array and end with it)
+                if let TyKind::Array { elem, .. } = self.kind(sty)
+                    && !self.tcx.is_copy(*elem)
+                {
+                    self.body.unpacked.insert(s);
+                }
                 self.elements_loop(Place::local(s), binding, ElemMode::Move, body, blocks);
                 if !buffer {
                     self.cur = blocks.exit;

@@ -1752,6 +1752,29 @@ fn types_only_locked_as_sync_storage_are_not_checked() {
     assert_eq!(access_checks(&read, "get"), 1);
 }
 
+/// A value that a pattern or a statement unpacks is not destroyed once more after its parts have been moved out: that
+/// would release the links in them twice.
+#[test]
+fn unpacked_values_are_not_destroyed_as_a_whole() {
+    let types = "struct K(&i64 l)\nstruct Two(K k, K j)\nenum E(One(K k), Both(K k, &i64 l), No)\n";
+    let b = build(&format!(
+        "{types}i64 matched(E e) {{ match e {{ E::One(k) => *k.l, E::Both(k, _) => *k.l, _ => 0 }} }}\n\
+         i64 stated(Two two) {{ k, j := two\n *k.l + *j.l }}\n\
+         i64 looped([K; 2] ks) {{ mut i64 s = 0\n for k in ks {{ s += *k.l }}\n s }}\n\
+         u8 main() {{ 0 }}"
+    ));
+    for name in ["matched", "stated", "looped"] {
+        let body = b.body(name);
+        assert!(!body.unpacked.is_empty(), "{name}");
+        let destroyed = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+            StatementKind::DestroyGroup { places, .. } => Some(places),
+            _ => None,
+        });
+        let whole: Vec<_> = destroyed.flatten().filter_map(|p| p.whole_local()).collect();
+        assert!(body.unpacked.iter().all(|t| !whole.contains(t)), "{}", b.pretty(name));
+    }
+}
+
 /// A `lock` block releases the storage that it acquired: if the way there may change in the block, it locks the target
 /// through a link of its own. The link in an immutable variable needs none.
 #[test]

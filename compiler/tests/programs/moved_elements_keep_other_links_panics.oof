@@ -1,0 +1,27 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// A link that is still used keeps the object from being replaced, also after a loop has moved another link to the
+// object out of an array.
+use std.io
+
+struct Point(i64 x)
+struct Held(&Point link)
+struct Owner(*mut Point point)
+
+u0 replace(&mut Owner owner) { owner.point = new Point(2) }
+
+i64 consumed(Held held) { held.link.x }
+
+i64 consume_one(&Point point) {
+    mut i64 sum = 0
+    for held in [Held(point)] { sum += consumed(held) }
+    sum
+}
+
+u8 main() {
+    mut owner := Owner(new Point(7))
+    kept := &*owner.point
+    discard consume_one(&*owner.point)
+    replace(&mut owner)
+    io::println(f"{kept.x}")
+    0
+}

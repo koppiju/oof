@@ -29,8 +29,9 @@
 //! other than a closed holder points into (the link would read them); the bindings of `lock` blocks and in-place
 //! bindings of match arms, whose held views live until the end of their block (D31/D40, D121); the parameters of a
 //! context function, which hold the context's links until the join; the receiver of a destructor (destroyed by the
-//! destruction protocol); and values whose destruction does more than release links (owners, growable arrays,
-//! destructors, futures).
+//! destruction protocol); the temporaries that a value is unpacked from (`Body::unpacked`): their parts have been moved
+//! out, and the lowering destroys the remaining ones itself; and values whose destruction does more than release links
+//! (owners, growable arrays, destructors, futures).
 
 mod passed;
 
@@ -98,6 +99,7 @@ fn ending_candidates(tcx: &TyCx, body: &Body, keep: &HashSet<Local>, destructor:
                 && !decl.sync
                 && !keep.contains(l)
                 && !body.in_place.contains(l)
+                && !body.unpacked.contains(l)
                 && tcx.destroys_only_links(decl.ty)
         })
         .collect()
