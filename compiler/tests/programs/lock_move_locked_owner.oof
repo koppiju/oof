@@ -1,0 +1,16 @@
+//@ compile-fail: cannot move out of `o` while `*o` is locked
+// Moving the owner of a locked object inside of the block: the binding of the block links to the object.
+use std.io
+
+struct Token(u32 kind)
+
+u8 main() {
+    o := new Token(1)
+    mut ?*mut Token keep = none
+    lock *o as mut v {
+        keep = some(o)
+        v.kind = 3
+    }
+    if some(kept) = &keep { io::println(f"{kept.kind}") }
+    0
+}

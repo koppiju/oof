@@ -256,7 +256,7 @@ impl Builder<'_, '_> {
                 self.sites.add_subject(id, decl.name.clone());
                 registrations.push((l, id));
             }
-            self.scopes[depth].views.push(HeldView { place, of: root, mutable, span, arm: true });
+            self.scopes[depth].views.push(HeldView { place, written: evaluated, of: root, mutable, span, arm: true });
         }
         registrations
     }

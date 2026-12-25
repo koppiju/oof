@@ -1,0 +1,18 @@
+//@ compile-fail: cannot move out of `o` while `*o` is locked
+// The same with a task that takes the owner of the locked object.
+use std.io
+use std.thread
+
+struct Token(u32 kind)
+
+u0 change(*mut Token t) { t.kind = 2 }
+
+u8 main() {
+    o := new Token(1)
+    lock *o as v {
+        task := thread::spawn { change(o) }
+        task->join()
+        io::println(f"{v.kind}")
+    }
+    0
+}

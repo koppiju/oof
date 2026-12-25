@@ -66,7 +66,8 @@ impl Builder<'_, '_> {
                 registration = Some(id);
                 let held = format!("this `lock` block holds a view of `{target}` until it ends");
                 self.sites.add_related(id, header, held);
-                let view = HeldView { place, of: target, mutable: t.mutable, span: header, arm: false };
+                let mutable = t.mutable;
+                let view = HeldView { place, written: p.clone(), of: target, mutable, span: header, arm: false };
                 self.scopes[depth].views.push(view);
             }
             self.lock_bindings.insert(l);

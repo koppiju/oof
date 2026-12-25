@@ -85,7 +85,7 @@ place       = prefix ;                         (* an expression that denotes a p
 
 The code of the block holds a **view** of the storage: a *shared* view in the first case, an *exclusive* one in the
 second. The name `v` is the locked place itself, not a link and not a copy. The place cannot be moved away inside the
-block.
+block, nor can an owner through which it is reached, such as `o` in `lock *o as v`.
 
 An access that breaks a held view makes the program panic:
 

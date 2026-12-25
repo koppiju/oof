@@ -25,7 +25,10 @@ pub(super) enum ScopeKind {
 /// A view a `lock` block holds on an ordinary (not shared-mutable) target.
 #[derive(Debug)]
 pub(super) struct HeldView {
+    /// the root the view is registered on and released from
     pub place: Place,
+    /// the root as the source reaches it: `place`, unless that starts from a link saved for the view
+    pub written: Place,
     /// the viewed value as the source names it
     pub of: String,
     pub mutable: bool,

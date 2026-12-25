@@ -211,11 +211,12 @@ impl Builder<'_, '_> {
     }
 
     /// Reports a move out of a place overlapping a place locked by an enclosing `lock` block: the lock binding links
-    /// to the locked place until the end of the block (book: `hbc/links-views.md`, "Held views").
+    /// to the locked place until the end of the block (book: `hbc/links-views.md`, "Held views"). The places are
+    /// compared as the source writes them: `*o` overlaps the owner `o`, a link saved for the view does not.
     fn check_not_locked(&mut self, p: &Place) {
-        let locked = self.scopes.iter().flat_map(|s| &s.views).find(|v| v.place.may_overlap(p));
+        let locked = self.scopes.iter().flat_map(|s| &s.views).find(|v| v.written.may_overlap(p));
         if let Some(v) = locked {
-            let (moved, held) = (self.desc(p), self.desc(&v.place));
+            let (moved, held) = (self.desc(p), self.desc(&v.written));
             let d = self
                 .error_here(format!("cannot move out of `{moved}` while `{held}` is locked"))
                 .local_label(v.span, format!("`{held}` is locked here until the end of the `lock` block"))
