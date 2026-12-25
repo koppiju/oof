@@ -138,6 +138,32 @@ fn a_test_result_changed_through_a_link_proves_nothing() {
     }
 }
 
+/// The reason of a check that stays only because of a destructor is the destructor; an `assume` before the destruction
+/// is neither suggested nor called unnecessary.
+#[test]
+fn a_check_kept_by_a_destructor_names_it() {
+    let destroying = |destructor: &str| {
+        run(&format!(
+            "struct C(i32 v)\n@tls mut ?&C LAST = none\nstruct N(*mut C c)\n\
+             impl N {{ @implicit pub u0 drop(Self self) {{ {destructor} }} }}\n\
+             u0 f(*mut N b) {{ assume unlinked(b) }}\nu8 main() {{ f(new N(new C(7)))\n LAST = none\n 0 }}"
+        ))
+    };
+    let kept = destroying("LAST = some(&*self.c)");
+    let reasons = kept.verdicts("f", RtKind::LifetimeCheck).into_iter().find_map(|v| match v {
+        Verdict::Residual(reasons) if reasons.iter().any(|r| r.kind == ReasonKind::Destructor) => Some(reasons),
+        _ => None,
+    });
+    let reasons = reasons.expect("the destruction of `b` stays checked");
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    let reason = &reasons[0];
+    assert!(reason.detail.starts_with("`unlinked(b)` holds before the destruction, but the destructor `N::drop` runs"));
+    assert_eq!(reason.about.len(), 1);
+    let warnings = |o: &Out| o.hbc.diags.iter().filter(|d| d.msg.contains("always holds")).count();
+    assert_eq!(warnings(&kept), 0, "{:?}", kept.hbc.diags);
+    assert_eq!(warnings(&destroying("self.c.v = 1")), 1, "this destructor leaves no link, so nothing is checked");
+}
+
 #[test]
 fn a_call_ends_the_fact() {
     let src = peers("assume unlinked(b)\n link(&mut *a, &*b)\n a.peer = none");

@@ -54,8 +54,14 @@ pub(crate) fn settle(bodies: &mut FxHashMap<DefId, Body>, proven: &HashSet<Instr
     }
 }
 
-/// The verdicts of the assumptions of all bodies, and a warning for every condition whose checks are all proven.
-pub(crate) fn classify(program: &Program, bodies: &FxHashMap<DefId, Body>) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
+/// The verdicts of the assumptions of all bodies, and a warning for every condition whose checks are all proven, except
+/// the conditions `outrun` (with their function): written for a check that stays although they hold, they are not
+/// what to change there, and the message of the check says what is.
+pub(crate) fn classify(
+    program: &Program,
+    bodies: &FxHashMap<DefId, Body>,
+    outrun: &HashSet<(DefId, String)>,
+) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
     let mut verdicts = HashMap::new();
     // the conditions, in order: where they are written, their text and whether all their checks are proven (a
     // postcondition has a check at every return, a generic function one in every instance)
@@ -66,6 +72,7 @@ pub(crate) fn classify(program: &Program, bodies: &FxHashMap<DefId, Body>) -> (H
             let StatementKind::Rt(op) = &st.kind else { continue };
             let RtOpKind::FailAssumption { cond, text } = &op.kind else { continue };
             let proven = assigned_true(body, *cond);
+            let advised = proven && !outrun.contains(&(d, text.clone()));
             if proven {
                 verdicts.insert(op.id, Verdict::Proven);
             } else {
@@ -74,8 +81,8 @@ pub(crate) fn classify(program: &Program, bodies: &FxHashMap<DefId, Body>) -> (H
             }
             let at = (def_module(program, op.id.item), st.origin.span);
             match conditions.iter_mut().find(|(a, ..)| *a == at) {
-                Some((.., all)) => *all &= proven,
-                None => conditions.push((at, text.clone(), proven)),
+                Some((.., all)) => *all &= advised,
+                None => conditions.push((at, text.clone(), advised)),
             }
         }
     }

@@ -1,0 +1,20 @@
+//@ compile-fail: may store a link into the destroyed value or move a linked object into it
+// `unlinked(b)` holds at the `assume`, but the destructor of `b` runs after it and links the child. Strict mode names the
+// destructor, not the `assume`.
+struct Child(i64 v)
+@tls mut ?&Child LAST = none
+struct Parent(*mut Child child)
+impl Parent {
+    @implicit pub u0 drop(Self self) { LAST = some(&*self.child) }
+}
+
+@strict
+u0 destroy(*mut Parent b) {
+    assume unlinked(b)
+}
+
+u8 main() {
+    destroy(new Parent(new Child(7)))
+    LAST = none
+    0
+}

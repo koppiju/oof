@@ -186,7 +186,8 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
             "the compiler orders only the locks of `sync` globals that `lock` blocks name and locks held on every path"
         }
         // the reason says it all
-        ReasonKind::DynamicIndex
+        ReasonKind::Destructor
+        | ReasonKind::DynamicIndex
         | ReasonKind::MaybeSome
         | ReasonKind::HeldView
         | ReasonKind::Removal

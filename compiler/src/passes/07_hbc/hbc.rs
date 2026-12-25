@@ -129,11 +129,11 @@ pub(crate) mod uncounted;
 pub(crate) mod unreachables;
 pub(crate) mod versioning;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::datastructures::instrumentation::{
-    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, SolverProof, SolverSettings, UnprovenClaim,
-    Verdict, needed_by,
+    Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Remedy, SolverProof, SolverSettings,
+    UnprovenClaim, Verdict, needed_by,
 };
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, RtKind, RtOpKind, Statement, StatementKind, TerminatorKind};
 use crate::datastructures::layout::{Metadata, MirrorPlan, MirrorTier, OwnershipPlan, RootHeaders};
@@ -399,11 +399,16 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let entries = mir
         .instrs
         .iter()
-        .map(|i| Classified {
-            info: i.clone(),
-            verdict: verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new())),
-            assumable: assumable.remove(&i.id),
-            observers: observers.remove(&i.id).unwrap_or_default(),
+        .map(|i| {
+            let verdict = verdicts.get(&i.id).cloned().unwrap_or(Verdict::Residual(Vec::new()));
+            // (an `assume` before a destruction says nothing about the links that its destructors leave)
+            let outrun = verdict.remains_for(ReasonKind::Destructor);
+            Classified {
+                info: i.clone(),
+                assumable: assumable.remove(&i.id).filter(|_| !outrun),
+                verdict,
+                observers: observers.remove(&i.id).unwrap_or_default(),
+            }
         })
         .collect();
     let mirrors = timing::time("mirrors", || {
@@ -545,6 +550,50 @@ impl Hbc<'_, '_> {
         }
     }
 
+    /// Names, for every check that stays only because of the destructors that run before it (`relinked`, see
+    /// [`facts::ByFacts`]), these destructors as its reason: no link points into the value before the destruction, so
+    /// the reasons of the lifetime analysis, which are about links that exist by then, do not apply.
+    fn explain_relinked(&mut self, mir: &MirOutput, relinked: &HashMap<InstrId, BTreeSet<DefId>>) {
+        for (id, destructors) in relinked {
+            let Some(Verdict::Residual(reasons)) = self.verdicts.get_mut(id) else { continue };
+            let unlinked = match assumable::of_check(self.rel, &mir.bodies[&id.item], *id) {
+                Some(a) => format!("`{}` holds", a.condition),
+                None => "no link points into the value".to_string(),
+            };
+            let names: Vec<String> = destructors.iter().map(|d| format!("`{}`", item_path(self.program, *d))).collect();
+            let names = names.join(", ");
+            let (runs, them) = match destructors.len() {
+                1 => (format!("the destructor {names} runs"), "it"),
+                _ => (format!("the destructors {names} run"), "they"),
+            };
+            let detail = format!(
+                "{unlinked} before the destruction, but {runs} after that and before the check, and {them} may store a \
+                 link into the destroyed value or move a linked object into it"
+            );
+            let hint = format!(
+                "let {names} leave no link into the value that is destroyed: store a copy of the data or an index \
+                 instead of a link. The compiler then proves the check."
+            );
+            *reasons = vec![
+                Reason::new(ReasonKind::Destructor, detail)
+                    .about(destructors.iter().copied().collect())
+                    .remedy(Some(Remedy { hint, insertion: None })),
+            ];
+        }
+    }
+
+    /// The conditions, as written, that hold before a destruction whose check stays because of its destructors
+    /// (`relinked`), with the function they are in.
+    fn outrun_conditions(
+        &self,
+        mir: &MirOutput,
+        relinked: &HashMap<InstrId, BTreeSet<DefId>>,
+    ) -> HashSet<(DefId, String)> {
+        let stays = |id: &&InstrId| matches!(self.verdicts.get(*id), Some(Verdict::Residual(_)));
+        let condition = |id: &InstrId| Some((id.item, assumable::of_check(self.rel, mir.bodies.get(&id.item)?, *id)?.condition));
+        relinked.keys().filter(stays).filter_map(condition).collect()
+    }
+
     /// Marks the bounds and measure checks that the facts of the conditions prove as proven (they are residual: the
     /// bounds analysis left them, measure checks start so). A check that the bounds analysis found subsumed by one of
     /// them is now proven by the facts too (its subsuming check never fails), so the report no longer names an
@@ -633,7 +682,7 @@ impl Hbc<'_, '_> {
         for id in invariants.proven_ownership() {
             ownership.insert(*id, Verdict::Proven);
         }
-        let by_facts = timing::time("facts", || {
+        let facts::ByFacts { proven: by_facts, relinked } = timing::time("facts", || {
             facts::proven(rel, &mir.bodies, &summaries, &invariants, settings.empty_slots)
         });
         let subsumed = timing::time("subsumption", || subsumption::subsumed(rel, &mir.bodies));
@@ -745,6 +794,7 @@ impl Hbc<'_, '_> {
         let mut by_facts = by_facts;
         by_facts.extend(timing::time("invariant checks", || invariants.proven_checks(rel, &mir.bodies, &links)));
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
+        self.explain_relinked(mir, &relinked);
         // a destruction that stays checked: name the link that still points into the object, where one is known
         for (id, hint) in invariants.hints() {
             if let Some(Verdict::Residual(reasons)) = self.verdicts.get_mut(&id)
@@ -820,7 +870,7 @@ impl Hbc<'_, '_> {
         drop(untaken);
 
         // 5. assumptions (after the tests of memory predicates they may use have been decided)
-        let (verdicts, warnings) = assumptions::classify(self.program, &mir.bodies);
+        let (verdicts, warnings) = assumptions::classify(self.program, &mir.bodies, &self.outrun_conditions(mir, &relinked));
         self.verdicts.extend(verdicts);
         self.diags.extend(warnings);
         self.erase(mir);

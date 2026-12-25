@@ -1,5 +1,4 @@
 //@ panic: runtime check L0003 in main failed
-//@ warning: this `assume` always holds: `unlinked(b)`
 // The destructor creates no link, but it moves an object that is linked already into the value being destroyed.
 use std.io
 

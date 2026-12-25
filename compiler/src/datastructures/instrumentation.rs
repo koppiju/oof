@@ -403,6 +403,9 @@ pub enum ReasonKind {
     /// another runtime operation (access or ownership checks and their bookkeeping) reads the
     /// metadata of a local variable, so the variable keeps its header and links into it stay counted
     MetadataUse,
+    /// no link points into the destroyed value before the destruction, but one of its destructors, which run before the
+    /// check, may leave one (or move something linked into the value); the detail and [`Reason::about`] name them
+    Destructor,
     /// an optional place is destroyed or overwritten where the analysis cannot show that it is `none` (D132); the
     /// detail names the place. A missing fact rather than a cause: the report lists it as the reason the check is
     /// not proven
@@ -597,6 +600,13 @@ pub enum Verdict {
     Refuted(String),
     /// the operation stays; the reasons explain why
     Residual(Vec<Reason>),
+}
+
+impl Verdict {
+    /// Whether the operation remains for a reason of kind `kind`.
+    pub fn remains_for(&self, kind: ReasonKind) -> bool {
+        matches!(self, Verdict::Residual(reasons) if reasons.iter().any(|r| r.kind == kind))
+    }
 }
 
 /// An instrumentation site with its verdict.

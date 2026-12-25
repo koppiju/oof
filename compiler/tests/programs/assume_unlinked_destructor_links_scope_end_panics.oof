@@ -1,5 +1,4 @@
 //@ panic: runtime check L0001 in f failed
-//@ warning: this `assume` always holds: `unlinked(b)`
 // Nothing links into `b` when the `assume` checks it, but its destructor stores a link into the child it owns. The
 // check of the destruction reads the links after the destructor has run, so the `assume` does not prove it.
 use std.io

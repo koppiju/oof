@@ -21,8 +21,8 @@
 //! the code written in it, and the report entries of its callees are listed under their own names.
 
 use crate::datastructures::instrumentation::{
-    AssumePlace, Assumable, CheckCategories, CheckCategory, Classified, InstrTable, ModeRequest, SiteRole, StaticDecl,
-    StaticMode, StaticOrigin, Verdict,
+    AssumePlace, Assumable, CheckCategories, CheckCategory, Classified, InstrTable, ModeRequest, ReasonKind, SiteRole,
+    StaticDecl, StaticMode, StaticOrigin, Verdict,
 };
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
 use crate::datastructures::span::Span;
@@ -295,16 +295,21 @@ fn violation(program: &Program, registrations: &Registrations, e: &Classified, r
             .hint("test the condition before the call (`if .. { .. }`), or add it to the preconditions of the calling \
                    function"),
         (StaticMode::Strict, kind) => {
-            let d = d.note(
+            let d = d.note(if e.verdict.remains_for(ReasonKind::Destructor) {
+                "strict mode requires this check to be proven: an `assume` before the destruction cannot replace it, \
+                 because the destructor runs later"
+            } else {
                 "strict mode requires every runtime check to be written in the source as an `assume`: the analysis \
-                 could not prove that this check always succeeds, for the reasons above",
-            );
+                 could not prove that this check always succeeds, for the reasons above"
+            });
             match assumable(program, e) {
                 Some(a) => assume_instead(program, &a, d),
                 None if kind == RtKind::BoundsCheck => d.hint(
                     "or check it at run time where the program knows it holds: read the index into a variable `k` and \
                      write `assume k < a.len`, with the indexed sequence `a`, before the access",
                 ),
+                // (its hint says what to change)
+                None if e.verdict.remains_for(ReasonKind::Destructor) => d,
                 None => d.hint("restructure the code as the hints above say"),
             }
         }
@@ -312,17 +317,23 @@ fn violation(program: &Program, registrations: &Registrations, e: &Classified, r
                      that this check always succeeds, for the reasons above"),
     };
     let d = request.explain(d);
-    let about = match &e.verdict {
-        Verdict::Residual(reasons) => reasons.iter().flat_map(|r| &r.about).copied().collect(),
+    let about: Vec<(ReasonKind, DefId)> = match &e.verdict {
+        Verdict::Residual(reasons) => reasons.iter().flat_map(|r| r.about.iter().map(|d| (r.kind, *d))).collect(),
         _ => Vec::new(),
     };
-    about.into_iter().fold(d, |d, def: DefId| {
+    about.into_iter().fold(d, |d, (kind, def)| {
         let decl = program.def(def);
         let name = match decl.parent {
             Some(p) => format!("{}.{}", program.def(p).name, decl.name),
             None => decl.name.clone(),
         };
-        d.label(decl.module, decl.span, format!("`{name}` is declared here; the reason above is about it"))
+        let label = match kind {
+            ReasonKind::Destructor => {
+                format!("`{}` runs before the check and may leave a link into the value", item_path(program, def))
+            }
+            _ => format!("`{name}` is declared here; the reason above is about it"),
+        };
+        d.label(decl.module, decl.span, label)
     })
 }
 

@@ -192,6 +192,7 @@ The sentences under *Why it can't be proven* are about one of these causes:
 | held view | the function itself holds a view (`lock`, a `match` arm, a task) that may conflict |
 | heap target | links may point into an object that the compiler [does not follow](lifetime.md#links-into-owned-storage) |
 | threads | another thread may use the storage |
+| destructor | nothing links into the value before its destruction, but a destructor that runs first may leave a link into it |
 | maybe some | an optional is destroyed or overwritten and may not be `none` |
 | removal | an object was removed from a structure that stays ([below](#invariants-and-gaps)) |
 
