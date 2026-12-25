@@ -1,7 +1,6 @@
 //! Lowering of AST types, type display and type predicates.
 
 use super::{Checker, path_str};
-use crate::datastructures::const_values::ConstSite;
 use crate::datastructures::ir::ast;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::types::def::{DefId, DefKind};
@@ -88,7 +87,7 @@ impl<'p> Checker<'p> {
                 }
             },
             // a length computed in a later stage of compile-time evaluation, or not computable (reported, D238)
-            K::Array { len, .. } if self.computed_const(self.module, len.span) == Some(ConstSite::Pending) => {
+            K::Array { len, .. } if self.const_pending(self.module, len) => {
                 self.common.error
             }
             K::Array { elem, len } => {

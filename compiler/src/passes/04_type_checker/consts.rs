@@ -70,6 +70,33 @@ impl<'p> Checker<'p> {
         self.program.consts.get(&self.program.module(module).name, span)
     }
 
+    /// Whether the constant expression `e` of `module` has no value yet because a later stage of compile-time
+    /// evaluation computes it, or a global that it reads. In the final check: whether its computation failed, which
+    /// has been reported. Then nothing is reported about `e`.
+    pub(super) fn const_pending(&self, module: ModuleId, e: &ast::Expr) -> bool {
+        !self.program.consts.is_empty() && self.reads_pending(module, e, &mut HashSet::new())
+    }
+
+    /// [`Self::const_pending`]; `seen`: the globals visited so far.
+    fn reads_pending(&self, module: ModuleId, e: &ast::Expr, seen: &mut HashSet<DefId>) -> bool {
+        use ast::ExprKind as K;
+        if let Some(site) = self.computed_const(module, e.span) {
+            return site == ConstSite::Pending;
+        }
+        match &e.kind {
+            K::Paren(x) | K::Unary { operand: x, .. } | K::Cast { expr: x, .. } => self.reads_pending(module, x, seen),
+            K::Block(b) => b.tail.as_ref().is_some_and(|x| self.reads_pending(module, x, seen)),
+            K::Binary { lhs, rhs, .. } => self.reads_pending(module, lhs, seen) || self.reads_pending(module, rhs, seen),
+            K::Path { path, .. } => match self.program.resolve_path(module, path) {
+                Some(Binding::Def(d)) if seen.insert(d) => {
+                    self.static_items.get(&d).is_some_and(|(m, _, s)| self.reads_pending(*m, &s.value, seen))
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Evaluates an integer constant expression of `module` (array lengths, discriminants). An expression that
     /// compile-time evaluation computes has its value; one without a value yet is no constant (the types that use
     /// one are the error type, see `passes::const_stages`).

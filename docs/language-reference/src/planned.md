@@ -27,7 +27,6 @@ order says nothing about when a feature comes, and details may still change.
 ## Compile-time evaluation
 
 - `@const` globals for all types; today they are integers or a `char` ([Global variables](items/globals.md)).
-- Computed `@const` globals as array lengths. A direct call, as in `[u32; f(9)]`, works.
 
 ## Conditions and proofs
 

@@ -100,6 +100,8 @@ impl<'p> Checker<'p> {
         let sum_type = e.variants.iter().any(|v| !matches!(v.kind, ast::VariantKind::Unit { .. }));
         let mut variants: Vec<VariantSig> = Vec::new();
         let mut next: i128 = 0;
+        // whether a discriminant has no value for now: nothing that is checked now uses the enum
+        let mut pending = false;
         for v in &e.variants {
             let Some(vd) = self.def_of(module, v.id) else { continue };
             let mut disc = next;
@@ -112,8 +114,10 @@ impl<'p> Checker<'p> {
                             .hint("remove the discriminant, or the payloads of the other variants");
                         self.emit(d);
                     } else {
+                        pending |= self.const_pending(module, expr);
                         match self.const_int(module, expr) {
                             Ok(value) => disc = value,
+                            Err(_) if pending => {}
                             Err(msg) => {
                                 let d = self.err(expr.span, msg).hint("write a constant integer expression");
                                 self.emit(d);
@@ -126,7 +130,7 @@ impl<'p> Checker<'p> {
                 ast::VariantKind::Tuple(tys) => (self.payload_tys(tys.iter()), vec![]),
                 ast::VariantKind::Record(fs) => (self.payload_tys(fs.iter().map(|f| &f.ty)), self.record_fields(fs)),
             };
-            if let Some(other) = variants.iter().find(|o| o.discriminant == disc) {
+            if let Some(other) = variants.iter().find(|o| o.discriminant == disc && !pending) {
                 let msg =
                     format!("variants `{}` and `{}` have the same discriminant {}", other.name, v.name.name, disc);
                 let label = self.def_label(other.def, format!("`{}` has the discriminant {disc}", other.name));

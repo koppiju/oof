@@ -9,7 +9,6 @@
 //! constant arguments, which compile-time evaluation computes before type checking (D238, `passes::const_stages`).
 
 use super::Checker;
-use crate::datastructures::const_values::ConstSite;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{ArithOp, CmpOp};
@@ -179,7 +178,7 @@ impl<'p> Checker<'p> {
     /// constant expression.
     fn const_value_of(&mut self, e: &ast::Expr) -> TyId {
         // computed in a later stage of compile-time evaluation (D238): nothing that is checked now uses it
-        if self.computed_const(self.module, e.span) == Some(ConstSite::Pending) {
+        if self.const_pending(self.module, e) {
             return self.common.error;
         }
         let value = match &e.kind {

@@ -171,7 +171,21 @@ length or a constant parameter, an integer.
 An evaluation stops with an error after 10,000,000 steps, since it may never end otherwise.
 
 **`@const`** asks for a value that is computed by the compiler. If that is not possible, the compiler reports the code
-that prevents it. Without `@const`, the value is then computed when the program starts.
+that prevents it. Without `@const`, the value is then computed when the program starts. A global computed by the compiler
+can be used in other constant expressions:
+
+```oof
+usize padded(usize n) { (n + 7) / 8 * 8 }
+
+@const usize HEADER = padded(13)
+
+struct Packet([u8; HEADER] header, [u8; HEADER * 4] body)
+
+u8 main() {
+    p := Packet([0; HEADER], [0; HEADER * 4])
+    (p.header.len + p.body.len) as u8 - 80
+}
+```
 
 ```oof,error
 use std.io

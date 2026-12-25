@@ -1,0 +1,24 @@
+//@ run
+// A global computed at compile time can be used wherever a constant is needed: as an array length, a repetition count,
+// in arithmetic of constants and as the number of an enum variant (docs/language-reference/src/items/globals.md,
+// "Compile-time evaluation").
+use std.io
+
+usize next(usize x) { x + 1 }
+
+@const usize SIZE = next(2)
+@const usize TWICE = next(SIZE) * 2
+usize PLAIN = next(4)
+
+struct Table([u8; SIZE] row, [u8; TWICE + 1] wide)
+enum Code(First = SIZE, Second, Last = TWICE)
+
+usize cells(&Table t) { t.row.len + t.wide.len }
+
+u8 main() {
+    t := Table([1; SIZE], [0; TWICE + 1])
+    [u32; PLAIN] plain = [7; PLAIN]
+    io::println(f"{t.row.len} {t.wide.len} {plain.len} {cells(&t)}")
+    io::println(f"{Code::First as u8} {Code::Second as u8} {Code::Last as u8}")
+    0
+}

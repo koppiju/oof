@@ -1,0 +1,17 @@
+//@ compile-fail: the value of `SIZE` cannot be computed at compile time
+// The lengths that use a global whose computation fails are not reported on top.
+use std.io
+
+usize noisy() {
+    io::println("computing")
+    3
+}
+
+@const usize SIZE = noisy()
+
+struct Table([u8; SIZE] row)
+
+u8 main() {
+    t := Table([1; SIZE])
+    t.row[0]
+}
