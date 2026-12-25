@@ -1,0 +1,24 @@
+//@ run
+//@ report: 0 checks
+// D243: a task may start nested tasks on its own variables; it is then the enclosing code of those tasks. The
+// accesses of all tasks through their own links need no check.
+use std.io
+use std.thread
+
+u0 bump(&mut usize x) { *x += 1 }
+
+u0 adapt(&mut usize x) {
+    mut usize local = 5
+    p := thread::spawn bump(&mut local)
+    *x += 2
+    p->join()
+    *x += local
+}
+
+u8 main() {
+    mut usize n = 300
+    p := thread::spawn adapt(&mut n)
+    p->join()
+    io::println(f"{n}")
+    0
+}

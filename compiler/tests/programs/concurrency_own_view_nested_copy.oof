@@ -1,0 +1,19 @@
+//@ compile-fail: a task cannot use a copy of the link `x`
+// D243: a task cannot hand its own link on to a nested task (the nested task would use the target while the outer
+// task does, under no view of its own).
+use std.thread
+
+u0 bump(&mut usize x) { *x += 1 }
+
+u0 adapt(&mut usize x) {
+    p := thread::spawn { bump(x) }
+    *x += 2
+    p->join()
+}
+
+u8 main() {
+    mut usize n = 300
+    p := thread::spawn adapt(&mut n)
+    p->join()
+    0
+}

@@ -1,0 +1,390 @@
+Advice: runtime check A0002 in `adapt`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:9:45 ]
+    │
+  9 │ u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+    │                                             ───┬───  
+    │                                                ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 9 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0004 in `adapt`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:9:45 ]
+    │
+  9 │ u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+    │                                             ───┬───  
+    │                                                ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 9 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0001 in `add1`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:10:25 ]
+    │
+ 10 │ u0 add1(&mut usize x) { *x += 1 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 10 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0002 in `add1`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:10:25 ]
+    │
+ 10 │ u0 add1(&mut usize x) { *x += 1 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 10 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0001 in `add2`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:11:25 ]
+    │
+ 11 │ u0 add2(&mut usize x) { *x += 2 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 11 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0002 in `add2`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:11:25 ]
+    │
+ 11 │ u0 add2(&mut usize x) { *x += 2 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 11 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0001 in `add3`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:12:25 ]
+    │
+ 12 │ u0 add3(&mut usize x) { *x += 3 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 12 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0002 in `add3`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:12:25 ]
+    │
+ 12 │ u0 add3(&mut usize x) { *x += 3 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 12 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0001 in `add4`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:13:25 ]
+    │
+ 13 │ u0 add4(&mut usize x) { *x += 4 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 13 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0002 in `add4`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:13:25 ]
+    │
+ 13 │ u0 add4(&mut usize x) { *x += 4 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 13 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0001 in `add5`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:14:25 ]
+    │
+ 14 │ u0 add5(&mut usize x) { *x += 5 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 14 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0002 in `add5`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:14:25 ]
+    │
+ 14 │ u0 add5(&mut usize x) { *x += 5 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 14 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0001 in `add6`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:15:25 ]
+    │
+ 15 │ u0 add6(&mut usize x) { *x += 6 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 15 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0002 in `add6`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:15:25 ]
+    │
+ 15 │ u0 add6(&mut usize x) { *x += 6 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 15 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0001 in `add7`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:16:25 ]
+    │
+ 16 │ u0 add7(&mut usize x) { *x += 7 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 16 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0002 in `add7`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:16:25 ]
+    │
+ 16 │ u0 add7(&mut usize x) { *x += 7 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 16 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0001 in `add8`: read of `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:17:25 ]
+    │
+ 17 │ u0 add8(&mut usize x) { *x += 8 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 17 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check A0002 in `add8`: write to `*x` while a view may be held, and the compiler cannot prove that no running task holds a conflicting view of the value
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:17:25 ]
+    │
+ 17 │ u0 add8(&mut usize x) { *x += 8 }
+    │                         ───┬───  
+    │                            ╰───── access check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:21:10 ]
+    │
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────────  
+    │                       ╰─────────────── an exclusive view of `n` while the task runs so that the check in line 17 can see it (a0001 in `main`)
+    │ 
+    │ Note 1: What is checked: before the access, the program checks at run time that no running task holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
+    │ 
+    │ Note 2: Why it can't be proven: the function is called through a function pointer, so its callers are not known and may hold a view of a value of type `usize` during the access (for a task that is still running), and this depends on what the callers pass, which the compiler does not see here.
+    │ 
+    │ Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
+────╯
+
+Advice: runtime check L0001 in `main`: destroying `n` at the end of the scope, and the compiler cannot prove that no link still points into it
+    ╭─[ tests/programs/concurrency_own_view_pointer.oof:28:1 ]
+    │
+ 28 │ }
+    │ ┬  
+    │ ╰── lifetime check
+    │
+    ├─[ tests/programs/concurrency_own_view_pointer.oof:20:15 ]
+    │
+ 20 │     mut usize n = 300
+    │               ┬  
+    │               ╰── `n` is declared here
+ 21 │     p := thread::spawn adapt(&mut n)
+    │          ─────────────┬─────────┬───  
+    │                       ╰─────────────── counts the link to `n` captured by the task so that the check in line 28 can see it (l0001)
+    │                                 │     
+    │                                 ╰───── counts the link `&mut n` passed to `adapt` so that the check in line 28 can see it (l0001 in `main::task#1`)
+    │ 
+ 25 │     f(&mut n)
+    │       ───┬──  
+    │          ╰──── counts the link `&mut n` passed to a function pointer so that the check in line 28 can see it (l0002)
+    │ 
+    │ Note 1: What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
+    │ 
+    │ Note 2: Why it can't be proven: a link to `n` is passed to a function whose effects are not known, and a function the compiler cannot see into (a function pointer or an extern function) may keep the link.
+    │ 
+    │ Note 3: How to remove it: do not pass the link to function pointers or extern functions.
+────╯
+
+19 checks (18 access, 1 lifetime), 4 bookkeeping operations, 0 unsafe contexts, in 11 functions; 9 of 32 runtime operations eliminated statically

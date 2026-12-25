@@ -1,0 +1,23 @@
+//@ panic: runtime check A
+// D243: `adapt` runs as a task with its own link, but it is also called (through `other`) with a link that may point
+// to `m` while a task reads `m`: its access checks stay, and the one in this run finds the task's view (held until the join) and panics.
+use std.thread
+
+u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+u0 other(&mut usize y) { adapt(y) }
+u0 peek(&usize y) { usize _k = *y }
+u1 pick(usize v) { v % 2 == 0 }
+
+u8 main() {
+    mut usize n = 300
+    t := thread::spawn adapt(&mut n)
+    t->join()
+    mut usize m = 1
+    mut usize o = 2
+    mut &mut usize l = &mut o
+    if pick(n) { l = &mut m }
+    u := thread::spawn peek(&m)
+    other(l)
+    u->join()
+    0
+}

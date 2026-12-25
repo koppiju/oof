@@ -271,6 +271,47 @@ impl Under {
     }
 }
 
+/// How a function is called, as far as the views of its callers are concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallerKind {
+    /// only by the direct calls (and destructions) the analysis sees
+    Known,
+    /// it runs as a task: concurrently with the rest of the program
+    Task,
+    /// through a function pointer the analysis does not resolve
+    Pointer,
+}
+
+/// The functions whose callers are not all known: those run as tasks and those called through pointers.
+pub(crate) struct Callers {
+    tasks: HashSet<DefId>,
+    pointers: HashSet<DefId>,
+}
+
+impl Callers {
+    pub(crate) fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Callers {
+        let mut tasks = HashSet::new();
+        for bb in bodies.values().flat_map(|b| &b.blocks) {
+            if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {
+                tasks.insert(s.func);
+            }
+        }
+        Callers { tasks, pointers: rel.called_indirectly(bodies) }
+    }
+
+    /// How `f` is called (a function both run as a task and called through a pointer counts as called through a
+    /// pointer).
+    pub(crate) fn of(&self, f: DefId) -> CallerKind {
+        if self.pointers.contains(&f) {
+            CallerKind::Pointer
+        } else if self.tasks.contains(&f) {
+            CallerKind::Task
+        } else {
+            CallerKind::Known
+        }
+    }
+}
+
 /// A call (or a destructor run by a destruction; `None`: an unknown callee) with the views of the caller that may
 /// be held during it.
 type CallUnderViews = (Option<DefId>, BTreeSet<usize>);
@@ -309,15 +350,8 @@ pub(crate) fn under_views(
     views: &HashMap<DefId, BodyViews>,
     everything: &Under,
 ) -> HashMap<DefId, Under> {
-    let mut unknown: HashSet<DefId> = rel.called_indirectly(bodies);
-    for body in bodies.values() {
-        for bb in &body.blocks {
-            if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {
-                unknown.insert(s.func);
-            }
-        }
-    }
-    let start = |d: &DefId| if unknown.contains(d) { everything.clone() } else { Under::default() };
+    let unknown = Callers::new(rel, bodies);
+    let start = |d: &DefId| if unknown.of(*d) == CallerKind::Known { Under::default() } else { everything.clone() };
     let mut under: HashMap<DefId, Under> = bodies.keys().map(|d| (*d, start(d))).collect();
     let calls: Vec<(DefId, Vec<CallUnderViews>)> =
         sorted_defs(bodies).into_iter().map(|d| (d, calls_under_views(rel, &views[&d]))).collect();

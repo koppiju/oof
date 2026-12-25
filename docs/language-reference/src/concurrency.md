@@ -231,6 +231,47 @@ variable, accesses to objects it owns (through owners and growable arrays) are c
 variable, and so is creating a link into them (`&` counts as a read, `&mut` as a write). The task itself and the
 functions it calls access the storage freely.
 
+#### Views of tasks
+
+*Preview (D243), not in a released version yet.* The view a task holds on a variable it uses by link protects the
+task: it keeps the enclosing code (and every other task) away from the variable while the task runs. The task's
+own accesses through that link are exactly what the view is for, so they need no check, also in the functions the
+task passes the link to:
+
+```oof
+u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }    // 0 checks
+
+u8 main() {
+    mut usize n = 300
+    p := thread::spawn adapt(&mut n)        // also `thread::spawn { adapt(&mut n) }` and `pool.spawn adapt(&mut n)`
+    p->join()
+    0
+}
+```
+
+The compiler proves this per link parameter from the calls it sees: the accesses through a parameter need no check
+for views of other code if every call passes either a link to a variable of the caller that no view of the caller
+covers at the call (no `lock` block or match arm around it, no running task the caller started with a link to it),
+or a parameter of the caller for which the same holds; a task start counts as such a call, judged before the task
+registers its own view. The checks stay where this is not known:
+
+- a function that is also called with a link that a running task may hold a view on (`adapt(l)` where `l` may link
+  to a variable another task uses), or through a function pointer the compiler does not resolve;
+- accesses through a second link (a link stored in the target, an owner, a growable array's elements);
+- links with several possible origins (assigned on several paths).
+
+A call that *definitely* passes a link to a variable a running task holds a view on is a compile error, like the
+direct access, when the callee (or a function it passes the link to) accesses the variable through it in a way
+that conflicts with the view:
+
+```oof
+&mut usize l = &mut n
+p := thread::spawn adapt(&mut n)
+helper(l)          // error: the link `l` to `n` cannot be passed to `helper` here: a running task uses `n` until
+                   // its future is joined (labels: where `l` was taken, the task start, the write in `helper`)
+p->join()
+```
+
 A task cannot use a copy of a link (a link variable, or a value containing links) other than a link to
 shared-mutable storage: the link could reach storage of the enclosing code that no view protects. Use the linked
 variable itself, which the task then uses by link, under a view.

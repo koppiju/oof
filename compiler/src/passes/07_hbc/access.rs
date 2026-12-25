@@ -17,6 +17,10 @@
 //!   hold (`concurrency::locked_roots`; not for frames: the storage of a local that is not shared-mutable is never
 //!   locked).
 //!
+//! - **Foreign-free parameters** (D243, [`foreign`]): an access through the target of a link parameter that every
+//!   call passes a link no view of other code covers (a task's own link, say) is not checked against the views of
+//!   the callers.
+//!
 //! (MIR construction already omits access checks on types that are never locked.)
 //!
 //! *Soundness.* A view is registered by `enter_view` on a place, or by a context start on the target of a link. A
@@ -37,12 +41,14 @@
 //! again while the view is held: the containing function is not recursive and the program makes no indirect
 //! calls (a site re-executes only after the view of its previous execution has been released at the scope exit).
 
+pub(crate) mod foreign;
 pub(crate) mod lending;
 pub(crate) mod views;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use self::views::{BodyViews, Under, View, under_views};
+use self::foreign::{Definitions, Param, foreign_free, through_param};
+use self::views::{BodyViews, CallerKind, Callers, Under, View, under_views};
 use super::lifetime::Location;
 use super::lifetime::regions::{Regions, ViewRoot};
 use super::{concurrency, sorted_defs};
@@ -152,15 +158,23 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
     let (everything, locked) = all_views(rel, bodies);
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let under = under_views(rel, bodies, &views, &everything);
+    let free = foreign_free(rel, bodies, &views, regions);
+    let callers = Callers::new(rel, bodies);
     let mut out = HashMap::new();
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
         let (views, under) = (&views[&d], &under[&d]);
+        let defs = Definitions::new(body);
+        let none = Under::default();
         views.for_each_point(&mut |at, held| {
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
             let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return };
             let held: Vec<&View> = held.iter().map(|v| &views.views[*v]).collect();
-            let check = Access { id: op.id, at, place, write: *write, lent: *lent };
+            // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
+            let own: Option<Param> = through_param(rel, &defs, place).map(|q| (d, q));
+            let under = if own.is_some_and(|p| free.contains(&p)) { &none } else { under };
+            let callers = callers.of(d);
+            let check = Access { id: op.id, at, place, write: *write, lent: *lent, callers, through_param: own.is_some() };
             out.insert(op.id, check.verdict(rel, body, regions, &held, under, &locked));
         });
     }
@@ -181,6 +195,10 @@ struct Access<'b> {
     /// and match arms do not conflict with a lent access. One lent only if the caller lent the parameter
     /// (`Lent::IfLent`) is judged as not lent: the verdict must hold for both values of the flag
     lent: Lent,
+    /// how the function is called (words the views of its callers)
+    callers: CallerKind,
+    /// it reaches its root through the target of a link parameter ([`foreign::through_param`])
+    through_param: bool,
 }
 
 impl Access<'_> {
@@ -220,8 +238,23 @@ impl Access<'_> {
         if !conflicts.is_empty() {
             let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
             let kind = if param { ReasonKind::Parameter } else { ReasonKind::PathJoin };
-            let (on, how) = (type_names(rel, &conflicts), held_by(&holders));
-            let mut detail = format!("a caller may hold a view of {on} during the access ({how})");
+            let (on, how) = (type_names(rel, &conflicts), held_by(&holders, self.callers));
+            let mut detail = match self.callers {
+                CallerKind::Known => format!("a caller may hold a view of {on} during the access ({how})"),
+                CallerKind::Task => {
+                    format!("the function runs as a task, and other code may hold a view of {on} meanwhile ({how})")
+                }
+                CallerKind::Pointer => format!(
+                    "the function is called through a function pointer, so its callers are not known and may hold a \
+                     view of {on} during the access ({how})"
+                ),
+            };
+            if self.through_param && self.callers != CallerKind::Pointer {
+                detail.push_str(", unless every call passes a link that no view of other code covers");
+                if holders.contains(&ViewHolder::Context) {
+                    detail.push_str(" (such as a task's own link to a variable of the code that starts it)");
+                }
+            }
             if let Lent::IfLent(p) = self.lent {
                 let p = rel.tcx.place_desc(&body.locals, &Place::local(p));
                 detail.push_str(&format!(
@@ -269,14 +302,16 @@ impl Access<'_> {
     }
 }
 
-/// "in a `lock` block or in a match arm that binds in place": how the callers may hold their views.
-fn held_by(holders: &BTreeSet<ViewHolder>) -> String {
+/// "in a `lock` block or in a match arm that binds in place": how the callers (or, of a function with unknown
+/// callers, any code) may hold their views.
+fn held_by(holders: &BTreeSet<ViewHolder>, callers: CallerKind) -> String {
     let ways: Vec<&str> = holders
         .iter()
         .map(|h| match h {
             ViewHolder::Lock => "in a `lock` block",
             ViewHolder::Arm => "in a match arm that binds it in place",
-            ViewHolder::Context => "by a task it spawned",
+            ViewHolder::Context if callers == CallerKind::Known => "for a task it started and has not joined yet",
+            ViewHolder::Context => "for a task that is still running",
             ViewHolder::SmuLock => "in a `lock` block on shared-mutable storage",
         })
         .collect();
