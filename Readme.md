@@ -16,8 +16,8 @@ oof runs on Linux and macOS; Windows will be supported soon. Install [clang](htt
 [z3](https://github.com/Z3Prover/z3) with your package manager, then run:
 
 ```sh
-git clone --branch preview https://github.com/koppiju/oof-cc-compiler.git
-oof-cc-compiler/tools/install/install.sh
+git clone --branch preview https://github.com/koppiju/oof.git
+oof/tools/install/install.sh
 ```
 
 This installs the compiler `oofc`, the build tool `poof` and the VS Code extension, and Rust if it is missing. How to
