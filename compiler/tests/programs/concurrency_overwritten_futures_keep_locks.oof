@@ -1,0 +1,71 @@
+//@ run
+// Variables that held a future or an array of futures are overwritten, alone, together and in a loop. The task of the old
+// future still runs next to `main`: its lock must stay. Every block replaces an object, so two blocks at once would
+// corrupt the heap or lose a count.
+use std.io
+use std.thread
+
+struct Count(i64 n)
+
+sync *mut Count together = new Count(0)
+sync *mut Count arrays = new Count(0)
+sync *mut Count looped = new Count(0)
+
+// (one block per variable: a block keeps its lock for every way to reach it)
+u0 add_together() {
+    for _ in 0..20000 { lock together as mut c { c = new Count(c.n + 1) } }
+}
+
+u0 add_arrays() {
+    for _ in 0..20000 { lock arrays as mut c { c = new Count(c.n + 1) } }
+}
+
+u0 add_looped() {
+    for _ in 0..20000 { lock looped as mut c { c = new Count(c.n + 1) } }
+}
+
+u0 exchange_together() {
+    mut f := thread::spawn add_together()
+    mut g := thread::spawn { }
+    f, g = g, f
+    f->join()
+    add_together()
+    g->join()
+}
+
+u0 exchange_arrays() {
+    mut a := new [thread::spawn add_arrays()]
+    mut b := new [thread::spawn { }]
+    a, b = b, a
+    for f in a { f->join() }
+    add_arrays()
+    for f in b { f->join() }
+}
+
+u0 overwrite_in_loop() {
+    mut f := thread::spawn { }
+    mut kept := thread::spawn { }
+    for i in 0..3 {
+        old := f
+        f = if i == 1 { thread::spawn add_looped() } else { thread::spawn { } }
+        if i == 2 {
+            kept->join()
+            kept = old
+        } else {
+            old->join()
+        }
+    }
+    f->join()
+    add_looped()
+    kept->join()
+}
+
+u8 main() {
+    exchange_together()
+    exchange_arrays()
+    overwrite_in_loop()
+    lock together as c { io::println(f"together: {c.n}") }
+    lock arrays as c { io::println(f"arrays: {c.n}") }
+    lock looped as c { io::println(f"looped: {c.n}") }
+    0
+}

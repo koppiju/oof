@@ -96,6 +96,124 @@ fn a_future_that_leaves_its_function_keeps_every_lock() {
     assert_eq!(erased(&o, "start::task#1"), [false]);
 }
 
+/// `main` with `body` in it, where `fill` locks `c` in a context: whether the block of `main` after `body` and the one
+/// in `fill` acquire nothing.
+fn erased_after(body: &str) -> (bool, bool) {
+    let o = run(&format!(
+        "sync [i64] c = new [i64]
+u0 fill() {{ lock c as mut v {{ v.push(1) }} }}
+u0 exchange(&mut Future[u0] a, &mut Future[u0] b) {{ swap(a, b) }}
+u0 keep(&mut Future[u0] _a, &mut Future[u0] _b) {{ }}
+@tls mut u8 choice = 1
+u1 either() {{ choice == 1 }}
+Future[u0] first(Future[u0] a, Future[u0] b) {{ b->join()
+ a }}
+trait Exchange {{ u0 run(&mut Future[u0] a, &mut Future[u0] b) }}
+struct Swap(u8 n)
+impl Exchange for Swap {{ u0 run(&mut Future[u0] a, &mut Future[u0] b) {{ swap(a, b) }} }}
+u0 with[T: Exchange](T _t, &mut Future[u0] a, &mut Future[u0] b) {{ T::run(a, b) }}
+usize count(&[Future[u0]] fs) {{ fs.len }}
+u8 main() {{ {body}
+ 0 }}"
+    ));
+    assert!(o.errors().is_empty(), "{body}: {:?}", o.errors());
+    (erased(&o, "main")[0], erased(&o, "fill")[0])
+}
+
+/// A join of `f` ends the context whose future is in `f`, which need not be the one stored there last: through a mutable
+/// link the futures of two variables change places. The context that still runs keeps the locks.
+#[test]
+fn a_join_of_an_exchanged_future_does_not_end_the_context_started_into_the_variable() {
+    let two = "mut f := thread::spawn fill()\n mut g := thread::spawn { }\n";
+    let rest = "f->join()\n lock c as mut v { v.push(2) }\n g->join()";
+    let arrays = "mut a := new [thread::spawn fill()]\n mut b := new [thread::spawn { }]\n";
+    let nested = "mut a := new [new [thread::spawn fill()]]\n";
+    let empty = "for b in a { for x in b { x->join() } }\n lock c as mut v { v.push(2) }";
+    let each = "for x in a { x->join() }\n lock c as mut v { v.push(2) }\n for x in b { x->join() }";
+    for body in [
+        format!("{two} swap(&mut f, &mut g)\n {rest}"),
+        format!("{two} exchange(&mut f, &mut g)\n {rest}"),
+        format!("{two} with(Swap(1), &mut f, &mut g)\n {rest}"),
+        format!(
+            "{two} fn u0 (&mut Future[u0], &mut Future[u0]) k = if either() {{ exchange }} else {{ keep }}\n \
+             k(&mut f, &mut g)\n {rest}"
+        ),
+        format!("{two} lock f as mut a, g as mut b {{ swap(&mut a, &mut b) }}\n {rest}"),
+        format!("{two} h := () => {{ swap(&mut f, &mut g) }}\n h()\n {rest}"),
+        format!("{two} l := &mut f\n swap(l, &mut g)\n {rest}"),
+        format!("{two} for i in 0..3 {{ if i == 1 {{ swap(&mut f, &mut g) }} }}\n {rest}"),
+        format!("{two} t := thread::spawn {{ swap(&mut f, &mut g) }}\n t->join()\n {rest}"),
+        "mut f := thread::spawn fill()\n h := replace(&mut f, thread::spawn { })\n f->join()\n \
+         lock c as mut v { v.push(2) }\n h->join()"
+            .to_string(),
+        // the callee joins one future and returns the other one
+        "h := first(thread::spawn fill(), thread::spawn { })\n lock c as mut v { v.push(2) }\n h->join()".to_string(),
+        // each round stores another context into the same variable
+        "mut p := thread::spawn { }\n for i in 0..3 {\n o := p\n \
+         p = if i == 1 { thread::spawn fill() } else { thread::spawn { } }\n o->join() }\n \
+         lock c as mut v { v.push(2) }\n p->join()"
+            .to_string(),
+        format!("{arrays} swap(&mut a, &mut b)\n {each}"),
+        format!("{arrays} mut g := thread::spawn {{ }}\n for &mut x in a {{ swap(x, &mut g) }}\n {each}\n g->join()"),
+        format!("{arrays} l := &mut a\n p := l.pop()?!\n {each}\n p->join()"),
+        // taken out of an array in an array, which is empty afterwards
+        format!("{nested} p := a[0].pop()?!\n {empty}\n p->join()"),
+        format!("{nested} o := a[0].pop()\n {empty}\n match o {{ some(x) => x->join(), none => {{ }} }}"),
+        format!("{nested} mut d := new [Future[u0]]\n while some(x) = a[0].pop() {{ d.push(x) }}\n {empty}\n \
+                 for x in d {{ x->join() }}"),
+        format!("{nested} i := a.len - 1\n p := a[i][i].pop()?!\n {empty}\n p->join()")
+            .replace("new [new [thread::spawn fill()]]", "new [new [new [thread::spawn fill()]]]")
+            .replace("for x in b { x->join() }", "for d in b { for x in d { x->join() } }"),
+    ] {
+        assert_eq!(erased_after(&body), (false, false), "{body}");
+    }
+}
+
+/// An overwritten variable holds the new future: the task of the old one runs until that is joined, wherever it went.
+#[test]
+fn a_join_of_an_overwritten_variable_does_not_end_the_context_of_its_old_future() {
+    let two = "mut f := thread::spawn fill()\n mut g := thread::spawn { }\n";
+    let after = "lock c as mut v { v.push(2) }";
+    let arrays = "mut a := new [thread::spawn fill()]\n mut b := new [Future[u0]]\n";
+    let each = |fs: &str| format!("for x in {fs} {{ x->join() }}");
+    for body in [
+        format!("{two} f, g = g, f\n f->join()\n {after}\n g->join()"),
+        format!("{two} old := f\n f = g\n f->join()\n {after}\n old->join()"),
+        format!("{arrays} a, b = b, a\n {}\n {after}\n {}", each("a"), each("b")),
+        format!(
+            "mut a := new [thread::spawn fill()]\n b := a\n a = new [thread::spawn {{ }}]\n {}\n {after}\n {}",
+            each("a"),
+            each("b")
+        ),
+        format!("mut o := some(thread::spawn fill())\n old := o?!\n o = some(thread::spawn {{ }})\n \
+                 match o {{ some(x) => x->join(), none => {{ }} }}\n {after}\n old->join()"),
+    ] {
+        assert_eq!(erased_after(&body), (false, false), "{body}");
+    }
+    let body = format!("{two} f, g = g, f\n g->join()\n {after}\n f->join()");
+    assert_eq!(erased_after(&body), (true, true), "{body}");
+}
+
+/// Moves of whole futures, arrays of them and shared links leave no doubt which context a join ends.
+#[test]
+fn joins_of_futures_that_only_move_end_their_contexts() {
+    let after = "lock c as mut v { v.push(2) }";
+    for body in [
+        "mut f := thread::spawn fill()\n f->join()\n f = thread::spawn { }\n f->join()",
+        "f := thread::spawn fill()\n g := f\n a := [g]\n for x in a { x->join() }",
+        "f := thread::spawn fill()\n g := thread::spawn { }\n mut a := new [Future[u0]]\n \
+         h := if either() { a.push(f)\n g } else { a.push(g)\n f }\n h->join()\n for x in a { x->join() }",
+        "a := new [thread::spawn fill()]\n n := count(&a)\n for x in a { x->join() }",
+        "mut a := new [thread::spawn fill()]\n mut b := new [Future[u0]]\n b.push(a.pop()?!)\n \
+         for x in a { x->join() }\n for x in b { x->join() }",
+        "a := new [new [thread::spawn fill()]]\n for b in a { for x in b { x->join() } }",
+        "mut a := new [new [thread::spawn fill()]]\n x := a[0].pop()?!\n x->join()\n \
+         for b in a { for y in b { y->join() } }",
+    ] {
+        assert_eq!(erased_after(&format!("{body}\n {after}")), (true, true), "{body}");
+    }
+}
+
 #[test]
 fn blocks_held_around_a_call_that_starts_contexts_overlap_with_them() {
     let o = run("sync [i64] c = new [i64]

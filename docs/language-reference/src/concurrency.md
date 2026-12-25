@@ -1143,7 +1143,9 @@ state in all programs. This does not change what the program means: the rules ab
 written.
 
 The compiler follows a task from its start to its join in the same function. If the future leaves the function, the
-task may run at any later time, and all blocks it can reach keep their locks.
+task may run at any later time, and all blocks it can reach keep their locks. The same holds for a future in a variable
+that the function links to mutably, as in `swap(&mut f, &mut g)`: another future may be in the variable afterwards, so
+`f->join()` does not show which task has ended.
 
 `oofc --report=all` shows in its summary what became of the blocks:
 

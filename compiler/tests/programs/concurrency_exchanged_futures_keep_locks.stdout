@@ -1,0 +1,6 @@
+swapped: 40000
+replaced: 40000
+in_arrays: 40000
+popped: 40000
+nested: 40000
+by_callee: 40000

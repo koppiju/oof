@@ -1,0 +1,109 @@
+//@ run
+// The futures of two variables change places through links, so the first join ends the empty task and the other one
+// still runs next to `main`: its locks must stay. Every block replaces an object, so two blocks at once would corrupt
+// the heap or lose a count.
+use std.io
+use std.thread
+
+struct Count(i64 n)
+
+sync *mut Count swapped = new Count(0)
+sync *mut Count replaced = new Count(0)
+sync *mut Count in_arrays = new Count(0)
+sync *mut Count popped = new Count(0)
+sync *mut Count by_callee = new Count(0)
+sync *mut Count nested = new Count(0)
+u0 add_nested() {
+    for _ in 0..20000 { lock nested as mut c { c = new Count(c.n + 1) } }
+}
+
+// (one block per variable: a block keeps its lock for every way to reach it)
+u0 add_swapped() {
+    for _ in 0..20000 { lock swapped as mut c { c = new Count(c.n + 1) } }
+}
+
+u0 add_replaced() {
+    for _ in 0..20000 { lock replaced as mut c { c = new Count(c.n + 1) } }
+}
+
+u0 add_in_arrays() {
+    for _ in 0..20000 { lock in_arrays as mut c { c = new Count(c.n + 1) } }
+}
+
+u0 add_popped() {
+    for _ in 0..20000 { lock popped as mut c { c = new Count(c.n + 1) } }
+}
+
+u0 add_by_callee() {
+    for _ in 0..20000 { lock by_callee as mut c { c = new Count(c.n + 1) } }
+}
+
+u0 exchange(&mut Future[u0] a, &mut Future[u0] b) { swap(a, b) }
+
+u0 swap_futures() {
+    mut f := thread::spawn add_swapped()
+    mut g := thread::spawn { }
+    swap(&mut f, &mut g)
+    f->join()
+    add_swapped()
+    g->join()
+}
+
+u0 replace_future() {
+    mut f := thread::spawn add_replaced()
+    g := replace(&mut f, thread::spawn { })
+    f->join()
+    add_replaced()
+    g->join()
+}
+
+u0 swap_arrays() {
+    mut a := new [thread::spawn add_in_arrays()]
+    mut b := new [thread::spawn { }]
+    swap(&mut a, &mut b)
+    for f in a { f->join() }
+    add_in_arrays()
+    for f in b { f->join() }
+}
+
+u0 pop_through_link() {
+    mut a := new [thread::spawn add_popped()]
+    link := &mut a
+    f := link.pop()?!
+    for rest in a { rest->join() }
+    add_popped()
+    f->join()
+}
+
+u0 pop_out_of_nested_array() {
+    mut a := new [new [thread::spawn add_nested()]]
+    f := a[0].pop()?!
+    for rest in a { for g in rest { g->join() } }
+    add_nested()
+    f->join()
+}
+
+u0 swap_in_callee() {
+    mut f := thread::spawn add_by_callee()
+    mut g := thread::spawn { }
+    exchange(&mut f, &mut g)
+    f->join()
+    add_by_callee()
+    g->join()
+}
+
+u8 main() {
+    swap_futures()
+    replace_future()
+    swap_arrays()
+    pop_through_link()
+    pop_out_of_nested_array()
+    swap_in_callee()
+    lock swapped as c { io::println(f"swapped: {c.n}") }
+    lock replaced as c { io::println(f"replaced: {c.n}") }
+    lock in_arrays as c { io::println(f"in_arrays: {c.n}") }
+    lock popped as c { io::println(f"popped: {c.n}") }
+    lock nested as c { io::println(f"nested: {c.n}") }
+    lock by_callee as c { io::println(f"by_callee: {c.n}") }
+    0
+}

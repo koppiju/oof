@@ -21,6 +21,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   the link outlived the temporary value.
 - Fixed a crash of the compiler: code after a `return` that matches a value behind a link and binds a part of it stopped
   it with "no entry found for key".
+- A data race in safe code is fixed: after `swap(&mut f, &mut g)` of two futures (or `replace`, a `pop` or a store
+  through a link to a variable with futures, or `a[0].pop()` on an array of arrays), `f->join()` made the compiler
+  believe that the task started into `f` had ended. It could then remove the locks of blocks that this task still ran,
+  which corrupted memory. The locks stay now unless the futures are only moved, as in `for t in ts { t->join() }`.
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links
   `parent` and `window` to the panel that owns it. The compiler could take the paths on which such an item exists for
   impossible, and the lifetime check of its destruction was removed although a link to it was left.
