@@ -3,6 +3,7 @@
   "displayName": "oof",
   "description": "VS Code language support for oof (.oof) files: syntax colouring, the oofc language server and debugging.",
   "version": "0.0.1",
+  "icon": "icons/oof.png",
   "engines": {
     "vscode": "^1.115.0"
   },
