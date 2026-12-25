@@ -1,0 +1,10 @@
+// The largest type: 2^60 - 1 bytes. Nothing creates a value of it here (no machine has the memory); the type
+// itself is no error.
+use std.io
+
+pub usize len(&[u8; 1152921504606846975] bytes) { bytes.len }
+
+u8 main() {
+    io::println("ok")
+    0
+}

@@ -161,15 +161,24 @@ impl Mono<'_> {
     }
 
     /// The length `len` of an array type in an instance: a generic length that substitution did not make a number
-    /// is negative or undefined (reported) and becomes 0. A length that still names parameters stays.
+    /// is negative, too large for a `usize` or undefined (reported) and becomes 0. A length that still names
+    /// parameters stays.
     pub(super) fn concrete_len(&mut self, len: ArrayLen) -> ArrayLen {
+        const AT_LEAST_ZERO: &str = "bound the const parameters so that every length is 0 or more, e.g. `usize N: N > 0` \
+                                     for a length `N - 1`";
         let ArrayLen::Generic(l) = len else { return len };
         if self.typed.types.has_params(l) {
             return len;
         }
         let shown = self.ty_display(l);
-        let undefined = matches!(self.typed.types.kind(l), TyKind::ConstExpr { .. });
-        let what = if undefined { "undefined" } else { "negative" };
+        let (what, hint) = match self.typed.types.kind(l) {
+            TyKind::ConstValue(v) if v.value > 0 => (
+                "too large for a `usize`",
+                "bound the const parameters so that every length fits, e.g. `usize N: N < 1000` for a length `N + 1`",
+            ),
+            TyKind::ConstValue(_) => ("negative", AT_LEAST_ZERO),
+            _ => ("undefined", AT_LEAST_ZERO),
+        };
         let (module, span, msg) = match &self.current {
             Some((def, args)) => {
                 let d = self.program.def(*def);
@@ -181,8 +190,7 @@ impl Mono<'_> {
         if !self.diags.iter().any(|d| d.span == span && d.module == module) {
             let d = Diag::error(module, span, msg)
                 .note("the length is computed from the values of the const parameters of the instance")
-                .hint("bound the const parameters so that every length is 0 or more, e.g. `usize N: N > 0` for a length \
-                       `N - 1`");
+                .hint(hint);
             self.diags.push(d);
         }
         ArrayLen::Known(0)

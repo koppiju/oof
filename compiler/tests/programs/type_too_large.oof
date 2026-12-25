@@ -1,0 +1,33 @@
+//@ compile-fail: type is too large: `[u64; 2305843009213693952]` needs at least 18446744073709551615 bytes
+//@ compile-fail: type is too large: `[u8; 9223372036854775808]` needs 9223372036854775808 bytes
+//@ compile-fail: type is too large: `Pair` needs 1152921504606846976 bytes
+//@ compile-fail: type is too large: `[u8; 1152921504606846976]` needs 1152921504606846976 bytes
+//@ compile-fail: type is too large: `[Unit; 18446744073709551615]` needs at least 18446744073709551615 bytes
+// A value occupies at most 2^60 - 1 bytes (1152921504606846975). Larger types are errors wherever a variable,
+// a field or the target of a link mentions them; of a type that is too large because of a part, the part is
+// reported. `Pair` is too large although its fields are not.
+use std.io
+
+struct Grid([u64; 2305843009213693952] cells, u64 tail)
+
+struct Half([u8; 576460752303423488] bytes)
+struct Pair(Half a, Half b)
+
+u8 last(&[u8; 9223372036854775808] bytes) { bytes[0] }
+
+usize pairs(&Pair p) { p.a.bytes.len }
+
+usize smallest(&[u8; 1152921504606846976] bytes) { bytes.len }
+
+@copy struct Unit()
+
+usize units() {
+    [Unit; 18446744073709551615] all = [Unit(); 18446744073709551615]
+    all.len
+}
+
+u8 main() {
+    g := new Grid([0; 2305843009213693952], 77)
+    io::println(f"{g.tail} {units()}")
+    0
+}

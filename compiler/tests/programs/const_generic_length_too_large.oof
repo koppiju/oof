@@ -1,0 +1,12 @@
+//@ compile-fail: an array length of the instance `grow[18446744073709551615]` is too large for a `usize`: `18446744073709551616`
+// A length an instance computes that does not fit a `usize` (D164).
+@copy struct Unit()
+
+usize grow[usize N]() {
+    more := [Unit(); N + 1]
+    more.len
+}
+
+u8 main() {
+    grow[18446744073709551615]() as u8
+}

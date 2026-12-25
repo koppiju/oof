@@ -54,6 +54,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::sigs::Typed;
+use crate::passes::llvm::layout::padded;
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items;
@@ -279,9 +280,10 @@ impl<'a> Machine<'a> {
                 offsets.push(None);
                 continue;
             }
-            size = size.next_multiple_of(layout.align.max(1));
+            // the sizes of several large locals may not fit together: they saturate, and no stack holds the frame
+            size = padded(size, layout.align.max(1));
             offsets.push(Some(size));
-            size += layout.size;
+            size = size.saturating_add(layout.size);
         }
         let mut roots: Vec<(Local, u64, u64)> = headered
             .into_iter()
@@ -292,7 +294,7 @@ impl<'a> Machine<'a> {
         let watched = self.is_watched(body.owner);
         let flags = fast::Flags { rootless: roots.is_empty(), watched, audited: self.audit.is_some() };
         let fast = fast::decode_body((&mut self.layouts, &self.typed.common), body, &offsets, flags);
-        let layout = Rc::new(FrameLayout { offsets, roots, size: size.next_multiple_of(FRAME_ALIGN), module, fast });
+        let layout = Rc::new(FrameLayout { offsets, roots, size: padded(size, FRAME_ALIGN), module, fast });
         self.frame_layouts.insert(body.owner, layout.clone());
         layout
     }
@@ -301,7 +303,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn push_frame(&mut self, body: &'a Body, return_to: Option<ReturnTo<'a>>) -> Run<()> {
         let layout = self.frame_layout(body);
         let base = self.mem.stack_len();
-        let end = base + layout.size;
+        let end = base.saturating_add(layout.size);
         self.check_stack_on_entry(body.owner, end)?;
         if end > self.limits.stack_bytes {
             let mib = self.limits.stack_bytes >> 20;

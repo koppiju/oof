@@ -43,7 +43,8 @@ impl<'a> Machine<'a> {
         let len = self.len(seq)?;
         let pos = self.operand(&Operand::Copy(check.pos_place(link)), None)?.bits();
         let funcs = self.stack_plan.measured.get(k).map(|m| m.funcs.clone()).unwrap_or_default();
-        let round: u64 = funcs.iter().filter_map(|f| self.bodies.get(f)).map(|b| self.frame_layout(b).size).sum();
+        let frames = funcs.iter().filter_map(|f| self.bodies.get(f)).map(|b| self.frame_layout(b).size);
+        let round = frames.fold(0u64, u64::saturating_add);
         let rounds = len.saturating_sub(pos).saturating_add(1);
         let room = self.limits.stack_bytes.saturating_sub(self.mem.stack_len());
         if rounds.saturating_mul(round) > room {

@@ -338,6 +338,10 @@ fn back_end_passes(
     if diags.has_errors() {
         return Err(diags.list);
     }
+    diags.list.extend(timing::time("type sizes", || llvm::type_sizes::check(program, &typed, &mir.bodies, &hbc)));
+    if diags.has_errors() {
+        return Err(diags.list);
+    }
     diags.list.extend(requirement_violations(program, &typed, &mir, &hbc, options));
     if diags.has_errors() {
         return Err(diags.list);

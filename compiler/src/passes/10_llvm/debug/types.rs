@@ -67,6 +67,7 @@ impl Builder<'_, '_> {
     /// The text of the node `md` describing `ty`.
     fn describe(&mut self, ty: TyId, md: &Md) -> String {
         let name = self.cx.ty_text(ty);
+        // at most `Layout::MAX_SIZE` bytes, so the bits fit
         let bits = self.layouts.repr(self.cx, ty).layout().size * 8;
         match self.cx.kind(ty).clone() {
             TyKind::Bool => base(&name, 8, "DW_ATE_boolean"),

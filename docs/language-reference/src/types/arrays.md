@@ -63,6 +63,10 @@ guests := [Name("anonymous"); 3]           // three names of their own
 An array of length 0 stores nothing and cannot be the type of a variable, parameter or field. Use a growable array or
 a slice for a sequence that may be empty.
 
+A value occupies at most 2^60 - 1 bytes (1152921504606846975), so that its size in bits fits a signed 64-bit integer.
+A type that needs more, e.g. `[u64; 2305843009213693952]`, is an error ("type is too large"), also as a field or as
+the target of a link.
+
 ## Indexing
 
 `a[i]` is the element at position `i`, counted from 0. The index has the type `usize`. An element can be read, assigned

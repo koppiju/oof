@@ -6,8 +6,9 @@
 //! empty and grows only in `oofrt_buffer_reserve_one`, which refuses a capacity above `PTRDIFF_MAX / size` elements
 //! (an out-of-memory panic), so `len <= cap <= PTRDIFF_MAX` and neither the doubling nor `cap * size` wraps; the
 //! texts formatting writes into are limited to `PTRDIFF_MAX` bytes the same way. A fixed array has a constant
-//! length; that it fits relies on the C compiler rejecting arrays above `PTRDIFF_MAX` bytes (clang does: the array
-//! is too large). The bound is used only for elements that occupy at least one byte ([`occupies_memory`]).
+//! length, and a program with an array type above 2^60 - 1 bytes is rejected (`llvm::type_sizes`; the analyses
+//! here run before that check, but nothing they prove about such a program is used). The bound is used only for
+//! elements that occupy at least one byte ([`occupies_memory`]).
 //! (Mechanized in `LengthBound.lean`: `length_bound`, `growth_does_not_wrap`, `slice_bound`,
 //! `sum_beside_length_fits`, `sum_of_lengths_fits`.)
 //!

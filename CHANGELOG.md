@@ -77,6 +77,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   and wrote past the array, also with `--hbc=full`. A typed or converted literal beyond a known length is the same
   error as `tab[200]` now, and a constant index goes without the run-time check only if it is below the length of
   the array in that instance.
+- A type whose values need more than 2^60 - 1 bytes (1152921504606846975) is an error: "type is too large:
+  `[u64; 2305843009213693952]` needs at least 18446744073709551615 bytes", at the variable, field or variant that
+  mentions it. Before, the C compiler rejected some of these programs ("array is too large") and `oofc check`
+  accepted them. A length of an instance that does not fit a `usize` is called "too large" (it was "negative").
 - The released compiler checks its own arithmetic: a computation of an analysis that leaves its range stops the
   compiler with an internal error instead of going on with a wrong number, which could count as a proof. A panic of
   the compiler ends with the request to report it with the program.

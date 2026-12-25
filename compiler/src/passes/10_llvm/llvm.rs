@@ -39,6 +39,7 @@ pub(crate) mod ir;
 pub(crate) mod layout;
 mod module;
 pub mod runtime_library;
+pub(crate) mod type_sizes;
 
 use std::mem::take;
 

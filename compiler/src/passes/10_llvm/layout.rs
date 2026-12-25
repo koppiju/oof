@@ -25,6 +25,16 @@ pub(crate) struct Layout {
 impl Layout {
     pub(crate) const PTR: Layout = Layout { size: 8, align: 8 };
 
+    /// The largest size of a value, 2^60 - 1 bytes: its size in bits fits a signed 64-bit integer, and so does every
+    /// offset into it. This is also the largest array the C compiler accepts, which compiles the C parts of the
+    /// program. A program with a larger type is rejected ([`super::type_sizes`]).
+    pub(crate) const MAX_SIZE: u64 = (1 << 60) - 1;
+
+    /// Whether a value of this layout is larger than [`Self::MAX_SIZE`].
+    pub(crate) fn too_large(self) -> bool {
+        self.size > Self::MAX_SIZE
+    }
+
     fn scalar(s: Scalar) -> Layout {
         Layout { size: s.bytes(), align: s.bytes() }
     }
@@ -59,28 +69,37 @@ impl Repr {
     }
 }
 
+/// `size` rounded up to a multiple of `align`.
+///
+/// Sizes saturate, here and wherever they are added or multiplied: a size that does not fit `u64` becomes
+/// `u64::MAX`. That is the safe direction, since a type that is too large ([`Layout::too_large`]) stays too large in
+/// everything that contains it, and the program is rejected before anything is laid out by such a size.
+pub(crate) fn padded(size: u64, align: u64) -> u64 {
+    size.checked_next_multiple_of(align).unwrap_or(u64::MAX)
+}
+
 /// The members of a C struct in order, laid out: their offsets and the struct's layout (an empty struct holds the
 /// `char _dummy` the C parts give it).
 fn c_struct(members: &[Layout]) -> (Layout, Vec<u64>) {
     let mut offsets = Vec::with_capacity(members.len());
     let (mut size, mut align) = (0u64, 1u64);
     for m in members {
-        size = size.next_multiple_of(m.align);
+        size = padded(size, m.align);
         offsets.push(size);
-        size += m.size;
+        size = size.saturating_add(m.size);
         align = align.max(m.align);
     }
     if members.is_empty() {
         size = 1;
     }
-    (Layout { size: size.next_multiple_of(align), align }, offsets)
+    (Layout { size: padded(size, align), align }, offsets)
 }
 
 /// A C union of the members.
 fn c_union(members: &[Layout]) -> Layout {
     let align = members.iter().map(|m| m.align).max().unwrap_or(1);
     let size = members.iter().map(|m| m.size).max().unwrap_or(0);
-    Layout { size: size.next_multiple_of(align), align }
+    Layout { size: padded(size, align), align }
 }
 
 /// The scalar of an integer type, with the extension the C ABI gives it.
@@ -203,7 +222,7 @@ impl Layouts {
                 if len == 0 || elem.size == 0 {
                     return (Repr::Aggregate(Layout { size: 1, align: 1 }), Members::default());
                 }
-                (Repr::Aggregate(Layout { size: elem.size * len, align: elem.align }), Members::default())
+                (Repr::Aggregate(Layout { size: elem.size.saturating_mul(len), align: elem.align }), Members::default())
             }
             TyKind::Enum { def, .. } => self.enum_layout(cx, def),
             TyKind::Result { ok, err } => self.result_layout(cx, ok, err),
@@ -333,6 +352,17 @@ mod tests {
         assert_eq!(offsets, [0, 8, 16]);
         assert_eq!(layout, Layout { size: 24, align: 8 });
         assert_eq!(c_struct(&[]).0, Layout { size: 1, align: 1 }, "the dummy member of an empty struct");
+    }
+
+    #[test]
+    fn sizes_that_do_not_fit_stay_too_large() {
+        let huge = Layout { size: u64::MAX - 2, align: 8 };
+        let byte = Layout { size: 1, align: 1 };
+        let (both, offsets) = c_struct(&[byte, huge, byte]);
+        assert_eq!((both.size, offsets), (u64::MAX, vec![0, 8, u64::MAX]));
+        assert!(both.too_large() && c_union(&[byte, huge]).too_large());
+        assert!(!Layout { size: Layout::MAX_SIZE, align: 1 }.too_large());
+        assert!(Layout { size: Layout::MAX_SIZE + 1, align: 1 }.too_large());
     }
 
     #[test]
