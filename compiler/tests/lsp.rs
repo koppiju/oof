@@ -2973,9 +2973,13 @@ fn checked_program(n: usize) -> String {
 }
 
 impl Client {
-    /// The diagnostics of every `publishDiagnostics` notification for `uri` until none arrived for `quiet`.
-    fn publishes_until_quiet(&mut self, uri: &str, quiet: Duration) -> Vec<Vec<Value>> {
-        let mut publishes = Vec::new();
+    /// The diagnostics of every `publishDiagnostics` notification for `uri`: up to the first with `last` diagnostics,
+    /// however long the check of a busy machine takes, and those that still follow until none arrived for `quiet`.
+    fn publishes_through(&mut self, uri: &str, last: usize, quiet: Duration) -> Vec<Vec<Value>> {
+        let mut publishes = vec![self.diagnostics(uri)];
+        while publishes.last().is_some_and(|p| p.len() != last) {
+            publishes.push(self.diagnostics(uri));
+        }
         while let Ok(message) = self.messages.recv_timeout(quiet) {
             if message["method"] == json!("textDocument/publishDiagnostics") && message["params"]["uri"] == json!(uri) {
                 publishes.push(message["params"]["diagnostics"].as_array().unwrap().clone());
@@ -3005,7 +3009,7 @@ fn a_burst_of_edits_is_checked_once() {
     for k in 2..=11 {
         client.change(&main, k as i32, &checked_program(k));
     }
-    let publishes = client.publishes_until_quiet(&main, Duration::from_secs(2));
+    let publishes = client.publishes_through(&main, 11, Duration::from_secs(2));
     assert_eq!(publishes.len(), 1, "{publishes:#?}");
     assert_eq!(publishes[0].len(), 11);
     assert_eq!(publishes[0], quiet_diagnostics(&main, &checked_program(11)));
@@ -3024,7 +3028,7 @@ fn edits_cancel_the_check_of_older_texts() {
         client.change(&main, k + 1, &checked_program(200 + k as usize));
         thread::sleep(Duration::from_millis(20));
     }
-    let publishes = client.publishes_until_quiet(&main, Duration::from_secs(3));
+    let publishes = client.publishes_through(&main, 206, Duration::from_secs(3));
     let counts: Vec<usize> = publishes.iter().map(Vec::len).collect();
     assert!(counts.is_sorted() && counts.last() == Some(&206), "{counts:?}");
     assert_eq!(publishes.last().unwrap(), &quiet_diagnostics(&main, &checked_program(206)));
