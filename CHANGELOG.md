@@ -31,6 +31,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A use after free in safe code is fixed for owners in an optional of an optional (`?(?*mut Node)`, also by way of a
   generic struct like `Cell[?*mut Node]`). The compiler could take a node for one that lives on although it was destroyed
   as part of such a field, and removed the lifetime check.
+- Function pointers that were converted to a type with more errors and written through a cast of a raw pointer are
+  followed now. A call could free storage that a link still pointed into without a lifetime check, and a correct program
+  could stop with "call through a function pointer outside its target set". That also happened to a program that throws a
+  function pointer as an error (`oof f`) and calls it where it is caught.
 - Another use after free in safe code is fixed. If a node was destroyed that held an object in an enum payload or another
   field the analysis does not follow, and only a variable (or an array of links in a variable) linked to that object, the
   destruction could lose its lifetime check: the compiler asked only whether links in struct fields point there.

@@ -1,0 +1,17 @@
+//@ run
+// A function pointer that comes out of a cast is converted to a type with more errors: the call has to find it.
+use std.io
+@copy
+enum E(Bad)
+@copy
+enum F(Worse)
+struct Stored(fn i64 () !E f)
+struct Read(fn i64 () !E f)
+i64 seven() !E { 7 }
+u8 main() {
+    a := Stored(seven)
+    g := unsafe (*((&a as #Stored) as #Read)).f
+    fn i64 () !(E | F) wide = g
+    io::println(f"{wide() catch 0}")
+    0
+}

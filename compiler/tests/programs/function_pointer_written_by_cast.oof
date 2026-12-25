@@ -1,0 +1,24 @@
+//@ panic: runtime check R0001
+// `bad` has exactly the type of the pointer that the cast reads: the call may run it, and it frees the storage that `l`
+// links to.
+use std.io
+@copy
+enum E(Bad)
+@copy
+enum F(Worse)
+struct Stored(fn u0 () !(E | F) f)
+struct Read(fn u0 () !(E | F) f)
+@tls mut [i64] list = []
+u0 bad() !(E | F) {
+    list.clear()
+    for i in 0..100 { list.push(i) }
+}
+u8 main() {
+    list = new [1, 2, 3]
+    a := Stored(bad)
+    g := unsafe (*((&a as #Stored) as #Read)).f
+    l := &list[2]
+    g() catch {}
+    io::println(f"{l}")
+    0
+}

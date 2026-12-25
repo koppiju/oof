@@ -1,0 +1,24 @@
+//@ panic: runtime check R0001
+// `bad` is converted to a function type with more errors and reaches the call through a cast. The call may run it, and
+// it frees the storage that `l` links to: the check stays.
+use std.io
+@copy
+enum E(Bad)
+@copy
+enum F(Worse)
+struct Stored(fn u0 () !(E | F) f)
+struct Read(fn u0 () !(E | F) f)
+@tls mut [i64] list = []
+u0 bad() !E {
+    list.clear()
+    for i in 0..100 { list.push(i) }
+}
+u8 main() {
+    list = new [1, 2, 3]
+    a := Stored(bad)
+    g := unsafe (*((&a as #Stored) as #Read)).f
+    l := &list[2]
+    g() catch {}
+    io::println(f"{l}")
+    0
+}

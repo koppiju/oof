@@ -1,7 +1,9 @@
 //! Target sets of calls through function pointers and their devirtualization (D155 part B).
 
+use super::super::targets::FnKey;
 use super::*;
 use crate::datastructures::ir::mir::{Callee, TerminatorKind};
+use crate::datastructures::types::ty::TyKind;
 
 const HOOKS: &str = "struct Node(i32 v, ?*mut Node next)\n\
                      @copy struct Hooks(fn u0 (&mut Node) safe, fn u0 (&mut Node) cut)\n\
@@ -195,4 +197,71 @@ fn the_result_of_a_call_started_as_a_task_reaches_the_join() {
     let (direct, indirect) = calls(&o, "main");
     assert_eq!(indirect, 0);
     assert!(direct.contains(&"bump".to_string()) && direct.contains(&"twice".to_string()), "{direct:?}");
+}
+
+/// The function types of a parameter `i64` and a result `i64`, with each choice of capability, condition and errors: the
+/// text before the result type, inside the parentheses, and after them.
+fn function_types() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut out = Vec::new();
+    for caps in ["", "@nopanic "] {
+        for param in ["i64 x", "i64 x: x > 0", "i64 x: x > 0 && x < 9"] {
+            for errors in ["", " !E", " !F", " !(E | F)", " !U", " !(E | u32)"] {
+                out.push((caps, param, errors));
+            }
+        }
+    }
+    out
+}
+
+/// A pointer may hold every function whose type converts to its own: asks the type checker which types convert, and
+/// expects the target sets to know all of them.
+#[test]
+fn every_conversion_of_the_type_checker_is_followed() {
+    let types = function_types();
+    let mut items = "@copy\nenum E(Bad)\n@copy\nenum F(Worse)\nenum U = E | F\n".to_string();
+    for (i, (caps, param, errors)) in types.iter().enumerate() {
+        items += &format!("{caps}i64 f{i}({param}){errors} {{ x }}\n");
+    }
+    let convert = |i: usize, j: usize| {
+        let (caps, param, errors) = types[j];
+        format!("u0 c{i}_{j}() {{ {caps}fn i64 ({param}){errors} p = f{i}\n discard p }}\n")
+    };
+    let pairs: Vec<(usize, usize)> = (0..types.len()).flat_map(|i| (0..types.len()).map(move |j| (i, j))).collect();
+    // the conversions that the type checker rejects, by the place of its errors
+    let mut src = items.clone();
+    let mut starts = Vec::new();
+    for (i, j) in &pairs {
+        starts.push(src.len());
+        src += &convert(*i, *j);
+    }
+    let mut diags = Diags::default();
+    let program = load_source(&format!("{src}u8 main() {{ 0 }}"), &mut diags);
+    check_program(&program, &mut diags);
+    let mut rejected = std::collections::BTreeSet::new();
+    for d in diags.errors() {
+        assert!(d.span.lo >= starts[0], "{}", d.msg);
+        rejected.insert(starts.partition_point(|s| *s <= d.span.lo) - 1);
+    }
+    let accepted: Vec<(usize, usize)> =
+        pairs.iter().enumerate().filter(|(n, _)| !rejected.contains(n)).map(|(_, pair)| *pair).collect();
+    let find = |i: usize, j: usize| accepted.contains(&(i, j));
+    let plain = |errors: &str| types.iter().position(|t| *t == ("", "i64 x", errors)).expect("a type");
+    assert!(find(plain(" !E"), plain(" !(E | F)")) && !find(plain(" !(E | F)"), plain(" !E")), "{accepted:?}");
+
+    let calls: String = accepted.iter().map(|(i, j)| format!(" c{i}_{j}()\n")).collect();
+    let functions: String = accepted.iter().map(|(i, j)| convert(*i, *j)).collect();
+    let o = run(&format!("{items}{functions}u8 main() {{\n{calls} 0 }}"));
+    let tcx = TyCx::new(&o.program, &o.typed);
+    let rel = TypeRel::new(&tcx);
+    let function = |i: usize| FnKey::of(&o.typed.fns[&o.def(&format!("f{i}"))].fn_ty());
+    for (i, j) in accepted {
+        let locals = &o.mir.bodies[&o.def(&format!("c{i}_{j}"))].locals;
+        let pointer = locals.iter().find(|l| l.name.as_deref() == Some("p")).expect("the pointer");
+        let TyKind::Fn(pointer) = o.typed.types.kind(pointer.ty) else { panic!("not a function type") };
+        assert!(function(i).may_become(&rel, &FnKey::of(pointer)), "{:?} converts to {:?}", types[i], types[j]);
+    }
+    // a function never loses errors
+    for (from, to) in [(" !(E | F)", " !E"), (" !E", " !F"), ("", " !E"), (" !E", "")] {
+        assert!(!function(plain(from)).may_become(&rel, &function(plain(to))), "{from} to {to}");
+    }
 }

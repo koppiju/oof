@@ -1,0 +1,30 @@
+//@ run
+//@ report: 0 checks
+// The calls through the table have too many targets to become direct calls. They cannot run `wide`, which has more errors
+// than the type of the table: the link to the first element of `list` needs no check.
+use std.io
+@copy
+enum E(Bad)
+@copy
+enum F(Worse)
+@tls mut [i64] list = []
+u0 a0(i64 n) !E { io::println("0") }
+u0 a1(i64 n) !E { io::println("1") }
+u0 a2(i64 n) !E { io::println("2") }
+u0 a3(i64 n) !E { io::println("3") }
+u0 a4(i64 n) !E { io::println("4") }
+u0 a5(i64 n) !E { io::println("5") }
+u0 a6(i64 n) !E { io::println("6") }
+u0 a7(i64 n) !E { io::println("7") }
+u0 a8(i64 n) !E { io::println("8") }
+u0 wide(i64 n) !(E | F) { list.push(n) }
+u8 main() {
+    [fn u0 (i64) !E; 9] table = [a0, a1, a2, a3, a4, a5, a6, a7, a8]
+    list.push(3)
+    first := &list[0]
+    for f in table { f(1) catch {} }
+    io::println(f"{first}")
+    fn u0 (i64) !(E | F) w = wide
+    w(1) catch {}
+    0
+}

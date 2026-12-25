@@ -1,0 +1,34 @@
+//@ run
+// A function pointer leaves a function as its error: directly, forwarded, in a stored result, and converted to a type with
+// more errors.
+use std.io
+@copy
+enum E(Bad)
+@copy
+enum F(Worse)
+i64 five() { 5 }
+i64 six() { 6 }
+i64 seven() !E { 7 }
+i64 direct(i64 n) !(fn i64 ()) {
+    if n > 0 { oof five }
+    n
+}
+i64 forwarded(i64 n) !(fn i64 ()) { direct(n)! + 1 }
+fn i64 () both(i64 n) !(fn i64 ()) {
+    if n > 0 { oof five }
+    six
+}
+i64 converted(i64 n) !(fn i64 () !(E | F)) {
+    if n > 0 { oof seven }
+    n
+}
+u8 main() {
+    a := forwarded(1) catch g { g() }
+    b := converted(1) catch g { g() catch 0 }
+    io::println(f"{a} {b}")
+    for n in 0..2 {
+        r := both(n)
+        match r { Ok(g) => io::println(f"{g()}"), Err(g) => io::println(f"error {g()}") }
+    }
+    0
+}

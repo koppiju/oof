@@ -15,9 +15,9 @@
 //! - a whole local of a body, or a whole global ([`Slot::Local`], [`Slot::Global`]); the payload of an optional (or
 //!   of a fallible result) belongs to the slot of the optional;
 //! - a field of a struct, for all values of that struct type wherever they are ([`Slot::Field`]);
-//! - everything else of one function type: elements of arrays, buffers and slices, payloads of enum variants, places
-//!   reached through links, owners and raw pointers, and every local, global or field whose address is taken (a
-//!   link or raw pointer to it may write it) ([`Slot::Any`]).
+//! - everything else of one function type: elements of arrays, buffers and slices, payloads of enum variants, the errors
+//!   of failed calls, places reached through links, owners and raw pointers, and every local, global or field whose
+//!   address is taken (a link or raw pointer to it may write it) ([`Slot::Any`]).
 //!
 //! Each assignment, argument passing, return, aggregate construction and intrinsic is a subset constraint between
 //! the slots of its operands and destination; naming a function adds it to the slot its value flows into. Calls
@@ -32,7 +32,8 @@
 //! fields of a struct value under construction, the first value of a global), and by code the compiler does not
 //! see. The latter is excluded by *foreign* function types: a function type
 //! that occurs (anywhere inside) in the signature of an `extern` function, or in a cast that reinterprets memory
-//! (raw pointers, integers), may hold any value; calls through such a type are never devirtualized and every
+//! (raw pointers, integers), may hold any value, and so may every type that it converts to or that converts to it (the
+//! types of the same [`Signature`]); calls through such a type are never devirtualized and every
 //! function of such a type may be called from anywhere. Values only move between places by the operations above, so
 //! by induction over an execution, every function-pointer value in a place is in the solution of its slot.
 //!
@@ -51,7 +52,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
 use crate::utils::fx_hash::FxHashMap;
@@ -63,13 +64,71 @@ pub(crate) const OUTSIDE_TARGET_SET: &str = "call through a function pointer out
 /// The most targets a devirtualized call may have; larger sets keep the call through the pointer.
 const MAX_TARGETS: usize = 8;
 
-/// What identifies a function type for target sets: two pointers can hold the same functions iff their types agree
-/// here (preconditions and `unsafe` only restrict conversions, they do not change which functions fit).
+/// What every conversion between function types leaves as it is: a pointer may hold a function only if their types agree
+/// here. The conversions (`type_checker::coerce`) change the preconditions, the capabilities and `unsafe`, and they
+/// enlarge the set of errors; none makes a function that cannot fail one that can.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-struct FnKey {
+struct Signature {
     params: Vec<TyId>,
     ret: TyId,
+    fallible: bool,
+}
+
+impl Signature {
+    fn of(f: &FnTy) -> Signature {
+        Signature { params: f.params.clone(), ret: f.ret, fallible: f.error_ty.is_some() }
+    }
+}
+
+/// A function type as calls see it: a call through a pointer is the direct call of a function iff their types agree
+/// here (preconditions and `unsafe` only restrict conversions).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct FnKey {
+    signature: Signature,
     error_ty: Option<TyId>,
+}
+
+impl FnKey {
+    pub fn of(f: &FnTy) -> FnKey {
+        FnKey { signature: Signature::of(f), error_ty: f.error_ty }
+    }
+
+    /// Whether a function of this type may be in a pointer of the type `to`, after any number of conversions. Whoever
+    /// asks which functions a pointer may hold has to ask this, and not whether the types are equal.
+    pub fn may_become(&self, rel: &TypeRel, to: &FnKey) -> bool {
+        self.signature == to.signature
+            && match (self.error_ty, to.error_ty) {
+                (Some(from), Some(to)) if from != to => match (error_members(rel, from), error_members(rel, to)) {
+                    (Some(from), Some(to)) => from.is_subset(&to),
+                    _ => true,
+                },
+                _ => true,
+            }
+    }
+}
+
+/// A member of an error type: an enum, or a type that is held as a value.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum ErrorMember {
+    Enum(DefId),
+    Value(TyId),
+}
+
+/// The members of the error type `ty`; `None` if they are not known. (An enum without variants converts to every error
+/// type: it is no member.)
+fn error_members(rel: &TypeRel, ty: TyId) -> Option<BTreeSet<ErrorMember>> {
+    let variants = |def: &DefId| rel.tcx.typed.enums.get(def).map_or(&[][..], |e| &e.variants);
+    let of_enum = |def: &DefId| (!variants(def).is_empty()).then_some(ErrorMember::Enum(*def));
+    match rel.kind(ty) {
+        // monomorphization makes such an enum of a set that holds values: one variant with one payload for each member
+        TyKind::Enum { def, .. } if variants(def).iter().all(|v| v.fields.len() == 1) => None,
+        TyKind::Enum { def, .. } => Some(of_enum(def).into_iter().collect()),
+        TyKind::EnumSet(set) => {
+            let values = set.values.iter().map(|v| ErrorMember::Value(*v));
+            Some(set.atoms.iter().filter_map(of_enum).chain(values).collect())
+        }
+        _ => Some([ErrorMember::Value(ty)].into()),
+    }
 }
 
 /// A class of places that can hold function pointers (see the module documentation).
@@ -103,8 +162,8 @@ struct Flow<'r> {
     rel: &'r TypeRel<'r>,
     /// the key of every function with a signature
     keys: HashMap<DefId, FnKey>,
-    /// function types whose values may come from code the compiler does not see
-    foreign: BTreeSet<FnKey>,
+    /// the signatures of the function types whose values may come from code the compiler does not see
+    foreign: BTreeSet<Signature>,
     /// slots whose address is taken (mapped to `Any` of the function type they hold)
     linked: HashMap<Slot, FnKey>,
     edges: BTreeMap<Slot, BTreeSet<Slot>>,
@@ -116,7 +175,7 @@ struct Flow<'r> {
 impl<'r> Flow<'r> {
     fn new(rel: &'r TypeRel<'r>) -> Flow<'r> {
         let typed = rel.tcx.typed;
-        let keys = typed.fns.iter().map(|(d, s)| (*d, key_of(&s.fn_ty()))).collect();
+        let keys = typed.fns.iter().map(|(d, s)| (*d, FnKey::of(&s.fn_ty()))).collect();
         let mut flow = Flow {
             rel,
             keys,
@@ -144,8 +203,8 @@ impl<'r> Flow<'r> {
             }
             match self.rel.kind(t) {
                 TyKind::Fn(f) => {
-                    self.foreign.insert(key_of(f));
-                    todo.extend(f.params.iter().copied().chain([f.ret]));
+                    self.foreign.insert(Signature::of(f));
+                    todo.extend(f.params.iter().copied().chain([f.ret]).chain(f.error_ty));
                 }
                 TyKind::Struct { def, args } => {
                     todo.extend(args.iter().copied());
@@ -172,7 +231,7 @@ impl<'r> Flow<'r> {
     /// of a fallible result).
     fn fn_key(&self, t: TyId) -> Option<FnKey> {
         match self.rel.kind(t) {
-            TyKind::Fn(f) => Some(key_of(f)),
+            TyKind::Fn(f) => Some(FnKey::of(f)),
             TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => self.fn_key(*inner),
             _ => None,
         }
@@ -277,7 +336,7 @@ impl<'r> Flow<'r> {
                         && let Some(k) = self.keys.get(f).cloned()
                         && self.fn_key(*to) != Some(k.clone())
                     {
-                        self.foreign.insert(k);
+                        self.foreign.insert(k.signature);
                     }
                 }
                 _ => {}
@@ -299,8 +358,18 @@ impl<'r> Flow<'r> {
                     self.assign(def, body, dest, rv);
                 }
             }
-            if let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind {
-                self.call(def, body, b, callee, args, destination);
+            match &bb.terminator.kind {
+                TerminatorKind::Call { callee, args, destination, .. } => {
+                    self.call(def, body, b, callee, args, destination);
+                }
+                // these write nothing (the result of a function is in its return place)
+                TerminatorKind::Goto(_)
+                | TerminatorKind::If { .. }
+                | TerminatorKind::Switch { .. }
+                | TerminatorKind::Return
+                | TerminatorKind::Panic(_)
+                | TerminatorKind::PanicError { .. }
+                | TerminatorKind::Unreachable => {}
             }
         }
     }
@@ -323,8 +392,8 @@ impl<'r> Flow<'r> {
                     }
                 }
             }
-            // elements of arrays, payloads of enum variants, the contents of a new heap object
-            Rvalue::Aggregate(..) | Rvalue::New(_) | Rvalue::Repeat(..) => {
+            // elements of arrays, payloads of enum variants, the contents of a new heap object, the error of a failed call
+            Rvalue::Aggregate(..) | Rvalue::New(_) | Rvalue::Repeat(..) | Rvalue::Failure(..) => {
                 for op in rv.operands() {
                     if let Some(key) = self.op_key(body, op) {
                         let from = self.src(def, body, op);
@@ -332,7 +401,18 @@ impl<'r> Flow<'r> {
                     }
                 }
             }
-            _ => {}
+            // addresses: what is written through them is in the slot `Any` ([`Self::scan_addresses`])
+            Rvalue::Link { .. } | Rvalue::RawAddr { .. } | Rvalue::SliceOf { .. } => {}
+            // the results are no function pointers and contain none
+            Rvalue::Unary(..)
+            | Rvalue::Binary(..)
+            | Rvalue::UncheckedBinary(..)
+            | Rvalue::Overflows(..)
+            | Rvalue::NewBuffer
+            | Rvalue::Len(_)
+            | Rvalue::IsSome(_)
+            | Rvalue::Discriminant(_)
+            | Rvalue::SizeOf(_) => {}
         }
     }
 
@@ -351,7 +431,7 @@ impl<'r> Flow<'r> {
             Callee::Spawn(s) => {
                 self.direct(def, body, s.func, args, None);
                 // the value of a context reaches its joiner through the future
-                if let Some(key) = self.keys.get(&s.func).map(|k| k.ret).and_then(|r| self.fn_key(r)) {
+                if let Some(key) = self.keys.get(&s.func).map(|k| k.signature.ret).and_then(|r| self.fn_key(r)) {
                     let from = Src::Slot(self.local_of(s.func, RETURN_PLACE));
                     self.flow(Some(from), Slot::Any(key));
                 }
@@ -458,10 +538,6 @@ impl<'r> Flow<'r> {
     }
 }
 
-fn key_of(f: &crate::datastructures::types::ty::FnTy) -> FnKey {
-    FnKey { params: f.params.clone(), ret: f.ret, error_ty: f.error_ty }
-}
-
 /// Computes the target sets of all calls through function pointers and devirtualizes those with a known set of at
 /// most [`MAX_TARGETS`] functions with bodies whose type is not foreign (see the module documentation).
 pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Resolution {
@@ -478,7 +554,7 @@ pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -
     let mut rewrites: Vec<(DefId, usize, Vec<DefId>)> = Vec::new();
     for (def, b, read, key) in &flow.calls {
         let targets = flow.targets(read);
-        let known = !flow.foreign.contains(key) && read.is_some();
+        let known = !flow.foreign.contains(&key.signature) && read.is_some();
         // an empty set is known as well: no function reaches the pointer, so the call is never executed; a target
         // of another type (converted to the type of the pointer) is not called directly
         let fits = targets.len() <= MAX_TARGETS
@@ -489,14 +565,13 @@ pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -
             res.devirtualized += 1;
         } else {
             res.kept += 1;
-            // a call that stays may reach every function of its type whose address is taken, and the functions of
-            // other types found to reach it
-            res.escaping.extend(flow.keys.iter().filter(|(_, k)| *k == key).map(|(f, _)| *f));
+            // a call that stays may reach every function whose address is taken and whose type converts to its own
+            res.escaping.extend(flow.keys.iter().filter(|(_, k)| k.may_become(rel, key)).map(|(f, _)| *f));
             res.escaping.extend(targets);
         }
     }
     // functions of a foreign type may be called by code the compiler does not see
-    res.escaping.extend(flow.keys.iter().filter(|(_, k)| flow.foreign.contains(*k)).map(|(f, _)| *f));
+    res.escaping.extend(flow.keys.iter().filter(|(_, k)| flow.foreign.contains(&k.signature)).map(|(f, _)| *f));
     let taken = address_taken(bodies);
     res.escaping.retain(|f| taken.contains(f));
     for (def, b, targets) in rewrites {
