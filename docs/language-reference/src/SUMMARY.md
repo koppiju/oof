@@ -58,8 +58,8 @@
     - [Assumptions: `assume`](hbc/assume.md)
     - [Static mode](hbc/static-mode.md)
 - [Unsafe code and FFI](unsafe.md)
-- [Concurrency (preview)](concurrency.md)
-- [The library: liboof (preview)](stdlib/index.md)
+- [Concurrency](concurrency.md)
+- [The library: liboof](stdlib/index.md)
     - [Compiler intrinsics: cix](stdlib/cix.md)
     - [Numeric bounds](stdlib/numeric-bounds.md)
     - [`sal`: the system abstraction layer](stdlib/sal.md)
@@ -68,4 +68,4 @@
 
 - [Appendix: Grammar](appendix/grammar.md)
 - [Appendix: Differences to mini-oof](appendix/mini-oof.md)
-- [Appendix: Former error sets](appendix/errsets.md)
+- [Planned features](planned.md)

@@ -53,22 +53,15 @@ const WORKERS: usize = 4;
 /// Which blocks of a book are examples.
 #[derive(Clone, Copy, PartialEq)]
 enum Coverage {
-    /// every `oof` block, except on the pages listed here
-    All { except: &'static [&'static str] },
+    /// every `oof` block
+    All,
     /// the blocks that declare `main`; the others show signatures and fragments
     Programs,
 }
 
-/// The pages of the language reference that do not follow these conventions yet and are not tested.
-const UNCONVERTED: &[&str] = &[
-    "stdlib/cix.md",
-    "stdlib/index.md",
-    "stdlib/numeric-bounds.md",
-];
-
 #[test]
 fn language_reference() {
-    test_book("language-reference", Coverage::All { except: UNCONVERTED });
+    test_book("language-reference", Coverage::All);
 }
 
 #[test]
@@ -271,9 +264,6 @@ fn test_book(book: &str, coverage: Coverage) {
     let mut failures = Vec::new();
     let mut examples_of_book = Vec::new();
     for (page, text) in pages(book) {
-        if matches!(coverage, Coverage::All { except } if except.contains(&page.as_str())) {
-            continue;
-        }
         for example in examples(&page, &text, coverage) {
             match example {
                 Ok(example) => examples_of_book.push(example),

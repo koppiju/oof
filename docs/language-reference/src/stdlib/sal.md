@@ -1,66 +1,87 @@
 # `sal`: the system abstraction layer
 
-> **Preview** (*since 0.0.8*): the port `posix` (Linux, macOS and other Unix systems).
+`sal` is the small interface through which the library reaches the operating system. Each of its functions does roughly
+what one system call does: no buffering, no second attempt, no formatting. Programs normally use the modules of `std`,
+which are built on it. Low-level code may call `sal` directly:
 
-`sal` is the small interface through which the library reaches the operating system. Each of its functions is
-roughly one system call: no buffering, no retries, no formatting. Programs normally use the `std` modules built on
-it; `sal` is open to them for low-level code.
+```oof
+use sal.console
 
-Conventions:
+u8 main() {
+    // the number of bytes that were written
+    written := console::write_out("hello\n") catch 0
+    if written == 6 { 0 } else { 1 }
+}
+```
 
-- Buffers are slices. Functions that take or fill a buffer are overloaded for text (`[]char`) and binary data
-  (`[]u8`).
-- Failures are variants of small error enums without payloads, one per module (`FsErr`, `ConsoleErr`, …). The port
-  maps the system's error codes to them; codes without a portable meaning become `Other`.
-- Handles (`fs::File`, `fs::Dir`, `fs::DirHandle`, `net::Socket`, `net::Lookup`) are
-  [affine](../items/structs.md#affine-structs) (*since 0.0.16*; linear before): the destructor closes a handle where
-  it is destroyed, ignoring a failure, and `try_close` reports one.
-- Functions that cannot be made safe at this level (`sal.heap`) are `unsafe`.
-- Every function is proven statically: using `sal` adds no entry to the
+```text
+hello
+```
+
+All modules follow the same conventions:
+
+- **Buffers are slices.** Functions that read or fill a buffer exist for text (`[]char`) and for binary data (`[]u8`).
+- **Failures are errors.** Each module has a small enum of its own (`FsErr`, `ConsoleErr`, …). Error codes of the system
+  that have no meaning on other systems become `Other`.
+- **Handles close themselves.** Files, directories and sockets are [affine](../items/structs.md#affine-structs): they
+  are closed where they are destroyed, and a failure is ignored. `try_close` reports it.
+- **Unsafe where necessary.** Functions that cannot be made safe on this level, such as those of `sal.heap`, are
+  `unsafe`.
+- **No runtime checks.** All functions are proven, so using `sal` adds nothing to the
   [instrumentation report](../hbc/report.md).
 
 ## Modules
 
-`sal.rt`, `sal.console`, `sal.fs`, `sal.env`, `sal.time`, `sal.random`, `sal.heap`, `sal.process`, `sal.thread`,
-`sal.sync` and `sal.net` (sockets; preview, not in a released version yet). Their declarations, error enums and
-behaviour are listed in the
-[standard library reference](../../../stdlib-reference/book/sal.html).
+| Module | Contents |
+|---|---|
+| `sal.console` | standard input and output, the terminal |
+| `sal.fs` | files and directories |
+| `sal.env` | command line arguments and environment variables |
+| `sal.process` | starting other programs |
+| `sal.time`, `sal.random` | clocks, random bytes |
+| `sal.net` | sockets and name resolution |
+| `sal.heap` | allocating memory |
+| `sal.thread`, `sal.sync` | threads, waiting and waking |
+| `sal.rt` | ending the program, the output of panics |
+
+Their functions are listed in the [standard library reference](../../../stdlib-reference/book/sal.html).
 
 ## The interface and its ports
 
-The interface of every SAL module is fixed by liboof, in *reference modules* (`liboof/sal/api/x.oof` for
-`sal.x`, *since 0.0.8*): declarations only, functions without bodies, and handle types without fields
-(`pub struct Dir`), whose fields each port supplies. When a program uses a SAL module, the compiler
-checks the port's module against its reference module: it must declare exactly the public items of the interface,
-with the same signatures and attributes (compared as written, ignoring layout and comments). A mismatch is reported
-at the port's module:
+*The rest of this page is for those who bring oof to a new system.*
 
-```text
+A *port* implements `sal` for one kind of system. What it must offer is fixed by the *reference modules* in
+`liboof/sal/api/`. They contain declarations only: functions without bodies, and types without fields
+(`pub struct Dir`), whose fields each port chooses. A `struct` without a field list is an error everywhere else.
+
+When a program uses a module of `sal`, the compiler compares the port's module with its reference module. It must
+declare exactly the same public items, with the same signatures and attributes. A difference is an error at the port's
+module:
+
+```console
 error: `open` differs from the SAL interface of `sal.fs`
   = note: the interface declares: pub File open([]char path, OpenFlags flags) !FsErr
 ```
 
-Public items that the interface does not declare are errors too, so code written against the interface works on
-every port. Modules of a port without a reference module (`sal.sys`, `sal.codes` of `posix`) are internal to it.
-A struct without a field list is an error everywhere else.
+Additional public items are errors as well. So code that is written for the interface works with every port. Modules of
+a port that have no reference module, such as `sal.sys` of `posix`, are internal to the port.
 
 ## The port `posix`
 
-The language runtime stands on the port too (design of liboof §7, step 1): it allocates from the port's heap,
-writes panic messages through its panic output, starts threads and waits for locks through it. *Since 0.0.12*
-it also tells where the stack of the running thread lies (`oofport_stack_extent`, for the
-[stack checks](../hbc/stack.md#stack-checks)), and a thread is started with the stack size the program needs
-(the [bound](../hbc/stack.md#bounds) of its context), to which the port adds what the thread needs besides. These functions
-(`oofport_…`, declared in `oofrt_port_posix.h` and implemented in `oofrt_port_posix.c`) are part of every
-program and need no initialization; the header also gives the storage class of thread-local variables
-(`OOFPORT_TLS`), used for the runtime's per-thread state and for `@tls` globals. No other part of the runtime or
-of the generated code names pthreads or `_Thread_local`, so a port for a board supplies its own pair of files.
-The modules `sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` call the same functions. A thread that fails to take a `lock`
-a few times waits on the runtime's sequence of lock releases instead of spinning.
+The port for Linux, macOS and other Unix systems is written in oof on top of the C library
+(`liboof/sal/ports/posix/`).
 
-The port is written in oof (`liboof/sal/ports/posix/`) on top of the C library. Where Linux and macOS differ — the
-location of `errno` (`__errno_location()` on glibc, `__error()` on macOS), the values of the `O_*` and `SEEK_*`
-constants, the layouts of `struct stat` and `struct dirent` — it calls small C helpers of the compiler's runtime
-(`sal_posix.c`, compiled only into programs that use them) instead of hard-coding layouts. The helpers are declared
-[`@noescape`](../items/extern.md#noescape): they use the buffers they are given only during the call, which is what
-lets the compiler prove the library's buffers and out-parameters statically.
+Some things differ between these systems, such as the place of `errno`, the values of constants and the layout of
+structures. For these, the port calls small helper functions in C (`sal_posix.c`), which are compiled only into
+programs that use them. The helpers are declared [`@noescape`](../items/extern.md#noescape): they use the buffers that
+they get only during the call. This allows the compiler to prove the port's code.
+
+**What the runtime needs.** The language runtime reaches the system through the port, too. It allocates memory, writes
+the messages of panics, starts threads, waits for locks and asks for the limits of the current thread's
+[stack](../hbc/stack.md#stack-checks). A thread is started with the stack size that its task needs (its
+[bound](../hbc/stack.md#bounds)), and the port adds what the system needs on top.
+
+These functions are named `oofport_…`. They are declared in `oofrt_port_posix.h`, together with the storage class of
+thread-local variables (`OOFPORT_TLS`), and implemented in `oofrt_port_posix.c`. No other part of the runtime or of the
+generated code uses the thread functions of the system. A port for a new system therefore supplies its own pair of these
+files. The modules `sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` call the same functions.

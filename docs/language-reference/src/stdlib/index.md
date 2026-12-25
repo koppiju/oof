@@ -1,64 +1,79 @@
 # The library: liboof
 
-> **Preview** (*since 0.0.8*): the layer structure and the path roots are in place; the modules grow version by
-> version. Planned parts are marked as such.
+Every oof program can use the library that comes with the compiler, *liboof*. Nothing has to be installed for it. A
+program imports the modules it needs:
 
-The compiler ships with *liboof*, the library every oof program can use without installing anything. It is
-embedded in the compiler: an installed `oofc` needs no other files. It is organized into four layers, each named
-by a path root of [`use`](../items/modules.md#module-paths):
+```oof
+use std.io
+use std.collections::{ Map }
+
+u8 main() {
+    Map[[char], u32] ages = [("ada", 36), ("alan", 41)]
+    for (name, age) in &ages { io::println(f"{name} is {age}") }
+    0
+}
+```
+
+```text
+ada is 36
+alan is 41
+```
+
+This chapter describes how the library is organized, and the parts of it that belong to the language. The modules with
+all their functions are documented in the
+[standard library reference](../../../stdlib-reference/book/introduction.html).
+
+The library has four layers. The first name of a [module path](../items/modules.md#module-paths) says which one is
+meant:
 
 | Root | Layer | Contents |
 |---|---|---|
-| `std` | the standard library | portable, safe modules written once for every target: `std.io`, `std.cmp`, `std.fmt`, … |
-| `sal` | the system abstraction layer | the minimal interface to the operating system or board (`sal.rt`, `sal.fs`, …), implemented by one *port* per target |
-| `rt` | the language runtime | the parts of the runtime written in oof (*preview, 0.0.21*, see [below](#the-runtime-in-oof)); `std` builds on it |
-| `cix` | the compiler intrinsics | machine-level operations the compiler lowers directly (bit operations, overflow-aware arithmetic, …) |
+| `std` | the standard library | safe modules that work the same on every system: `std.io`, `std.fs`, `std.fmt`, … |
+| `sal` | the [system abstraction layer](sal.md) | the small interface to the operating system: `sal.fs`, `sal.time`, … |
+| `rt` | the language runtime | the parts of the runtime that are written in oof ([below](#the-runtime-in-oof)) |
+| `cix` | the [compiler intrinsics](cix.md) | single machine operations, such as counting bits |
 
-A further root, `dep`, names the modules of the package's [dependencies](../items/modules.md#dependencies)
-(`use dep.tui`): libraries outside liboof, which `poof` fetches and passes to the compiler.
+Programs normally import only `std`. `sal` and `cix` are open to every program too, since drivers, allocators and other
+low-level code need them.
+
+One more root, `dep`, names the modules of [dependencies](../items/modules.md#dependencies): libraries that are not
+part of liboof.
 
 ## Modules
 
-The modules, their items and examples are documented in the
-[standard library reference](../../../stdlib-reference/book/introduction.html). In short:
-
-| Modules | Contents | Status |
-|---|---|---|
-| prelude, `std.cmp`, `std.fmt` | the core traits (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`), `min`/`max`, formatting | since 0.0.1 |
-| `std.io`, `std.fs` (with `std.fs.path`), `std.env`, `std.time`, `std.random`, `std.process` | console, files and paths, arguments and environment, clocks, randomness, other programs | preview, since 0.0.8 |
-| `std.str`, `std.string` | the methods of text (`s.trim()`, `parts.join(", ")`) | preview, since 0.0.8 (methods since 0.0.9) |
-| `std.term` | terminals: size, raw mode restored on drop, exit, panic and signals, waiting for input with a timeout (D233) | preview (not in a released version yet) |
-| `std.net` | IP and socket addresses, TCP, UDP and Unix domain sockets (closed where they are destroyed), name resolution, `PollSet` for event loops | preview (not in a released version yet) |
-| `std.hash`, `std.collections` | `Hash`; `Map`, `Set`, `Deque`, `Heap` | preview, since 0.0.8 |
-| `std.num`, `std.bits`, `std.math` | the numeric core: [numeric bounds](numeric-bounds.md), checked/wrapping/saturating arithmetic, parsing, bit operations, float functions | preview, since 0.0.8 |
-| `std.mem`, `std.slice`, `std.atomic` | copying and filling slices, searching and sorting, atomic integers | preview, since 0.0.8 |
-| [`sal.*`](sal.md) | the system abstraction layer: `rt`, `console`, `fs`, `env`, `time`, `random`, `heap`, `process`, `thread`, `sync`; `net` (not in a released version yet) | preview, since 0.0.8 |
-| [`cix.*`](cix.md) | compiler intrinsics: bit operations, overflow-aware arithmetic, math, atomics, volatile accesses, hints | preview, since 0.0.8 |
+| Modules | Contents |
+|---|---|
+| the prelude, `std.cmp`, `std.fmt` | what every module knows without an import: the basic traits (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`), `min` and `max`; formatting |
+| `std.io`, `std.fs`, `std.fs.path` | the console, files and paths |
+| `std.env`, `std.process`, `std.time`, `std.random` | arguments and environment, other programs, clocks, random numbers |
+| `std.str`, `std.string` | the methods of texts: `s.trim()`, `parts.join(", ")` |
+| `std.collections`, `std.hash` | `Map`, `Set`, `Deque`, `Heap`, and hashing |
+| `std.num`, `std.bits`, `std.math` | [numeric bounds](numeric-bounds.md), arithmetic with overflow handling, parsing, bit operations, functions for floats |
+| `std.slice`, `std.range`, `std.mem` | searching and sorting, ranges as values, copying and filling memory |
+| `std.thread`, `std.atomic` | [tasks](../concurrency.md) and executors, atomic integers |
+| `std.net` | addresses, TCP, UDP and Unix domain sockets, name resolution, event loops |
+| `std.term` | terminals: size, raw mode, waiting for input |
+| `std.meta`, `std.test` | [generators](../items/annotations.md) that write code, helpers for tests |
 
 ## Static by construction
 
-The whole library is proven statically: **no function of liboof contains a runtime check**, so it never adds a
-check to the [instrumentation report](../hbc/report.md) of a program. Inside, the library may use raw pointers and
-`unsafe` code to achieve this; where an API could not be proven, its shape was changed instead (the caller passes
-the buffer, a value is returned by copy). A library function may still count a link it creates, but only when a
-check *in the program's own code* needs that count, for example when the program keeps a slice returned by
-`s.trim()` into one of its heap objects; a program whose own code is static has no runtime operation in the
-library at all. Neither does library code panic: it contains no integer arithmetic that could overflow and no
-index or slice the compiler cannot prove in range (it uses the [wrapping and saturating
-operators](../expr/operators.md#wrapping-and-saturating-arithmetic), `cix.arith` and guards instead). The test suite
-checks these properties for programs that use every module.
+The library adds no [runtime check](../hbc/runtime-checks.md) to a program. All its functions are proven when they are
+compiled, so the [instrumentation report](../hbc/report.md) of a program only lists checks for the program's own code.
 
-*Since 0.0.13 (preview)* the functions that never wait, panic or allocate say so with the [capability
-attributes](../items/capabilities.md#the-library) `@nowait`, `@nopanic` and `@noalloc` (the helpers of `std.num`,
-`std.bits` and `std.math`, `std.atomic`, the clocks of `sal.time`), so that code with capabilities can call them;
-the compiler checks these declarations like the program's.
+A function of the library may *count* a link that it creates, but only if a check in the program's own code needs the
+count. An example is a program that stores the slice returned by `s.trim()` in one of its heap objects.
 
-Programs normally import only `std`. `sal` and `cix` are open to user code too, since drivers, allocators and
-other low-level code need them.
+Some functions still panic, where their documentation says so: the
+[plain forms](../errors.md#plain-and-try_-forms) of operations that can fail, and everything that allocates, when the
+memory is exhausted. Functions that never wait, panic or allocate declare it with the
+[capabilities](../items/capabilities.md#the-library) `@nowait`, `@nopanic` and `@noalloc`, so that code with these
+capabilities can call them.
 
 ## Layers
 
-The layers build on each other only downwards. The compiler enforces these rules on the library's own modules:
+*The rest of this page is for those who work on the library itself or bring it to a new system.*
+
+A layer may use only the layers below it. The compiler checks this for the modules of the library:
 
 | Layer | May use | Must not use |
 |---|---|---|
@@ -66,113 +81,93 @@ The layers build on each other only downwards. The compiler enforces these rules
 | `rt` | `cix`, other `rt` modules, `extern "C"` (its system table `rt.sys`) | `sal`, `std` |
 | `sal` | `cix`, `rt`, other `sal` modules, `extern "C"` | `std` |
 | `std` | `cix`, `rt`, `sal`, other `std` modules | `extern "C"`, except functions of the language runtime (`oofrt_…`) |
-| user code | everything | — |
+| programs | everything | — |
 
-`std` reaches the operating system only through `sal`, so that it is written and tested once for all targets.
-The language runtime that the compiler links into every program is part of the compiler, not of the operating
-system, so `std` may call it directly (the formatting machinery of `std.fmt` does).
+So `std` reaches the operating system only through `sal`, and is written and tested once for all systems. The language
+runtime, which the compiler links into every program, belongs to the compiler and not to the operating system.
+Therefore `std` may call it directly.
 
 ## The runtime in oof
 
-*Preview, planned for 0.0.21 (D-2026-12-19a).* The language runtime, written in C so far (`oofrt`), moves into oof
-module by module, starting with the parts that are pure logic. Its modules form the layer `rt` and are compiled with
-every program that needs them, by the program's backend for the program's target, so no runtime is precompiled per
-target. Two rules keep the runtime from depending on itself:
+The *runtime* is the code that every program needs in the background, for example to format numbers. One part of it is
+written in C, another in oof: the modules of the layer `rt`. Two rules hold for them:
 
-- **Always static.** The layer is compiled in `@static(all)` mode, whatever the program asks for: a runtime check,
-  bounds check, arithmetic that may panic or stack check left in a runtime function is a compile error. So the
-  runtime never calls the runtime's checks, and adds none to a program.
-- **Unchecked code is visible.** What the runtime cannot prove it writes in ordinary [`unsafe`](../unsafe.md)
-  contexts, as the rest of liboof does; there is no attribute for it, and no other code can mark itself so. Its
-  `unsafe` contexts are trusted like the library's, but the summary of the [report](../hbc/report.md) counts them,
-  e.g. `…; the runtime in oof: 7 functions, 2 unsafe contexts, no checks`.
+- **Always static.** They are compiled in the mode `@static(all)`, whatever the program asks for. A check that remains
+  in a runtime function is a compile error. So the runtime never depends on its own checks.
+- **Unchecked code is visible.** What cannot be proven is written in ordinary [`unsafe`](../unsafe.md) contexts. The
+  summary of the [report](../hbc/report.md) counts them.
 
-**Exported functions.** The code the compiler generates calls the runtime by C symbols (`oofrt_…`), and so does
-the C runtime while parts of it remain. A runtime function becomes callable from C with `@export`, which names its
-symbol:
+| Module | Contents |
+|---|---|
+| `rt.sys` | the *system table*: the functions and constants of the C library that the runtime needs |
+| `rt.decimal` | reading decimal numbers as `f64` and `f32` |
+| `rt.text` | the text buffers behind `.to_str()` and `std.fmt` |
+| `rt.fmt` | writing integers, `u1`, `char` and texts in f-strings |
 
-```oof
+**Exported functions.** The code that the compiler generates calls the runtime by C names. The attribute `@export`
+gives a function of the runtime such a name:
+
+```oof,item
 @export("oofrt_text_len")
 pub unsafe usize len(#mut u8 text) { .. }
 ```
 
-An exported function has a C signature (not generic, no receiver, no error, FFI-safe parameters and result), its
-symbol starts with `oofrt_`, and a program using its module compiles it even if no oof code calls it, since C may.
-Hybrid borrow checking assumes nothing about its arguments: C may pass any. `@export` is allowed only in modules of
-`rt`; a program passes function pointers to C instead.
+An exported function has a signature that C can call: no type parameters, no receiver, no errors, and only
+[C-compatible](../unsafe.md#interfacing-with-c) types. Its name starts with `oofrt_`. A module with exported functions
+has no globals and no text literals. `@export` is allowed only in `rt`; a program passes function pointers to C
+instead.
 
-The exported functions form the *runtime library*: compiled once per compiler, C compiler and flags into the cache of
-the compiled runtime (`~/.cache/oof/rt`, `OOFC_RT_CACHE`) and linked into every program, so they cost build time
-only in the first build (compiling them with each program made the build of a hello world a third slower in a
-measurement, 237 ms → 326 ms of CPU time). Its functions are local to its object and never clash with the program's;
-a program that uses an `rt` module itself compiles its own copies, whose exports give way to the library's. A module
-of `rt` with exports has no globals and no string literals (its constants are functions), since the library takes
-nothing from the C parts of a program.
-
-For one release the C runtime keeps its versions of the ported functions as weak definitions: `OOFC_RUNTIME=c`
-builds a program with them instead of the library, as the oracle to compare against (the differential tests
-compare both versions directly, by their reference names `oofrt_c_…`).
-
-The runtime reaches the C library through its *system table* `rt.sys`: the few functions, constants and struct
-layouts it needs, declared in oof types (`f64 strtod(#char text, #mut usize end)`) instead of through C headers.
-
-| Module | Contents | Replaces |
-|---|---|---|
-| `rt.sys` | the system table | the C headers of the runtime |
-| `rt.decimal` | decimal text to `f64`/`f32` (`f64::parse`) | `oofrt_parse_f64`, `oofrt_parse_f32` |
-| `rt.text` | text buffers (`.to_str()`, `std.fmt`), exported | `oofrt_text_*` |
-| `rt.fmt` | integers, `bool`, `char` and strings in format holes, exported | `oofrt_fmt_*` but floats |
+The exported functions are compiled once, kept in a cache (`~/.cache/oof/rt`, or the directory in `OOFC_RT_CACHE`) and
+linked into every program.
 
 ## The extended standard library
 
-*Preview (D233, D237).* `std` stays small: the building blocks every program needs, with an API that changes rarely.
-Larger libraries with opinions of their own, such as a terminal user interface, are not shipped with the compiler:
-they live in the repository `oof-cc-estd`, one [library](../items/modules.md#dependencies) per directory, and a
-project adds the ones it needs as dependencies:
+`std` stays small and changes rarely. Larger libraries, such as one for user interfaces in the terminal, are not
+shipped with the compiler. They live in the repository `oof-cc-estd` and are added to a project as
+[dependencies](../items/modules.md#dependencies):
 
-```sh
+```console
 poof add git@github.com:koppiju/oof-cc-estd.git//tui
 ```
 
-```oof
-use dep.tui
-```
+The program then imports the library with `use dep.tui`.
 
 | Library | Contents |
 |---|---|
-| `tui` | terminal user interfaces: a cell buffer drawn with as few writes as possible, widgets, layout, key events |
-
-They may grow and change faster than `std`, at their own versions. (Until D237, they were a fourth layer of liboof,
-`estd`; a path `estd.x` is now an error that says how to add the library.)
+| `tui` | user interfaces in the terminal: widgets, layout, key events, and a screen buffer that writes only what has changed |
 
 ## Ports
 
-`sal` resolves to the port of the target. The only port so far is `posix`, for Linux, macOS and the other Unix
-systems, built on the C library. It is selected for every hosted target. Ports for bare metal (`none`), WASI and
-Windows are planned. Each port is one directory of `liboof/sal/ports/` (`liboof/sal/ports/posix/`), next to the
-interface in `liboof/sal/api/`.
+`sal` is only an interface. A *port* implements it for one kind of system. There is one port, `posix`, for Linux, macOS
+and other Unix systems; it uses the C library. See [`sal`](sal.md#the-interface-and-its-ports).
 
 ## Entry hooks
 
-A program starts like a C program: without features that need preparation, the oof `main` runs right after the C
-library's startup, with no setup of its own. A SAL port module that needs preparation marks one function
-`@entry_hook` (*since 0.0.8*). It runs before the global variables are initialized and before `main`, but only in
-programs that use other code of its module; in all others it is not even compiled. It takes no parameters or the C
-`main`'s arguments, `(i32 argc, #mut #mut char argv)`, and returns `u0`:
+Some modules of a port need a preparation before `main` runs. They mark one function with `@entry_hook`:
 
-```text
+```oof,item
 // liboof/sal/ports/posix/env.oof
 @entry_hook
-u0 receive_args(i32 argc, #mut #mut char argv) { unsafe sys::oofsal_set_args(argc, argv) }
+u0 receive_args(i32 argc, #mut #mut char argv) {
+    unsafe sys::oofsal_set_args(argc, argv)
+}
 ```
 
-So only a program that uses the command-line arguments gets a C `main(int argc, char **argv)`; every other program
-gets `main(void)`. `@entry_hook` is allowed only in `sal` modules, at most once per module, and not on methods or
-generic functions.
+The hook runs before the global variables are initialized, and only in programs that use other code of its module. In
+all other programs it is not even compiled. So only a program that reads its command line arguments pays for receiving
+them.
+
+A hook has either no parameters or those of the C function `main`, as above, and returns `u0`. `@entry_hook` is allowed
+only in `sal`, once per module, and not on methods or generic functions.
 
 ## Source layout
 
-liboof lives in the directory `liboof/` of the compiler repository: `liboof/std/a/b.oof` is the module `std.a.b`,
-`liboof/sal/ports/<port>/a.oof` the module `sal.a` of the port `<port>`, and `liboof/cix/a.oof` the module `cix.a`.
-Below `liboof/sal/`, `api/` holds the SAL interface (`liboof/sal/api/a.oof` is the reference module of `sal.a`, see
-[SAL](sal.md#the-interface-and-its-ports)) and every directory of `ports/` is a port.
+liboof lies in the directory `liboof/` of the compiler's repository:
+
+| File | Module |
+|---|---|
+| `liboof/std/a/b.oof` | `std.a.b` |
+| `liboof/cix/a.oof` | `cix.a` |
+| `liboof/rt/a.oof` | `rt.a` |
+| `liboof/sal/api/a.oof` | the interface of `sal.a` |
+| `liboof/sal/ports/posix/a.oof` | `sal.a` in the port `posix` |
