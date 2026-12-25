@@ -1,0 +1,22 @@
+//@ run
+// A callee changes the variant of a shared enum: the payloads of the variant it holds are destroyed.
+use std.io
+
+struct Noisy(i64 id)
+impl Noisy { @implicit pub u0 drop(Self self) { io::println(f"destroyed {self.id}") } }
+enum State(Empty(i64 count), One(*mut Noisy a), Two(*mut Noisy a, *mut Noisy b))
+
+u0 set(&mut sync State l, i64 id) {
+    lock l as mut v { v = if id == 0 { State::Empty(100000000) } else { State::Two(new Noisy(id), new Noisy(id + 1)) } }
+}
+
+u8 main() {
+    sync State s = State::One(new Noisy(1))
+    set(&mut s, 2)
+    io::println("two")
+    set(&mut s, 0)
+    io::println("empty")
+    set(&mut s, 4)
+    io::println("the scope ends")
+    0
+}

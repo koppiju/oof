@@ -1,0 +1,5 @@
+the first scope ends
+destroyed 1
+destroyed 2
+the second scope ends
+destroyed 3

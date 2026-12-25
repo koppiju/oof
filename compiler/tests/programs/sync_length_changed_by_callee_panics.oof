@@ -1,0 +1,16 @@
+//@ panic: index 1 out of range for length 0
+// The length known from before the call does not hold after a callee has replaced the shared array.
+use std.io
+
+u0 clear(&mut sync [i64] l) { lock l as mut v { v = new [i64] } }
+
+u8 main() {
+    sync [i64] s = new [i64]
+    lock s as mut v {
+        v.push(1)
+        v.push(2)
+    }
+    clear(&mut s)
+    lock s as v { io::println(f"{v[1]}") }
+    0
+}

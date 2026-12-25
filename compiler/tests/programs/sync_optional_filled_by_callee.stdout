@@ -1,0 +1,15 @@
+destroyed 1
+the first scope ends
+destroyed 2
+destroyed 3
+empty: true
+the second scope ends
+destroyed 4
+destroyed 3
+empty: true
+the second scope ends
+destroyed 5
+moved out
+destroyed 6
+the third scope ends
+destroyed 7

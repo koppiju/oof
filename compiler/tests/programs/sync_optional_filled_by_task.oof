@@ -1,0 +1,29 @@
+//@ run
+// A task fills a shared optional that was `none`, directly and through a link: the values are destroyed once each.
+use std.io
+use std.thread
+
+struct Noisy(i64 id)
+impl Noisy { @implicit pub u0 drop(Self self) { io::println(f"destroyed {self.id}") } }
+u0 fill(&mut sync ?*mut Noisy l, i64 id) { lock l as mut v { v = some(new Noisy(id)) } }
+
+u0 directly() {
+    sync ?*mut Noisy s = none
+    f := thread::spawn { lock s as mut v { v = some(new Noisy(1)) } }
+    f->join()
+    io::println("the first scope ends")
+}
+
+u0 through_a_link() {
+    sync ?*mut Noisy s = none
+    f := thread::spawn { fill(&mut s, 2) }
+    f->join()
+    lock s as mut v { v = some(new Noisy(3)) }
+    io::println("the second scope ends")
+}
+
+u8 main() {
+    directly()
+    through_a_link()
+    0
+}

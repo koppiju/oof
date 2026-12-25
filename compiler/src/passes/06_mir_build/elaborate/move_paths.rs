@@ -51,7 +51,7 @@ impl Paths {
                         all.push(d);
                         all.extend(rv.operands().into_iter().filter_map(|o| o.place()));
                         all.extend(rv.place());
-                        mutably_linked.extend(rv.mutably_linked_place());
+                        mutably_linked.extend(tcx.writably_linked_place(&body.locals, d, rv));
                         if let Some(place) = rv.linked_place()
                             && tcx.root_is_local(&body.locals, place)
                         {

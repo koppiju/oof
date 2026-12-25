@@ -1,0 +1,42 @@
+//@ run
+// A shared optional starts as `none` and is filled through a link: its value is destroyed when it is overwritten, when
+// the variable is set to `none` and at the end of its scope, once each.
+use std.io
+
+struct Noisy(i64 id)
+impl Noisy { @implicit pub u0 drop(Self self) { io::println(f"destroyed {self.id}") } }
+u0 fill(&mut sync ?*mut Noisy l, i64 id) { lock l as mut v { v = some(new Noisy(id)) } }
+u0 empty(&mut sync ?*mut Noisy l) { lock l as mut v { v = none } }
+
+u0 at_the_end() {
+    sync ?*mut Noisy s = none
+    fill(&mut s, 1)
+    fill(&mut s, 2)
+    io::println("the first scope ends")
+}
+
+u0 emptied(u1 again) {
+    sync ?*mut Noisy s = some(new Noisy(3))
+    empty(&mut s)
+    lock s as v { io::println(f"empty: {v == none}") }
+    if again { fill(&mut s, 4) }
+    io::println("the second scope ends")
+}
+
+u0 moved_out() {
+    sync ?*mut Noisy s = some(new Noisy(5))
+    lock s as mut v { discard replace(&mut v, none) }
+    io::println("moved out")
+    fill(&mut s, 6)
+    lock s as mut v { v = none }
+    fill(&mut s, 7)
+    io::println("the third scope ends")
+}
+
+u8 main() {
+    at_the_end()
+    emptied(true)
+    emptied(false)
+    moved_out()
+    0
+}

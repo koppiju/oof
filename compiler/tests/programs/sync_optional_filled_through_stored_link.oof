@@ -1,0 +1,16 @@
+//@ run
+// The link that fills the shared optional lies in a struct; the payload is a struct, not an object of its own.
+use std.io
+
+struct Noisy(i64 id)
+impl Noisy { @implicit pub u0 drop(Self self) { io::println(f"destroyed {self.id}") } }
+struct Holder(&mut sync ?Noisy link)
+
+u8 main() {
+    sync ?Noisy s = none
+    h := Holder(&mut s)
+    lock h.link as mut v { v = some(Noisy(1)) }
+    lock h.link as mut v { v = some(Noisy(2)) }
+    io::println("the scope ends")
+    0
+}

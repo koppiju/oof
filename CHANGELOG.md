@@ -17,6 +17,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Links could break the condition of a `sync` variable: with `sync usize at: at < 4 = 0`, a function that took `&mut at`
   as a `&mut sync usize` could store any value, and an index proven by the condition read out of bounds. Such a link is
   an error now, as it is for other variables; change the variable in a `lock` block of its own.
+- A `sync` optional that was `none` and was filled through a `&mut sync` link or by a task was not destroyed at the
+  end of its scope: its destructor did not run, and its memory was never freed.
 - A `@pure` function can no longer take a `&mut sync T`, just as it cannot take other mutable links.
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its

@@ -833,7 +833,8 @@ impl Rvalue {
     }
 
     /// The place a mutable link, mutable slice or mutable raw address created by this rvalue points into: the
-    /// place may be written (or have fields moved out) through it.
+    /// place may be written (or have fields moved out) through it. A `&mut sync T` is not among them, as only its type
+    /// tells that it writes: `TyCx::writably_linked_place` (pass 6) counts it, too.
     pub fn mutably_linked_place(&self) -> Option<&Place> {
         match self {
             Rvalue::Link { mutable: true, place }

@@ -134,6 +134,17 @@ impl<'a> TyCx<'a> {
         self.typed.types.writable_target(pointer)
     }
 
+    /// The place that may be written through the link, slice or raw address that `dest = rv` stores: that of a `mut`
+    /// one ([`Rvalue::mutably_linked_place`]), and the shared storage a `&mut sync T` links to, of which the rvalue
+    /// alone does not tell.
+    pub fn writably_linked_place<'b>(&self, locals: &[mir::LocalDecl], dest: &Place, rv: &'b Rvalue) -> Option<&'b Place> {
+        let writes_shared = || {
+            let ty = self.place_ty_id(locals, dest);
+            ty.is_some_and(|t| self.writable_target(self.kind(t)).is_some())
+        };
+        rv.mutably_linked_place().or_else(|| rv.linked_place().filter(|_| writes_shared()))
+    }
+
     /// Whether `pred` holds for the kind of the type or of a type stored in it (see [`Self::children`]).
     pub fn reaches(&self, ty: TyId, through_owners: bool, pred: &dyn Fn(&TyKind) -> bool) -> bool {
         self.find_stored(ty, through_owners, pred).is_some()
