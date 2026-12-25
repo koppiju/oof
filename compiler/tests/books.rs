@@ -77,8 +77,6 @@ const UNCONVERTED: &[&str] = &[
     "items/capabilities.md",
     "items/ext.md",
     "items/extern.md",
-    "items/functions.md",
-    "items/globals.md",
     "items/traits.md",
     "ownership/copy-move.md",
     "ownership/init-states.md",
