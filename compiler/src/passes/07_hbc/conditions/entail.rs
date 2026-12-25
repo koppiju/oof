@@ -60,8 +60,28 @@ impl Weight {
         self.k < other.k || (self.k == other.k && (self.strict || !other.strict))
     }
 
-    fn add(self, other: Weight) -> Weight {
-        Weight { k: self.k.saturating_add(other.k), strict: self.strict || other.strict }
+    /// The weight of the path over both, if it says something that fits ([`path_offset`]).
+    fn add(self, other: Weight) -> Option<Weight> {
+        Some(Weight { k: path_offset(self.k, other.k)?, strict: self.strict || other.strict })
+    }
+
+    /// The constraint `p <= q + (p - q)` between two integer constants; `None` if the difference does not fit (it
+    /// is left out: a wrapped difference would be a false constraint, and with it everything would follow).
+    fn between(p: i128, q: i128) -> Option<Weight> {
+        Some(Weight { k: p.checked_sub(q)?, strict: false })
+    }
+}
+
+/// The offset of the order that follows over a value in between: `a <= b + k1` and `b <= c + k2` give
+/// `a <= c + (k1 + k2)`; `None` if the sum says nothing that fits `i128`. A larger offset is the weaker order, so a
+/// sum below the smallest `i128` is rounded up to it (still true), but a sum above the largest one is never rounded
+/// down: that would be a tighter order than the one that follows. Constants reach that far: the hull of the exact
+/// product of two `u64` values is close to 2^127.
+pub(crate) fn path_offset(k1: i128, k2: i128) -> Option<i128> {
+    match k1.checked_add(k2) {
+        Some(k) => Some(k),
+        None if k1 < 0 => Some(i128::MIN),
+        None => None,
     }
 }
 
@@ -215,15 +235,18 @@ impl Known {
         if self.contradictory || graph.contradictory() {
             return Truth::Holds;
         }
-        // `x <= y + w`
-        let le = |x: &Val, y: &Val, w: i128| graph.at_most(x, y, w);
+        // `x <= y + w`; an offset that does not fit is not known to hold
+        let le = |x: &Val, y: &Val, w: Option<i128>| w.is_some_and(|w| graph.at_most(x, y, w));
+        // `k`, `k - 1`, `-k` and `-k - 1`
+        let (at, below) = (Some(k), k.checked_sub(1));
+        let (back, back_below) = (k.checked_neg(), k.checked_neg().and_then(|k| k.checked_sub(1)));
         let (holds, fails) = match op {
-            CmpOp::Le => (le(&a, &b, k), le(&b, &a, -k - 1)),
-            CmpOp::Lt => (le(&a, &b, k - 1), le(&b, &a, -k)),
-            CmpOp::Ge => (le(&b, &a, -k), le(&a, &b, k - 1)),
-            CmpOp::Gt => (le(&b, &a, -k - 1), le(&a, &b, k)),
-            CmpOp::Eq => (le(&a, &b, k) && le(&b, &a, -k), le(&a, &b, k - 1) || le(&b, &a, -k - 1)),
-            CmpOp::Ne => (le(&a, &b, k - 1) || le(&b, &a, -k - 1), le(&a, &b, k) && le(&b, &a, -k)),
+            CmpOp::Le => (le(&a, &b, at), le(&b, &a, back_below)),
+            CmpOp::Lt => (le(&a, &b, below), le(&b, &a, back)),
+            CmpOp::Ge => (le(&b, &a, back), le(&a, &b, below)),
+            CmpOp::Gt => (le(&b, &a, back_below), le(&a, &b, at)),
+            CmpOp::Eq => (le(&a, &b, at) && le(&b, &a, back), le(&a, &b, below) || le(&b, &a, back_below)),
+            CmpOp::Ne => (le(&a, &b, below) || le(&b, &a, back_below), le(&a, &b, at) && le(&b, &a, back)),
         };
         match (holds, fails) {
             (true, _) => Truth::Holds,
@@ -377,7 +400,11 @@ impl Graph {
         for (i, x) in nodes.iter().enumerate() {
             for (j, y) in nodes.iter().enumerate() {
                 match (x, y) {
-                    (Val::Int(p), Val::Int(q)) => relax(&mut dist, i, j, Weight { k: p - q, strict: false }),
+                    (Val::Int(p), Val::Int(q)) => {
+                        if let Some(w) = Weight::between(*p, *q) {
+                            relax(&mut dist, i, j, w);
+                        }
+                    }
                     (Val::Float(p), Val::Float(q)) if i != j => {
                         let (p, q) = (f64::from_bits(*p), f64::from_bits(*q));
                         if p <= q {
@@ -397,8 +424,8 @@ impl Graph {
             for i in 0..n {
                 let Some(im) = dist[i * n + m] else { continue };
                 for j in 0..n {
-                    if let Some(mj) = dist[m * n + j] {
-                        relax(&mut dist, i, j, im.add(mj));
+                    if let Some(w) = dist[m * n + j].and_then(|mj| im.add(mj)) {
+                        relax(&mut dist, i, j, w);
                     }
                 }
             }
@@ -451,12 +478,13 @@ impl Graph {
         for (j, node) in self.nodes.iter().enumerate() {
             let Val::Int(c) = *node else { continue };
             // (integer constraints are never strict)
-            if let Some(w) = self.weight(i, j).filter(|w| !w.strict) {
-                let bound = c.saturating_add(w.k);
+            // (integer constraints are never strict; a bound that does not fit is none: rounding it to the nearest
+            // `i128` would make it tighter than what follows)
+            let weight = |from: usize, to: usize| self.weight(from, to).filter(|w| !w.strict);
+            if let Some(bound) = weight(i, j).and_then(|w| c.checked_add(w.k)) {
                 hi = Some(hi.map_or(bound, |h| h.min(bound)));
             }
-            if let Some(w) = self.weight(j, i).filter(|w| !w.strict) {
-                let bound = c.saturating_sub(w.k);
+            if let Some(bound) = weight(j, i).and_then(|w| c.checked_sub(w.k)) {
                 lo = Some(lo.map_or(bound, |l| l.max(bound)));
             }
         }
@@ -562,5 +590,34 @@ mod tests {
         assert_eq!(known(&facts, &[]).compare(CmpOp::Eq, &at(1), &Val::Int(7), false), Truth::Holds);
         let facts = [Fact::Le { a: at(1), b: at(2), k: -1, strict: false }, Fact::Le { a: at(2), b: at(1), k: 0, strict: false }];
         assert_eq!(known(&facts, &[]).compare(CmpOp::Eq, &at(3), &Val::Int(7), false), Truth::Holds);
+    }
+
+    #[test]
+    fn constants_whose_difference_does_not_fit_prove_nothing() {
+        // the hulls of an exact product and of an exact difference of two `u64` values, with `x <= y`:
+        // `x <= P`, `Q <= y`, and `P - Q` does not fit `i128`
+        let le = |a: Val, b: Val| Fact::Le { a, b, k: 0, strict: false };
+        let (p, q) = (i128::from(u64::MAX) << 63, -i128::from(u64::MAX));
+        assert_eq!(p.checked_sub(q), None);
+        let k = known(&[le(at(1), Val::Int(p)), le(Val::Int(q), at(2)), le(at(1), at(2))], &[(at(3), U32)]);
+        assert_eq!(k.compare(CmpOp::Ne, &at(3), &Val::Int(0), false), Truth::Unknown);
+        assert_eq!(k.compare(CmpOp::Le, &at(1), &Val::Int(p), false), Truth::Holds);
+        assert_eq!(k.compare(CmpOp::Ge, &at(2), &Val::Int(q), false), Truth::Holds);
+        assert_eq!(k.bounds(&[&at(1), &at(2)]), Some(vec![(None, Some(p)), (Some(q), None)]));
+    }
+
+    #[test]
+    fn sums_of_weights_are_never_rounded_to_a_tighter_bound() {
+        let w = |k| Weight { k, strict: false };
+        assert_eq!(w(3).add(w(-5)), Some(w(-2)));
+        // too large: no constraint; too small: the smallest one is still true
+        assert_eq!(w(i128::MAX).add(w(1)), None);
+        assert_eq!(w(i128::MIN).add(w(-1)), Some(w(i128::MIN)));
+        assert_eq!(Weight::between(i128::MAX, -1), None);
+        assert_eq!(Weight::between(i128::MIN, 1), None);
+        // an offset that cannot be negated is not known to hold either way
+        let k = known(&[Fact::Le { a: at(1), b: Val::Int(i128::MAX), k: -1, strict: false }], &[]);
+        assert_eq!(k.compare_offset(CmpOp::Le, &at(1), &Val::Int(0), i128::MIN, false), Truth::Unknown);
+        assert_eq!(k.compare_offset(CmpOp::Gt, &at(1), &Val::Int(0), i128::MIN, false), Truth::Unknown);
     }
 }

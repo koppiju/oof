@@ -38,7 +38,7 @@
 use std::collections::BTreeSet;
 
 use super::{Fact, Facts, State, Val};
-use super::super::entail::{Known, Num};
+use super::super::entail::{Known, Num, path_offset};
 use crate::utils::fx_hash::FxHashMap;
 
 /// How a join treats the bounds that the arriving state weakens.
@@ -191,8 +191,11 @@ pub(super) fn restate_through_dead(s: &mut State, dead: &dyn Fn(&Val) -> bool) {
                 _ => None,
             })
             .collect();
+        // (an offset that does not fit is no order: [`path_offset`])
         let through = below
-            .flat_map(|(x, k1, s1)| above.iter().map(move |(y, k2, s2)| (x, *y, k1.saturating_add(*k2), s1 || *s2)))
+            .flat_map(|(x, k1, s1)| {
+                above.iter().filter_map(move |(y, k2, s2)| Some((x, *y, path_offset(k1, *k2)?, s1 || *s2)))
+            })
             .filter(|(x, y, ..)| x != y && !(x.is_const() && y.is_const()))
             .take(MAX_RESTATED);
         restated.extend(through.map(|(x, y, k, strict)| Fact::Le { a: x.clone(), b: y.clone(), k, strict }));

@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed an unsound case of the conditions: a comparison of two exact results whose bounds lie far apart could remove
+  the check of a later division, of other arithmetic or of an index. In `x := r * 9223372036854775808`, `y := c - a`
+  (of `usize` values), `if x <= y { 100 / r }` the compiler knows that `x` is at most about 2^127 and `y` at least
+  -(2^64 - 1); it computed the distance between the two bounds past the range it computes in, took the wrapped number
+  for a fact, and everything followed from it, also "`r` is not 0". A distance or a sum of offsets that does not fit
+  is no fact now.
 - Warnings and advice also show while the program has errors. Before, one broken function hid the warnings, the runtime
   checks and the inferred attributes of all others. Now the editor and `oofc check --report` show them for every
   function that the errors do not affect: not for the broken function and its callers, whose checks may change with the

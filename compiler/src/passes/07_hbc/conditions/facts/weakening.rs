@@ -80,7 +80,8 @@ pub(super) fn implies_order(s: &State, a: &Val, b: &Val, k: i128) -> bool {
     if s.range(tighter).next().is_some() || (k >= 0 && s.contains(&Fact::same(a.clone(), b.clone()))) {
         return true;
     }
-    matches!((constant(s, a), constant(s, b)), (Some(x), Some(y)) if x <= y.saturating_add(k))
+    // (a sum that does not fit `i128` is not looked at: the order is then not known to follow)
+    matches!((constant(s, a), constant(s, b)), (Some(x), Some(y)) if y.checked_add(k).is_some_and(|most| x <= most))
 }
 
 /// The integer constant the value is: a constant, or a value with a fact `Same(v, c)` (constants order after

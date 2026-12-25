@@ -1,0 +1,22 @@
+//@ panic: division by zero
+//@ stdin: 4\n5\n0
+// The bounds of the two exact results are constants far apart: `x` is at most about 2^127 (a product of two
+// `usize` values), `y` at least -(2^64 - 1). Their distance does not fit the range the compiler computes in; it is
+// no fact, and the comparison says nothing about `r`: with `r == 0` both sides are small and the division fails.
+use std.io
+
+usize number() { usize::parse(io::readln())!! }
+
+u8 f(usize a, usize c, usize r) {
+    x := r * 9223372036854775808
+    y := c - a
+    if x <= y { return (100 / r) as u8 }
+    0
+}
+
+u8 main() {
+    a := number()
+    c := number()
+    io::println(f"{f(a, c, number())}")
+    0
+}
