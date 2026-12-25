@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- *(preview)* `.oof` files have an icon, the logo of oof, in file icon themes that show the icons of languages (such as the
+  default theme Seti).
+- *(preview)* The colour themes "oof Light" and "oof Dark" with the colours of the website. Choose one with the command
+  "Preferences: Color Theme".
 - *(preview)* `.oof` files are formatted with `poof fmt` on every save, and by "Format Document". Switch it off with
   `"[oof]": { "editor.formatOnSave": false }`. Needs a poof with `poof fmt --stdin`.
 - *(preview)* In a poof project, editors indent `.oof` files by the `indent` of the table `[fmt]` in `poof.toml` (4 spaces

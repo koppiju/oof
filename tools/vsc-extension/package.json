@@ -19,6 +19,7 @@
   ],
   "scripts": {
     "build:grammar": "node scripts/build-grammar.js",
+    "build:themes": "node scripts/build-themes.js",
     "test": "node --test test/*.test.js",
     "package:vsix": "vsce package"
   },
@@ -39,7 +40,9 @@
     "debug.js",
     "lenses.js",
     "language-configuration.json",
+    "icons/**",
     "syntaxes/**",
+    "themes/**",
     "node_modules/**"
   ],
   "contributes": {
@@ -47,6 +50,7 @@
       "id": "oof",
       "aliases": ["oof"],
       "extensions": [".oof"],
+      "icon": { "light": "./icons/oof-light.svg", "dark": "./icons/oof-dark.svg" },
       "configuration": "./language-configuration.json"
     }],
     "semanticTokenTypes": [
@@ -66,6 +70,10 @@
         "attribute": ["entity.other.attribute-name.oof"]
       }
     }],
+    "themes": [
+      { "label": "oof Light", "uiTheme": "vs", "path": "./themes/oof-light-color-theme.json" },
+      { "label": "oof Dark", "uiTheme": "vs-dark", "path": "./themes/oof-dark-color-theme.json" }
+    ],
     "configurationDefaults": {
       "[oof]": {
         "editor.formatOnSave": true
@@ -76,7 +84,9 @@
       "editor.semanticTokenColorCustomizations": {
         "rules": {
           "attribute:oof": { "foreground": "#B180D7", "bold": true }
-        }
+        },
+        "[oof Light]": { "rules": { "attribute:oof": { "foreground": "#8F6100", "bold": true } } },
+        "[oof Dark]": { "rules": { "attribute:oof": { "foreground": "#F2C879", "bold": true } } }
       },
       "editor.tokenColorCustomizations": {
         "textMateRules": [
@@ -84,7 +94,23 @@
             "scope": "entity.other.attribute-name.oof",
             "settings": { "foreground": "#B180D7", "fontStyle": "bold" }
           }
-        ]
+        ],
+        "[oof Light]": {
+          "textMateRules": [
+            {
+              "scope": "entity.other.attribute-name.oof",
+              "settings": { "foreground": "#8F6100", "fontStyle": "bold" }
+            }
+          ]
+        },
+        "[oof Dark]": {
+          "textMateRules": [
+            {
+              "scope": "entity.other.attribute-name.oof",
+              "settings": { "foreground": "#F2C879", "fontStyle": "bold" }
+            }
+          ]
+        }
       }
     },
     "breakpoints": [{ "language": "oof" }],

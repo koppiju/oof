@@ -49,6 +49,12 @@ How many milliseconds you must stop typing before the program is checked. The de
 
 The programs used for debugging; see the README of the extension.
 
+### Colour themes and icon {#themes}
+
+The extension contains the themes "oof Light" and "oof Dark" with the colours of the oof website. Choose one with the command
+"Preferences: Color Theme". `.oof` files show the logo of oof, if the file icon theme supports icons of languages, as the default
+theme Seti does.
+
 ### Formatting on save {#setting-format}
 
 VS Code formats an `.oof` file with [`poof fmt`](../../poof-reference/book/formatting.html) whenever you save it. Switch this off with

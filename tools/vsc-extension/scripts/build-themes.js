@@ -1,0 +1,199 @@
+"use strict";
+
+// Generates the colour themes "oof Light" and "oof Dark" (themes/*.json) from the palettes below: `node
+// scripts/build-themes.js`. The colours of the first two groups are those of the website (its variables `--oof-*`); the
+// others extend them to what the editor tells apart in addition, and the colours of the window are mixed from them.
+// `npm test` checks that the committed themes are the generated ones and that their text is readable.
+
+const fs = require("fs");
+const path = require("path");
+
+const PALETTES = {
+  "oof Light": {
+    type: "light",
+    bg: "#FCFBFF", surface: "#F3F0FF", border: "#E4DDFB", text: "#2D2645", muted: "#686180",
+    primary: "#7C5FE0", onPrimary: "#FFFFFF", accent: "#2F9C92", link: "#6E52D1",
+    keyword: "#6747D2", typeName: "#1F7A72", string: "#43701F", number: "#AD3F68", comment: "#857D9E", func: "#3A5EC4",
+    modifier: "#4338B8", visibility: "#0B7296", attribute: "#8F6100",
+    magenta: "#A02BA8", error: "#C22F4D", warning: "#9A5B00",
+  },
+  "oof Dark": {
+    type: "dark",
+    bg: "#1A1726", surface: "#232035", border: "#363150", text: "#EEEAFB", muted: "#ADA6C8",
+    primary: "#C4B5FD", onPrimary: "#1A1726", accent: "#7DD3C8", link: "#D6CCFE",
+    keyword: "#C4B5FD", typeName: "#7DD3C8", string: "#BEE3A0", number: "#F5B3CB", comment: "#6F6890", func: "#A5C8FF",
+    modifier: "#8C9BFF", visibility: "#5CCBF0", attribute: "#F2C879",
+    magenta: "#F09CF0", error: "#FF8A9E", warning: "#F0B860",
+  },
+};
+
+/** The file of the theme `name`, relative to the extension. */
+function themeFile(name) {
+  return `themes/${name.toLowerCase().replace(" ", "-")}-color-theme.json`;
+}
+
+/** `color` with the opacity `percent`. */
+function fade(color, percent) {
+  return color + Math.round((percent / 100) * 255).toString(16).padStart(2, "0").toUpperCase();
+}
+
+/** `percent` of `a` mixed with `b`. */
+function mix(a, b, percent) {
+  const channel = (color, i) => parseInt(color.slice(i, i + 2), 16);
+  const mixed = [1, 3, 5].map((i) => Math.round((channel(a, i) * percent + channel(b, i) * (100 - percent)) / 100));
+  return "#" + mixed.map((c) => c.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+/** The colours of the window. */
+function windowColors(p) {
+  const { bg, surface, border, text, muted, primary, onPrimary, accent } = p;
+  const colors = {
+    foreground: text, descriptionForeground: muted, disabledForeground: fade(muted, 60), errorForeground: p.error,
+    focusBorder: primary, "icon.foreground": muted, "selection.background": fade(primary, 35),
+    "textLink.foreground": p.link, "textLink.activeForeground": primary, "textCodeBlock.background": surface,
+    "textPreformat.foreground": p.func, "textBlockQuote.background": surface, "textBlockQuote.border": primary,
+    "widget.border": border, "widget.shadow": fade("#000000", p.type === "dark" ? 40 : 15),
+    "progressBar.background": primary, "badge.background": primary, "badge.foreground": onPrimary,
+
+    "button.background": primary, "button.foreground": onPrimary, "button.hoverBackground": mix(primary, text, 85),
+    "button.secondaryBackground": border, "button.secondaryForeground": text,
+    "checkbox.background": bg, "checkbox.border": muted, "checkbox.foreground": text,
+    "dropdown.background": bg, "dropdown.border": border, "dropdown.foreground": text,
+    "input.background": bg, "input.border": border, "input.foreground": text, "input.placeholderForeground": muted,
+    "inputOption.activeBackground": fade(primary, 30), "inputOption.activeForeground": text,
+    "inputValidation.errorBackground": mix(p.error, bg, 15), "inputValidation.errorBorder": p.error,
+    "inputValidation.warningBackground": mix(p.warning, bg, 15), "inputValidation.warningBorder": p.warning,
+    "inputValidation.infoBackground": mix(p.func, bg, 15), "inputValidation.infoBorder": p.func,
+    "scrollbarSlider.background": fade(muted, 25), "scrollbarSlider.hoverBackground": fade(muted, 40),
+    "scrollbarSlider.activeBackground": fade(muted, 55),
+
+    "list.activeSelectionBackground": fade(primary, 25), "list.activeSelectionForeground": text,
+    "list.inactiveSelectionBackground": fade(primary, 15), "list.hoverBackground": fade(primary, 10),
+    "list.focusOutline": primary, "list.highlightForeground": primary, "list.errorForeground": p.error,
+    "list.warningForeground": p.warning, "tree.indentGuidesStroke": border,
+
+    "titleBar.activeBackground": surface, "titleBar.activeForeground": text, "titleBar.border": border,
+    "titleBar.inactiveBackground": surface, "titleBar.inactiveForeground": muted,
+    "activityBar.background": surface, "activityBar.foreground": primary, "activityBar.border": border,
+    "activityBar.inactiveForeground": muted, "activityBar.activeBorder": primary,
+    "activityBarBadge.background": primary, "activityBarBadge.foreground": onPrimary,
+    "sideBar.background": surface, "sideBar.foreground": text, "sideBar.border": border,
+    "sideBarTitle.foreground": muted, "sideBarSectionHeader.background": surface, "sideBarSectionHeader.border": border,
+    "statusBar.background": surface, "statusBar.foreground": muted, "statusBar.border": border,
+    "statusBar.debuggingBackground": primary, "statusBar.debuggingForeground": onPrimary,
+    "statusBarItem.remoteBackground": primary, "statusBarItem.remoteForeground": onPrimary,
+    "editorGroup.border": border, "editorGroupHeader.tabsBackground": surface, "editorGroupHeader.tabsBorder": border,
+    "tab.activeBackground": bg, "tab.activeForeground": text, "tab.activeBorderTop": primary, "tab.border": border,
+    "tab.inactiveBackground": surface, "tab.inactiveForeground": muted, "tab.hoverBackground": bg,
+    "breadcrumb.foreground": muted, "breadcrumb.focusForeground": text, "breadcrumb.activeSelectionForeground": primary,
+    "panel.background": bg, "panel.border": border, "panelTitle.activeBorder": primary,
+    "panelTitle.activeForeground": text, "panelTitle.inactiveForeground": muted,
+    "menu.background": surface, "menu.foreground": text, "menu.border": border,
+    "menu.selectionBackground": fade(primary, 25), "menu.selectionForeground": text, "menu.separatorBackground": border,
+    "notifications.background": surface, "notifications.foreground": text, "notifications.border": border,
+    "quickInput.background": surface, "quickInput.foreground": text, "pickerGroup.border": border,
+    "pickerGroup.foreground": primary, "keybindingLabel.foreground": text,
+
+    "editor.background": bg, "editor.foreground": text, "editorCursor.foreground": primary,
+    "editorLineNumber.foreground": p.comment, "editorLineNumber.activeForeground": text,
+    "editor.lineHighlightBackground": surface, "editor.selectionBackground": fade(primary, 30),
+    "editor.inactiveSelectionBackground": fade(primary, 18), "editor.selectionHighlightBackground": fade(accent, 20),
+    "editor.wordHighlightBackground": fade(accent, 18), "editor.wordHighlightStrongBackground": fade(accent, 30),
+    "editor.findMatchBackground": fade(p.attribute, 45), "editor.findMatchHighlightBackground": fade(p.attribute, 22),
+    "editor.hoverHighlightBackground": fade(primary, 15), "editorLink.activeForeground": p.link,
+    "editorIndentGuide.background1": border, "editorIndentGuide.activeBackground1": muted,
+    "editorWhitespace.foreground": border, "editorRuler.foreground": border, "editorCodeLens.foreground": muted,
+    "editorInlayHint.background": surface, "editorInlayHint.foreground": muted,
+    "editorBracketMatch.background": fade(primary, 20), "editorBracketMatch.border": primary,
+    "editorBracketHighlight.foreground1": p.keyword, "editorBracketHighlight.foreground2": p.typeName,
+    "editorBracketHighlight.foreground3": p.func, "editorBracketHighlight.unexpectedBracket.foreground": p.error,
+    "editorWidget.background": surface, "editorWidget.border": border, "editorHoverWidget.background": surface,
+    "editorHoverWidget.border": border, "editorSuggestWidget.background": surface, "editorSuggestWidget.border": border,
+    "editorSuggestWidget.highlightForeground": primary, "editorSuggestWidget.selectedBackground": fade(primary, 25),
+    "editorSuggestWidget.selectedForeground": text, "peekView.border": primary, "peekViewEditor.background": surface,
+    "peekViewResult.background": surface, "peekViewTitle.background": surface,
+    "editorError.foreground": p.error, "editorWarning.foreground": p.warning, "editorInfo.foreground": p.func,
+    "editorHint.foreground": accent, "editorUnnecessaryCode.opacity": "#000000A0",
+    "editorGutter.addedBackground": p.string, "editorGutter.modifiedBackground": p.func,
+    "editorGutter.deletedBackground": p.error, "editorOverviewRuler.border": border,
+    "diffEditor.insertedTextBackground": fade(p.string, 20), "diffEditor.removedTextBackground": fade(p.error, 20),
+    "gitDecoration.addedResourceForeground": p.string, "gitDecoration.untrackedResourceForeground": p.string,
+    "gitDecoration.modifiedResourceForeground": p.func, "gitDecoration.deletedResourceForeground": p.error,
+    "gitDecoration.conflictingResourceForeground": p.magenta, "gitDecoration.ignoredResourceForeground": p.comment,
+    "debugIcon.breakpointForeground": p.error, "editor.stackFrameHighlightBackground": fade(p.attribute, 25),
+
+    "terminal.background": bg, "terminal.foreground": text, "terminalCursor.foreground": primary,
+  };
+  const ansi = {
+    Black: p.type === "dark" ? border : text, Red: p.error, Green: p.string, Yellow: p.attribute, Blue: p.func,
+    Magenta: p.magenta, Cyan: p.typeName, White: p.type === "dark" ? text : muted,
+  };
+  for (const [name, color] of Object.entries(ansi)) {
+    colors[`terminal.ansi${name}`] = color;
+    colors[`terminal.ansiBright${name}`] = name === "Black" ? muted : mix(color, text, 85);
+  }
+  return colors;
+}
+
+/** The colours of the words, by the scopes that the grammars of all languages share; a later rule wins. */
+function tokenColors(p) {
+  const rule = (foreground, scope, fontStyle) => ({ scope, settings: { foreground, ...(fontStyle && { fontStyle }) } });
+  return [
+    rule(p.text, ["source", "variable", "punctuation", "keyword.operator", "meta.embedded"]),
+    rule(p.comment, ["comment", "punctuation.definition.comment"], "italic"),
+    rule(p.string, ["string", "punctuation.definition.string"]),
+    rule(p.number, ["constant.numeric", "constant.language", "constant.character.escape", "constant.other.placeholder"]),
+    rule(p.keyword, ["keyword", "keyword.control", "keyword.operator.new", "keyword.operator.expression", "variable.language"]),
+    rule(p.modifier, ["storage.type", "storage.modifier"]),
+    rule(p.typeName, [
+      "entity.name.type", "entity.name.class", "entity.other.inherited-class", "entity.name.namespace", "support.type",
+      "support.class", "entity.name.tag",
+    ]),
+    rule(p.func, ["entity.name.function", "support.function", "meta.function-call.generic"]),
+    rule(p.visibility, ["variable.other.enummember", "variable.other.constant", "support.constant"]),
+    rule(p.attribute, ["entity.other.attribute-name", "meta.decorator", "entity.name.function.decorator"]),
+    rule(p.error, ["invalid"]),
+    rule(p.primary, ["markup.heading", "markup.heading entity.name"], "bold"),
+    { scope: "markup.bold", settings: { fontStyle: "bold" } },
+    { scope: "markup.italic", settings: { fontStyle: "italic" } },
+    rule(p.func, ["markup.inline.raw", "markup.fenced_code"]),
+    rule(p.link, ["markup.underline.link"]),
+    rule(p.string, ["markup.inserted"]),
+    rule(p.error, ["markup.deleted"]),
+  ];
+}
+
+/** The colours of the words that a language server classifies: the same as those of the scopes. */
+function semanticTokenColors(p) {
+  return {
+    namespace: p.typeName, type: p.typeName, struct: p.typeName, class: p.typeName, enum: p.typeName,
+    interface: p.typeName, typeParameter: p.typeName, function: p.func, method: p.func, macro: p.func,
+    property: p.text, parameter: p.text, variable: p.text, enumMember: p.visibility, keyword: p.keyword,
+    declarationKeyword: p.modifier, modifierKeyword: p.modifier, visibilityModifier: p.visibility,
+    constantKeyword: p.number, attribute: p.attribute, decorator: p.attribute,
+    string: p.string, number: p.number, comment: p.comment,
+  };
+}
+
+/** The theme `name` as the text of its file. */
+function theme(name) {
+  const p = PALETTES[name];
+  const content = {
+    $schema: "vscode://schemas/color-theme",
+    name,
+    type: p.type,
+    semanticHighlighting: true,
+    colors: windowColors(p),
+    tokenColors: tokenColors(p),
+    semanticTokenColors: semanticTokenColors(p),
+  };
+  return JSON.stringify(content, null, 2) + "\n";
+}
+
+if (require.main === module) {
+  for (const name of Object.keys(PALETTES)) {
+    fs.writeFileSync(path.join(__dirname, "..", themeFile(name)), theme(name));
+  }
+}
+
+module.exports = { PALETTES, theme, themeFile };
