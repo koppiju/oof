@@ -590,6 +590,11 @@ The rules:
 The mistakes are compile errors:
 
 ```text
+error: cannot write `ps[i].stats.hits` here: it is only locked for reading
+note: this block locks `r.players` only for reading
+hint: lock just the part you change for writing: `lock ps[i].stats as mut s { s.hits += 1 }`
+hint: or lock all of `r.players` for writing: `lock r.players as mut ps`
+
 error: `r.players[1]` is not inside the place the innermost `lock` block holds
 note: this block holds `r.players[0]` until its end
 note: locks inside `sync` storage are nested in tree order: each one inside the place of the innermost

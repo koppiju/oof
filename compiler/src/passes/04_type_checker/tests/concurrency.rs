@@ -16,7 +16,7 @@ fn sync_and_lock() {
     err_main("sync i64 counter = 0\ni64 x = counter", "can only be accessed in a `lock` block");
     err_main("i64 a = 0\nlock a as mut v { }", "cannot lock this place mutably");
     ok_main("mut i64 a = 0\nlock a as mut v { v = 1 }");
-    err_main("sync i64 counter = 0\nlock counter as r { r += 1 }", "cannot assign to this place");
+    err_main("sync i64 counter = 0\nlock counter as r { r += 1 }", "cannot write `r` here: it is only locked for reading");
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn lock_binding_is_an_alias() {
     );
     err(
         &format!("{}u8 main() {{ sync stats := Stats(0); lock stats as s {{ s.hits = 1 }}; 0 }}", src),
-        "cannot assign to this place",
+        "cannot write `s.hits` here: it is only locked for reading",
     );
 }
 
@@ -122,6 +122,81 @@ fn writes_to_shared_storage_need_mut() {
         "u0 add(&mut sync i64 c) { }\nu0 f(&sync i64 c) { add(c) }\nu8 main() { 0 }",
         "a read-only `&sync T` cannot become a writable `&mut sync T`",
     );
+}
+
+/// The structs of the tests of writes under read locks.
+const WORLD: &str = "struct Stats(u64 score)\nstruct Player([char] name, Stats stats)\nstruct World([Player] players, u64 epoch)\n\
+                     sync World world = World([], 0)\n";
+
+/// A write under an inner read lock (D142) is reported as a place locked only for reading, with the read lock and
+/// the `sync` declaration, and fixed by an inner write lock on just the changed struct (or by locking the whole
+/// place of the inner lock for writing).
+#[test]
+fn writes_under_inner_read_locks() {
+    let src = format!(
+        "{WORLD}u0 reward(usize i) {{\n lock world as w {{\n  lock w.players as ps {{\n   ps[i].stats.score += 10\n  }}\n }}\n}}\n\
+         u8 main() {{ 0 }}"
+    );
+    let d = error_with(&src, "cannot write `ps[i].stats.score` here: it is only locked for reading");
+    assert_eq!(
+        d.labels_by_line(&src),
+        vec!["7: this block locks `w.players` only for reading", "4: `world` is declared `sync` here: tasks share it"]
+    );
+    assert_eq!(
+        d.hints(),
+        vec![
+            "lock just the part you change for writing: `lock ps[i].stats as mut s { s.score += 10 }`",
+            "or lock all of `w.players` for writing: `lock w.players as mut ps`",
+        ]
+    );
+    ok(&d.fixed(&src));
+    assert!(d.fixed(&src).contains("   lock ps[i].stats as mut s { s.score += 10 }\n"));
+    ok(&d.fixes[1].apply(&src));
+    // an element is locked on its own; the binding's name does not hide a variable in scope
+    let src = format!("{WORLD}u8 main() {{\n s := 1u64\n lock world as w {{ lock w.players as ps {{ ps[0] = Player(\"a\", Stats(s)) }} }}\n 0\n}}");
+    let d = error_with(&src, "cannot write `ps[0]` here");
+    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock ps[0] as mut p { p = Player(\"a\", Stats(s)) }`");
+    ok(&d.fixed(&src));
+    let src = format!("{WORLD}u8 main() {{\n p := 1u64\n lock world as w {{ lock w.players as ps {{ ps[0].stats.score = p }} }}\n 0\n}}");
+    assert!(fixed(&src, "cannot write").contains("lock ps[0].stats as mut s { s.score = p }"));
+    let src = format!("{WORLD}u8 main() {{\n s := 1u64\n lock world as w {{ lock w.players as ps {{ ps[0].stats.score = s }} }}\n 0\n}}");
+    assert!(fixed(&src, "cannot write").contains("lock ps[0].stats as mut stats { stats.score = s }"));
+}
+
+/// A write under a read lock of a whole `sync` root: an inner write lock on the changed part, or a write lock of the
+/// root. Other changes than assignments, and writes that read other places under the lock, get the hint as text.
+#[test]
+fn writes_under_read_locks_of_roots() {
+    let src = format!("{WORLD}u8 main() {{\n lock world as w {{\n  w.epoch = 3\n }}\n 0\n}}");
+    let d = error_with(&src, "cannot write `w.epoch` here: it is only locked for reading");
+    assert_eq!(
+        d.hints(),
+        vec![
+            "lock just the part you change for writing: `lock w.epoch as mut e { e = 3 }`",
+            "or lock all of `world` for writing: `lock world as mut w`",
+        ]
+    );
+    ok(&d.fixed(&src));
+    ok(&d.fixes[1].apply(&src));
+    let src = format!("{WORLD}u8 main() {{ lock world as w {{ w.players.push(Player(\"a\", Stats(0))) }}\n 0 }}");
+    let d = error_with(&src, "cannot modify this growable array: `w.players` is only locked for reading");
+    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock w.players as mut p { .. }`");
+    assert_eq!(d.fixes.len(), 1, "only the write lock of the root is a fix");
+    let src = format!("{WORLD}u8 main() {{ lock world as w {{ w.epoch = w.epoch + 1 }}\n 0 }}");
+    let d = error_with(&src, "cannot write `w.epoch` here");
+    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock w.epoch as mut e { .. }`");
+    // locks nest in tree order: a write through the outer binding inside an inner block
+    let src = format!("{WORLD}u8 main() {{ lock world as w {{ lock w.players as ps {{ w.epoch = 1 }} }}\n 0 }}");
+    let d = error_with(&src, "cannot write `w.epoch` here");
+    assert!(d.hints()[0].starts_with("locks nest in tree order: write it outside of the inner block `lock w.players as ps { .. }`"));
+    // storage lent for read locks only
+    let src = "struct S(u64 n)\nu0 f(&sync S x) { lock *x as r { r.n = 1 } }\nu8 main() { 0 }";
+    let d = error_with(src, "cannot write `r.n` here: it is only locked for reading");
+    assert!(d.hints()[0].starts_with("`x` has the type `&sync S`, which lends the storage only for read locks"));
+    assert!(d.fixes.is_empty());
+    // a held view of other storage, and an immutable link, keep the old message
+    err_main("mut i64 a = 0\nlock a as v { v = 1 }", "cannot assign to this place: it is reached through the immutable link");
+    err("struct S(u64 n)\nu0 f(&S s) { s.n = 1 }\nu8 main() { 0 }", "it is reached through the immutable link `&S`");
 }
 
 /// `sync T x`: shared-mutable globals.

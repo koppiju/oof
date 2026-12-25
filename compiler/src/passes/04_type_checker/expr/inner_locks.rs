@@ -39,6 +39,8 @@ pub(in crate::passes::type_checker) struct HeldBlock {
 pub(in crate::passes::type_checker) struct HeldBinding {
     pub local: LocalId,
     pub kind: HeldKind,
+    /// the locked place
+    pub place: ExprId,
     /// the place's source text (`r.players[i]`)
     pub text: String,
     /// inner locks are taken through the binding: `Some(true)` if one of them, or one nested in them, writes
@@ -70,7 +72,7 @@ pub(in crate::passes::type_checker) struct InnerTarget {
 impl Checker<'_> {
     /// The binding of a held block `e` is reached through, by projections that stay inside the storage (fields,
     /// elements, payloads, targets of owners), with the use of the binding.
-    fn place_base(&mut self, e: ExprId) -> Option<(LocalId, ExprId)> {
+    pub(super) fn place_base(&mut self, e: ExprId) -> Option<(LocalId, ExprId)> {
         match self.ex(e).kind.clone() {
             ExprKind::Field { base, .. } | ExprKind::Index { base, .. } | ExprKind::Unwrap(base) => {
                 self.place_base(base)
@@ -92,7 +94,7 @@ impl Checker<'_> {
     }
 
     /// The held binding `l`: the index of its block and the binding.
-    fn held(&self, l: LocalId) -> Option<(usize, &HeldBinding)> {
+    pub(super) fn held(&self, l: LocalId) -> Option<(usize, &HeldBinding)> {
         let blocks = self.b.held_locks.iter().enumerate().rev();
         blocks.into_iter().find_map(|(i, b)| b.bindings.iter().find(|h| h.local == l).map(|h| (i, h)))
     }

@@ -10,7 +10,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 use crate::passes::type_checker::Checker;
-use crate::passes::type_checker::place::PlaceMut;
+use crate::passes::type_checker::place::{Change, PlaceMut};
 use super::inner_locks::{HeldBinding, HeldBlock, HeldKind, InnerTarget};
 
 /// Whether `name` is one of the associated functions that consume a future: `Future::join`, `Future::cancel`.
@@ -58,7 +58,7 @@ impl<'p> Checker<'p> {
                 (None, false) => HeldKind::View,
             };
             let text = self.source_text(t.place.span);
-            held.bindings.push(HeldBinding { local: l, kind, text, frame: None });
+            held.bindings.push(HeldBinding { local: l, kind, place: p, text, frame: None });
             let inner = inner.map(|i| i.base);
             out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync, inner, frame: None });
         }
@@ -120,7 +120,7 @@ impl<'p> Checker<'p> {
                 }
             }
             Some(PlaceMut::Immutable(why)) if t.mutable && !sync => {
-                self.report_immutable(p, t.place.span, format!("cannot lock this place mutably: {}", why));
+                self.report_immutable(p, t.place.span, Change::Other("cannot lock this place mutably"), &why);
             }
             _ if t.mutable && sync => {
                 if let Some(read_only) = self.read_only_sync(p) {

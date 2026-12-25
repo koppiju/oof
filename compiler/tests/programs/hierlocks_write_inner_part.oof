@@ -1,0 +1,26 @@
+//@ run
+// D142: the fix of `hierlocks_write_under_read_lock.oof`: each task writes the score of its player under an inner
+// write lock on just that player's stats, while all of them hold the world and the list of players for reading.
+use std.io
+use std.thread
+
+struct Stats(u64 score)
+struct Player([char] name, Stats stats)
+struct World([Player] players)
+
+sync World world = World([Player("ada", Stats(0)), Player("bob", Stats(0)), Player("cy", Stats(0))])
+
+u0 reward(usize i) {
+    lock world as w {
+        lock w.players as ps {
+            lock ps[i].stats as mut s { s.score += 10 }
+        }
+    }
+}
+
+u8 main() {
+    tasks := for i in 0 .. 3usize { thread::spawn reward(i) }
+    for t in tasks { t->join() }
+    lock world as w { for p in &w.players { io::println(f"{p.name}: {p.stats.score}") } }
+    0
+}
