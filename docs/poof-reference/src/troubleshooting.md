@@ -18,3 +18,18 @@ file with `root = "..."` in `[package]`.
 **The C compiler fails.** poof builds through the compiler, which needs a C compiler (`cc`, or the one named by
 `CC`). Flags of the mode's `cflags` and of `OOFC_CFLAGS` are passed to it as given; `poof build --time-passes`
 shows each C compiler run with its flags.
+
+**`there is no dependency 'x'`.** A `use dep.x` names a dependency the package does not declare. Add it with `poof
+add <git url>//<dir>` (or `--as x` if its directory has another name). If `x` is a dependency of a dependency, the
+program must declare it too: each package uses only what it declares.
+
+**`cannot fetch the dependency`.** poof runs `git` to clone or fetch the repository; the note shows git's message.
+Check the URL and your access (ssh key, credentials). Dependencies already in the cache and in `poof.lock` need no
+network.
+
+**`the dependency ... comes from two different sources`.** Two packages declare the same name for different
+libraries or different commits; the error names both declarations. Use the same source and pin in both, or rename
+one.
+
+**A dependency does not pick up a new commit.** Builds use the commit in `poof.lock`; run `poof update <name>`. A
+local directory dependency (`{ path = ... }`) is always used as it is.

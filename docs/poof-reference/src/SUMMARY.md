@@ -6,4 +6,6 @@
 - [Commands](commands.md)
 - [The project file `poof.toml`](poof-toml.md)
 - [Modes](modes.md)
+- [Dependencies](dependencies.md)
+- [Libraries](libraries.md)
 - [Troubleshooting](troubleshooting.md)

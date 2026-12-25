@@ -19,9 +19,14 @@ fn project(name: &str, manifest: &str, main: &str) -> PathBuf {
     dir
 }
 
-/// Runs `poof args` in `dir`.
+/// Runs `poof args` in `dir`, with a cache directory of the tests (for git dependencies).
 fn poof(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_poof")).args(args).current_dir(dir).output().expect("failed to run poof")
+    Command::new(env!("CARGO_BIN_EXE_poof"))
+        .args(args)
+        .current_dir(dir)
+        .env("XDG_CACHE_HOME", PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("poof-cache"))
+        .output()
+        .expect("failed to run poof")
 }
 
 fn stdout(out: &Output) -> String {
@@ -194,4 +199,149 @@ fn test_runs_the_tests_of_the_project() {
     assert!(dir.join("target/dev/t-test").exists());
     // the program itself is built without the tests
     assert!(poof(&dir, &["run"]).status.success());
+}
+
+/// Writes the files `files` (paths relative to `dir` and contents), creating their directories.
+fn write_files(dir: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// Runs `git args` in `dir` (with an identity for commits); fails the test if git fails.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "user.name=poof", "-c", "user.email=poof@example.org", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("failed to run git");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+const LIB_MANIFEST: &str = "[package]\nname = \"greet\"\nkind = \"lib\"\n";
+const USES_GREET: &str = "use dep.greet\n\nu8 main() {\n    greet::hello()\n    0\n}\n";
+
+/// A git repository `repo` in `dir` holding the library `greet` (which uses the library `color` of the same
+/// repository) and `color`; the greeting is `word`.
+fn library_repository(dir: &Path, word: &str) -> PathBuf {
+    let repo = dir.join("repo");
+    let greet = format!("use std.io\nuse dep.color\n\npub u0 hello() {{ io::println(f\"{word}, {{color::NAME}}!\") }}\n");
+    write_files(&repo, &[
+        ("greet/poof.toml", &format!("{LIB_MANIFEST}\n[dependencies]\ncolor = {{ path = \"../color\" }}\n")),
+        ("greet/src/lib.oof", &greet),
+        ("color/poof.toml", "[package]\nname = \"color\"\nkind = \"lib\"\n"),
+        ("color/src/lib.oof", "pub [char] NAME = \"red\"\n"),
+    ]);
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "greet"]);
+    repo
+}
+
+/// `poof add <repo>//<dir>` adds a git dependency (with the dependencies it declares), pins its commit in poof.lock
+/// and records it for the language server; builds use the pinned commit until `poof update`.
+#[test]
+fn git_dependencies_are_added_pinned_and_updated() {
+    let dir = scratch("git-deps");
+    let repo = library_repository(&dir, "Hello");
+    let app = project("git-deps/app", "[package]\nname = \"app\"\n\n# kept\n[settings]\n", USES_GREET);
+    let out = poof(&app, &["add", "../repo//greet"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("added the dependency `greet`: ../repo//greet at commit "), "{}", stderr(&out));
+    let manifest = std::fs::read_to_string(app.join("poof.toml")).unwrap();
+    assert!(manifest.ends_with("# kept\n[settings]\n\n[dependencies]\ngreet = { git = \"../repo\", path = \"greet\" }\n"), "{manifest}");
+    let lock = std::fs::read_to_string(app.join("poof.lock")).unwrap();
+    assert!(lock.contains("name = \"greet\"\ngit = \"../repo\"\npath = \"greet\"\ncommit = \""), "{lock}");
+    let recorded = std::fs::read_to_string(app.join("target/dependencies")).unwrap();
+    assert!(recorded.starts_with("greet=") && recorded.contains("\ngreet/color="), "{recorded}");
+    let out = poof(&app, &["run"]);
+    assert_eq!(stdout(&out), "Hello, red!\n", "{}", stderr(&out));
+
+    // a new commit is used only after `poof update`
+    std::fs::write(repo.join("greet/src/lib.oof"), "use std.io\npub u0 hello() { io::println(\"Hi!\") }\n").unwrap();
+    git(&repo, &["commit", "-q", "-am", "hi"]);
+    assert_eq!(stdout(&poof(&app, &["run"])), "Hello, red!\n");
+    let out = poof(&app, &["update"]);
+    assert!(stderr(&out).contains("updated `greet`: "), "{}", stderr(&out));
+    assert_eq!(stdout(&poof(&app, &["run"])), "Hi!\n");
+    assert!(stderr(&poof(&app, &["update", "greet"])).contains("up to date"));
+
+    // tags pin, and the program uses only what it declares
+    git(&repo, &["tag", "v1", "HEAD~1"]);
+    assert!(poof(&app, &["add", "../repo//greet", "--tag", "v1"]).status.success());
+    assert!(std::fs::read_to_string(app.join("poof.toml")).unwrap().contains("greet = { git = \"../repo\", path = \"greet\", tag = \"v1\" }\n"));
+    std::fs::write(app.join("main.oof"), "use dep.color\nu8 main() { 0 }\n").unwrap();
+    let out = poof(&app, &["check", "--diagnostics=plain"]);
+    assert!(stderr(&out).contains("'color' is not a dependency of the program"), "{}", stderr(&out));
+
+    let out = poof(&app, &["remove", "greet"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!app.join("poof.lock").exists(), "the lock file goes with the last git dependency");
+    assert!(!std::fs::read_to_string(app.join("poof.toml")).unwrap().contains("greet ="));
+    let out = poof(&app, &["remove", "greet"]);
+    assert!(stderr(&out).contains("the project has no dependency `greet`"), "{}", stderr(&out));
+}
+
+/// Errors of `poof add` leave poof.toml as it was; one name from two sources is an error naming both.
+#[test]
+fn dependency_errors_name_their_sources() {
+    let dir = scratch("dep-errors");
+    library_repository(&dir, "Hello");
+    write_files(&dir, &[("color/poof.toml", "[package]\nname = \"color\"\nkind = \"lib\"\n"), ("color/src/lib.oof", "")]);
+    let manifest = "[package]\nname = \"app\"\n";
+    let app = project("dep-errors/app", manifest, USES_GREET);
+    let out = poof(&app, &["add", "../repo//nothing"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("the dependency `nothing` has no poof.toml in"), "{}", stderr(&out));
+    let out = poof(&app, &["add", "../no-such-repo//greet"]);
+    assert!(stderr(&out).contains("cannot fetch the dependency `greet`"), "{}", stderr(&out));
+    let out = poof(&app, &["add", "../repo//greet", "--tag", "v9"]);
+    assert!(stderr(&out).contains("has no tag `v9`"), "{}", stderr(&out));
+    assert_eq!(std::fs::read_to_string(app.join("poof.toml")).unwrap(), manifest, "left as it was");
+    // a local directory (no `//`) is used as it is
+    let out = poof(&app, &["add", "../color"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(std::fs::read_to_string(app.join("poof.toml")).unwrap().contains("color = { path = \"../color\" }"));
+    let out = poof(&app, &["add", "../repo//greet"]);
+    let err = stderr(&out);
+    assert!(err.contains("the dependency `color` comes from two different sources"), "{err}");
+    assert!(err.contains("the project (") && err.contains("the dependency `greet` ("), "{err}");
+    let out = poof(&app, &["add", "../repo//greet", "--as", "my-greet"]);
+    assert!(stderr(&out).contains("cannot name a dependency"), "{}", stderr(&out));
+}
+
+/// A library has no executable: `poof test` runs its `@test` functions and its integration tests `tests/*.oof`,
+/// which use it as `dep.<name>` and are compared with `tests/*.stdout`.
+#[test]
+fn libraries_are_tested_with_their_integration_tests() {
+    let dir = scratch("lib-tests");
+    write_files(&dir, &[
+        ("poof.toml", LIB_MANIFEST),
+        ("src/lib.oof", "use std.io\nuse .words\n\npub u0 hello() { io::println(words::HELLO) }\n\n@test\nu0 short() { if words::HELLO.len > 9 { oof::LONG!! } }\n"),
+        ("src/words.oof", "pub [char] HELLO = \"Hello\"\n"),
+        ("tests/hello.oof", USES_GREET),
+        ("tests/hello.stdout", "Hello\n"),
+        ("tests/wrong.oof", USES_GREET),
+        ("tests/wrong.stdout", "Bye\n"),
+    ]);
+    let out = poof(&dir, &["test"]);
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}{}", stderr(&out));
+    assert!(text.contains("test short ... ok"), "{text}");
+    assert!(text.contains("test tests/hello.oof ... ok\ntest tests/wrong.oof ... FAILED (its output differs from"), "{text}");
+    assert!(text.ends_with("integration test result: FAILED. 1 passed; 1 failed\n"), "{text}");
+    std::fs::remove_file(dir.join("tests/wrong.oof")).unwrap();
+    assert!(poof(&dir, &["test"]).status.success());
+    // without `@test` functions only the integration tests run
+    std::fs::write(dir.join("src/lib.oof"), "use std.io\nuse .words\n\npub u0 hello() { io::println(words::HELLO) }\n").unwrap();
+    let out = poof(&dir, &["test"]);
+    assert!(out.status.success() && stdout(&out).contains("running 0 tests"), "{}{}", stdout(&out), stderr(&out));
+    assert!(poof(&dir, &["check"]).status.success());
+    let out = poof(&dir, &["build"]);
+    assert!(stderr(&out).contains("`poof build` needs a program, but `greet` is a library"), "{}", stderr(&out));
+    std::fs::write(dir.join("poof.toml"), format!("{LIB_MANIFEST}root = \"main.oof\"\n")).unwrap();
+    assert!(stderr(&poof(&dir, &["check"])).contains("a library names no root file"));
 }
