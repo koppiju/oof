@@ -4,6 +4,7 @@
 
 const assert = require("node:assert");
 const fs = require("node:fs");
+const path = require("node:path");
 const { test } = require("node:test");
 
 const { grammar, OUT, text } = require("../scripts/build-grammar");
@@ -30,4 +31,16 @@ test("the prefix f of an f-string is coloured like mut, the quote as a string", 
 test("the keyword mut keeps its storage modifier scope", () => {
   const keywords = JSON.stringify(grammar.repository.keywords);
   assert.ok(keywords.includes("storage.modifier.$0.oof") && keywords.includes("mut"), keywords);
+});
+
+test("the primitive types of the compiler are highlighted", () => {
+  const source = path.join(__dirname, "../../../compiler/src/datastructures/types/ty.rs");
+  const list = fs.readFileSync(source, "utf8").match(/PRIMITIVE_TYPE_NAMES: [^=]*=\s*\[([^\]]*)\]/)[1];
+  const names = [...list.matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  assert.ok(names.includes("u8") && names.includes("never"), names);
+  const rules = JSON.stringify(grammar).match(/\{"name":"support\.type\.primitive\.oof","match":"[^"]*"\}/g);
+  assert.ok(rules && rules.length > 0);
+  for (const rule of rules.map((r) => new RegExp(`^${JSON.parse(r).match}$`))) {
+    assert.deepStrictEqual(names.filter((name) => !rule.test(name)), []);
+  }
 });

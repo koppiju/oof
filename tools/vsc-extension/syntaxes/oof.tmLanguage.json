@@ -436,7 +436,7 @@
     "type-expressions": {
       "patterns": [
         {
-          "match": "\\b(as)\\s+(?=[?*&#\\[]|(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|Self|fn|unsafe\\s+fn)\\b|[A-Z])(?<ty>(?:[?*&#]\\s*(?:(?:mut|sync|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|sync\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*|\\g<ty>\\s*(?=\\())?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?|\\(\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)+,?\\s*\\)))",
+          "match": "\\b(as)\\s+(?=[?*&#\\[]|(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|never|Self|fn|unsafe\\s+fn)\\b|[A-Z])(?<ty>(?:[?*&#]\\s*(?:(?:mut|sync|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|sync\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*|\\g<ty>\\s*(?=\\())?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?|\\(\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)+,?\\s*\\)))",
           "captures": {
             "1": {
               "name": "storage.modifier.as.oof"
@@ -451,7 +451,7 @@
           }
         },
         {
-          "match": "\\b(new)\\s*(?=\\[\\s*(?:[?*&#\\[]|(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|Self|fn|unsafe\\s+fn)\\b|[A-Z]))(?=\\[(?:[^\\[\\];]|\\[[^\\[\\]]*\\])*\\])(?<ty>(?:[?*&#]\\s*(?:(?:mut|sync|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|sync\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*|\\g<ty>\\s*(?=\\())?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?|\\(\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)+,?\\s*\\)))(?=\\s*(?:[)\\]},;]|//|$))",
+          "match": "\\b(new)\\s*(?=\\[\\s*(?:[?*&#\\[]|(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|never|Self|fn|unsafe\\s+fn)\\b|[A-Z]))(?=\\[(?:[^\\[\\];]|\\[[^\\[\\]]*\\])*\\])(?<ty>(?:[?*&#]\\s*(?:(?:mut|sync|own)\\b\\s*)?|\\[\\s*\\]\\s*(?:mut\\b\\s*)?|sync\\s+)*(?:\\[\\s*\\g<ty>\\s*(?:;[^\\[\\]]*)?\\]|(?:unsafe\\s+)?fn\\b\\s*(?:(?!\\()\\g<ty>\\s*|\\g<ty>\\s*(?=\\())?\\(\\s*(?:\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?)?\\s*\\)(?:\\s*!\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\s*\\|\\s*(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*)*)?|(?!(?:as|assume|break|catch|class|context|continue|discard|else|ensure|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|sync)\\b)[A-Za-z_]\\w*(?:\\s*::\\s*[A-Za-z_]\\w*)*(?:\\[\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)*,?\\s*\\])?|\\(\\s*\\g<ty>\\s*(?:,\\s*\\g<ty>\\s*)+,?\\s*\\)))(?=\\s*(?:[)\\]},;]|//|$))",
           "captures": {
             "1": {
               "name": "keyword.operator.new.oof"
@@ -707,7 +707,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.oof",
-          "match": "\\b(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64)\\b"
+          "match": "\\b(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|never)\\b"
         },
         {
           "name": "support.type.result.oof",
@@ -750,7 +750,7 @@
         },
         {
           "name": "support.type.primitive.oof",
-          "match": "\\b(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64)\\b"
+          "match": "\\b(?:u0|u1|char|u8|u16|u32|u64|usize|i8|i16|i32|i64|isize|f32|f64|never)\\b"
         },
         {
           "name": "support.type.result.oof",

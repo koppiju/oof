@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- *(preview)* `never` is highlighted like the other primitive types.
 - *(preview)* `.oof` files have an icon, the logo of oof, in file icon themes that show the icons of languages (such as the
   default theme Seti).
 - *(preview)* The colour themes "oof Light" and "oof Dark". Choose one with the command

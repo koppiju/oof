@@ -31,9 +31,9 @@ const KEYWORDS = [
 ];
 /** Words that cannot start a type or name a binding: the keywords except `Self`, plus the modifier `sync`. */
 const NOT_A_NAME = alt(KEYWORDS.filter((k) => k !== 'Self').concat(['sync']));
-/** The predeclared primitive types. */
+/** The predeclared primitive types, as `PRIMITIVE_TYPE_NAMES` of the compiler lists them (a test compares the two). */
 const PRIMITIVES = alt(['u0', 'u1', 'char', 'u8', 'u16', 'u32', 'u64', 'usize', 'i8', 'i16', 'i32', 'i64', 'isize',
-    'f32', 'f64']);
+    'f32', 'f64', 'never']);
 /** The suffixes of integer literals. */
 const INT_SUFFIX = 'u8|u16|u32|u64|usize|i8|i16|i32|i64|isize';
 /** The intrinsic functions of the prelude (`unlocked` is also written without parentheses). */
