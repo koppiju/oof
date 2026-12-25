@@ -172,6 +172,7 @@ removed 7
 What `unlinked(p)` looks at depends on `p`:
 
 - **A variable** (`x`): its own storage and everything it owns.
+- **A global variable**: only what it owns. Links to the variable itself do not count, since its storage is not freed.
 - **A whole object** (`*o`, `*n`): the object and everything it owns. If it is reached through a link `n`, this link does
   not count, but every other link does, also one that was made from `n`.
 - **A part of a value** (`x.f`, `a[i]`): only what this part owns. Links to the object that *contains* the part do not

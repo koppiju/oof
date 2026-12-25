@@ -1,0 +1,31 @@
+//@ run
+// `unlinked(g)` of a global asks only about what the global owns: its storage is not freed, so links to the global
+// itself do not count (with full instrumentation they did). Those of a local variable count.
+use std.io
+
+struct Node(i32 v)
+
+@tls mut ?*mut Node slot = none
+
+*mut Node build() {
+    assume unlinked(slot)                // `main` holds a link to `slot`
+    new Node(1)
+}
+
+u0 clear(&mut ?*mut Node p) {
+    io::println(f"slot, linked by a parameter: {unlinked(slot)}")
+    *p = none
+}
+
+u8 main() {
+    _old := replace(&mut slot, some(build()))
+    clear(&mut slot)
+    slot = some(new Node(2))
+    v := &slot?!.v
+    io::println(f"slot, with a link to its node: {unlinked(slot)} ({*v})")
+    mut ?*mut Node local = some(new Node(3))
+    r := &mut local
+    io::println(f"local: {unlinked(local)}")
+    *r = none
+    0
+}
