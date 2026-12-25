@@ -231,7 +231,7 @@ impl Frames {
     pub fn add(&mut self, name: &str, bytes: Option<u64>, dynamic: bool, callees: impl IntoIterator<Item = String>) {
         let frame = self.frames.entry(name.to_string()).or_default();
         frame.bytes = match (frame.bytes, bytes) {
-            (Some(a), Some(b)) => Some(a + b),
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
             (a, b) => a.or(b),
         };
         frame.dynamic |= dynamic;
@@ -373,7 +373,9 @@ impl Needs<'_> {
         let mut own = frame.bytes.unwrap_or(0);
         let mut callees: BTreeSet<&String> = frame.callees.iter().collect();
         if let Some(depth) = depth {
-            let activation: u64 = group.iter().filter_map(|g| frames.frames[*g].bytes).sum();
+            // (an upper bound: where the sum or the product leaves `u64` it stays the largest value, never a wrapped
+            // small one)
+            let activation = group.iter().filter_map(|g| frames.frames[*g].bytes).fold(0u64, u64::saturating_add);
             own = activation.saturating_mul(depth);
             callees = group.iter().flat_map(|g| &frames.frames[*g].callees).filter(|c| !group.contains(c)).collect();
             if let Some(dynamic) = group.iter().find(|g| frames.frames[**g].dynamic) {
@@ -621,6 +623,19 @@ mod tests {
         let stack = analyze(&frames, &symbols(&[], &[(&["oof_f_1", "oof_f_2"], 4)]));
         assert_eq!(stack.entries[0].bytes, Some(16 + 4 * (48 + 32) + 100));
         assert!(stack.proven());
+    }
+
+    /// Frames whose sum leaves `u64` give the largest bound, not the low bits of the sum.
+    #[test]
+    fn the_frames_of_a_round_never_add_up_to_a_small_bound() {
+        let huge = 1 << 63;
+        let frames = call_graph(&[("main", 16), ("oof_f_1", huge), ("oof_f_2", huge)], &[
+            ("main", "oof_f_1"),
+            ("oof_f_1", "oof_f_2"),
+            ("oof_f_2", "oof_f_1"),
+        ]);
+        let stack = analyze(&frames, &symbols(&[], &[(&["oof_f_1", "oof_f_2"], 1)]));
+        assert_eq!(stack.entries[0].bytes, Some(u64::MAX));
     }
 
     #[test]
