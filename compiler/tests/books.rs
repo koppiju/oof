@@ -61,7 +61,6 @@ enum Coverage {
 
 /// The pages of the language reference that do not follow these conventions yet and are not tested.
 const UNCONVERTED: &[&str] = &[
-    "concurrency.md",
     "conditions.md",
     "errors.md",
     "expr/blocks.md",
