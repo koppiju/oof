@@ -21,7 +21,7 @@ fn fixed(src: &str, o: &Out, f: &str) -> String {
     let reasons = residual(o, f);
     let insertion = reasons[0].remedy.as_ref().and_then(|r| r.insertion.clone()).expect("a quick fix");
     let mut out = src.to_string();
-    out.insert_str(insertion.at, &insertion.text);
+    out.replace_range(insertion.at..insertion.at + insertion.replaced, &insertion.text);
     out
 }
 
@@ -113,4 +113,46 @@ fn without_a_proving_precondition_the_old_advice_stays() {
     let r = &residual(&o, "f")[0];
     assert!(r.detail.starts_with("the index `idx[0]` is read from memory"), "{}", r.detail);
     assert!(r.remedy.as_ref().unwrap().hint.starts_with("read `idx[0]` into a variable"));
+}
+
+/// The shared world of the tests of indices into shared storage.
+const WORLD: &str = "struct Stats(u64 score)\nstruct Player([char] name, Stats stats)\nstruct World([Player] players)\n\
+    sync World world = World([Player(\"ada\", Stats(0))])\n";
+
+/// An index into an array reached through the binding of a `lock` block on `sync` storage: a precondition cannot
+/// help (other tasks may change the length before the block holds its lock), so the advice is a test inside the
+/// block, with a quick fix that wraps the statement in it; the fixed program has no check.
+#[test]
+fn an_index_into_shared_storage_gets_a_test_inside_the_lock() {
+    let src = format!(
+        "{WORLD}u0 reward(usize i) {{\n    lock world as w {{\n        lock w.players as ps {{\n            \
+         lock ps[i].stats as mut s {{\n                s.score += 10\n            }}\n        }}\n    }}\n}}\n\
+         u8 main() {{ reward(0)\n 0 }}\n"
+    );
+    let o = run(&src);
+    let r = &residual(&o, "reward")[0];
+    assert_eq!(
+        r.detail,
+        "the index `i` comes from a parameter and the length from shared data: a precondition `i < ps.len` would hold \
+         only where the function is called, and other tasks may change `ps.len` before the `lock` block holds it"
+    );
+    let remedy = r.remedy.as_ref().unwrap();
+    assert!(remedy.hint.starts_with("test `i < ps.len` inside the `lock` block, around the access"), "{}", remedy.hint);
+    assert!(!remedy.hint.contains("add the precondition"));
+    let fixed = fixed(&src, &o, "reward");
+    assert!(
+        fixed.contains(
+            "        lock w.players as ps {\n            if i < ps.len {\n                lock ps[i].stats as mut s {\n                    \
+             s.score += 10\n                }\n            }\n        }\n"
+        ),
+        "{fixed}"
+    );
+    let o = run(&fixed);
+    assert!(o.errors().is_empty() && o.all_proven("reward", RtKind::BoundsCheck), "{:?}", o.errors());
+    // under a read lock of the root: the same advice; no fix where the statement does not start with the access
+    let src = format!("{WORLD}u64 score(usize i) {{ lock world as w {{ w.players[i].stats.score }} }}\nu8 main() {{ 0 }}\n");
+    let o = run(&src);
+    let r = &residual(&o, "score")[0];
+    assert!(r.detail.starts_with("the index `i` comes from a parameter and the length from shared data"), "{}", r.detail);
+    assert!(r.remedy.as_ref().unwrap().insertion.is_none());
 }

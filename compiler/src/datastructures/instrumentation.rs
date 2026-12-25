@@ -296,7 +296,7 @@ impl Reason {
 }
 
 /// A change to the program after which a check is proven: the advice, and the edit that makes it if it is one
-/// insertion (a quick fix of the editor).
+/// insertion or replacement (a quick fix of the editor).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Remedy {
     /// the advice as a sentence: "add the precondition `src < verts.len` to the parameter `src` of `bfs`"
@@ -304,7 +304,8 @@ pub struct Remedy {
     pub insertion: Option<Insertion>,
 }
 
-/// An insertion of text into the source of the module of the check's item.
+/// An insertion of text into the source of the module of the check's item, which may replace the source text that
+/// starts there (`replaced` bytes: a statement wrapped in a test).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Insertion {
     /// the title of the quick fix: "add the precondition `src < verts.len`"
@@ -312,6 +313,20 @@ pub struct Insertion {
     /// the byte offset the text is inserted at
     pub at: usize,
     pub text: String,
+    /// the number of bytes from `at` that the text replaces (0 for a plain insertion)
+    pub replaced: usize,
+}
+
+impl Insertion {
+    /// The insertion of `text` at the byte offset `at`, replacing nothing.
+    pub fn new(title: String, at: usize, text: String) -> Insertion {
+        Insertion { title, at, text, replaced: 0 }
+    }
+
+    /// The source range the text replaces (empty for a plain insertion).
+    pub fn span(&self) -> crate::datastructures::span::Span {
+        crate::datastructures::span::Span::new(self.at, self.at + self.replaced)
+    }
 }
 
 /// A quick fix of a report entry: an insertion into the source of the module of the entry's site.
@@ -326,6 +341,21 @@ pub struct EntryFix {
     pub at: usize,
     /// the inserted text
     pub insert: String,
+    /// the number of bytes from the location that the text replaces (left out of the JSON form for a plain
+    /// insertion)
+    #[serde(skip_serializing_if = "is_zero")]
+    pub replaced: usize,
+}
+
+impl EntryFix {
+    /// The source range the text replaces (empty for a plain insertion).
+    pub fn span(&self) -> crate::datastructures::span::Span {
+        crate::datastructures::span::Span::new(self.at, self.at + self.replaced)
+    }
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The reason detail of a bookkeeping operation that the checks named `names` ("L0003 in `main`", at least one)

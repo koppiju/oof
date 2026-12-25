@@ -98,6 +98,7 @@ mod hints;
 mod join;
 mod order;
 mod preconditions;
+mod shared;
 mod signed;
 mod updates;
 
@@ -117,6 +118,7 @@ use crate::datastructures::ir::mir::{
     BlockId, Body, Callee, Const, InnerMode, InstrId, Local, LockMode, Operand, Place, Projection, RtOp, RtOpKind,
     Rvalue, StatementKind, TerminatorKind,
 };
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 
@@ -1005,6 +1007,10 @@ impl<'r> Bounds<'r> {
                 Verdict::Proven
             } else {
                 let advice = values.as_ref().and_then(|(i, n)| {
+                    // (no precondition helps an index into shared storage: the length may change before the lock)
+                    if let Some(a) = shared::advice(self, &Order::new(s), self.check_span(b, id), i, n) {
+                        return Some(a);
+                    }
                     let missing = search.get_or_init(|| Search::new(self)).as_ref().and_then(|p| p.missing(s, id, i, n));
                     missing.or_else(|| hints.get_or_init(|| Hints::new(self)).advice(s, b, i, n))
                 });
@@ -1018,6 +1024,13 @@ impl<'r> Bounds<'r> {
         });
         let subsumed = rests_on_residual(subsumed, &out);
         (out, subsumed)
+    }
+
+    /// The source span of the check `id` in the block `block`.
+    fn check_span(&self, block: usize, id: InstrId) -> Span {
+        let statements = &self.body.blocks[block].statements;
+        let check = statements.iter().find(|st| matches!(&st.kind, StatementKind::Rt(op) if op.id == id));
+        check.map_or(self.body.span, |st| st.origin.span)
     }
 
     /// The bounds checks the facts prove.

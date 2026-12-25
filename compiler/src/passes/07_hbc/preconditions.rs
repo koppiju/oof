@@ -248,11 +248,11 @@ pub(crate) fn suggestion(rel: &TypeRel, body: &Body, c: &Candidate, cond: &str, 
     let (written, insertion) = match existing {
         Some((old, end)) => (
             format!("{ty} {name}: {old} && {cond}"),
-            Insertion { title: format!("add the precondition `{cond}`"), at: end, text: format!(" && {cond}") },
+            Insertion::new(format!("add the precondition `{cond}`"), end, format!(" && {cond}")),
         ),
         None => (
             format!("{ty} {name}: {cond}"),
-            Insertion { title: format!("add the precondition `{cond}`"), at: decl.span.hi, text: format!(": {cond}") },
+            Insertion::new(format!("add the precondition `{cond}`"), decl.span.hi, format!(": {cond}")),
         ),
     };
     let hint = format!(
