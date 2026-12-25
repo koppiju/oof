@@ -31,7 +31,7 @@ impl Builder<'_, '_> {
             Intrinsic::Owns => {
                 (RtKind::OwnershipCheck, RtOpKind::CheckNotAncestor { owner: place(0), destination: place(1) })
             }
-            Intrinsic::Unviewed => (RtKind::AccessCheck, RtOpKind::CheckAccess { place: place(0), write: true, lent: Lent::No, beside: Vec::new() }),
+            Intrinsic::Unviewed => (RtKind::AccessCheck, RtOpKind::CheckAccess { place: place(0), write: true, moves: false, lent: Lent::No, beside: Vec::new() }),
             _ => (RtKind::DeadlockCheck, RtOpKind::CheckNoLocksHeld),
         };
         let what: Vec<String> = places.iter().map(|p| format!("`{}`", self.desc(p))).collect();

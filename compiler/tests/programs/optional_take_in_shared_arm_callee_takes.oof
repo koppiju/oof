@@ -1,0 +1,21 @@
+//@ run
+//@ panic: access conflicts with a held view
+// Taking the value of an optional inside a shared arm on it is a write: a callee given `&mut o` that takes the value
+// (`?Pair t = *o`) fails its access check instead of leaving the binding `q` pointing to moved-out objects.
+use std.io
+struct P(*mut i64 o)
+struct Pair(P a, P b)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+Pair mkp() { Pair(P(new 7), P(new 8)) }
+?Pair take(&mut ?Pair o) {
+    ?Pair t = *o
+    t
+}
+u8 main() {
+    mut ?Pair o = some(mkp())
+    if some(q) = &o {
+        { _t := take(&mut o) }
+        show1(&q.b)
+    }
+    0
+}

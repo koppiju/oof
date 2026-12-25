@@ -34,6 +34,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Fixed: the compiler removed the ownership check of a store through a link read from a link variable that was
   redirected through a link to it (`&mut &mut Node lm = &mut m`, `*lm = ..`); such a store could close an ownership
   cycle without a panic. The check stays now.
+- Taking a value out of a place is checked like a write to it. Before, a shared arm on an optional (`if some(q) = &o`)
+  did not keep its value: `o?!`, `o else d`, a call that takes `o`, or a function that is given `&mut o` could take it
+  while `q` still linked to it, and `q` then pointed to an object that was gone. The access check stops
+  this now; before, the program could crash also with `--hbc=full`.
 - Warnings and advice also show while the program has errors. Before, one broken function hid the warnings, the runtime
   checks and the inferred attributes of all others. Now the editor and `oofc check --report` show them for every
   function that the errors do not affect: not for the broken function and its callers, whose checks may change with the

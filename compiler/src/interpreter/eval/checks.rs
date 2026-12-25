@@ -59,7 +59,7 @@ impl<'a> Machine<'a> {
                 }
                 Ok(())
             }
-            RtOpKind::CheckAccess { place, write, lent, beside } => match self.access_conflict(place, *write, self.lent(lent), beside.len())? {
+            RtOpKind::CheckAccess { place, write, lent, beside, .. } => match self.access_conflict(place, *write, self.lent(lent), beside.len())? {
                 Some(why) => Err(self.check_failed(site, why, span)),
                 None => Ok(()),
             },

@@ -10,6 +10,11 @@
 //! identically in all modes; a read through a link that a wrongly accepted breaker left pointing into a payload of
 //! another variant is a sanitizer report or a divergence.
 //!
+//! Besides, a shared arm on the optional (`if some(q) = &o`) takes the optional's value while it runs, in one of the
+//! ways that leave `none` (a move into a variable or a call, `take(&mut o)`, a match by value, `else`, `?!`, an
+//! unpacking, a capture by move), and then reads through its binding: the take must be rejected or fail its access
+//! check, never leave the binding pointing to moved-out objects.
+//!
 //! The scenarios draw from a random stream of their own, so that the rest of a program does not depend on them.
 
 use super::script::{Script, Writes};
@@ -37,6 +42,11 @@ pub(super) const PAYLOAD_HELPERS: &[&str] = &[
     "?&mut PlP pl_opt(&mut ?PlP o) {",
     "    if some(p) = &mut *o { return some(&mut p) }",
     "    none",
+    "}",
+    "u0 pl_eat(?PlP _o) {}",
+    "?PlP pl_take(&mut ?PlP o) {",
+    "    ?PlP t = *o",
+    "    t",
     "}",
     "u0 pl_set(&mut PlE e, i32 v) { *e = PlE::Val(PlP(v, new [v])) }",
     "u0 pl_clear(&mut PlE e) { *e = PlE::Empty }",
@@ -159,14 +169,38 @@ impl Scenario {
         self.close();
     }
 
+    /// Takes the value of `o` inside a shared arm on it (see the module documentation), then reads the binding.
+    fn take_in_shared_arm(&mut self) {
+        let q = self.fresh("q");
+        self.open(format!("if some({q}) = &o"));
+        let lines: &[&str] = match self.rng.below(9) {
+            0 => &["_t := o"],
+            1 => &["pl_eat(o)"],
+            2 => &["_t := pl_take(&mut o)"],
+            3 => &["if some(v) = o { cs = (cs + v.v) % 1000 }"],
+            4 => &["v := o else PlP(0, new [0])", "cs = (cs + v.v) % 1000"],
+            5 => &["v := o?!", "cs = (cs + v.v) % 1000"],
+            6 => &["pv, _ := o?!", "cs = (cs + pv) % 1000"],
+            7 => &["f := () => { pl_eat(o) }", "f()"],
+            // (a harmless arm: the binding is only read)
+            _ => &[],
+        };
+        for l in lines {
+            self.line(*l);
+        }
+        self.line(format!("cs = (cs + {q}.v + {q}.xs.len as i32) % 1000"));
+        self.close();
+    }
+
     fn op(&mut self) {
-        match self.rng.below(8) {
+        match self.rng.below(9) {
             0..=4 => self.use_link(),
             5 => self.use_handle(),
             6 => {
                 let v = self.rng.below(9);
                 self.line(format!("pl_set(&mut t, {v})"))
             }
+            7 => self.take_in_shared_arm(),
             _ => self.line("if o == none { o = some(PlP(4, new [4])) }"),
         }
     }

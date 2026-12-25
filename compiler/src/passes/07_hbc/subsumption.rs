@@ -20,10 +20,16 @@
 //! |---|---|
 //! | a view registration (`a`), the acquisition or release of the locks of a `lock` block | every passed check (`reg` of the model) |
 //! | a call other than printing or a length, a destruction that may run a destructor | every passed check (code the analysis does not see may register views, start contexts or take locks) |
-//! | an assignment to, move out of or the end of a local | the checks whose root is reached through it or indexed with it (the rebinding of the base local) |
-//! | a write or move through a dereference or into a global | if it stores something a place can be dereferenced through ([`TypeRel::holds_indirection`]): the checks whose root is reached through a link, owner or array; and the checks whose root is reached by an index (a link may point to the index variable) |
+//! | an assignment to or the end of a local | the checks whose root is reached through it or indexed with it (the rebinding of the base local) |
+//! | a write through a dereference or into a global | if it stores something a place can be dereferenced through ([`TypeRel::holds_indirection`]): the checks whose root is reached through a link, owner or array; and the checks whose root is reached by an index (a link may point to the index variable) |
 //!
-//! Ending a view only makes checks pass more often, so it invalidates nothing; nor do link counts.
+//! Ending a view only makes checks pass more often, so it invalidates nothing; nor do link counts. Nor does a move
+//! out of a place: it changes no value in storage (the place is left moved-out, and an optional is set to `none` by
+//! a `SetNone` of its own, which is a write), and a root resolved through the moved-out place cannot be checked again
+//! before the place is assigned anew (a use of a moved-out value is a compile error), which is a write. So the check
+//! of a move covers the check of the write that ends the same operation: the old value of an assignment's
+//! destination is moved out and destroyed before the new one is written, an optional's value is moved out before it
+//! is set to `none`.
 //!
 //! *Soundness.* Two states that agree on a check's footprint — the locals and links its place is resolved through
 //! and the registered views of the resolved root — give it the same outcome, and a state in which the root holds
@@ -51,7 +57,7 @@ use super::sorted_defs;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::ir::mir::{
-    Body, InstrId, Lent, Local, Operand, Place, Projection, RtOp, RtOpKind, StatementKind, TerminatorKind,
+    Body, InstrId, Lent, Local, Place, Projection, RtOp, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::utils::fx_hash::FxHashMap;
@@ -148,7 +154,7 @@ impl Subsumption<'_> {
     /// otherwise a check that fails if it does not pass is added to `s` (a test does not fail, so it adds nothing).
     /// Checks of globals are never subsumed: another thread may change their views.
     fn access(&self, s: &mut State, op: &RtOp) -> Option<InstrId> {
-        let RtOpKind::CheckAccess { place, write, lent, beside } = &op.kind else { return None };
+        let RtOpKind::CheckAccess { place, write, lent, beside, .. } = &op.kind else { return None };
         // (a check that leaves views out says nothing about others)
         if place.global.is_some() || !beside.is_empty() {
             return None;
@@ -172,12 +178,8 @@ impl Subsumption<'_> {
     /// The effect of a statement on the passed checks (the access check itself is handled by [`Self::access`]).
     fn statement(&self, s: &mut State, st: &StatementKind) {
         match st {
-            StatementKind::Assign(dest, rv) => {
-                for o in rv.operands() {
-                    self.read(s, o);
-                }
-                self.write(s, dest);
-            }
+            // (the operands are read or moved out: neither changes what a root resolves to, see the module documentation)
+            StatementKind::Assign(dest, _) => self.write(s, dest),
             StatementKind::SetNone(p) => self.write(s, p),
             StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => s.retain(|p| !p.uses_local(*l)),
             StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
@@ -202,14 +204,8 @@ impl Subsumption<'_> {
         }
     }
 
-    /// A move out of a place writes it.
-    fn read(&self, s: &mut State, o: &Operand) {
-        if let Operand::Move(p) = o {
-            self.write(s, p);
-        }
-    }
 
-    /// The effect of writing `dest` (an assignment, a move out of it, its destruction): a direct write to a local
+    /// The effect of writing `dest` (an assignment, its destruction): a direct write to a local
     /// ends the checks resolved through or indexed with it; a write through a dereference or into a global ends
     /// those it may redirect ([`Passed::reached_through_memory`]).
     fn write(&self, s: &mut State, dest: &Place) {
@@ -222,14 +218,11 @@ impl Subsumption<'_> {
     }
 
     /// The effect of a call terminator: a call other than printing or a length may register views (it ends every
-    /// passed check); the values moved into it are gone and its destination is written.
+    /// passed check); its destination is written.
     fn terminator(&self, s: &mut State, t: &TerminatorKind) {
-        let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
+        let TerminatorKind::Call { callee, destination, .. } = t else { return };
         if !is_transparent(callee) {
             s.clear();
-        }
-        for a in args {
-            self.read(s, a);
         }
         self.write(s, destination);
     }

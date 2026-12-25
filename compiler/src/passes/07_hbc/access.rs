@@ -199,15 +199,27 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
         let own_views = OwnViews::new(views);
         views.for_each_point(&mut |at, held| {
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
-            let RtOpKind::CheckAccess { place, write, lent, beside } = &op.kind else { return };
+            let RtOpKind::CheckAccess { place, write, moves, lent, beside } = &op.kind else { return };
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| facts.free.contains(&p)) { &none } else { under };
             // ... and under no foreign view of a `lock` block or match arm through a lexically free one
             let callers_lent = own.is_some_and(|p| facts.lexically_free.contains(&p));
             let callers = callers.of(d);
-            let (write, lent, through_param) = (*write, *lent, own.is_some());
-            let check = Access { id: op.id, at, place, write, lent, beside, callers_lent, callers, through_param, monomorphic };
+            let (write, moves, lent, through_param) = (*write, *moves, *lent, own.is_some());
+            let check = Access {
+                id: op.id,
+                at,
+                place,
+                write,
+                moves,
+                lent,
+                beside,
+                callers_lent,
+                callers,
+                through_param,
+                monomorphic,
+            };
             out.insert(op.id, check.verdict(rel, body, regions, (&own_views, held), under));
         });
     }
@@ -276,6 +288,8 @@ struct Access<'b> {
     at: Location,
     place: &'b Place,
     write: bool,
+    /// the write is a move out of the place (for the messages)
+    moves: bool,
     /// whether it is made through a link lent by the holder of a view on its root (D193): the views of `lock` blocks
     /// and match arms do not conflict with a lent access. One lent only if the caller lent the parameter
     /// (`Lent::IfLent`) is judged as not lent: the verdict must hold for both values of the flag
@@ -387,6 +401,11 @@ impl Access<'_> {
             if same { ("points", "uses", "reaches") } else { ("may point", "may use", "may reach") };
         let holders: BTreeSet<ViewHolder> = view.ops.iter().map(|(_, h)| *h).collect();
         let detail = |h: ViewHolder| match (h, self.write) {
+            (ViewHolder::Arm, true) if self.moves => format!(
+                "a match arm that binds in place is still running, and its binding {points} into the storage \
+                 accessed here: moving the value out of {accessed} would leave the binding pointing into a value \
+                 that was moved away (and may be destroyed)"
+            ),
             (ViewHolder::Arm, true) => format!(
                 "a match arm that binds in place is still running, and its binding {points} into the storage \
                  accessed here: writing {accessed} would overwrite or destroy the payload the binding still points into"

@@ -47,6 +47,10 @@ Every read or write of a place is an **access**. A single access is short: loadi
 assignment like `+=` runs no other code of the program in between. So two accesses of one thread never overlap, and they
 need no protection from each other.
 
+Moving a value out of a place writes the place: it is left moved-out, or `none` for an optional. So taking the value of
+an optional (`x := o`, `f(o)`, `if some(v) = o`, `o else d`, `o?!`, `a, b := o?!`, a closure that moves `o`) conflicts
+with a view on `o` exactly like `o = none` does.
+
 In a compound assignment, the right side is computed first, and only then the left side is read and written:
 
 ```oof

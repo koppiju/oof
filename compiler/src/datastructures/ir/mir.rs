@@ -1066,8 +1066,9 @@ pub enum RtOpKind {
     /// the holder of a view on the accessed root (D193); the views of `lock` blocks and match arms on the root are
     /// then the holder's own or do not conflict, so only the views of contexts and the locks of shared-mutable
     /// storage are checked. `beside`: the registrations of shared views that arms of this body hold on the root during
-    /// the access, for matched values in other fields than the accessed place: they do not conflict
-    CheckAccess { place: Place, write: bool, lent: Lent, beside: Vec<InstrId> },
+    /// the access, for matched values in other fields than the accessed place: they do not conflict. `moves`: the
+    /// write is a move out of the place (for messages; it is checked like any write)
+    CheckAccess { place: Place, write: bool, moves: bool, lent: Lent, beside: Vec<InstrId> },
     /// `o`: the owner in `owner` is now stored in the root containing `parent_place`. In an implicit destructor, an
     /// `o` on (a part of) a field of the receiver applies only if the availability mask passed to the destructor
     /// marks the field available (the moved-out fields of the receiver hold stale owners)
