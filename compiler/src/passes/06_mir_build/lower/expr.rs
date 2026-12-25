@@ -64,6 +64,9 @@ impl Builder<'_, '_> {
             }
             ExprKind::Binary { op: BinOp::Coalesce, lhs, rhs } => self.coalesce_into(dest, *lhs, *rhs),
             ExprKind::Call { callee, args, .. } => self.call_into(dest, *callee, args),
+            ExprKind::CallIndirect { callee, args } if let ExprKind::FnRef { def, .. } = hir.expr(*callee).kind => {
+                self.call_into(dest, def, args)
+            }
             ExprKind::CallIndirect { callee, args } => {
                 let mut values = self.call_args(&[&[*callee], args.as_slice()].concat());
                 let mut ops = values.split_off(1);

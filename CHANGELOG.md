@@ -29,6 +29,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`(n) => { if n > 5 { oof G::Val(n) }; parse(n)! }`) returned garbage if one of the errors carries a value.
 - `f()!` in a lambda converts the error to the error type that the lambda is expected to have, as in a function: also to a set
   in which an error carries a value, and by an `@implicit` constructor.
+- A lambda that is called where it is written (`((i64 n) => n + 1)(3)`) compiles with the full instrumentation (`--hbc=full`),
+  too: the code generation reported a call through a value of unknown type.
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links
   `parent` and `window` to the panel that owns it. The compiler could take the paths on which such an item exists for
   impossible, and the lifetime check of its destruction was removed although a link to it was left.

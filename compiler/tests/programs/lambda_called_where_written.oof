@@ -1,0 +1,17 @@
+//@ run
+// A lambda that is called where it is written needs no function pointer: also with the full instrumentation, which
+// looks for no targets of pointers, the call names the function.
+use std.io
+
+@copy
+enum Failure(Negative)
+
+u8 main() {
+    offset := 10i64
+    a := ((i64 n) => n + 1)(3)
+    b := ((i64 n) => n + offset)(3)
+    c := ((i64 n) => { if n < 0 { oof Failure::Negative }; n })(-3) catch 7
+    d := ((i64 n) => ((i64 m) => m * 2)(n) + 1)(4)
+    io::println(f"{a} {b} {c} {d}")
+    0
+}
