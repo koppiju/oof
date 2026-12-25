@@ -1,38 +1,65 @@
 # The WebAssembly build
 
-*Since 0.2.8 (preview).* The compiler also builds for WebAssembly (`cargo build --release --target wasm32-wasip1 --bin
-oofc`). The website's tour and playground run this build in the browser, through a small WASI implementation in
-JavaScript. It checks programs (`oofc check`); it cannot build them, because there is no C compiler in the browser.
+The compiler can be built for WebAssembly, so that it runs in a browser. The tour and the playground of the website use this
+build. It checks programs and runs them in the [interpreter](interpreter.md); it cannot create executables, because there is no
+clang in the browser. This page is for those who want to embed the compiler in the same way.
+
+```console
+$ cargo build --release --target wasm32-wasip1 --bin oofc
+```
+
+The result is a program for WASI, a system interface for WebAssembly. The website provides that interface with a small
+implementation in JavaScript. `oofc run` always uses the interpreter in this build.
 
 ## The solver
 
-The [solver tier of the conditions](../../language-reference/book/conditions.html#the-solver) needs z3, and z3 is not
-part of the WebAssembly build. The compiler asks its *host*, the program that runs it, to decide each query, through
-three functions it imports from the wasm module `oof_host`. All strings are UTF-8 in the compiler's memory, given as
-a pointer and a length; `goal` is the name of the Boolean constant that stands for the obligation in the query (an
-SMT-LIB 2 script), and `rlimit` is z3's resource limit (`--solver-rlimit`).
+To prove [conditions](../../language-reference/book/conditions.html#the-solver), the compiler uses the solver z3. It is not
+part of the WebAssembly build. Instead, the compiler asks its *host*, the program that runs it, through three functions
+that it imports from the module `oof_host`.
 
-| Import | Answer |
-|---|---|
-| `z3_decide(text, text_len, goal, goal_len, rlimit) -> i32` | `1`: the obligation holds (the query with `(not goal)` is unsatisfiable); `2`: it fails (unsatisfiable with `goal`, satisfiable with `(not goal)`); `3`: unknown |
-| `z3_unsat(text, text_len, goal, goal_len, rlimit, assume) -> i32` | `1`: the query is unsatisfiable, assuming nothing (`assume` = 0), `(not goal)` (1) or `goal` (2); `2`: not shown |
-| `z3_model(text, text_len, goal, goal_len, rlimit, names, names_len, out, cap) -> i32` | a model of the query with `(not goal)`: the values of the integer constants `names` (separated by newlines), written to `out` (at most `cap` bytes) as decimal numbers separated by newlines; the answer is the number of bytes written plus one |
+All three must be provided, but a host without a solver can simply return 0, which means "no answer". The compiler then
+behaves as with [`--solver=none`](options.md#solver).
 
-**`0` always means "no answer"**: the obligation stays unknown, nothing is unsatisfiable, there is no model. A host
-without a solver provides the three imports and answers `0`, and the compiler then behaves as with `--solver=none`.
-The imports must be provided, though: a WebAssembly module whose imports are missing cannot be instantiated.
+Texts are passed as an address in the memory of the compiler and a length, in UTF-8. `text` is a query in the language SMT-LIB
+2, and `goal` the name of the Boolean constant in it that is to be proven. `rlimit` limits the work of z3 (see
+[`--solver-rlimit`](options.md#solver-rlimit)).
 
-The website's host answers with z3 compiled to WebAssembly (single-threaded, with Emscripten), loaded the first time the
-compiler asks for it; that run is then repeated with the solver. To give the same verdicts as the native compiler,
-the host's z3 must
+### `z3_decide`
 
-- be of the version in `compiler/src/passes/07_hbc/conditions/solver/z3-version.txt` (currently 4.16.0), and
-- run each query exactly as the native compiler does: a fresh context per query, the same parameters and the same
-  calls in the same order, so that z3's resource limit counts the same steps. `z3wrap.c` next to that file does this,
-  as a C API for the host.
+```text
+z3_decide(text, text_len, goal, goal_len, rlimit) -> i32
+```
 
-With both, the verdicts are identical. The resource limit is deterministic and counts the same steps on WebAssembly as
-natively: the least limit at which a query is decided is the same in both.
+Whether the goal holds. The answer is 1 if it does (the query together with `(not goal)` is unsatisfiable), 2 if it does not
+(the query is unsatisfiable with `goal` and satisfiable with `(not goal)`), and 3 if this is unknown.
 
-The native compiler links the system's libz3; with the version of `z3-version.txt` it gives the playground's verdicts. The feature `bundled-z3` builds z3 from the crate `z3-src` instead, which currently contains z3 5.4.1: its
-verdicts can differ from the playground's for queries close to the resource limit.
+### `z3_unsat`
+
+```text
+z3_unsat(text, text_len, goal, goal_len, rlimit, assume) -> i32
+```
+
+Whether the query is unsatisfiable. If `assume` is 0, the query is taken as it is; with 1, `(not goal)` is added, with 2
+`goal`. The answer is 1 if it is unsatisfiable and 2 if this could not be shown.
+
+### `z3_model`
+
+```text
+z3_model(text, text_len, goal, goal_len, rlimit, names, names_len, out, cap) -> i32
+```
+
+An example in which the goal does not hold: a model of the query with `(not goal)`. `names` lists integer constants,
+separated by newlines. Their values are written to `out` as decimal numbers, separated by newlines too, at most `cap`
+bytes. The answer is the number of bytes written plus one.
+
+## The same results as the native compiler
+
+What z3 can prove depends on its version and on how it is called. For the same results as those of `oofc`, the z3 of the host
+must
+
+- have the version in the file `compiler/src/passes/07_hbc/conditions/solver/z3-version.txt`, and
+- handle each query as `oofc` does: in a new context, with the same parameters and the same calls in the same order. The
+  file `z3wrap.c` in the same directory does this and can be compiled into the host.
+
+`oofc` itself uses the z3 that is installed on the system. With the cargo feature `bundled-z3`, a z3 of another version is
+built into it; its answers can differ for conditions that are difficult to prove.
