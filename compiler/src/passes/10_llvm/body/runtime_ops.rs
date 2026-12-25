@@ -93,10 +93,10 @@ impl Ll<'_, '_> {
                 let l = super::arith::convert(&mut f.b, &l.scalar()?, lty.is_some_and(|t| self.is_signed(t)), Scalar::I64);
                 self.rt(&mut f.b, "oofrt_check_bounds", &[i, l, site]);
             }
-            RtOpKind::AcquireLocks { .. }
-            | RtOpKind::InnerMark { .. }
-            | RtOpKind::InnerLock { .. }
-            | RtOpKind::CheckLockOrder { .. } => return Err("the locks of `lock` blocks".into()),
+            RtOpKind::AcquireLocks { targets } => self.lock(f, op.id, targets, &site)?,
+            RtOpKind::InnerMark { root, place, depth, write, .. } => self.inner_mark(f, root, place, *depth, *write)?,
+            RtOpKind::InnerLock { root, targets, .. } => self.inner_lock(f, root, targets, &site)?,
+            RtOpKind::CheckLockOrder { targets } => self.check_lock_order(f, targets, &site)?,
         }
         Ok(())
     }
