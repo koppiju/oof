@@ -1,0 +1,22 @@
+//@ panic: runtime check L0003 in main failed
+// The overwrite destroys the old value of `b` in the branch in which `unlinked(b)` holds. Its destructor stores a link
+// into the child through another function, so the overwrite keeps its check.
+use std.io
+
+struct Child(i64 v)
+@tls mut ?&Child LAST = none
+struct Parent(?*mut Child child)
+u0 remember(&Child c) { LAST = some(c) }
+impl Parent {
+    @implicit pub u0 drop(Self self) {
+        if some(c) = &self.child { remember(c) }
+    }
+}
+
+u8 main() {
+    mut b := new Parent(some(new Child(7)))
+    if unlinked(b) { b = new Parent(none) }
+    if some(c) = LAST { io::println(f"{c.v}") }
+    LAST = none
+    0
+}

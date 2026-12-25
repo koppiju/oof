@@ -37,6 +37,37 @@ fn residual(verdicts: &[Verdict]) -> usize {
     verdicts.iter().filter(|v| matches!(v, Verdict::Residual(_))).count()
 }
 
+/// The check of a destruction runs after the destructors: the fact proves it only if they leave no link into the value,
+/// wherever they would store it, and move no storage into it that may be linked already.
+#[test]
+fn a_destructor_that_may_link_into_its_value_keeps_the_check() {
+    let keeps_check = |destructor: &str| {
+        let o = run(&format!(
+            "struct C(i32 v)\nstruct Pool(?*mut C spare, ?&C shown)\nstruct Slot(?*mut C child)\n\
+             @tls mut ?&C LAST = none\nu0 remember(&C c) {{ LAST = some(c) }}\nu0 look(&C c) {{ }}\n\
+             u0 show(&mut Pool p) {{ if some(c) = &p.spare {{ p.shown = some(&*c) }} }}\n\
+             struct Node(*mut C c, *mut Slot slot, &mut Pool pool)\n\
+             impl Node {{ @implicit pub u0 drop(Self self) {{ {destructor} }} }}\n\
+             u0 f(*mut Node n) {{ assume unlinked(n) }}\n\
+             u8 main() {{ mut pool := Pool(none, none)\n n := new Node(new C(1), new Slot(none), &mut pool)\n \
+             remember(&*n.c)\n f(n)\n 0 }}"
+        ));
+        // (one of the residual checks is the test of the assumption itself)
+        residual(&o.verdicts("f", RtKind::LifetimeCheck)) > 1
+    };
+    for linking in [
+        "LAST = some(&*self.c)",
+        "remember(&*self.c)",
+        "self.pool.shown = some(&*self.c)",
+        "self.slot.child = replace(&mut self.pool.spare, none)",
+    ] {
+        assert!(keeps_check(linking), "{linking}");
+    }
+    for harmless in ["", "x := &*self.c", "look(&*self.c)", "self.pool.shown = none", "self.c.v = 1"] {
+        assert!(!keeps_check(harmless), "{harmless}");
+    }
+}
+
 #[test]
 fn a_call_ends_the_fact() {
     let src = peers("assume unlinked(b)\n link(&mut *a, &*b)\n a.peer = none");

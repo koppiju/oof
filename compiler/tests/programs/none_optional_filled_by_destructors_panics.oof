@@ -1,0 +1,33 @@
+//@ panic: runtime check L0001 in f failed
+//@ warning: this `assume` always holds: `unlinked(
+// `slot` is `none` where `f` ends, but two destructors of the same destruction run before its check: `Fill` puts an
+// object into it, and `Show` stores a link to that object.
+use std.io
+
+struct Child(i64 v)
+@tls mut ?&Child LAST = none
+struct Fill(&mut ?*mut Child slot)
+impl Fill {
+    @implicit pub u0 drop(Self self) { *self.slot = some(new Child(9)) }
+}
+struct Show(&mut ?*mut Child slot)
+impl Show {
+    @implicit pub u0 drop(Self self) {
+        if some(c) = &*self.slot { LAST = some(&*c) }
+    }
+}
+
+u0 f() {
+    mut ?*mut Child slot = none
+    show := Show(&mut slot)
+    fill := Fill(&mut slot)
+    assume unlinked(show)
+    assume unlinked(fill)
+}
+
+u8 main() {
+    f()
+    if some(c) = LAST { io::println(f"{c.v}") }
+    LAST = none
+    0
+}

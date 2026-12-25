@@ -1,0 +1,30 @@
+//@ run
+//@ report-all: 2 checks (2 lifetime; 1 assumed), 1 bookkeeping operation, 0 unsafe contexts, in 2 functions
+//@ report: 1 check (1 lifetime), 1 bookkeeping operation, 0 unsafe contexts, in 2 functions
+// The destructor reads what the value owns and leaves no link into it, so `assume unlinked(b)` proves the overwrite.
+// The checks left are the one of the `assume` and the one at the end of `main`.
+use std.io
+
+struct Child(i64 v)
+@tls mut ?&Child LAST = none
+struct Parent(i64 id, *mut Child child)
+impl Parent {
+    @implicit pub u0 drop(Self self) {
+        c := &*self.child
+        io::println(f"drop {self.id} {c.v}")
+    }
+}
+
+u0 show(&Parent p) { LAST = some(&*p.child) }
+
+u8 main() {
+    mut b := new Parent(2, new Child(20))
+    show(&*b)
+    if some(c) = LAST { io::println(f"last {c.v}") }
+    LAST = none
+    next := new Parent(3, new Child(30))
+    assume unlinked(b)
+    b = next
+    io::println(f"now {b.id}")
+    0
+}

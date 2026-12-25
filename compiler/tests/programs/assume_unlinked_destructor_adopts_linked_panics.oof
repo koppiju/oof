@@ -1,0 +1,23 @@
+//@ panic: runtime check L0003 in main failed
+//@ warning: this `assume` always holds: `unlinked(b)`
+// The destructor creates no link, but it moves an object that is linked already into the value being destroyed.
+use std.io
+
+struct Child(i64 v)
+struct Pool(?*mut Child spare, ?&Child shown)
+struct Slot(?*mut Child child)
+struct Parent(*mut Slot slot, &mut Pool pool)
+impl Parent {
+    @implicit pub u0 drop(Self self) { self.slot.child = replace(&mut self.pool.spare, none) }
+}
+
+u8 main() {
+    pool := new Pool(some(new Child(7)), none)
+    if some(c) = &pool.spare { pool.shown = some(&*c) }
+    next := new Parent(new Slot(none), &mut *pool)
+    mut b := new Parent(new Slot(none), &mut *pool)
+    assume unlinked(b)
+    b = next
+    if some(c) = pool.shown { io::println(f"{c.v}") }
+    0
+}

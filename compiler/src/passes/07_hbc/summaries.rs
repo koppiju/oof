@@ -334,6 +334,15 @@ impl Summaries {
         self.forgets(f, i) && self.lodges(f).is_empty()
     }
 
+    /// Whether running the `@implicit` destructor `f` leaves no link into the heap storage its receiver owns: none
+    /// that it creates outlives it, wherever it would be left (also in the receiver itself), and it moves no owned
+    /// storage into the receiver, which links may point into already. What nothing links into before such a
+    /// destructor runs, nothing links into afterwards. False for unknown functions. Known once the regions are
+    /// analysed.
+    pub fn leaves_receiver_unlinked(&self, f: DefId) -> bool {
+        self.lodges(f).is_empty() && self.region(f).is_some_and(|r| r.touched_by_links_only(0))
+    }
+
     /// Root types `f` may destroy or relocate; all types for unknown callees.
     pub fn destroys(&self, f: DefId) -> TySet {
         self.destroys.get(&f).cloned().unwrap_or_else(TySet::all)

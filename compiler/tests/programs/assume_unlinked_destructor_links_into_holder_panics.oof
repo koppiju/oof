@@ -1,0 +1,21 @@
+//@ panic: runtime check L0003 in main failed
+//@ warning: this `assume` always holds: `unlinked(b)`
+// The destructor leaves the link into its own child in the object `out` points to, which outlives the value.
+use std.io
+
+struct Child(i64 v)
+struct Holder(?&Child at)
+struct Parent(*mut Child child, &mut Holder out)
+impl Parent {
+    @implicit pub u0 drop(Self self) { self.out.at = some(&*self.child) }
+}
+
+u8 main() {
+    holder := new Holder(none)
+    mut b := new Parent(new Child(7), &mut *holder)
+    next := new Parent(new Child(8), &mut *holder)
+    assume unlinked(b)
+    b = next
+    if some(c) = holder.at { io::println(f"{c.v}") }
+    0
+}

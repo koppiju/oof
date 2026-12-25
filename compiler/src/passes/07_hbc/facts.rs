@@ -42,6 +42,13 @@
 //! the relocation check of an `Unlinked` growable array (its element storage is part of what `unlinked` inspects),
 //! the deadlock check of a wait under `Unlocked`, the access check of a place in the root of an `Unviewed` place.
 //!
+//! The check of a destruction group is the only one that code of the program runs before: it reads the link counts
+//! after the destructors of all members have run. A fact from before the group says something about the counts only
+//! if these destructors keep it ([`Facts::destroys_unlinked`]): an `Unlinked` value whose own destructors leave no
+//! link into its storage ([`Summaries::leaves_receiver_unlinked`]; the destructor of another member reaches the value
+//! only through a link into it, and there is none), and an optional that is `none` and that the destructors of the
+//! other members cannot fill.
+//!
 //! **Invalidation** (D86: a fact holds until the first action that *might* invalidate it):
 //!
 //! | fact | killed by |
@@ -115,7 +122,7 @@ use aliasing::{Aliasing, Seat, link_creation};
 use super::callees_first;
 use super::dataflow::{Edges, forward_at, on_all_edges};
 use super::object_invariants::Invariants;
-use super::summaries::runs_destructors;
+use super::summaries::{Summaries, destroyed_values, runs_destructors};
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
@@ -175,10 +182,11 @@ fn entails(s: &State, e: &(Option<Cond>, Fact)) -> bool {
 /// The checks (and tests) of all bodies proven by facts.
 ///
 /// `empty_slots`: whether `none` facts are kept across writes and calls that cannot change their place by type
-/// ([`Aliasing::kept`], [`writes`]).
+/// ([`Aliasing::kept`], [`writes`]). `summaries`: with the region summaries.
 pub(crate) fn proven(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
+    summaries: &Summaries,
     invariants: &Invariants,
     empty_slots: bool,
 ) -> HashSet<InstrId> {
@@ -190,7 +198,7 @@ pub(crate) fn proven(
         let body = &bodies[&def];
         let aliasing = Aliasing::new(rel, body);
         let fixed = if empty_slots { fixed_links(rel, body, &aliasing) } else { FxHashSet::default() };
-        let facts = Facts { rel, body, aliasing, returns: &returns, invariants, writes: writes.as_ref(), fixed };
+        let facts = Facts { rel, body, aliasing, summaries, returns: &returns, invariants, writes: writes.as_ref(), fixed };
         let (proven, returned) = facts.run();
         out.extend(proven);
         if let Some(returned) = returned {
@@ -394,6 +402,8 @@ struct Facts<'r> {
     rel: &'r TypeRel<'r>,
     body: &'r Body,
     aliasing: Aliasing<'r>,
+    /// the call summaries of the program: what the destructors of a destruction do to the links into the value
+    summaries: &'r Summaries,
     /// the summaries of the callees analysed so far
     returns: &'r FxHashMap<DefId, Returned>,
     /// the object invariants of the program
@@ -478,33 +488,6 @@ impl Facts<'_> {
             returned.targets = targets_at_returns(&at_returns);
         }
         (out, returned)
-    }
-
-    /// The checks the statement performs that the facts `s` prove.
-    fn discharged(&self, s: &State, st: &StatementKind) -> Vec<InstrId> {
-        let holds = |f: &Fact| s.contains(&(None, f.clone()));
-        // destroying an optional that is `none` destroys nothing (D132)
-        let unlinked = |p: &Place| holds(&Fact::Unlinked(p.clone())) || holds(&Fact::IsNone(p.clone()));
-        // the check of a group also inspects the root containing each place, which `unlinked` of a part of a root does
-        // not cover (D159)
-        let destroyable = |p: &Place| holds(&Fact::IsNone(p.clone())) || (p.is_whole_root() && unlinked(p));
-        match st {
-            StatementKind::DestroyGroup { places, check: Some(id), .. } if places.iter().all(destroyable) => vec![*id],
-            StatementKind::Rt(op) => {
-                let proven = match &op.kind {
-                    RtOpKind::CheckUnlinked { place } => unlinked(place),
-                    RtOpKind::CheckBufferUnlinked { buffer } => holds(&Fact::Unlinked(buffer.clone())),
-                    // a thread that holds no lock may take any lock
-                    RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => holds(&Fact::Unlocked),
-                    RtOpKind::CheckAccess { place, .. } => {
-                        s.iter().any(|(c, f)| c.is_none() && matches!(f, Fact::Unviewed(q) if self.same_root(q, place)))
-                    }
-                    _ => false,
-                };
-                if proven { vec![op.id] } else { vec![] }
-            }
-            _ => vec![],
-        }
     }
 
     /// What the facts `s` at a return say about the targets of the fixed link parameters: the places in them
@@ -837,6 +820,57 @@ impl Facts<'_> {
             }
         }
         out
+    }
+
+    /// The checks the statement performs that the facts `s` prove.
+    fn discharged(&self, s: &State, st: &StatementKind) -> Vec<InstrId> {
+        let holds = |f: &Fact| s.contains(&(None, f.clone()));
+        match st {
+            StatementKind::DestroyGroup { check: Some(id), .. } if self.destroys_unlinked(s, st) => vec![*id],
+            StatementKind::Rt(op) => {
+                let proven = match &op.kind {
+                    // an optional that is `none` owns nothing to link to (D132)
+                    RtOpKind::CheckUnlinked { place } => {
+                        holds(&Fact::Unlinked(place.clone())) || holds(&Fact::IsNone(place.clone()))
+                    }
+                    RtOpKind::CheckBufferUnlinked { buffer } => holds(&Fact::Unlinked(buffer.clone())),
+                    // a thread that holds no lock may take any lock
+                    RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => holds(&Fact::Unlocked),
+                    RtOpKind::CheckAccess { place, .. } => {
+                        s.iter().any(|(c, f)| c.is_none() && matches!(f, Fact::Unviewed(q) if self.same_root(q, place)))
+                    }
+                    _ => false,
+                };
+                if proven { vec![op.id] } else { vec![] }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Whether the check of the destruction group `group` finds no link into what the group destroys, given the facts
+    /// `s` before the group. The check runs after the destructors of all members, so each fact it follows from must
+    /// survive them (see "Use" in the module documentation).
+    fn destroys_unlinked(&self, s: &State, group: &StatementKind) -> bool {
+        let StatementKind::DestroyGroup { places, .. } = group else { return false };
+        let holds = |f: Fact| s.contains(&(None, f));
+        let none = |p: &Place| holds(Fact::IsNone(p.clone()));
+        // destroying an optional that is `none` runs no destructor (D132)
+        let destroyed: Vec<&Place> = destroyed_values(group).into_iter().filter(|p| !none(p)).collect();
+        let destructors = |p: &Place| self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.destructors(t));
+        let runs_code = destroyed.iter().any(|p| destructors(p).is_none_or(|d| !d.is_empty()));
+        let fresh = fresh_locals(s);
+        let leaves_unlinked = |p: &Place| {
+            destructors(p).is_some_and(|d| d.iter().all(|f| self.summaries.leaves_receiver_unlinked(*f)))
+        };
+        // the check also inspects the root containing each place, which `unlinked` of a part of a root does not
+        // cover (D159); a member that takes part with its storage only runs no destructor
+        let stays_unlinked = |p: &Place| {
+            p.is_whole_root()
+                && holds(Fact::Unlinked(p.clone()))
+                && (!destroyed.contains(&p) || leaves_unlinked(p))
+        };
+        let stays_none = |p: &Place| none(p) && (!runs_code || self.aliasing.protected(&fresh, p));
+        places.iter().all(|p| stays_none(p) || stays_unlinked(p))
     }
 
     /// The facts leaving block `b` along its edges.

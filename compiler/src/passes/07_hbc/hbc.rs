@@ -633,7 +633,9 @@ impl Hbc<'_, '_> {
         for id in invariants.proven_ownership() {
             ownership.insert(*id, Verdict::Proven);
         }
-        let by_facts = timing::time("facts", || facts::proven(rel, &mir.bodies, &invariants, settings.empty_slots));
+        let by_facts = timing::time("facts", || {
+            facts::proven(rel, &mir.bodies, &summaries, &invariants, settings.empty_slots)
+        });
         let subsumed = timing::time("subsumption", || subsumption::subsumed(rel, &mir.bodies));
 
         // 1. checks other than lifetime and relocation

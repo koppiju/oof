@@ -190,6 +190,9 @@ change the answer:
 - **`unlinked(x)`** proves the checks of destroying, overwriting and moving `x`. It ends when a link is made, a function
   is called, something is assigned through a link, or `x` is moved or assigned again. `unlinked(x.f)` covers only the
   field `x.f`, not `x` itself.
+  A destruction runs its destructors first and then looks for links. So `unlinked(x)` does not prove the check if a
+  destructor of `x` or of a value that `x` owns may leave a link into what `x` owns, or move something into it: the
+  check stays, because the `assume` ran too early to see that link.
 - **`unlocked`** proves the checks of the next wait: of a `lock` on `sync` storage, `join` or `cancel`. It ends when the
   next `lock` block on `sync` storage begins.
 - **`unviewed(p)`** proves the checks of accesses to the storage of `p`. It ends when the next `lock` block begins or
