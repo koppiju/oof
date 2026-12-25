@@ -547,13 +547,10 @@ impl<'r> Facts<'r> {
                         .map(|n| Fact::Cmp { c, op: n, a: a.clone(), b: b.clone(), float: *float }),
                     _ => None,
                 };
-                // (a fact that mentions `c` speaks of its old value: after `t := b == true`, `b = !t` would state
-                // that `b` holds `b != true`, a contradiction from which everything follows)
                 let about_c = |f: &Fact| f.vals().iter().any(|v| v.place().is_some_and(|p| p.may_overlap(dest)));
                 s.iter()
-                    .filter(|f| !about_c(f))
                     .filter_map(|f| match f {
-                        Fact::Implied { c: x, value, fact } if *x == q => {
+                        Fact::Implied { c: x, value, fact } if *x == q && !about_c(fact) => {
                             let fact = if fact.condition() == Some(q) { negation(fact)? } else { (**fact).clone() };
                             Some(Fact::Implied { c, value: !value, fact: Box::new(fact) })
                         }
