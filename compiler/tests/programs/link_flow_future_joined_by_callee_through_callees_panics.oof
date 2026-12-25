@@ -1,0 +1,20 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `outer` joins the future it is given and passes it on, through a recursion, to a function that keeps the value.
+// The link the task yields points into `x`, which `main` lent to the task: it outlives `x`, and the destruction of
+// `x` keeps its check.
+use std.io
+use std.thread
+struct V([i64] items)
+@tls mut ?&i64 g = none
+&i64 pick(&V v) { &v.items[0] }
+u0 fin(Future[&i64] f) { g = some(f->join()) }
+u0 outer(Future[&i64] f, u32 depth) { if depth == 0 { fin(f) } else { outer(f, depth - 1) } }
+u8 main() {
+    {
+        x := V(new [41i64, 2, 3])
+        fut := thread::spawn pick(&x)
+        outer(fut, 2)
+    }
+    io::println(f"{*g?!}")
+    0
+}

@@ -1,0 +1,19 @@
+//@ compile-fail: may still link into it and is used afterwards
+// `fin` joins the future it is given and stores the value behind another parameter. The link the task yields
+// points into `x`, which `main` lent to the task: it outlives `x`, and the destruction of `x` is an error.
+use std.io
+use std.thread
+struct V([i64] items)
+struct Slot(?&i64 l)
+&i64 pick(&V v) { &v.items[0] }
+u0 fin(Future[&i64] f, &mut Slot s) { s.l = some(f->join()) }
+u8 main() {
+    mut s := Slot(none)
+    {
+        x := V(new [41i64, 2, 3])
+        fut := thread::spawn pick(&x)
+        fin(fut, &mut s)
+    }
+    io::println(f"{*s.l?!}")
+    0
+}

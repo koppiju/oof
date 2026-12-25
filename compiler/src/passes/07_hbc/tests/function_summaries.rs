@@ -97,6 +97,24 @@ fn links_into_storage_owned_by_a_parameter_are_kept() {
     });
 }
 
+/// A function that joins a future it is given finds what the context yields behind that parameter.
+#[test]
+fn links_yielded_by_a_joined_future_parameter_are_found_behind_it() {
+    let src = "use std.thread\n@copy struct P(i32 x)\n@copy struct H(?&P p)\n@tls\nmut ?&P G = none\n\
+               u0 stash(Future[&P] f) { G = some(f->join()) }\nu0 put(Future[&P] f, &mut H h) { h.p = some(f->join()) }\n\
+               &P wait(Future[&P] f) { f->join() }\ni32 read(Future[&P] f) { f->join().x }\n\
+               u0 pass(Future[&P] f) { stash(f) }\nu8 main() { 0 }";
+    summaries_of(src, |s, def| {
+        assert_eq!(s.keeps(def("stash"), 0).map(|k| k.found), Some(true), "the yielded link is kept in a global");
+        assert_eq!(s.keeps(def("pass"), 0).map(|k| k.found), Some(true), "also by a callee that joins the future");
+        let mixed: Vec<_> = s.mixes(def("put"), 0).into_iter().collect();
+        assert!(!mixed.is_empty() && mixed.iter().all(|m| m.found && m.behind == 1), "{mixed:?}");
+        assert!(s.returns(def("wait"), 0).found, "the yielded link is returned");
+        assert!(s.forgets(def("wait"), 0) && s.forgets(def("read"), 0));
+        assert!(!s.returns(def("read"), 0).found);
+    });
+}
+
 #[test]
 fn summaries_destroys_include_callees_and_destructors() {
     let src = "struct Node(i32 v, ?*mut Node next)\n@copy struct Guard(i32 id)\n\

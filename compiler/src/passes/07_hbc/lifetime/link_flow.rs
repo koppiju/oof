@@ -37,7 +37,10 @@
 //! *Contexts.* A context start is a call that keeps the links it is given until its future is joined. A quiet
 //! context (it keeps no link beyond that) lends the links into frame storage to the *future holder* its future
 //! is stored in (D149): the holder contains them like a link variable while the future moves between holders,
-//! and they end where the future is joined ([`Futures`]). If the future goes out of sight, they escape there.
+//! and they end where the future is joined ([`Futures`]). If the future goes out of sight, they escape there. A
+//! callee that joins a future it is given finds what the context yields behind that parameter, like the links
+//! stored in any other argument (`Carried(i)`): its summaries say what it does with them, and the caller applies
+//! them to the links the holder held ([`LinkFlow::yielded`]).
 //!
 //! *Lodged links.* A function may create a link into heap storage of one of its own regions (`Owned(x)`: an object
 //! it allocated, or one it was given by value), store the link behind a parameter or return it, and hand the
@@ -99,8 +102,9 @@ pub(crate) enum Tgt {
     /// into heap storage owned (transitively) by the storage link parameter `i` points into
     ParamOwned(u32),
     /// a link that the callers stored in the storage parameter `i` gives access to (the region of a value
-    /// parameter, the storage a link parameter points into, or storage reached from there by reading links), or a
-    /// link derived from one: it points into storage of the callers that this function does not track
+    /// parameter, the storage a link parameter points into, or storage reached from there by reading links), a
+    /// link that joining a future parameter yields (the callers lent it to the context), or a link derived from
+    /// one of them: it points into storage of the callers that this function does not track
     Carried(u32),
     Other,
     /// not a target: marks a holder or carrier that code outside of the analysis may write to (a link to it or
@@ -1236,13 +1240,25 @@ impl<'r> LinkFlow<'r> {
         returned
     }
 
-    /// The links an operand gives a callee.
+    /// The links an operand gives a callee. A future gives it what joining it may yield ([`Self::yielded`]), like
+    /// a value that carries those links.
     pub(super) fn arg(&self, s: &Pts, op: &Operand) -> Arg {
+        if let Some(targets) = self.yielded(s, op) {
+            return Arg { targets, link: false };
+        }
         let ty = op.place().and_then(|p| self.rel.place_ty(&self.body.locals, p));
         Arg {
             targets: self.operand_targets(s, op).unwrap_or_default(),
             link: ty.is_some_and(|t| self.rel.is_linkish(t)),
         }
+    }
+
+    /// The targets of the links that joining the futures an operand reads may yield, if it reads a future holder: the
+    /// value of a context may contain the links lent to it and links into heap storage their targets own. (A holder
+    /// whose links escaped holds none: what its futures yield is of unknown origin, like every value of a join.)
+    pub(super) fn yielded(&self, s: &Pts, op: &Operand) -> Option<BTreeSet<Tgt>> {
+        let holder = op.place().filter(|p| p.global.is_none() && self.futures.holder(p.local))?.local;
+        Some(s.get(&holder).into_iter().flatten().flat_map(|t| [*t, t.owned()]).collect())
     }
 
     /// A callee given links with the `targets` may store links into the storage it reaches. What it stores is a
@@ -1532,8 +1548,17 @@ impl<'r> LinkFlow<'r> {
     /// Transfer function of a terminator (calls); reports its events to `ev`.
     pub fn terminator(&self, s: &mut Pts, t: &TerminatorKind, ev: &mut dyn FnMut(Event)) {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
+        // what the futures given to the callee may yield is read before the call ends them: a callee that joins
+        // them finds it there, as it finds the links stored in any other argument
+        let yielded: Vec<(usize, BTreeSet<Tgt>)> = match self.futures.any() {
+            true => args.iter().enumerate().filter_map(|(i, a)| Some((i, self.yielded(s, a)?))).collect(),
+            false => Vec::new(),
+        };
         let joined = self.future_steps(s, self.futures.terminator(t), ev);
-        let given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
+        let mut given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
+        for (i, targets) in yielded {
+            given[i].targets = targets;
+        }
         // first of all: what the callee finds, returns or keeps afterwards may be a link it lodged or parked
         let lodged = match callee {
             Callee::Fn(f) => {
@@ -1661,7 +1686,8 @@ impl<'r> LinkFlow<'r> {
         for (i, p) in self.body.args().enumerate() {
             if self.holder(p) {
                 s.insert(p, [Tgt::Param(i as u32)].into());
-            } else if self.carrier(p) {
+            } else if self.carrier(p) || self.futures.holder(p) {
+                // (a future parameter holds what the callers lent to its context: joining it yields those links)
                 s.insert(p, [Tgt::Carried(i as u32)].into());
             }
         }

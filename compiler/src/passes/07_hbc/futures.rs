@@ -9,7 +9,8 @@
 //! - moving a whole holder into another one carries them along (`q := p`, `a := [p, q]`, `a.push(p)`); moving an
 //!   element out (`x := move a[i]`, `a.pop()`, an optional's payload) copies them, the holder keeps them as well;
 //! - `Future::join` / `Future::cancel` of a whole holder, or a call that passes it to a parameter its callee joins
-//!   ([`joins_argument`]), ends them: the context has finished when the call returns;
+//!   ([`joins_argument`]), ends them: the context has finished when the call returns (what such a callee does
+//!   with the value of the join is a matter of its summaries, for the analysis that follows the value);
 //! - the end of the storage of a holder that is never linked ends them too. Futures are linear, so a holder whose
 //!   storage ends holds none (a growable array of futures is proven empty before it is destroyed, D100), and every
 //!   future that left it did so by one of the moves above, which carried the facts along;
@@ -69,6 +70,11 @@ impl<'r> Futures<'r> {
 
     fn ty(&self, l: Local) -> TyId {
         self.types[l.0 as usize]
+    }
+
+    /// Whether the body has a future holder.
+    pub(crate) fn any(&self) -> bool {
+        self.any
     }
 
     /// Whether the local is a future holder.

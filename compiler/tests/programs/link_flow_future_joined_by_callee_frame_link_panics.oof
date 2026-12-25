@@ -1,0 +1,19 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `fin` joins the future it is given and keeps the value, a link to the frame storage of `x`, in a global. The
+// link the task yields points into `x`, which `main` lent to the task: it outlives `x`, and the destruction of `x`
+// keeps its check.
+use std.io
+use std.thread
+struct P(i64 v)
+@tls mut ?&P g = none
+&P same(&P p) { p }
+u0 fin(Future[&P] f) { g = some(f->join()) }
+u8 main() {
+    {
+        x := P(41)
+        fut := thread::spawn same(&x)
+        fin(fut)
+    }
+    io::println(f"{g?!.v}")
+    0
+}

@@ -5,10 +5,10 @@
 //!   callee that keeps it) ([`Kept`]): a link into the storage root its link parameter `i` points into (a copy of
 //!   the parameter or a link derived from it), a link into heap storage that root owns (`&mut *p.node`,
 //!   `p.items[..]`), or a link the callers stored in what the parameter gives access to: the links carried by a
-//!   value parameter, and the links read from the storage a parameter gives access to. Returning a link is *not*
-//!   keeping it (`returns`), and neither is storing it behind a parameter (`mixes`): the callers follow both.
-//!   [`Summaries::forgets`] is the question most analyses ask: nothing derived from the parameter is left anywhere
-//!   but in the result.
+//!   value parameter, the links read from the storage a parameter gives access to, and the links that joining a
+//!   future parameter yields. Returning a link is *not* keeping it (`returns`), and neither is storing it behind a
+//!   parameter (`mixes`): the callers follow both. [`Summaries::forgets`] is the question most analyses ask:
+//!   nothing derived from the parameter is left anywhere but in the result.
 //! - `mixes(j)`: the parameters behind which the function may store a link it was given through parameter `j` (the
 //!   link, a link derived from it, or a link the callers stored in what `j` gives access to): `put(&mut Shelf s,
 //!   &Item x) { s.items.push(x) }` mixes `x` into `s`. Such a store is neither a retain nor a leak: the caller adds

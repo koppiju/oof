@@ -1,0 +1,19 @@
+//@ compile-fail: may still link into it and is used afterwards
+// `take` joins the future it is given and stores the value in its receiver. The link the task yields points into
+// `x`, which `main` lent to the task: it outlives `x`, and the destruction of `x` is an error.
+use std.io
+use std.thread
+struct V([i64] items)
+struct Keeper(?&i64 l)
+impl Keeper { u0 mut.take(Future[&i64] f) { this.l = some(f->join()) } }
+&i64 pick(&V v) { &v.items[0] }
+u8 main() {
+    mut k := Keeper(none)
+    {
+        x := V(new [41i64, 2, 3])
+        fut := thread::spawn pick(&x)
+        k.take(fut)
+    }
+    io::println(f"{*k.l?!}")
+    0
+}

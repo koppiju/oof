@@ -91,6 +91,10 @@ impl LinkFlow<'_> {
     /// What a callee can reach through the links stored in what argument `arg` gives access to (the links a value
     /// carries, or the links stored in what a link points into), transitively.
     pub(crate) fn found_through(&self, s: &Pts, arg: &Operand) -> BTreeSet<Tgt> {
+        // (a callee that joins a future finds what its context yields)
+        if let Some(yielded) = self.yielded(s, arg) {
+            return self.reachable(s, &yielded);
+        }
         let Some(targets) = self.operand_targets(s, arg) else { return BTreeSet::new() };
         let is_link = arg.place().is_some_and(|p| self.held_link(p).is_some());
         let found = if is_link { self.contents(s, &Pos::At(targets)) } else { targets };

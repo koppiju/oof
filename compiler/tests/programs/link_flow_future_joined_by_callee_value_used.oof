@@ -1,0 +1,23 @@
+//@ run
+//@ report: 2 checks (1 arithmetic, 1 bounds), 0 bookkeeping operations
+// Callees that join the future they are given and use or return the value without keeping it: the links lent to
+// the tasks end with the calls (or with the returned link), and the destruction of `x` is proven.
+use std.io
+use std.thread
+struct V([i64] items)
+&i64 pick(&V v) { &v.items[0] }
+i64 value(Future[&i64] f) { *f->join() }
+&i64 wait(Future[&i64] f) { f->join() }
+u8 main() {
+    mut i64 total = 0
+    {
+        x := V(new [41i64, 2, 3])
+        fut := thread::spawn pick(&x)
+        total += value(fut)
+        again := thread::spawn pick(&x)
+        l := wait(again)
+        total += *l
+    }
+    io::println(f"{total}")
+    0
+}
