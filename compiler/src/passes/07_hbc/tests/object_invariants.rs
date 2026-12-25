@@ -1361,3 +1361,55 @@ u8 main() {{
     assert_eq!(kept("mut own := Mark(false)\n    own = Mark(true)\n    if !own.set { return 1 }"), 0);
     assert_eq!(kept("at.mark = Mark(false)"), 0);
 }
+
+/// A link to a struct that is stored in a destroyed node dangles, also where the function has not named the struct as a
+/// part of the node: in a field (`MARK mark`), in a struct in a field, in an array, in a growable array. The list and
+/// the link to the struct are parameters, and the link is written in front of the destruction and read behind it.
+#[test]
+fn a_link_to_a_struct_stored_in_the_destroyed_node_keeps_the_check() {
+    let kept = |field: &str, value: &str, link: &str| {
+        let src = format!(
+            r#"struct Mark(i64 row, i64 column)
+struct Place(i64 page, Mark mark)
+struct Node({field}, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+impl List {{
+    u0 mut.push() {{
+        n := new Node({value}, none, none)
+        if some(old) = this.head {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.head = some(n)
+    }}
+    u0 mut.drop_next(&mut Node at, &mut Mark mark) {{
+        mark.row += 1
+        if some(n) = at.next {{
+            if some(rest) = n.next {{
+                rest.prev = some(at)
+                at.next = some(rest)
+            }}
+            n.prev = none
+        }}
+        mark.row += 1
+    }}
+}}
+u8 main() {{
+    mut l := List(none)
+    for _ in 0..4 {{ l.push() }}
+    ?&mut Node first = l.head
+    if some(at) = first {{
+        ?&mut Node second = at.next
+        if some(n) = second {{ l.drop_next(at, {link}) }}
+    }}
+    0
+}}
+"#
+        );
+        checks(&run(&src), "drop_next") >= 1
+    };
+    assert!(kept("Mark mark", "Mark(1, 2)", "&mut n.mark"));
+    assert!(kept("Place place", "Place(0, Mark(1, 2))", "&mut n.place.mark"));
+    assert!(kept("[Mark; 2] marks", "[Mark(1, 2), Mark(3, 4)]", "&mut n.marks[1]"));
+    assert!(kept("[Mark] marks", "[Mark(1, 2)]", "&mut n.marks[0]"));
+}

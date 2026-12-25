@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Another use after free in safe code is fixed: a function that wrote through a link to a struct stored *inside* a node
+  of a linked list (`&mut node.mark`), destroyed the node and used the link again could lose the lifetime check of the
+  destruction. The compiler took the struct for an object of its own, because nothing in the function said that it is
+  a part of the node. The same held for a struct in an array or a tuple of the node.
 - A use after free in safe code is fixed: with a link to a struct that is stored in an object (`k := &mut node.mark`),
   the compiler did not see that `node.mark = Mark(..)` changes what `k` reads, and could take a branch for impossible
   that is taken. The lifetime check of a destruction behind it was removed then. The same held where the struct lies

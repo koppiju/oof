@@ -188,7 +188,7 @@ impl<'r> Exec<'_, 'r> {
                 Some(V::Ptr(p)) if group.members.contains(p) => {
                     return Err(Gap::link(self.w.body.locals[l.0 as usize].name.as_ref().map(|n| format!("`{n}`"))));
                 }
-                Some(V::Ptr(p)) => !group.open || st.objs[*p].kind == Kind::New || self.above_roots(&group).contains(p),
+                Some(V::Ptr(p)) => self.apart(&group, *p),
                 // a bag: no destroyed object is an element. The group is closed (every object it destroys is a
                 // named member), every member of the target's struct is shown to be no element, and no member may
                 // store an object of that struct inside it
@@ -210,9 +210,7 @@ impl<'r> Exec<'_, 'r> {
                 },
                 // a link to a field of an object
                 Some(V::At(Slot::Field(q, _))) if group.members.contains(q) => return Err(Gap::default()),
-                Some(V::At(Slot::Field(q, _))) => {
-                    !group.open || st.objs[*q].kind == Kind::New || self.above_roots(&group).contains(q)
-                }
+                Some(V::At(Slot::Field(q, _))) => self.apart(&group, *q),
                 _ => false,
             };
             let reaches = || match super::super::link_target(rel, ty) {
@@ -290,6 +288,39 @@ impl<'r> Exec<'_, 'r> {
                 None => self.left_below_in(None, t, s),
                 _ => true,
             }
+        })
+    }
+
+    /// Whether the object `o`, which a variable of this function links to, lies outside the storage the group gives up:
+    /// the group is closed and does not hold it, or it owned a root of the group when the window started (ownership is
+    /// a tree), or it was created in this window and is known to be elsewhere.
+    fn apart(&self, group: &Group, o: Sym) -> bool {
+        self.outside_closed(group, o)
+            || self.above_roots(group).contains(&o)
+            || (self.st.objs[o].kind == Kind::New && self.outside(group, o))
+    }
+
+    /// Whether every object the group owns is named, and `o` is none of them and no struct stored in one of them.
+    pub(super) fn outside_closed(&self, group: &Group, o: Sym) -> bool {
+        !group.open && !group.members.contains(&o) && !self.may_be_unnamed_part(group, o)
+    }
+
+    /// Whether the object may be a struct that is destroyed with a member of the group, in a field no place of which
+    /// the path has named, or in an array ([`Exec::may_lie_in`]).
+    fn may_be_unnamed_part(&self, group: &Group, o: Sym) -> bool {
+        let (rel, st) = (self.w.rel, &self.st);
+        let holds = |t: TyId| {
+            let owned = rel.heap_roots_of_value(t);
+            self.may_lie_in(o, t) || (!group.moved && (owned.all || owned.set.iter().any(|r| self.may_lie_in(o, *r))))
+        };
+        group.members.iter().any(|&m| {
+            let strukt = st.objs[m].ty;
+            (0..field_count(rel, strukt)).any(|i| match st.val(m, i) {
+                // (a struct the path has named here is a member of its own, and so is the target of an owner; what is
+                // linked is no part of the member)
+                Some(V::Agg(_) | V::Ptr(_) | V::None | V::Buf(_)) => false,
+                _ => field_ty(rel, strukt, i).is_some_and(holds),
+            })
         })
     }
 
@@ -449,11 +480,11 @@ impl<'r> Exec<'_, 'r> {
             if !group.members.iter().all(hung) {
                 return Err(None);
             }
-            // a link that points to a named object points to no member of a closed group. Of an open group it must
-            // be known to point elsewhere: to an object its holder owns now (an owned object is in one tree only,
-            // and the group hangs below nothing), or to a new object that nothing owns yet
+            // a link that points to a named object must be known to point elsewhere: outside a closed group, or to an
+            // object its holder owns now (an owned object is in one tree only, and the group hangs below nothing), or
+            // to a new object that nothing owns yet
             let apart = |p: Sym, y: Sym| {
-                !group.open
+                self.outside_closed(group, p)
                     || st.owned_by(&owner, p, y)
                     || (st.objs[p].kind == Kind::New && st.parent(&owner, p, When::Now).is_none())
             };
@@ -566,7 +597,7 @@ impl<'r> Exec<'_, 'r> {
         owned.all || links.wild.all || owned.set.iter().any(|r| linked(r) || !root_types.contains(r))
     }
 
-    /// Whether the object is known to lie outside the (open) group: it is not below a member as far as the state
+    /// Whether the object is known to lie outside the group, which may be open: it is not below a member as far as the state
     /// knows, and what it hangs below is above the roots, new and nowhere the state does not follow, or in a
     /// variable.
     pub(super) fn outside(&self, group: &Group, p: Sym) -> bool {
@@ -675,7 +706,7 @@ impl<'r> Exec<'_, 'r> {
                 let field = super::super::field_name(rel, class);
                 Err(st.objs[y].name.as_ref().map(|n| format!("`{n}.{field}`")))
             }
-            Some(V::Ptr(p)) if !group.open || self.outside(group, p) => Ok(()),
+            Some(V::Ptr(p)) if self.outside_closed(group, p) || self.outside(group, p) => Ok(()),
             Some(V::Ptr(_)) => Err(None),
             _ => {
                 self.want(Slot::Field(y, h));

@@ -257,7 +257,7 @@ impl<'r> Exec<'_, 'r> {
                 Some(V::None) => true,
                 Some(V::Ptr(p)) => {
                     !group.members.contains(&p)
-                        && (!group.open || self.outside(group, p) || (outside.contains(&y) && st.owned_by(&owner, p, y)))
+                        && (self.outside_closed(group, p) || self.outside(group, p) || (outside.contains(&y) && st.owned_by(&owner, p, y)))
                 }
                 _ => {
                     self.want(Slot::Field(y, h));
