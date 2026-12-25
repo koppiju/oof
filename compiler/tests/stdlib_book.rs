@@ -136,13 +136,12 @@ fn the_examples_compile_and_print_what_the_book_shows() {
     assert!(failures.is_empty(), "{} of {count} examples fail:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
-/// The page of the library module `module`: `std.x` and its submodules on `x.md`, `estd.x` on `estd-x.md`, `cix`
+/// The page of the library module `module`: `std.x` and its submodules on `x.md`, `cix`
 /// on `cix.md`, `sal` on `sal.md`; `None` for the modules internal to the port and the prelude's helpers.
 fn page_of(module: &str) -> Option<String> {
     let mut parts = module.split('.');
     match (parts.next()?, parts.next()?) {
         ("std", m) => Some(format!("{m}.md")),
-        ("estd", m) => Some(format!("estd-{m}.md")),
         ("cix", _) => Some("cix.md".into()),
         ("sal", "sys" | "codes") => None,
         ("sal", _) => Some("sal.md".into()),

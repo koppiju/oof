@@ -2,7 +2,7 @@
 
 *Preview* (D233). Terminals: whether the program runs in one, its size, raw mode, and waiting for input with a
 timeout. These are the building blocks of full-screen programs; most programs use them through
-[`estd.tui`](estd.md), which adds drawing, widgets and key events on top. Built on
+the library `tui` of the repository `oof-cc-estd` (`use dep.tui`), which adds drawing, widgets and key events on top. Built on
 [`sal.console`](sal.md#salconsole).
 
 ```oof

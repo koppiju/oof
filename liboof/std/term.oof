@@ -1,5 +1,5 @@
 // Terminals: whether the program runs in one, its size, raw mode, and waiting for input with a timeout, the building
-// blocks of full-screen programs such as those of `estd.tui` (D233). Built on `sal.console`.
+// blocks of full-screen programs such as those of the library `tui` (D233). Built on `sal.console`.
 //
 // Raw mode is restored by the runtime whenever it ends: when its `RawMode` is dropped, when the program exits, before
 // a panic message is written (so that the message is readable) and when a terminating signal (SIGHUP, SIGINT,

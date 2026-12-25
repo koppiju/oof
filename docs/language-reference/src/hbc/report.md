@@ -108,7 +108,7 @@ none.
 
 ## Checks inside the library
 
-*Since 0.0.9.* A runtime operation inside a function of the library (`estd`, `std`, `sal`, `cix`) is there because the
+*Since 0.0.9.* A runtime operation inside a function of the library (`std`, `sal`, `cix`) is there because the
 program calls that function, so the report lists it where the program's own code causes it: at the outermost calls
 from the program's code into the library that reach it (a call, or a destruction whose destructor reaches it). The
 entry keeps its identifier and the library function it belongs to (runtime failures name them), and it is listed

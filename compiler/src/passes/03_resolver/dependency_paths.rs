@@ -1,8 +1,9 @@
 //! The errors of `use dep.<name>` paths that name no dependency of the package using them (D237): each package (the
 //! program included) uses only the packages it declares itself, so that its dependencies are written down in one
-//! place, its `poof.toml`.
+//! place, its `poof.toml`. The libraries of the former layer `estd` are such dependencies now.
 
 use crate::datastructures::dependencies::Dependencies;
+use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::utils::diag::Diag;
@@ -48,5 +49,22 @@ pub(super) fn undeclared(
             None => d.hint(declare),
         }
     };
+    Some(d)
+}
+
+/// The repository that holds the libraries of the former layer `estd`.
+const ESTD_REPOSITORY: &str = "git@github.com:koppiju/oof-cc-estd.git";
+
+/// The error of a path `estd.<library>…` (`segments`) in `module`, if it is one: the extended standard library
+/// left the compiler and is a repository of dependencies now (D237).
+pub(super) fn moved_estd(segments: &[ast::Ident], module: ModuleId) -> Option<Diag> {
+    let root = segments.first().filter(|s| s.name == "estd")?;
+    let library = segments.get(1).map_or("<library>", |s| s.name.as_str());
+    let rest: Vec<&str> = segments.iter().skip(1).map(|s| s.name.as_str()).collect();
+    let span = root.span.to(segments.last().map_or(root.span, |s| s.span));
+    let d = Diag::error(module, span, "estd moved to its own repository")
+        .label(module, span, "no longer shipped with the compiler")
+        .note(format!("the libraries of the extended standard library are dependencies now, in {ESTD_REPOSITORY}"))
+        .hint(format!("add it with `poof add {ESTD_REPOSITORY}//{library}`, then write `use dep.{}`", rest.join(".")));
     Some(d)
 }
