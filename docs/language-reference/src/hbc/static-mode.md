@@ -138,10 +138,12 @@ then errors as well:
 
 | Category | Checks | Written in strict mode as |
 |---|---|---|
-| `bounds` | the bounds checks of indexing (`B`) | `assume i < xs.len` |
+| `bounds` | the bounds checks of indexing (`B`) and of slices `xs[lo..hi]` | `assume i < xs.len`, `assume lo <= hi && hi <= xs.len` |
 | `arith` | the [arithmetic checks](report.md#arithmetic-checks) (`V`, `Z`): operations that may overflow or divide by zero | `assume d != 0`, `assume b <= a`, .. |
 | `stack` | the [stack checks](stack.md#requiring-a-proven-stack) (`P`) of recursions without a proven depth | nothing: the depth must be proven |
 | `all` | all categories, also those that are added later | |
+
+The bounds checks of slices are not in the report, but `--report=panics` lists them.
 
 No condition can say how deep a recursion goes. So `stack` means the same in both modes.
 

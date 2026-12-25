@@ -2,11 +2,12 @@
 //! operations of the panic sites (`--report=panics`, D170) that hybrid borrow checking did not prove
 //! ([`super::capabilities::sites`]): an overflow of `+`, `-`, `*` or of the negation of a signed integer, a division
 //! or remainder by zero (or `MIN / -1`), a shift by an amount out of range and the bounds of a slice `a[lo..hi]`.
-//! Each is described with the missing precondition of D242 where there is one, in three forms:
+//! Each is described with the missing precondition of D242 where there is one, in four forms:
 //! - the arithmetic ones as checks of the instrumentation report (D-2026-12-17a, [`arithmetic_entries`]): an
 //!   overflow, a shift amount or a negation with the letter [`OVERFLOW_CODE`], a division with [`DIVISION_CODE`],
-//!   both of the category [`CATEGORY`] (`--no-arith-report` leaves them out); static and strict mode for `arith` make
-//!   them errors (`super::static_mode`);
+//!   both of the category [`CATEGORY`] (`--no-arith-report` leaves them out);
+//! - as errors of static and strict mode (`super::static_mode`): the arithmetic ones for `arith`, the slices for
+//!   `bounds` ([`remaining_entries`]);
 //! - the slices as notes for editors ([`slice_notes`]; the editor shows the arithmetic ones as report entries);
 //! - as the sites of a `@nopanic` function that break it (`super::capabilities`, through [`note`]).
 //!
@@ -17,9 +18,9 @@ use super::capabilities::sites::{CheckedOperation, OperationCheck, Site, Sites};
 use super::capabilities::remedies::{Form, forms};
 use super::wording::how_to_remove;
 use super::{SortKey, entry_fix, quick_fix};
-use crate::datastructures::instrumentation::{EntryKind, Insertion, ReportEntry};
+use crate::datastructures::instrumentation::{CheckCategory, EntryKind, Insertion, ReportEntry};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::mir::{Body, Operand, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{IntTy, TyKind};
@@ -51,17 +52,19 @@ pub fn slice_notes(program: &Program, typed: &Typed, bodies: &FxHashMap<DefId, B
     let mut seen = FxHashSet::default();
     let mut out = Vec::new();
     each_remaining(program, typed, bodies, hbc, |f| is_own(program, f), |sites, op| {
-        if !op.is_arithmetic() && seen.insert((op.module, op.site.span)) {
+        if op.category() == CheckCategory::Bounds && seen.insert((op.module, op.site.span)) {
             out.push(op.note(sites));
         }
     });
     out
 }
 
-/// The report entry of an integer operation whose check remains.
-pub(super) struct ArithmeticEntry {
+/// The entry of an integer operation or a slice whose check remains.
+pub(super) struct CheckedEntry {
     /// the function of the operation
     pub item: DefId,
+    /// the category that forbids the check in static and strict mode
+    pub category: CheckCategory,
     pub key: SortKey,
     pub entry: ReportEntry,
     /// the condition that proves the check where it holds right before the operation, if it can be written
@@ -69,25 +72,41 @@ pub(super) struct ArithmeticEntry {
 }
 
 /// The report entries of the integer operations whose checks remain (D-2026-12-17a) in the functions that `include`
-/// accepts: numbered per function and letter in source order. Every instance
-/// of a generic function has entries of its own, like the other checks of the report.
+/// accepts.
 pub(super) fn arithmetic_entries(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
     include: impl Fn(DefId) -> bool,
-) -> Vec<ArithmeticEntry> {
-    let mut out: Vec<ArithmeticEntry> = Vec::new();
-    each_remaining(program, typed, bodies, hbc, include, |sites, op| {
-        if op.is_arithmetic() {
+) -> Vec<CheckedEntry> {
+    remaining_entries(program, typed, bodies, hbc, |f, c| c == CheckCategory::Arith && include(f))
+}
+
+/// The entries of the integer operations and slices whose checks remain, for the functions and categories that
+/// `include` accepts, in source order. The integer operations are numbered per function and letter; the slices, which
+/// are no entries of the report, have no id. Every instance of a generic function has entries of its own, like the
+/// other checks of the report.
+pub(super) fn remaining_entries(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, Body>,
+    hbc: &HbcOutput,
+    include: impl Fn(DefId, CheckCategory) -> bool,
+) -> Vec<CheckedEntry> {
+    let mut out: Vec<CheckedEntry> = Vec::new();
+    let any = |f| CheckCategory::ALL.into_iter().any(|c| include(f, c));
+    each_remaining(program, typed, bodies, hbc, any, |sites, op| {
+        let (item, category) = (op.body.owner, op.category());
+        if include(item, category) {
             let (entry, condition) = op.entry(sites);
-            out.push(ArithmeticEntry { item: op.body.owner, key: (op.site.span.lo, op.code() as u8, 0), entry, condition });
+            let code = op.code().map_or(0, |c| c as u8);
+            out.push(CheckedEntry { item, category, key: (op.site.span.lo, code, 0), entry, condition });
         }
     });
     out.sort_by_key(|a| (a.item, a.key));
     let mut ordinals: FxHashMap<(DefId, u8), u32> = FxHashMap::default();
-    for ArithmeticEntry { item, key, entry, .. } in &mut out {
+    for CheckedEntry { item, key, entry, .. } in out.iter_mut().filter(|e| e.key.1 != 0) {
         let n = ordinals.entry((*item, key.1)).or_default();
         *n += 1;
         key.2 = *n;
@@ -162,16 +181,20 @@ struct Explanation {
 }
 
 impl Operation<'_> {
-    /// Whether the operation is an integer operation (not a slice): one of the report's arithmetic checks.
-    fn is_arithmetic(&self) -> bool {
-        self.op.check != OperationCheck::SliceBounds
+    /// The category of the check: `bounds` for a slice, else `arith`.
+    fn category(&self) -> CheckCategory {
+        match self.op.check {
+            OperationCheck::SliceBounds => CheckCategory::Bounds,
+            _ => CheckCategory::Arith,
+        }
     }
 
-    /// The letter of the operation's report entry ([`OVERFLOW_CODE`] or [`DIVISION_CODE`]).
-    fn code(&self) -> char {
+    /// The letter of the operation's report entry ([`OVERFLOW_CODE`] or [`DIVISION_CODE`]); `None` for a slice.
+    fn code(&self) -> Option<char> {
         match self.op.check {
-            OperationCheck::Division(_) => DIVISION_CODE,
-            _ => OVERFLOW_CODE,
+            OperationCheck::SliceBounds => None,
+            OperationCheck::Division(_) => Some(DIVISION_CODE),
+            _ => Some(OVERFLOW_CODE),
         }
     }
 
@@ -234,7 +257,8 @@ impl Operation<'_> {
     }
 
     /// The condition on the variables of the operation that proves its check without a precondition, where one that
-    /// the analysis follows is known: on the divisor, the subtrahend, the amount of a shift or the negated value.
+    /// the analysis follows is known: on the divisor, the subtrahend, the amount of a shift, the negated value or the
+    /// bounds of a slice.
     fn condition(&self) -> Option<String> {
         let (op, x, y) = match self.statement() {
             StatementKind::Assign(_, Rvalue::Binary(op, x, y)) => (*op, x, y),
@@ -242,6 +266,7 @@ impl Operation<'_> {
                 let (min, _) = self.int()?.range();
                 return Some(format!("{} > {min}", variable_text(self.body, x)?));
             }
+            StatementKind::Assign(_, Rvalue::SliceOf { lo, hi, .. }) => return self.slice_condition(lo, hi.as_ref()),
             _ => return None,
         };
         let signed = |o: &Operand| {
@@ -260,6 +285,24 @@ impl Operation<'_> {
             }
             OperationCheck::ShiftAmount(_) if !signed(y)? => Some(format!("{rhs} < {}", self.bits())),
             _ => None,
+        }
+    }
+
+    /// The condition that proves the bounds `lo..hi` of a slice (`lo..` without `hi`), if they are constants or
+    /// variables: `lo <= hi && hi <= a.len`, without a comparison of constants.
+    fn slice_condition(&self, lo: &Operand, hi: Option<&Operand>) -> Option<String> {
+        let len = format!("{}.len", self.sequence_name()?);
+        let constant = |o: &Operand| match o {
+            Operand::Const(Const::Int { value, .. }) => Some(*value),
+            _ => None,
+        };
+        let text = |o: &Operand| constant(o).map(|v| v.to_string()).or_else(|| variable_text(self.body, o));
+        let Some(hi) = hi else { return Some(format!("{} <= {len}", text(lo)?)) };
+        let (start, end) = (text(lo)?, text(hi)?);
+        match (constant(lo), constant(hi)) {
+            (Some(l), Some(h)) if l > h => None,
+            (Some(0), _) | (Some(_), Some(_)) => Some(format!("{end} <= {len}")),
+            _ => Some(format!("{start} <= {end} && {end} <= {len}")),
         }
     }
 

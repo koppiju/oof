@@ -110,7 +110,7 @@ Bounds checks, arithmetic and the stack are not included. To include them, name 
 
 | Category | Also an error |
 |---|---|
-| `bounds` | indexing that may be outside of an array |
+| `bounds` | indexing or a slice `a[lo..hi]` that may be outside of an array |
 | `arith` | [arithmetic](../../language-reference/book/hbc/report.html#arithmetic-checks) that may overflow or divide by zero |
 | `stack` | a recursion whose depth is not known, see [the stack](../../language-reference/book/hbc/stack.html) |
 | `all` | all of these |

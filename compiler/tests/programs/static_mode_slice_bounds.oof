@@ -1,0 +1,9 @@
+//@ compile-fail: static mode forbids the runtime bounds check in `part`: slice of `xs`
+// `@static(bounds)` (docs/language-reference/src/hbc/static-mode.md): the bounds of a slice belong to `bounds`, too.
+@static(bounds)
+usize part([]u32 xs, usize lo, usize hi) {
+    s := xs[lo..hi]
+    s.len
+}
+
+u8 main() { part(&[1u32, 2], 0, 1) as u8 }

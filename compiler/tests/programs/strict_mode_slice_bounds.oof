@@ -1,0 +1,20 @@
+//@ run
+// Strict mode for `bounds` allows a slice whose bounds are proven by a test or checked by an `assume` of the program.
+@!strict(bounds)
+use std.io
+
+usize tested([]u32 xs, usize lo, usize hi) {
+    if lo <= hi && hi <= xs.len { return xs[lo..hi].len }
+    0
+}
+
+usize assumed([]u32 xs, usize lo, usize hi) {
+    assume lo <= hi && hi <= xs.len
+    s := xs[lo..hi]
+    s.len
+}
+
+u8 main() {
+    io::println(f"{tested(&[1u32, 2, 3], 1, 3)} {tested(&[1u32, 2, 3], 1, 4)} {assumed(&[1u32, 2, 3], 0, 1)}")
+    0
+}

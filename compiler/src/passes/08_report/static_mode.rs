@@ -2,8 +2,8 @@
 //! compile errors. Strict mode (`@strict`, `--strict`, D104) forbids the memory-safety checks the compiler inserts
 //! but allows the checks of `assume` statements, so that every runtime check is written in the source; static mode
 //! (`@static`, `--static`) forbids both. The arguments of either (`@static(..)`, `--strict=..`) add categories of
-//! further checks (D-2026-12-17e, [`CheckCategory`]): bounds checks (`bounds`), the integer operations of the report
-//! that may panic (`arith`, [`arithmetic_violations`]) and the stack checks of unbounded recursion (`stack`,
+//! further checks (D-2026-12-17e, [`CheckCategory`]): the bounds checks of indexing and of slices (`bounds`), the
+//! integer operations of the report that may panic (`arith`; both also in [`operation_violations`]) and the stack checks of unbounded recursion (`stack`,
 //! `super::stack::violations`); `all` adds every category. The mode decides here, too, whether the program may write
 //! the check itself: an `assume` proves a bounds or arithmetic check, and only static mode forbids it.
 //!
@@ -34,7 +34,7 @@ use crate::utils::diag::{Diag, Fix, Severity};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::{def_module, in_runtime, item_path};
 
-use super::checked_operations::{self, ArithmeticEntry};
+use super::checked_operations::{self, CheckedEntry};
 use super::held_views::Registrations;
 use super::statement::{insertable_before, starts_line};
 use super::{entry_diag, with_fixes};
@@ -195,44 +195,57 @@ pub fn violations(
         .collect()
 }
 
-/// One error per integer operation whose check remains in the final `bodies` (the arithmetic checks of the report)
-/// in a function that requires static or strict mode for arithmetic (`arith`): none of them may panic. The instances
-/// of a generic function share their errors.
-pub fn arithmetic_violations(
+/// One error per operation without an instrumentation site whose check remains in the final `bodies`, in a function
+/// that requires static or strict mode for its category: an integer operation (`arith`) or the bounds of a slice
+/// (`bounds`). The instances of a generic function share their errors.
+pub fn operation_violations(
     requirements: &Requirements,
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
 ) -> Vec<Diag> {
     let (program, typed) = (requirements.program, requirements.typed);
-    let request = |f| Request::for_category(&requirements.of(f), CheckCategory::Arith);
+    let request = |f, category| Request::for_category(&requirements.of(f), category);
     let mut seen = FxHashSet::default();
-    checked_operations::arithmetic_entries(program, typed, bodies, hbc, |f| request(f).is_some())
+    checked_operations::remaining_entries(program, typed, bodies, hbc, |f, c| request(f, c).is_some())
         .into_iter()
         .filter(|a| seen.insert(a.entry.site))
-        .filter_map(|a| Some(arithmetic_violation(program, &a, request(a.item)?)))
+        .filter_map(|a| Some(operation_violation(program, &a, request(a.item, a.category)?)))
         .collect()
 }
 
-/// The error for the arithmetic check `a`, forbidden by `request`: its headline, explanation and hint, with the quick
-/// fix of a precondition where there is one and, in strict mode, the `assume` that replaces the check.
-fn arithmetic_violation(program: &Program, a: &ArithmeticEntry, request: Request) -> Diag {
+/// The error for the check `a` of an integer operation or a slice, forbidden by `request`: its headline, explanation
+/// and hint, with the quick fix of a precondition where there is one and, in strict mode, the `assume` that replaces
+/// the check.
+fn operation_violation(program: &Program, a: &CheckedEntry, request: Request) -> Diag {
     let (module, span) = a.entry.site;
     let (mode, item) = (request.mode_name(), item_path(program, a.item));
-    let msg = format!("{mode} forbids the runtime arithmetic check {} in `{item}`: {}", a.entry.id, a.entry.message);
+    let (check, required, example) = match a.category == CheckCategory::Bounds {
+        true => (
+            "bounds check".to_string(),
+            "bounds checks requires the bounds of every slice to be proven at compile time",
+            "is about the bounds (for example `assume lo <= hi && hi <= a.len`)",
+        ),
+        false => (
+            format!("arithmetic check {}", a.entry.id),
+            "arithmetic checks requires every integer operation to be proven at compile time not to panic",
+            "bounds its operands (for example `assume a <= 1000 && b <= 1000`)",
+        ),
+    };
+    let msg = format!("{mode} forbids the runtime {check} in `{item}`: {}", a.entry.message);
     let d = Diag::new(Severity::Error, module, span, msg).label(module, span, "checked at run time: it may panic");
     let d = a.entry.explanation.iter().fold(d, |d, n| d.note(n.clone()));
     let strict = request.item.mode == StaticMode::Strict;
     let d = d.note(format!(
-        "{mode} for arithmetic checks requires every integer operation to be proven at compile time not to panic{}",
+        "{mode} for {required}{}",
         if strict { ", if need be with the condition of an `assume` before it" } else { "" }
     ));
     let d = with_fixes(a.entry.hints.iter().fold(d, |d, h| d.hint(h)), &a.entry);
     let d = match &a.condition {
         Some(c) if strict => assume_instead(program, &condition_at(program, module, span, c), d),
-        None if strict => d.hint(
+        None if strict => d.hint(format!(
             "or check it at run time where the program knows it holds: write an `assume` before the operation that \
-             bounds its operands (for example `assume a <= 1000 && b <= 1000`)",
-        ),
+             {example}"
+        )),
         _ => d,
     };
     request.explain(d)
@@ -371,6 +384,10 @@ mod tests {
             ("u32 f([]u32 ds: ds.len > 1) {\n    a := ds[0]\n    b := ds[1]\n    a - b\n}", "b <= a"),
             ("u32 f(u32 a, []u32 ds: ds.len > 0) {\n    s := ds[0]\n    a << s\n}", "s < 32"),
             ("i32 f([]i32 ds: ds.len > 0) {\n    d := ds[0]\n    -d\n}", "d > -2147483648"),
+            ("[]u32 f([]u32 xs, usize i, usize j) {\n    xs[i..j]\n}", "i <= j && j <= xs.len"),
+            ("[]u32 f([]u32 xs, usize j) {\n    return xs[..j]\n}", "j <= xs.len"),
+            ("usize f([u32] xs, usize i) {\n    s := xs[i..]\n    s.len\n}", "i <= xs.len"),
+            ("[]u32 f([]u32 xs) {\n    xs[2..5]\n}", "5 <= xs.len"),
             ("u32 f(u32 a, u32 b) {\n    a + b\n}", "a <= 2147483647 && b <= 2147483647"),
         ] {
             let src = format!("@!strict(all)\npub {function}\nu8 main() {{ 0 }}\n");
