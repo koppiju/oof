@@ -84,11 +84,11 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "impl",
         targets: &[AttrTarget::Struct, AttrTarget::Enum],
-        args: &["Clone", "Fmt", "Eq", "Hash"],
+        args: &["Clone", "Fmt", "Eq", "Hash", "Ord"],
         optional_args: false,
         doc: "lets the compiler implement the listed traits field by field: `Clone` (a deep copy), `Fmt` (formatting \
-              as `Point(x: 1, y: 2)` or `Some(1)`), `Eq` (`==`: the variant, then every field) and `Hash` (`std.hash`: \
-              the variant, then every field)",
+              as `Point(x: 1, y: 2)` or `Some(1)`), `Eq` (`==`: the variant, then every field), `Hash` (`std.hash`: \
+              the variant, then every field) and `Ord` (`<`: the variant, then every field, lexicographic)",
     },
     AttrSpec {
         name: "implicit",

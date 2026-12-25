@@ -136,6 +136,8 @@ pub struct LangItems {
     /// `Eq::eq`
     pub eq_fn: Option<DefId>,
     pub ord: Option<DefId>,
+    /// `Ord::cmp`
+    pub cmp_fn: Option<DefId>,
     /// the enum `std.cmp::Ordering` (`Less`, `Equal`, `Greater`)
     pub ordering: Option<DefId>,
     /// `std.cmp::slice_contains`, the membership test `x in s` of arrays and slices (D129)
@@ -226,6 +228,8 @@ pub struct GenericItems {
     pub derived_eq: HashSet<DefId>,
     /// the structs and enums declared `@impl(Hash)` (field-wise hashing, `std.hash`)
     pub derived_hash: HashSet<DefId>,
+    /// the structs and enums declared `@impl(Ord)` (lexicographic over the fields)
+    pub derived_ord: HashSet<DefId>,
     pub lang: LangItems,
 }
 

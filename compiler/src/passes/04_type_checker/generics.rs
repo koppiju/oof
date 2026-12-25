@@ -390,14 +390,14 @@ impl<'p> Checker<'p> {
             return true;
         }
         if Some(tr) == lang.eq && (self.supports_eq(ty) || self.is_derived_eq(ty))
-            || Some(tr) == lang.ord && self.supports_ord(ty)
+            || Some(tr) == lang.ord && (self.supports_ord(ty) || self.is_derived_by_fields(ty, tr))
         {
             return true;
         }
         if Some(tr) == lang.fmt && self.is_intrinsic_fmt(ty) {
             return true;
         }
-        if Some(tr) == lang.hash && self.is_derived_hash(ty) {
+        if Some(tr) == lang.hash && self.is_derived_by_fields(ty, tr) {
             return true;
         }
         self.find_impl(ty, tr).is_some()
@@ -501,26 +501,20 @@ impl<'p> Checker<'p> {
     pub(super) fn is_derived_eq(&mut self, ty: TyId) -> bool {
         let Some(eq) = self.lang.eq else { return false };
         match self.kind_of(ty) {
-            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_eq.contains(&def) => {
-                let fields = self.member_tys(def, &args);
-                fields.into_iter().all(|f| self.implements(f, eq))
-            }
             TyKind::Tuple(elems) => elems.into_iter().all(|e| self.implements(e, eq)),
-            _ => false,
+            _ => self.is_derived_by_fields(ty, eq),
         }
     }
 
-    /// Whether the language implements `Hash` for `ty`: the structs and enums declared `@impl(Hash)` whose fields
-    /// (payload fields) implement it.
-    pub(super) fn is_derived_hash(&mut self, ty: TyId) -> bool {
-        let Some(hash) = self.lang.hash else { return false };
-        match self.kind_of(ty) {
-            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_hash.contains(&def) => {
-                let fields = self.member_tys(def, &args);
-                fields.into_iter().all(|f| self.implements(f, hash))
-            }
-            _ => false,
+    /// Whether the language implements `tr` (`Eq`, `Hash` or `Ord`) for `ty` field by field: the structs and enums
+    /// declared `@impl(Tr)` whose fields (payload fields) implement it.
+    fn is_derived_by_fields(&mut self, ty: TyId, tr: DefId) -> bool {
+        let (TyKind::Struct { def, args } | TyKind::Enum { def, args }) = self.kind_of(ty) else { return false };
+        if !self.derived_set_mut(tr).is_some_and(|set| set.contains(&def)) {
+            return false;
         }
+        let fields = self.member_tys(def, &args);
+        fields.into_iter().all(|f| self.implements(f, tr))
     }
 
     /// The field types of the struct, or the payload types of every variant of the enum, `def` with type arguments

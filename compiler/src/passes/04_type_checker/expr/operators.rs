@@ -371,9 +371,13 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(span, format!("operator `{}` cannot be applied to values of type `{}`", op.symbol(), ts))
                     .note(format!("`{}` is not defined for `{ts}`", op.symbol()));
-                let eq = self.lang.eq.filter(|_| matches!(op, BinOp::Eq | BinOp::Ne));
+                let tr = match op {
+                    BinOp::Eq | BinOp::Ne => self.lang.eq,
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => self.lang.ord,
+                    _ => None,
+                };
                 let hint = "apply the operator to numbers (or implement `Eq` / `Ord` for comparisons)";
-                let d = self.explain_or_hint(d, t, eq, hint);
+                let d = self.explain_or_hint(d, t, tr, hint);
                 self.emit(d);
             }
         }

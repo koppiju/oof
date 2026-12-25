@@ -130,7 +130,7 @@ fn clone_and_copy() {
     err("struct C(i32 v)\nimpl Copy for C {}\nu8 main() { 0 }", "`Copy` cannot be implemented explicitly");
 }
 
-/// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`, `Fmt`, `Eq` and `Hash`
+/// `@impl(Trait, ...)` asks the compiler to implement traits; it can implement `Clone`, `Fmt`, `Eq`, `Hash` and `Ord`
 /// (`docs/language-reference/src/items/traits.md#impl-blocks`).
 #[test]
 fn impl_requests() {
@@ -138,7 +138,7 @@ fn impl_requests() {
          `Clone` from `@impl`]");
     warn("@impl(Copy)\n@copy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Copy)` is redundant");
     err("@impl(Copy)\nstruct C(i32 v)\nu8 main() { 0 }", "the move type `C` cannot implement `Copy`");
-    err("@impl(Ord)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Ord` for `C` [only `Clone`, `Fmt`, `Eq` and `Hash`");
+    err("@impl(Affine)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Affine` for `C` [only `Clone`, `Fmt`, `Eq`, `Hash` and `Ord`");
     // D143: `@impl(Eq)` compares the fields with `==`
     ok("@impl(Eq)\n@copy struct P(i32 x, u1 y)\nu8 main() { a := P(1, true) == P(1, true); 0 }");
     err("@impl(Clone, Nope)\nstruct C(i32 v)\nu8 main() { 0 }", "cannot find trait `Nope`");
@@ -236,6 +236,39 @@ fn derived_traits_of_generic_types() {
     assert_eq!(error_with(&nested, "cannot be formatted").hints(), ["implement `Fmt` for `S`"]);
     // the instances that are covered
     ok(&format!("{io}{boxed}u8 main() {{ b := Box[i32](3); io::println(b); c := b == b.clone(); need_eq(b); 0 }}"));
+}
+
+/// `@impl(Ord)` compares the fields lexicographically (enums: the variant first): every field must implement `Ord`,
+/// the error labels the field and the request; `Ord` does not imply `Eq`, an explicit impl next to the request is an
+/// error, and a generic type covers only the instances whose fields implement `Ord`.
+#[test]
+fn derived_ord() {
+    let version = "@copy @impl(Ord)\nstruct V(u32 major, u32 minor)\n";
+    ok(&format!("{version}u8 main() {{ a := V(1, 2); u1 b = a < V(1, 3) && a >= a; c := a.cmp(&a); d := a.max(V(0, 9)); 0 }}"));
+    ok("@impl(Ord, Eq)\nenum E[T](N, S(T v))\nu8 main() { u1 b = E::S(1) > E[i32]::N && E::S(2) == E::S(2); 0 }");
+    // nested: a field whose type is declared `@impl(Ord)` itself
+    ok(&format!("{version}@impl(Ord)\nstruct R(V v, char c)\nu8 main() {{ u1 b = R(V(1, 2), 'a') < R(V(1, 2), 'b'); 0 }}"));
+    err_labeled(
+        "struct P(i32 x)\n@impl(Ord)\nstruct C(u32 a, P p)\nu8 main() { 0 }",
+        "`@impl(Ord)` is not possible for `C`: field `p` of type `P` does not implement `Ord`",
+        &["`Ord` is requested here"],
+    );
+    let d = error_with("@impl(Ord)\nstruct C(u32 a, *u32 o)\nu8 main() { 0 }", "field `o` of type `*u32` does not implement `Ord`");
+    assert!(d.hints().iter().any(|h| h.contains("impl Ord for C { Ordering .cmp(&Self other) { .. } }")), "{d:#?}");
+    assert!(d.notes.iter().any(|n| n.contains("declaration order (lexicographic order)")), "{d:#?}");
+    err("@impl(Ord)\nenum E(A(*i32))\nu8 main() { 0 }", "payload 1 of variant `A` of type `*i32` does not implement `Ord`");
+    // `Ord` does not imply `Eq`
+    err(&format!("{version}u8 main() {{ u1 b = V(1, 2) == V(1, 2); 0 }}"), "operator `==` cannot be applied");
+    err(
+        &format!("use std.cmp\n{version}impl cmp::Ord for V {{ Ordering .cmp(&Self o) {{ Ordering::Equal }} }}\nu8 main() {{ 0 }}"),
+        "`V` is declared `@impl(Ord)` and cannot implement `Ord` explicitly too",
+    );
+    let boxed = "@impl(Ord)\nstruct Box[T](T x)\nstruct S(u32 v)\n";
+    ok(&format!("{boxed}u8 main() {{ u1 b = Box(1) < Box(2); 0 }}"));
+    err(
+        &format!("{boxed}u8 main() {{ u1 b = Box(S(1)) < Box(S(2)); 0 }}"),
+        "`@impl(Ord)` of `Box` covers only the instances whose fields implement `Ord`",
+    );
 }
 
 #[test]

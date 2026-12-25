@@ -274,6 +274,8 @@ pub(super) struct Checker<'p> {
     derived_eq: HashSet<DefId>,
     /// the structs and enums declared `@impl(Hash)`
     derived_hash: HashSet<DefId>,
+    /// the structs and enums declared `@impl(Ord)`
+    derived_ord: HashSet<DefId>,
     /// the functions declared `@intrinsic("..")` in `cix` modules, with their operation
     cix: HashMap<DefId, CixOp>,
     lang: LangItems,
@@ -351,6 +353,7 @@ impl<'p> Checker<'p> {
             derived_fmt: HashSet::new(),
             derived_eq: HashSet::new(),
             derived_hash: HashSet::new(),
+            derived_ord: HashSet::new(),
             cix: HashMap::new(),
             lang: LangItems::default(),
             item_generics: HashMap::new(),
@@ -379,6 +382,7 @@ impl<'p> Checker<'p> {
             derived_fmt: self.derived_fmt,
             derived_eq: self.derived_eq,
             derived_hash: self.derived_hash,
+            derived_ord: self.derived_ord,
             lang: self.lang,
             ..Default::default()
         };

@@ -1,0 +1,44 @@
+//@ run
+// `@impl(Ord)` on structs and enums: structs compare their fields lexicographically in
+// declaration order, enums the positions of their variants first and then the payload fields. `Ord` does not imply
+// `Eq`, so `==` needs `@impl(Eq)` as well.
+use std.io
+
+@copy
+@impl(Eq, Ord, Fmt)
+struct Version(u32 major, u32 minor, u32 patch)
+
+// a move type whose fields are an ordered struct and a `char`
+@impl(Ord)
+struct Release(Version version, char channel)
+
+@impl(Ord, Fmt)
+enum Shape(Point, Circle(f64 r), Rect(f64 w, f64 h))
+
+@impl(Ord, Eq)
+enum Maybe[T](Nothing, Just(T value))
+
+Version newest([]Version vs) {
+    mut best := Version(0, 0, 0)
+    for v in vs {
+        if v > best { best = v }
+    }
+    best
+}
+
+u8 main() {
+    a := Version(1, 2, 3)
+    b := Version(1, 10, 0)
+    io::println(f"{a < b} {a > b} {a <= a} {a >= b} {a == Version(1, 2, 3)}")
+    io::println(f"{a.cmp(&b)} {b.cmp(&a)} {a.cmp(&a)}")
+    io::println(f"{a.max(b)} {a.min(b)} {Version(0, 9, 9).clamp(a, b)}")
+    io::println(f"{newest([a, b, Version(1, 9, 9)][..])}")
+    n := Release(a, 'b')
+    m := Release(a, 's')
+    io::println(f"{n < m} {m < n} {Release(b, 'a') < n} {n.cmp(&Release(a, 'b'))}")
+    io::println(f"{Shape::Point < Shape::Circle(0.5)} {Shape::Circle(2.0) < Shape::Circle(1.0)}")
+    io::println(f"{Shape::Rect(1.0, 5.0) < Shape::Rect(2.0, 0.0)} {Shape::Rect(1.0, 5.0).cmp(&Shape::Rect(1.0, 5.0))}")
+    io::println(f"{Shape::Rect(0.0, 0.0) > Shape::Circle(9.0)}")
+    io::println(f"{Maybe[i32]::Nothing < Maybe::Just(-5)} {Maybe::Just(3) < Maybe::Just(-5)} {Maybe::Just(3) == Maybe::Just(3)}")
+    0
+}

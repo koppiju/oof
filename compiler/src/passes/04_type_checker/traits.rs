@@ -125,6 +125,7 @@ impl<'p> Checker<'p> {
             eq,
             eq_fn: member(eq, "eq"),
             ord,
+            cmp_fn: member(ord, "cmp"),
             ordering: find("std.cmp", "Ordering"),
             slice_contains: find("std.cmp", "slice_contains"),
             hash,
@@ -457,6 +458,9 @@ impl<'p> Checker<'p> {
         }
         if Some(tr) == self.lang.hash {
             self.report_derived_and_explicit(def, tr, self_ty, &self.derived_hash.clone());
+        }
+        if Some(tr) == self.lang.ord {
+            self.report_derived_and_explicit(def, tr, self_ty, &self.derived_ord.clone());
         }
         if Some(tr) == self.lang.eq && self.supports_eq(self_ty) && !self.is_error_or_never(self_ty) {
             let d = self

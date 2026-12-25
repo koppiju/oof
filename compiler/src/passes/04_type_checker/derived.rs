@@ -1,4 +1,4 @@
-//! The traits that `@impl(Clone, Fmt, Eq, Hash)` asks the compiler to implement for a struct or enum
+//! The traits that `@impl(Clone, Fmt, Eq, Hash, Ord)` asks the compiler to implement for a struct or enum
 //! (`docs/language-reference/src/items/structs.md#impl`): the implementation is made field by field, so every field
 //! (payload) must implement the trait.
 //!
@@ -39,6 +39,7 @@ impl<'p> Checker<'p> {
             t if t == l.fmt => Some(&mut self.derived_fmt),
             t if t == l.eq => Some(&mut self.derived_eq),
             t if t == l.hash => Some(&mut self.derived_hash),
+            t if t == l.ord => Some(&mut self.derived_ord),
             _ => None,
         }
     }
@@ -137,6 +138,7 @@ impl<'p> Checker<'p> {
             t if t == l.fmt => "u0 .fmt(&mut Formatter out) { .. }",
             t if t == l.eq => "u1 .eq(&Self other) { .. }",
             t if t == l.hash => "u0 .hash(&mut Hasher h) { .. }",
+            t if t == l.ord => "Ordering .cmp(&Self other) { .. }",
             _ => "..",
         };
         format!("impl {tn} for {ty} {{ {method} }}")
@@ -162,7 +164,7 @@ impl<'p> Checker<'p> {
     /// does not implement (`b.clone()` for a `Box[S]` with an `S` without `Clone`).
     pub(super) fn unmet_derived_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
         let l = self.lang;
-        let derivable = [l.clone, l.fmt, l.eq, l.hash].into_iter().flatten();
+        let derivable = [l.clone, l.fmt, l.eq, l.hash, l.ord].into_iter().flatten();
         derivable.into_iter().find(|tr| self.trait_member(*tr, name).is_some() && self.unmet_derived(ty, *tr).is_some())
     }
 
@@ -233,6 +235,10 @@ impl<'p> Checker<'p> {
         }
         if let Some(hash) = self.lang.hash.filter(|_| self.derived_hash.contains(&def)) {
             self.check_derived_fields(def, &name.name, members, hash, "the implicit `hash` hashes every field");
+        }
+        if let Some(ord) = self.lang.ord.filter(|_| self.derived_ord.contains(&def)) {
+            let does = "the implicit `cmp` compares every field in declaration order (lexicographic order)";
+            self.check_derived_fields(def, &name.name, members, ord, does);
         }
     }
 
