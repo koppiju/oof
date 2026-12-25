@@ -232,9 +232,83 @@ fn repetitions_of_move_types_need_clone() {
 #[test]
 fn lengths_that_do_not_fit_are_errors() {
     err_main("a := [7u8; 18446744073709551615 + 4]", "the length 18446744073709551619 is too large");
-    err_main("a := [7u8; (3 << 127) + 2 - (1 << 127)]", "overflow or division by zero in constant expression");
+    err_main("a := [7u8; (3 << 127) + 2 - (1 << 127)]", "shift by 127 is out of range for `usize`");
     let least = "(0 - 9223372036854775808 * (18446744073709551615 + 1))";
-    err_main(&format!("a := [7u8; 3 - -{least} + {least}]"), "overflow or division by zero in constant expression");
+    err_main(&format!("a := [7u8; 3 - -{least} + {least}]"), "does not fit `usize`");
+    err_main("a := [7u8; 4 / (2 - 2)]", "`4 / 0` divides by zero");
+    err_main("a := [7u8; 0 - 3]", "negative");
     let t = ok_main("a := [7u8; (1 << 100 >> 98) - 1]");
     assert_eq!(local_ty(&t, "a"), "[u8; 3]");
+}
+
+/// The operators of a constant expression compute in the type their operands show, as the program does; the
+/// context gives a type only to operands that show none.
+#[test]
+fn constant_expressions_compute_in_the_types_of_their_operands() {
+    let len = |expr: &str| {
+        let t = ok_main(&format!("a := [7u8; {expr}]"));
+        local_ty(&t, "a")
+    };
+    assert_eq!(len("~0u8 / 128 + 1"), "[u8; 2]");
+    assert_eq!(len("(~250u8) as usize"), "[u8; 5]");
+    assert_eq!(len("(~0u16 >> 12) as usize + 1"), "[u8; 16]");
+    assert_eq!(len("200u8 << 1"), "[u8; 144]");
+    assert_eq!(len("250u8 +% 10"), "[u8; 4]");
+    assert_eq!(len("1u8 + 300u16"), "[u8; 301]");
+    assert_eq!(len("-128i8 as u8 as usize"), "[u8; 128]");
+    assert_eq!(len("(7 / 2) as u8"), "[u8; 3]");
+    assert_eq!(len("(~0) as u8"), "[u8; 255]");
+    assert_eq!(len("1 << (5 - 3)"), "[u8; 4]");
+    assert_eq!(len("u8::MAX as usize + 1"), "[u8; 256]");
+    // what needs a type in a length without one computes in `usize`; the rest are numbers
+    assert_eq!(len("~250 & 7"), "[u8; 5]");
+    assert_eq!(len("5 - 6 + 4"), "[u8; 3]");
+    // literals of a conversion take its type if they fit it (`300` is an `i32`), as in a function
+    assert_eq!(len("(300 * 2) as u8"), "[u8; 88]");
+    assert_eq!(len("(1000000 * 1000000) as u64 as usize >> 37"), "[u8; 7]");
+    assert_eq!(len("(-1 as u8) as usize"), "[u8; 255]");
+    // types without a common one, with one result in both
+    assert_eq!(len("2u32 * 3usize"), "[u8; 6]");
+    err_main("a := [7u8; 200u8 + 100]", "`200 + 100` overflows: the result 300 does not fit `u8`");
+    err_main("a := [7u8; u8::MAX + 1]", "`255 + 1` overflows: the result 256 does not fit `u8`");
+    err_main("a := [7u8; 1u8 << 9]", "shift by 9 is out of range for `u8`");
+    err_main("a := [7u8; 1u32 - 2i32]", "mismatched operand types for `-`: `u32` and `i32`");
+    err_main("a := [7u8; 300u8]", "integer literal `300` does not fit in `u8`");
+    err_main("a := [7u8; (1 << 40) as usize]", "shift by 40 is out of range for `i32`");
+    err_main("a := [7u8; (~0 / 0) as usize]", "divides by zero");
+}
+
+/// A constant global has the value its initializer has in the program: computed in the type its operands show,
+/// else in the declared type of the global.
+#[test]
+fn constant_globals_compute_in_their_types() {
+    let len = |globals: &str, name: &str| {
+        let t = ok(&format!("{globals}\nu8 main() {{ a := [7u8; {name}]\n0 }}"));
+        local_ty(&t, "a")
+    };
+    assert_eq!(len("u8 K = ~0u8 / 128 + 1", "K"), "[u8; 2]");
+    assert_eq!(len("u64 HALF = ~0u64 / 2", "HALF >> 60"), "[u8; 7]");
+    assert_eq!(len("u64 ALL = ~0", "ALL >> 62"), "[u8; 3]");
+    assert_eq!(len("u16 M = ~0u16 / 256 + 1\nu32 N = M * 2", "N"), "[u8; 512]");
+    assert_eq!(len("u8 SMALL = 100\nu32 SUM = SMALL +% 200", "SUM"), "[u8; 44]");
+    assert_eq!(len("u8 SMALL = 100\nu16 WIDE = 200\nu32 SUM = SMALL +% WIDE", "SUM"), "[u8; 300]");
+    assert_eq!(len("u64 BIG = 1 << 40", "BIG >> 38"), "[u8; 4]");
+    assert_eq!(len("i32 P = ~5u8 / 2", "P"), "[u8; 125]");
+}
+
+/// The value of an associated constant is computed like that of a global, for the type arguments of its impl.
+#[test]
+fn associated_constants_compute_in_their_types() {
+    let t = ok("struct Mask(u8 x)\nimpl Mask {\n    u8 K = ~0u8 / 128 + 1\n    u64 ALL = ~0\n    u8 SUM = 200u8 +% 100\n}\n\
+                u8 main() {\n    a := [7u8; Mask::K]\n    b := [7u8; Mask::ALL >> 61]\n    c := [7u8; Mask::SUM]\n    0\n}");
+    assert_eq!(local_ty(&t, "a"), "[u8; 2]");
+    assert_eq!(local_ty(&t, "b"), "[u8; 7]");
+    assert_eq!(local_ty(&t, "c"), "[u8; 44]");
+}
+
+/// A discriminant has no declared type: `~0` is -1, as in `x := ~0`.
+#[test]
+fn discriminants_compute_with_default_types() {
+    let t = ok("enum Sign(Minus = ~0, Zero, Plus)\nu8 main() { a := [7u8; Sign::Plus as usize + 1]\n0 }");
+    assert_eq!(local_ty(&t, "a"), "[u8; 2]");
 }

@@ -26,6 +26,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that is taken. The lifetime check of a destruction behind it was removed then. The same held where the struct lies
   deeper inside the object, in an array or in a tuple, and for an optional struct that was set to `none` after its
   payload had been used.
+- Fixed the values of constant expressions: they were computed as numbers without the types of their operands, so
+  `u64 HALF = ~0u64 / 2` was 0 and `u8 K = ~0u8 / 128 + 1` was 1, in the generated code, in the facts of the
+  analyses, in array lengths, in associated constants and in the interpreter alike. An operator computes in the type
+  its operands show now, else in the declared type of the global, with the same rules as in a function: `200u8 + 100`
+  and `1u8 << 9` are errors, `200u8 << 1` is 144, `250u8 +% 10` is 4. The wrapping and saturating operators are
+  constant expressions too. The operand of a conversion computes as in a function, so `[u8; (1 << 40) as usize]` is an
+  error (the shift of an `i32`). Lengths and discriminants without types are still computed as plain numbers.
 - Fixed a memory-safety hole of constant indexes: an index written as a typed literal (`tab[200u8]` into a
   `[u8; 100]`) was neither rejected nor checked at run time, and neither was a plain literal into an array whose
   length is a const parameter (`xs[5]` in `u8 sixth[usize N](&[u8; N] xs)`, called with two elements); both read

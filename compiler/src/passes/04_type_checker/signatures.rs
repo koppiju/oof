@@ -115,7 +115,7 @@ impl<'p> Checker<'p> {
                         self.emit(d);
                     } else {
                         pending |= self.const_pending(module, expr);
-                        match self.const_int(module, expr) {
+                        match self.const_discriminant(module, expr) {
                             Ok(value) => disc = value,
                             Err(_) if pending => {}
                             Err(msg) => {

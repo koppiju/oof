@@ -317,7 +317,7 @@ impl<'p> Checker<'p> {
         match &inner.kind {
             ast::ExprKind::List(_) | ast::ExprKind::Repeat { .. } => {
                 if let ast::ExprKind::Repeat { count, .. } = &inner.kind
-                    && self.const_int(self.module, count).is_err()
+                    && self.const_length(count).is_err()
                 {
                     self.unsupported(count.span, "`new [e; n]` with a non-constant length is");
                     return self.error_expr(span, origin);

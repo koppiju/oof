@@ -212,17 +212,16 @@ impl InferTable {
         match data.kind {
             VarKind::Float => types.intern(TyKind::Float(FloatTy::F64)),
             VarKind::Int => {
-                let min = data.lits.iter().map(|l| l.0).min().unwrap_or(0);
-                let max = data.lits.iter().map(|l| l.0).max().unwrap_or(0);
-                let it = if min >= i32::MIN as i128 && max <= i32::MAX as i128 {
-                    IntTy::I32
-                } else if min >= i64::MIN as i128 && max <= i64::MAX as i128 {
-                    IntTy::I64
-                } else {
-                    IntTy::U64
-                };
-                types.int(it)
+                let literals: Vec<i128> = data.lits.iter().map(|l| l.0).collect();
+                types.int(default_int_ty(&literals))
             }
         }
     }
+}
+
+/// The default type of integer literals with the values `literals` that share a type: the first one of `i32`, `i64`
+/// and `u64` that holds them all.
+pub(super) fn default_int_ty(literals: &[i128]) -> IntTy {
+    let holds = |it: &IntTy| literals.iter().all(|v| (it.range().0..=it.range().1).contains(v));
+    [IntTy::I32, IntTy::I64].into_iter().find(holds).unwrap_or(IntTy::U64)
 }

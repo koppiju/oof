@@ -40,7 +40,7 @@ pub(super) enum Allocating {
 
 /// Whether every value of `a` is a value of `b` (and the widening is implicit: `usize`/`isize`/64-bit types
 /// never widen implicitly).
-fn int_widens(a: IntTy, b: IntTy) -> bool {
+pub(super) fn int_widens(a: IntTy, b: IntTy) -> bool {
     match a {
         IntTy::U8 | IntTy::U16 | IntTy::U32 => b.bits() > a.bits(),
         IntTy::I8 | IntTy::I16 | IntTy::I32 => b.is_signed() && b.bits() > a.bits(),

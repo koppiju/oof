@@ -108,6 +108,39 @@ expressions, and the initial values of global variables often are. A constant ex
 
 An overflow or a division by zero in such an expression is a compile error.
 
+**The types of the operands.** An operator of a constant expression computes in the type of its operands and has the
+result it has in a function: `~0u8 / 128 + 1` is 2, because `~0u8` is 255. A literal without a suffix has the type of the
+other operand. If neither operand shows a type, both have the declared type of the global. Operands of two types compute
+in the wider one if the other [widens](../types/conversions.md) to it.
+
+```oof
+use std.io
+
+u8 FULL = ~0                                     // 255: `~` in the type of the global
+u64 HALF = ~0u64 / 2                             // 9223372036854775807
+u8 SMALL = 100
+u32 SUM = SMALL +% 200                           // 44: computed in `u8`, then widened
+
+u8 main() {
+    [u8; ~250u8 as usize] five = [0; 5]          // `~250u8` is 5
+    io::println(f"{FULL} {HALF} {SUM} {five.len}")
+    0
+}
+```
+
+```text
+255 9223372036854775807 44 5
+```
+
+The operand of a conversion and the amount of a shift take no type from the operation around them, as in a function:
+`(1 << 40) as usize` shifts an `i32` and is an error, `1usize << 40` is not.
+
+The length of an array and the number of an enum variant are written without a declared type. There, literals without a
+suffix are plain numbers: `[u8; 5 - 6 + 4]` has three elements. Where the result depends on a type, as with `~`, it is
+`usize` for a length, and the default type of the literals for a variant (`enum Sign(Minus = ~0, Zero)` starts at -1).
+Operands of types without a common one are allowed there if both types give the same result (`WIDTH * sizeof(u32)` with
+a `u32 WIDTH`).
+
 Global variables can refer to each other in any order, but not in a circle:
 
 ```oof,error
