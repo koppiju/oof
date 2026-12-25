@@ -1,0 +1,15 @@
+//@ compile-fail: the futures in `workers` may outlive `p`, which its task uses by link
+// A task of a collecting `for` loop that uses a local of the loop's body by link would outlive it: the iteration
+// ends before the futures in `workers` are joined.
+use std.thread
+
+struct Point(u32 x, u32 y)
+
+u8 main() {
+    workers := for i in 0..4u32 {
+        mut p := Point(i, 0)
+        thread::spawn { p.x += 1 }
+    }
+    for w in workers { w->join() }
+    0
+}

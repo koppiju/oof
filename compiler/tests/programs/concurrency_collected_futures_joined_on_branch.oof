@@ -1,0 +1,15 @@
+//@ compile-fail: `workers` holds linear elements and may not be empty when it is destroyed
+// Collected futures that are joined on one path only: on the other the array is destroyed while it may hold them
+// (D100).
+use std.thread
+
+u1 wanted() { false }
+
+u8 main() {
+    sync hits := 0u64
+    workers := for _ in 0..8 { thread::spawn { lock hits as mut h { h += 10 } } }
+    if wanted() {
+        for w in workers { w->join() }
+    }
+    0
+}

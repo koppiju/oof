@@ -1,0 +1,12 @@
+//@ compile-fail: `workers` holds linear elements and may not be empty when it is destroyed
+// The array built by a collecting `for` loop of futures has the emptiness obligation of every growable array of
+// linear elements (D100): destroying it unconsumed is a compile error.
+use std.io
+use std.thread
+
+u8 main() {
+    sync hits := 0u64
+    workers := for _ in 0..8 { thread::spawn { lock hits as mut h { h += 10 } } }
+    io::println(f"started {workers.len}")
+    0
+}

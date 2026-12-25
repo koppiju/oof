@@ -131,6 +131,25 @@ variable, so the future must be joined or cancelled in the scope of the link var
 link is counted like any other stored link. A future whose task only uses copies of values without links, moved
 (isolated) values and `sync` globals may be moved and returned freely.
 
+A [collecting `for` loop](expr/control-flow.md#collecting-loops) that initializes such a local collects the futures
+the same way (*Preview*): it builds a growable array and moves the value of each iteration into it, exactly like a
+`push`, so the array obeys the same rules — it is only consumed by a `for` loop that joins (or cancels) its
+elements, and it must be empty when its scope ends. Filters (an `if` without `else`), nested blocks and `match` arms
+in the body collect alike:
+
+```oof
+[i64] data = [3, 1, 4, 1, 5, 9, 2, 6]
+workers := for i in 0..8 {
+    if i % 2 == 0 { thread::spawn { data[i] * 2 } }   // four tasks reading `data` by link
+}
+mut total := 0i64
+for w in workers { total += w->join() }              // every task has finished: total is 28
+```
+
+Using the loop's value in any other way — returning it, storing it in a field, passing it to a function — is an
+error, as for a pushed-to array; so is a task that uses a variable of the loop's body by link, since that variable
+ends with its iteration.
+
 ### Executors
 
 *Preview, planned for 0.1.0 (D232).* An executor runs tasks on threads it owns; `executor.spawn { .. }` (or
