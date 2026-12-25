@@ -11,7 +11,10 @@
 //!
 //! [`RootHeaders`]: crate::datastructures::layout::RootHeaders
 
+use std::fmt::Write as _;
+
 use super::Cx;
+use super::units::DataDef;
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
@@ -19,9 +22,14 @@ use crate::datastructures::types::ty::TyId;
 /// The C definition (without storage class and name) of the storage of a variable of C type `cty` that is a root:
 /// the value is the member `v`. With the metadata in a table the variable starts a granule of its own.
 fn variable_storage(metadata: Metadata, cty: &str) -> String {
+    format!("struct {}", variable_members(metadata, cty))
+}
+
+/// The member list (`{ ... }`) of [`variable_storage`].
+fn variable_members(metadata: Metadata, cty: &str) -> String {
     match metadata {
-        Metadata::Header => format!("struct {{ oofrt_frame_header h; {cty} v; }}"),
-        Metadata::Table => format!("struct {{ _Alignas(OOFRT_GRANULE) {cty} v; }}"),
+        Metadata::Header => format!("{{ oofrt_frame_header h; {cty} v; }}"),
+        Metadata::Table => format!("{{ _Alignas(OOFRT_GRANULE) {cty} v; }}"),
     }
 }
 
@@ -64,14 +72,18 @@ impl Cx<'_> {
         (self.headers.metadata() == Metadata::Table).then(|| format!("oofrt_root_leave(&_{local}_r);"))
     }
 
-    /// The C definition of the shared-mutable global `def` of C type `cty`, a root of its own: its value is
-    /// `oof_g_N.v`, its lock is in its metadata.
-    pub(crate) fn sync_global_decl(&self, def: DefId, cty: &str) -> String {
-        let storage = variable_storage(self.headers.metadata(), cty);
-        match self.headers.metadata() {
-            Metadata::Header => format!("static {storage} oof_g_{} = {{OOFRT_SMU_GLOBAL_HEADER}};", def.0),
-            Metadata::Table => format!("static {storage} oof_g_{};", def.0),
-        }
+    /// The definition of the shared-mutable global `def` of C type `cty`, a root of its own: its value is
+    /// `oof_g_N.v`, its lock is in its metadata. Its storage type is named (`struct oof_gs_N`), so that the units of
+    /// a split program declare the global with the type that defines it.
+    pub(crate) fn sync_global(&mut self, def: DefId, cty: &str) -> DataDef {
+        let tag = format!("oof_gs_{}", def.0);
+        let _ = writeln!(self.defs, "struct {tag} {};", variable_members(self.headers.metadata(), cty));
+        let decl = format!("struct {tag} oof_g_{}", def.0);
+        let init = match self.headers.metadata() {
+            Metadata::Header => Some("{OOFRT_SMU_GLOBAL_HEADER}".to_string()),
+            Metadata::Table => None,
+        };
+        DataDef::internal(decl, init)
     }
 
     /// The header expression of the shared-mutable global `def`.

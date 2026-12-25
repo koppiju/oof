@@ -553,6 +553,45 @@ fn the_generated_c_is_the_same_in_every_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The C code of a large program is split into units that are compiled at the same time (`OOFC_C_UNITS` forces a
+/// number): they share a header, the program runs as in one unit (globals, `@tls` globals, contexts, strings), and
+/// the stack bounds stay proven over the call graph of all units. A build with fewer units removes the old ones.
+#[test]
+fn the_c_code_may_be_split_into_units() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-c-units");
+    let _ = std::fs::remove_dir_all(&dir);
+    let exe = dir.join("tls");
+    let build = |units: &str| {
+        let built = Command::new(env!("CARGO_BIN_EXE_oofc"))
+            .args(["build", "tests/programs/concurrency_tls_globals.oof", "-o"])
+            .arg(&exe)
+            .env("OOFC_C_UNITS", units)
+            .output()
+            .expect("failed to run the compiler");
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        assert!(built.status.success(), "{stderr}");
+        let run = Command::new(&exe).output().expect("the program runs");
+        assert!(run.status.success());
+        (String::from_utf8_lossy(&run.stdout).into_owned(), stderr)
+    };
+    let expected = std::fs::read_to_string("tests/programs/concurrency_tls_globals.stdout").unwrap();
+    let c_dir = dir.join("tls.c.d");
+    let (split, stderr) = build("3");
+    assert_eq!(split, expected);
+    for file in ["oof_program.h", "tls.c", "tls.1.c", "tls.2.c"] {
+        assert!(c_dir.join(file).exists(), "{file} in the build directory");
+    }
+    if stack_bounds_available() {
+        assert!(stderr.contains("stack: proven"), "{stderr}");
+    }
+    let (single, _) = build("1");
+    assert_eq!(single, expected);
+    assert!(!c_dir.join("oof_program.h").exists() && !c_dir.join("tls.1.c").exists(), "no stale units");
+    let c = std::fs::read_to_string(c_dir.join("tls.c")).unwrap();
+    assert!(c.contains("#define OOF_INTERNAL static"), "one unit links the program internally");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `--dep <name>=<dir>` gives the program a dependency (D237): `use dep.<name>` names the library's `src/lib.oof`,
 /// `dep.<name>.x` its `src/x.oof`. The tests of a dependency are not run with the program's tests.
 #[test]

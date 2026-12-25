@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::rt_cache;
 use super::stack_usage::{self, Frames, Symbols};
+use super::units::{CSources, HEADER_FILE};
 use crate::datastructures::stack::StackUse;
 use crate::utils::timing;
 
@@ -33,24 +34,27 @@ const SAL_HELPER_PREFIX: &str = "oofsal_";
 /// helpers of [`SAL_POSIX_C`] as well).
 const SAL_NET_HELPER_PREFIX: &str = "oofsal_net_";
 
-/// Writes the C source and the runtime into a directory next to `out_path` (`<out>.c.d`) and compiles them into
-/// the executable `out_path` with `$CC` (default `cc`).
+/// Writes the C source (one unit) and the runtime into a directory next to `out_path` (`<out>.c.d`) and compiles
+/// them into the executable `out_path` with `$CC` (default `cc`).
 pub fn build_executable(c_source: &str, out_path: &Path) -> Result<(), String> {
     build_executable_with(c_source, out_path, &[])
 }
 
 /// Like [`build_executable`], with additional compiler flags (e.g. `-fsanitize=address`).
 pub fn build_executable_with(c_source: &str, out_path: &Path, extra_flags: &[&str]) -> Result<(), String> {
-    build_with_stack_bounds(c_source, out_path, extra_flags, &Symbols::default()).map(|_| ())
+    let sources = CSources::single(c_source.to_string());
+    build_with_stack_bounds(&sources, out_path, extra_flags, &Symbols::default()).map(|_| ())
 }
 
-/// Like [`build_executable_with`]; also computes the stack bounds of the program with the functions `symbols`
+/// Like [`build_executable_with`], for the program's C code in the units `sources` (compiled at the same time: the
+/// directory holds `<out>.c` for unit 0, `<out>.<k>.c` for unit `k` and [`HEADER_FILE`] if there are several); also
+/// computes the stack bounds of the program with the functions `symbols`
 /// ([`stack_usage::analyze`]) and links them into the executable, where the runtime sizes the stacks of the contexts
 /// and the reserve of the stack checks by them. `None` if the C compiler does not report frames and calls (only GCC
 /// does, [`Family::reports_frames`]): the executable then links the defaults of the runtime. The runtime's units
 /// come from the cache of compiled runtimes when it is on ([`rt_cache`]).
 pub fn build_with_stack_bounds(
-    c_source: &str,
+    sources: &CSources,
     out_path: &Path,
     extra_flags: &[&str],
     symbols: &Symbols,
@@ -67,8 +71,7 @@ pub fn build_with_stack_bounds(
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     // the program includes the runtime's header; the port files are included by the runtime
     let writing = timing::phase("write C files");
-    let program_unit = dir.join(format!("{file_name}.c"));
-    write_file(&program_unit, c_source)?;
+    let program_units = write_program(sources, &dir, &file_name)?;
     for (name, text) in RUNTIME_HEADERS {
         write_file(&dir.join(name), text)?;
     }
@@ -76,9 +79,9 @@ pub fn build_with_stack_bounds(
 
     let program = std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cc".to_string());
     let cc = CCompiler { family: Family::of(&program), program, flags: extra_flags };
-    let mut units = vec![Unit::beside(program_unit, &dir)];
+    let mut units: Vec<Unit> = program_units.into_iter().map(|source| Unit::beside(source, &dir)).collect();
     let mut runtime = Runtime::new(&cc, rt_cache::root_from_env().as_deref());
-    for (name, text) in runtime_units(c_source) {
+    for (name, text) in runtime_units(sources) {
         units.extend(runtime.unit(name, text, &dir)?);
     }
     if !runtime.cached.is_empty() {
@@ -98,6 +101,38 @@ pub fn build_with_stack_bounds(
     Ok(stack)
 }
 
+/// Writes the program's units `sources` into the build directory `dir` and returns their paths: unit 0 is
+/// `<name>.c`, unit `k` is `<name>.<k>.c`, the shared header [`HEADER_FILE`]. Removes the units and the header a
+/// build of the program with more units left there, so that the directory shows only the code of this build.
+fn write_program(sources: &CSources, dir: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
+    let unit_path = |k: usize| match k {
+        0 => dir.join(format!("{name}.c")),
+        _ => dir.join(format!("{name}.{k}.c")),
+    };
+    let header = dir.join(HEADER_FILE);
+    match &sources.header {
+        Some(text) => write_file(&header, text)?,
+        None => {
+            let _ = std::fs::remove_file(&header);
+        }
+    }
+    let mut paths = Vec::new();
+    for (k, text) in sources.units.iter().enumerate() {
+        paths.push(unit_path(k));
+        write_file(&paths[k], text)?;
+    }
+    for k in sources.units.len().max(1).. {
+        let stale = unit_path(k);
+        if std::fs::remove_file(&stale).is_err() {
+            break;
+        }
+        for derived in ["o", "ci"] {
+            let _ = std::fs::remove_file(stale.with_extension(derived));
+        }
+    }
+    Ok(paths)
+}
+
 /// Writes `text` into the file `path`.
 fn write_file(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
@@ -111,14 +146,14 @@ const RUNTIME_HEADERS: [(&str, &str); 4] = [
     ("oofrt_port_posix.h", OOFRT_PORT_H),
 ];
 
-/// The runtime's translation units a program with the C source `c_source` needs (file name and text): `oofrt.c`,
+/// The runtime's translation units a program with the C code `sources` needs (file name and text): `oofrt.c`,
 /// and the C helpers of the SAL port it calls.
-fn runtime_units(c_source: &str) -> Vec<(&'static str, &'static str)> {
+fn runtime_units(sources: &CSources) -> Vec<(&'static str, &'static str)> {
     let mut units = vec![("oofrt.c", OOFRT_C)];
-    if c_source.contains(SAL_HELPER_PREFIX) {
+    if sources.contains(SAL_HELPER_PREFIX) {
         units.push(("sal_posix.c", SAL_POSIX_C));
     }
-    if c_source.contains(SAL_NET_HELPER_PREFIX) {
+    if sources.contains(SAL_NET_HELPER_PREFIX) {
         units.push(("sal_posix_net.c", SAL_POSIX_NET_C));
     }
     units

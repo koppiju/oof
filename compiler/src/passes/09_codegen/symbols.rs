@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use super::units::{DataDef, INTERNAL};
 use super::{Cx, stack_usage};
 use crate::datastructures::ir::mir::{self, InstrId};
 use crate::datastructures::stack::STACK_CHECK_ID;
@@ -116,9 +117,9 @@ impl Cx<'_> {
             None => Vec::new(),
         };
         hidden.extend(body.lending_flags.iter().map(|p| format!("bool {}", lending_flag(*p))));
-        // internal linkage: the whole program is one translation unit, so the C compiler may inline any function
-        // (small methods like the `next` of an iterator) and drop the ones it inlined everywhere
-        format!("static {}", self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, &hidden))
+        // a program symbol: internal in one unit, so that the C compiler may inline any function (small methods like
+        // the `next` of an iterator) and drop the ones it inlined everywhere; hidden if the program is split
+        format!("{INTERNAL} {}", self.prototype(&name, body.local(mir::RETURN_PLACE).ty, params, &hidden))
     }
 
     /// Name of a static string literal holding `bytes`.
@@ -129,7 +130,7 @@ impl Cx<'_> {
         let name = format!("oof_str_{}", self.strings.len());
         let mut init: Vec<String> = bytes.iter().map(|b| b.to_string()).collect();
         init.push("0".into());
-        let _ = writeln!(self.statics, "static uint8_t {name}[] = {{{}}};", init.join(", "));
+        self.define_data(DataDef::internal(format!("uint8_t {name}[]"), Some(format!("{{{}}}", init.join(", ")))));
         self.strings.insert(bytes.to_vec(), name.clone());
         name
     }
@@ -149,7 +150,8 @@ impl Cx<'_> {
                 };
                 names.push(c_str(text.as_bytes()));
             }
-            let _ = writeln!(self.statics, "static const char *const {name}[] = {{{}}};", names.join(", "));
+            let init = format!("{{{}}}", names.join(", "));
+            self.define_data(DataDef::internal(format!("const char *const {name}[]"), Some(init)));
         }
         name
     }
@@ -162,14 +164,7 @@ impl Cx<'_> {
         }
         let name = format!("oof_site_{}", self.sites.len());
         let item = items::item_path(self.program, id.item);
-        let (file, line, col) = self.location(module, span_lo);
-        let _ = writeln!(
-            self.statics,
-            "static const oofrt_site {name} = {{{}, {}, {}, {line}, {col}, NULL}};",
-            c_str(id.to_string().as_bytes()),
-            c_str(item.as_bytes()),
-            c_str(file.as_bytes())
-        );
+        self.define_site(&name, &id.to_string(), &item, module, span_lo);
         self.sites.insert(id, name.clone());
         name
     }
@@ -179,15 +174,16 @@ impl Cx<'_> {
     pub(crate) fn stack_site(&mut self, func: DefId, module: ModuleId, span_lo: usize) -> String {
         let name = format!("oof_stack_site_{}", func.0);
         let item = items::item_path(self.program, func);
-        let (file, line, col) = self.location(module, span_lo);
-        let _ = writeln!(
-            self.statics,
-            "static const oofrt_site {name} = {{{}, {}, {}, {line}, {col}, NULL}};",
-            c_str(STACK_CHECK_ID.as_bytes()),
-            c_str(item.as_bytes()),
-            c_str(file.as_bytes())
-        );
+        self.define_site(&name, STACK_CHECK_ID, &item, module, span_lo);
         name
+    }
+
+    /// Defines the `oofrt_site` `name` of the instrumentation `code` in the item `item`, at `span_lo` in `module`.
+    fn define_site(&mut self, name: &str, code: &str, item: &str, module: ModuleId, span_lo: usize) {
+        let (file, line, col) = self.location(module, span_lo);
+        let (code, item, file) = (c_str(code.as_bytes()), c_str(item.as_bytes()), c_str(file.as_bytes()));
+        let init = format!("{{{code}, {item}, {file}, {line}, {col}, NULL}}");
+        self.define_data(DataDef::internal(format!("const oofrt_site {name}"), Some(init)));
     }
 
     /// File name, 1-based line and column of a byte offset in a module (like [`items::location`], with the line

@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 use super::Cx;
 use super::glue::Part;
 use super::types::OptRepr;
+use super::units::INTERNAL;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -73,7 +74,7 @@ impl<'a> Cx<'a> {
         }
         let name = format!("oof_destroy_{}", ty.0);
         let cty = self.cty_ref(ty);
-        let _ = writeln!(self.glue_protos, "static void {name}({cty} *p);");
+        let _ = writeln!(self.glue_protos, "{INTERNAL} void {name}({cty} *p);");
         self.glue_names.insert(ty, name.clone());
         self.glue_queue.push(ty);
         name
@@ -160,7 +161,7 @@ impl<'a> Cx<'a> {
             }
             _ => {}
         }
-        let _ = writeln!(self.glue_bodies, "static void {name}({cty} *p) {{\n{b}}}\n");
+        self.define_glue(format!("{INTERNAL} void {name}({cty} *p) {{\n{b}}}\n"));
     }
 
     /// The call of the implicit destructor of the struct or enum `def` (if any) on the complete value `*p`, followed
@@ -242,9 +243,9 @@ impl<'a> Cx<'a> {
         let name = format!("oof_{}_{}", phase.name(), ty.0);
         let cty = self.cty_ref(ty);
         let params = format!("{cty} *p, const oofrt_site *site");
-        let _ = writeln!(self.glue_protos, "static void {name}({params});");
+        let _ = writeln!(self.glue_protos, "{INTERNAL} void {name}({params});");
         if self.is_recursive(ty) {
-            let _ = writeln!(self.glue_protos, "static void {}({params});", Self::step_name(phase, ty));
+            let _ = writeln!(self.glue_protos, "{INTERNAL} void {}({params});", Self::step_name(phase, ty));
         }
         self.phase_names.insert((phase, ty), name.clone());
         self.phase_queue.push((phase, ty));
@@ -316,10 +317,8 @@ impl<'a> Cx<'a> {
                 _ => self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part)),
             }
         }
-        let _ = writeln!(
-            self.glue_bodies,
-            "static void {name}({cty} *p, const oofrt_site *site) {{\n    (void)site;\n{b}}}\n"
-        );
+        let sig = format!("{INTERNAL} void {name}({cty} *p, const oofrt_site *site)");
+        self.define_glue(format!("{sig} {{\n    (void)site;\n{b}}}\n"));
     }
 }
 
