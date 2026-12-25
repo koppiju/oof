@@ -1,79 +1,85 @@
 # std.term
 
-*Preview* (D233). Terminals: whether the program runs in one, its size, raw mode, and waiting for input with a
-timeout. These are the building blocks of full-screen programs; most programs use them through
-the library `tui` of the repository `oof-cc-estd` (`use dep.tui`), which adds drawing, widgets and key events on top. Built on
-[`sal.console`](sal.md#salconsole).
-
-```oof
-use std.term                              // term::is_terminal, term::size, term::wait_input, ...
-use std.term::{ RawMode, Size }
-```
-
-Raw mode is restored whenever it ends: when its `RawMode` is dropped, when the program exits, before a panic message
-is written (so that the message is readable) and when a terminating signal (SIGHUP, SIGINT, SIGQUIT, SIGTERM) ends
-the program. A crashing full-screen program never leaves the terminal unusable.
-
-## `Size`
-
-```oof
-@copy
-@impl(Fmt, Eq)
-pub struct Size(pub u16 cols, pub u16 rows)
-```
-
-The size of a terminal in character cells: `cols` columns and `rows` rows.
-
-## `RawMode`
-
-```oof
-pub struct RawMode()
-```
-
-Raw mode of the terminal, for as long as the value lives: keys arrive one by one as they are typed (also Ctrl-C, as
-the byte 3), without echo and line editing, and output is written as it is (a line break `\n` only moves down;
-write `\r\n`). Only one `RawMode` can exist at a time. Read the keys with `io::stdin().read(&mut buf)`.
-
-| Method | Description |
-|---|---|
-| `pub RawMode enter() !ConsoleErr` | Switches the terminal to raw mode. `NotTerminal` if the program does not run in one, `Busy` if raw mode is already on. |
-| `pub RawMode enter_with([]char reset) !ConsoleErr` | Like `enter`; whenever raw mode ends, `reset` is written first: the escape sequence that undoes what the program set up, such as `"\x1b[?1049l"` to leave the alternate screen. `Invalid` if `reset` is longer than `RESET_CAP` bytes. |
-| `@implicit pub u0 drop(Self self)` | Leaves raw mode: writes the buffered output and the reset sequence, then restores the mode the terminal had before. |
-
-## Functions and constants
-
-| Item | Description |
-|---|---|
-| `pub u1 is_terminal()` | Whether standard input and standard output are both terminals, not files or pipes. |
-| `pub ?Size size()` | The size of the terminal; `none` if the program does not run in one. |
-| `pub u1 wait_input(Duration timeout)` | Waits until standard input has a key (or any input), at most `timeout`, after writing the buffered output. False after the timeout and when a signal interrupted the wait, such as a change of the terminal's size in raw mode. Panics if the system cannot wait (rare). |
-| `@nopanic pub u1 try_wait_input(Duration timeout) !ConsoleErr` | Like `wait_input`, but returns the error. |
-| `pub u1 size_changed()` | Whether the size of the terminal changed since the last call while raw mode was on. |
-| `pub usize RESET_CAP` | The longest reset sequence `enter_with` accepts (256 bytes). |
-
-`ConsoleErr` is re-exported from `sal.console` (also as `io::ConsoleErr`).
-
-## Example
-
-Without a terminal (as when the output goes to a file), terminal control is refused and the program can fall back
-to plain output:
+Controlling the terminal: whether there is one, how large it is, and reading single keys without waiting for the Enter
+key. These are the building blocks of full-screen programs.
 
 ```oof
 use std.io
-use std.term::{ RawMode }
 use std.term
+
+u8 main() {
+    if some(size) = term::size() {
+        io::println(f"{size.cols} columns, {size.rows} rows")
+    } else {
+        io::println("not running in a terminal")
+    }
+    0
+}
+```
+
+```text
+not running in a terminal
+```
+
+The output above is that of a program whose output goes to a file or a pipe.
+
+## About the terminal
+
+### `is_terminal` {#is_terminal}
+
+```oof,item
+pub u1 is_terminal()
+```
+
+Whether standard input and standard output are both connected to a terminal, not to a file or a pipe.
+
+### `size` {#size}
+
+```oof,item
+pub ?Size size()
+```
+
+The size of the terminal, or `none` if the program does not run in one.
+
+### `Size` {#Size}
+
+```oof,item
+@copy @impl(Fmt, Eq)
+pub struct Size(pub u16 cols, pub u16 rows)
+```
+
+The size of a terminal in characters.
+
+### `size_changed` {#size_changed}
+
+```oof,item
+pub u1 size_changed()
+```
+
+Whether the size has changed since the last call, while raw mode was on. Ask `size` for the new one.
+
+## Raw mode
+
+Normally a terminal shows what is typed and passes it on line by line. In *raw mode*, the program receives every key at
+once, and nothing is shown unless the program prints it. That includes Ctrl-C, which arrives as the byte 3 and does not
+end the program.
+
+```oof
+use std.io
+use std.term
+use std.term::{ RawMode }
 use std.time::{ Duration }
 
 u8 main() {
     if !term::is_terminal() {
-        io::println("not a terminal: plain output")
+        io::println("not running in a terminal")
         return 0
     }
-    _raw := RawMode::enter()!!
+    _raw := RawMode::enter()!!      // raw mode lasts until the end of `main`
     io::print("press a key within 5 seconds\r\n")
     if term::wait_input(Duration::from_secs(5)) {
-        mut [u8; 16] buf = [0; 16]
-        n := io::stdin().read(&mut buf)
+        mut [u8; 16] keys = [0; 16]
+        n := io::stdin().read(&mut keys)
         io::print(f"{n} bytes\r\n")
     }
     0
@@ -81,5 +87,92 @@ u8 main() {
 ```
 
 ```text
-not a terminal: plain output
+not running in a terminal
 ```
+
+### `RawMode` {#RawMode}
+
+```oof,item
+pub struct RawMode()
+```
+
+Raw mode, for as long as this value exists. Only one can exist at a time. A line break `\n` only moves the cursor down in
+raw mode, so print `\r\n`.
+
+The terminal always gets its previous mode back: also when the program exits or panics, or is ended by one of the
+signals SIGHUP, SIGINT, SIGQUIT and SIGTERM.
+
+### `RawMode::enter` {#rawmode-enter}
+
+```oof,item
+pub RawMode enter() !ConsoleErr
+```
+
+Switches the terminal to raw mode. Fails with `NotTerminal` if the program does not run in a terminal, and with `Busy` if
+raw mode is already on.
+
+### `RawMode::enter_with` {#rawmode-enter_with}
+
+```oof,item
+pub RawMode enter_with([]char reset) !ConsoleErr
+```
+
+Like `enter`, for programs that change more than the mode, such as switching to a second screen with an escape
+sequence. `reset` is written whenever raw mode ends and should undo these changes: `"\x1b[?1049l"` leaves the second
+screen. Fails with `Invalid` if `reset` is longer than `RESET_CAP` bytes.
+
+### `RawMode::drop` {#rawmode-drop}
+
+```oof,item
+@implicit pub u0 drop(Self self)
+```
+
+Runs where the value goes out of scope: writes buffered output and the text given to `enter_with`, and gives the
+terminal its previous mode back.
+
+### `RESET_CAP` {#RESET_CAP}
+
+```oof,item
+pub usize RESET_CAP = console::LEAVE_CAP
+```
+
+The greatest length of the text for `enter_with`: 256 bytes.
+
+## Waiting for a key
+
+### `wait_input`, `try_wait_input` {#wait_input}
+
+```oof,item
+pub u1 wait_input(Duration timeout)
+@nopanic pub u1 try_wait_input(Duration timeout) !ConsoleErr
+```
+
+Waits until there is something to read from standard input, but not longer than `timeout`. Buffered output is written
+first. The result is `false` if the time is over, or if a signal ended the wait, for example because the size of the
+terminal changed. If the system cannot wait, `wait_input` panics and `try_wait_input` returns the error.
+
+## Errors
+
+### `ConsoleErr` {#ConsoleErr}
+
+```oof,item
+@copy
+pub enum ConsoleErr(
+    /// The other end of the stream is closed (a pipe whose reader has exited).
+    BrokenPipe,
+    /// A signal interrupted the operation before anything was transferred.
+    Interrupted,
+    /// The device or file behind the stream is full.
+    NoSpace,
+    /// The stream is not open or does not allow the operation.
+    Invalid,
+    /// Standard input or output is not a terminal, so terminal control (raw mode, the size) is not available.
+    NotTerminal,
+    /// The terminal is already in raw mode.
+    Busy,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why an operation on the terminal failed. The type is declared in [`sal.console`](sal.md#salconsole).
