@@ -46,6 +46,7 @@
     "themes/**",
     "node_modules/**"
   ],
+  "license": "Apache-2.0 WITH LLVM-exception",
   "contributes": {
     "languages": [{
       "id": "oof",
