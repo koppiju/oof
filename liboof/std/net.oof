@@ -10,7 +10,7 @@
 // Every socket is affine: it is closed when it goes out of scope, ignoring the rare failure of closing;
 // `s->close()` closes it earlier and panics on that failure, `s->try_close()` returns it. Sockets are blocking unless
 // `set_nonblocking(true)` is called; reads, writes, `accept`, `connect` and `resolve` may then wait (none of them is
-// `@nowait`). A socket stores no links, so it can be moved into a `context` block and used on another thread.
+// `@nowait`). A socket stores no links, so it can be moved into a `thread::spawn` block and used on another thread.
 
 use cix.arith
 use sal.net
@@ -1005,7 +1005,7 @@ impl Write for UnixStream {
 }
 
 /// A Unix domain socket that accepts connections at a path. Closed when it goes out of scope; closing
-/// does not remove the path: remove it with `std.fs::remove`.
+/// does not remove the path: remove it with `Path::remove_file` (`std.fs`).
 pub struct UnixListener(net::Socket sock)
 
 impl UnixListener {

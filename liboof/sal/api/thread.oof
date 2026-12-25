@@ -2,6 +2,6 @@
 // declare exactly these public items with these signatures.
 
 /// Gives the processor to another thread that is ready to run, if there is one. Threads themselves are started by the
-/// runtime (`context` blocks).
+/// runtime (`thread::spawn`).
 @nopanic @noalloc
 pub u0 yield_now()
