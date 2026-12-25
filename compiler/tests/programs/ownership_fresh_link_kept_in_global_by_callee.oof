@@ -1,0 +1,14 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The callee keeps the link it reads through its argument in a global, through which the owner is installed.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+@tls mut ?&mut Node kept = none
+u0 keep(&mut &mut Node hh) { kept = some(*hh) }
+u8 main() {
+    x := new Node(1, some(new Node(2, none)))
+    mut h := &mut *x.next?!
+    keep(&mut h)
+    kept?!.next = some(x)
+    io::println("unreachable")
+    0
+}

@@ -827,11 +827,6 @@ impl<'a> TypeRel<'a> {
         !self.owned_children(t).is_empty()
     }
 
-    /// Whether a value of the type contains links (inline).
-    pub fn has_links(&self, t: TyId) -> bool {
-        self.tcx.has_link(t)
-    }
-
     /// Whether a value of the type may hold a link to storage outside itself: it stores (inline or in heap storage it
     /// owns) a link or slice to storage that is not shared-mutable, or a value of a type parameter. Raw pointers do
     /// not count: one that points into storage of the program was made from a link (or `&raw`), which escapes where

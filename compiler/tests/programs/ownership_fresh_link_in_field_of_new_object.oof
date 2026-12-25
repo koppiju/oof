@@ -1,0 +1,14 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// A copy of the link into the new object is a field of a heap object.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+struct Cursor(&mut Node at)
+u8 main() {
+    x := new Node(1, some(new Node(2, none)))
+    h := &mut *x.next?!
+    b := new Cursor(h)
+    q := b.at
+    q.next = some(x)
+    io::println("unreachable")
+    0
+}

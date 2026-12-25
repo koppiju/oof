@@ -372,12 +372,9 @@ fn writable_behind(rel: &TypeRel, ty: TyId, memory: &mut Vec<TyId>) {
         if !seen.insert(t) {
             continue;
         }
+        memory.extend(rel.tcx.writable_target(rel.kind(t)));
         match rel.kind(t) {
-            TyKind::Raw { mutable: true, target, .. }
-            | TyKind::Link { mutable: true, target }
-            | TyKind::Owner { target, .. }
-            | TyKind::Slice { mutable: true, elem: target }
-            | TyKind::Buffer(target) => memory.push(*target),
+            TyKind::Owner { target, .. } | TyKind::Buffer(target) => memory.push(*target),
             _ => work.extend(rel.tcx.children(t, false)),
         }
     }

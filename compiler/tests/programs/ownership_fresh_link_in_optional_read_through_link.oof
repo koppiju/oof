@@ -1,0 +1,15 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The link into the freshly allocated object lies in an optional, and is read out of it through a link to the
+// optional.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+u8 main() {
+    x := new Node(1, some(new Node(2, none)))
+    h := &mut *x.next?!
+    mut ?&mut Node oh = some(h)
+    p := &mut oh
+    q := (*p)?!
+    q.next = some(x)
+    io::println("unreachable")
+    0
+}

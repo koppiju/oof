@@ -19,6 +19,12 @@ fn summaries_of(src: &str, check: impl FnOnce(&summaries::Summaries, &dyn Fn(&st
     check(&s, &def);
 }
 
+/// Whether the function `f` may keep a link into the storage root its link parameter `i` points into, or into heap
+/// storage that root owns.
+fn retains(s: &summaries::Summaries, f: DefId, i: usize) -> Option<bool> {
+    s.keeps(f, i).map(|k| k.direct || k.owned)
+}
+
 #[test]
 fn summaries_detect_retained_parameters() {
     // `hold` only puts the link into a local of its own, which ends with the call
@@ -31,12 +37,12 @@ fn summaries_detect_retained_parameters() {
     summaries_of(src, |s, def| {
         use summaries::Mix;
         let mixes = |f: &str, j: usize| s.mixes(def(f), j).into_iter().collect::<Vec<_>>();
-        assert_eq!(s.retains(def("keep"), 0), Some(false), "the link stays behind `h`, which the caller follows");
+        assert_eq!(retains(s, def("keep"), 0), Some(false), "the link stays behind `h`, which the caller follows");
         assert_eq!(mixes("keep", 0), vec![Mix { found: false, below: false, behind: 1, reached: false }]);
         assert_eq!(mixes("forward", 0), vec![Mix { found: false, below: false, behind: 1, reached: false }]);
-        assert_eq!(s.retains(def("read"), 0), Some(false));
-        assert_eq!(s.retains(def("hold"), 0), Some(false));
-        assert_eq!(s.retains(def("stash"), 0), Some(true), "a global is nobody's to follow");
+        assert_eq!(retains(s, def("read"), 0), Some(false));
+        assert_eq!(retains(s, def("hold"), 0), Some(false));
+        assert_eq!(retains(s, def("stash"), 0), Some(true), "a global is nobody's to follow");
         // what `keep` stores behind `h` is its other parameter: the `mixes` summary says so exactly
         assert_eq!(s.stores_into(def("keep"), 1), Some(false), "only a parameter's link is stored behind `h`");
         assert_eq!(s.stores_into(def("keep"), 0), Some(false));
@@ -46,7 +52,7 @@ fn summaries_detect_retained_parameters() {
         assert_eq!(mixes("peek", 0), found_behind_h, "a link found behind `h`");
         assert_eq!(s.keeps(def("peek"), 0).map(|k| k.found), Some(false));
         assert_eq!(s.keeps(def("leak"), 0).map(|k| k.found), Some(true), "a link read from what `h` points at is kept");
-        assert_eq!(s.retains(def("leak"), 0), Some(false), "but not the link to `h` itself");
+        assert_eq!(retains(s, def("leak"), 0), Some(false), "but not the link to `h` itself");
         assert_eq!(s.departs(def("keep")), Some(false));
         assert_eq!(s.departs(def("give")), Some(false), "the object stays in storage the callers know");
         assert!(s.departs_into(def("give"), 0), "the object leaves the locals of `give` for what `b` points to");
@@ -65,10 +71,10 @@ fn links_converted_into_a_link_free_result_are_retained() {
                &mut P back(&mut P p) { p }\nu8 main() { 0 }";
     summaries_of(src, |s, def| {
         for f in ["addr", "num", "wrap", "via"] {
-            assert_eq!(s.retains(def(f), 0), Some(true), "`{f}`");
+            assert_eq!(retains(s, def(f), 0), Some(true), "`{f}`");
         }
         assert_eq!(s.keeps(def("field"), 0).map(|k| k.found), Some(true), "the link found in `l`");
-        assert_eq!(s.retains(def("back"), 0), Some(false), "a returned link is the callers' to follow");
+        assert_eq!(retains(s, def("back"), 0), Some(false), "a returned link is the callers' to follow");
     });
 }
 
@@ -87,7 +93,7 @@ fn links_into_storage_owned_by_a_parameter_are_kept() {
         for f in ["below", "elements", "through", "outer"] {
             let kept = s.keeps(def(f), 0).expect("a function with a body");
             assert!(kept.owned && !kept.direct, "`{f}` keeps a link below `x`, not one to `x`: {kept:?}");
-            assert_eq!(s.retains(def(f), 0), Some(true), "`{f}`");
+            assert_eq!(retains(s, def(f), 0), Some(true), "`{f}`");
             assert!(!s.forgets(def(f), 0), "`{f}`");
         }
         let inner = s.keeps(def("inner"), 0).expect("a function with a body");

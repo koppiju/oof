@@ -1,0 +1,16 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The callee stores the link it reads through its first argument in a field of the struct behind its second.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+struct Cur(?&mut Node at, i32 n)
+u0 point(&mut &mut Node a, &mut Cur c) { c.at = some(*a) }
+u8 main() {
+    x := new Node(1, some(new Node(2, none)))
+    mut h := &mut *x.next?!
+    mut c := Cur(none, 0)
+    point(&mut h, &mut c)
+    q := c.at?!
+    q.next = some(x)
+    io::println("unreachable")
+    0
+}

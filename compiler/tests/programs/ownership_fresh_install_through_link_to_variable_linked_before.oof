@@ -1,0 +1,14 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The destination is reached through a link to the variable that holds the link into the new object.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+u8 main() {
+    g := new Node(5, none)
+    mut h := &mut *g
+    hh := &mut h
+    x := new Node(1, some(new Node(2, none)))
+    h = &mut *x.next?!
+    hh.next = some(x)
+    io::println("unreachable")
+    0
+}

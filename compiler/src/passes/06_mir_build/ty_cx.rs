@@ -128,6 +128,21 @@ impl<'a> TyCx<'a> {
         }
     }
 
+    /// The storage that code holding a link, slice or raw pointer of the kind `pointer` may write through it: the
+    /// target of a `mut` one, and the shared storage behind a `&mut sync T`, which is written in `lock` blocks. (The
+    /// type of the latter is a read-only link, as the capability lies in its target, [`TyKind::Sync`]: asking for
+    /// `mutable` alone misses it.)
+    pub fn writable_target(&self, pointer: &TyKind) -> Option<TyId> {
+        match pointer {
+            TyKind::Raw { mutable, target, .. } => mutable.then_some(*target),
+            TyKind::Link { mutable, target } | TyKind::Slice { mutable, elem: target } => {
+                let locked = matches!(self.kind(*target), TyKind::Sync { writable: true, .. });
+                (*mutable || locked).then_some(*target)
+            }
+            _ => None,
+        }
+    }
+
     /// Whether `pred` holds for the kind of the type or of a type stored in it (see [`Self::children`]).
     pub fn reaches(&self, ty: TyId, through_owners: bool, pred: &dyn Fn(&TyKind) -> bool) -> bool {
         self.find_stored(ty, through_owners, pred).is_some()

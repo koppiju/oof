@@ -1,0 +1,19 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The link into the freshly allocated object is read through a link to its variable inside a loop.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+u8 main() {
+    x := new Node(1, some(new Node(2, none)))
+    g := new Node(5, none)
+    mut k := &mut *g
+    mut h := &mut *x.next?!
+    hh := &mut h
+    mut i32 i = 0
+    while i < 2 {
+        k = *hh
+        i += 1
+    }
+    k.next = some(x)
+    io::println("unreachable")
+    0
+}

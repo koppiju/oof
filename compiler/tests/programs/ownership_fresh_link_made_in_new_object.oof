@@ -1,0 +1,12 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The link into the new object is made in the heap object that stores it.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+u8 main() {
+    x := new Node(1, some(new Node(2, none)))
+    b := new &mut *x.next?!
+    q := *b
+    q.next = some(x)
+    io::println("unreachable")
+    0
+}

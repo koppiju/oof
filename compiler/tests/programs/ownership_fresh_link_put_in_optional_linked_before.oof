@@ -1,0 +1,15 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// As ownership_fresh_link_put_in_variable_linked_before.oof, with an optional link.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+u8 main() {
+    _g := new Node(5, none)
+    mut ?&mut Node h = none
+    hh := &mut h
+    x := new Node(1, some(new Node(2, none)))
+    h = some(&mut *x.next?!)
+    q := (*hh)?!
+    q.next = some(x)
+    io::println("unreachable")
+    0
+}

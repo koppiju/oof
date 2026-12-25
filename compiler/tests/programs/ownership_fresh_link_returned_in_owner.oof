@@ -1,0 +1,13 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The callee returns the link into the new object in a heap object.
+use std.io
+struct Node(i32 v, ?*mut sync Node next)
+struct Box(&mut sync Node l)
+*mut Box wrap(&mut sync Node h) { new Box(h) }
+u8 main() {
+    *mut sync Node x = new Node(1, none)
+    b := wrap(&mut *x)
+    lock *b.l as mut v { v.next = some(x) }
+    io::println("unreachable")
+    0
+}

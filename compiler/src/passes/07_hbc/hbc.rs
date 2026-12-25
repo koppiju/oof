@@ -46,7 +46,7 @@
 //! | [`futures`] | how futures move from the start of their context to its join (for the views and links of contexts) |
 //! | [`targets`] | target sets of calls through function pointers; devirtualizes them (D155) |
 //! | [`call_summaries`] | transitive summaries over the call graph, with the chains that explain them |
-//! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
+//! | [`summaries`] | function summaries (`keeps` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`fusion`] | link-count updates (`l`) that are undone before any check can observe them (count fusion) |
 //! | [`elements`] | element ranges of arrays assigned only literals, and of the slices of them (for `ranges`, `conditions`) |

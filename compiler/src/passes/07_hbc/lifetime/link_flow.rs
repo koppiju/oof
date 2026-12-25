@@ -525,7 +525,7 @@ pub(crate) enum Point<'b> {
 pub(crate) struct LinkFlow<'r> {
     pub rel: &'r TypeRel<'r>,
     pub body: &'r Body,
-    /// the effects of callees on their link parameters (`retains`, `uses_metadata`)
+    /// the effects of callees on their link parameters (`keeps`, `uses_metadata`)
     pub summaries: &'r Summaries,
     /// links derived from an in-place binding (`Body::in_place`) are tracked as links into the binding itself
     /// (`Tgt::Local` of the binding), for the escape check of `passes::hbc::in_place`; other analyses track them like

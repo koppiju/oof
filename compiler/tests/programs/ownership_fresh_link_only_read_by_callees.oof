@@ -1,0 +1,21 @@
+//@ run
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations
+// Callees that only read through a link into a freshly allocated object, or through a link to that link, leave it
+// one that owns fresh objects only: moving it below `g` needs no ownership check.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+i32 peek(&Node n) { n.v }
+i32 through(&mut &mut Node hh) { (**hh).v }
+u8 main() {
+    g := new Node(5, none)
+    lg := &mut *g
+    x := new Node(1, some(new Node(2, none)))
+    mut h := &mut *x.next?!
+    h.v = 7
+    a := peek(h)
+    hh := &mut h
+    b := (**hh).v + through(hh)
+    lg.next = some(x)
+    io::println(f"{a} {b} {g.next?!.next?!.v}")
+    0
+}

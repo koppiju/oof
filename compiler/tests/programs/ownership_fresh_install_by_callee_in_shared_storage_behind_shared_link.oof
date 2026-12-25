@@ -1,0 +1,15 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// Shared storage may be written behind a shared link, too.
+use std.io
+struct Node(i32 v, ?*mut sync Node next)
+u0 put(& &mut sync Node s, *mut sync Node g) { lock **s as mut v { v.next = some(g) } }
+u8 main() {
+    *mut sync Node g = new Node(5, none)
+    &mut sync Node lg = &mut *g
+    *mut sync Node x = new Node(1, none)
+    &mut sync Node h = &mut *x
+    put(&h, g)
+    lock *lg as mut v { v.next = some(x) }
+    io::println("unreachable")
+    0
+}

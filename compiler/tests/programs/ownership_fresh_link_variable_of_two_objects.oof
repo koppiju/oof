@@ -1,0 +1,16 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// A link variable that pointed into one freshly allocated object and is then assigned a link into a second one
+// leads into both: a copy of it may point into either.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+u8 main() {
+    x1 := new Node(1, some(new Node(2, none)))
+    x2 := new Node(3, some(new Node(4, none)))
+    mut h := &mut *x1.next?!
+    h.v = 7
+    h = &mut *x2.next?!
+    q := h
+    q.next = some(x2)
+    io::println(f"unreachable {x1.v}")
+    0
+}

@@ -255,12 +255,6 @@ impl Summaries {
         self.keeps.get(&f).map(|v| v.get(i).copied().unwrap_or(Kept::ANY))
     }
 
-    /// Whether `f` may keep a link into the storage root its link parameter `i` points into, or into heap storage
-    /// that root owns; `None` for unknown callees.
-    pub fn retains(&self, f: DefId, i: usize) -> Option<bool> {
-        self.keeps(f, i).map(|k| k.direct || k.owned)
-    }
-
     /// Whether `f` is known to leave nothing it derives from its parameter `i` anywhere but in its result: it keeps
     /// neither a link into what the parameter points into or owns nor a link it finds there, and stores none of
     /// them behind another parameter (where the callers would find it after the call).

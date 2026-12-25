@@ -1,0 +1,16 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// A callee that stores a link it is given behind another argument (`*b = *a`) hands the caller a second way into
+// the freshly allocated object: `k` points into `x` after the call.
+use std.io
+struct Node(i32 v, ?*mut Node next)
+u0 point(&mut &mut Node a, &mut &mut Node b) { *b = *a }
+u8 main() {
+    g := new Node(5, none)
+    mut k := &mut *g
+    x := new Node(1, some(new Node(2, none)))
+    mut h := &mut *x.next?!
+    point(&mut h, &mut k)
+    k.next = some(x)
+    io::println("unreachable")
+    0
+}

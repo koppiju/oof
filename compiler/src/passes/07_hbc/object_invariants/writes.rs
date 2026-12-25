@@ -155,10 +155,8 @@ fn own(rel: &TypeRel, body: &Body) -> Fields {
                         Operand::Const(_) => return true,
                     };
                     match ty.map(|t| rel.kind(t)) {
-                        Some(TyKind::Link { mutable: true, target, .. }) => storage(Some(*target), &mut out),
-                        Some(TyKind::Slice { mutable: true, elem, .. }) => storage(Some(*elem), &mut out),
                         Some(TyKind::Raw { .. }) | None => false,
-                        Some(_) => true,
+                        Some(kind) => rel.tcx.writable_target(kind).is_none_or(|t| storage(Some(t), &mut out)),
                     }
                 }),
                 Callee::Indirect(_) | Callee::Spawn(_) => false,

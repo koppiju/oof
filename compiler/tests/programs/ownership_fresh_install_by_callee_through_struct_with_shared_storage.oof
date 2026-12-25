@@ -1,0 +1,17 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The link to shared storage is copied out of a heap object and lent to the callee in a struct.
+use std.io
+struct Node(i32 v, ?*mut sync Node next)
+struct Hold(&mut sync Node s)
+u0 put(&Hold s, *mut sync Node g) { lock *s.s as mut v { v.next = some(g) } }
+u8 main() {
+    *mut sync Node g = new Node(5, none)
+    &mut sync Node lg = &mut *g
+    *mut sync Node x = new Node(1, none)
+    h := new &mut *x
+    q := *h
+    put(&Hold(q), g)
+    lock *lg as mut v { v.next = some(x) }
+    io::println("unreachable")
+    0
+}

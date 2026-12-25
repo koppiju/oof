@@ -8,10 +8,10 @@
 //!    its own type) is a possible root type of `Y`. Then `Y` cannot lie in the subtree of `X`.
 //! 2. **Freshness.** `X` was allocated by `new` in this function (with an initial value whose owners are themselves
 //!    fresh or `none`), only fresh values were installed into its subtree since, and every link into its subtree
-//!    is held in a local variable of this function (tracked as the *holders* of `x`) that has not escaped (not
-//!    stored, not passed to a function that may retain it). `d` is reached neither from `x` nor from one of its
-//!    holders. Since a link is the only way to name an object other than through its owner chain, `Y` cannot be
-//!    in the subtree of `X`.
+//!    is held in a link variable of this function (tracked as the *holders* of `x`) that nothing links to, and has
+//!    not escaped (not stored, not passed to a function that may retain it): only places that start at `x` or at a
+//!    holder lead into the subtree. `d` is reached neither from `x` nor from one of its holders. Since a link is the
+//!    only way to name an object other than through its owner chain, `Y` cannot be in the subtree of `X`.
 //! 3. **Disjoint local roots.** `d` is reached from a named local owner variable `z` through owners only (no link
 //!    is dereferenced), and `x` is held by a different local. Distinct locals are distinct ownership roots, so
 //!    their subtrees are disjoint (forest invariant) and `X`, being the root of its own tree, is no ancestor of
@@ -54,11 +54,13 @@ use crate::passes::mir_build::MirOutput;
 use super::summaries::Summaries;
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
+use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Statement, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::FxHashSet;
 use origins::{OriginFlow, Provenance};
 
 /// Fresh locals with the holders of links into their subtrees.
@@ -119,32 +121,51 @@ impl<'r> Ownership<'r> {
         self.ty(p).is_none_or(|t| self.rel.has_owners(t))
     }
 
-    /// The fresh local whose subtree a place lies in: rooted at the fresh local through owners only, or reached
-    /// through one of its holders.
-    fn subtree_of(&self, s: &Fresh, p: &Place) -> Option<Local> {
+    /// The fresh locals whose subtrees the place may lie in, or may lead into: the fresh local it is rooted at
+    /// through owners only, and every fresh local that its local is a holder of (it may be a holder of several, as it
+    /// stays one when it is assigned).
+    fn reached(&self, s: &Fresh, p: &Place) -> Vec<Local> {
         if p.global.is_some() {
-            return None;
+            return Vec::new();
         }
+        let mut out = Self::held_through(s, p.local);
         if s.contains_key(&p.local) {
             let cs = self.rel.crossings(&self.body.locals, p);
             if cs.iter().all(|(_, c)| matches!(c, Crossing::Owner(_) | Crossing::Buffer(_))) {
-                return Some(p.local);
+                out.push(p.local);
             }
-            return None;
         }
-        s.iter().find(|(_, hs)| hs.contains(&p.local)).map(|(f, _)| *f)
+        out
     }
 
-    /// The fresh local whose holder set contains the operand's link (if the operand is a holder).
-    fn held_by(&self, s: &Fresh, op: &Operand) -> Option<Local> {
-        let p = match op {
-            Operand::Copy(p) | Operand::Move(p) => p,
-            Operand::Const(_) => return None,
-        };
-        if p.global.is_some() || !p.projection.iter().all(|x| matches!(x, Projection::Payload)) {
-            return None;
+    /// The fresh locals that the local is a holder of.
+    fn held_through(s: &Fresh, l: Local) -> Vec<Local> {
+        s.iter().filter(|(_, hs)| hs.contains(&l)).map(|(f, _)| *f).collect()
+    }
+
+    /// The fresh locals into whose subtrees a value read by the operand may point: those its local is a holder of,
+    /// whatever part of the holder or place behind it is read (`h`, its payload, `*hh` for a link to a holder),
+    /// unless the value holds no pointer by its type. (Pointers in heap storage that the value owns do not count: a
+    /// holder holds its own inline, and the links stored in a fresh subtree point outside of it, as storing a link
+    /// into it anywhere but in a holder ends the freshness.)
+    fn carried(&self, s: &Fresh, op: &Operand) -> Vec<Local> {
+        let (Operand::Copy(p) | Operand::Move(p)) = op else { return Vec::new() };
+        if p.global.is_some() {
+            return Vec::new();
         }
-        s.iter().find(|(_, hs)| hs.contains(&p.local)).map(|(f, _)| *f)
+        let fresh = Self::held_through(s, p.local);
+        if fresh.is_empty() || !self.ty(p).is_none_or(|t| self.holds_pointer(t, false)) {
+            return Vec::new();
+        }
+        fresh
+    }
+
+    /// Whether a value of type `t` may hold a link, slice or raw pointer, or a value of a type that is not known:
+    /// inline or, if `owned`, in heap storage it owns.
+    fn holds_pointer(&self, t: TyId, owned: bool) -> bool {
+        use TyKind::{Link, Param, Raw, Slice};
+        let pointer = |k: &TyKind| matches!(k, Link { .. } | Slice { .. } | Raw { .. } | Param { .. });
+        self.rel.tcx.reaches(t, owned, &pointer)
     }
 
     /// Freshness of a value assigned to a local: `Some(holders)` if all owners in it are fresh (or absent).
@@ -162,46 +183,35 @@ impl<'r> Ownership<'r> {
         }
     }
 
-    fn kill(s: &mut Fresh, f: Option<Local>) {
-        if let Some(f) = f {
-            s.remove(&f);
+    /// A pointer that may lead into the subtrees of the fresh locals `reached` arrives in `dest`. A link variable that
+    /// nothing links to becomes a holder of each. Anywhere else, code that does not name the variable could read the
+    /// pointer (a heap object, an element, a variable with a link to it, made earlier or later), or its type does not
+    /// say that it is one (a raw pointer, a number): then their freshness ends.
+    fn arrives(&self, s: &mut Fresh, reached: Vec<Local>, dest: &Place) {
+        let followed = |d: &Local| self.rel.is_linkish(self.body.local(*d).ty) && !self.addressed.contains(d);
+        let holder = dest.whole_local().filter(followed);
+        for f in reached {
+            match (holder, s.get_mut(&f)) {
+                (Some(d), Some(holders)) => _ = holders.insert(d),
+                (None, _) => _ = s.remove(&f),
+                (Some(_), None) => {}
+            }
         }
     }
 
     fn statement(&self, s: &mut Fresh, st: &StatementKind) {
         match st {
             StatementKind::Assign(dest, rv) => {
-                // links into fresh subtrees
-                let link_into = match rv {
+                // links into fresh subtrees: made here, or read from a holder
+                let mut reached = match rv {
                     Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } | Rvalue::RawAddr { place, .. } => {
-                        self.subtree_of(s, place)
+                        self.reached(s, place)
                     }
-                    Rvalue::Use(o) | Rvalue::Some(o) | Rvalue::Cast(o, _) => self.held_by(s, o),
-                    _ => None,
+                    _ => Vec::new(),
                 };
-                if let Some(f) = link_into {
-                    match dest.whole_local() {
-                        Some(d)
-                            if !matches!(rv, Rvalue::RawAddr { .. }) && self.rel.is_linkish(self.body.local(d).ty) =>
-                        {
-                            s.get_mut(&f).expect("fresh").insert(d);
-                        }
-                        _ => Self::kill(s, Some(f)),
-                    }
-                }
-                // links into fresh subtrees stored into aggregates or heap objects escape
-                match rv {
-                    Rvalue::Aggregate(_, ops) => {
-                        for o in ops {
-                            let f = self.held_by(s, o);
-                            Self::kill(s, f);
-                        }
-                    }
-                    Rvalue::New(o) | Rvalue::Repeat(o, _) => {
-                        let f = self.held_by(s, o);
-                        Self::kill(s, f);
-                    }
-                    _ => {}
+                reached.extend(rv.operands().into_iter().flat_map(|o| self.carried(s, o)));
+                if !reached.is_empty() && !computes_number(rv) {
+                    self.arrives(s, reached, dest);
                 }
                 // freshness of the assigned value
                 let generated = match rv {
@@ -235,22 +245,20 @@ impl<'r> Ownership<'r> {
                             s.insert(d, h);
                         }
                     }
-                    None => {
-                        // a write into a fresh subtree keeps it fresh only if the stored value is fresh as well
-                        let target = self.subtree_of(s, dest);
-                        if let Some(f) = target {
-                            let value_owners = self.ty(dest).is_none_or(|t| self.rel.has_owners(t));
-                            match (value_owners, generated) {
-                                (false, _) => {}
-                                (true, Some(h)) => {
-                                    if let Some(e) = s.get_mut(&f) {
-                                        e.extend(h);
+                    // a write into a fresh subtree keeps it fresh only if the stored value is fresh as well
+                    None if self.has_owners(dest) => {
+                        for f in self.reached(s, dest) {
+                            match &generated {
+                                Some(h) => {
+                                    if let Some(holders) = s.get_mut(&f) {
+                                        holders.extend(h.iter().copied());
                                     }
                                 }
-                                (true, None) => Self::kill(s, Some(f)),
+                                None => _ = s.remove(&f),
                             }
                         }
                     }
+                    None => {}
                 }
             }
             StatementKind::DestroyGroup { places, .. } => {
@@ -276,26 +284,16 @@ impl<'r> Ownership<'r> {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return };
         let mut derived = Vec::new();
         for (i, a) in args.iter().enumerate() {
-            let Some(f) = self.held_by(s, a) else { continue };
-            // the callee may install owners not known to be fresh into the subtree through a mutable link
-            if self.may_install_through(callee, a) {
-                Self::kill(s, Some(f));
+            let reached = self.carried(s, a);
+            if reached.is_empty() {
                 continue;
             }
-            let retained = match callee {
-                Callee::Fn(def) => self.summaries.retains(*def, i) != Some(false),
-                Callee::Intrinsic { kind, .. } => !matches!(
-                    kind,
-                    crate::datastructures::ir::hir::Intrinsic::Println
-                        | crate::datastructures::ir::hir::Intrinsic::Print
-                        | crate::datastructures::ir::hir::Intrinsic::Len
-                ),
-                Callee::Indirect(_) | Callee::Spawn(_) => true,
-            };
-            if retained {
-                Self::kill(s, Some(f));
+            if self.may_install_through(callee, a) || self.may_keep(callee, i) {
+                for f in &reached {
+                    s.remove(f);
+                }
             } else {
-                derived.push(f);
+                derived.extend(reached);
             }
         }
         for a in args {
@@ -305,38 +303,63 @@ impl<'r> Ownership<'r> {
                 s.remove(&l);
             }
         }
-        let returns_links = self.ty(destination).is_some_and(|t| self.rel.has_links(t));
         if let Some(d) = destination.whole_local() {
             s.remove(&d);
         }
-        if returns_links {
-            for f in derived {
-                match destination.whole_local() {
-                    Some(d) if self.rel.is_linkish(self.body.local(d).ty) => {
-                        if let Some(e) = s.get_mut(&f) {
-                            e.insert(d);
-                        }
-                    }
-                    _ => Self::kill(s, Some(f)),
-                }
-            }
+        // the result of a call is derived from all arguments with links, whether it holds the pointer itself or an
+        // owner of storage that does
+        if !derived.is_empty() && self.ty(destination).is_none_or(|t| self.holds_pointer(t, true)) {
+            self.arrives(s, derived, destination);
         }
     }
 
-    /// Whether `callee` receiving the operand (a holder of a link into a fresh subtree) may store owners into that
-    /// subtree: the link's target may contain owners, and the link is mutable or the callee may write through shared
-    /// links (`shared_writes`).
+    /// Whether `callee` may leave a pointer it is given with (or finds through) argument `i` in a place that
+    /// outlives the call and is not its result ([`Summaries::forgets`]): the caller's holders would then no longer be
+    /// all the ways into the subtree.
+    fn may_keep(&self, callee: &Callee, i: usize) -> bool {
+        match callee {
+            Callee::Fn(def) => !self.summaries.forgets(*def, i),
+            Callee::Intrinsic { kind, .. } => !matches!(kind, Intrinsic::Println | Intrinsic::Print | Intrinsic::Len),
+            Callee::Indirect(_) | Callee::Spawn(_) => true,
+        }
+    }
+
+    /// Whether `callee` receiving the operand (which may lead into a fresh subtree) may store owners into that
+    /// subtree ([`Self::leads_to_writable_owners`]).
     fn may_install_through(&self, callee: &Callee, op: &Operand) -> bool {
         let (Operand::Copy(p) | Operand::Move(p)) = op else { return false };
-        let Some(mut t) = self.ty(p) else { return true };
-        if let TyKind::Optional(inner) = self.rel.kind(t) {
-            t = *inner;
+        let shared = self.rel.call_may_write_shared(callee);
+        self.ty(p).is_none_or(|t| self.leads_to_writable_owners(t, shared, false, &mut FxHashSet::default()))
+    }
+
+    /// Whether code holding a value of type `t` may store owners in storage that the pointers in the value (or in
+    /// the heap storage it owns) lead to: the target of a mutable link (`&mut &mut Node`: also of the link behind the
+    /// link), or shared storage `mut sync T`, which a `lock` block may write however it is reached. `read_only`: the
+    /// value lies behind a shared link, where a mutable one only reads; `shared`: the code may write through shared
+    /// links too.
+    fn leads_to_writable_owners(
+        &self,
+        t: TyId,
+        shared: bool,
+        read_only: bool,
+        seen: &mut FxHashSet<(TyId, bool)>,
+    ) -> bool {
+        if !seen.insert((t, read_only)) {
+            return false;
         }
+        let mut behind = |target: TyId, writable: bool| {
+            (writable && self.rel.has_owners(target)) || self.leads_to_writable_owners(target, shared, !writable, seen)
+        };
         match self.rel.kind(t) {
-            TyKind::Link { mutable, target: x } | TyKind::Slice { mutable, elem: x } => {
-                (*mutable || self.rel.call_may_write_shared(callee)) && self.rel.has_owners(*x)
+            TyKind::Link { mutable, target } | TyKind::Slice { mutable, elem: target } => {
+                behind(*target, shared || (*mutable && !read_only))
             }
-            _ => true,
+            TyKind::Sync { writable, inner } => behind(*inner, shared || *writable),
+            TyKind::Raw { .. } | TyKind::Param { .. } => true,
+            _ => {
+                let mut stored = self.rel.tcx.children(t, true).into_iter();
+                stored.any(|c| self.leads_to_writable_owners(c, shared, read_only, seen))
+            }
         }
     }
 
@@ -536,6 +559,32 @@ impl<'r> Ownership<'r> {
             }
         }
         out
+    }
+}
+
+/// Whether the rvalue computes a value from its operands that is no pointer and tells nothing about the address of
+/// one: a comparison or another operation, a length, a test.
+fn computes_number(rv: &Rvalue) -> bool {
+    match rv {
+        Rvalue::Unary(..)
+        | Rvalue::Binary(..)
+        | Rvalue::UncheckedBinary(..)
+        | Rvalue::Overflows(..)
+        | Rvalue::Len(_)
+        | Rvalue::IsSome(_)
+        | Rvalue::Discriminant(_)
+        | Rvalue::Failure(..)
+        | Rvalue::NewBuffer
+        | Rvalue::SizeOf(_) => true,
+        Rvalue::Use(_)
+        | Rvalue::Link { .. }
+        | Rvalue::RawAddr { .. }
+        | Rvalue::Cast(..)
+        | Rvalue::Some(_)
+        | Rvalue::Aggregate(..)
+        | Rvalue::Repeat(..)
+        | Rvalue::New(_)
+        | Rvalue::SliceOf { .. } => false,
     }
 }
 
