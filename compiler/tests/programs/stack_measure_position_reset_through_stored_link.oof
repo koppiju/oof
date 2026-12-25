@@ -1,0 +1,21 @@
+//@ panic: runtime check P0001 in sum failed: the stack is exhausted
+// The store `s.me?!.at = 0` goes through a link stored behind the measured link, which may lead back to the stream:
+// the position is reset, so `s.toks.len - s.at` does not bound the recursion.
+use std.io
+struct Stream(usize at, [u32] toks, ?&mut Stream me)
+
+u64 sum(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    n := s.toks[s.at]
+    s.at += 1
+    s.me?!.at = 0
+    r := sum(s)
+    r / 2 + n as u64
+}
+
+u8 main() {
+    mut st := Stream(0, new [1 as u32, 2, 3], none)
+    st.me = some(&mut st)
+    io::println(f"{sum(&mut st)}")
+    0
+}

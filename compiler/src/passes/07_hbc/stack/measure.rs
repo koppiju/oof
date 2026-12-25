@@ -37,7 +37,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow;
 use crate::passes::hbc::summaries::destroyed_places;
-use crate::passes::hbc::types::TypeRel;
+use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::hbc::writes::{self, Writes};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
@@ -536,6 +536,8 @@ impl Walker<'_> {
 
     /// Whether writing `p` cannot change the measure, or is a write of the position that the walk checks itself:
     /// a place behind a measured link that is the position, an element of the sequence, or disjoint from both.
+    /// Beyond the measured link the place may only cross owners and growable arrays: what the target owns is no part
+    /// of it, but a link stored in it may lead anywhere, also back to the position (`s.me?!.at = 0`).
     fn accounted(&self, p: &Place) -> bool {
         let (Some(Projection::Deref), None) = (p.projection.first(), p.global) else { return false };
         if !self.aliases.contains(&p.local) {
@@ -552,7 +554,9 @@ impl Walker<'_> {
         let disjoint = |path: &[u32]| !fields.starts_with(path) && !path.starts_with(&fields);
         let element = fields == *seq && matches!(p.projection.get(1 + fields.len()), Some(Projection::Index(_)));
         let whole = fields.len() + 1 == p.projection.len();
-        (whole && fields == *pos) || element || (disjoint(pos) && disjoint(seq))
+        let crossings = self.analysis.rel.crossings(&self.body.locals, p);
+        let owned = crossings.iter().skip(1).all(|(_, c)| matches!(c, Crossing::Owner(_) | Crossing::Buffer(_)));
+        (whole && fields == *pos) || (owned && (element || (disjoint(pos) && disjoint(seq))))
     }
 
     /// Whether everything the body does besides moving the position through its measured links keeps the measure:

@@ -1,0 +1,21 @@
+//@ panic: runtime check P0001 in sum failed: the stack is exhausted
+// The position is reset through a link stored in an element of the stream's own array.
+use std.io
+struct Tok(u32 v, ?&mut Stream home)
+struct Stream(usize at, [Tok] toks)
+
+u64 sum(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    n := s.toks[s.at].v
+    s.at += 1
+    s.toks[0].home?!.at = 0
+    r := sum(s)
+    r / 2 + n as u64
+}
+
+u8 main() {
+    mut st := Stream(0, new [Tok(1, none), Tok(2, none)])
+    st.toks[0].home = some(&mut st)
+    io::println(f"{sum(&mut st)}")
+    0
+}

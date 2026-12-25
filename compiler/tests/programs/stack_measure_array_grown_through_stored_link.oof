@@ -1,0 +1,21 @@
+//@ panic: runtime check P0001 in sum failed: the stack is exhausted
+// The array of the stream grows through a link stored behind the measured link, which leads back to the stream:
+// `s.toks.len - s.at` does not shrink.
+use std.io
+struct Stream(usize at, [u32] toks, ?&mut Stream me)
+
+u64 sum(&mut Stream s) {
+    if s.at >= s.toks.len { return 0 }
+    n := s.toks[s.at]
+    s.at += 1
+    s.me?!.toks.push(n)
+    r := sum(s)
+    r / 2 + n as u64
+}
+
+u8 main() {
+    mut st := Stream(0, new [1 as u32, 2, 3], none)
+    st.me = some(&mut st)
+    io::println(f"{sum(&mut st)}")
+    0
+}
