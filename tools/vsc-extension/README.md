@@ -14,6 +14,7 @@ Language support for oof (`.oof`) files:
 - diagnostics from the oof language server `oofc lsp`: compiler errors and warnings while you type, and every
   runtime check that hybrid borrow checking could not remove, shown as an information diagnostic (source
   `oof-hbc`) whose hover lists what is checked, why it can't be proven and how to remove it;
+- debugging with lldb-dap (see [Debugging](#debugging));
 - hover (types, signatures, doc comments and the runtime checks that remain at the cursor), go to definition, find
   references and the outline of a file (document symbols), also while the code is half-written.
 - *(since 0.0.6)* completion (names in scope, fields and methods after `.`, items after `::`, keywords), signature
@@ -22,6 +23,48 @@ Language support for oof (`.oof`) files:
 - go to definition into the library (`std`, `sal`, `cix`): the server opens read-only copies of the library
   sources from the cache directory, which the extension marks read-only (`files.readonlyInclude` default
   `**/oof/liboof-*/**`).
+
+## Debugging
+
+*Preview (D245).* The debug type `oof` debugs oof programs with LLVM's `lldb-dap`:
+
+- **F5** in an `.oof` file without a `launch.json` builds and debugs it: a file in a poof project (a `poof.toml` in
+  its directory or above) debugs the project, built with `poof build -g`; any other file is built with
+  `oofc build -g <file> -o <file without .oof>`. The build output goes to the output channel "oof debug"; a failed
+  build stops the launch.
+- Breakpoints in `.oof` files, stepping, the call stack, watch expressions, and the variables shown as oof values
+  (`[char]` as text, `[T]` as its elements, `?T` as `none`/`some(..)`, enums as their variant, links as their
+  targets, `Map` as its entries), with the formatters of `oofc debug-support`.
+- A panic or failed runtime check stops the program at the oof line of the failing operation.
+
+A launch configuration (Run and Debug → "create a launch.json file" → oof, or the snippets "oof: Debug the current
+file" / "oof: Debug a poof project"):
+
+```json
+{
+  "type": "oof",
+  "request": "launch",
+  "name": "Debug the project",
+  "program": "${workspaceFolder}/src/main.oof",
+  "args": ["input.txt"]
+}
+```
+
+| Attribute | Meaning |
+|---|---|
+| `program` | an `.oof` file (built first, as above) or an executable built with debug information |
+| `args`, `cwd`, `env`, `stopOnEntry` | as for any program (`cwd` defaults to the project's or the file's directory) |
+| `mode` | the poof mode a project is built in (default `dev`) |
+| `build` | `false`: do not build first |
+
+Any other attribute of lldb-dap (`initCommands`, `preRunCommands`, `sourceMap`, ...) is passed on; the extension
+adds its own commands in front of `initCommands` and `preRunCommands`.
+
+It needs `lldb-dap` (shipped with LLDB; before LLVM 18 it was called `lldb-vscode`) with Python, clang (the
+compiler's LLVM backend emits the debug information) and the compiler. Manual check after a change: open
+`tests/debugging/locals.oof` of the compiler, set a breakpoint on line 30, press F5: the program stops there, the
+variables show `name = "oof"`, `nums` with 4 elements, `maybe = some(7)`, `s = Rect(w: 2, h: 3)`; F10 goes to
+line 31; `tests/debugging/panic.oof` stops at line 7. `npm test` checks the resolution of the configurations.
 
 ## Colours
 
@@ -54,6 +97,9 @@ override.
 
 - `oof.server.path` (default `oofc`): the compiler executable, started as `oofc lsp`. Set it to the full path if
   `oofc` is not on the `PATH`; leave it empty to disable the language server.
+- `oof.debug.lldbDap` (default empty): the path of `lldb-dap`; empty: the first `lldb-dap` (or `lldb-dap-<N>`,
+  `lldb-vscode`) on the `PATH`. Without one, a launch fails with a message that says so.
+- `oof.debug.poofPath` (default `poof`): the build tool that builds a project before it is debugged.
 - `oof.inlayHints.types.enabled` (default on): show inferred types as inlay hints, before the name of a variable
   declared without a type (`i32 x := 32`, also `for` variables, lambda parameters and unpacked targets) and as the
   inferred type arguments after a generic type written without them (`Map[usize, [char]] m = for ..`). Clicking a

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Debugging (D245): the debug type `oof` runs programs in LLVM's `lldb-dap`. F5 in an `.oof` file builds it
+  (`poof build -g` in a poof project, else `oofc build -g`) and debugs it, without a launch.json; breakpoints in
+  `.oof` files, stepping, variables shown as oof values (the formatters of `oofc debug-support`), and panics and
+  failed runtime checks stop at their oof line. Settings `oof.debug.lldbDap` (path of lldb-dap, default: from the
+  PATH) and `oof.debug.poofPath`; launch configuration snippets for a file and a project.
 - Shared storage (D244): the contextual modifier `smu` is now `sync` (`sync i64 n`, `&sync T`, `&mut sync T`,
   `*mut sync T`); `smu` is no longer coloured.
 - Threads (D232): `spawn` is coloured as a keyword after `thread::` and `.` when a block or a call follows
