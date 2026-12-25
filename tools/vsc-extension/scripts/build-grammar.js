@@ -267,6 +267,15 @@ const repository = {
         },
     },
 
+    'catch-binding': {
+        // `catch e { .. }` binds the error to `e`; `catch x` without a block is a value (D241)
+        match: `\\b(catch)\\s+(${NAME})(?=\\s*\\{)`,
+        captures: {
+            1: { name: 'keyword.control.exception.oof' },
+            2: { name: 'variable.other.declaration.oof' },
+        },
+    },
+
     'type-expressions': {
         patterns: [
             {
@@ -488,8 +497,8 @@ const repository = {
 /** Top-level rules; when two match at the same position, the earlier one wins. */
 const patterns = [
     'comments', 'fstrings', 'strings', 'chars', 'function-definition', 'attributes', 'type-declaration', 'import', 'error-clause',
-    'typed-binding', 'type-expressions', 'numbers', 'keywords', 'builtins', 'calls', 'namespaces', 'type-names',
-    'fields', 'operators', 'punctuation',
+    'typed-binding', 'catch-binding', 'type-expressions', 'numbers', 'keywords', 'builtins', 'calls', 'namespaces',
+    'type-names', 'fields', 'operators', 'punctuation',
 ].map((rule) => ({ include: `#${rule}` }));
 
 const grammar = {

@@ -35,6 +35,9 @@
       "include": "#typed-binding"
     },
     {
+      "include": "#catch-binding"
+    },
+    {
       "include": "#type-expressions"
     },
     {
@@ -410,6 +413,17 @@
               "include": "#types"
             }
           ]
+        },
+        "2": {
+          "name": "variable.other.declaration.oof"
+        }
+      }
+    },
+    "catch-binding": {
+      "match": "\\b(catch)\\s+((?!(?:as|assume|break|catch|class|context|continue|discard|else|enum|ext|extern|false|fn|for|if|impl|in|lock|loop|match|mut|new|none|oof|override|pub|return|sizeof|some|static|struct|this|trait|true|typeof|unsafe|use|while|smu)\\b)[A-Za-z_]\\w*)(?=\\s*\\{)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.exception.oof"
         },
         "2": {
           "name": "variable.other.declaration.oof"

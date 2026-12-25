@@ -95,10 +95,11 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     doc(
         "catch",
-        "call catch [e] { .. }",
-        "Handles the failure of a fallible call or a stored `Result` (any `Fallible` value): if it failed, the block \
-         is evaluated instead (with the error bound to `e` if named) and gives the value or diverges.",
-        "u32 r = div(x, y) catch { 0 }",
+        "call catch v, call catch [e] { .. }",
+        "Handles the failure of a fallible call or a stored `Result` (any `Fallible` value): if it failed, the value \
+         `v` is used instead, or the block is evaluated (with the error bound to `e` if named), giving the value or \
+         diverging. It binds like `else`, which it chains with: `r catch 0 else 0` handles a `Result[?u32, E]`.",
+        "u32 r = div(x, y) catch 0",
         "language-reference/src/errors.md#catch",
         "",
     ),
@@ -151,7 +152,8 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "e else f",
         "e else f",
         "The payload of the optional `e` if it is `some`, otherwise `f`, which is evaluated only then: a value, a \
-         block or a jump (`else return none`). An `as` after `f` converts the whole expression. Replaces `??`.",
+         block or a jump (`else return none`). An `as` after `f` converts the whole expression. Replaces `??`. It \
+         binds like `catch`, which it chains with: `o else 0 catch 1` handles a `?Result[u32, E]`.",
         "u32 port = parse_port(s) else 8080",
         "language-reference/src/expr/operators.md#else",
         "since 0.0.9",

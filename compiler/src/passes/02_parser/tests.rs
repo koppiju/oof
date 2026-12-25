@@ -188,12 +188,13 @@ fn sx(e: &Expr) -> String {
         ExprKind::Forward(e) => format!("(fwd {})", sx(e)),
         ExprKind::OptChain(e) => format!("(chain {})", sx(e)),
         ExprKind::OptBind(e) => format!("(bind {})", sx(e)),
-        ExprKind::Catch { expr, binding, handler } => format!(
+        ExprKind::Catch { expr, handler: CatchHandler::Block { binding, block } } => format!(
             "(catch {}{} {})",
             sx(expr),
             binding.as_ref().map(|b| format!(" {}", b.name)).unwrap_or_default(),
-            block_sx(handler)
+            block_sx(block)
         ),
+        ExprKind::Catch { expr, handler: CatchHandler::Value(value) } => format!("(catch {} {})", sx(expr), sx(value)),
         ExprKind::If { cond, then, else_ } => {
             format!("(if {} {} {})", cond_sx(cond), block_sx(then), opt_sx(else_))
         }
@@ -379,7 +380,7 @@ fn logical_comparison_and_coalesce_levels() {
     assert_eq!(e("a == b && c < d"), "(&& (== a b) (< c d))");
     assert_eq!(e("a < b == c"), "(== (< a b) c)");
     assert_eq!(e("a == b < c"), "(== a (< b c))");
-    assert_eq!(e("a else b else c"), "(else a (else b c))");
+    assert_eq!(e("a else b else c"), "(else (else a b) c)");
     assert_eq!(e("a || b else c"), "(else (|| a b) c)");
     assert_eq!(e("a <= b"), "(<= a b)");
     assert_eq!(e("a >= b != c"), "(!= (>= a b) c)");
@@ -530,11 +531,14 @@ fn casts() {
 fn casts_after_error_and_optional_handling() {
     assert_eq!(e("a else b as T"), "(as (else a b) T)");
     assert_eq!(e("a else b as T as U"), "(as (as (else a b) T) U)");
-    assert_eq!(e("a else b else c as T"), "(as (else a (else b c)) T)");
+    assert_eq!(e("a else b else c as T"), "(as (else (else a b) c) T)");
     assert_eq!(e("a else (b as T)"), "(else a (paren (as b T)))");
     assert_eq!(e("(a else b) as T"), "(as (paren (else a b)) T)");
     assert_eq!(e("x = a else b as T"), "(= x (as (else a b) T))");
-    assert_eq!(e("a else b as T else c"), "(else a (else (as b T) c))");
+    assert_eq!(e("a else b as T else c"), "(else (as (else a b) T) c)");
+    assert_eq!(e("f() catch 0 as T"), "(as (catch (call f) 0) T)");
+    assert_eq!(e("r catch 0 else 1 as T"), "(as (else (catch r 0) 1) T)");
+    assert_eq!(e("f() catch x as f64 / y"), "(catch (call f) (/ (as x f64) y))");
     assert_eq!(e("f() catch { 0 } as T"), "(as (catch (call f) {tail 0}) T)");
     assert_eq!(e("x catch { 0 } as T as U"), "(as (as (catch x {tail 0}) T) U)");
     assert_eq!(e("g()! as T"), "(as (fwd (call g)) T)");
@@ -555,7 +559,6 @@ fn casts_in_arithmetic_keep_their_binding() {
     assert_eq!(e("a else x as f64 / y"), "(else a (/ (as x f64) y))");
     assert_eq!(e("a else b + c as T"), "(else a (+ b (as c T)))");
     assert_eq!(e("a else b as T == c"), "(else a (== (as b T) c))");
-    assert_eq!(e("a + f() catch { 0 } as T"), "(+ a (as (catch (call f) {tail 0}) T))");
 }
 
 /// D222: `?.` and `?->` start an optional chain over the following postfix operators; `?!` ends it and unwraps the
@@ -567,9 +570,14 @@ fn optional_chains() {
     assert_eq!(e("a?->into()"), "(chain (mvcall (bind a) into))");
     assert_eq!(e("a?.items[i]"), "(chain (idx (. (bind a) items) i))");
     assert_eq!(e("a?.b?.c"), "(chain (. (bind (. (bind a) b)) c))");
-    // `!`, `!!` and `catch` stay in the chain, `?!` applies to the chain
+    // `!`, `!!` and a `catch` right after the chain stay in the chain, `?!` applies to the chain
     assert_eq!(e("a?.f()!"), "(chain (fwd (mcall (bind a) f)))");
     assert_eq!(e("a?.f() catch { 0 }"), "(chain (catch (mcall (bind a) f) {tail 0}))");
+    assert_eq!(e("a?.f() catch 0 else 1"), "(else (chain (catch (mcall (bind a) f) 0)) 1)");
+    assert_eq!(e("a?.f() catch 0 as T"), "(as (chain (catch (mcall (bind a) f) 0)) T)");
+    assert_eq!(e("(a?.f()) catch 0"), "(catch (paren (chain (mcall (bind a) f))) 0)");
+    let caught = "(else (chain (mcall (bind (catch (call f) {tail none})) len)) 0)";
+    assert_eq!(e("f() catch { none }?.len() else 0"), caught);
     assert_eq!(e("a?.b?!.c"), "(. (unwrap (chain (. (bind a) b))) c)");
     // the error operators before `?.` belong to its operand
     assert_eq!(e("f()!?.m"), "(chain (. (bind (fwd (call f))) m))");
@@ -625,8 +633,53 @@ fn postfix_operators() {
     assert_eq!(e("f()!=x"), "(!= (call f) x)");
     assert_eq!(e("f() catch { 0 }"), "(catch (call f) {tail 0})");
     assert_eq!(e("f() catch e { oof e; }"), "(catch (call f) e {(oof e)})");
-    assert_eq!(e("a + f() catch { 0 }"), "(+ a (catch (call f) {tail 0}))");
     assert_eq!(e("(*slot)?!"), "(unwrap (paren (deref slot)))");
+}
+
+/// D241: `catch` takes a value without braces; braces only for a block, with or without a binding of the error.
+#[test]
+fn catch_handlers() {
+    assert_eq!(e("f() catch 0"), "(catch (call f) 0)");
+    assert_eq!(e("f() catch x"), "(catch (call f) x)");
+    assert_eq!(e("f() catch g(1).h"), "(catch (call f) (. (call g 1) h))");
+    assert_eq!(e("f() catch x { 0 }"), "(catch (call f) x {tail 0})");
+    assert_eq!(e("f() catch { 0 }"), "(catch (call f) {tail 0})");
+    assert_eq!(e("f() catch -1"), "(catch (call f) (neg 1))");
+    assert_eq!(e("f() catch return 0"), "(catch (call f) (return 0))");
+    assert_eq!(e("f() catch a + b"), "(catch (call f) (+ a b))");
+    assert_eq!(e("f() catch a || b"), "(catch (call f) (|| a b))");
+    assert_eq!(e("f() catch g()!"), "(catch (call f) (fwd (call g)))");
+    // the block closes the handler: operators after it apply to the whole expression
+    assert_eq!(e("f() catch { 0 } + 1"), "(+ (catch (call f) {tail 0}) 1)");
+    assert_eq!(e("f() catch e { g(e) }->h()!"), "(fwd (mvcall (catch (call f) e {tail (call g e)}) h))");
+    let two = "{(local None := x (catch (call f) e {tail 0})); (local None := y 1)}";
+    assert_eq!(body("x := f() catch e {\n    0\n}\ny := 1"), two);
+    assert_eq!(body("x := f()\n    catch 0"), "{(local None := x (catch (call f) 0))}");
+    assert_eq!(e("x = f() catch 0"), "(= x (catch (call f) 0))");
+    assert_eq!(e("discard f() catch {}"), "(discard (catch (call f) {}))");
+    assert_eq!(expr_errors("f() catch"), vec![("expected expression, found end of input".into(), "".into())]);
+}
+
+/// D241: `catch` and `else` share one precedence level below `||` and associate to the left, each removing one layer
+/// of its operand: `Result[?u32, E]` takes `r catch 0 else 0`, `?Result[u32, E]` takes `o else 0 catch 1`.
+#[test]
+fn catch_and_else_chain() {
+    assert_eq!(e("r catch 0 else 1"), "(else (catch r 0) 1)");
+    assert_eq!(e("o else 0 catch 1"), "(catch (else o 0) 1)");
+    assert_eq!(e("o else 0 catch { 1 }"), "(catch (else o 0) {tail 1})");
+    assert_eq!(e("o else { 0 } catch 1"), "(catch (else o {tail 0}) 1)");
+    assert_eq!(e("a else b else c"), "(else (else a b) c)");
+    assert_eq!(e("r catch 0 catch 1"), "(catch (catch r 0) 1)");
+    assert_eq!(e("r catch e { 0 } else 1"), "(else (catch r e {tail 0}) 1)");
+    // the left operand takes the tighter operators, prefix operators included
+    assert_eq!(e("a + f() catch { 0 }"), "(catch (+ a (call f)) {tail 0})");
+    assert_eq!(e("a + f() catch { 0 } as T"), "(as (catch (+ a (call f)) {tail 0}) T)");
+    assert_eq!(e("a || f() catch 0"), "(catch (|| a (call f)) 0)");
+    assert_eq!(e("*f() catch 0"), "(catch (deref (call f)) 0)");
+    assert_eq!(e("*(f() catch 0)"), "(deref (paren (catch (call f) 0)))");
+    assert_eq!(e("f()! catch 0"), "(catch (fwd (call f)) 0)");
+    assert_eq!(e("f()!! else 0"), "(else (abort (call f)) 0)");
+    assert_eq!(e("0..f() catch 9"), "(.. 0 (catch (call f) 9))");
 }
 
 /// `x->f(..)` moves `x` into `f` (D101); it binds like `.` and chains with it.

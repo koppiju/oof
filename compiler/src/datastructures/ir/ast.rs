@@ -351,6 +351,15 @@ pub struct Block {
     pub span: Span,
 }
 
+/// What handles the error of `e catch ..` (D241).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CatchHandler {
+    /// `catch [name] { .. }`: the block, with the error bound to `name` if one is written
+    Block { binding: Option<Ident>, block: Block },
+    /// `catch v`: the value in place of the failed one
+    Value(Box<Expr>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stmt {
     pub id: NodeId,
@@ -636,8 +645,8 @@ pub enum ExprKind {
     OptChain(Box<Expr>),
     /// the operand `e` of `e?.m` / `e?->m(..)` inside an [`ExprKind::OptChain`]: the payload of the optional `e`
     OptBind(Box<Expr>),
-    /// `e catch [name] { .. }`
-    Catch { expr: Box<Expr>, binding: Option<Ident>, handler: Block },
+    /// `e catch [name] { .. }` or `e catch v` (D241)
+    Catch { expr: Box<Expr>, handler: CatchHandler },
 
     If { cond: Box<Cond>, then: Block, else_: Option<Box<Expr>> },
     While { cond: Box<Cond>, body: Block },

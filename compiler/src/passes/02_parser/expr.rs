@@ -27,6 +27,8 @@ enum Infix {
     Cast,
     /// `in` / `!in` (D129), at the level of the ordering operators
     In { negated: bool },
+    /// `e catch ..` (D241), at the level of `else`
+    Catch,
 }
 
 /// The binding power of `in`: that of the ordering operators (non-associative), so that `x in a && y in b` needs no
@@ -61,8 +63,10 @@ impl Parser {
         let op = match self.peek() {
             TokenKind::Keyword(Keyword::As) => return Some((Infix::Cast, 14, Assoc::Left)),
             TokenKind::Keyword(Keyword::In) => return Some((Infix::In { negated: false }, BP_IN, Assoc::Non)),
-            // `a else b` (D222); an `else` right after the block of an `if` was taken by the `if` already
-            TokenKind::Keyword(Keyword::Else) => return Some((Infix::Bin(BinOp::Coalesce), BP_COALESCE, Assoc::Right)),
+            // `a else b` (D222) and `e catch ..` (D241) share a level and associate to the left, each removing one
+            // layer of its operand; an `else` right after the block of an `if` was taken by the `if` already
+            TokenKind::Keyword(Keyword::Else) => return Some((Infix::Bin(BinOp::Coalesce), BP_COALESCE, Assoc::Left)),
+            TokenKind::Keyword(Keyword::Catch) => return Some((Infix::Catch, BP_COALESCE, Assoc::Left)),
             TokenKind::Punct(Punct::Bang) if self.nth_is_kw(1, Keyword::In) => {
                 return Some((Infix::In { negated: true }, BP_IN, Assoc::Non));
             }
@@ -91,7 +95,7 @@ impl Parser {
             DotDot => Some((Infix::Range { inclusive: false }, BP_RANGE, Assoc::Non)),
             DotDotEq => Some((Infix::Range { inclusive: true }, BP_RANGE, Assoc::Non)),
             // the removed `a ?? b`: reported and parsed as `a else b` (see `report_removed_coalesce`)
-            QuestionQuestion => bin(BinOp::Coalesce, BP_COALESCE, Assoc::Right),
+            QuestionQuestion => bin(BinOp::Coalesce, BP_COALESCE, Assoc::Left),
             OrOr => bin(BinOp::Or, 4, Assoc::Left),
             AndAnd => bin(BinOp::And, 5, Assoc::Left),
             EqEq => bin(BinOp::Eq, 6, Assoc::Non),
@@ -183,9 +187,24 @@ impl Parser {
                     ExprKind::Assign { op, place: Box::new(lhs), value: Box::new(value) }
                 }
                 Infix::Bin(BinOp::Coalesce) => {
-                    let rhs = self.expr_bp(bp)?;
-                    coalesce(lhs, rhs)
+                    let rhs = self.expr_bp(bp + 1)?;
+                    convert_whole(lhs, rhs, &|lhs, rhs| ExprKind::Binary {
+                        op: BinOp::Coalesce,
+                        lhs: Box::new(lhs),
+                        rhs: Box::new(rhs),
+                    })
                 }
+                Infix::Catch => match self.catch_handler(bp + 1)? {
+                    CatchHandler::Value(value) => convert_whole(lhs, *value, &|lhs, value| {
+                        catch_expr(lhs, CatchHandler::Value(Box::new(value)))
+                    }),
+                    handler => {
+                        // the block closes the handler: postfix operators after it apply to the whole expression
+                        // (`f() catch { none }?.len()`)
+                        let caught = mk(catch_expr(lhs, handler), self.span_from(lo));
+                        self.postfix_ops(caught)?.kind
+                    }
+                },
                 Infix::Bin(op) => {
                     let next_min = if assoc == Assoc::Right { bp } else { bp + 1 };
                     let rhs = self.expr_bp(next_min)?;
@@ -196,6 +215,20 @@ impl Parser {
             last_non_assoc = if assoc == Assoc::Non { Some(bp) } else { None };
         }
         Ok(lhs)
+    }
+
+    /// The handler after `catch` (D241): `catch name { .. }` binds the error, `catch { .. }` does not, and anything
+    /// else is the value in place of the failed one, an operand binding at least as tightly as `min` (`catch x` with
+    /// a variable `x` is a value).
+    fn catch_handler(&mut self, min: u8) -> PResult<CatchHandler> {
+        if self.at_ident() && self.nth_is(1, Punct::LBrace) {
+            let binding = Some(self.expect_ident()?);
+            return Ok(CatchHandler::Block { binding, block: self.block()? });
+        }
+        if self.at(Punct::LBrace) {
+            return Ok(CatchHandler::Block { binding: None, block: self.block()? });
+        }
+        Ok(CatchHandler::Value(Box::new(self.expr_bp(min)?)))
     }
 
     /// `a ?? b` was replaced by `a else b` (D222): the error offers the rewrite.
@@ -342,8 +375,10 @@ impl Parser {
                 Ok(mk(ExprKind::Unsafe(Box::new(operand)), self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Discard) => {
+                // the operand extends over `else` and `catch` (D241): `discard f() catch { .. }` discards the result
+                // of the handled call
                 self.bump();
-                let operand = self.prefix()?;
+                let operand = self.expr_bp(BP_COALESCE)?;
                 Ok(mk(ExprKind::Discard(Box::new(operand)), self.span_from(lo)))
             }
             _ => {
@@ -383,7 +418,8 @@ impl Parser {
     /// The postfix operators after the operand `e`.
     ///
     /// An optional chain (D222) starts at the first `?.` or `?->`, whose operand becomes an [`ExprKind::OptBind`]. It
-    /// covers the following postfix operators, further `?.`, `!`, `!!` and `catch` included, and ends before `?!`
+    /// covers the following postfix operators, further `?.`, `!` and `!!` included (and a `catch` after them, see
+    /// [`catch_expr`]), and ends before `?!`
     /// (which unwraps the whole chain, whose value is optional) and after the last postfix operator; the chain is
     /// then wrapped into an [`ExprKind::OptChain`]. A `?` that starts none of `?.`, `?->`, `?!` is reported (see
     /// [`Self::report_postfix_question`]).
@@ -457,16 +493,6 @@ impl Parser {
                 TokenKind::Punct(Punct::Question) => {
                     self.report_postfix_question();
                     continue;
-                }
-                TokenKind::Keyword(Keyword::Catch) => {
-                    self.bump();
-                    let binding = if self.at_ident() && self.nth_is(1, Punct::LBrace) {
-                        Some(self.expect_ident()?)
-                    } else {
-                        None
-                    };
-                    let handler = self.block()?;
-                    ExprKind::Catch { expr: Box::new(e), binding, handler }
                 }
                 _ => break,
             };
@@ -560,7 +586,7 @@ impl Parser {
                     | Punct::BangBang
                     | Punct::QuestionBang
                     | Punct::Question
-            ) | TokenKind::Keyword(Keyword::Catch)
+            )
         )
     }
 
@@ -1256,22 +1282,35 @@ fn chain_message(bp: u8) -> (&'static str, &'static str) {
     }
 }
 
-/// `lhs else rhs` (D221, D222): an `as` that ends the right operand converts the whole `else` expression, so
-/// `a else b as T` is `(a else b) as T`. The right operand was parsed with the usual binding of `as` (`b as T`); the
-/// casts at its top are moved above the `else`, keeping their order (`a else b as T as U` is
-/// `((a else b) as T) as U`). Since `else` is right-associative, a chain `a else b else c as T` converts the whole
-/// chain. A cast that is an operand of a tighter operator (`a else x as f64 / y`) or written in parentheses
-/// (`a else (b as T)`) stays in the right operand.
-fn coalesce(lhs: Expr, rhs: Expr) -> ExprKind {
+/// `build(lhs, rhs)` for `lhs else rhs` or `lhs catch rhs` (D221, D222, D241): an `as` that ends the right operand
+/// converts the whole expression, so `a else b as T` is `(a else b) as T`. The right operand was parsed with the usual
+/// binding of `as` (`b as T`); the casts at its top are moved above the operator, keeping their order
+/// (`a else b as T as U` is `((a else b) as T) as U`). A cast that is an operand of a tighter operator
+/// (`a else x as f64 / y`) or written in parentheses (`a else (b as T)`) stays in the right operand. (An `as` after
+/// the block of `catch { .. }` follows the whole expression anyway.)
+fn convert_whole(lhs: Expr, rhs: Expr, build: &dyn Fn(Expr, Expr) -> ExprKind) -> ExprKind {
     match rhs.kind {
         ExprKind::Cast { expr, ty } => {
             let span = Span::new(lhs.span.lo, expr.span.hi);
-            ExprKind::Cast { expr: Box::new(mk(coalesce(lhs, *expr), span)), ty }
+            ExprKind::Cast { expr: Box::new(mk(convert_whole(lhs, *expr, build), span)), ty }
         }
-        kind => {
-            let rhs = Expr { kind, ..rhs };
-            ExprKind::Binary { op: BinOp::Coalesce, lhs: Box::new(lhs), rhs: Box::new(rhs) }
+        kind => build(lhs, Expr { kind, ..rhs }),
+    }
+}
+
+/// `lhs catch handler` (D241). A `catch` right after an optional chain (D222) belongs to the chain: in `a?.f() catch 0`
+/// it handles the error of `f()`, and the chain is `none` if `a` is.
+fn catch_expr(lhs: Expr, handler: CatchHandler) -> ExprKind {
+    let hi = match &handler {
+        CatchHandler::Block { block, .. } => block.span.hi,
+        CatchHandler::Value(value) => value.span.hi,
+    };
+    match lhs.kind {
+        ExprKind::OptChain(chain) => {
+            let span = Span::new(chain.span.lo, hi);
+            ExprKind::OptChain(Box::new(mk(ExprKind::Catch { expr: chain, handler }, span)))
         }
+        kind => ExprKind::Catch { expr: Box::new(Expr { kind, ..lhs }), handler },
     }
 }
 

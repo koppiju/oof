@@ -7,9 +7,9 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | Level | Operators | Kind | Associativity |
 |---|---|---|---|
 | 1 | `::` | path separator | — |
-| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e?.f`  `e?.m(..)`  `e?->f(..)`  `e!`  `e!!`  `e?!`  `e catch { }` | postfix | left to right |
+| 2 | `f(..)`  `e[i]`  `e.f`  `e.m(..)`  `e->f(..)`  `e?.f`  `e?.m(..)`  `e?->f(..)`  `e!`  `e!!`  `e?!` | postfix | left to right |
 | 3 | `-`  `!`  `~`  `&`  `&mut`  `*`  `new`  `discard` | prefix | right to left |
-| 4 | `as` | conversion (after the right operand of `else`: level 15, see [`as`](#as)) | left to right |
+| 4 | `as` | conversion (after the right operand of `else` or `catch`: level 15, see [`as`](#as)) | left to right |
 | 5 | `*`  `/`  `%`  `*%` | multiplicative | left to right |
 | 6 | `+`  `-`  `+%`  `-%`  `+\|`  `-\|` | additive | left to right |
 | 7 | `<<`  `>>` | shift | left to right |
@@ -20,12 +20,16 @@ Operators are listed from the highest precedence (binding most tightly) to the l
 | 12 | `==`  `!=` | equality | non-associative |
 | 13 | `&&` | logical and | left to right |
 | 14 | `\|\|` | logical or | left to right |
-| 15 | `else` | optional fallback | right to left |
+| 15 | `else`  `catch` | optional fallback, error handler | left to right |
 | 16 | `..`  `..=` | range | non-associative |
 | 17 | `=`  `+=`  `-=`  `*=`  `/=`  `%=`  `&=`  `\|=`  `^=`  `<<=`  `>>=`  `+%=`  `-%=`  `*%=`  `+\|=`  `-\|=` | assignment | non-associative |
 
 Jump expressions (`return`, `break`, `continue`) take an operand that extends as far to the right as possible, and
 so does the prefix form `unsafe e` (*since 0.0.7*): `unsafe *p = v` is `unsafe { *p = v }`.
+
+`catch` and `else` share a level and associate to the left (*since 0.0.9-preview*, D241; before, `catch` was a
+postfix operator and `else` associated to the right): each removes one layer of the type of the expression to its
+left, so they are written in the order of the layers, outside in. See [`else`](#else).
 
 *Non-associative* means that two operators of the same level cannot be chained without parentheses:
 `a < b < c` and `a == b == c` are compile errors; `(a < b) == c` and `a < b == c` (different levels) are allowed.
@@ -33,7 +37,8 @@ so does the prefix form `unsafe e` (*since 0.0.7*): `unsafe *p = v` is `unsafe {
 ```text
 assign_expr  = range_expr [ assign_op assign_expr ] ;      // non-associative, see below
 range_expr   = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
-coalesce     = or_expr [ "else" coalesce ] { "as" type } ; // `as` after the right operand: see `as`
+coalesce     = or_expr { "else" or_expr | "catch" handler } ; // `as` after a right operand: see `as`
+handler      = identifier block | block { postfix_op } | or_expr ;  // `catch e { }`, `catch { }`, `catch v`
 or_expr      = and_expr { "||" and_expr } ;
 and_expr     = eq_expr { "&&" eq_expr } ;
 eq_expr      = ord_expr [ ( "==" | "!=" ) ord_expr ] ;
@@ -46,13 +51,14 @@ shift        = additive { ( "<<" | ">>" ) additive } ;
 additive     = mult { ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) mult } ;
 mult         = cast { ( "*" | "/" | "%" | "*%" ) cast } ;
 cast         = prefix { "as" type } ;
-prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
+prefix       = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" ) prefix
+             | "discard" coalesce                         // covers the binary operators down to `else`, `catch`
              | "unsafe" expression                        // covers the whole following expression
              | "new" "[" type "]"                         // empty growable array, see below
              | postfix ;
-postfix      = primary_expr { call_args | "[" expression "]" | ( "." | "?." ) identifier [ "::" type_args ] [ call_args ]
-                            | ( "->" | "?->" ) identifier call_args
-                            | "!" | "!!" | "?!" | "catch" [ identifier ] block } ;
+postfix      = primary_expr { postfix_op } ;
+postfix_op   = call_args | "[" expression "]" | ( "." | "?." ) identifier [ "::" type_args ] [ call_args ]
+             | ( "->" | "?->" ) identifier call_args | "!" | "!!" | "?!" ;
 call_args    = "(" [ argument { "," argument } [ "," ] ] ")" ;
 argument     = [ identifier ":" ] expression ;
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
@@ -148,7 +154,11 @@ Links are not dereferenced automatically by operators: write `*r + 1`, not `r + 
   moved-out afterwards).
 
 Because postfix operators bind more tightly than prefix operators, `&a.b[i]` is `&(a.b[i])`, `*p.x` is `*(p.x)`
-and `new Point(1, 2).x` is `new (Point(1, 2).x)`.
+and `new Point(1, 2).x` is `new (Point(1, 2).x)`. Prefix operators in turn bind more tightly than `catch` and
+`else`: `*s.get(i) catch v` handles `*s.get(i)`, so the handled call is written in parentheses,
+`*(s.get(i) catch v)` (the error at the unhandled call says so). `discard` is the exception: its operand extends
+over the binary operators down to `else` and `catch`, so `discard f() catch e { log(e) }` discards the handled
+value.
 
 ## `as`
 
@@ -156,16 +166,18 @@ and `new Point(1, 2).x` is `new (Point(1, 2).x)`.
 [Conversions](../types/conversions.md#explicit-conversions). `as` binds more tightly than all binary operators:
 `a + b as u64` is `a + (b as u64)`.
 
-An `as` that directly follows the right operand of [`else`](#else) converts the whole `else` expression (*since
-0.0.9*): `a else b as T` is `(a else b) as T`, also in a chain (`a else b else c as T` is `(a else b else c) as T`)
-and with several conversions (`a else b as T as U` is `((a else b) as T) as U`). The fallback `b` normally has the
-payload type of `a` already, so a conversion of the fallback alone is almost never meant; it is written with
-parentheses, `a else (b as T)`. An `as` inside arithmetic keeps its binding, also in the right operand of `else`:
+An `as` that directly follows the right operand of [`else`](#else) or `catch` converts the whole expression before
+it (*since 0.0.9*; `catch v` *since 0.0.9-preview*): `a else b as T` is `(a else b) as T`, `f() catch 0 as u64` is
+`(f() catch 0) as u64`, also at the end of a chain (`a else b else c as T` is `((a else b) else c) as T`) and with
+several conversions (`a else b as T as U` is `((a else b) as T) as U`). The fallback `b` normally has the payload
+type of `a` already, so a conversion of the fallback alone is almost never meant; it is written with parentheses,
+`a else (b as T)`. An `as` inside arithmetic keeps its binding, also in the right operand of `else`:
 `a else x as f64 / y` is `a else ((x as f64) / y)`, and `a else b + c as T` is `a else (b + (c as T))`.
 
-The postfix operators bind more tightly than `as`, so a conversion after them converts the handled result:
-`f() catch { 0 } as u64` is `(f() catch { 0 }) as u64`, `g()! as u64` converts the result of `g()!` (likewise
-after `!!` and `?!`). The prefix `unsafe` covers the whole following expression, the conversion included:
+The block of `catch { .. }` closes the expression like a parenthesis, so a conversion after it converts the handled
+result: `f() catch { 0 } as u64` is `(f() catch { 0 }) as u64`. The postfix operators bind more tightly than `as`:
+`g()! as u64` converts the result of `g()!` (likewise after `!!` and `?!`). The prefix `unsafe` covers the whole
+following expression, the conversion included:
 
 ```oof
 #mut T p = unsafe grow(q, n) else { oof::OutOfMemory!! } as #mut T     // grow: unsafe ?#mut u8 grow(..)
@@ -308,13 +320,32 @@ If `a` is a place of a move type and is `some`, its payload is moved out and `a`
 ```oof
 u32 port = parse_port(s) else 8080
 *Node n = list.head else return
-?u32 x = a else b else none               // a else (b else none)
+?u32 x = a else b else none               // (a else b) else none
 u64 n = parse_port(s) else 8080 as u64    // (parse_port(s) else 8080) as u64, see `as`
 u32 k = lookup(key) else {
     io::println("missing")
     0
 }
 ```
+
+### Chains of `else` and `catch`
+
+`else` and `catch` (see [Error handling](../errors.md#catch)) share one precedence level and associate to the left
+(*since 0.0.9-preview*, D241). Each removes exactly one layer of the type of its left operand: `else` an optional
+`?T`, `catch` a result `Result[T, E]` (or a fallible call). A value that is either optional or can fail in two
+layers is therefore handled by writing the operators in the order of the layers, outside in:
+
+```oof
+Result[?u32, ParseErr] r = lookup(key)    // can fail; the value may be missing
+u32 a = r catch 0 else 0                  // (r catch 0) else 0: catch gives ?u32, else gives u32
+?Result[u32, ParseErr] o = cached(key)    // may be missing; the value is an outcome
+u32 b = o else 0 catch 1                  // (o else 0) catch 1: else gives Result[u32, ParseErr], catch u32
+```
+
+The value given to an operator is always the *inner* value, the one of the innermost layer: in `r catch 0` above,
+`0` stands for the `?u32` value `some(0)`, and in `o else 0` it stands for the result `Ok(0)`. This reuses the
+implicit conversions of a `T` to `?T` and to `Result[T, E]`. A fallback that is optional itself keeps the layer
+(`a else b` with `b: ?T` has type `?T`), so `a else b else c` tries `a`, then `b`, then takes `c`.
 
 An `else` directly after the block of an `if` (also `if some(..) = e` and `else if`) always belongs to the `if`;
 after any other operand it is the fallback. So `if c { a } else { b }` is an `if` with two branches, and the
@@ -333,7 +364,7 @@ The operators for optionals mirror those for errors:
 |---|---|---|
 | forward to the caller | `e!` | `e else return none` (no operator of its own) |
 | panic | `e!!` | `e?!` |
-| handle, fall back | `e catch { .. }` | `e else ..` |
+| handle, fall back | `e catch ..` | `e else ..` |
 | continue the chain | — | `e?.m`, `e?->m(..)` (see [Optional chaining](#optional-chaining)) |
 
 ## Optional chaining
@@ -341,8 +372,9 @@ The operators for optionals mirror those for errors:
 `e?.f`, `e?.m(..)` and `e?->f(..)` (*since 0.0.9*, D222): `e` has type `?T` (or is a link to one, `&?T`). If `e` is
 `none`, the rest of the *chain* is skipped, its arguments included, and the chain is `none`; otherwise the chain goes
 on with the payload of `e`. The chain is the sequence of postfix operators after the first `?.` or `?->`: fields,
-method and move calls, indexing, further `?.` and `?->`, and the error operators `!`, `!!` and `catch` (which handle
-an error of a call in the chain). It ends before `?!`, which unwraps the whole chain, and before every binary
+method and move calls, indexing, further `?.` and `?->`, and the error operators `!` and `!!` (which handle an error
+of a call in the chain), and a `catch` directly after the chain (`a?.f() catch 0` handles the error of `f()`; the
+chain is `none` if `a` is). It ends before `?!`, which unwraps the whole chain, and before every other binary
 operator, `as` and `else`:
 
 ```oof

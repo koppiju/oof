@@ -1,0 +1,8 @@
+find(1, false): 10 10 10
+find(3, false): 8 0 8
+find(1, true): 7 7 7
+cached(2): 200 200 200
+cached(3): 5 5 5
+cached(4): 6 0 6
+caught Offline
+9 2 2 20 1 0

@@ -14,6 +14,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
+use crate::passes::type_checker::body::CatchOperand;
 use crate::passes::type_checker::coerce::Allocating;
 use crate::passes::type_checker::{Checker, path_str};
 use crate::utils::diag::{Diag, Edit, Fix};
@@ -56,8 +57,21 @@ impl<'p> Checker<'p> {
         let msg = format!("unhandled errors of `{}` from {}", self.ty_str(error_ty), self.callee_desc(call));
         let d = self
             .err(span, msg)
-            .note("a call of a function with an error clause either returns its value or fails with an error")
-            .hint("handle the errors with `catch { .. }`, forward them with `!`, or panic with `!!`");
+            .note("a call of a function with an error clause either returns its value or fails with an error");
+        let d = match self.b.catch_operand.filter(|c| c.inner.lo <= span.lo && span.hi <= c.inner.hi) {
+            Some(c) => {
+                self.b.catch_operand = Some(CatchOperand { explained: true, ..c });
+                let (written, inner) = (self.source_text(c.operand), self.source_text(c.inner));
+                let before = self.source_text(Span::new(c.operand.lo, c.inner.lo));
+                // `new(..)` would read as a call: a word operator keeps its space
+                let space = if before.ends_with(char::is_alphanumeric) { " " } else { "" };
+                let parenthesized = format!("{before}{space}({inner} catch ..)");
+                d.local_label(c.operand, format!("the `catch` after it handles `{written}`, not the call"))
+                    .note("`catch` binds as loosely as `else`: it handles the whole expression to its left")
+                    .hint(format!("put the operand and the handler in parentheses: `{parenthesized}`"))
+            }
+            None => d.hint("handle the errors with `catch { .. }`, forward them with `!`, or panic with `!!`"),
+        };
         self.reject(d, origin)
     }
 
@@ -97,6 +111,8 @@ impl<'p> Checker<'p> {
         match self.kind_of(ty) {
             TyKind::Result { ok: value, err: error_ty } => Some(FallibleCall { call, value, error_ty }),
             TyKind::Error => None,
+            // the operand of `catch` is a prefix operation whose call was explained already
+            _ if self.b.catch_operand.is_some_and(|c| c.explained) => None,
             kind => {
                 let ts = self.ty_str(ty);
                 // `opt!!` was the unwrap of optionals before 0.0.2
@@ -268,20 +284,27 @@ impl<'p> Checker<'p> {
     // handlers
     // --------------------------------------------------------------------------------------------
 
-    /// `call catch [e] { .. }`: the type is determined as for `if c { v } else { handler }` with the call's success
-    /// value `v` (`docs/language-reference/src/errors.md#catch`).
+    /// `call catch [e] { .. }` and `call catch v` (D241): the type is determined as for `if c { v } else { handler }`
+    /// with the call's success value `v` (`docs/language-reference/src/errors.md#catch`), so a value of the payload
+    /// type is converted as a branch is (`Result[?u32, E] catch 0` gives `?u32`).
     pub(super) fn check_catch(
         &mut self,
         expr: &ast::Expr,
-        binding: Option<&ast::Ident>,
-        handler: &ast::Block,
+        handler: &ast::CatchHandler,
         ex: Expect,
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        let operand = last_operand(expr).map(|inner| CatchOperand { operand: expr.span, inner, explained: false });
+        let outer = std::mem::replace(&mut self.b.catch_operand, operand);
         let fc = self.check_fallible_call(expr, "`catch`", None);
+        self.b.catch_operand = outer;
         self.b.push_scope();
         let error_ty = fc.as_ref().map(|c| c.error_ty).unwrap_or(self.common.error);
+        let (binding, handled) = match handler {
+            ast::CatchHandler::Block { binding, block } => (binding.as_ref(), Ok(block)),
+            ast::CatchHandler::Value(value) => (None, Err(&**value)),
+        };
         if binding.is_none() && !self.is_affine(error_ty) {
             // a linear error cannot be destroyed implicitly (D228)
             let ts = self.ty_str(error_ty);
@@ -297,7 +320,10 @@ impl<'p> Checker<'p> {
             self.b.caught_errors.insert(l);
             l
         });
-        let block = self.check_block(handler, ex);
+        let (block, handler_span, what) = match handled {
+            Ok(block) => (self.check_block(block, ex), block.span, "the `catch` block"),
+            Err(value) => (self.check_expr(value, ex), value.span, "the value after `catch`"),
+        };
         self.b.pop_scope();
         let Some(fc) = fc else { return self.error_expr(span, origin) };
         let mut ok = self.add_expr(ExprKind::CallValue, fc.value, span, origin);
@@ -310,13 +336,13 @@ impl<'p> Checker<'p> {
             None => {
                 let (a, b) = (self.ty_str(fc.value), self.ety(block));
                 let b = self.ty_str(b);
-                let msg = format!("the call and the `catch` block have incompatible types: `{}` and `{}`", a, b);
+                let msg = format!("the call and {what} have incompatible types: `{a}` and `{b}`");
                 let d = self
                     .err(span, msg)
                     .local_label(expr.span, format!("the call returns `{a}`"))
-                    .local_label(handler.span, format!("the `catch` block has type `{b}`"))
-                    .note("the value of `call catch { .. }` is the call's value or the block's value")
-                    .hint(format!("give the `catch` block a value of type `{a}`, or leave it with `return`"));
+                    .local_label(handler_span, format!("{what} has type `{b}`"))
+                    .note("the value of `call catch ..` is the call's value, or the handler's if the call fails")
+                    .hint(format!("give {what} a value of type `{a}`, or leave it with `return`"));
                 self.emit(d);
                 self.common.error
             }
@@ -712,4 +738,17 @@ fn callee_name_span(e: &ast::Expr) -> Option<Span> {
         },
         _ => None,
     }
+}
+
+/// The span of the last operand of the prefix and binary operators that `e` consists of (`s.get(7)` in `*s.get(7)`,
+/// `f()` in `a + -f()`), which a `catch` after `e` was probably meant for; `None` if `e` is no such operation.
+fn last_operand(e: &ast::Expr) -> Option<Span> {
+    use ast::ExprKind as K;
+    let mut inner = e;
+    while let K::Unary { operand, .. } | K::Link { operand, .. } | K::New(operand) | K::Binary { rhs: operand, .. } =
+        &inner.kind
+    {
+        inner = operand;
+    }
+    (inner.span != e.span).then_some(inner.span)
 }

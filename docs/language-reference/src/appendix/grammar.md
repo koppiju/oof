@@ -166,9 +166,13 @@ assign_expr     = range_expr [ assign_op assign_expr ] ;              // non-ass
 assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
                 | "+%=" | "-%=" | "*%=" | "+|=" | "-|=" ;
 range_expr      = [ coalesce ] ( ".." | "..=" ) [ coalesce ] | coalesce ;
-coalesce        = or_expr [ "else" coalesce ] { "as" unary_type } ;    // fallback of an optional (since 0.0.9; was `??`);
-                                                                 // an `as` that ends the right operand of `else`
-                                                                 // converts the whole `else` expression
+coalesce        = or_expr { "else" or_expr | "catch" catch_handler } ; // fallback of an optional (since 0.0.9; was `??`),
+                                                                 // error handler (a binary operator since 0.0.9-preview);
+                                                                 // left-associative; an `as` that ends a right operand
+                                                                 // converts the whole expression before it
+catch_handler   = identifier block                               // the error bound to the name
+                | block { postfix_op }                           // postfix operators after it apply to the whole expression
+                | or_expr ;                                      // the value on failure (since 0.0.9-preview)
 or_expr         = and_expr { "||" and_expr } ;
 and_expr        = eq_expr { "&&" eq_expr } ;
 eq_expr         = ord_expr [ ( "==" | "!=" ) ord_expr ] ;
@@ -181,22 +185,23 @@ shift           = additive { ( "<<" | ">>" ) additive } ;
 additive        = mult { ( "+" | "-" | "+%" | "-%" | "+|" | "-|" ) mult } ;
 mult            = cast { ( "*" | "/" | "%" | "*%" ) cast } ;
 cast            = prefix { "as" unary_type } ;
-prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" | "discard" ) prefix
+prefix          = ( "-" | "!" | "~" | "&" [ "mut" ] | "*" | "new" ) prefix
+                | "discard" coalesce                                  // covers the binary operators down to `else`, `catch`
                 | "unsafe" expression
                 | "new" "[" type "]"                                  // empty growable array
                 | postfix ;
-postfix         = primary_expr { call_args
-                               | "[" bracket_arg { "," bracket_arg } [ "," ] "]"   // index or type arguments
+postfix         = primary_expr { postfix_op } ;
+postfix_op      = call_args
+                | "[" bracket_arg { "," bracket_arg } [ "," ] "]"   // index or type arguments
                                | "." int_literal                       // tuple element (since 0.0.7)
-                               | "." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]
+                | "." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]
                                | "->" identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] call_args  // move call (since 0.0.6)
-                               | "?." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]  // optional chaining (since 0.0.9)
-                               | "?->" identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] call_args  // optional chaining (since 0.0.9)
-                               | "!"                                  // forward error
-                               | "!!"                                 // panic on error
+                | "?." identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] [ call_args ]  // optional chaining (since 0.0.9)
+                | "?->" identifier [ "[" bracket_arg { "," bracket_arg } [ "," ] "]" ] call_args  // optional chaining (since 0.0.9)
+                | "!"                                  // forward error
+                | "!!"                                 // panic on error
                                | "?!"                                 // unwrap or panic (since 0.0.2)
-                               | "." "spawn" spawn_body               // a task of an executor (D232, preview)
-                               | "catch" [ identifier ] block } ;
+                | "." "spawn" spawn_body ;             // a task of an executor (D232, preview)
 call_args       = "(" [ argument { "," argument } [ "," ] ] ")" ;
 argument        = [ identifier ":" ] expression ;
 

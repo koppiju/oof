@@ -88,7 +88,7 @@ u8 main() {
 
     s := Store([10, 20, 30])
     &i32 x = s.get(1)!!
-    i32 y = *s.get(7) catch { &s.items[2] }
+    i32 y = *(s.get(7) catch { &s.items[2] })
     io::println(f"store: {*x} {y}")
     0
 }
