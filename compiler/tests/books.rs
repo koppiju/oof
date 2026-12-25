@@ -72,13 +72,9 @@ const UNCONVERTED: &[&str] = &[
     "hbc/runtime-checks.md",
     "hbc/stack.md",
     "hbc/static-mode.md",
-    "ownership/copy-move.md",
-    "ownership/init-states.md",
-    "ownership/lifecycle.md",
     "stdlib/cix.md",
     "stdlib/index.md",
     "stdlib/numeric-bounds.md",
-    "unsafe.md",
 ];
 
 #[test]

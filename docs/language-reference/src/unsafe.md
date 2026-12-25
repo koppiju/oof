@@ -1,15 +1,35 @@
 # Unsafe code and FFI
 
-oof guarantees memory safety for code outside of unsafe contexts: every link is valid when it is used, every owner
-is unique, and every access is within bounds — proven at compile time or checked at run time
-(see [Memory safety: hybrid borrow checking](hbc/index.md)). Some operations cannot be checked in this way.
-They are allowed only in an *unsafe context*, and the programmer is responsible for upholding the guarantees there.
+oof guarantees memory safety: every link is valid when it is used, every object has one owner, and every access stays
+within bounds. The compiler proves this or adds a check to the program (see [Memory safety](hbc/index.md)).
+
+A few operations can be neither proven nor checked, such as calling a function written in C or using a plain memory
+address. They are allowed only in code that is marked `unsafe`. There, *you* are responsible for what the compiler
+cannot see:
+
+```oof
+extern "C" {
+    i32 puts(#char s)                           // a function of the C library
+}
+
+u8 main() {
+    discard unsafe puts("hello from C" as #char)
+    0
+}
+```
+
+```text
+hello from C
+```
+
+Most programs need no unsafe code: the [standard library](../../stdlib-reference/book/introduction.html) wraps it. This
+page is for those who write such wrappers. It lists what is allowed, and the rules that unsafe code must keep.
 
 ## Unsafe contexts
 
-```text
+```ebnf
 unsafe_block = "unsafe" block ;
-unsafe_expr  = "unsafe" expression ;        // extends to the end of the expression, see Operators
+unsafe_expr  = "unsafe" expression ;        (* extends to the end of the expression, see Operators *)
 ```
 
 An unsafe context is
@@ -18,7 +38,7 @@ An unsafe context is
 - the operand of the prefix operator `unsafe e`.
 
 `unsafe { }` is a block-like expression; its value is the value of the block. `unsafe e` has the type and value of
-`e`. The operand extends as far to the right as possible, like the operand of `return` (*since 0.0.7*): in
+`e`. The operand extends as far to the right as possible, like the operand of `return`: in
 `unsafe f() + g()` both calls are in the unsafe context, and `unsafe *addr = value` is `unsafe { *addr = value }`.
 `x := unsafe malloc(n)` covers the call only, since the declaration is not an expression.
 
@@ -26,13 +46,18 @@ The body of a function declared `unsafe` is *not* automatically an unsafe contex
 wrapped as well. `unsafe` on a function declaration states that *callers* must uphold conditions that the compiler
 cannot check (documented by the function); see [Functions](items/functions.md).
 
-```oof
+```oof,error
 unsafe u8 read_byte(#u8 p) {
-    unsafe *p               // the operation itself still needs an unsafe context
+    unsafe *p                   // the operation itself still needs an unsafe context
 }
 
-u8 b = unsafe read_byte(ptr)
-u8 c = read_byte(ptr)       // error: call of an unsafe function outside an unsafe context
+u8 main() {
+    x := 7u8
+    p := &x as #u8
+    b := unsafe read_byte(p)
+    c := read_byte(p)  // error: call of an unsafe function outside an unsafe context
+    b - c
+}
 ```
 
 ## Unsafe operations
@@ -41,14 +66,14 @@ The following operations require an unsafe context:
 
 1. dereferencing a raw pointer: `*p` for `p` of type `#T` or `#mut T`, as a read, a write, or as the base of a field
    access or index (`(*p).x`, `(*p)[i]`, `*p[i]`); raw pointers are never dereferenced automatically (`p[i]` alone
-   is the address `p + i`, *since 0.0.7*),
+   is the address `p + i`),
 2. calling a function declared `unsafe`, including every function declared in an `extern` block,
 3. calling through a function pointer of type `unsafe fn R (…)`,
 4. calling standard library functions that are declared `unsafe` (for example those creating owners from raw
    pointers or reading uninitialized memory).
 
 All other operations are safe, including creating raw pointers (`&x as #T`, `&mut x as #mut T`), converting them
-to and from `usize` and to other raw pointer types (`p as #mut u8`, *since 0.0.7*), comparing them and computing
+to and from `usize` and to other raw pointer types (`p as #mut u8`), comparing them and computing
 addresses with `p + n` (see [Operators](expr/operators.md)).
 
 An unsafe context does not switch off any check: bounds checks, overflow checks and the checks inserted for
@@ -82,20 +107,20 @@ passing a `#T` to them or to an intrinsic (possibly after casts to other `#T` po
 pointer) is no exposure, as long as the storage it points to holds no pointer (no link, slice, raw pointer, owner,
 growable array, function or future), at the origin and after every cast. Reading storage that holds one would hand
 back an address as an integer (`volatile::read(&l as #&u8 as #usize)` returns the bits of the link `l`), and
-`addr as #mut T` makes a writable pointer of it; such a pointer is an exposure whatever it is passed to (since
-preview). `@readonly` is a contract between the compiler and its own library, not a safety annotation: programs
+`addr as #mut T` makes a writable pointer of it; such a pointer is an exposure whatever it is passed to.
+`@readonly` is a contract between the compiler and its own library, not a safety annotation: programs
 cannot use it (`@readonly` outside the `extern` blocks of the library is an error).
 
-Once a program exposes a shared link anywhere, the compiler assumes that the targets of shared links may change
-(*preview*): in a function that exposes one, may hold a raw pointer (a variable, or a global it uses, holds or
-reaches one), calls foreign code or a function pointer, or calls, starts as a context or destroys values with such a
+Once a program exposes a shared link anywhere, the compiler assumes that the targets of shared links may change:
+in a function that exposes one, may hold a raw pointer (a variable, or a global it uses, holds or
+reaches one), calls foreign code or a function pointer, or calls, starts as a task or destroys values with such a
 function, a variable a shared link is taken of counts as changeable by the calls its links reach, like one a `mut`
 link is taken of; a call given a shared link may write its target if it runs such a function; and a link taken of a
 global may write it. Facts about
 these places (preconditions, integer ranges, recursion bounds, the freshness of new objects, the emptiness of linear
 globals) do not carry across such calls. Programs without an exposure keep them.
 
-*Since 0.0.7.* The memory behind a raw pointer is often uninitialized (fresh from `malloc`, the free capacity of a
+The memory behind a raw pointer is often uninitialized (fresh from `malloc`, the free capacity of a
 buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
 
 - **an assignment through a raw pointer does not destroy the old value**: `*p = v` (also `(*p).x = v`) only writes
@@ -105,21 +130,44 @@ buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
   initialized old value is destroyed: `old` destroys it at the end of its scope.
 
 ```oof
-#own Noisy slot = unsafe malloc(sizeof(Noisy)) as #own Noisy
-unsafe *slot = Noisy(1)                 // nothing destroyed: the block is uninitialized
-{
-    old := unsafe *slot                 // moves the value out; `old` destroys it at the end of the block
-    unsafe *slot = Noisy(2)
+use std.io
+use sal.heap
+
+struct Noisy(u32 id)
+
+impl Noisy {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+u8 main() {
+    #own Noisy slot = unsafe heap::alloc[Noisy](1)!!
+    unsafe *slot = Noisy(1)          // nothing destroyed: the block is uninitialized
+    {
+        // moves the value out; `_old` destroys it at the end of the block
+        _old := unsafe *slot
+        unsafe *slot = Noisy(2)
+    }
+    last := unsafe *slot
+    unsafe heap::dealloc(slot)
+    io::println(f"last: {last.id}")
+    0
 }
 ```
 
-`sizeof(Noisy)` is the size of the C type emitted for `Noisy`, so the block holds exactly one value (see
-[`sizeof`](expr/operators.md#typeof-and-sizeof)). The typed heap of the library computes the size itself and fails
-instead of handing out a block that is too small (*since 0.0.9*): `unsafe heap::alloc[Noisy](1)!` of `sal.heap` is
-such a block, `unsafe heap::dealloc(slot)` gives it back (see the standard library reference).
+```text
+drop 1
+last: 2
+drop 2
+```
+
+The typed heap of the library, `sal.heap`, computes the size of the block itself and fails instead of handing out a
+block that is too small: `unsafe heap::alloc[Noisy](1)!!` has room for exactly one value, and
+`unsafe heap::dealloc(slot)` gives it back (see the
+[standard library reference](../../stdlib-reference/book/sal.html)). With `malloc` of the C library, compute the size
+with [`sizeof`](expr/operators.md#typeof-and-sizeof): `sizeof(Noisy)` is the size of the C type emitted for `Noisy`.
 
 Overwriting an initialized value of a type with a destructor without moving it out first leaks the old value (its
-destructor never runs); a warning for this case where the compiler can tell is planned.
+destructor never runs).
 
 ## Undefined behavior
 
@@ -136,8 +184,7 @@ about what it does, before or after that point. Undefined behavior can be caused
   pointer is exposed, see [Raw pointers](#raw-pointers)),
 - reading a value that is not valid for its type: uninitialized memory; a `u1` other than 0 or 1; an enum
   discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
-  object of its type; a struct value that breaks the [conditions of its fields](conditions.md#conditions-on-struct-fields)
-  (*since 0.2.0, preview*),
+  object of its type; a struct value that breaks the [conditions of its fields](conditions.md#conditions-on-struct-fields),
 - violating one of the obligations below,
 - a data race (see [Concurrency](concurrency.md)),
 - calling a foreign function with a declaration that does not match its definition, or violating its documented
@@ -169,7 +216,7 @@ this tracking. Unsafe code must therefore maintain the following invariants:
    counted: the obligation above is then the programmer's alone. An address that pointer arithmetic moved into
    *another* object counts against that object (but see obligation 7 for using it).
 
-   With `--metadata=header` (and in the released versions from 0.0.7 on) the root cannot be found from an address.
+   With `--metadata=header`, the root cannot be found from an address.
    Converting a link (or slice) to a raw pointer then *exposes* its target: the conversion records the target's
    address range together with its storage root, and a link created from a raw pointer counts against the exposed
    object that contains its address. An exposure ends with the storage of its root: when the object is destroyed,
@@ -180,12 +227,20 @@ this tracking. Unsafe code must therefore maintain the following invariants:
    foreign functions. A link created from an address
    that lies in no exposed object is not counted.
 
-   ```oof
-   mut n := new Node(7)
-   mut h := new Holder(none)
-   #Node p = &*n as #Node       // a plain address
-   unsafe { h.link = some(&*p) }  // counts against the object `*n`, which contains the address
-   n = new Node(8)              // the lifetime check fails: `h.link` still points into the old node
+   ```oof,panic
+   struct Node(u32 value)
+   struct Holder(?&Node link)
+
+   u8 main() {
+       mut n := new Node(7)
+       h := new Holder(none)
+       #Node p = &*n as #Node            // a plain address
+       // counts against the object `*n`, which contains the address
+       unsafe { h.link = some(&*p) }
+       // the lifetime check fails: `h.link` still points into the old node
+       n = new Node(8)
+       if some(l) = h.link { l.value as u8 } else { n.value as u8 }
+   }
    ```
 3. **Accesses.** A write through a raw pointer must not take place while another access to the same object is in
    progress, in particular during a held view (`lock` block) of it, and a read must not take place during a conflicting
@@ -217,7 +272,6 @@ this tracking. Unsafe code must therefore maintain the following invariants:
    a write lock on the storage or an inner write lock of the place. Safe code reaches such storage only through the
    binding of a `lock` block, which is why the compiler inserts no check for the lock in any mode (not even with
    `--hbc=full`): a raw access outside the block, or a raw pointer kept past it, is a data race that nothing detects.
-
 10. **Sequence handles describe memory.** A slice (`[]T`, `[]mut T`) or growable array (`[T]`) that unsafe code
     creates or writes (through a raw pointer, in memory not created by oof, or in values that C code fills in) must
     describe memory that exists: its elements lie in one allocation, it has at most `isize::MAX` elements, and they
@@ -225,7 +279,6 @@ this tracking. Unsafe code must therefore maintain the following invariants:
     sequence that oof itself creates within these limits, and the overflow analysis relies on them: the sum of a
     length and a small constant, or of two lengths, cannot overflow `usize`, so its check is removed in every mode
     except `--hbc=full`. A handle with a larger length is undefined behavior, and no mode checks for it.
-
 11. **What foreign code writes.** Foreign code writes a growable array or slice handle, a link, an owner or a raw
     pointer stored in memory of the program only while a foreign function that the program called is running, and
     only within the values whose address the program has handed out as a raw pointer (obligation 7: a pointer
@@ -242,7 +295,7 @@ this tracking. Unsafe code must therefore maintain the following invariants:
 
     The compiler relies on this when it decides which facts about lengths survive a call of a foreign function: the
     length of an array or slice that lies outside this memory, and is not reached through a pointer, link or owner
-    stored in it, is the same after the call (*preview*), unless an oof function that the foreign code may call back
+    stored in it, is the same after the call, unless an oof function that the foreign code may call back
     changes it. The values are known by their types: those of the places whose address is taken as a raw pointer,
     and the targets of the links, slices and pointers that are converted to raw pointers or appear in the parameters
     and results of foreign functions.
@@ -257,7 +310,8 @@ this tracking. Unsafe code must therefore maintain the following invariants:
     u8 first(&mut Grid g, usize i) {
         if i < g.rows.len {
             discard unsafe memset(&mut g.cell as #mut u8, 0, 1)
-            g.rows[i].len as u8      // no bounds check: no `[[u8]]` is handed to foreign code
+            // no bounds check: no `[[u8]]` is handed to foreign code
+            g.rows[i].len as u8
         } else { 0 }
     }
     ```
@@ -281,9 +335,20 @@ extern "C" {
 }
 
 u8 main() {
-    discard unsafe puts("hello" as #char)    // the i32 result is not used
+    buffer := unsafe malloc(3)
+    unsafe {
+        *buffer = 'h' as u8
+        *(buffer + 1) = 'i' as u8
+        *(buffer + 2) = 0                      // the zero byte that ends a C string
+        discard puts(buffer as #char)          // the `i32` result is not used
+        free(buffer)
+    }
     0
 }
+```
+
+```text
+hi
 ```
 
 - Foreign functions are implicitly `unsafe`. They have no body, use the C calling convention of the target, and their
@@ -305,7 +370,7 @@ u8 main() {
 - **Strings.** String literals are stored with a terminating zero byte after their last byte, which is not part of
   the array (see [Literals](lexical/literals.md#string-literals)). Converting a slice or a link to an array to a raw
   pointer (`s as #char`) yields the address of its first element, so a *string literal* converted this way is a
-  valid C string. Other slices are not zero-terminated; passing them to functions that expect C strings is undefined behavior
-  unless a zero byte has been appended explicitly.
+  valid C string. Other slices are not zero-terminated; passing them to functions that expect C strings is undefined
+  behavior unless a zero byte has been appended explicitly.
 - Memory allocated by C must be released by C; memory allocated by `new` must not be passed to C's `free`.
 - A panic must not propagate into C code; since panics abort the program (no unwinding), this needs no precaution.
