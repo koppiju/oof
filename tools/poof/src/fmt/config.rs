@@ -196,13 +196,13 @@ mod tests {
         assert_eq!(parse_fmt("").unwrap(), Config::default());
         let c = parse_fmt("line-length = 100\nindent = 2\n").unwrap();
         assert_eq!((c.line_length, c.indent), (100, 2));
-        assert_eq!(names(&c), ["trailing-comma"]);
+        assert_eq!(names(&c), ["trailing-comma", "block-spacing", "f-string-spacing"]);
     }
 
     #[test]
     fn select_ignore_and_rule_options() {
         let c = parse_fmt("select = [\"all\"]\nignore = [\"trailing-comma\"]\n[rules.blank-lines]\ncount = 2\n").unwrap();
-        assert_eq!(names(&c), ["sort-uses", "blank-lines"]);
+        assert_eq!(names(&c), ["sort-uses", "blank-lines", "block-spacing", "f-string-spacing"]);
         assert_eq!(c.rules[1].options, [("count", OptionValue::Int(2))]);
         let c = parse_fmt("select = [\"sort-uses\"]\n[rules.sort-uses]\ngroups = true\n").unwrap();
         assert_eq!(names(&c), ["sort-uses"]);
@@ -216,7 +216,7 @@ mod tests {
             ("unknown key `line-lenght` in `[fmt]`", Some("did you mean `line-length`?")),
             ("invalid value `0` for `indent`", Some("write an integer from 1 to 16")),
             ("unknown rule `sort-use` in `select`", Some("did you mean `sort-uses`?")),
-            ("unknown rule `all` in `ignore`", Some("the rules are `trailing-comma`, `sort-uses` or `blank-lines`")),
+            ("unknown rule `all` in `ignore`", Some("the rules are `trailing-comma`, `sort-uses`, `blank-lines`, `block-spacing` or `f-string-spacing`")),
         ];
         let expected: Vec<_> = expected.iter().map(|(m, h)| (m.to_string(), h.map(str::to_string))).collect();
         assert_eq!(errs, expected);

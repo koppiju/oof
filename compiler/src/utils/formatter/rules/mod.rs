@@ -3,6 +3,8 @@
 //! (`[fmt.rules.<name>]`). Adding a rule means writing its `apply` function and adding a [`Rule`] to [`RULES`].
 
 mod blank_lines;
+mod block_spacing;
+mod f_string_spacing;
 mod sort_uses;
 mod trailing_comma;
 
@@ -57,7 +59,8 @@ pub struct Rule {
 }
 
 /// Every rule, in the order they apply within a phase.
-pub static RULES: [Rule; 3] = [trailing_comma::RULE, sort_uses::RULE, blank_lines::RULE];
+pub static RULES: [Rule; 5] =
+    [trailing_comma::RULE, sort_uses::RULE, blank_lines::RULE, block_spacing::RULE, f_string_spacing::RULE];
 
 /// The rule named `name`.
 pub fn rule(name: &str) -> Option<&'static Rule> {

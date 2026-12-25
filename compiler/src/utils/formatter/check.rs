@@ -1,9 +1,9 @@
 //! The self-check of the formatter ([`verify`]): the formatted text must lex into the tokens the formatter meant to
 //! print, must hold the tokens of the input up to the rewrites rules may make (trailing commas before a closing
-//! bracket, the order of top-level `use` statements), and must parse. A failure is a bug of the formatter; the
-//! file is then left alone.
+//! bracket, the order of top-level `use` statements, spaces in the holes of f-strings), and must parse. A failure is
+//! a bug of the formatter; the file is then left alone.
 
-use crate::passes::lexer::{Keyword, Punct, Token, TokenKind, lex};
+use crate::passes::lexer::{FPart, Keyword, Punct, Token, TokenKind, lex};
 use crate::passes::parser::parse_module;
 
 use super::doc::{Doc, is_closer, is_opener};
@@ -40,15 +40,15 @@ fn texts<'s>(src: &'s str, tokens: &[Token]) -> Vec<&'s str> {
     tokens.iter().map(|t| &src[t.loc.lo..t.loc.hi]).collect()
 }
 
-/// The tokens of `src` up to the rewrites of the rules: without commas right before `)` or `]`, and with the
-/// top-level `use` statements (each one string) sorted after the other tokens.
+/// The tokens of `src` up to the rewrites of the rules: without commas right before `)` or `]`, with the holes of
+/// f-strings as their tokens, and with the top-level `use` statements (each one string) sorted after the other tokens.
 fn canonical(src: &str, tokens: &[Token]) -> Vec<String> {
     let mut rest = Vec::new();
     let mut uses: Vec<String> = Vec::new();
     let mut depth = 0usize;
     let mut in_use = false;
     for (i, t) in tokens.iter().enumerate() {
-        let text = &src[t.loc.lo..t.loc.hi];
+        let text = token_key(src, t);
         let next = tokens.get(i + 1).map(|n| &n.kind);
         if matches!(t.kind, TokenKind::Punct(Punct::Comma))
             && matches!(next, Some(TokenKind::Punct(Punct::RParen | Punct::RBracket)))
@@ -68,15 +68,29 @@ fn canonical(src: &str, tokens: &[Token]) -> Vec<String> {
         }
         match uses.last_mut() {
             Some(statement) if in_use => {
-                statement.push_str(text);
+                statement.push_str(&text);
                 statement.push(' ');
             }
-            _ => rest.push(text.to_string()),
+            _ => rest.push(text),
         }
     }
     uses.sort();
     rest.extend(uses);
     rest
+}
+
+/// The text of the token `t` of `src`; for an f-string, its parts with the tokens and the format of each hole, which
+/// do not depend on the spaces in the hole.
+fn token_key(src: &str, t: &Token) -> String {
+    let TokenKind::FStr(parts) = &t.kind else { return src[t.loc.lo..t.loc.hi].to_string() };
+    let part = |p: &FPart| match p {
+        FPart::Text(text) => format!("{text:?}"),
+        FPart::Hole(hole) => {
+            let tokens: Vec<String> = hole.tokens.iter().map(|t| token_key(src, t)).collect();
+            format!("{tokens:?}{:?}", hole.spec)
+        }
+    };
+    format!("f{:?}", parts.iter().map(part).collect::<Vec<_>>())
 }
 
 /// Whether a `use` statement (`use ...` or `pub use ...`) starts at the token at `i`.

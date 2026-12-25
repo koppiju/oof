@@ -67,7 +67,8 @@ The number of spaces for each level, from 1 to 16. The default is 4.
 
 ### `select` {#select}
 
-The [optional rules](#optional-rules) to apply, or `["all"]`. The default is `["trailing-comma"]`.
+The [optional rules](#optional-rules) to apply, or `["all"]`. The default is
+`["trailing-comma", "block-spacing", "f-string-spacing"]`.
 
 ### `ignore` {#ignore}
 
@@ -78,7 +79,7 @@ Rules that are not applied even if `select` contains them: `select = ["all"]` wi
 ### `trailing-comma` {#trailing-comma}
 
 Puts a comma after the last item of a list if the closing bracket stands on a line of its own. Adding an item then changes only one
-line. This is the only rule that applies by default.
+line. This rule applies by default.
 
 ### `sort-uses` {#sort-uses}
 
@@ -89,3 +90,29 @@ library of the compiler, the dependencies and the modules of the project.
 
 Puts one blank line between functions, types and `impl` blocks. `count` in `[fmt.rules.blank-lines]` sets another number, from 0
 to 3. Items that take only one line can stand together.
+
+### `block-spacing` {#block-spacing}
+
+Puts a blank line between a block of several lines and the statement below it. This rule applies by default.
+
+```oof
+# use std.io
+# u8 main() {
+# xs := "17"
+# ys := "4"
+x := u32::parse(xs) catch {
+    io::eprintln(f"'{xs}' is not a number")
+    return 1
+}
+
+y := u32::parse(ys) catch 0
+# io::println(f"{x} {y}")
+# 0
+# }
+```
+
+### `f-string-spacing` {#f-string-spacing}
+
+Removes the spaces inside the braces of f-strings: `f"{ name } is { n + 1 }"` becomes `f"{name} is {n + 1}"`. This rule applies by
+default. With `spaces = true` in `[fmt.rules.f-string-spacing]`, it puts one space on each side instead; braces with a format, such
+as `{n:>6}`, then stay as they are.

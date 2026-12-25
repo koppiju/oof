@@ -205,7 +205,7 @@ fn leaves_expression_open(p: Punct) -> bool {
 }
 
 /// The tokens that continue the expression of the previous line at the start of a line.
-fn continues_line(p: Punct) -> bool {
+pub fn continues_line(p: Punct) -> bool {
     use Punct::*;
     matches!(p, Dot | QuestionDot | Arrow | QuestionArrow | AndAnd | OrOr | QuestionQuestion)
 }

@@ -25,7 +25,8 @@ fn every_rule_has_a_unique_name_and_valid_defaults() {
             assert!(fits, "the default of `{}` of `{}`", o.name, r.name);
         }
     }
-    assert_eq!(default_rules(), vec![RuleConfig::new(rule("trailing-comma").unwrap())]);
+    let defaults = ["trailing-comma", "block-spacing", "f-string-spacing"].map(|name| RuleConfig::new(rule(name).unwrap()));
+    assert_eq!(default_rules(), defaults);
 }
 
 #[test]
@@ -63,4 +64,63 @@ fn blank_lines_between_multi_line_items() {
     assert_eq!(fmt_rule(src, "blank-lines", &[]), one);
     let two = "use std.io\nuse std.fs\n\n\n@copy\nstruct P(u32 x)\n\n\nu8 f() {\n    0\n}\n\n\n// g\nu8 g() { 0 }\n\nu8 h() { 0 }\n";
     assert_eq!(fmt_rule(src, "blank-lines", &[("count", OptionValue::Int(2))]), two);
+}
+
+/// The owner's example (2026-12-23): two assignments whose `catch` blocks span several lines.
+#[test]
+fn block_spacing_after_multi_line_blocks() {
+    let src = "u8 f() {\n    x := g() catch {\n        return 1\n    }\n    y := g() catch {\n        return 1\n    }\n    // both\n    h(x, y)\n    if x > y {\n        h(y, x)\n    }\n    while x < y {\n        h(x, x)\n    };\n    0\n}\n";
+    let expected = "u8 f() {\n    x := g() catch {\n        return 1\n    }\n\n    y := g() catch {\n        return 1\n    }\n\n    // both\n    h(x, y)\n    if x > y {\n        h(y, x)\n    }\n\n    while x < y {\n        h(x, x)\n    };\n\n    0\n}\n";
+    assert_eq!(fmt_rule(src, "block-spacing", &[]), expected);
+}
+
+/// Single-line blocks, the end of a block, `else` branches, match arms and lists stay together.
+#[test]
+fn block_spacing_leaves_everything_else() {
+    let src = "u8 f(E e) {\n    if a { b() }\n    c()\n    if a {\n        b()\n    }\n    else {\n        c()\n    }\n\n    match e {\n        E::A => {\n            b()\n        },\n        E::B => c(),\n    }\n}\n";
+    assert_eq!(fmt_rule(src, "block-spacing", &[]), src);
+}
+
+/// Without spaces or with one, whichever way the f-string was written; also in blocks and f-strings inside of braces.
+/// `{ {n} }` keeps a space, because `{{` is a plain brace.
+#[test]
+fn f_string_spacing_is_uniform() {
+    let src = r#"u8 f() {
+    p(f"'{ys}' {  a + b} {{x}} {{{ x}}}")
+    p(f"{if a { "{" } else { f"<{ n}>" }}|{ g("}")}")
+    p(f"{ {n} }")
+    0
+}
+"#;
+    let without = r#"u8 f() {
+    p(f"'{ys}' {a + b} {{x}} {{{x}}}")
+    p(f"{if a { "{" } else { f"<{n}>" }}|{g("}")}")
+    p(f"{ {n}}")
+    0
+}
+"#;
+    let with = r#"u8 f() {
+    p(f"'{ ys }' { a + b } {{x}} {{{ x }}}")
+    p(f"{ if a { "{" } else { f"<{ n }>" } }|{ g("}") }")
+    p(f"{ {n} }")
+    0
+}
+"#;
+    for (spaces, expected) in [(false, without), (true, with)] {
+        let rule = RuleConfig { name: "f-string-spacing", options: vec![("spaces", OptionValue::Bool(spaces))] };
+        // wide enough to keep the lines
+        let config = Config { rules: vec![rule], ..Config::default() };
+        for text in [src, without, with] {
+            assert_eq!(format(text, &config).unwrap(), expected);
+        }
+    }
+}
+
+/// Nothing may follow a format, so `spaces` keeps braces with a format; f-strings inside them are changed.
+#[test]
+fn f_string_spacing_of_formats() {
+    let src = "u8 f() {\n    p(f\"{n:>6}{ n :x}{f\"{n}\":>6}\")\n    0\n}\n";
+    assert_eq!(fmt_rule(src, "f-string-spacing", &[]), src.replace("{ n :x}", "{n:x}"));
+    let spaced = fmt_rule(src, "f-string-spacing", &[("spaces", OptionValue::Bool(true))]);
+    assert_eq!(spaced, src.replace("{n}", "{ n }"));
 }
