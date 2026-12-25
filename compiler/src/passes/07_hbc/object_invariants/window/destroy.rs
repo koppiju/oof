@@ -424,7 +424,14 @@ impl<'r> Exec<'_, 'r> {
                 }
             };
             let all_known = targets().all(|q| forwards.iter().all(|n| known(q, *n)));
-            return if !group.open && all_known { Ok(None) } else { Err(None) };
+            return if !self.hides(group, r) && all_known { Ok(None) } else { Err(None) };
+        }
+        let linked_in = inv.set.iter().chain(&assumed).find_map(|c| match *c {
+            Candidate::OwnedIn { link, index } if link == class => Some(index),
+            _ => None,
+        });
+        if let Some(index) = linked_in {
+            return self.bounded_in_index(class, index, r, group, &outside).map(|()| None);
         }
         if holds(&Candidate::Owned(class)) {
             let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
@@ -586,6 +593,62 @@ impl<'r> Exec<'_, 'r> {
         let obj = &st.objs[top];
         let in_variable = obj.home.is_some_and(|l| st.locals.get(&l) == Some(&V::Agg(top)));
         (obj.kind == Kind::New && !obj.escaped) || (obj.rooted && !obj.moved) || in_variable
+    }
+
+    /// The `OwnedIn` route of [`Self::bounded`]: the links of `class`, a link field of the holder of the owning index
+    /// `index`, point to no member of the group. Such a link points into the index of its own holder, and an owner
+    /// has one holder, so the only link of the class into a member that was in an index at the start is that of the
+    /// holder whose index held it, which must be named and known to point elsewhere; a new member was in no index at
+    /// the start, and only the links written in this window (all known: [`Self::bounded`]) may point to it. A group
+    /// that may have members the state does not name, or members of another struct that may store the target
+    /// inline, is not followed.
+    fn bounded_in_index(
+        &self,
+        class: FieldRef,
+        index: FieldRef,
+        r: TyId,
+        group: &Group,
+        outside: &[Sym],
+    ) -> Result<(), Option<String>> {
+        let st = &self.st;
+        let Some(k) = self.w.inv.indexes.of_field(index) else { return Err(None) };
+        let inline_target = |m: &Sym| st.objs[*m].ty != r && self.w.rel.inline_in(r, st.objs[*m].ty);
+        if self.hides(group, r) || group.members.iter().any(inline_target) {
+            return Err(None);
+        }
+        let elsewhere = |y: Sym| match st.val(y, class.field) {
+            Some(V::None) => true,
+            Some(V::Ptr(p)) => !group.members.contains(&p),
+            _ => {
+                self.want(Slot::Field(y, class.field));
+                false
+            }
+        };
+        // (the named holders whose index held the member at the start)
+        let held_by = |q: Sym| {
+            outside.iter().copied().filter(move |x| {
+                let taken = st.ix_of(*x, k).is_some_and(|i| st.ixs[i].removed.iter().any(|(_, e)| *e == q));
+                taken || self.w.members_at_start(st, *x, index).contains(&q)
+            })
+        };
+        for q in group.members.iter().copied().filter(|q| st.objs[*q].ty == r && st.objs[*q].kind != Kind::New) {
+            let mut holders = held_by(q).peekable();
+            if holders.peek().is_none() || !holders.all(elsewhere) {
+                return Err(None);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the group may have members of struct type `r` that the path has not named. Those are owned by named
+    /// members (or stored inline in what they own): there are none if no member type owns `r` objects that way.
+    fn hides(&self, group: &Group, r: TyId) -> bool {
+        let rel = self.w.rel;
+        let owns_r = |m: &Sym| {
+            let below = rel.heap_roots_of_value(self.st.objs[*m].ty);
+            below.all || below.set.iter().any(|u| *u == r || rel.inline_in(r, *u))
+        };
+        group.open && group.members.iter().any(owns_r)
     }
 
     /// The `Up` route of [`Self::bounded`]: a link of the class into a member is that of an object the member

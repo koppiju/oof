@@ -282,9 +282,10 @@ impl Candidate {
             | Candidate::Up(back)
             | Candidate::Detached(back)
             | Candidate::OwnedOrFree(back)
-            | Candidate::Beside { link: back, slots: Slots::Owner, .. } => back == class,
-            // (no destruction route follows these yet)
-            Candidate::Beside { slots: Slots::Index, .. } | Candidate::OwnedIn { .. } => false,
+            | Candidate::Beside { link: back, slots: Slots::Owner, .. }
+            | Candidate::OwnedIn { link: back, .. } => back == class,
+            // (no destruction route follows it yet)
+            Candidate::Beside { slots: Slots::Index, .. } => false,
             _ => false,
         }
     }

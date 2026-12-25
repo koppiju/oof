@@ -90,14 +90,18 @@ fn a_replacement_in_place_ends_the_absence_of_its_key() {
 }
 
 /// Popping an entry, or replacing one in its place, destroys it: the check stays while a link may still point to
-/// it (`recent`), and the index is followed through both.
+/// it (`recent`), and the index is followed through both. Once `recent` is cleared, no link can point to it: a link
+/// of `recent` points into the buckets of its own store.
 #[test]
 fn removing_an_entry_that_may_be_linked_keeps_the_check() {
-    let pop = "u0 mut.drop_last(i64 key) {\nb := this.bucket_of(key)\nlast := this.buckets[b].pop()?!\nthis.recent = none\nlast.value = 0\n}";
+    let pop = |clear: &str| format!("u0 mut.drop_last(i64 key) {{\nb := this.bucket_of(key)\nlast := this.buckets[b].pop()?!\n{clear}last.value = 0\n}}");
     let remember = "u0 mut.remember(i64 key) { this.recent = this.find(key) }";
-    let o = run(&store(&format!("{pop}\n{remember}"), "s.remember(9)\ns.drop_last(1)"));
+    let o = run(&store(&format!("{}\n{remember}", pop("")), "s.remember(9)\ns.drop_last(1)"));
     let lifetime = o.verdicts("drop_last", RtKind::LifetimeCheck);
     assert!(lifetime.iter().any(|v| matches!(v, Verdict::Residual(_))), "{lifetime:?}");
+    let o = run(&store(&format!("{}\n{remember}", pop("this.recent = none\n")), "s.remember(9)\ns.drop_last(1)"));
+    let lifetime = o.verdicts("drop_last", RtKind::LifetimeCheck);
+    assert!(!lifetime.is_empty() && !lifetime.iter().any(|v| matches!(v, Verdict::Residual(_))), "{lifetime:?}");
     let replace = "u0 mut.renew(i64 key) {\nb := this.bucket_of(key)\nif this.buckets[b].len > 0 { this.buckets[b][0] = new Entry(key, 0, none) }\n}";
     let o = run(&store(&format!("{replace}\n{remember}"), "s.remember(1)\ns.renew(1)"));
     let lifetime = o.verdicts("renew", RtKind::LifetimeCheck);
@@ -366,4 +370,12 @@ fn an_lru_cache_keeps_its_links_in_its_buckets() {
     ] {
         assert!(p.iter().any(|c| c == inv), "{inv}: {p:#?}");
     }
+}
+
+/// Those links bound the links into the evicted entry: once it is unlinked, its destruction needs no check.
+#[test]
+fn an_lru_cache_evicts_without_checks() {
+    let o = run(LRU);
+    let lifetime = o.verdicts("evict", RtKind::LifetimeCheck);
+    assert!(!lifetime.is_empty() && !lifetime.iter().any(|v| matches!(v, Verdict::Residual(_))), "{lifetime:?}");
 }

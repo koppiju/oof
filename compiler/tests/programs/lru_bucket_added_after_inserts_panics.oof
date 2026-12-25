@@ -1,0 +1,104 @@
+//@ panic: in Cache::evict failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (LRU): a bucket is added after entries were stored, so the bucket of a key changes: the eviction searches
+// the wrong bucket, destroys another entry while it is linked, and its check panics.
+use std.io
+
+struct Val(i64 x)
+struct Entry(i64 key, ?&mut Entry newer, ?&mut Entry older, *mut Val val)
+
+struct Cache([[*mut Entry]] buckets, ?&mut Entry newest, ?&mut Entry oldest)
+
+impl Cache {
+    Cache create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..4 { b.push(new [*mut Entry]) }
+        Cache(b, none, none)
+    }
+
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+
+    u0 mut.unlink(&mut Entry e) {
+        if some(o) = e.older { o.newer = e.newer } else { this.oldest = e.newer }
+        if some(n) = e.newer { n.older = e.older } else { this.newest = e.older }
+        e.newer = none
+        e.older = none
+    }
+
+    u0 mut.link_front(&mut Entry e) {
+        e.older = this.newest
+        e.newer = none
+        if some(n) = this.newest { n.newer = some(e) } else { this.oldest = some(e) }
+        this.newest = some(e)
+    }
+
+    u0 mut.evict() {
+        mut i64 key = 0
+        {
+            &mut Entry e = this.oldest?!
+            key = e.key
+            this.unlink(e)
+        }
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len {
+            this.buckets[b][i] = last
+        }
+    }
+
+    u0 mut.put(i64 key) {
+        if some(e) = this.find(key) {
+            this.unlink(e)
+            this.link_front(e)
+            return
+        }
+        entry := new Entry(key, none, none, new Val(key))
+        this.link_front(&mut *entry)
+        b := this.bucket_of(key)
+        this.buckets[b].push(entry)
+    }
+
+    ?i64 mut.get(i64 key) {
+        if some(e) = this.find(key) {
+            this.unlink(e)
+            this.link_front(e)
+            return some(e.val.x)
+        }
+        none
+    }
+
+    u0 .dump() {
+        mut n := 0
+        mut ?&Entry cur = this.newest
+        while n < 12 {
+            if some(e) = cur { io::print(f" {e.key}"); cur = e.older } else { break }
+            n += 1
+        }
+        io::println(" .")
+    }
+    u0 mut.grow() { this.buckets.push(new [*mut Entry]) }
+}
+
+u8 main() {
+    mut c := Cache::create()
+    c.put(4)
+    c.put(9)
+    c.grow()
+    c.put(4)
+    c.dump()
+    c.evict()
+    c.dump()
+    c.evict()
+    c.dump()
+    io::println("done")
+    0
+}
