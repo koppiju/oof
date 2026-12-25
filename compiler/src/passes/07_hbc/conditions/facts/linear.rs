@@ -48,7 +48,8 @@ pub(crate) type Terms = Vec<(Val, i128)>;
 /// The equation `terms + k == 0` in its one representation (constant terms folded into `k`, the terms of a value
 /// added up, without zero coefficients, divided by the common divisor of the coefficients if it divides `k`, in
 /// order with the first coefficient positive); none if no term remains or more than [`MAX_TERMS`] do, or if a
-/// coefficient overflows.
+/// coefficient overflows. No coefficient and no constant of an equation is the smallest `i128`, so that each can be
+/// negated (the bounds of exact results reach the ends of `i128`, [`super::super::computed`]).
 pub(crate) fn equation(terms: Terms, k: i128, checked: bool) -> Option<Fact> {
     let mut k = k;
     let mut sum: BTreeMap<Val, i128> = BTreeMap::new();
@@ -63,6 +64,9 @@ pub(crate) fn equation(terms: Terms, k: i128, checked: bool) -> Option<Fact> {
     }
     let mut terms: Terms = sum.into_iter().filter(|(_, c)| *c != 0).collect();
     if terms.is_empty() || terms.len() > MAX_TERMS {
+        return None;
+    }
+    if k == i128::MIN || terms.iter().any(|(_, c)| *c == i128::MIN) {
         return None;
     }
     let g = terms.iter().fold(0, |g, (_, c)| gcd(g, c.unsigned_abs()));
@@ -123,8 +127,10 @@ fn equalities(about: &[Fact], v: &Val) -> Vec<Fact> {
                 let z = if a == v { b } else { a };
                 equation(vec![(v.clone(), 1), (z.clone(), -1)], 0, true)
             }
-            Fact::Le { a, b, k, strict: false } if a == v && b != v && le(b, v, -k) => {
-                equation(vec![(v.clone(), 1), (b.clone(), -1)], -k, true)
+            Fact::Le { a, b, k, strict: false } if a == v && b != v => {
+                // (an offset of an order may be the smallest `i128`, which has no negation)
+                let back = k.checked_neg().filter(|back| le(b, v, *back))?;
+                equation(vec![(v.clone(), 1), (b.clone(), -1)], back, true)
             }
             _ => None,
         })
@@ -269,6 +275,21 @@ mod tests {
         assert_eq!(a, Some(Fact::Lin { terms: vec![(at(1), 1), (at(2), -1)], k: 3, checked: true }));
         // the terms cancel: nothing is said
         assert_eq!(equation(vec![(at(1), 1), (at(1), -1)], 0, true), None);
+    }
+
+    /// Every number of an equation can be negated: the smallest `i128` is none of them, neither given nor folded
+    /// from a constant term, and an exact difference with it as offset is no equation.
+    #[test]
+    fn no_number_of_an_equation_is_the_smallest_one() {
+        assert_eq!(equation(vec![(at(1), 1), (at(2), -1)], i128::MIN, true), None);
+        assert_eq!(equation(vec![(at(1), i128::MIN), (at(2), 1)], 0, true), None);
+        assert_eq!(equation(vec![(at(1), 1), (Val::Int(i128::MIN), 1)], 0, true), None);
+        assert_eq!(equation(vec![(at(1), 1), (Val::Int(i128::MAX), 1)], 1, true), None, "the constants add up past the end");
+        let least = equation(vec![(at(1), -1), (at(2), 1)], i128::MAX, true);
+        assert_eq!(least, Some(Fact::Lin { terms: vec![(at(1), 1), (at(2), -1)], k: -i128::MAX, checked: true }));
+        let le = |a: Val, b: Val, k| Fact::Le { a, b, k, strict: false };
+        let about = [le(at(1), at(2), i128::MIN), le(at(2), at(1), i128::MIN)];
+        assert_eq!(equalities(&about, &at(1)), Vec::new());
     }
 
     #[test]

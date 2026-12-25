@@ -1579,8 +1579,13 @@ fn shifted(about: Vec<Fact>, v: &Val, k: i128) -> Vec<Fact> {
     let mut out = Vec::new();
     for f in about {
         match f {
-            Fact::Le { a, b, k: w, strict } if a == *v && b != *v => out.push(Fact::Le { a, b, k: w + k, strict }),
-            Fact::Le { a, b, k: w, strict } if b == *v && a != *v => out.push(Fact::Le { a, b, k: w - k, strict }),
+            // (an offset that leaves `i128` is no fact)
+            Fact::Le { a, b, k: w, strict } if a == *v && b != *v => {
+                out.extend(w.checked_add(k).map(|k| Fact::Le { a, b, k, strict }));
+            }
+            Fact::Le { a, b, k: w, strict } if b == *v && a != *v => {
+                out.extend(w.checked_sub(k).map(|k| Fact::Le { a, b, k, strict }));
+            }
             Fact::Same(a, b) if a == *v || b == *v => out.extend(offset(v.clone(), if a == *v { b } else { a }, k)),
             _ => {}
         }
@@ -1612,5 +1617,5 @@ fn constant_of(s: &State, v: &Val) -> Option<i128> {
 
 /// Whether the fact says that `v` is at least 1 (`c <= v + k` with `c - k >= 1`).
 fn at_least_one(f: &Fact, v: &Val) -> bool {
-    matches!(f, Fact::Le { a: Val::Int(c), b, k, strict: false } if b == v && c - k >= 1)
+    matches!(f, Fact::Le { a: Val::Int(c), b, k, strict: false } if b == v && c.checked_sub(*k).is_some_and(|least| least >= 1))
 }

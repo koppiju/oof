@@ -27,11 +27,12 @@ pub(super) struct Affine {
 }
 
 impl Affine {
-    fn new(val: Val, offset: i128) -> Affine {
-        match val {
-            Val::Int(c) => Affine { val: Val::Int(c + offset), offset: 0 },
+    /// `val + offset`; `None` if it is a constant that does not fit `i128`.
+    fn new(val: Val, offset: i128) -> Option<Affine> {
+        Some(match val {
+            Val::Int(c) => Affine { val: Val::Int(c.checked_add(offset)?), offset: 0 },
             val => Affine { val, offset },
-        }
+        })
     }
 
     fn constant(&self) -> Option<i128> {
@@ -59,18 +60,18 @@ pub(super) fn resolve(cx: &Facts, s: &State, known: &Known, t: &Term<Place>) -> 
     let Term::Arith { op, lhs, rhs, ty } = t else {
         // a value that is the same as a constant is the constant (an argument `2` stored into a temporary)
         let v = query_val(cx, s, t)?;
-        return Some(Affine::new(known.constant(&v).map_or(v, Val::Int), 0));
+        return Affine::new(known.constant(&v).map_or(v, Val::Int), 0);
     };
     let (a, b) = (resolve(cx, s, known, lhs)?, resolve(cx, s, known, rhs)?);
     let TyKind::Int(it) = cx.rel.kind(*ty) else { return None };
     let (lo, hi) = it.range();
     if let (Some(x), Some(y)) = (a.constant(), b.constant()) {
-        return op.apply(x, y).filter(|v| (lo..=hi).contains(v)).map(|v| Affine::new(Val::Int(v), 0));
+        return op.apply(x, y).filter(|v| (lo..=hi).contains(v)).and_then(|v| Affine::new(Val::Int(v), 0));
     }
     let shifted = match (op, a.constant(), b.constant()) {
-        (ArithOp::Add, _, Some(c)) => Some(Affine::new(a.val.clone(), a.offset + c)),
-        (ArithOp::Add, Some(c), _) => Some(Affine::new(b.val.clone(), b.offset + c)),
-        (ArithOp::Sub, _, Some(c)) => Some(Affine::new(a.val.clone(), a.offset - c)),
+        (ArithOp::Add, _, Some(c)) => Affine::new(a.val.clone(), a.offset.checked_add(c)?),
+        (ArithOp::Add, Some(c), _) => Affine::new(b.val.clone(), b.offset.checked_add(c)?),
+        (ArithOp::Sub, _, Some(c)) => Affine::new(a.val.clone(), a.offset.checked_sub(c)?),
         _ => None,
     };
     if let Some(x) = shifted.filter(|x| within(known, x, lo, hi)) {
@@ -89,12 +90,14 @@ fn by_equation(s: &State, known: &Known, op: ArithOp, (a, b): (&Affine, &Affine)
         _ => return None,
     };
     let (d, k) = linear::sum_value(s, known, &a.val, &b.val, sign)?;
-    Some(Affine::new(d, k + a.offset + sign * b.offset))
+    let offset = k.checked_add(a.offset)?.checked_add(sign.checked_mul(b.offset)?)?;
+    Affine::new(d, offset)
 }
 
 /// Whether `x` lies in `lo ..= hi`.
 fn within(known: &Known, x: &Affine, lo: i128, hi: i128) -> bool {
-    let holds = |op, bound: i128| known.compare_offset(op, &x.val, &Val::Int(bound), -x.offset, false) == Truth::Holds;
+    let Some(back) = x.offset.checked_neg() else { return false };
+    let holds = |op, bound: i128| known.compare_offset(op, &x.val, &Val::Int(bound), back, false) == Truth::Holds;
     holds(CmpOp::Le, hi) && holds(CmpOp::Ge, lo)
 }
 
@@ -108,7 +111,7 @@ fn computed_before(cx: &Facts, s: &State, known: &Known, op: ArithOp, (a, b): (&
         Fact::Op { d, op: o, a: x, b: y, .. }
             if *o == op && of_type(d) && ((same(x, a) && same(y, b)) || (op.commutative() && same(x, b) && same(y, a))) =>
         {
-            Some(Affine::new(d.clone(), 0))
+            Affine::new(d.clone(), 0)
         }
         _ => None,
     });
@@ -131,7 +134,7 @@ fn undone(cx: &Facts, s: &State, known: &Known, same: &dyn Fn(&Val, &Affine) -> 
             (ArithOp::Sub, ArithOp::Add) if same(d, a) && same(x, b) => y,
             _ => return None,
         };
-        Some(Affine::new(value.clone(), 0)).filter(|v| within(known, v, lo, hi))
+        Affine::new(value.clone(), 0).filter(|v| within(known, v, lo, hi))
     })
 }
 
@@ -163,13 +166,13 @@ pub(super) fn defined_arithmetic_facts(cx: &Facts, s: &State, c: &CondExpr<Place
 
 /// The side `t` of a comparison whose arithmetic is defined (see [`defined_arithmetic_facts`]).
 fn side(cx: &Facts, s: &State, t: &Term<Place>) -> Option<Side> {
-    let Term::Arith { op, lhs, rhs, .. } = t else { return Some(Side::Affine(Affine::new(term_val(cx, s, t)?, 0))) };
+    let Term::Arith { op, lhs, rhs, .. } = t else { return Some(Side::Affine(Affine::new(term_val(cx, s, t)?, 0)?)) };
     let operand = |t| match side(cx, s, t)? {
         Side::Affine(x) => Some(x),
         Side::Op(..) => None,
     };
     let (a, b) = (operand(lhs)?, operand(rhs)?);
-    let affine = |val: &Val, offset: Option<i128>| Some(Side::Affine(Affine::new(val.clone(), offset?)));
+    let affine = |val: &Val, offset: Option<i128>| Some(Side::Affine(Affine::new(val.clone(), offset?)?));
     match (op, a.constant(), b.constant()) {
         (_, Some(x), Some(y)) => affine(&Val::Int(op.apply(x, y)?), Some(0)),
         (ArithOp::Add, _, Some(c)) => affine(&a.val, a.offset.checked_add(c)),
@@ -189,15 +192,18 @@ fn affine_relation(op: CmpOp, x: Affine, y: Affine) -> Vec<Fact> {
         (a, Val::Int(c)) => c.checked_add(k).map_or_else(Vec::new, |c| relation(op, a, Val::Int(c), false)),
         (Val::Int(c), b) => c.checked_sub(k).map_or_else(Vec::new, |c| relation(op, Val::Int(c), b, false)),
         (a, b) => {
-            let le = |a: &Val, b: &Val, k: i128| Fact::Le { a: a.clone(), b: b.clone(), k, strict: false };
-            match op {
-                CmpOp::Eq => vec![le(&a, &b, k), le(&b, &a, -k)],
-                CmpOp::Le => vec![le(&a, &b, k)],
-                CmpOp::Lt => vec![le(&a, &b, k - 1)],
-                CmpOp::Ge => vec![le(&b, &a, -k)],
-                CmpOp::Gt => vec![le(&b, &a, -k - 1)],
+            // (an offset that does not fit `i128` gives no fact)
+            let le = |a: &Val, b: &Val, k: Option<i128>| Some(Fact::Le { a: a.clone(), b: b.clone(), k: k?, strict: false });
+            let back = k.checked_neg();
+            let facts = match op {
+                CmpOp::Eq => vec![le(&a, &b, Some(k)), le(&b, &a, back)],
+                CmpOp::Le => vec![le(&a, &b, Some(k))],
+                CmpOp::Lt => vec![le(&a, &b, k.checked_sub(1))],
+                CmpOp::Ge => vec![le(&b, &a, back)],
+                CmpOp::Gt => vec![le(&b, &a, back.and_then(|k| k.checked_sub(1)))],
                 CmpOp::Ne => Vec::new(),
-            }
+            };
+            facts.into_iter().flatten().collect()
         }
     }
 }

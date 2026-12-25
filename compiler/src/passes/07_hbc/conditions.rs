@@ -652,7 +652,8 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: &[Place]) -> Trut
                 return Truth::Unknown;
             };
             // `a + i op b + j` is `a op b + (j - i)`
-            k.compare_offset(*op, &va.val, &vb.val, vb.offset - va.offset, is_float(cx, a))
+            let Some(offset) = vb.offset.checked_sub(va.offset) else { return Truth::Unknown };
+            k.compare_offset(*op, &va.val, &vb.val, offset, is_float(cx, a))
         }
         CondExpr::Test(t) => {
             let Some(v) = query_val(cx, s, t) else { return Truth::Unknown };
