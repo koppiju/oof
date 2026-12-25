@@ -1,0 +1,17 @@
+//@ panic: access conflicts with a held view
+// The arm matches the whole value of the `lock` block, and the block writes the part that holds the matched variant.
+struct Inventory([u32] items)
+
+u8 main() {
+    sync (?Inventory, u32) shared = (Inventory([1, 2, 3]), 4)
+    lock shared as mut s {
+        match &mut s {
+            (some(inventory), _) => {
+                s.0 = none
+                inventory.items.push(2)
+            }
+            _ => {}
+        }
+    }
+    0
+}

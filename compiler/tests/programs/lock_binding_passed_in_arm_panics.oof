@@ -1,0 +1,16 @@
+//@ panic: access conflicts with a held view
+// The write is made by a function that gets a link to the binding of the `lock` block.
+struct Inventory([u32] items)
+
+u0 clear(&mut ?Inventory slot) { *slot = none }
+
+u8 main() {
+    sync ?Inventory shared = Inventory([1, 2, 3])
+    lock shared as mut s {
+        if some(inventory) = &mut s {
+            clear(&mut s)
+            inventory.items.push(2)
+        }
+    }
+    0
+}

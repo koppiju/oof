@@ -176,7 +176,9 @@ itself, or one of the functions that called it. The compiler decides this as fol
 - **Elements of growable arrays** lie in the buffer of the array, which has views of its own.
 - **Global variables.** An immutable global is never checked. A `@tls` global is checked if a view of it can be held
   somewhere in the program.
-- **`sync` storage** is never checked: it is only reached under its lock.
+- **`sync` storage** is only reached under its lock, so other threads need no check. The block itself can still
+  conflict with an arm inside of it: while an arm of `if some(x) = &mut v.slot` runs, writing `v.slot` or all of `v`
+  through the bound name `v` is checked. Writing another field of `v` is not.
 - **Tasks** run under the views that are held where they are started, like a called function.
 - **Unknown callers.** A function that is called through a function pointer the compiler cannot resolve, and a
   destructor, may run under any view of the program.

@@ -1,0 +1,15 @@
+//@ panic: access conflicts with a held view
+// The arm matches through a link to the binding of the `lock` block, and the block writes through the binding.
+struct Inventory([u32] items)
+
+u8 main() {
+    sync ?Inventory shared = Inventory([1, 2, 3])
+    lock shared as mut s {
+        link := &mut s
+        if some(inventory) = &mut *link {
+            s = none
+            inventory.items.push(2)
+        }
+    }
+    0
+}

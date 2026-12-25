@@ -92,9 +92,9 @@ pub(crate) use self::receiver_unpacking::unpacked_linked_receivers;
 ///
 /// Shared-mutable storage contributes no type: a `lock` block on it acquires its lock instead of registering a
 /// view, and every access to it holds that lock — it is reached only through the binding of a block, and no link
-/// derived from the binding outlives the block (`hbc::lock_links`, an error in every mode). An access check could
-/// only find the lock held by its own thread, so an access whose root type is only ever locked as shared-mutable
-/// storage gets none.
+/// derived from the binding outlives the block (`hbc::lock_links`, an error in every mode). So an access whose root
+/// type is only ever locked as shared-mutable storage gets no access check, except for the view of an arm that matches
+/// a part of the storage inside of the block ([`Self::matched`]).
 #[derive(Debug, Default)]
 pub(crate) struct HeldTypes {
     /// the types the storage roots of the targets of `lock` blocks that register a view ([`registers_view`]) may

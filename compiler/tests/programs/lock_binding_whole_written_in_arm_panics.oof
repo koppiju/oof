@@ -1,0 +1,15 @@
+//@ panic: access conflicts with a held view
+// The arm matches a field of the binding of the `lock` block, and the block writes the whole value.
+struct Inventory([u32] items)
+struct Player(?Inventory inventory, u32 gold)
+
+u8 main() {
+    sync Player shared = Player(Inventory([1, 2, 3]), 4)
+    lock shared as mut s {
+        if some(inventory) = &mut s.inventory {
+            s = Player(none, 0)
+            inventory.items.push(2)
+        }
+    }
+    0
+}

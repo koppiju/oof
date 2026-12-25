@@ -1,0 +1,17 @@
+//@ panic: access conflicts with a held view
+// The arm matches the binding of a `lock` block on `sync` storage. The lock keeps other tasks away, but not the block
+// itself: a write through the binding would take the payload away that `inventory` names.
+use std.io
+
+struct Inventory([u32] items)
+
+u8 main() {
+    sync ?Inventory shared = Inventory([1, 2, 3])
+    lock shared as mut s {
+        if some(inventory) = &s {
+            s = none
+            io::println(f"{inventory.items[0]}")
+        }
+    }
+    0
+}

@@ -1,0 +1,18 @@
+//@ panic: access conflicts with a held view
+// The storage is locked in a function that gets a link to it.
+struct Inventory([u32] items)
+
+u0 change(&mut sync ?Inventory shared) {
+    lock *shared as mut s {
+        if some(inventory) = &mut s {
+            s = none
+            inventory.items.push(2)
+        }
+    }
+}
+
+u8 main() {
+    sync ?Inventory shared = Inventory([1, 2, 3])
+    change(&mut shared)
+    0
+}
