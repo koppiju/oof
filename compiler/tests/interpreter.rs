@@ -667,6 +667,18 @@ fn the_test_of_unlinked_reads_a_count_that_fell_below_zero() {
     assert!(why.contains("tested.oof:14:"), "{why}");
 }
 
+/// The test of `unlinked(g)` of a global asks only about what the global owns, whatever the instrumentation: links to
+/// the global itself do not count.
+#[test]
+fn unlinked_of_a_global_ignores_links_to_the_global() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs/memory_predicate_unlinked_global.oof");
+    for hbc in [HbcMode::Full, HbcMode::Optimized] {
+        let checked = check(&path, &Dependencies::default(), &DiskSources, Options { hbc, ..Options::default() }).expect("compiles");
+        let result = interpreter::run(&checked, &Config::default(), &mut Captured::default()).result;
+        assert_eq!(result, Ok(0), "{hbc:?}");
+    }
+}
+
 #[test]
 fn a_count_below_zero_that_no_check_reads_is_only_noted() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

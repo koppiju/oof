@@ -486,6 +486,13 @@ impl Place {
         matches!(self.projection.last(), None | Some(Projection::Deref))
     }
 
+    /// Whether destroying the value at the place would also end the storage root it lies in, so that `unlinked` asks
+    /// about links to the place itself: a whole root ([`Self::is_whole_root`]), except the storage of a global, which
+    /// stays when its value is destroyed.
+    pub fn ends_with_its_value(&self) -> bool {
+        self.is_whole_root() && (self.global.is_none() || !self.projection.is_empty())
+    }
+
     /// The local if the place is a whole local (no projection, not a global).
     pub fn whole_local(&self) -> Option<Local> {
         (self.global.is_none() && self.projection.is_empty()).then_some(self.local)

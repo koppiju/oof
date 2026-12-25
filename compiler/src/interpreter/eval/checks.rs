@@ -134,11 +134,11 @@ impl<'a> Machine<'a> {
     }
 
     /// The lifetime check of destroying the value at `place` without destroying it (`c_parts`'s `check_unlinked`):
-    /// the root containing `place` if it is a whole root (up to `path` links allowed), then the heap roots its value
-    /// owns.
+    /// the root containing `place` if it ends with the value (up to `path` links allowed), then the heap roots the
+    /// value owns.
     fn check_unlinked(&mut self, place: &Place, path: i64, site: InstrId) -> Run<()> {
         let p = self.place(place)?;
-        if place.is_whole_root() {
+        if place.ends_with_its_value() {
             let at = self.storage_address(p)?;
             self.check_root_linked_at_most(self.roots.root_at(at), path, site)?;
         }

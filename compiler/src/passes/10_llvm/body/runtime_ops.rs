@@ -241,9 +241,8 @@ impl Ll<'_, '_> {
     fn check_unlinked(&mut self, f: &mut FnLl, place: &Place, site: &Value, path: u64) -> Gen<()> {
         let p = self.place(f, place)?;
         let Some(ty) = p.sized() else { return Ok(()) };
-        // the root before its parts (see `Phase::Check`); the storage of a global is never freed with its value
-        let whole_global = place.global.is_some() && place.projection.is_empty();
-        if !p.root.is_null() && place.is_whole_root() && !whole_global {
+        // the root before its parts (see `Phase::Check`)
+        if !p.root.is_null() && place.ends_with_its_value() {
             let sfx = self.cx.atomic_suffix(ty);
             let root = self.root_value(&mut f.b, &p.root);
             match path {
