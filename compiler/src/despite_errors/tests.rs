@@ -237,23 +237,31 @@ fn test_programs() -> Vec<(String, String)> {
     out
 }
 
+/// The FNV-1a hash of a name, written out so that it is the same in every version of the standard library.
+fn fnv1a(name: &str) -> usize {
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    hash as usize
+}
+
 /// Breaks one function of a test program after the other in every way of [`BREAKS`]: what is said about the program
 /// then is also said about the intact one. Every program of the sample (`OOF_DESPITE_ERRORS=k/n`: the programs whose
-/// number is `k` modulo `n`) is broken at one place chosen by its number.
+/// name has the hash `k` modulo `n`) is broken at places chosen by the hash too, so that a new program changes
+/// nothing for the others.
 #[test]
 fn nothing_shows_that_the_intact_program_does_not_have() {
     let sample = std::env::var("OOF_DESPITE_ERRORS").unwrap_or("7/40".to_string());
     let (k, n) = sample.split_once('/').expect("k/n");
     let (k, n): (usize, usize) = (k.parse().unwrap(), n.parse().unwrap());
     let (mut wrong, mut expected, mut shown) = (Vec::new(), 0, 0);
-    for (i, (name, source)) in test_programs().into_iter().enumerate().filter(|(i, _)| i % n == k) {
+    let programs = test_programs().into_iter().map(|(name, source)| (fnv1a(&name), name, source));
+    for (hash, name, source) in programs.filter(|(hash, ..)| hash % n == k) {
         let intact = messages(&source);
         let bodies = bodies(&source);
         if !intact.errors.is_empty() || bodies.is_empty() {
             continue;
         }
         for (b, error) in BREAKS.iter().enumerate() {
-            let at = bodies[(i / n + b * 7) % bodies.len()];
+            let at = bodies[(hash / n + b * 7) % bodies.len()];
             let found = messages(&format!("{} {error}{}", &source[..at], &source[at..]));
             if found.errors.is_empty() {
                 continue; // (the body is not compiled: a test, or a generic function without instances)
@@ -274,6 +282,7 @@ fn nothing_shows_that_the_intact_program_does_not_have() {
     }
     eprintln!("{shown} of {expected} warnings and pieces of advice shown");
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
-    // (much of it lies in the broken functions and in `main`, which calls them)
+    // The errors don't suppress the advice altogether. (Much of it lies in the broken functions and in `main`, which
+    // calls them; the default sample shows a typical share.)
     assert!(6 * shown > expected, "only {shown} of {expected} warnings and pieces of advice");
 }
