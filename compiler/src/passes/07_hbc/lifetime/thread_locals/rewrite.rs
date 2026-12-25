@@ -32,6 +32,7 @@ impl Rewrite<'_> {
             uncounted_links,
             unpacked,
             in_place,
+            sync_bindings,
             lenders,
             lending_flags,
             locks,
@@ -40,6 +41,13 @@ impl Rewrite<'_> {
         for set in [uncounted_roots, uncounted_links, unpacked, in_place] {
             *set = std::mem::take(set).into_iter().map(|l| self.mapped(l)).collect();
         }
+        *sync_bindings = std::mem::take(sync_bindings)
+            .into_iter()
+            .map(|(l, mut p)| {
+                (self.place)(&mut p);
+                (self.mapped(l), p)
+            })
+            .collect();
         *lenders = std::mem::take(lenders).into_iter().map(|(l, id)| (self.mapped(l), id)).collect();
         lending_flags.iter_mut().for_each(|l| (self.local)(l));
         locks.atomic = std::mem::take(&mut locks.atomic).into_iter().map(|(l, a)| (self.mapped(l), a)).collect();

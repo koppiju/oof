@@ -72,6 +72,8 @@ use crate::passes::hbc::futures::{Futures, Step};
 use crate::passes::hbc::summaries::{Returned, Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
+use crate::passes::resolver::Program;
+use crate::utils::items::item_path;
 
 /// The target of a link value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -391,6 +393,10 @@ pub(crate) struct LinkFlow<'r> {
     /// in [`Self::pin_in_place`] mode: the functions whose results may link into inline payloads of their link
     /// arguments ([`PinnedResults`]); such a result is tracked as a link into the call's destination itself
     pinned_results: Option<&'r PinnedResults>,
+    /// links derived from the binding of a `lock` block on shared-mutable storage (`Body::sync_bindings`) are
+    /// tracked as links into the binding itself (`Tgt::Local` of the binding), for the check of
+    /// `passes::hbc::lock_links`; other analyses track them like any link into the locked storage
+    scope_locks: bool,
     /// the future holders of the body, which hold the links given to contexts until their futures are joined
     futures: Futures<'r>,
     /// the raw pointers of the body whose values give no access to their targets ([`contained_pointers`])
@@ -446,8 +452,19 @@ impl<'r> LinkFlow<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &'r Summaries) -> LinkFlow<'r> {
         let (futures, contained) = (Futures::new(rel, body), contained_pointers(rel, body));
         let lodging = summaries.settles(body.owner);
-        let (pin_in_place, pinned_results, sealing) = (false, None, None);
-        LinkFlow { rel, body, summaries, pin_in_place, pinned_results, futures, contained, lodging, sealing }
+        let (pin_in_place, pinned_results, scope_locks, sealing) = (false, None, false, None);
+        LinkFlow {
+            rel,
+            body,
+            summaries,
+            pin_in_place,
+            pinned_results,
+            scope_locks,
+            futures,
+            contained,
+            lodging,
+            sealing,
+        }
     }
 
     /// The analysis with the labels of the links that sealing callees store (see [`Self::sealed_stores`]).
@@ -458,6 +475,11 @@ impl<'r> LinkFlow<'r> {
     /// The analysis in [`Self::pin_in_place`] mode, with the pinned results of the callees known so far.
     pub fn pinning_in_place(self, pinned_results: &'r PinnedResults) -> LinkFlow<'r> {
         LinkFlow { pin_in_place: true, pinned_results: Some(pinned_results), ..self }
+    }
+
+    /// The analysis in [`Self::scope_locks`] mode.
+    pub fn scoping_locks(self) -> LinkFlow<'r> {
+        LinkFlow { scope_locks: true, ..self }
     }
 
     /// Whether the result of a call of `f` may link into an inline payload of an argument ([`PinnedResults`]).
@@ -477,18 +499,37 @@ impl<'r> LinkFlow<'r> {
             && self.rel.crossings(&self.body.locals, p).iter().all(|(k, _)| *k == 0)
     }
 
+    /// Whether `p` lies in the storage a `lock` block on shared-mutable storage locks, reached through the block's
+    /// binding (in [`Self::scope_locks`] mode). Heap storage the locked value owns is locked with it, so every
+    /// place behind the binding counts.
+    pub(super) fn locked(&self, p: &Place) -> bool {
+        self.scoped_binding(p) && matches!(p.projection.first(), Some(Projection::Deref))
+    }
+
+    /// Whether `p` is rooted at the binding of a `lock` block on shared-mutable storage (in [`Self::scope_locks`]
+    /// mode).
+    pub(crate) fn scoped_binding(&self, p: &Place) -> bool {
+        self.scope_locks && p.global.is_none() && self.body.sync_bindings.contains_key(&p.local)
+    }
+
     /// Calls `f` with the state before every statement and before every call terminator of the converged
     /// solution.
     pub fn before_each(&self, f: &mut dyn FnMut(&Pts, Point)) {
+        self.before_each_at(&mut |s, _, point| f(s, point));
+    }
+
+    /// Like [`before_each`](Self::before_each), with the location of every point (a call terminator is at the index
+    /// after the block's last statement).
+    pub fn before_each_at(&self, f: &mut dyn FnMut(&Pts, Location, Point)) {
         for (b, s) in self.solve().into_iter().enumerate() {
             let Some(mut s) = s else { continue };
             let block = &self.body.blocks[b];
-            for st in &block.statements {
-                f(&s, Point::Statement(st));
+            for (k, st) in block.statements.iter().enumerate() {
+                f(&s, (b, k), Point::Statement(st));
                 self.statement(&mut s, &st.kind, &mut |_| {});
             }
             if matches!(block.terminator.kind, TerminatorKind::Call { .. }) {
-                f(&s, Point::Call(&block.terminator));
+                f(&s, (b, block.statements.len()), Point::Call(&block.terminator));
             }
         }
     }
@@ -563,6 +604,18 @@ impl<'r> LinkFlow<'r> {
             Sink::Readable(x) => format!("{}, which other code may read", self.reference(&Place::local(*x))),
             Sink::RawPointer => "a raw pointer".to_string(),
             Sink::IntrinsicArgument(what) => format!("the argument of `{what}`"),
+        }
+    }
+
+    /// How a link escapes, as a message says it (`it is stored into ..`).
+    pub fn escape_desc(&self, program: &Program, how: &Escape) -> String {
+        match how {
+            Escape::Stored(sink) => format!("it is stored into {}", self.sink_desc(sink)),
+            Escape::IntoParam => "it is stored into storage a parameter gives access to".to_string(),
+            Escape::Returned => "it is returned".to_string(),
+            Escape::Callee(Some(f)) => format!("it is passed to `{}`, which may keep it", item_path(program, *f)),
+            Escape::Callee(None) => "it is passed to a function that may keep it".to_string(),
+            Escape::Context { .. } => "it is given to a task".to_string(),
         }
     }
 

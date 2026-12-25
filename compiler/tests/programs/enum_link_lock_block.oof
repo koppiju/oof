@@ -1,6 +1,6 @@
-//@ compile-fail: the `lock` block on `o` ends while `keep` links into the payload of an enum in it
+//@ compile-fail: a link into the storage locked as `v` outlives its `lock` block: `keep` still holds it when the block ends
 // After the `lock` block other threads may change the variant of the shared-mutable value: a link into its payload
-// must not outlive the block.
+// (returned by a call given the binding) must not outlive the block.
 use std.io
 struct E(i64 a, i64 b)
 ?&mut E inner(&mut ?E o) {

@@ -1,0 +1,28 @@
+//@ compile-fail: a link into the storage locked as `r` outlives its `lock` block: `keep` still holds it when the block ends
+// A link taken through the binding of a `lock` block on shared-mutable storage must not outlive the block: after it,
+// `bump` writes `n` under its own lock while `peek` would still read it through `keep` (a data race). A runtime check
+// could not catch it, since any thread's read lock would let it pass.
+use std.io
+use std.thread
+
+struct World([i64] v, i64 n)
+
+u0 bump(&mut sync World w) { for _ in 0..100000 { lock *w as mut x { x.n += 1 } } }
+
+u0 peek(&sync World w) {
+    mut &i64 keep = &0
+    lock *w as r {
+        keep = &r.n
+    }
+    mut i64 s = 0
+    for _ in 0..100000 { s += *keep }
+    io::println(f"{s > 0}")
+}
+
+u8 main() {
+    sync World world = World([1, 2, 3], 4)
+    f := thread::spawn bump(&mut world)
+    peek(&world)
+    f->join()
+    0
+}

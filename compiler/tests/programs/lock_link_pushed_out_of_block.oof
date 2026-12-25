@@ -1,0 +1,20 @@
+//@ compile-fail: a link into the storage locked as `x` outlives its `lock` block: it is stored into storage a parameter gives access to
+// A link into the locked storage pushed into a growable array the caller gives access to outlives the block as
+// well, also under a write lock.
+use std.io
+
+struct World([i64] v, i64 n)
+
+u0 collect(&mut sync World w, &mut [&mut i64] seen) {
+    lock *w as mut x {
+        seen.push(&mut x.n)
+    }
+}
+
+u8 main() {
+    sync World world = World([1, 2, 3], 4)
+    mut [&mut i64] seen = []
+    collect(&mut world, &mut seen)
+    io::println(f"{seen.len}")
+    0
+}
