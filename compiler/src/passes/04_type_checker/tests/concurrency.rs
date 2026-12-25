@@ -157,6 +157,12 @@ fn writes_under_inner_read_locks() {
     let d = error_with(&src, "cannot write `ps[0]` here");
     assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock ps[0] as mut p { p = Player(\"a\", Stats(s)) }`");
     ok(&d.fixed(&src));
+    // the array an inner read lock holds keeps its length: a guard inside the block holds there (D142)
+    let src = format!(
+        "{WORLD}u0 drop_last(usize i) {{ lock world as w {{ lock w.players as ps {{ if i < ps.len {{ discard ps.pop() }} }} }} }}\n\
+         u8 main() {{ 0 }}"
+    );
+    error_with(&src, "cannot modify this growable array: `ps` is only locked for reading");
     let src = format!("{WORLD}u8 main() {{\n p := 1u64\n lock world as w {{ lock w.players as ps {{ ps[0].stats.score = p }} }}\n 0\n}}");
     assert!(fixed(&src, "cannot write").contains("lock ps[0].stats as mut s { s.score = p }"));
     let src = format!("{WORLD}u8 main() {{\n s := 1u64\n lock world as w {{ lock w.players as ps {{ ps[0].stats.score = s }} }}\n 0\n}}");

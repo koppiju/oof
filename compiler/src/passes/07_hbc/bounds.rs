@@ -74,7 +74,16 @@
 //! sequences of the same type (an array of another type is another array). An unsigned `d = a % b` is below `b` (a zero
 //! divisor panics first). A local whose address is taken may also change through the link (`bump(&mut i)`, `*r = 50`):
 //! every fact mentioning such a local is killed by the same calls and writes through a dereference, and when other
-//! threads may run (lock acquisition and release). A fact holds at a program point only if it holds on every path to
+//! threads may run (lock acquisition and release). Other threads change shared-mutable storage only where the thread
+//! holds no lock that excludes them, and a fact is generated only from what the thread reads under its locks; so the
+//! acquisition and release of a `lock` block on shared-mutable storage kill the facts about volatile places, except
+//! that inner locks (D142) keep what the open blocks hold (`Held`, [`Hold`]): an inner acquisition only adds to the
+//! locks of the thread, and an inner release gives up only the places of its own block. The length of the growable
+//! array an inner lock binding `b` locks (`len(*b)`) stays known until the block ends — other threads cannot resize
+//! it, they would need an inner write lock on the place or around it — and everything reached through the binding of
+//! an inner read or write lock (or of a root lock that is not a frame) stays known; the thread's own writes kill facts
+//! by the rules above. Facts never cross the acquisition or release of a root lock, nor the end of the block that
+//! holds them (analysis notes `locked-facts.md`). A fact holds at a program point only if it holds on every path to
 //! it, including loop back edges: the join ([`join`]) keeps the facts both states have, the facts of the state reached
 //! first that the other state entails (as they are or weakened to an order), and `When(c, f)` from a path on which `c`
 //! may be `true` if `c` is `false` on the other path, which is sound because the implication holds there vacuously. A
@@ -105,8 +114,8 @@ use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    BlockId, Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RtOp, RtOpKind, Rvalue, StatementKind,
-    TerminatorKind,
+    BlockId, Body, Callee, Const, InnerMode, InstrId, Local, LockMode, Operand, Place, Projection, RtOp, RtOpKind,
+    Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
@@ -147,6 +156,9 @@ enum Fact {
     When(Local, Box<Fact>),
     /// if the boolean is `false`, the fact holds (`d = !c` of a `c` with `When(c, f)`)
     Unless(Local, Box<Fact>),
+    /// the `lock` block on shared-mutable storage whose binding is the local is open: the binding links the place it
+    /// locks, and the block holds its lock ([`Hold`] says what the lock keeps other threads from changing)
+    Held(Local),
 }
 
 /// Why a residual bounds check is not proven where nothing more specific is known.
@@ -169,7 +181,7 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
     let v = |x: &Val| val_mentions(x, l);
     match f {
         Fact::Eq(a, b) => *a == l || *b == l,
-        Fact::Const(a, _) | Fact::False(a) | Fact::True(a) => *a == l,
+        Fact::Const(a, _) | Fact::False(a) | Fact::True(a) | Fact::Held(a) => *a == l,
         Fact::LenOf(a, p) | Fact::Loaded(a, p) => *a == l || place_mentions(p, l),
         Fact::LenIs { seq, base, .. } => place_mentions(seq, l) || *base == Some(l),
         Fact::BelowLen { x, seq, .. } => v(x) || place_mentions(seq, l),
@@ -181,9 +193,9 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
 }
 
 /// Whether the fact is about integers and sequences only, not about booleans (a comparison, a constant boolean or an
-/// implication): the facts that may become implications.
+/// implication) or a held lock: the facts that may become implications.
 fn is_plain(f: &Fact) -> bool {
-    !matches!(f, Fact::When(..) | Fact::Unless(..) | Fact::Cmp(..) | Fact::False(_) | Fact::True(_))
+    !matches!(f, Fact::When(..) | Fact::Unless(..) | Fact::Cmp(..) | Fact::False(_) | Fact::True(_) | Fact::Held(_))
 }
 
 /// The length fact in `f` (also inside an implication).
@@ -322,8 +334,70 @@ fn negated(op: BinOp) -> BinOp {
     }
 }
 
+/// What the lock of each binding of a `lock` block on shared-mutable storage keeps ([`Hold`]): from the mode in which
+/// the block acquires the place the binding links (`Body::sync_bindings`). A place locked by several blocks gets the
+/// weakest of their modes; a binding whose lock is a frame (other threads write parts of the storage meanwhile) or is
+/// not acquired in the body (an atomic or erased lock) keeps nothing.
+fn holds(body: &Body) -> HashMap<Local, Hold> {
+    // (`None` < `Some`, `Length` < `Whole`: the minimum is the weakest)
+    let mut modes: HashMap<&Place, Option<Hold>> = HashMap::new();
+    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    for st in statements {
+        let StatementKind::Rt(op) = &st.kind else { continue };
+        let acquired: Vec<(&Place, Option<Hold>)> = match &op.kind {
+            RtOpKind::AcquireLocks { targets } => targets
+                .iter()
+                .map(|(p, mode)| (p, (*mode != LockMode::Frame).then_some(Hold::Whole)))
+                .collect(),
+            RtOpKind::InnerLock { targets, .. } => targets
+                .iter()
+                .map(|t| {
+                    let hold = match t.mode {
+                        InnerMode::Read | InnerMode::Write => Hold::Whole,
+                        InnerMode::Intention(_) => Hold::Length,
+                    };
+                    (&t.place, Some(hold))
+                })
+                .collect(),
+            _ => continue,
+        };
+        for (p, hold) in acquired {
+            let weakest = modes.get(p).map_or(hold, |old| (*old).min(hold));
+            modes.insert(p, weakest);
+        }
+    }
+    let kept = body.sync_bindings.iter().filter_map(|(b, p)| Some((*b, (*modes.get(p)?)?)));
+    kept.collect()
+}
+
+/// Whether the open bindings `open` keep other threads from changing `q` (`need`: its length, or also the values in
+/// it): `q` is reached through a binding whose lock holds everything in its place, or it is the growable array the
+/// binding locks itself and only its length is needed.
+fn held(open: &HashMap<Local, Hold>, q: &Place, need: Hold) -> bool {
+    let through_binding = q.global.is_none() && q.projection.first() == Some(&Projection::Deref);
+    through_binding
+        && match open.get(&q.local) {
+            Some(Hold::Whole) => true,
+            Some(Hold::Length) => need == Hold::Length && q.projection.len() == 1,
+            None => false,
+        }
+}
+
 fn place_mentions(p: &Place, l: Local) -> bool {
     (p.global.is_none() && p.local == l) || p.projection.iter().any(|x| matches!(x, Projection::Index(i) if *i == l))
+}
+
+/// What the lock of an open `lock` block on shared-mutable storage keeps other threads from changing, as seen through
+/// its binding `b` (analysis notes `locked-facts.md`; D142).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Hold {
+    /// the length of the growable array the binding locks itself (`len(*b)`): an inner lock whose block locks
+    /// further (an intention mark) excludes the inner write locks of other threads on the place and around it,
+    /// but not those on places inside it (the elements)
+    Length,
+    /// everything reached through the binding (`*b` and the places inside it): a read or write lock that is not a
+    /// frame, or an inner read or write lock, excludes every other thread that could write there
+    Whole,
 }
 
 pub(crate) struct Bounds<'r> {
@@ -333,11 +407,15 @@ pub(crate) struct Bounds<'r> {
     lengths: Lengths<'r>,
     /// the midpoints of unsigned values the body computes
     midpoints: Midpoints,
+    /// the bindings of `lock` blocks on shared-mutable storage whose locks keep facts about the locked place while
+    /// the block is open ([`Fact::Held`]), with what they keep
+    holds: HashMap<Local, Hold>,
 }
 
 impl<'r> Bounds<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Bounds<'r> {
-        Bounds { rel, body, lengths: Lengths::new(rel, body), midpoints: Midpoints::new(rel, body) }
+        let holds = holds(body);
+        Bounds { rel, body, lengths: Lengths::new(rel, body), midpoints: Midpoints::new(rel, body), holds }
     }
 
     /// The operand as a value of the order facts: a whole local, or an integer constant that is not negative
@@ -436,6 +514,31 @@ impl<'r> Bounds<'r> {
         s.retain(|f| !value_places(f).into_iter().any(volatile_value));
     }
 
+    /// The end of the `lock` blocks whose bindings link the places `released`: their bindings no longer hold.
+    fn release(&self, s: &mut State, released: impl Fn(&Place) -> bool) {
+        let closed = |b: &Local| self.body.sync_bindings.get(b).is_some_and(&released);
+        s.retain(|f| !matches!(f, Fact::Held(b) if closed(b)));
+    }
+
+    /// Kills what [`Self::kill_aliased`] kills, except the facts about places that the locks of open `lock` blocks
+    /// keep other threads from changing ([`held`]): at the acquisition and release of an inner lock (D142), other
+    /// threads may write the parts of the storage that the thread does not hold, never those it holds.
+    fn kill_unheld(&self, s: &mut State) {
+        let open: HashMap<Local, Hold> = s
+            .iter()
+            .filter_map(|f| match f {
+                Fact::Held(b) => self.holds.get(b).map(|h| (*b, *h)),
+                _ => None,
+            })
+            .collect();
+        let addressed = self.lengths.addressed();
+        s.retain(|f| {
+            !len_fact(f).is_some_and(|q| self.lengths.volatile(q) && !held(&open, q, Hold::Length))
+                && !addressed.iter().any(|&l| mentions_local(f, l))
+                && !value_places(f).into_iter().any(|q| volatile_value(q) && !held(&open, q, Hold::Whole))
+        });
+    }
+
     /// Kills the facts that a write through a link may invalidate if it may change the volatile lengths `lost`: the
     /// facts about those lengths, and every fact about a local whose address is taken.
     fn kill_reached(&self, s: &mut State, lost: impl Fn(&Place) -> bool) {
@@ -501,6 +604,8 @@ impl<'r> Bounds<'r> {
                         _ if !place_mentions(p, d) => vec![Fact::LenOf(d, p.clone())],
                         _ => vec![],
                     },
+                    // the binding of a `lock` block on shared-mutable storage: its block is open now
+                    Rvalue::Link { .. } if self.holds.contains_key(&d) => vec![Fact::Held(d)],
                     Rvalue::Use(Operand::Const(Const::Bool(false))) => vec![Fact::False(d)],
                     Rvalue::Use(Operand::Const(Const::Bool(true))) => vec![Fact::True(d)],
                     // a comparison of integers (floats are not ordered where one is NaN: `!(x < y)` is not `y <= x`)
@@ -547,7 +652,7 @@ impl<'r> Bounds<'r> {
             // `StorageLive`, so the facts end there. Keeping them matters for temporaries such as the length read by a
             // loop condition (`while i < this.v.len { this.v[i] }`), which die before the branch.
             StatementKind::StorageLive(l) => Self::kill_local(s, *l),
-            StatementKind::StorageDead(_) => {}
+            StatementKind::StorageDead(l) => s.retain(|f| *f != Fact::Held(*l)),
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
                 // user destructors are implicit calls
                 if runs_destructors(self.rel, self.body, st) {
@@ -555,11 +660,26 @@ impl<'r> Bounds<'r> {
                 }
                 for p in destroyed_places(st).map(|(ps, _)| ps).unwrap_or_default() {
                     self.destroy(s, p);
+                    if let Some(b) = p.whole_local() {
+                        s.retain(|f| *f != Fact::Held(b));
+                    }
                 }
             }
             // other threads may change shared-mutable storage while the thread does not hold its lock
-            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => self.kill_aliased(s),
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }) => self.kill_aliased(s),
+            StatementKind::ReleaseLocks { targets } => {
+                self.release(s, |p| targets.iter().any(|(q, _)| q == p));
+                self.kill_aliased(s);
+            }
+            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => self.kill_aliased(s),
+            // what the open blocks hold stays as it is: an inner lock only adds to what the thread holds, and its
+            // release gives up only the places of its own block (analysis notes `locked-facts.md`)
+            StatementKind::ReleaseInner { places, .. } => {
+                self.release(s, |p| places.contains(p));
+                self.kill_unheld(s);
+            }
+            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }) => {
+                self.kill_unheld(s)
+            }
             StatementKind::Rt(op) => self.passed(s, op),
             StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
