@@ -1,15 +1,28 @@
-//! Tests of the standard library reference (`docs/stdlib-reference`), the book that documents liboof: every library
-//! module has a page, and every public item of a module is mentioned on its page, so that the book keeps up with the
-//! library. (Its examples are tested with those of the other books, `tests/books.rs`.)
+//! Tests of the standard library reference (`docs/stdlib-reference`), the book that documents liboof:
+//!
+//! - every library module has a page, and every public item of a module has an entry there: an `oof,item` block with
+//!   its signature.
+//! - every signature in an `oof,item` block is one of the library, token by token.
+//!
+//! The examples are tested with those of the other books (`tests/books.rs`).
 
-use std::path::Path;
+#[path = "stdlib_book/signatures.rs"]
+mod signatures;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use oof::passes::resolver::Library;
+use signatures::{Declaration, library_declarations, shown_declarations};
+
+/// The source directory of the book.
+fn book_src() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/stdlib-reference/src")
+}
 
 /// The pages of the book: their file names and contents.
 fn pages() -> Vec<(String, String)> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/stdlib-reference/src");
-    let mut pages: Vec<(String, String)> = std::fs::read_dir(src)
+    let mut pages: Vec<(String, String)> = std::fs::read_dir(book_src())
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "md"))
@@ -17,6 +30,25 @@ fn pages() -> Vec<(String, String)> {
         .collect();
     pages.sort();
     pages
+}
+
+/// The fenced code blocks of `markdown`: their info strings, first lines and contents.
+fn code_blocks(markdown: &str) -> Vec<(String, usize, String)> {
+    let mut blocks = Vec::new();
+    let mut open: Option<(String, usize, String)> = None;
+    for (i, line) in markdown.lines().enumerate() {
+        let fence = line.trim_start().strip_prefix("```");
+        match (&mut open, fence) {
+            (None, Some(info)) => open = Some((info.trim().to_string(), i + 1, String::new())),
+            (Some(_), Some(_)) => blocks.push(open.take().unwrap()),
+            (Some((_, _, body)), None) => {
+                body.push_str(line);
+                body.push('\n');
+            }
+            (None, None) => {}
+        }
+    }
+    blocks
 }
 
 /// The page of the library module `module`: `std.x` and its submodules on `x.md`, `cix`
@@ -32,61 +64,71 @@ fn page_of(module: &str) -> Option<String> {
     }
 }
 
-/// The names of the public items declared in `source` (`pub` functions, types, traits, globals and
-/// methods, also those of the SAL interface without bodies), without the re-exports.
-fn public_names(source: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    for line in source.lines().map(str::trim) {
-        let Some(decl) = line.strip_prefix("pub ") else { continue };
-        if decl.starts_with("use ") {
-            continue;
-        }
-        let words = ["struct ", "enum ", "trait "];
-        let name = if let Some(rest) = words.iter().find_map(|w| decl.strip_prefix(w)) {
-            rest
-        } else if let Some(rest) = decl.split_once(" = ").map(|(head, _)| head).filter(|h| !h.contains('(')) {
-            rest.rsplit(' ').next().unwrap_or(rest)
-        } else {
-            // a function: the identifier before its parameter list (or its type parameters)
-            let head = decl.split('(').next().unwrap_or(decl);
-            let head = head.split('[').next().filter(|h| h.contains(' ')).unwrap_or(head);
-            head.rsplit([' ', '.']).next().unwrap_or(head)
-        };
-        let name: String = name.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        if !name.is_empty() && name != "init" {
-            names.push(name);
-        }
-    }
-    names
-}
-
-#[test]
-fn every_public_library_item_is_on_its_page() {
-    let pages = pages();
-    let page = |name: &str| pages.iter().find(|(p, _)| p == name).map(|(_, t)| t.as_str());
-    let mut missing = Vec::new();
-    let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof");
+/// The modules of the library with their sources: `std` without the prelude, `cix` and the interface of `sal`.
+fn library_sources() -> Vec<(String, String)> {
     let mut sources: Vec<(String, String)> = Library::embedded()
         .module_names()
-        .filter(|m| !m.starts_with("sal.") && *m != "std.prelude")
+        .filter(|m| !m.starts_with("sal."))
         .map(|m| (m.to_string(), Library::embedded().source(m).unwrap().to_string()))
         .collect();
-    for entry in std::fs::read_dir(lib.join("sal/api")).unwrap() {
+    let sal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof/sal/api");
+    for entry in std::fs::read_dir(sal).unwrap() {
         let path = entry.unwrap().path();
         let module = format!("sal.{}", path.file_stem().unwrap().to_string_lossy());
         sources.push((module, std::fs::read_to_string(&path).unwrap()));
     }
-    for (module, source) in sources {
+    sources
+}
+
+/// The declarations a page shows in its `oof,item` blocks, each with the line of its block.
+fn shown_on(page: &str) -> Vec<(usize, Declaration)> {
+    let items = code_blocks(page).into_iter().filter(|(info, _, _)| info == "oof,item");
+    items.flat_map(|(_, line, body)| shown_declarations(&body).into_iter().map(move |d| (line, d))).collect()
+}
+
+/// Whether the compiler implements the function `shown` on `page`, so that liboof has no declaration of it.
+fn is_built_in(page: &str, shown: &Declaration) -> bool {
+    let functions: &[&str] = match page {
+        "builtin-types.md" => &["push", "pop", "swap_remove", "join", "cancel"],
+        "io.md" => {
+            &["print", "println", "eprint", "eprintln", "try_print", "try_println", "try_eprint", "try_eprintln"]
+        }
+        "prelude.md" => &["replace", "swap", "ignore"],
+        _ => &[],
+    };
+    functions.iter().any(|f| shown.mentions(f))
+}
+
+#[test]
+fn every_public_library_item_has_an_entry_on_its_page() {
+    let shown: HashMap<String, Vec<(usize, Declaration)>> =
+        pages().into_iter().map(|(name, text)| (name, shown_on(&text))).collect();
+    let mut missing = Vec::new();
+    for (module, source) in library_sources() {
         let Some(name) = page_of(&module) else { continue };
-        let Some(text) = page(&name) else {
+        let Some(entries) = shown.get(&name) else {
             missing.push(format!("{module}: no page {name}"));
             continue;
         };
-        for item in public_names(&source) {
-            if !text.contains(&item) {
-                missing.push(format!("{module}::{item} is not on {name}"));
+        for item in library_declarations(&source).iter().filter(|d| d.is_public()) {
+            if !entries.iter().any(|(_, entry)| entry.shows(item)) {
+                missing.push(format!("{name}: {module}: {item}"));
             }
         }
     }
     assert!(missing.is_empty(), "the book misses library items:\n{}", missing.join("\n"));
+}
+
+#[test]
+fn the_signatures_are_those_of_the_library() {
+    let library: Vec<Declaration> = library_sources().iter().flat_map(|(_, s)| library_declarations(s)).collect();
+    let mut wrong = Vec::new();
+    for (page, text) in pages() {
+        for (line, shown) in shown_on(&text) {
+            if !is_built_in(&page, &shown) && !library.iter().any(|item| shown.shows(item)) {
+                wrong.push(format!("{page}:{line}: {shown}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "signatures that are not in the library:\n{}", wrong.join("\n"));
 }
