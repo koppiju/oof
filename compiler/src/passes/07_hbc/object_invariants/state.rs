@@ -1301,7 +1301,7 @@ impl State {
 
     /// The slots that hold the struct value `o`: their storage is its storage. (A local, or the field of the object
     /// it is stored inline in.)
-    fn holders(&self, o: Sym) -> (Vec<Local>, Vec<(Sym, u32)>) {
+    pub(super) fn holders(&self, o: Sym) -> (Vec<Local>, Vec<(Sym, u32)>) {
         let locals = self.locals.iter().filter(|(_, v)| **v == V::Agg(o)).map(|(l, _)| l).collect();
         let fields = (0..self.objs.len()).flat_map(|q| self.parts(q).into_iter().filter(|(_, part)| *part == o).map(move |(i, _)| (q, i)));
         (locals, fields.collect())

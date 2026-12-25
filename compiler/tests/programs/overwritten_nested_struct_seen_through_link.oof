@@ -1,0 +1,51 @@
+//@ panic: runtime check L0001 in cut failed
+// `mark` links to a struct two levels inside the node; the struct around it is overwritten as a whole.
+use std.io
+
+struct Mark(i64 row, u1 set)
+
+struct Place(i64 page, Mark mark)
+
+struct Node(u32 id, Place place, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node first, u32 len)
+
+impl List {
+    u0 mut.push(u32 id) {
+        n := new Node(id, Place(0, Mark(1, false)), none, none)
+        if some(old) = this.first {
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }
+        this.first = some(n)
+        this.len += 1
+    }
+}
+
+// unlinks and destroys the node behind `at`; `mark` links into `at`
+u0 cut(&mut List l, &mut Node at, &mut Mark mark) {
+    mut ?&mut Node victim = none
+    mark.set = false
+    at.place = Place(1, Mark(3, true))
+    if mark.set { victim = at.next }
+    if some(n) = at.next {
+        if some(rest) = n.next {
+            rest.prev = some(at)
+            at.next = some(rest)
+        }
+        n.prev = none
+        l.len -= 1
+    }
+    if some(v) = victim { io::println(f"{v.id}") }
+}
+
+u8 main() {
+    mut l := List(none, 0)
+    for i in 0..6 { l.push(i) }
+    ?&mut Node first = l.first
+    if some(at) = first {
+        mark := &mut at.place.mark
+        cut(&mut l, at, mark)
+    }
+    0
+}

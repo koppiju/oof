@@ -1198,3 +1198,166 @@ fn a_slice_over_a_punned_field_keeps_the_check() {
     assert_eq!(checks(&run(&src), "build"), 0);
     assert_eq!(checks(&run(&format!("u0 view(#i64 p) {{ q := p as #[u8; 8] }}\n{src}")), "build"), 1);
 }
+
+/// A link to a struct that is stored in a node reads what is written when the struct is overwritten as a whole through
+/// the node: `mark.set` is true behind the store, and `victim` links to the destroyed node. The struct lies in a field,
+/// in a struct in a field, in an array, in a tuple.
+#[test]
+fn a_struct_overwritten_as_a_whole_changes_what_a_link_to_it_reads() {
+    let kept = |field: &str, value: &dyn Fn(bool) -> String, link: &str| {
+        let src = format!(
+            r#"struct Mark(i64 row, u1 set)
+struct Place(i64 page, Mark mark)
+struct Node({field} held, u32 id, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+impl List {{
+    u0 mut.push() {{
+        n := new Node({}, 0, none, none)
+        if some(old) = this.head {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.head = some(n)
+    }}
+}}
+u32 cut(&mut Node at, &mut Mark mark) {{
+    mut ?&mut Node victim = none
+    mark.set = false
+    at.held = {}
+    if mark.set {{ victim = at.next }}
+    if some(n) = at.next {{
+        if some(rest) = n.next {{
+            rest.prev = some(at)
+            at.next = some(rest)
+        }}
+        n.prev = none
+    }}
+    if some(v) = victim {{ return v.id }}
+    0
+}}
+u8 main() {{
+    mut l := List(none)
+    for _ in 0..4 {{ l.push() }}
+    ?&mut Node first = l.head
+    if some(at) = first {{
+        mark := &mut at.held{link}
+        discard cut(at, mark)
+    }}
+    0
+}}
+"#,
+            value(false),
+            value(true)
+        );
+        checks(&run(&src), "cut") >= 1
+    };
+    assert!(kept("Mark", &|b| format!("Mark(1, {b})"), ""));
+    assert!(kept("Place", &|b| format!("Place(0, Mark(1, {b}))"), ".mark"));
+    assert!(kept("[Mark; 2]", &|b| format!("[Mark(1, {b}), Mark(2, {b})]"), "[0]"));
+    assert!(kept("(u32, Mark)", &|b| format!("(0, Mark(1, {b}))"), ".1"));
+    assert!(kept("[(u32, Mark); 2]", &|b| format!("[(0, Mark(1, {b})), (1, Mark(2, {b}))]"), "[0].1"));
+    assert!(kept("(u32, Place)", &|b| format!("(0, Place(0, Mark(1, {b})))"), ".1.mark"));
+}
+
+/// An optional struct whose payload was named is `none` after it was set to `none`, directly or through a link to the
+/// optional: the branch for `none` is taken, and `victim` links to the destroyed node.
+#[test]
+fn an_optional_struct_set_to_none_holds_no_struct() {
+    let kept = |clear: &str| {
+        let src = format!(
+            r#"struct Mark(i64 row, u1 set)
+struct Node(?Mark mark, u32 id, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+impl List {{
+    u0 mut.push() {{
+        n := new Node(some(Mark(1, true)), 0, none, none)
+        if some(old) = this.head {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.head = some(n)
+    }}
+}}
+u32 cut(&mut Node at) {{
+    mut ?&mut Node victim = none
+    if some(mark) = &mut at.mark {{ mark.set = false }}
+    {clear}
+    if some(_) = &mut at.mark {{}} else {{ victim = at.next }}
+    if some(n) = at.next {{
+        if some(rest) = n.next {{
+            rest.prev = some(at)
+            at.next = some(rest)
+        }}
+        n.prev = none
+    }}
+    if some(v) = victim {{ return v.id }}
+    0
+}}
+u8 main() {{
+    mut l := List(none)
+    for _ in 0..4 {{ l.push() }}
+    ?&mut Node first = l.head
+    if some(at) = first {{ discard cut(at) }}
+    0
+}}
+"#
+        );
+        checks(&run(&src), "cut")
+    };
+    assert_eq!(kept("at.mark = none"), 1);
+    assert_eq!(kept("whole := &mut at.mark\n    *whole = none"), 1);
+}
+
+/// What is known survives the store of a struct that no known link can point into: `victim` stays `none` where the
+/// overwritten struct is not of the type `mark` links to, and where it is a variable nothing links to.
+#[test]
+fn a_store_no_link_can_reach_keeps_what_is_known() {
+    let kept = |store: &str| {
+        let src = format!(
+            r#"struct Mark(u1 set)
+struct Size(i64 width)
+struct Node(Mark mark, Size size, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+impl List {{
+    u0 mut.push() {{
+        n := new Node(Mark(false), Size(1), none, none)
+        if some(old) = this.head {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.head = some(n)
+    }}
+}}
+i64 cut(&mut Node at, &mut Mark mark) {{
+    mut ?&mut Node victim = none
+    mark.set = false
+    {store}
+    if mark.set {{ victim = at.next }}
+    if some(n) = at.next {{
+        if some(rest) = n.next {{
+            rest.prev = some(at)
+            at.next = some(rest)
+        }}
+        n.prev = none
+    }}
+    if some(v) = victim {{ return v.size.width }}
+    0
+}}
+u8 main() {{
+    mut l := List(none)
+    for _ in 0..4 {{ l.push() }}
+    ?&mut Node first = l.head
+    if some(at) = first {{
+        mark := &mut at.mark
+        discard cut(at, mark)
+    }}
+    0
+}}
+"#
+        );
+        checks(&run(&src), "cut")
+    };
+    assert_eq!(kept("at.size = Size(2)"), 0);
+    assert_eq!(kept("mut own := Mark(false)\n    own = Mark(true)\n    if !own.set { return 1 }"), 0);
+    assert_eq!(kept("at.mark = Mark(false)"), 0);
+}

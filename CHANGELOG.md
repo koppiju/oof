@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A use after free in safe code is fixed: with a link to a struct that is stored in an object (`k := &mut node.mark`),
+  the compiler did not see that `node.mark = Mark(..)` changes what `k` reads, and could take a branch for impossible
+  that is taken. The lifetime check of a destruction behind it was removed then. The same held where the struct lies
+  deeper inside the object, in an array or in a tuple, and for an optional struct that was set to `none` after its
+  payload had been used.
 - Fixed a memory-safety hole of constant indexes: an index written as a typed literal (`tab[200u8]` into a
   `[u8; 100]`) was neither rejected nor checked at run time, and neither was a plain literal into an array whose
   length is a const parameter (`xs[5]` in `u8 sixth[usize N](&[u8; N] xs)`, called with two elements); both read

@@ -4,17 +4,17 @@
 //!
 //! Objects are named by symbols ([`state`](super::state)). A symbol for an object found behind a pointer whose value
 //! is not known is introduced by a case split: the object is one of the named objects it may be, or a new name
-//! different from all of them. So two symbols are always two objects, and every write is a strong update. A struct
-//! value that is moved as a whole keeps its symbol; the storage it leaves, which pointers may still refer to, gets
-//! a symbol of its own ([`State::vacate`]).
+//! different from all of them. So two symbols are always two objects, and every write is a strong update. (But one may
+//! be stored inside the other: [`overlap`].) A struct value that is moved as a whole keeps its symbol; the storage it
+//! leaves, which pointers may still refer to, gets a symbol of its own ([`State::vacate`]).
 //!
 //! A body with too many paths for that is executed in pieces: its windows also end where paths join
 //! ([`Window::cut`]).
 //!
 //! This module holds the walk over the paths of a body ([`Window::run`]), the sync points and the execution of
-//! statements and operands; [`places`] where a place lies and the case splits, [`facts`] the facts about locals
-//! and the views of loop heads, [`broken`] the check at the end of a window, [`feasible`] the pruning of impossible
-//! states, [`destroy`] the destruction checks.
+//! statements and operands; [`places`] where a place lies and the case splits, [`overlap`] when two names may denote
+//! overlapping storage, [`facts`] the facts about locals and the views of loop heads, [`broken`] the check at the
+//! end of a window, [`feasible`] the pruning of impossible states, [`destroy`] the destruction checks.
 
 mod bags;
 mod broken;
@@ -25,6 +25,7 @@ mod feasible;
 mod free;
 mod index;
 mod keyed;
+mod overlap;
 mod ownership;
 mod places;
 mod seen;
@@ -1482,14 +1483,12 @@ impl<'w, 'r> Exec<'w, 'r> {
 
     /// Writes `v` to the place.
     fn store(&mut self, dest: &Place, v: V) -> Res<()> {
-        let (loc, _) = self.resolve(dest)?;
+        let (loc, ty) = self.resolve(dest)?;
         match loc {
             Loc::Slot(s) => {
                 // the struct in the slot: a value that is overwritten, or the storage a value left
-                let held = match self.st.get(s) {
-                    Some(V::Agg(old)) if v != V::Agg(old) => Some(old),
-                    _ => None,
-                };
+                let held = self.overwritten(s, ty, v)?;
+                let unseen = self.linked_unseen(s);
                 match s {
                     Slot::Field(q, i) => {
                         self.cut(q, i)?;
@@ -1520,8 +1519,16 @@ impl<'w, 'r> Exec<'w, 'r> {
                         }
                     }
                     // a value the state does not name: the storage keeps its symbol, with unknown fields
-                    (Some(old), _) if self.st.referable(old) => return self.fill(old, v),
+                    (Some(old), _) if self.st.referable(old) => {
+                        self.fill(old, v)?;
+                        // (an optional or an enum may hold no struct afterwards: only links know that storage then)
+                        if self.struct_ty(ty).is_some() {
+                            return Ok(());
+                        }
+                    }
                     (Some(old), _) => self.st.obj_mut(old).dead = true,
+                    // (a link the state has not named yet may point to the struct stored here)
+                    (None, V::Agg(new)) if unseen => self.st.expose(new, false),
                     (None, _) => {}
                 }
                 self.st.set(s, v);
@@ -1535,6 +1542,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             Loc::Obj(o) => self.fill(o, v)?,
             Loc::Unmodeled => {
                 self.unfollowed(dest)?;
+                self.overwrites_unnamed(ty, false)?;
                 let ty = self.rel().place_ty(&self.w.body.locals, dest).map(PTy::Ty);
                 if let Some(t) = ty.and_then(|ty| self.blind_element(ty)) {
                     self.st.rare.blind.push((t, v));
@@ -1550,8 +1558,9 @@ impl<'w, 'r> Exec<'w, 'r> {
     /// Storage whose value was moved out or destroyed holds a value again. A struct stored inline that something
     /// may point into is storage of its own and filled the same way, so that the pointers keep their target.
     fn fill(&mut self, o: Sym, v: V) -> Res<()> {
-        self.st.rare.idents.remove(&o);
         let ty = self.st.objs[o].ty;
+        self.overwritten_parts(o, v)?;
+        self.st.rare.idents.remove(&o);
         for i in 0..field_count(self.rel(), ty) {
             self.cut(o, i)?;
         }

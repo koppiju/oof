@@ -19,8 +19,8 @@ use super::*;
 use crate::passes::hbc::object_invariants::scan::Links;
 
 impl Window<'_> {
-    /// The links to elements and to variables in the body as it is executed.
-    fn links(&self) -> &Links {
+    /// The links to elements and to variables in the body as it is executed, and what is linked.
+    pub(super) fn links(&self) -> &Links {
         self.links.get_or_init(|| Links::of(self.rel, self.body))
     }
 

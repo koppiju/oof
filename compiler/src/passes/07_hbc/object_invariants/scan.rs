@@ -517,11 +517,13 @@ pub(super) struct Links {
     pub elements: BTreeSet<Local>,
     /// links taken of a variable of the function ([`Written::Local`])
     pub variables: BTreeSet<Local>,
+    /// the locals whose own storage is linked, with any kind of link
+    pub linked: BTreeSet<Local>,
 }
 
 impl Links {
     pub(super) fn of(rel: &TypeRel, body: &Body) -> Links {
-        let (mut elements, mut variables) = (BTreeSet::new(), BTreeSet::new());
+        let (mut elements, mut variables, mut linked) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let mut others: BTreeSet<Local> = (1..=body.arg_count as u32).map(Local).collect();
         for bb in &body.blocks {
             for st in &bb.statements {
@@ -540,7 +542,7 @@ impl Links {
                 }
                 // (a local whose own storage is linked can be given another link through that link)
                 if let StatementKind::Assign(_, rvalue) = &st.kind {
-                    others.extend(storage_linked(rvalue));
+                    linked.extend(storage_linked(rvalue));
                 }
             }
             if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind {
@@ -550,9 +552,10 @@ impl Links {
         // (a local with links of two kinds is of neither)
         let mixed: Vec<Local> = elements.intersection(&variables).copied().collect();
         others.extend(mixed);
+        others.extend(&linked);
         elements.retain(|l| !others.contains(l));
         variables.retain(|l| !others.contains(l));
-        Links { elements, variables }
+        Links { elements, variables, linked }
     }
 
     /// Whether the operand is a local that holds links to elements.
