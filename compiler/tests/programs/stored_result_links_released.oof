@@ -1,0 +1,89 @@
+// The links in a stored result are given on or released once, however the result is taken apart: afterwards the object can
+// be replaced.
+use std.io
+
+struct Point(i64 x)
+struct Held(&Point link)
+struct Owner(*mut Point point)
+
+@copy
+enum Bad(Oops)
+
+@copy
+enum Worse(Bang)
+
+u0 replace_point(&mut Owner owner) { owner.point = new Point(2) }
+
+Held held(&Point p, i64 n) !Bad {
+    if n == 0 { oof::Oops }
+    Held(p)
+}
+
+&Point pick(&Point p, i64 n) !Bad {
+    if n == 0 { oof::Oops }
+    p
+}
+
+&Point pick_or_text(&Point p, i64 n) ![char] {
+    if n == 0 { oof "none".copy() }
+    p
+}
+
+i64 unwrapped(&Point p) {
+    result := held(p, 1)
+    got := result!!
+    got.link.x
+}
+
+i64 given_on(&Point p) !Bad {
+    result := held(p, 1)
+    got := result!
+    got.link.x
+}
+
+i64 handled(&Point p) {
+    result := pick_or_text(p, 1)
+    link := result catch { p }
+    link.x
+}
+
+i64 handled_error(&Point p) {
+    result := pick_or_text(p, 0)
+    link := result catch { p }
+    link.x
+}
+
+i64 widened(&Point p) {
+    result := pick(p, 1)
+    Result[&Point, Bad | Worse] wide = result
+    link := wide!!
+    link.x
+}
+
+&Point returned(&Point p) !Bad {
+    result := pick(p, 1)
+    result!
+}
+
+u8 main() {
+    mut owner := Owner(new Point(7))
+    io::println(f"unwrapped {unwrapped(&*owner.point)}")
+    replace_point(&mut owner)
+    owner.point.x = 7
+    io::println(f"given_on {given_on(&*owner.point)!!}")
+    replace_point(&mut owner)
+    owner.point.x = 7
+    io::println(f"handled {handled(&*owner.point)}")
+    replace_point(&mut owner)
+    owner.point.x = 7
+    io::println(f"handled_error {handled_error(&*owner.point)}")
+    replace_point(&mut owner)
+    owner.point.x = 7
+    io::println(f"widened {widened(&*owner.point)}")
+    replace_point(&mut owner)
+    owner.point.x = 7
+    io::println(f"returned {(returned(&*owner.point)!!).x}")
+    replace_point(&mut owner)
+    owner.point.x = 7
+    0
+}

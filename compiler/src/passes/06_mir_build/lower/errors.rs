@@ -45,7 +45,7 @@ impl Builder<'_, '_> {
     /// value, possibly converted). `call` is a call's outcome or a stored result (D228).
     pub(super) fn handle_into(&mut self, dest: &Place, call: ExprId, ok: ExprId, handler: &Handler) {
         let result_ty = self.ty(call);
-        let result = self.temp_unscoped(result_ty);
+        let result = self.result_temp(result_ty);
         self.expr_into(&Place::local(result), call);
         let split = self.split_result(result);
         let join = self.new_block();
@@ -131,7 +131,7 @@ impl Builder<'_, '_> {
     /// `Coercion::StoreResult` and `ResultWiden`): `Ok` with the value, or `Err` with the error converted to the
     /// error type of `dest`.
     pub(super) fn store_result_into(&mut self, dest: &Place, x: ExprId) {
-        let source = self.temp_unscoped(self.ty(x));
+        let source = self.result_temp(self.ty(x));
         self.expr_into(&Place::local(source), x);
         let split = self.split_result(source);
         let (ok_variant, err_variant, dest_error_ty) = self.result_variants(self.place_ty_id(dest));
@@ -150,6 +150,14 @@ impl Builder<'_, '_> {
         self.push(StatementKind::StorageDead(source));
         self.goto(join);
         self.cur = join;
+    }
+
+    /// A temporary for the result of type `ty` that is taken apart: its value or its error is moved out, whatever the
+    /// types are, and nothing is left (`Body::unpacked`).
+    fn result_temp(&mut self, ty: TyId) -> Local {
+        let result = self.temp_unscoped(ty);
+        self.body.unpacked.insert(result);
+        result
     }
 
     /// Tests whether the result in `result` (a call's outcome or a stored result) succeeded and branches: the

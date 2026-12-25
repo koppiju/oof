@@ -226,9 +226,9 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Whether `p` is the success value of a handled call.
+    /// Whether `p` is the success value of a handled call or stored result.
     fn is_call_value(&self, p: &Place) -> bool {
-        p.projection.len() == 1 && p.global.is_none() && self.call_results.contains(&p.local)
+        self.call_results.contains(&p.local) && *p == self.result_value_place(p.local)
     }
 
     /// How the value of the move type `ty` is moved out of `p`, or why it cannot be.

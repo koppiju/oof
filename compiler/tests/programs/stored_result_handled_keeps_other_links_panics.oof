@@ -1,0 +1,28 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// Taking a stored result apart releases only its own link: `kept` still protects the object.
+use std.io
+
+struct Point(i64 x)
+struct Owner(*mut Point point)
+
+u0 replace_point(&mut Owner owner) { owner.point = new Point(2) }
+
+&Point pick_or_text(&Point p, i64 n) ![char] {
+    if n == 0 { oof "none".copy() }
+    p
+}
+
+i64 handled(&Point p) {
+    result := pick_or_text(p, 1)
+    link := result catch { p }
+    link.x
+}
+
+u8 main() {
+    mut owner := Owner(new Point(7))
+    kept := &*owner.point
+    io::println(f"{handled(&*owner.point)}")
+    replace_point(&mut owner)
+    io::println(f"{kept.x}")
+    0
+}
