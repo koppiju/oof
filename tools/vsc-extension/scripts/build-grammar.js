@@ -250,6 +250,8 @@ const repository = {
         captures: {
             1: { name: 'keyword.control.import.oof' },
             2: { patterns: [{ name: 'punctuation.accessor.oof', match: '\\.' },
+                // the folders before the module
+                { name: 'entity.name.namespace.folder.oof', match: `${IDENT}(?=\\.)` },
                 { name: 'entity.name.namespace.oof', match: IDENT }] },
         },
     },

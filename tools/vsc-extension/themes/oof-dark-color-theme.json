@@ -280,6 +280,14 @@
     },
     {
       "scope": [
+        "entity.name.namespace.folder"
+      ],
+      "settings": {
+        "foreground": "#7E8DAE"
+      }
+    },
+    {
+      "scope": [
         "entity.name.function",
         "support.function",
         "meta.function-call.generic"

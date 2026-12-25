@@ -33,6 +33,15 @@ test("the keyword mut keeps its storage modifier scope", () => {
   assert.ok(keywords.includes("storage.modifier.$0.oof") && keywords.includes("mut"), keywords);
 });
 
+test("the folders of an import have a scope of their own, the module at its end another", () => {
+  const rule = grammar.repository.import;
+  const [, , path] = "use std.collections.map::Map".match(new RegExp(rule.match));
+  const names = rule.captures[2].patterns.filter((p) => p.name.startsWith("entity.name.namespace"));
+  const scope = (word) => names.find((p) => new RegExp(`^(?:${p.match})`).test(path.slice(path.indexOf(word)))).name;
+  assert.deepStrictEqual(["std", "collections", "map"].map(scope),
+    ["entity.name.namespace.folder.oof", "entity.name.namespace.folder.oof", "entity.name.namespace.oof"]);
+});
+
 test("the primitive types of the compiler are highlighted", () => {
   const source = path.join(__dirname, "../../../compiler/src/datastructures/types/ty.rs");
   const list = fs.readFileSync(source, "utf8").match(/PRIMITIVE_TYPE_NAMES: [^=]*=\s*\[([^\]]*)\]/)[1];

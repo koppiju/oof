@@ -385,6 +385,10 @@
               "match": "\\."
             },
             {
+              "name": "entity.name.namespace.folder.oof",
+              "match": "[A-Za-z_]\\w*(?=\\.)"
+            },
+            {
               "name": "entity.name.namespace.oof",
               "match": "[A-Za-z_]\\w*"
             }

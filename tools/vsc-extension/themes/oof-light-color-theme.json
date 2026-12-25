@@ -275,7 +275,15 @@
         "entity.name.namespace"
       ],
       "settings": {
-        "foreground": "#4D6089"
+        "foreground": "#46598A"
+      }
+    },
+    {
+      "scope": [
+        "entity.name.namespace.folder"
+      ],
+      "settings": {
+        "foreground": "#606E93"
       }
     },
     {
@@ -383,7 +391,7 @@
     }
   ],
   "semanticTokenColors": {
-    "namespace": "#4D6089",
+    "namespace": "#46598A",
     "type": "#087B6E",
     "struct": "#087B6E",
     "class": "#087B6E",
