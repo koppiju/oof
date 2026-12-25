@@ -1,0 +1,23 @@
+//@ panic: runtime check A0002 in f failed: access conflicts with a held view
+// A store through a slice of the array replaces the link in `arr[0]`: `arr[0].t` lies in another object afterwards.
+use std.io
+struct A(i64 t)
+u0 f(&mut A a, &mut A b) {
+    mut [&mut A; 1] arr = [a]
+    []mut &mut A s = arr[..]
+    arr[0].t = 1
+    s[0] = b
+    arr[0].t = 2
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    io::println("done")
+    0
+}

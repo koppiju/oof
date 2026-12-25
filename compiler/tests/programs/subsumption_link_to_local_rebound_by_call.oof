@@ -1,0 +1,24 @@
+//@ panic: runtime check A0002 in f failed: access conflicts with a held view
+// The local a link points to is the destination of a call that returns another link.
+use std.io
+struct A(i64 t)
+&mut A same(&mut A b) { b }
+u0 f(&mut A a, &mut A b) {
+    mut &mut A q = a
+    pp := &mut q
+    (*pp).t = 1
+    q = same(b)
+    (*pp).t = 2
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    io::println("done")
+    0
+}

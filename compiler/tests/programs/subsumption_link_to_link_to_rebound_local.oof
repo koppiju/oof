@@ -1,0 +1,24 @@
+//@ panic: runtime check A0002 in f failed: access conflicts with a held view
+// As subsumption_link_to_rebound_local.oof, with the place reached through a link to the link to the local.
+use std.io
+struct A(i64 t)
+u0 f(&mut A a, &mut A b) {
+    mut &mut A q = a
+    mut pp := &mut q
+    ppp := &mut pp
+    (**ppp).t = 1
+    q = b
+    (**ppp).t = 2
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    io::println("done")
+    0
+}

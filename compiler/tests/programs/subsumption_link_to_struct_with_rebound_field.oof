@@ -1,0 +1,25 @@
+//@ panic: runtime check A0002 in f failed: access conflicts with a held view
+// The link in a field of a struct is replaced by an assignment to the field, and the place is reached through a
+// link to the struct.
+use std.io
+struct A(i64 t)
+struct W(&mut A l, i64 k)
+u0 f(&mut A a, &mut A b) {
+    mut w := W(a, 0)
+    pw := &mut w
+    pw.l.t = 1
+    w.l = b
+    pw.l.t = 2
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    io::println("done")
+    0
+}

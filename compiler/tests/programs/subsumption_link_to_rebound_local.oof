@@ -1,0 +1,25 @@
+//@ panic: runtime check A0002 in f failed: access conflicts with a held view
+// An assignment to a local that a link points to redirects the places resolved through that link: after `q = b`,
+// `(*pp).t` lies in another object, and its access is checked again (mirror of subsumption_store_through_link.oof).
+use std.io
+struct A(i64 t)
+
+u0 f(&mut A a, &mut A b) {
+    mut &mut A q = a
+    pp := &mut q
+    (*pp).t = 1
+    q = b
+    (*pp).t = 2
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    io::println("done")
+    0
+}

@@ -1,0 +1,27 @@
+//@ run
+//@ report: 4 checks (1 access, 3 arithmetic)
+// Writes to a number that a link points to, directly and through the link, redirect no place: the second access
+// through `q` is covered by the first.
+use std.io
+struct A(i64 t)
+u0 f(&mut A a, &mut A _b) {
+    &mut A q = a
+    mut i64 n = 0
+    pn := &mut n
+    q.t = 1
+    n = 4
+    *pn += 1
+    q.t = 2 + n
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    io::println("done")
+    0
+}

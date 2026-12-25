@@ -1,0 +1,27 @@
+//@ panic: runtime check A0002 in f failed: access conflicts with a held view
+// As subsumption_link_to_rebound_local.oof, with the old link moved out of `q` first: the move redirects nothing, the
+// assignment after it does.
+use std.io
+struct A(i64 t)
+
+u0 f(&mut A a, &mut A b) {
+    mut &mut A q = a
+    pp := &mut q
+    (*pp).t = 1
+    old := q
+    q = b
+    (*pp).t = 2
+    old.t = 3
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    io::println("done")
+    0
+}

@@ -106,6 +106,8 @@
 mod aliasing;
 mod writes;
 
+pub(super) use aliasing::slot_linked;
+
 use std::collections::HashSet;
 
 use aliasing::{Aliasing, Seat, link_creation};

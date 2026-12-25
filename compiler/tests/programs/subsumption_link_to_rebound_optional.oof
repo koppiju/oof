@@ -1,0 +1,23 @@
+//@ panic: runtime check A0002 in f failed: access conflicts with a held view
+// The local a link points to holds the link in an optional.
+use std.io
+struct A(i64 t)
+u0 f(&mut A a, &mut A b) {
+    mut ?&mut A q = some(a)
+    pp := &mut q
+    (*pp)?!.t = 1
+    q = some(b)
+    (*pp)?!.t = 2
+}
+
+u8 main() {
+    x := new A(0)
+    y := new A(0)
+    ly := &mut *y
+    lock *y as mut v {
+        f(&mut *x, ly)
+        v.t += 1
+    }
+    io::println("done")
+    0
+}

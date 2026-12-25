@@ -184,7 +184,7 @@ fn diverge(a: &Place, b: &Place) -> bool {
 /// The locals whose frame storage a link may point into: those a link creation of the body names without crossing
 /// a pointer (`&x`, `&x.f`, a slice of `x`; not `&*x` or `&x.f[i]` through an owner, link or growable array, which
 /// links into its target), and the bindings that denote linked storage.
-fn slot_linked(rel: &TypeRel, body: &Body) -> FxHashSet<Local> {
+pub(in super::super) fn slot_linked(rel: &TypeRel, body: &Body) -> FxHashSet<Local> {
     let mut out: FxHashSet<Local> = body.in_place.iter().chain(body.lenders.keys()).copied().collect();
     let linked = body.blocks.iter().flat_map(|b| &b.statements).filter_map(|st| match &st.kind {
         StatementKind::Assign(_, rv) => link_creation(rv),

@@ -21,15 +21,16 @@
 //! | a view registration (`a`), the acquisition or release of the locks of a `lock` block | every passed check (`reg` of the model) |
 //! | a call other than printing or a length, a destruction that may run a destructor | every passed check (code the analysis does not see may register views, start contexts or take locks) |
 //! | an assignment to or the end of a local | the checks whose root is reached through it or indexed with it (the rebinding of the base local) |
-//! | a write through a dereference or into a global | if it stores something a place can be dereferenced through ([`TypeRel::holds_indirection`]): the checks whose root is reached through a link, owner or array; and the checks whose root is reached by an index (a link may point to the index variable) |
+//! | a write behind a pointer (a dereference, an element of a slice or growable array), into a global, or into a local that a link may point into (a root may be resolved through that link, without naming the local) | if it stores something a place can be dereferenced through ([`TypeRel::holds_indirection`]): the checks whose root is reached through a link, owner or array; and the checks whose root is reached by an index (a link may point to the index variable) |
 //!
 //! Ending a view only makes checks pass more often, so it invalidates nothing; nor do link counts. Nor does a move
 //! out of a place: it changes no value in storage (the place is left moved-out, and an optional is set to `none` by
-//! a `SetNone` of its own, which is a write), and a root resolved through the moved-out place cannot be checked again
-//! before the place is assigned anew (a use of a moved-out value is a compile error), which is a write. So the check
-//! of a move covers the check of the write that ends the same operation: the old value of an assignment's
-//! destination is moved out and destroyed before the new one is written, an optional's value is moved out before it
-//! is set to `none`.
+//! a `SetNone` of its own, which is a write). A root resolved by name through the moved-out place cannot be checked
+//! again before the place is assigned anew (a use of a moved-out value is a compile error), which is a write. One
+//! resolved through a link to the place (`**pp` after `r = q`, where `pp` points to `q`) is the root it was until `q`
+//! is assigned, which is a write to a local that a link may point into. So the check of a move covers the check of
+//! the write that ends the same operation: the old value of an assignment's destination is moved out and destroyed
+//! before the new one is written, an optional's value is moved out before it is set to `none`.
 //!
 //! *Soundness.* Two states that agree on a check's footprint — the locals and links its place is resolved through
 //! and the registered views of the resolved root — give it the same outcome, and a state in which the root holds
@@ -39,9 +40,11 @@
 //! shared-mutable storage, whose views the thread holds while it holds the lock (lock acquisitions and releases
 //! invalidate everything) or through contexts, whose starts are calls. Places of globals are not tracked. The
 //! resolution of a root changes only by a write to a local or link it is resolved through: a direct write to such a
-//! local is seen by name, and a write through a dereference that stores no indirection cannot overwrite a link,
-//! owner or array (typing), so only the index variables remain, which are treated as if any such write could
-//! change them. The analysis runs on the full instrumentation, before any operation is erased, so every view
+//! local is seen by name where the root names it; where the root reaches the local through a link (`**pp` with `pp`
+//! pointing to the local `q`: `q = b` redirects it), a link was taken of the local's storage, and a write to such a
+//! local counts as a write behind a pointer. A write behind a pointer that stores no indirection cannot overwrite
+//! a link, owner or array (typing), so only the index variables remain, which are treated as if any such write
+//! could change them. The analysis runs on the full instrumentation, before any operation is erased, so every view
 //! registration is seen. A check covered by an earlier one that is itself erased is still sound: in the original
 //! program the earlier check runs and passes, which is what the argument uses.
 //!
@@ -52,7 +55,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::dataflow::{Edges, forward, on_all_edges};
-use super::facts::is_transparent;
+use super::facts::{is_transparent, slot_linked};
 use super::sorted_defs;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
@@ -60,7 +63,7 @@ use crate::datastructures::ir::mir::{
     Body, InstrId, Lent, Local, Place, Projection, RtOp, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// The access checks erased by subsumption, each with the check that subsumes it.
 pub(crate) type Subsumed = HashMap<InstrId, InstrId>;
@@ -89,7 +92,7 @@ impl Passed {
         self.root.uses_local(l) || self.lent == Lent::IfLent(l)
     }
 
-    /// Whether a write through a dereference may change the root the check inspected: if the write may store an
+    /// Whether a write to memory that links reach may change the root the check inspected: if the write may store an
     /// indirection (`redirects`) and the root is reached through one, or if the root is reached by an index.
     fn reached_through_memory(&self, redirects: bool) -> bool {
         let indexed = self.root.projection.iter().any(|p| matches!(p, Projection::Index(_)));
@@ -103,7 +106,8 @@ type State = HashSet<Passed>;
 pub(crate) fn subsumed(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Subsumed {
     let mut out = Subsumed::new();
     for d in sorted_defs(bodies) {
-        Subsumption { rel, body: &bodies[&d] }.run(&mut out);
+        let body = &bodies[&d];
+        Subsumption { rel, body, slot_linked: slot_linked(rel, body) }.run(&mut out);
     }
     out
 }
@@ -112,6 +116,9 @@ pub(crate) fn subsumed(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Subsum
 struct Subsumption<'r> {
     rel: &'r TypeRel<'r>,
     body: &'r Body,
+    /// the locals whose frame storage a link may point into: a write to one is a write to memory that a root may
+    /// be resolved through
+    slot_linked: FxHashSet<Local>,
 }
 
 impl Subsumption<'_> {
@@ -181,7 +188,7 @@ impl Subsumption<'_> {
             // (the operands are read or moved out: neither changes what a root resolves to, see the module documentation)
             StatementKind::Assign(dest, _) => self.write(s, dest),
             StatementKind::SetNone(p) => self.write(s, p),
-            StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => s.retain(|p| !p.uses_local(*l)),
+            StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => self.write(s, &Place::local(*l)),
             StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
             StatementKind::DestroyGroup { places, .. } => self.destruction(s, places, st),
             StatementKind::Rt(op) => {
@@ -204,14 +211,15 @@ impl Subsumption<'_> {
         }
     }
 
-
     /// The effect of writing `dest` (an assignment, its destruction): a direct write to a local
-    /// ends the checks resolved through or indexed with it; a write through a dereference or into a global ends
-    /// those it may redirect ([`Passed::reached_through_memory`]).
+    /// ends the checks resolved through or indexed with it; a write behind a pointer, into a global or into a local
+    /// that a link may point into ends those it may redirect ([`Passed::reached_through_memory`]).
     fn write(&self, s: &mut State, dest: &Place) {
-        if dest.global.is_none() && !dest.has_explicit_deref() {
+        if dest.global.is_none() && !self.rel.tcx.through_pointer(&self.body.locals, dest) {
             s.retain(|p| !p.uses_local(dest.local));
-            return;
+            if !self.slot_linked.contains(&dest.local) {
+                return;
+            }
         }
         let redirects = self.rel.place_ty(&self.body.locals, dest).is_none_or(|t| self.rel.holds_indirection(t));
         s.retain(|p| !p.reached_through_memory(redirects));
