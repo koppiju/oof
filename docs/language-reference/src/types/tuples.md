@@ -1,107 +1,134 @@
 # Tuples
 
-*Since 0.0.9 (D153).*
-
-A tuple groups a fixed number of values of possibly different types without declaring a struct for them:
+A tuple groups a few values of different types, without declaring a struct for them. A typical use is a function with
+two results:
 
 ```oof
-(u32, u1) divmod(u32 a, u32 b) {
-    (a / b, a % b == 0)          // a function returning two values
+use std.io
+
+(u32, u1) divide(u32 a, u32 b) {
+    (a / b, a % b == 0)            // the quotient, and whether the division is exact
 }
 
-q, exact := divmod(7, 2)         // q = 3, exact = false
-t := (1u8, 'x')                  // t: (u8, char)
-io::println(f"{t.0} {t.1}")      // 1 x
+u8 main() {
+    q, exact := divide(7, 2)         // takes the tuple apart
+    t := divide(8, 2)                // or keeps it together
+    io::println(f"{q} {exact} {t.0} {t}")
+    0
+}
 ```
 
 ```text
+3 false 4 (4, true)
+```
+
+If the values have a meaning that is not obvious from their types, a [struct](../items/structs.md) with named fields
+is the better choice.
+
+```ebnf
 tuple_type  = "(" type "," type { "," type } [ "," ] ")" ;
 tuple_expr  = "(" expression "," expression { "," expression } [ "," ] ")" ;
 tuple_pat   = "(" pattern "," pattern { "," pattern } [ "," ] ")" ;
 ```
 
-- A tuple has **at least two elements**. `(T)` is the type `T` itself and `(e)` the value `e` (parentheses only
-  group); `()` is not a type (the type without values is `u0`), and `(e,)` is an error.
-- Tuple types are **structural**: two tuple types are the same type if their element types are the same, in order.
-  Element types are invariant, as the type arguments of generic types are; a tuple value is converted element by
-  element where it is built: `(u16, ?u8) p = (1, 2)` gives the literals the types `u16` and `?u8`.
-- An element may have any type that a variable may have (not `u0`).
+- A tuple has at least two elements. `(e)` is just `e` in parentheses.
+- Two tuple types are the same if their element types are the same, in the same order.
+- A tuple literal takes the element types that are expected: in `(u16, ?u8) p = (1, 2)`, the elements are a `u16` and
+  a `?u8`. A finished tuple is not converted.
 
 ## Elements
 
-`t.0`, `t.1`, … are the elements of the tuple `t`, numbered from 0. They are places like the fields of a struct:
-`t.0` can be read, assigned (if `t` is a mutable place), linked to (`&mut t.1`) and moved out of; like fields they
-are reached through owners and links automatically (`r.0` for a link `r: &(u8, u8)`). `t.0.1` is the element 1 of
-the element 0. An index beyond the last element is an error that names the tuple's type and its number of
-elements.
+`t.0`, `t.1` and so on are the elements, counted from 0. They work like the fields of a struct: they can be read,
+assigned, linked to and moved out, also through a link or an owner of the tuple. `t.0.1` is the element 1 of the
+element 0.
 
 ## Unpacking and patterns
 
-[Unpacking](../expr/blocks.md#unpacking) takes a tuple apart like a struct: `a, _, mut c := t` binds the
-elements in order, `_` drops one, `..` skips the rest; through a link (`x, y := &mut t`) the targets are links to
-the elements (D145). A function returns several values by returning a tuple, which the caller unpacks.
-
-A tuple pattern `(p, q, ..)` matches a tuple whose elements match the sub-patterns, one per element; it may appear
-wherever patterns do — `match` arms, pattern conditions of `if` and `while`, and nested in other patterns — and also
-looks through owners and links to a tuple, like a variant pattern:
+A declaration with several names takes a tuple apart ([Unpacking](../expr/blocks.md#unpacking)):
 
 ```oof
-match divmod(n, 3) {
-    (0, _) => io::println("small"),
-    (q, true) => io::println(f"{q} exactly"),
-    (q, false) => io::println(f"about {q}"),
+# use std.io
+# u8 main() {
+t := (1, 'x', 2.5)
+a, _, mut c := t                 // `_` skips an element
+c += 1.0
+first, .. := t                   // `..` skips the rest
+io::println(f"{a} {c} {first}")
+
+pairs := [(1, "one"), (2, "two")]
+for (number, word) in pairs {    // unpacks each element
+    io::println(f"{number} {word}")
 }
-if some((x, y)) = find(points) { .. }
+#     0
+# }
 ```
 
-A tuple has a single shape, so a tuple pattern only tests its elements; the [exhaustiveness
-check](../expr/match.md#exhaustiveness) treats it as the product of its elements (a missing value is shown as a
-tuple, `(1, false)`).
+```text
+1 3.5 1
+1 one
+2 two
+```
 
-A `for` loop unpacks each element that is a tuple when its variable is written as a list of unpacking targets in
-parentheses: `for (k, v) in pairs { .. }` is `for e in pairs { k, v := e; .. }`. With a link binder,
-`for &(k, v) in pairs` (or `&mut`), `k` and `v` are links to the elements of each element. The targets carry their
-own modifiers (`for (mut k, v) in ..`); `for mut (k, v)` is an error.
+With `for &(k, v) in pairs`, `k` and `v` are links to the elements.
+
+A tuple is also a [pattern](../expr/match.md#patterns), in `match`, `if` and `while`:
+
+```oof
+# use std.io
+(u32, u1) divide(u32 a, u32 b) { (a / b, a % b == 0) }
+
+# u8 main() {
+match divide(9, 3) {
+    (0, _) => io::println("less than one"),
+    (q, true) => io::println(f"exactly {q}"),
+    (q, false) => io::println(f"about {q}"),
+}
+#     0
+# }
+```
+
+```text
+exactly 3
+```
 
 ## Kinds and layout
 
-A tuple type is
+A tuple behaves as its elements do:
 
-- a **copy type** if every element type is a copy type: `(u32, char)` is copied like a `u32`;
-- **linear** if an element type is [linear](../ownership/lifecycle.md#destructors): a value of it cannot be
-  destroyed implicitly, it is consumed by unpacking it and consuming the linear elements (the error says so:
-  *hint: unpack the tuple (`a, b := pair`) and consume its linear elements*);
-- **affine** otherwise: it is destroyed implicitly, element by element.
+- It is a copy type if all elements are copy types, and a move type otherwise.
+- It is destroyed element by element.
+- If an element is [linear](../ownership/lifecycle.md#destructors), which means that it must be used up, the tuple
+  must be unpacked and the element used up.
 
-A tuple has no destructor of its own, so its elements can always be moved out one by one (the rest is destroyed
-with the tuple). It is laid out like a C struct of its elements, in order, without a header.
+A tuple is stored like a struct with the same elements.
 
 ## Traits
 
-The language implements `Fmt`, `Eq` and `Clone` for every tuple whose element types implement them, element by
-element; they cannot be implemented by hand (other traits can, in the module that declares the trait:
-`impl Show for (A, B) { .. }`).
-
-- `Fmt` writes `(1, a)`: the elements in parentheses, separated by `, ` (strings and characters without quotes).
-  The alternate form `{t:#}` reaches the elements: `((1, 2), Color::Red)` (D154). The elements follow the rules of
-  a derived `Fmt` (D156, [Formatting](../expr/format.md)): a link element is written shallowly as `&T`, an optional
-  as `none` / `some(..)`, an owner as its target, so `(&x, some(2), new 3u8)` is written `(&i32, some(2), 3)`; a
-  tuple is formattable when every element is such a member.
-- `Eq` compares the elements in order; `==` and `!=` on tuples call it: `(1, 'a') == t`.
-- `Clone` clones the elements (a copy tuple is cloned by copying).
+Tuples can be compared with `==` and `!=`, cloned and formatted if all their elements can. `{t}` writes `(1, a)`: the
+elements as they are written in a struct with [`@impl(Fmt)`](../expr/format.md#links-and-owners-in-a-derived-fmt).
+Other traits can be implemented for a tuple type in the module that declares the trait: `impl Show for (A, B) { .. }`.
 
 ## Generic tuples and aliases
 
-Tuple types may contain type parameters, `(T, u8)`, and the type arguments of a generic function are inferred
-through them. A [type alias](../items/modules.md#type-aliases) can name a tuple type, also generically (D150):
+Tuple types may contain [type parameters](generics.md), and a [type alias](../items/modules.md#type-aliases) gives a
+tuple type a name:
 
 ```oof
+use std.io
+
 use (A, B) as Pair[A, B]
 
-Pair[B, A] swap[A, B](Pair[A, B] p) {
+Pair[B, A] turn[A, B](Pair[A, B] p) {
     a, b := p
     (b, a)
 }
+
+u8 main() {
+    io::println(f"{turn((1, 'x'))}")
+    0
+}
 ```
 
-Diagnostics show the alias where one is visible (`Pair[u8, u1]`) and the tuple type otherwise.
+```text
+(x, 1)
+```

@@ -1,136 +1,229 @@
 # Arrays and slices
 
-## Arrays
+oof has three types for a sequence of elements of the same type:
 
-`[T; N]` is a fixed-size sequence of `N` values of type `T`, stored inline. `N` is a constant expression of type
-`usize`. Multi-dimensional arrays are arrays of arrays: `[[f32; 4]; 4]`.
+| Type | Name | The elements are stored | Length |
+|---|---|---|---|
+| `[T; N]` | array | in the variable itself | fixed: `N` |
+| `[T]` | growable array | on the heap | changes when elements are added or removed |
+| `[]T` | slice | elsewhere: a slice is a view of a part of a sequence | fixed when the slice is made |
 
 ```oof
-[u32; 3] a = [1, 2, 3]
-[u8; 64] buf = [0; 64]        // repetition: the element is copied N-1 times
+use std.io
+
+u32 total([]u32 numbers) {            // takes any part of any sequence
+    mut sum := 0u32
+    for n in numbers { sum += n }
+    sum
+}
+
+u8 main() {
+    [u32; 4] week = [3, 1, 4, 1]      // an array
+    mut [u32] log = [5, 9]            // a growable array
+    log.push(2)
+
+    io::println(f"{total(week)} {total(log)} {total(week[1..3])}")
+    io::println(f"{week.len} {log.len} {log[0]}")
+    0
+}
 ```
 
-A repetition `[x; N]` evaluates `x` once. A copy value is copied into every element. *Since 0.0.10, preview*, a
-value of a move type that implements [`Clone`](../items/traits.md#clone) is cloned `N - 1` times and moved into the
-last element (for `N = 0` it is destroyed), so `[Name("anon"); 3]` holds three names of their own; `new [x; N]`
-fills a growable array the same way. A move type without `Clone` cannot be repeated: the error proposes
-`@impl(Clone)` (or the bound `T: Clone` on a type parameter).
+```text
+9 16 5
+4 3 5
+```
 
-The brackets come first: `T[]` (as in C or Java) is an error that names the element type and proposes `[T; N]` or
-`[T]` (*since 0.0.12, preview*; `[]char[] names` is written `[[]char; N] names`).
+All three have the field `len`, the number of elements, of type `usize`. The library adds methods for searching, sorting
+and more; see [std.slice](../../../stdlib-reference/book/slice.html).
 
-An array type with `N = 0` is equivalent to `u0`: it stores nothing, so it cannot be the type of a variable, a field
-or a parameter. The error says so and proposes the growable array `[T]` or the slice `[]T` for an empty sequence, which
-the [empty list](#the-empty-list) `[]` converts to.
+## Arrays
+
+`[T; N]` holds exactly `N` elements. `N` is known at compile time: a number, a constant, or an expression of them. An
+array of arrays is a table: `[[f32; 4]; 4]`.
+
+`[x; N]` repeats a value:
+
+```oof
+# use std.io
+@impl(Clone)
+struct Name([char] text)
+
+# u8 main() {
+[u32; 3] a = [1, 2, 3]
+[u8; 64] zeros = [0; 64]
+guests := [Name("anonymous"); 3]           // three names of their own
+#     io::println(f"{a} {zeros.len} {guests[2].text}")
+#     0
+# }
+```
+
+`x` is evaluated once and then copied. A value of a move type is cloned, so its type must implement
+[`Clone`](../items/traits.md#clone).
+
+An array of length 0 stores nothing and cannot be the type of a variable, parameter or field. Use a growable array or
+a slice for a sequence that may be empty.
 
 ## Indexing
 
-`a[i]` denotes the `i`-th element of `a` (`i` of type `usize`, untyped literals adapt). The expression is a *place*:
-it can be read, assigned, and linked to (`&a[i]`, `&mut a[i]`).
+`a[i]` is the element at position `i`, counted from 0. The index has the type `usize`. An element can be read, assigned
+and linked to (`&a[i]`, `&mut a[i]`).
 
-Other types can be indexed by implementing the [indexing traits](../items/traits.md#indexing-traits) `Index` and
-`IndexMut` (*preview*): `m[k]` is then the element their methods link to.
+An index outside of the sequence is an error at compile time if the compiler sees it, and a panic otherwise:
 
-A raw pointer can be indexed too, but `p[i]` is an address, not a place: see
-[raw pointer arithmetic](../expr/operators.md#arithmetic-operators) (*since 0.0.7*).
+```oof,panic
+# use std.io
+# u8 main() {
+scores := new [10, 20]
+for i in 0..3 {
+    io::println(f"{scores[i]}")       // panics for the index 2
+}
+#     0
+# }
+```
 
-If `i` is a constant the compiler checks it against the length. Otherwise the index is checked at run time and
-an out-of-range index panics with the index and the length (`index 9 out of range for length 2`); the check is
-listed in the [instrumentation report](../hbc/report.md) unless the compiler can prove the index in range: a loop
-`for i in 0..a.len` over the same array, or an index the program compared with the length, also as one side of
-`&&` (`if i < a.len && i < b.len { a[i] = b[i] }`, `if i > 0 && i <= a.len { a[i - 1] }`).
+```text
+10
+20
+```
+
+The program does not check an index that the compiler can prove to be inside: that of a loop `for i in 0..a.len`, or
+one that was compared with the length before.
+
+```oof,static_all
+u0 copy_into(&mut [i32] a, []i32 b) {
+    for i in 0..a.len {
+        if i < b.len { a[i] = b[i] }          // no check for either index
+    }
+}
+
+u8 main() {
+    mut a := new [0, 0, 0]
+    copy_into(&mut a, [1, 2])
+    if a == [1, 2, 0] { 0 } else { 1 }
+}
+```
+
+The remaining checks are listed in the [instrumentation report](../hbc/report.md) (*bounds checks* `B`).
+
+A type of your own can be indexed if it implements [`Index`](../items/traits.md#indexing-traits). For raw pointers,
+`p[i]` is an address and not an element ([Arithmetic operators](../expr/operators.md#arithmetic-operators)).
 
 ## Slices
 
-A slice `[]T` (or `[]mut T`) refers to a contiguous sequence of elements stored elsewhere: in an array, in a
-growable array, in another slice or in static storage. It consists of a link to the first element and a length
-(`s.len`). A slice is created by indexing with a *range*:
+A slice `[]T` refers to consecutive elements that are stored in another sequence. It consists of a link to the first
+element and a length. A slice is made by indexing with a *range*:
 
-| range | elements |
+| Range | Elements |
 |---|---|
 | `a[..]` | all |
 | `a[lo..]` | from `lo` to the end |
-| `a[..hi]` | from the start to `hi`, excluding `hi` |
-| `a[lo..hi]` | from `lo` to `hi`, excluding `hi` |
-| `a[lo..=hi]` | from `lo` to `hi`, including `hi` |
+| `a[..hi]` | from the start up to `hi`, without `hi` |
+| `a[lo..hi]` | from `lo` up to `hi`, without `hi` |
+| `a[lo..=hi]` | from `lo` up to `hi`, with `hi` |
+
+`[]mut T` is a slice whose elements can be written:
 
 ```oof
+# use std.io
+# u8 main() {
 mut [u32; 5] a = [1, 2, 3, 4, 5]
-[]u32 mid = a[1..4]           // elements 1, 2, 3
-tail := mid[1..]              // []u32: elements 2, 3
-[]mut u32 front = a[..2]      // a mutable slice: one is expected and `a` is mutable
+[]u32 middle = a[1..4]      // 2, 3, 4
+rest := middle[1..]         // 3, 4: a slice of a slice
+[]mut u32 front = a[..2]    // a mutable slice, since the variable is declared as one
 front[0] = 7
+io::println(f"{a[0]} {middle} {rest}")
+#     0
+# }
 ```
 
-The bounds are of type `usize`; a range out of bounds, or with `lo > hi`, panics. The compiler removes the check
-where it can prove `lo <= hi <= len` from comparisons in the program (*since 0.0.8*): `s[..k]` after
-`if k > s.len { return }`, `s[s.len - k..]`, `s[i..]` in a loop `for i in 0..s.len`. A range index yields a mutable slice `[]mut T` exactly where one is expected (a
-declaration, an argument, a field or a return value of type `[]mut T`) and the indexed place is mutable; otherwise
-it yields `[]T`. A mutable slice converts to an immutable one. An array or growable array converts to a shared
-slice of all its elements, `[]u32 all = a` (or `&a`); a mutable slice of all elements is written `[]mut u32 every =
-&mut a` (see [Whole arrays as slices](conversions.md#whole-arrays-as-slices)).
+```text
+7 [2, 3, 4] [3, 4]
+```
 
-Slices are links: they protect the storage they point into in the same way as `&T`. A slice is not created with
-`&` (`&a[1..3]` is an error); `&[T]` is a link to a growable array, not a slice.
+A range index gives a `[]mut T` where one is expected and the sequence can be written, and a `[]T` otherwise. A
+`[]mut T` converts to a `[]T`. A range that reaches outside of the sequence, or whose start is after its end, panics.
+As for single elements, this check is left out where the compiler can prove the range.
 
-The empty list `[]` is the empty slice where a slice is expected (`[]u32 none = []`, an argument `count([])`): it
-links to no storage at all (see [The empty list](#the-empty-list), *since 0.0.16, preview*).
+**Whole sequences.** An array or a growable array converts to a `[]T` of all its elements, as in `total(week)` above.
+If the elements may be changed, the call has to say so: `clear(&mut week)`. See [Whole arrays as
+slices](conversions.md#whole-arrays-as-slices).
+
+**Slices are links.** While a slice exists, the elements it refers to are neither freed nor moved, as for a link `&T`
+([Links](indirection.md#links)). A slice is not made with `&`: `&a[1..3]` is an error.
+
+`&[T]` is not a slice but a link to a growable array.
 
 ## Growable arrays
 
-`[T]` is an owner of a heap buffer of `T`s with a length and a capacity. It is a move type.
+A growable array `[T]` owns a block of memory on the heap that grows when elements are added.
 
 ```oof
-mut v := new [u32]                 // [u32], empty
-v.push(1)
-v.push(2)
-[]u32 view = &v                   // slice of the current elements
+# use std.io
+# u8 main() {
+mut names := new [[char]]     // empty; the element type is `[char]`, a growable text
+names.push("Ada")
+names.push("Alan")
+names.push("Grace")
+last := names.pop()            // removes the last element: `some("Grace")`
+first := names.swap_remove(0)  // removes the first one, and moves the last one there
+io::println(f"{last} {first} {names}")
+#     0
+# }
 ```
 
-A *buffer literal* `new [a, b, c]` creates a growable array holding the listed elements, `new [e; n]` one holding
-`n` copies of the copy value `e` (`n` a constant). The elements are evaluated (and moved, for move types) first, in
-order; then the array is created and the elements are stored in it as if by `push`. The element type is that of the
-list, or the element type of an expected `[T]`:
-
-```oof
-mut v := new [1, 2, 3]             // [i32]
-zeros := new [0u8; 16]             // [u8], 16 elements
-nodes := new [new Node(1), new Node(2)]   // [*Node]: the owners move into the array
+```text
+some(Grace) some(Ada) [Alan]
 ```
 
-Since 0.0.14 a plain list literal also converts to a growable array where one is expected (`[u8] v = [1, 2]`),
-like every array ([Conversions](conversions.md#growable-arrays)); `new [..]` creates one where no type is expected.
+Ways to create one:
 
-Growing the buffer may move its elements to a new allocation. While a link into the buffer exists, an operation that
-would relocate it is rejected statically or panics at run time (see [Address stability](../hbc/address-stability.md)).
+| Form | Creates |
+|---|---|
+| `new [T]` | an empty growable array of a type `T` |
+| `new [a, b, c]` | one with these elements |
+| `new [x; N]` | one with `N` copies of `x`; `N` is known at compile time |
+| `for _ in 0..n => x` | one with `n` elements, for any `n` ([Collecting loops](../expr/control-flow.md#collecting-loops)) |
+| `[u8] v = [1, 2]` | from an array, where a growable array is expected ([Conversions](conversions.md#growable-arrays)) |
 
-The methods of a growable array `v` (a mutable place) are `v.push(x)`, which appends `x`; `v.pop()`, which
-removes the last element and returns it (`?T`, `none` for an empty array); and *since 0.0.8* `v.swap_remove(i)`,
-which removes the element at index `i` and returns it (`none` if `i` is not below `v.len`), moving the last element
-into its place: it takes constant time, and the order of the remaining elements changes.
+The basic methods:
 
-```oof
-mut v := new [10, 20, 30, 40]
-x := v.swap_remove(1)             // some(20); v is [10, 40, 30]
-y := v.swap_remove(7)             // none; v is unchanged
+| Method | Effect |
+|---|---|
+| `v.push(x)` | adds `x` at the end |
+| `v.pop()` | removes the last element and gives it back; `none` if there is none |
+| `v.swap_remove(i)` | removes the element at `i` and puts the last element in its place; `none` if `i` is not below `v.len` |
+
+`swap_remove` takes the same time for every length, but changes the order. More methods are described under
+[std.mem](../../../stdlib-reference/book/mem.html).
+
+**Growing moves the elements.** When the block is full, `push` allocates a larger one and moves the elements there. A
+link or slice to an element would then point to freed memory. So while such a link is in use, a `push` is a compile
+error, or a panic if the compiler cannot decide it:
+
+```oof,error
+# use std.io
+# u8 main() {
+mut v := new [1, 2]
+first := &v[0]
+v.push(3)             // error: this may move the elements, and `first` is used below
+io::println(f"{*first}")
+#     0
+# }
 ```
 
-`push` panics when no memory is left for the larger buffer. The *fallible growth* of
-[`std.mem`](../../../stdlib-reference/book/mem.html) (*since 0.0.12, preview*) reports that as the error
-`HeapErr::OutOfMemory` instead, and leaves the array unchanged: `v.try_push(x)` appends `x`, `v.try_reserve(n)` makes
-room for `n` more elements (so that the next `n` pushes do not grow the buffer), and `v.try_append(items)` appends
-copies of the elements of the slice `items` (element types that are `Copy`), all of them or none. They may relocate
-the buffer like `push`, with the same check for links into it. A `@nopanic` function can grow arrays only through them
-(see [Capabilities](../items/capabilities.md)): the compiler knows that a push onto an array that `try_reserve` made
-room for does not grow it.
+See [Address stability](../hbc/address-stability.md).
+
+**When memory runs out,** `push` panics. The methods `try_push`, `try_reserve` and `try_append` of
+[std.mem](../../../stdlib-reference/book/mem.html) report the error `HeapErr::OutOfMemory` instead and leave the array
+as it was. In a function marked [`@nopanic`](../items/capabilities.md), arrays can only grow in this way:
 
 ```oof
 use std.mem::{ HeapErr }
 
 @nopanic
-[u8] doubled([]u8 bytes) !HeapErr {
+pub [u8] doubled([]u8 bytes) !HeapErr {
     mut out := new [u8]
-    out.try_reserve(bytes.len +| bytes.len)!
+    out.try_reserve(bytes.len +| bytes.len)!      // room for all elements at once
     for b in bytes {
         out.try_push(b)!
         out.try_push(b)!
@@ -141,72 +234,72 @@ use std.mem::{ HeapErr }
 
 ## The empty list
 
-*Since 0.0.16, preview.* The empty list `[]` has no element to take its type from, so it takes the type that the
-context expects: in a declaration with a type, an argument, a return value, the right operand of `else`, and where it
-meets the other branch of an `if` or `match` (or the other operand of `==`):
-
-| expected type | `[]` is |
-|---|---|
-| `[T; 0]` | the empty array |
-| `[T]` | a new empty growable array; it does not allocate |
-| `[]T`, `[]mut T` | the empty slice: no elements, linked to no storage |
-| `&[T]` | a link to the one static empty growable array; nothing writes through a read-only link, so all of them share it |
-| `&mut [T]`, `&[]T` | a link to a new empty value stored in a temporary, like every linked value (see [Places and values](../expr/index.md#places-and-values)) |
-
-The empty slice and the link to the static empty growable array depend on no temporary and protect no storage, so
-they are valid as long as they are used: as the value of a variable, the branch of an `if`, or the result of a
-function. A missing entry of a map of growable arrays is thus an empty sequence:
+`[]` is an empty sequence. It has no elements that could tell their type, so it takes the type that is expected:
 
 ```oof
-usize count([]Operator ops) { ops.len }
+use std.io
+use std.collections::{ Map }
 
-&[Operator] operators_of(&Map[u32, [Operator]] m, u32 p) { m.get(&p) else [] }
+usize count([]u32 list) { list.len }
 
-n := count(m.get(&p) else [])                                   // the `?&[Operator]` of `get`, or an empty one
-k := count(if some(l) = m.get(&p) { l[..] } else { [] })        // the branches meet in `[]Operator`
+u8 main() {
+    [u8] bytes = []                      // an empty growable array
+    []u8 none_of_them = []               // an empty slice
+    mut groups := Map[u32, [u32]]()
+    discard groups.insert(1, [10, 20])
+    io::println(f"{bytes.len} {none_of_them.len} {count([])}")
+    io::println(f"{count(groups.get(&1) else [])} {count(groups.get(&2) else [])}")
+    0
+}
 ```
 
-This is the typing of a literal, not a conversion of a value: an empty list never borrows anything, so it needs no
-`&mut`, unlike a whole array or growable array passed as a mutable slice (`[]mut u32 all = &mut a`); `[]` stays
-valid wherever a slice is expected.
+```text
+0 0 0
+2 0
+```
 
-Without an expected type `[]` has no type a variable can have (it is an array of `never`, `[never; 0]`): `x := []` is
-an error that asks for the element type, `[u8] x = []` (a growable array) or `[]u8 x = []` (an empty slice).
-`[T; N] a = []` with `N > 0` is an error too.
+| Expected type | `[]` is |
+|---|---|
+| `[T]` | a new growable array; nothing is allocated until an element is added |
+| `[]T`, `[]mut T` | a slice of no elements |
+| `&[T]` | a link to an empty growable array that exists as long as the program |
+| `&mut [T]`, `&[]T` | a link to a new empty value in a [temporary](../expr/index.md#places-and-values) |
+
+An empty slice and an empty `&[T]` point to nothing that could go away, so a function may return them. Without an
+expected type, `x := []` is an error that asks for the element type.
 
 ## Collection literals
 
-*Since 0.0.14* (D200). Where a library collection is expected, an array literal initializes it:
+The collections of the library, such as sets and maps, are written like arrays:
 
 ```oof
-Set s = [1, 2, 3, 4]                     // Set[i32]
-Map m = [
-    (0, "ju"),
-    (1, "joseph")
-]                                        // Map[i32, [char]]
-Map[u32, [[char]]] groups = [(0, ["a", "b"]), (1, [])]
-Set[u8] empty = []
-usize n = count([7, 8])                  // a parameter `Set[u8] s`
+use std.io
+use std.collections::{ Map, Set }
+
+u8 main() {
+    Set primes = [2, 3, 5, 7]                       // a `Set[i32]`
+    Map names = [(1, "one"), (2, "two")]            // a `Map[i32, [char]]`
+    Map[u32, [[char]]] groups = [(0, ["a", "b"]), (1, [])]
+    Set[u8] empty = []
+    io::println(f"{primes.len()} {names.len()} {groups.len()} {empty.len()}")
+    0
+}
 ```
 
-- A type takes part by declaring an [implicit constructor](conversions.md#implicit-constructors) that takes a
-  growable array, `@implicit pub Self init([E] elements)` (*since 0.0.14*, D224; before, the compiler called a
-  function named `from_elements`); liboof's `Set[T]`, `Deque[T]` and `Heap[T]` do with `E = T`, `Map[K, V]` with
-  `E = (K, V)`. The literal takes the parameter type directly: its elements are checked against `E`, so the implicit
-  conversions apply to them (`"ju"` becomes a `[char]`), moved into a new growable array in order, and passed to the
-  constructor. A map keeps the last entry of a key, like repeated `insert`; a key given twice as a constant is a
-  warning (`duplicate_key`, see the compiler reference). A collecting `for` expression converts the same way:
-  `Set[u32] s = for x in xs { x * x }`.
-- The literal applies wherever the collection type is expected: declarations, assignments, arguments, returns,
-  constructor fields, `push`. A growable array value `[E]` converts too (it is the constructor's argument), but a
-  fixed array *value* `[E; N]` does not: that would be two conversions; write `Set[u8](a)`.
-- In a local variable declaration the type arguments may be left out (`Set s = [..]`): they are taken from the
-  elements, the first one deciding, with text literals taken as `[char]` and integer literals as `i32` unless the
-  declaration names the type (`Set[u8] s = [1, 2]`). An empty literal needs the type arguments. A collecting `for`
-  gives them by the type of the values it collects (`Map m = for i in 0..10usize { (i, f"{i}") }` is a
-  `Map[usize, [char]]`, see [Collecting loops](../expr/control-flow.md#collecting-loops)).
-- The literal allocates (the collection and the growable array with the elements): in a `@noalloc` function it is
-  an error at the literal, and `--report=allocs` lists it.
+```text
+4 2 2 0
+```
 
-The protocol is an ordinary language feature: a user type with an `@implicit init([E] elements)` takes literals in
-the same way.
+This works wherever the collection type is expected: in declarations, arguments, results and fields. A `for` loop that
+collects values can be used in the same way: `Set[u32] squares = for x in xs { x * x }`
+([Collecting loops](../expr/control-flow.md#collecting-loops)).
+
+- **Type arguments.** The declaration of a local variable may leave them out, as in `Set primes`. They are then taken
+  from the elements, where text counts as `[char]` and numbers as `i32`. An empty literal needs them.
+- **Maps** take pairs `(key, value)`. If a key occurs twice, the last entry counts; the compiler warns if both are
+  constants.
+- **Only literals** convert. An array variable `a` does not become a set by itself; write `Set[u8](a)`.
+- **Cost.** The literal allocates memory, so it is an error in a [`@noalloc`](../items/capabilities.md) function.
+
+Types of your own can take literals too. All they need is an
+[implicit constructor](conversions.md#implicit-constructors) with one growable array as its parameter.
