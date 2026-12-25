@@ -129,6 +129,9 @@ pub struct Program {
     pub deferred_prelude: Vec<String>,
     /// the packages the program depends on, whose modules it names under `dep`
     pub dependencies: Dependencies,
+    /// the functions of the inherent impls by the type they name ([`Program::inherent_fns`]), indexed once the
+    /// imports are resolved (until then the impls' self types may not resolve yet)
+    inherent: std::sync::OnceLock<HashMap<DefId, Vec<DefId>>>,
 }
 
 /// The first component of the dotted names of the program's own modules: the source root, the directory of the root
@@ -397,18 +400,37 @@ impl Program {
 
     /// All associated functions and methods in inherent impls whose self type names `ty`, by declaration order.
     pub fn inherent_fns(&self, ty: DefId) -> Vec<DefId> {
+        if let Some(index) = self.inherent.get() {
+            return index.get(&ty).cloned().unwrap_or_default();
+        }
         let mut out = Vec::new();
-        for imp in &self.impls {
-            if imp.trait_.is_some() {
-                continue;
-            }
-            if let ast::TypeKind::Path { path, .. } = &imp.self_ty.kind
-                && self.resolve_path(imp.module, path) == Some(Binding::Def(ty))
-            {
-                out.extend(imp.fns.iter().copied());
+        for (self_ty, fns) in self.inherent_impls() {
+            if self_ty == ty {
+                out.extend(fns.iter().copied());
             }
         }
         out
+    }
+
+    /// The inherent impls whose self type names a definition, with that definition and their functions.
+    fn inherent_impls(&self) -> impl Iterator<Item = (DefId, &[DefId])> {
+        self.impls.iter().filter(|imp| imp.trait_.is_none()).filter_map(|imp| match &imp.self_ty.kind {
+            ast::TypeKind::Path { path, .. } => match self.resolve_path(imp.module, path) {
+                Some(Binding::Def(ty)) => Some((ty, imp.fns.as_slice())),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// Indexes the functions of the inherent impls by their self types (once all names are bound: after that a
+    /// lookup does not resolve the self type of every impl again).
+    fn index_inherent_fns(&self) {
+        let mut index: HashMap<DefId, Vec<DefId>> = HashMap::new();
+        for (ty, fns) in self.inherent_impls() {
+            index.entry(ty).or_default().extend(fns.iter().copied());
+        }
+        let _ = self.inherent.set(index);
     }
 
     /// Whether the name `name` of `module`, bound to `b`, belongs to the module's interface, so that other modules
@@ -582,6 +604,7 @@ impl<'a> Loader<'a> {
             }
         });
         timing::note(|| self.module_sizes());
+        self.program.index_inherent_fns();
         self.program
     }
 
