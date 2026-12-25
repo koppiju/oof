@@ -7,7 +7,7 @@ use oof::utils::diag::Diag;
 use oof::utils::diag::pretty::{Renderer, SingleFile};
 
 use crate::diag::error;
-use crate::manifest::{FILE_NAME, Manifest};
+use crate::manifest::{FILE_NAME, Kind, Manifest};
 
 /// The directory of the build output, below the project directory.
 pub const TARGET_DIR: &str = "target";
@@ -57,12 +57,24 @@ impl Project {
         if !project.root_file().is_file() {
             let msg = format!("the root file `{}` does not exist", project.manifest.root.display());
             let file = project.root_file();
-            let d = error(project.manifest.root_span.clone(), msg, "named here")
-                .note("the root file is the module declaring `main`; the other modules are found from its `use`s")
-                .hint(format!("create `{}`, or name another file with `root = \"..\"` in `[package]`", file.display()));
+            let d = match project.manifest.kind {
+                Kind::App => error(project.manifest.root_span.clone(), msg, "named here")
+                    .note("the root file is the module declaring `main`; the other modules are found from its `use`s")
+                    .hint(format!("create `{}`, or name another file with `root = \"..\"` in `[package]`", file.display())),
+                Kind::Lib => error(project.manifest.root_span.clone(), msg, "a library")
+                    .note("the root module of a library is src/lib.oof (`dep.<name>` for its users); its other modules are the other files of src/")
+                    .hint(format!("create `{}`", file.display())),
+            };
             return Err(invalid(vec![d]));
         }
         Ok(project)
+    }
+
+    /// The project directory as an absolute path (for paths that outlive the current directory, such as those given
+    /// to the compiler for dependencies).
+    pub fn absolute_dir(&self) -> PathBuf {
+        let dir = if self.dir.as_os_str().is_empty() { std::path::Path::new(".") } else { &self.dir };
+        std::path::absolute(dir).unwrap_or_else(|_| self.dir.clone())
     }
 
     /// The root module of the program.
