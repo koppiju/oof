@@ -43,6 +43,9 @@ struct Directives {
     /// compile with optimized instrumentation only (`//@ hbc: optimized`): no differential run with full
     /// instrumentation
     hbc_optimized: bool,
+    /// not run with the metadata in headers (`//@ metadata: table`): the program makes a link from the address of an
+    /// object that it never converted a link to, which only the table finds
+    table_only: bool,
     /// compile with `--no-atomic-locks` (`//@ no-atomic-locks`): every contended `lock` block acquires its lock
     no_atomic_locks: bool,
     /// compile with `--no-object-invariants` (`//@ no-object-invariants`): the program tests a check that the
@@ -80,6 +83,10 @@ fn directives(src: &str) -> Directives {
                 "full" => d.hbc_full = true,
                 "optimized" => d.hbc_optimized = true,
                 other => panic!("unknown `hbc` directive value `{other}`"),
+            },
+            "metadata" => match val.as_str() {
+                "table" => d.table_only = true,
+                other => panic!("unknown `metadata` directive value `{other}`"),
             },
             other => panic!("unknown directive `{other}`"),
         }
@@ -163,6 +170,9 @@ fn run_program(path: &Path, lowering: Lowering) -> Result<(), String> {
     let Lowering { repr, metadata, mirrors } = lowering;
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
+    if d.table_only && metadata == Metadata::Header {
+        return Ok(());
+    }
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
     let out_dir = common::target_tmp()
         .join(format!("programs-{repr:?}-{metadata:?}-{mirrors:?}"));

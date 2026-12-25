@@ -1,0 +1,16 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+//@ metadata: table
+// The pointer addresses a field that holds an owner.
+use std.io
+use cix.atomic
+use cix.atomic::{Ordering}
+struct N(u64 v)
+struct W(u64 k, *mut N n)
+u8 main() {
+    mut w := W(1, new N(1))
+    a := unsafe atomic::load(&w.n as #*mut N as #usize, Ordering::SeqCst)
+    l := unsafe { &*(a as #N) }
+    w.n = new N(2)
+    io::println(f"{l.v} {w.k}")
+    0
+}

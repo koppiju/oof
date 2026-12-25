@@ -1,0 +1,16 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+//@ metadata: table
+// A callee reads the bits of the link it is given and returns them as a number.
+use std.io
+use cix.atomic
+use cix.atomic::{Ordering}
+struct N(u64 v)
+usize bits(&N h) { unsafe atomic::load(&h as #&N as #usize, Ordering::SeqCst) }
+u8 main() {
+    mut t := new N(1)
+    a := bits(&*t)
+    l := unsafe { &*(a as #N) }
+    t = new N(2)
+    io::println(f"{l.v}")
+    0
+}

@@ -1,0 +1,15 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+//@ metadata: table
+// `atomic::fetch_add` returns the integer it found at the address: the address in the owner.
+use std.io
+use cix.atomic
+use cix.atomic::{Ordering}
+struct N(u64 v)
+u8 main() {
+    mut t := new N(1)
+    a := unsafe atomic::fetch_add(&t as #*mut N as #mut usize, 0, Ordering::SeqCst)
+    l := unsafe { &*(a as #N) }
+    t = new N(2)
+    io::println(f"{l.v}")
+    0
+}

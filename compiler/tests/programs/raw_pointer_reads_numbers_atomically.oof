@@ -1,0 +1,19 @@
+//@ run
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations
+// Pointers to numbers that are only read atomically, and pointers that are only compared, give no access to their
+// targets: no lifetime check is needed for `t`.
+use std.io
+use cix.atomic
+use cix.atomic::{Ordering}
+struct N(usize v, ?*mut N next)
+u8 main() {
+    mut t := new N(1, none)
+    mut usize n = 7
+    a := unsafe atomic::load(&n as #usize, Ordering::SeqCst)
+    b := unsafe atomic::load(&t.v as #usize, Ordering::SeqCst)
+    same := &*t as #N == &*t as #N
+    t = new N(2, none)
+    n += 1
+    io::println(f"{a} {b} {same} {t.v} {n}")
+    0
+}

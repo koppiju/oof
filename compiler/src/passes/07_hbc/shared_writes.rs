@@ -175,19 +175,18 @@ fn raw_of_shared(rel: &TypeRel, body: &Body, rv: &Rvalue) -> bool {
 /// Whether the `#T` pointer assigned to `dest` is only passed, possibly after casts to other `#T` pointers (`depth`
 /// counts them), to foreign functions of the library declared `@readonly` or to intrinsics, none of which returns
 /// a raw pointer: the passing of read-only data to the runtime (`oofrt_parse_f64(text as #char, text.len)`). The
-/// pointee must hold no pointer, at the origin and after every cast ([`holds_pointer`]): reading through the pointer
-/// would otherwise yield an address (`volatile::read(&l as #&u8 as #usize)` returns the bits of the link `l`, and
-/// `addr as #mut u8` writes its target; so could a `@readonly` function returning an integer). Reading plain data
-/// yields no address, whatever type it is read as. Other
-/// foreign code is not trusted with such a pointer, whatever the types of the call: it may keep it, or store it
-/// where the program reads it back writable (through an out-parameter of any type, an address passed as an integer,
-/// a slot registered by an earlier call). `@readonly` functions only read through it during the call, and the
-/// compiler implements the intrinsics.
+/// pointee must hold no pointer, at the origin and after every cast ([`TypeRel::holds_indirection`]): reading
+/// through the pointer would otherwise yield an address (`volatile::read(&l as #&u8 as #usize)` returns the bits of
+/// the link `l`, and `addr as #mut u8` writes its target; so could a `@readonly` function returning an integer).
+/// Reading plain data yields no address, whatever type it is read as. Other foreign code is not trusted with such a
+/// pointer, whatever the types of the call: it may keep it, or store it where the program reads it back writable
+/// (through an out-parameter of any type, an address passed as an integer, a slot registered by an earlier call).
+/// `@readonly` functions only read through it during the call, and the compiler implements the intrinsics.
 fn confined(rel: &TypeRel, body: &Body, dest: &Place, depth: u32) -> bool {
     const MAX_CASTS: u32 = 4;
     let Some(t) = dest.whole_local() else { return false };
     let TyKind::Raw { mutable: false, target, .. } = rel.kind(body.local(t).ty) else { return false };
-    if depth > MAX_CASTS || holds_pointer(rel, *target) {
+    if depth > MAX_CASTS || rel.holds_indirection(*target) {
         return false;
     }
     let reads = |p: &Place| p.uses_local(t);
@@ -222,23 +221,6 @@ fn confined(rel: &TypeRel, body: &Body, dest: &Place, depth: u32) -> bool {
             }
             _ => true,
         })
-}
-
-/// Whether a value of the type is or stores a pointer (a link, slice, raw pointer, owner, growable array, function
-/// or future): its bytes may hold an address.
-fn holds_pointer(rel: &TypeRel, ty: TyId) -> bool {
-    rel.tcx.reaches(ty, false, &|k| {
-        matches!(
-            k,
-            TyKind::Link { .. }
-                | TyKind::Slice { .. }
-                | TyKind::Raw { .. }
-                | TyKind::Owner { .. }
-                | TyKind::Buffer(_)
-                | TyKind::Fn(_)
-                | TyKind::Future(_)
-        )
-    })
 }
 
 /// Whether the kind is a shared link or slice.

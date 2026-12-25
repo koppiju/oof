@@ -834,7 +834,8 @@ impl<'a> TypeRel<'a> {
 
     /// Whether a value of the type may contain (inline) something a place can be dereferenced through: an owner, a
     /// growable array, a link, a slice or a raw pointer, or a value of a type that is not known (generic). Storing
-    /// a value of any other type cannot change the storage root a place resolves to.
+    /// a value of any other type cannot change the storage root a place resolves to, and its bytes, read through a raw
+    /// pointer as whatever type, contain no address of storage (that of a function is none).
     pub fn holds_indirection(&self, t: TyId) -> bool {
         let plain = |k: &TyKind| {
             matches!(
