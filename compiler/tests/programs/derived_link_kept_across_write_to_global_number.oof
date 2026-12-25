@@ -1,0 +1,22 @@
+//@ run
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations
+// Writing a number to a global moves no owner: the callee given `g` still reaches the list only below the target of
+// `g`, and `g.next = none` cannot destroy what `h` points to.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut i64 CALLS = 0
+u0 f(&mut N g) {
+    CALLS += 1
+    g.v = 3
+}
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(4, none)))))
+    h := &mut *t
+    g := &mut *h.next?!
+    CALLS = 5
+    f(g)
+    g.next = none
+    io::println(f"{h.v} {CALLS}")
+    0
+}

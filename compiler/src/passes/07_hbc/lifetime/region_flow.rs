@@ -61,14 +61,30 @@ impl LinkFlow<'_> {
         if !to.found.is_empty() {
             self.arrives_behind(&from, &to.found, ev);
         }
+        // the destination may be storage of no region of the function
+        if to.roots.is_empty() || to.foreign {
+            self.leaves(s, &from.roots, ev);
+        }
         let into = to.roots;
         if into.is_empty() {
             if !from.roots.is_empty() {
                 ev(Event::OwnersOut(from));
             }
         } else {
-            let labelled = Some(self.heap_holders(s).into_iter().map(|(_, root)| root).collect());
-            ev(Event::Owners { into, from, labelled });
+            ev(Event::Owners { into, from, labelled: Some(self.labelled(s)) });
+        }
+    }
+
+    /// The regions that some holder or carrier is labelled with in the state `s`.
+    fn labelled(&self, s: &Pts) -> BTreeSet<Root> {
+        self.heap_holders(s).into_iter().map(|(_, root)| root).collect()
+    }
+
+    /// A value that owns heap storage may leave the regions `from` for storage that is no region of the function
+    /// (`Event::Leaves`); `s`: the state whose holders and carriers may link into it.
+    fn leaves(&self, s: &Pts, from: &BTreeSet<Root>, ev: Sink) {
+        if !from.is_empty() {
+            ev(Event::Leaves { from: from.clone(), labelled: self.labelled(s) });
         }
     }
 
@@ -118,6 +134,10 @@ impl LinkFlow<'_> {
             };
             if !there.found.is_empty() {
                 self.arrives_behind(&here, &there.found, ev);
+            }
+            // (where the callee found that storage, the caller may know no region)
+            if there.foreign || there.unknown || !there.found.is_empty() {
+                self.leaves(call.during, &here.roots, ev);
             }
             if writable && !here.found.is_empty() {
                 self.arrives_behind(&there, &here.found, ev);
@@ -392,7 +412,13 @@ impl LinkFlow<'_> {
         match callee {
             Callee::Fn(f) => self.call_events(s, &during, point, *f, dest, ev),
             Callee::Indirect(_) => self.unknown_call(s, args, dest, ev),
-            Callee::Spawn(sp) => self.spawn_checks(s, sp, args, point.at, ev),
+            Callee::Spawn(sp) => {
+                // what is moved into a context lives on in another thread
+                for a in args.iter().filter(|a| matches!(a, Operand::Move(_))) {
+                    self.leaves(&during, &self.owner_source(s, a).roots, ev);
+                }
+                self.spawn_checks(s, sp, args, point.at, ev)
+            }
             Callee::Intrinsic { kind, site } => self.intrinsic_events(s, *kind, *site, point, ev),
         }
     }
@@ -460,7 +486,12 @@ impl LinkFlow<'_> {
         if !linked.is_empty() {
             ev(Event::HeapLink(linked));
         }
-        self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest }, summary, ev);
+        // storage the callee may move out of what it is given, into storage that is no region of its own or of
+        // this function (`RegionSummary::departs`)
+        for (a, _) in reaches.iter().zip(&summary.departs).filter(|(_, departs)| **departs) {
+            self.leaves(during, &a.reach.roots, ev);
+        }
+        self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest, during }, summary, ev);
         // what the callee finds only through links it parked may be what it acts on, or not: no check on those
         // regions is proven from here on (`parked`)
         if with_parked.is_some() {
@@ -574,12 +605,13 @@ impl LinkFlow<'_> {
     }
 }
 
-/// A call for [`LinkFlow::stray_events`]: its arguments with what the callee reaches through them, and the regions
-/// its result arrives in.
+/// A call for [`LinkFlow::stray_events`]: its arguments with what the callee reaches through them, the regions
+/// its result arrives in, and the state of the caller's holders while it runs.
 struct Call<'c> {
     args: &'c [Operand],
     reaches: &'c [ArgReach],
     dest: &'c BTreeSet<Root>,
+    during: &'c Pts,
 }
 
 /// Whether the terminator is a call whose result is stored into the whole local `l`.

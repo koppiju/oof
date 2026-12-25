@@ -1,0 +1,17 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// As region_owner_moved_into_global.oof, with the owner stored by `replace`.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    _old := replace(&mut GA, some(t))
+    w := &*GA?!.next?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+    0
+}

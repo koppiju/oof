@@ -1,0 +1,20 @@
+//@ panic: runtime check R0001 in main failed: the object is destroyed or relocated while links to it still exist
+// The relocation check of `g.xs.push(..)` reads the links into the elements; after the owner moved into the global,
+// `w` is one that was made from there.
+use std.io
+struct N(i64 v, ?*mut N next, [i64] xs)
+@tls
+mut ?*mut N GA = none
+u8 main() {
+    t := new N(1, some(new N(2, none, new [5, 6])), new [i64])
+    g := &mut *t.next?!
+    GA = some(t)
+    w := &GA?!.next?!.xs[0]
+    mut i64 i = 0
+    while i < 100 {
+        g.xs.push(i)
+        i += 1
+    }
+    io::println(f"{*w}")
+    0
+}

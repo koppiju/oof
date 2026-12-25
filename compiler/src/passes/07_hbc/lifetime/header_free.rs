@@ -145,6 +145,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         | Event::StoredIn { .. }
         | Event::StoredBehind { .. }
         | Event::OwnersOut(_)
+        | Event::Leaves { .. }
         | Event::ViewPlace { .. } => {}
     });
     // Shared-mutable variables carry their lock in the header, so they are never header-free. Their lifetime

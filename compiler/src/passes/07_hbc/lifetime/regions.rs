@@ -124,8 +124,12 @@
 //! the region brings only links labelled with its source region, which is merged, or opens the class if the source
 //! is foreign; a callee acts on the regions it reaches as its summary says, and its own links die when it returns
 //! unless it keeps them (an escape) or returns them (the result's targets include the regions of all link
-//! arguments). Storage that leaves a region (an owner moved into a global, a callee, a context) is no longer
-//! covered, and can only come back through one of the merging or opening steps above.
+//! arguments). Storage that leaves a region for storage of no region of the activation (an owner moved into a
+//! global, behind a stored link, into a context, or by a callee into such a place: [`RegionSummary::departs`]) is
+//! no longer covered, and can only come back through one of the merging or opening steps above; a holder
+//! labelled with the region may still link into it, and there others may link into it as well, so the region
+//! opens if such a holder or carrier exists at the move ([`Step::Leaves`]). Without one the region stays closed:
+//! no link of the function leads into the storage that left (one that a callee hands back is not seen).
 //!
 //! *Checks.* A check inspects the counts of heap roots owned by the checked place (and of the heap root containing
 //! it); if the place lies in a tracked region, every link into those roots is held by a holder labelled with the
@@ -178,6 +182,10 @@ pub(crate) struct RegionSummary {
     /// behind one of them (the same or another one): two places that may lie in two regions of the caller, which
     /// treats all regions it finds behind these arguments as one
     pub shuffles: BTreeSet<usize>,
+    /// the function may move a value that owns heap storage out of the region of the slot into storage that is no
+    /// region of its own and stays reachable by others (a global, storage behind a stored link, a context): the
+    /// links the caller holds into the region may then point into storage that is no longer part of it
+    pub departs: Vec<bool>,
 }
 
 impl RegionSummary {
@@ -190,6 +198,7 @@ impl RegionSummary {
             strays: BTreeSet::new(),
             stray_opens: BTreeSet::new(),
             shuffles: BTreeSet::new(),
+            departs: vec![false; params + 1],
         }
     }
 
@@ -211,7 +220,8 @@ impl RegionSummary {
     pub(crate) fn touched_by_links_only(&self, i: usize) -> bool {
         let alone = self.class.iter().filter(|c| Some(*c) == self.class.get(i)).count() == 1;
         let strays = self.strays.iter().any(|(slot, behind)| *slot == i || *behind == i);
-        alone && self.open.get(i) == Some(&false) && !strays && !self.stray_opens.contains(&i)
+        let stays = self.departs.get(i) == Some(&false);
+        alone && self.open.get(i) == Some(&false) && stays && !strays && !self.stray_opens.contains(&i)
             && !self.shuffles.contains(&i)
     }
 }
@@ -478,6 +488,12 @@ enum Step {
     Strays { from: BTreeSet<Root>, opened: bool, behind: BTreeSet<u32>, arrival: bool },
     /// an owning value moves between two places found behind the parameters
     Shuffles(BTreeSet<u32>),
+    /// an owning value may leave the regions `from` for storage that is no region of the body, while holders or
+    /// carriers are labelled with the regions `labelled`: if one of the labels is of the class of a source, that
+    /// link may point into the storage that left, where links nobody follows can be made, so nothing is proven
+    /// from the sources any more ([`State::left`]). (For the body only: the summary tells the callers that storage
+    /// left, and they look at their own holders.)
+    Leaves { from: BTreeSet<Root>, labelled: BTreeSet<Root> },
 }
 
 /// The classes of regions and what is open at a program point.
@@ -487,6 +503,8 @@ struct State {
     open: BTreeSet<Opened>,
     /// `(b, a)`: the region `b` received storage from the region `a` without being merged with it
     inherits: BTreeSet<(Root, Root)>,
+    /// the regions that storage left while a holder or carrier was labelled with their class ([`Step::Leaves`])
+    left: BTreeSet<Root>,
 }
 
 impl State {
@@ -512,8 +530,20 @@ impl State {
             }
             Step::Fresh(r) => {
                 if !self.open.contains(&Opened::Region(*r)) {
+                    // (the links that may point into storage that left it are gone as well)
+                    self.left.remove(r);
                     let left = self.classes.detach(*r);
                     self.forget_inheritance(*r, left);
+                }
+            }
+            Step::Leaves { from, labelled } => {
+                // (the regions of the labels are marked as well: a source may be a temporary that starts over
+                // as soon as the value has gone through it)
+                let sources = self.classes_of(from);
+                let linked: Vec<Root> =
+                    labelled.iter().filter(|l| sources.contains(&self.classes.rep(**l))).copied().collect();
+                if !linked.is_empty() {
+                    self.left.extend(from.iter().copied().chain(linked));
                 }
             }
             Step::Strays { .. } | Step::Shuffles(_) => {}
@@ -542,6 +572,7 @@ impl State {
         other.classes.classes().iter().for_each(|c| self.classes.merge(c));
         self.open.extend(other.open.iter().copied());
         self.inherits.extend(other.inherits.iter().copied());
+        self.left.extend(other.left.iter().copied());
         *self != before
     }
 
@@ -549,6 +580,12 @@ impl State {
     fn is_open(&self, r: Root) -> bool {
         let c = self.classes.rep(r);
         self.open.iter().any(|o| matches!(o, Opened::Region(x) if self.classes.rep(*x) == c))
+    }
+
+    /// Whether storage may have left the class of `r` while a holder or carrier was labelled with it.
+    fn has_left(&self, r: Root) -> bool {
+        let c = self.classes.rep(r);
+        self.left.iter().any(|x| self.classes.rep(*x) == c)
     }
 
     fn classes_of(&self, roots: &BTreeSet<Root>) -> BTreeSet<Root> {
@@ -627,9 +664,14 @@ struct Point {
 }
 
 impl Point {
-    /// Whether the region of `r` is tracked: its class is not open and contains no unknown parameter region, and
-    /// the same holds for the classes it inherits from.
+    /// Whether the region of `r` is tracked: its class is not open, no storage left it that a holder may link
+    /// into, and it contains no unknown parameter region; and the same holds for the classes it inherits from.
     fn tracked(&self, r: Root) -> bool {
+        self.closed(r, false)
+    }
+
+    /// As [`Self::tracked`]; `apart_from_departures`: whatever storage left the classes.
+    fn closed(&self, r: Root, apart_from_departures: bool) -> bool {
         let rep = |x: Root| self.state.classes.rep(x);
         let mut seen: BTreeSet<Root> = BTreeSet::new();
         let mut todo = vec![rep(r)];
@@ -638,6 +680,9 @@ impl Point {
                 continue;
             }
             if self.state.is_open(c) || self.unknown_params.iter().any(|p| rep(*p) == c) {
+                return false;
+            }
+            if !apart_from_departures && self.state.has_left(c) {
                 return false;
             }
             todo.extend(self.state.inherits.iter().filter(|(b, _)| rep(*b) == c).map(|(_, a)| rep(*a)));
@@ -679,12 +724,19 @@ impl Point {
         linking.all(|(h, r)| futures.contains(h) && *r == Root::Local(*x)).then_some(*x)
     }
 
-    /// The tracking of a place inspected by the check `c`.
+    /// The tracking of a place inspected by the check `c`. In regions that are closed but for storage that left
+    /// them, the holders labelled with them are still the ones the check is about (one that is used afterwards
+    /// makes the program an error as before), but without such a holder nothing is known: a link made where the
+    /// storage went may point into the place.
     fn tracking(&self, place: &Reach, c: &RegionCheck, harmless: &BTreeSet<Local>) -> Tracking {
-        if place.foreign || place.roots.is_empty() || !self.all_tracked(&place.roots) {
+        if place.foreign || place.roots.is_empty() || !place.roots.iter().all(|r| self.closed(*r, true)) {
             return Tracking::Untracked;
         }
-        Tracking::Tracked(self.linking(&place.roots, &c.holders, harmless))
+        let linking = self.linking(&place.roots, &c.holders, harmless);
+        if linking.is_empty() && !self.all_tracked(&place.roots) {
+            return Tracking::Untracked;
+        }
+        Tracking::Tracked(linking)
     }
 
     /// Whether the destination of the installation `i` lies outside the heap storage the installed value owns, so
@@ -851,6 +903,7 @@ impl FnRegions {
                 steps.push((at, Step::Strays { from, opened, behind, arrival: false }))
             }
             Event::Shuffles(behind) => steps.push((at, Step::Shuffles(behind))),
+            Event::Leaves { from, labelled } => steps.push((at, Step::Leaves { from, labelled })),
             Event::HeapLink(roots) => heap_linked.extend(roots),
             Event::RegionCheck(c) => checks.push((at, c)),
             Event::Install(i) => installs.push((at, i)),
@@ -971,6 +1024,7 @@ impl FnRegions {
         // `opened`: the regions the body opens; `arrived`: those storage of the callers arrives in (open for the
         // callers as well, but no reason to open what lies behind the parameters)
         let (mut opened, mut arrived): (BTreeSet<Root>, BTreeSet<Root>) = Default::default();
+        let mut departed: BTreeSet<Root> = BTreeSet::new();
         for (_, step) in self.steps.iter() {
             match step {
                 Step::Merge(roots) => classes.merge(roots),
@@ -982,6 +1036,7 @@ impl FnRegions {
                 Step::Arrives(r) => {
                     arrived.insert(*r);
                 }
+                Step::Leaves { from, .. } => departed.extend(from),
                 Step::Open(Opened::Frame(_))
                 | Step::OpenHere(_)
                 | Step::Fresh(_)
@@ -1030,6 +1085,7 @@ impl FnRegions {
             strays,
             stray_opens,
             shuffles,
+            departs: reps.iter().map(|c| hits(&departed, *c)).collect(),
         }
     }
 }

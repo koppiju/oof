@@ -1,0 +1,22 @@
+//@ panic: runtime check L0003 in f failed: the object is destroyed or relocated while links to it still exist
+// The owner is moved into storage that the function reaches through a link its callers stored (`r.to.slot`), while
+// `g` links into the list: the link `w` made from there is no link of the list's region.
+use std.io
+struct N(i64 v, ?*mut N next)
+struct Shelf(?*mut N slot)
+struct Ref(&mut Shelf to)
+u0 f(&mut Ref r) {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    r.to.slot = some(t)
+    w := &*r.to.slot?!.next?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    mut sh := Shelf(none)
+    mut rf := Ref(&mut sh)
+    f(&mut rf)
+    0
+}

@@ -8,9 +8,10 @@
 //!
 //! **Kills.** A pair ends when one of its holders is assigned, moved out or dies, and all pairs end when the
 //! ownership forest may change shape below a root: an owning value is stored into or moved out of a place behind an
-//! owner, a growable array or a link (assignments, `push`, `pop`, `replace`, `swap`), a destruction runs a user
-//! destructor, or a function is called. Storing owning values into locals (`t = new(..)`, aggregates, results)
-//! moves whole subtrees and keeps every ancestor relation.
+//! owner, a growable array or a link, or of a global (assignments, `push`, `pop`, `replace`, `swap`), a destruction
+//! runs a user destructor, or a function is called. Storing owning values into locals (`t = new(..)`, aggregates,
+//! results) moves whole subtrees and keeps every ancestor relation; a subtree stored in a global is one that every
+//! function reaches, whatever it is given.
 //!
 //! **Calls.** The pairs `(h, g)` survive a call to which a copy of the link in `g` is the only way into the storage
 //! around its target (decided by the region analysis, [`Survivor`]: every other argument reaches other classes of
@@ -87,9 +88,10 @@ impl<'f, 'r> Derived<'f, 'r> {
         self.flow.via_holder(place)
     }
 
-    /// Whether the place is reached through an owner, a growable array or a link.
+    /// Whether the place lies in storage that others than the frame may reach: in a global, or behind an owner, a
+    /// growable array or a link.
     fn crosses(&self, place: &Place) -> bool {
-        place.global.is_none() && !self.flow.rel.crossings(&self.flow.body.locals, place).is_empty()
+        place.global.is_some() || !self.flow.rel.crossings(&self.flow.body.locals, place).is_empty()
     }
 
     /// `g` now holds a link derived from the link in `h` (`same`: the very same root).

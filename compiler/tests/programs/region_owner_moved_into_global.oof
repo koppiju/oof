@@ -1,0 +1,17 @@
+//@ panic: runtime check L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// The owner of the list is moved into a global while `g` links into the list: from there on links into it can be
+// made from the global, and `g.next = none` destroys the node `w` points to.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    GA = some(t)
+    w := &*GA?!.next?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+    0
+}

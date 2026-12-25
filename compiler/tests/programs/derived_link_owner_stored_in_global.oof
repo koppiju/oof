@@ -1,0 +1,25 @@
+//@ compile-fail: overwriting `g.next` destroys the `N` it holds, but `h` may still link into it and is used afterwards
+// Once the owner of the tree is stored in a global, a callee reaches the tree without being given a link into it:
+// `f` hangs the object of `h` below the object of `g`, and `g.next = none` destroys what `h` points to.
+// The compiler does not take `h` for harmless any more and rejects the program.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+@tls
+mut ?*mut N GB = none
+u0 f(&mut N g) {
+    GB = replace(&mut GA?!.next, none)
+    GB?!.next = replace(&mut GA, none)
+    g.v = 3
+}
+u8 main() {
+    t := new N(1, some(new N(2, none)))
+    h := &mut *t
+    g := &mut *h.next?!
+    GA = some(t)
+    f(g)
+    g.next = none
+    io::println(f"{h.v}")
+    0
+}

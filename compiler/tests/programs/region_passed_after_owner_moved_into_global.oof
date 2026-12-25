@@ -1,0 +1,20 @@
+//@ panic: runtime check L0002 in k failed: the object is destroyed or relocated while links to it still exist
+// The callee is given a link into a list whose owner the caller has moved into a global: the callee finds another
+// link into it there, so it is not the only one to link into what `g` points to.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+u0 k(&mut N g) {
+    w := &*GA?!.next?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    GA = some(t)
+    k(g)
+    0
+}

@@ -1,0 +1,16 @@
+//@ panic: runtime check L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// As region_owner_moved_into_global.oof, with the owner stored in an element of a global array.
+use std.io
+struct N(i64 v, ?*mut N next, [i64] xs)
+@tls
+mut [?*mut N; 2] GS = [none, none]
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(3, none, new [i64])), new [i64])), new [i64])
+    g := &mut *t.next?!
+    GS[1] = some(t)
+    w := &*GS[1]?!.next?!.next?!
+    g.next = none
+    _x := new N(77, none, new [i64])
+    io::println(f"{w.v}")
+    0
+}

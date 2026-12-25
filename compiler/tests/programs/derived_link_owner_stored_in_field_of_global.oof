@@ -1,0 +1,23 @@
+//@ compile-fail: overwriting `g.next` destroys the `N` it holds, but `h` may still link into it and is used afterwards
+// As derived_link_owner_stored_in_global.oof, with the owner stored in a field of a global struct.
+// The compiler does not take `h` for harmless any more and rejects the program.
+use std.io
+struct N(i64 v, ?*mut N next)
+struct Reg(?*mut N a, ?*mut N b)
+@tls
+mut Reg R = Reg(none, none)
+u0 f(&mut N g) {
+    R.b = replace(&mut R.a?!.next, none)
+    R.b?!.next = replace(&mut R.a, none)
+    g.v = 3
+}
+u8 main() {
+    t := new N(1, some(new N(2, none)))
+    h := &mut *t
+    g := &mut *h.next?!
+    R.a = some(t)
+    f(g)
+    g.next = none
+    io::println(f"{h.v}")
+    0
+}

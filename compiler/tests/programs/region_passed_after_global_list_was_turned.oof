@@ -1,0 +1,27 @@
+//@ panic: runtime check L0001 in k failed: the object is destroyed or relocated while links to it still exist
+// `f` turns the list in the global round, so that the object of `g` owns the object of `h`: `k`, given `g`,
+// destroys what `h` points to.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+@tls
+mut ?*mut N GB = none
+u0 f(&mut N g) {
+    GB = replace(&mut GA?!.next, none)
+    GB?!.next = replace(&mut GA, none)
+    g.v = 3
+}
+u0 k(&mut N g) {
+    g.next = none
+}
+u8 main() {
+    t := new N(1, some(new N(2, none)))
+    h := &mut *t
+    g := &mut *h.next?!
+    GA = some(t)
+    f(g)
+    k(g)
+    io::println(f"{h.v} {g.v}")
+    0
+}

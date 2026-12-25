@@ -1,0 +1,23 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// As derived_link_owner_stored_in_global.oof, with the owner put into the global by `swap`.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+@tls
+mut ?*mut N GB = none
+u0 f(&mut N g) {
+    GB = replace(&mut GA?!.next, none)
+    GB?!.next = replace(&mut GA, none)
+    g.v = 3
+}
+u8 main() {
+    mut ?*mut N t = some(new N(1, some(new N(2, none))))
+    h := &mut *t?!
+    g := &mut *h.next?!
+    swap(&mut GA, &mut t)
+    f(g)
+    g.next = none
+    io::println(f"{h.v}")
+    0
+}

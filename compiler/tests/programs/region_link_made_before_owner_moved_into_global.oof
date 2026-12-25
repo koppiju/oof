@@ -1,0 +1,17 @@
+//@ compile-fail: overwriting `g.next` destroys the `N` it holds, but `w` may still link into it and is used afterwards
+// A link made before the owner moves into the global is one the compiler follows: destroying its target while it is
+// used afterwards stays an error.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    w := &*t.next?!.next?!
+    GA = some(t)
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+    0
+}

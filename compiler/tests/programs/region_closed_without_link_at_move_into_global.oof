@@ -1,0 +1,24 @@
+//@ run
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations
+// Owners moved into a global, directly or by callees, while no link into their storage exists leave the regions
+// closed: the links made afterwards point into what stayed, and the destructions and the relocation through `g`
+// need no checks.
+use std.io
+struct N(i64 v, ?*mut N next, [i64] xs)
+@tls
+mut [*mut N] ALL = new [*mut N]
+u0 sink(*mut N t) { ALL.push(t) }
+u0 steal(&mut N p) { if some(n) = replace(&mut p.next, none) { ALL.push(n) } }
+u8 main() {
+    t := new N(1, some(new N(2, none, new [i64])), new [i64])
+    t.v += 1
+    sink(t)
+    u := new N(4, some(new N(5, some(new N(6, none, new [i64])), new [i64])), new [i64])
+    steal(&mut *u)
+    g := &mut *u
+    g.next = some(new N(7, none, new [i64]))
+    g.next = none
+    g.xs.push(8)
+    io::println(f"{ALL.len} {g.v} {g.xs[0]}")
+    0
+}

@@ -445,6 +445,11 @@ pub(crate) enum Event {
     /// a value that owns heap storage moves out of the regions `from` into storage that lies in no region of the
     /// function, or into a callee (for the sealed regions, `sealed`)
     OwnersOut(Reach),
+    /// a value that owns heap storage may leave the regions `from` for storage that is no region of the function
+    /// and stays reachable by others: a global, storage behind a stored link or a raw pointer, a callee that puts
+    /// it there, a context. `labelled`: the regions that some holder or carrier of the function is labelled with
+    /// at that point (region analysis: such a link may point into the storage that left, so the region opens)
+    Leaves { from: BTreeSet<Root>, labelled: BTreeSet<Root> },
 }
 
 /// What a check that reads link counts of heap storage inspects, for the region analysis.
