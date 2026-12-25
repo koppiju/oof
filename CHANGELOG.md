@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A data race and a use after free in safe code are fixed: the object owned by a `sync` variable could be used without the
+  lock. `&*s`, `&mut *s` and `&*s.field` gave a link to it outside of any `lock` block, `lock *s as mut v` took no lock,
+  and an index or an argument inside of a `lock` target or a link could read a `sync` variable. All of this is an error
+  now, which shows the block to write: `lock s as mut v { .. }`. The compiler also checks its own code for it: every
+  use of `sync` storage has to lie between taking and releasing the lock.
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links
   `parent` and `window` to the panel that owns it. The compiler could take the paths on which such an item exists for
   impossible, and the lifetime check of its destruction was removed although a link to it was left.

@@ -544,6 +544,23 @@ io::println(f"{counter}")       // error: `counter` is used outside of a `lock` 
 # }
 ```
 
+The lock protects the storage of the variable and everything it owns: fields, elements, payloads, and the objects behind
+its owners. So `*x`, `x.f` and `x[0]` cannot be used, linked to or locked outside of a block either:
+
+```oof,error
+struct Config(u32 limit)
+sync *mut Config config = new Config(10)
+
+# u8 main() {
+c := &*config                   // error: `config` is used outside of a `lock` block
+#     0
+# }
+```
+
+Outside of its blocks, only the variable as a whole can be named, as the target of a `lock` or in a link that lends it
+(`&config`, a `&sync *mut Config`). The owner in a variable that is not `sync` itself belongs to its function, so
+`&*o` and `lock *o as v` are fine for a local `*sync T o`: they name the whole shared object.
+
 Two limits:
 
 - Shared storage may hold values, owners and links to other `sync` storage, but no plain links: any thread could

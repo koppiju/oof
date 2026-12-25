@@ -284,6 +284,88 @@ fn sync_globals() {
     err("sync i64 total = 0\nu8 main() { i64 x = total\n 0 }", "can only be accessed in a `lock` block");
 }
 
+/// The types and `sync` variables of the tests of what may be named outside of a `lock` block. `VARS` are globals, or
+/// locals of `main`.
+const PARTS: &str = "struct K(i64 v)\nstruct S(*mut K o, K i, ?*mut K p)\nu0 look(&K k) { }\n\
+                     &mut i64 pick(&mut [i64; 2] ys, i64 i) { &mut ys[i as usize] }\n";
+const VARS: &str = "sync *mut K s = new K(1)\nsync ?*mut K p = some(new K(1))\nsync [*mut K] a = new [new K(1)]\n\
+                    sync S t = S(new K(1), K(2), none)\nsync i64 n = 1\nsync *mut sync K q = new K(1)\n";
+
+/// The program with the statement `stmt` in `main`, once with the variables as globals and once as locals.
+fn with_sync_vars(stmt: &str) -> [String; 2] {
+    let own = "*mut sync K o = new K(1)\n*mut sync *mut K oo = new new K(1)\nmut x := [1i64, 2]\n";
+    [
+        format!("{PARTS}{VARS}u8 main() {{\n{own}{stmt}\n0\n}}"),
+        format!("{PARTS}u8 main() {{\n{VARS}{own}{stmt}\n0\n}}"),
+    ]
+}
+
+/// What a `sync` variable or object owns is part of its storage: a dereference does not leave it. A link names the
+/// whole storage or an error is reported, however deep the part lies.
+#[test]
+fn links_do_not_leave_sync_storage() {
+    let links = [
+        "l := &*s", "l := &mut *s", "l := &(*s)", "l := &*(s)", "look(&*s)", "l := some(&*s)", "(&mut *s).v = 9",
+        "l := &*p?!", "l := &*a[0]", "l := &mut *a[0]", "l := &*a.pop()?!", "l := &*t.o", "l := &t.i", "l := &*t.p?!",
+        "l := &*q", "l := &mut *q", "l := &**oo", "l := &(*o).v", "f := thread::spawn { (&*s).v }\ni := f->join()",
+        // the operand is ordinary code
+        "l := &*pick(&mut x, n)", "l := &*{ y := n\n&x[0] }",
+    ];
+    for stmt in links {
+        with_sync_vars(stmt).iter().for_each(|src| err(src, "can only be accessed in a `lock` block"));
+    }
+    for stmt in ["l := &s", "l := &mut n", "l := &(n)", "l := &*o", "l := &mut *o\nlock l as mut v { v.v = 1 }", "l := &a\nlock *l as v { look(&*v[0]) }"] {
+        with_sync_vars(stmt).iter().for_each(|src| { ok(src); });
+    }
+}
+
+/// A `lock` target is the whole shared storage: a part would be locked without its lock being taken.
+#[test]
+fn parts_of_sync_storage_are_not_locked_alone() {
+    let targets = ["*s", "(*s).v", "s.v", "*p?!", "*a[0]", "a[0]", "t.i", "*t.o", "*q", "**oo", "(*o).v"];
+    for target in targets {
+        for src in with_sync_vars(&format!("lock {target} as mut v {{ }}")) {
+            err(&src, "a part of `sync` storage cannot be locked on its own");
+        }
+    }
+    // a value read on the way to another place
+    for target in ["x[n as usize]", "*pick(&mut x, n)"] {
+        with_sync_vars(&format!("lock {target} as mut v {{ v = 2 }}")).iter()
+            .for_each(|src| err(src, "`n` can only be accessed in a `lock` block"));
+    }
+    for stmt in ["lock s as mut v { v.v = 2 }", "lock *o as mut v { v.v = 2 }", "lock *oo as mut v { v.v = 1 }", "lock q as v { lock *v as mut w { w.v = 2 } }"] {
+        with_sync_vars(stmt).iter().for_each(|src| { ok(src); });
+    }
+}
+
+/// The errors name the variable and its declaration, and the hint is the block that fits what was written.
+#[test]
+fn errors_for_parts_of_sync_storage_show_the_block() {
+    let src = "struct K(i64 v)\nsync *mut K s = new K(1)\nu8 main() {\n l := &mut *s\n 0\n}";
+    let d = error_with(src, "the `sync` global `s` can only be accessed in a `lock` block");
+    assert_eq!(d.labels_by_line(src), vec!["2: `s` is declared `sync` here"]);
+    assert_eq!(d.notes[0], "the `sync` global `s` owns this part: its lock protects everything that is reached from it");
+    assert_eq!(d.hints(), ["write `lock s as mut v { .. }` and link to the part as `&mut *v` in the block"]);
+    let src = "struct K(i64 v)\nstruct S(*mut K o)\nu8 main() {\n sync S t = S(new K(1))\n lock *t.o as v { }\n 0\n}";
+    let d = error_with(src, "a part of `sync` storage cannot be locked on its own");
+    assert_eq!(d.labels_by_line(src), vec!["4: `t` is declared `sync` here"]);
+    assert_eq!(d.hints(), ["lock all of it with `lock t as v { .. }` and use the part as `*v.o` in the block"]);
+    // an index that reads the storage as well is written with the binding, too
+    let src = "struct S([i64] a, usize n)\nsync S s = S([1, 2], 0)\nu8 main() {\n lock s.a[s.n] as mut v { v = 3 }\n 0\n}";
+    let d = error_with(src, "a part of `sync` storage cannot be locked on its own");
+    assert_eq!(d.hints(), ["lock all of it with `lock s as mut v { .. }` and use the part as `v.a[v.n]` in the block"]);
+    ok(&src.replace("lock s.a[s.n] as mut v { v = 3 }", "lock s as mut v { v.a[v.n] = 3 }"));
+    // behind a link to the storage; the part itself is no second error
+    let src = "struct K(i64 v)\nstruct S(*mut K o)\nu0 f(&sync S l) { k := &*(*l).o }\nu8 main() { 0 }";
+    let d = error_with(src, "`sync` storage can only be accessed in a `lock` block");
+    assert_eq!(d.notes[0], "the storage behind this link or owner is `sync` and owns this part: its lock protects everything that is reached from it");
+    assert_eq!(d.hints(), ["write `lock *l as v { .. }` and link to the part as `&*v.o` in the block"]);
+    assert_eq!(check(src).1.errors().count(), 1);
+    let src = "struct K(i64 v)\nu0 f(*sync K o) { i := (*o).v }\nu8 main() { 0 }";
+    let d = error_with(src, "`sync` storage can only be accessed in a `lock` block");
+    assert_eq!(d.hints(), ["write `lock *o as v { .. }` (or `as mut v` to modify it)"]);
+}
+
 /// D103: `sync` globals may have run-time initializers, which run after the constant ones in declaration order.
 #[test]
 fn sync_globals_with_run_time_initializers() {

@@ -12,6 +12,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::{Change, PlaceMut};
 use super::inner_locks::{HeldBinding, HeldBlock, HeldKind, InnerTarget, normalized};
+use super::sync_access::SyncOperand;
 
 /// Whether `name` is one of the associated functions that consume a future: `Future::join`, `Future::cancel`.
 pub(super) fn is_future_fn(name: &str) -> bool {
@@ -136,10 +137,9 @@ impl<'p> Checker<'p> {
     /// The place of a `lock` target and whether it is shared-mutable storage. A mutable lock needs a mutable place
     /// or shared-mutable storage.
     fn check_lock_target(&mut self, t: &ast::LockTarget) -> (ExprId, bool, Option<InnerTarget>) {
-        let saved = self.b.allow_sync;
-        self.b.allow_sync = true;
+        let saved = self.b.sync_operand.replace(SyncOperand::locked(t));
         let p = self.check_expr(&t.place, Expect::None);
-        self.b.allow_sync = saved;
+        self.b.sync_operand = saved;
         let p = self.sync_link_target(p);
         let sync = self.is_sync_place(p);
         let inner = if sync { None } else { self.inner_target(p) };
@@ -175,14 +175,6 @@ impl<'p> Checker<'p> {
                 }
             }
             _ => {}
-        }
-        if !sync && self.is_inside_sync(p) {
-            self.error_because(
-                t.place.span,
-                "a part of `sync` storage cannot be locked on its own",
-                "the lock belongs to the whole `sync` variable",
-                "lock the whole variable and access the part through the binding",
-            );
         }
         if self.points_into_inline_payload(p) {
             let hint = "store the payload behind an owner (`?*T`)";
@@ -287,17 +279,6 @@ impl<'p> Checker<'p> {
             _ => d = d.hint("reach the storage through a `&mut sync T` link or a `*mut sync T` owner"),
         }
         self.emit(d);
-    }
-
-    /// Whether the place `e` lies inside shared-mutable storage without being all of it (a field of a `sync`
-    /// variable).
-    fn is_inside_sync(&mut self, e: ExprId) -> bool {
-        match self.ex(e).kind.clone() {
-            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } | ExprKind::Unwrap(base) => {
-                self.is_sync_place(base) || self.is_inside_sync(base)
-            }
-            _ => false,
-        }
     }
 
     /// `thread::spawn { .. }` / `executor.spawn { .. }` (D232, `docs/language-reference/src/concurrency.md#spawning-threads`):

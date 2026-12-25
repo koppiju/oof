@@ -280,6 +280,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     diags.extend(timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free)));
     diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
     diags.extend(timing::time("teardown", || teardown::check(&rel, program, &mir.bodies)));
+    diags.extend(timing::time("unlocked uses", || concurrency::unlocked_uses::check(&tcx, &mir.bodies)));
     // before devirtualization: a call through a function pointer counts as code that may observe a cancellation
     diags.extend(timing::time("cancels without checks", || concurrency::cancels::check(&rel, program, &mir.bodies)));
     let mut sync_moves;

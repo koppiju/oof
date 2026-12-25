@@ -187,7 +187,7 @@ fn mentioned_globals(body: &Body) -> Vec<(DefId, Span)> {
 }
 
 /// The places a statement names.
-fn statement_places(st: &Statement) -> Vec<&Place> {
+pub(super) fn statement_places(st: &Statement) -> Vec<&Place> {
     match &st.kind {
         StatementKind::Assign(dest, rv) => {
             let ops = rv.operands().into_iter().filter_map(Operand::place);
@@ -203,7 +203,7 @@ fn statement_places(st: &Statement) -> Vec<&Place> {
 }
 
 /// The places a terminator names.
-fn terminator_places(t: &Terminator) -> Vec<&Place> {
+pub(super) fn terminator_places(t: &Terminator) -> Vec<&Place> {
     match &t.kind {
         TerminatorKind::If { cond: op, .. } | TerminatorKind::Switch { value: op, .. } => {
             op.place().into_iter().collect()

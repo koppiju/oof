@@ -38,6 +38,7 @@ mod private_destructor;
 mod results;
 mod sequence_cmp;
 mod string_patterns;
+pub(super) mod sync_access;
 mod templates;
 mod tuples;
 mod type_patterns;
@@ -332,10 +333,10 @@ impl<'p> Checker<'p> {
     pub(super) fn local_expr(&mut self, l: hir::LocalId, span: Span, origin: ast::NodeId) -> ExprId {
         let decl = self.b.local(l);
         let (ty, sync, name) = (decl.ty, decl.sync, decl.name.clone());
-        if sync && !self.b.allow_sync {
+        if sync && !self.may_be_sync(origin) {
             let decl = self.here(self.b.local(l).span, format!("`{name}` is declared `sync` here"));
             let what = format!("the `sync` variable `{name}`");
-            let d = self.sync_outside_lock(span, &what, Some(decl), &name);
+            let d = self.sync_outside_lock(span, origin, &what, Some(decl));
             self.emit(d);
         }
         let id = self.add_expr(ExprKind::Local(l), ty, span, origin);
@@ -418,10 +419,10 @@ impl<'p> Checker<'p> {
             Some(Binding::Fns(fs)) => self.fn_ref(&name, &fs, &explicit, ex, span, origin),
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Static => {
-                    if self.is_sync_static(d) && !self.b.allow_sync {
+                    if self.is_sync_static(d) && !self.may_be_sync(origin) {
                         let label = self.def_label(d, format!("`{name}` is declared `sync` here"));
                         let what = format!("the `sync` global `{name}`");
-                        let d = self.sync_outside_lock(span, &what, Some(label), &name);
+                        let d = self.sync_outside_lock(span, origin, &what, Some(label));
                         self.emit(d);
                     }
                     self.check_pure_global(d, &name, span);

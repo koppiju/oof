@@ -49,6 +49,7 @@ mod thread_locals;
 mod transient_links;
 mod types;
 mod uncounted;
+mod unlocked_uses;
 mod unread_counts;
 mod user_index;
 mod versioning;

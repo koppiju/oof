@@ -92,8 +92,8 @@ pub(super) struct BodyCx {
     /// of a variable without a declared type (`r := f()`, D228) and in a scrutinee matched by `Result` patterns
     /// (`Ok(v) = f()`). Only the outermost expression sees it
     pub outcome_use: OutcomeUse,
-    /// set while checking the place of a `lock` target: `sync` variables may be named
-    pub allow_sync: bool,
+    /// the operand of the `&` or the place of the `lock` target being checked, which alone may be `sync` storage
+    pub sync_operand: Option<super::expr::sync_access::SyncOperand>,
     /// the `lock` blocks around the code being checked, innermost last (inner locks, D142)
     pub held_locks: Vec<super::expr::inner_locks::HeldBlock>,
     /// the uses of `lock` bindings that name the places of inner locks (D142)

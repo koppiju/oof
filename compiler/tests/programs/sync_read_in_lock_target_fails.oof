@@ -1,0 +1,8 @@
+//@ compile-fail: the `sync` global `i` can only be accessed in a `lock` block
+// The index of a `lock` target is an ordinary expression.
+sync usize i = 0
+u8 main() {
+    mut a := [1i64, 2]
+    lock a[i] as mut v { v = 3 }
+    0
+}

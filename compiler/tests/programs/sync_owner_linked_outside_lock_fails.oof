@@ -1,0 +1,11 @@
+//@ compile-fail: the `sync` global `s` can only be accessed in a `lock` block
+// The object belongs to the `sync` variable: a link to it would survive the replacement below and read freed memory.
+use std.io
+struct K(i64 v)
+sync *mut K s = new K(1)
+u8 main() {
+    l := &*s
+    lock s as mut v { v = new K(2) }
+    io::println(f"{l.v}")
+    0
+}

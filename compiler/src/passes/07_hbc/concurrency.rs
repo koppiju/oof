@@ -24,6 +24,9 @@
 //! - **Cancels without checks** ([`cancels`]): the warning about a `cancel` whose tasks never observe the
 //!   cancellation, so that it waits like a join.
 //!
+//! - **Unlocked uses** ([`unlocked_uses`]): every use of `sync` storage lies between the acquisition and the release of
+//!   its lock, a check of what the type checker and lowering produce.
+//!
 //! The errors name the `lock` blocks held at a wait and the context start an access conflicts with (`sites.rs`).
 
 mod alive;
@@ -36,6 +39,7 @@ mod passed;
 mod readers;
 mod shared;
 mod sites;
+pub(crate) mod unlocked_uses;
 mod waits;
 
 pub(crate) use self::shared::shared_types;

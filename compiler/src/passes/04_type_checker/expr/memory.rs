@@ -4,6 +4,7 @@
 
 use super::super::const_errors::ConstError;
 use super::super::consts::truncate;
+use super::sync_access::SyncOperand;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic, Lit};
@@ -11,7 +12,6 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
-use crate::utils::diag::{Diag, Label};
 
 /// Whether a value of this kind can be indexed and sliced.
 pub(super) fn is_sequence(k: &TyKind) -> bool {
@@ -35,7 +35,9 @@ impl<'p> Checker<'p> {
         let t = self.ety(v);
         match self.kind_of(t) {
             TyKind::Owner { target, .. } | TyKind::Link { target, .. } => {
-                self.check_sync_access(target, span);
+                if let Some(d) = self.sync_access_error(target, span, origin) {
+                    return self.reject(d, origin);
+                }
                 self.add_expr(ExprKind::Deref(v), target, span, origin)
             }
             TyKind::Raw { target, .. } => {
@@ -108,23 +110,6 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Reports an access to shared-mutable storage (a place of type `sync T`) outside of a `lock` target or link.
-    pub(super) fn check_sync_access(&mut self, target: TyId, span: Span) {
-        if !self.b.allow_sync && matches!(self.kind_of(target), TyKind::Sync { .. }) {
-            let d = self.sync_outside_lock(span, "`sync` storage", None, "*p");
-            self.emit(d);
-        }
-    }
-
-    /// The error for an access at `span` to shared-mutable storage outside of a `lock` block: `what` names the
-    /// storage, `declared` labels its `sync` declaration and `target` is the place the hint locks.
-    pub(super) fn sync_outside_lock(&self, span: Span, what: &str, declared: Option<Label>, target: &str) -> Diag {
-        self.err(span, format!("{what} can only be accessed in a `lock` block"))
-            .with_label_opt(declared)
-            .note("other threads may change `sync` storage at any time; the lock excludes them")
-            .hint(format!("write `lock {target} as v {{ .. }}` (or `as mut v` to modify it)"))
-    }
-
     /// Inserts dereferences of owners and links until `stop` accepts the type.
     pub(super) fn autoderef(&mut self, mut v: ExprId, stop: impl Fn(&TyKind) -> bool) -> ExprId {
         loop {
@@ -165,15 +150,13 @@ impl<'p> Checker<'p> {
             return self.reject(d, origin);
         }
         // a link to shared storage (`&counter`, `&mut *owner`) has type `&sync T` / `&mut sync T`
-        let saved = self.b.allow_sync;
-        self.b.allow_sync =
-            matches!(unparen(operand).kind, ast::ExprKind::Path { .. } | ast::ExprKind::Unary { op: ast::UnOp::Deref, .. });
+        let saved = self.b.sync_operand.replace(SyncOperand::linked(operand, span, mutable));
         let target = ex.ty().and_then(|t| match self.kind_of(t) {
             TyKind::Link { target, .. } => Some(target),
             _ => None,
         });
         let mut v = self.check_expr(operand, target.map_or(Expect::None, Expect::Hint));
-        self.b.allow_sync = saved;
+        self.b.sync_operand = saved;
         // an untyped literal becomes a value of the expected target type
         if let Some(target) = target {
             let vt = self.ety(v);

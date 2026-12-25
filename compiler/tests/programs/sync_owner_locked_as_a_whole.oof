@@ -1,0 +1,20 @@
+// The object of a `sync` variable is used through the binding of its `lock` block; a shared object (`*mut sync T`)
+// is lent and locked through its owner.
+use std.io
+use std.thread
+struct K(i64 a)
+sync *mut K s = new K(0)
+u0 add(i64 n) { for _i in 0..n { lock s as mut v { v.a += 1 } } }
+u0 add_to(&mut sync K k, i64 n) { for _i in 0..n { lock k as mut v { v.a += 1 } } }
+i64 value(&K k) { k.a }
+u8 main() {
+    a := thread::spawn add(10_000)
+    b := thread::spawn add(10_000)
+    a->join()
+    b->join()
+    lock s as v { io::println(f"{value(&*v)}") }
+    *mut sync K o = new K(1)
+    add_to(&mut *o, 5)
+    lock *o as v { io::println(f"{v.a}") }
+    0
+}
