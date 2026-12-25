@@ -1,112 +1,102 @@
 # Modules and items
 
-An oof program is a set of [modules](modules.md). Each module is one source file and consists of a sequence of
-*items*: declarations that may appear only at the top level of a module, never inside a block.
+A program is a set of source files, called [modules](modules.md). A module is a list of **items**: functions, types,
+global variables, imports and so on. Items stand at the top level of a module, never inside a function.
 
-```text
-module = { inner_attribute } { item } ;
+```oof
+use std.io                                       // an import
 
-item   = { attribute } [ "pub" ] item_kind ;
+u32 LIMIT = 3                                    // a global variable
 
-item_kind = use_decl            // modules.md
-          | ext_decl         // ext.md
-          | struct_decl         // structs.md
-          | enum_decl           // enums.md
-          | function_decl       // functions.md
-          | static_decl         // globals.md
-          | trait_decl          // traits.md
-          | impl_decl           // traits.md
-          | extern_block ;      // extern.md
+@copy
+struct Point(i32 x, i32 y)                       // a type
+
+impl Point {                                     // functions of the type
+    i32 .distance() { abs(this.x) + abs(this.y) }
+}
+
+i32 abs(i32 n) { if n < 0 { -n } else { n } }    // a function
+
+u8 main() {                                      // where the program starts
+    p := Point(-3, 4)
+    for _ in 0..LIMIT { io::print(".") }
+    io::println(f" {p.distance()}")
+    0
+}
 ```
 
-`pub` is not permitted on `impl` and `extern` blocks. Inside them, `pub` is written on the individual members
-(see [Visibility](visibility.md)).
+```text
+... 7
+```
+
+| Item | Example | Page |
+|---|---|---|
+| import | `use std.io` | [Modules and `use`](modules.md) |
+| type with fields | `struct Point(i32 x, i32 y)` | [Structs](structs.md) |
+| type with variants | `enum Color(Red, Green)` | [Enums](enums.md) |
+| function | `u32 twice(u32 x) { 2 * x }` | [Functions](functions.md) |
+| global variable | `u32 LIMIT = 3` | [Global variables](globals.md) |
+| trait: functions that several types share | `trait Shape { f64 .area() }` | [Traits](traits.md) |
+| functions of a type | `impl Point { .. }` | [Traits and implementations](traits.md) |
+| distinct copy of a type | `ext u64 as Meters` | [`ext`](ext.md) |
+| functions written in C | `extern "C" { .. }` | [`extern`](extern.md) |
+
+```ebnf
+module    = { inner_attribute } { item } ;
+item      = { attribute } [ "pub" ] item_kind ;
+item_kind = use_decl | ext_decl | struct_decl | enum_decl | function_decl | global_decl
+          | trait_decl | impl_decl | extern_block ;
+```
+
+By default an item can only be used in its own module. `pub` makes it usable in others (see
+[Visibility](visibility.md)). On `impl` and `extern` blocks, `pub` is written on the functions inside instead.
 
 ## Order independence
 
-Items of a module can be declared in any order. Every item is visible in the whole module, including in items
-written before it. Modules can import each other cyclically:
+The order of the items does not matter. A function may use another one that is declared below it, and two modules may
+import each other:
 
 ```oof
-u32 twice(u32 x) { add(x, x) }   // add is declared below
+u32 twice(u32 x) { add(x, x) }          // `add` is declared below
 u32 add(u32 a, u32 b) { a + b }
 ```
 
-The only order-dependent construct is the initializer of a [global variable](globals.md). An initializer may refer
-to other globals, but the references must not form a cycle.
+Global variables may refer to each other in any order too, but not in a circle, and those that are computed when the
+program starts are computed [in a defined order](globals.md#initialization-order).
 
 ## Names
 
-Each module has a single namespace for its items. Types, functions, globals, traits, and the names
-bound by `use` and `ext` share it. Two items of a module with the same name are a compile error, except for
-function overloads (see [Functions](functions.md#overloading)).
+All items of a module share one set of names, together with the names that `use` and `ext` bring in. Two items with
+the same name are an error. The only exception are functions with different parameter types
+([Overloading](functions.md#overloading)).
 
-```oof
+```oof,error
 @copy
 struct Point(u32 x, u32 y)
-u32 Point() { 0 }          // error: `Point` is already declared in this module
+u32 Point() { 0 }                       // error: `Point` is already declared
 ```
 
-The names of primitive types (`u32`, `u1`, ...) are predeclared in every module and cannot be redeclared.
+The names of the primitive types (`u32`, `u1`, ...) cannot be declared again.
 
-Items of another module are referred to with a *path*. A path is a sequence of names separated by `::`.
-It starts with a name bound in the current module (an item, or a module bound by `use`):
+An item of another module is named by a **path**: names separated by `::`, starting with a name that the current
+module knows.
 
-```text
+| Path | What it names |
+|---|---|
+| `io::println` | the function `println` of the module imported as `io` |
+| `Point::origin` | the function `origin` of the type `Point` |
+| `Color::Red` | the variant `Red` of the enum `Color` |
+| `geo::Point::origin` | a combination of these |
+
+```ebnf
 path = ( identifier | "Self" ) { "::" identifier } ;
 ```
 
-| Path | Denotes |
-|---|---|
-| `io::println` | item `println` of the module bound as `io` |
-| `Point::origin` | associated function `origin` of type `Point` |
-| `Color::Red` | variant `Red` of enum `Color` |
-| `geo::Point::origin` | combinations of the above |
-
-Modules are never named by a `.`-separated path outside of `use` and `ext` declarations.
+The notation with dots, such as `std.io`, names a module file. It is used in `use` and `ext` declarations only.
 
 ## Attributes
 
-An attribute modifies the item or member that follows it.
-
-```text
-attribute       = "@" attr_name [ attr_args ] ;
-inner_attribute = "@" "!" attr_name [ attr_args ] ;
-attr_name       = identifier | keyword ;                // keywords are allowed: @static
-attr_args       = "(" [ expression { "," expression } [ "," ] ] ")" ;
-```
-
-The arguments of an attribute are syntactically expressions; each attribute accepts only specific arguments
-(for example `@static(bounds, arith)`).
-
-An attribute applies to the next item, impl member, extern member, or `ext` entry. An *inner* attribute
-`@!name` applies to the whole module and may only appear at the start of a module, before its first item. An
-attribute in an invalid position, an unknown attribute, or the same attribute written twice is a compile error (*since
-0.0.7* the compiler checks the name and the position of every attribute against its table of attributes, the one
-editors complete from, and suggests the closest name for a misspelled one).
-
-| Attribute | Applies to | Meaning | Described in |
-|---|---|---|---|
-| `@copy` | struct, enum | a copy type (*since 0.0.7*; before, the prefix `copy struct`) | [Structs](structs.md) |
-| `@linear` | struct, enum | a linear type: values must be consumed explicitly (*since 0.0.7*) | [Structs](structs.md#linear-structs) |
-| `@impl(Trait, ...)` | struct, enum (*since 0.0.7*) | the compiler implements the traits (`Clone`, `Fmt`, `Eq`, `Hash`, `Ord` *since 0.0.16*), a generator the traits it implements (*preview*) | [Traits](traits.md#compiler-implemented-traits) |
-| `@implements(Trait)` | free function | the function generates the impl of `Trait` for every type declared `@impl(Trait)` (*preview, 0.0.18*), run at compile time | [Annotations in libraries](annotations.md#generators) |
-| `@name(..)` declared `attr(..) for Trait name(..)` | struct, enum, field, variant, method, parameter of a type declared `@impl(Trait)` | data for the generator of `Trait` (*preview, 0.0.18*) | [Annotations in libraries](annotations.md#helper-attributes) |
-| `@implicit_discardable` | function, method | result may be ignored | [Functions](functions.md#discarding-results) |
-| `@implicit` | `drop` | the destructor runs implicitly (*since 0.0.5*; destructors are explicit otherwise) | [Object lifecycle](../ownership/lifecycle.md#destructors) |
-| `@implicit` | constructor `init` (*since 0.0.14*), `ext` entry | enables implicit conversions | [Structs](structs.md#implicit-constructors), [`ext`](ext.md) |
-| `@explicit` | `ext` entry | explicit conversions | [`ext`](ext.md) |
-| `@entry_hook` | function of a `sal` module | runs before `main` in programs that use the module (*since 0.0.8*) | [liboof](../stdlib/index.md#entry-hooks) |
-| `@export("oofrt_x")` | function of an `rt` module | C calls it by the symbol; compiled even if no oof code calls it (*preview, 0.0.21*) | [liboof](../stdlib/index.md#the-runtime-in-oof) |
-| `@noescape` | function of an `extern` block | uses its pointer arguments only during the call (*since 0.0.8*) | [`extern`](extern.md#noescape) |
-| `@tls` | global variable | one instance per thread | [Global variables](globals.md) |
-| `@const` | global variable | the value is computed at compile time, or the program is rejected with the reason (*since 0.0.17, preview*) | [Compile-time evaluation](globals.md#compile-time-evaluation) |
-| `@test` | function | marks a test, run by `oofc test` (*since 0.0.12, preview*) | [Functions](functions.md#test-functions) |
-| `@allow(name, ..)` | function, struct, enum, global variable, impl, module (`@!allow`) | silences the named warnings in the item (*since 0.0.12, preview*) | [Warnings](../../../compiler-reference/book/warnings.html) |
-| `@static` | function, impl, module (`@!static`) | forbids runtime memory-safety checks; the arguments `bounds`, `arith`, `stack` and `all` add further categories of checks | [Static mode](../hbc/static-mode.md) |
-| `@strict` | function, impl, module (`@!strict`) | forbids the runtime memory-safety checks the compiler would insert, but allows those the program writes with `assume`; takes the same arguments as `@static` | [Strict mode](../hbc/static-mode.md#strict-mode) |
-| `@nowait`, `@nopanic`, `@noalloc` | function, method, `extern` function; before `fn` in a function type | the function never blocks, panics or allocates, nor does anything it calls (*since 0.0.13 (preview)*) | [Capabilities](capabilities.md) |
-| `@intrinsic("name")` | body-less function in a `cix` module (*since 0.0.8*) | the compiler implements the function | [Compiler intrinsics](../stdlib/cix.md#declarations) |
+An attribute, written `@name` or `@name(..)`, changes the item or function that follows it:
 
 ```oof
 @impl(Clone)
@@ -116,7 +106,52 @@ pub struct Image(pub u32 width, pub u32 height, [u8] pixels)
 pub u32 resize(&mut Image img, u32 width) { img.width = width; width }
 ```
 
-The attribute `@clone` of earlier versions no longer exists: `@impl(Clone)` replaces it. `@copy` (removed in 0.0.5
-for the prefix `copy struct`) is the way to declare a copy type again since 0.0.7 (D146). `@explicit` on destructors was removed in 0.0.5: destructors are
-explicit unless they are `@implicit`. `@pub_init` was removed in 0.0.2: the field-wise
-constructor is public exactly if the type and all its fields are `pub` ([Visibility](visibility.md#construction)).
+```ebnf
+attribute       = "@" attr_name [ attr_args ] ;
+inner_attribute = "@" "!" attr_name [ attr_args ] ;
+attr_name       = identifier | keyword ;
+attr_args       = "(" [ expression { "," expression } [ "," ] ] ")" ;
+```
+
+An inner attribute, `@!name`, applies to the whole module. It stands at the start of the file, before the first item.
+An unknown attribute, one in a place where it has no meaning, and one written twice are errors.
+
+**Types**
+
+| Attribute | Meaning |
+|---|---|
+| `@copy` | values are copied, not moved ([Structs](structs.md)) |
+| `@linear` | values must be used up explicitly ([Linear structs](structs.md#linear-structs)) |
+| `@impl(Trait, ..)` | the compiler writes the implementation of the traits ([Traits](traits.md#compiler-implemented-traits)) |
+
+**Functions**
+
+| Attribute | Meaning |
+|---|---|
+| `@implicit_discardable` | the result may be ignored ([Discarding results](functions.md#discarding-results)) |
+| `@implicit` | on a destructor `drop`: it runs by itself ([Destructors](../ownership/lifecycle.md#destructors)); on a constructor `init`: it converts values implicitly ([Implicit constructors](structs.md#implicit-constructors)) |
+| `@test` | a test, run by `oofc test` ([Test functions](functions.md#test-functions)) |
+| `@nowait`, `@nopanic`, `@noalloc`, `@pure`, `@halts` | the function never waits, panics, allocates, has side effects, or runs forever ([Capabilities](capabilities.md)) |
+| `@diverges` | the function may run forever ([Termination](capabilities.md#termination-halts-and-diverges)) |
+| `@noescape` | a foreign function does not keep its pointer arguments ([`extern`](extern.md#noescape)) |
+| `@implements(Trait)` | the function generates implementations of a trait ([Annotations in libraries](annotations.md#generators)) |
+
+**Global variables**
+
+| Attribute | Meaning |
+|---|---|
+| `@tls` | every thread has its own variable ([`@tls`](globals.md#tls)) |
+| `@const` | the value must be computed while compiling ([Compile-time evaluation](globals.md#compile-time-evaluation)) |
+
+**Several kinds of items**
+
+| Attribute | On | Meaning |
+|---|---|---|
+| `@static`, `@strict` | functions, `impl` blocks, modules | runtime checks that remain are errors ([Static mode](../hbc/static-mode.md)) |
+| `@allow(name, ..)` | all items, modules | turns off the named [warnings](../../../compiler-reference/book/warnings.html) |
+| `@implicit`, `@explicit` | `ext` entries | how values convert ([`ext`](ext.md#conversions)) |
+
+Libraries can declare attributes of their own ([Helper attributes](annotations.md#helper-attributes)). Three more
+attributes are for the modules of the library that ships with the compiler: `@intrinsic`
+([Compiler intrinsics](../stdlib/cix.md#declarations)), `@entry_hook` and `@export`
+([The library](../stdlib/index.md)).

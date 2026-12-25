@@ -1,117 +1,128 @@
 # Visibility
 
-The module is the unit of privacy in oof. Every item, struct field, and impl member is *private* by default.
-A private entity can be used only in the module that declares it. The modifier `pub` makes it *public*: any module
-that can name it may use it.
+Everything a module declares is *private*: only the module itself can use it. The word `pub` makes a declaration
+*public*, so that other modules can use it too. This way a module decides what the rest of the program may rely on,
+and keeps the rest to itself.
+
+The file `money.oof`:
+
+```oof,file=money.oof
+pub struct Account(pub [char] owner, i64 cents)      // `cents` is private
+
+impl Account {
+    pub Self init([char] owner) { Self(owner, 0) }
+    pub i64 .balance() { this.cents }
+    pub u0 mut.deposit(i64 cents) { if cents > 0 { this.cents += cents } }
+}
+```
+
+The file `main.oof`:
+
+```oof
+use std.io
+use src.money::Account
+
+u8 main() {
+    mut a := Account("Ada")
+    a.deposit(500)                              // the only way to change the balance
+    io::println(f"{a.owner}: {a.balance()}")
+    0
+}
+```
 
 ```text
-visibility = [ "pub" ] ;
+Ada: 500
 ```
+
+The module `main` cannot write `a.cents = 1_000_000`. Every change goes through `deposit`, so the module `money` can
+make sure that nobody deposits a negative amount.
 
 ## Where `pub` may appear
 
-| Position | Effect of `pub` |
+| `pub` on | What others can do |
 |---|---|
-| item (`struct`, `enum`, `trait`, function, global) | importers can name the item |
-| `use`, `ext` | re-exports the bound names ([Modules](modules.md#re-exports), [`ext`](ext.md)) |
-| struct field | importers can read, write, and link to the field |
-| function in an inherent `impl` | importers can call the method or associated function |
-| function in an `extern` block | importers can name the foreign function |
+| a struct, enum, trait, function or global variable | name it |
+| a field of a struct | read it, write it and link to it |
+| a function in an `impl` block of a type | call it |
+| a function in an `extern` block | name it |
+| `use` and `ext` | import the names from this module ([Re-exports](modules.md#re-exports)) |
 
-`pub` must not be written on:
+Some things have no `pub` of their own:
 
-- `impl` blocks, `extern` blocks, enum variants, and members of traits and trait impls,
-- the function `main` ([Functions](functions.md#main)).
-
-Enum variants have the visibility of their enum. Trait members have the visibility of
-their trait. A trait impl is usable wherever both the trait and the type can be named
-(see [Traits](traits.md#visibility-of-methods)).
+- the variants of an enum are as visible as the enum,
+- the functions of a trait are as visible as the trait, and so are their implementations,
+- `impl` and `extern` blocks are only containers,
+- `main` is never public.
 
 ## Rules
 
-1. **Naming.** A path `m::x` (or a `use` of `x` from module `m`) is valid in a module other than `m` only if `x`
-   is public in `m`.
-2. **Fields.** A field access `e.f`, a link `&e.f`, and an assignment `e.f = v` outside the module that declares
-   the struct require `f` to be public. This applies regardless of how `e` is reached: through a variable, a link,
-   or an owner.
-3. **Members.** Calling a method or associated function of an inherent impl outside the declaring module requires
-   it to be public.
-4. **Signatures must not leak private types.** A public function, a public field, a public global variable, a
-   public trait member, and a public enum's payload must not mention, in their types, a type that is private to the
-   module. The same applies to the parameter and return types of public methods.
-5. **`main`** is never public.
+1. Another module can name `m::x` or import `x` from `m` only if `x` is public.
+2. A private field cannot be read, written or linked to in another module, however the value is reached.
+3. A private function of a type cannot be called in another module.
+4. A public function may return a value of a private type. Other modules can use the value (`x := make()`), but they
+   cannot write the name of its type. If they need the name, make the type public as well.
 
-```oof
-// src/geo.oof
+With this file `geo.oof`:
+
+```oof,file=geo.oof
 @copy
-pub struct Point(pub i32 x, i32 y)   // y is private
-@copy
-struct Secret(u32 v)
-
-pub Secret leak() { Secret(1) }         // error: public function exposes private type `Secret`
-
-// src/main.oof
-use src.geo::Point
-
-u0 f(&mut Point p) {
-    p.x = 1         // ok: x is public
-    a := p.y        // error: field `y` of `Point` is private
-}
+pub struct Point(pub i32 x, i32 y)
 ```
 
-A private type can still *flow* into another module, for example as a field that the module cannot access, or as
-the result of a public method whose return type is a public extension of it. What the rules forbid is *naming* it in
-a public signature.
+another module can use one of the fields:
+
+```oof,error
+use src.geo::Point
+
+u0 move_away(&mut Point p) {
+    p.x += 1                                 // fine: `x` is public
+    p.y += 1                                 // error: `y` is private to `geo`
+}
+```
 
 ## Construction
 
-Every struct has a synthesized [field-wise constructor](structs.md#the-field-wise-constructor). Its
-visibility follows from the visibility of the type and its fields (*since 0.0.2*): you can construct what you can
-see completely.
+A value of a struct is created by naming its fields: `Point(1, 2)`. Other modules can do this only if the struct
+**and all its fields** are public, since they would set the private fields otherwise.
 
-- Inside the declaring module, the field-wise constructor can always be called.
-- In other modules, it can be called only if the type and **all** its fields are `pub`.
+A module that hides fields offers another way: a constructor `init` marked `pub`
+([User-defined constructors](structs.md#user-defined-constructors)), as `Account` above, or a public function that
+returns a value. A type with private fields and neither of them cannot be created outside its module.
 
-Constructors declared with `init` ([user-defined constructors](structs.md#user-defined-constructors)) have the
-visibility written on them. A module that wants other modules to create values of a type with private fields offers
-a `pub Self init(..)` (or a public associated function). A call `T(..)` considers exactly the constructors
-accessible where it is written.
+The file `colors.oof`:
 
-```oof
-// src/money.oof
+```oof,file=colors.oof
 @copy
-pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)    // public field-wise constructor
+pub struct Rgb(pub u8 r, pub u8 g, pub u8 b)
 
 @copy
-pub struct Cents(i64 value)                    // private field: private field-wise constructor
+pub struct Cents(i64 value)
 impl Cents {
     pub Self init(i64 euros, i64 cents) { Self(euros * 100 + cents) }
 }
-
-// src/main.oof
-use src.money::{ Rgb, Cents }
-c := Rgb(255, 128, 0)    // ok: the type and all fields are public
-a := Cents(3, 50)        // ok: public init(i64, i64)
-b := Cents(350)          // error: the field-wise constructor of `Cents` is private to its module
 ```
 
-The attribute `@pub_init` of 0.0.1, which made the field-wise constructor public, was removed in 0.0.2; the
-compiler reports it with a hint to these rules.
+The file `main.oof`:
 
-A type with private fields and no public constructor cannot be created outside its module, except through public
-functions of that module. Together with linearity (see [Object lifecycle](../ownership/lifecycle.md#destructors)),
-a module can fully control how values of its types are created and consumed.
+```oof,error
+use src.colors::{ Rgb, Cents }
+
+u8 main() {
+    c := Rgb(255, 128, 0)                    // fine: everything is public
+    a := Cents(3, 50)                        // fine: a public constructor
+    b := Cents(350)                          // error: sets the private field `value`
+    discard (c, a, b)
+    0
+}
+```
 
 ## Visibility and destruction
 
-Destroying a value implicitly runs its type's `@implicit` destructor. If that destructor is private, values of the
-type cannot be destroyed implicitly outside the declaring module; a linear type (an explicit destructor, such as the
-private one the compiler provides for a `@linear struct`) is never destroyed implicitly, and its
-values are consumed outside the module only through the module's public consuming functions. The rules are given
-in [Object lifecycle](../ownership/lifecycle.md#destructors).
+A destructor can be private as well. Then values of the type cannot simply go out of scope in other modules; these
+must hand them back to a function of the module. Together with private fields, a module can so control how the values
+of its types begin and end. See [Destructors](../ownership/lifecycle.md#destructors).
 
 ## Re-exported names
 
-A name made public through `pub use` or `pub ext` is public in the re-exporting module, even though it is
-declared elsewhere. Re-exporting does not change the visibility of the original item's fields or members. A
-private field stays accessible only in the module that declares the struct.
+`pub use` and `pub ext` make a name public in a module that did not declare it. This does not change the item itself:
+its private fields and functions stay private to the module that declares it.

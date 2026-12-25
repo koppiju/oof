@@ -1,161 +1,205 @@
 # Annotations in libraries
 
-*Preview (0.0.18, D239): generators run at compile time and their code joins the program. The compiler's own
-`@impl(Fmt, Eq, Clone, Hash)` are not generators yet.*
+`@impl(Clone, Fmt)` makes the compiler write an implementation, field by field
+([Compiler-implemented traits](traits.md#compiler-implemented-traits)). A library can offer the same for its own traits:
+it contains a *generator*, a function that receives the description of a type and returns the code of the
+implementation. The compiler runs it while it compiles the program.
 
-`@impl(Clone, Fmt, Eq, Hash, Ord)` lets the compiler implement a trait field by field
-([compiler-implemented traits](traits.md#compiler-implemented-traits)). A library can do the same for a trait of its
-own: it declares a *generator*, a function that receives the description of a struct or enum and returns the code of
-the impl. A program asks for it with the same `@impl(Trait)`.
+As an example, take a library that describes the settings of a program. The file `help.oof`:
 
-## Generators
-
-A free function declared `@implements(Trait)` is the generator of `Trait`:
-
-```oof
-use std.meta::{Code, Struct}
-
-pub trait Parser { Self parse_args([][]char args) !ArgErr }
-
-@implements(Parser)
-Code derive_parser(&Struct s) { .. }
-```
-
-```oof
-use clap::Parser
-
-@impl(Parser)
-struct Opts(u1 verbose, [char] output)
-```
-
-Rules (each one is a compile error with the locations involved and a hint):
-
-1. The generator is a free function, not a method, trait member or extern function, and has no type parameters.
-2. It takes one parameter, a link to the description of a struct (`&std.meta::Struct`), of an enum (`&Enum`) or of
-   either (`&Item`), and returns `std.meta::Code` (no error type).
-3. A trait has at most one generator, and the compiler-implemented traits (`Copy`, `Clone`, `Fmt`, `Eq`, `Hash`,
-   `Ord`) have none.
-4. `@impl(Trait)` names a trait the compiler implements or one with a generator; a generator that takes `&Struct`
-   cannot serve an enum and vice versa.
-5. `@implements(unsafe Trait)` declares that the generated code may contain `unsafe` code; the instrumentation report
-   attributes such code to the annotation that produced it. Without `unsafe`, generated code must be safe.
-
-Generated code is checked like written code: it goes through the type checker and the memory-safety analysis, and
-its runtime checks appear in the report, located at the `@impl(..)` that requested it ([Expansion](#expansion)).
-
-## Templates
-
-A generator returns the code of the impl as a `std.meta::Code` value, usually written as a *template*:
-
-```oof
-use std.meta::{Code, Struct}
+```oof,file=help.oof
+use std.meta::{ Code, Struct }
 use std.meta
 
-@implements(Count)
-Code derive_count(&Struct s) {
-    n := meta::int(s.fields.len as i64)
+pub trait Help {
+    [char] help()
+}
+
+// declares the attribute `@about("..")` for fields
+pub attr(field) for Help about([char] text)
+
+@implements(Help)
+Code derive_help(&Struct s) {                    // the generator of `Help`
+    mut [char] all = s.name.copy()
+    for f in &s.fields {
+        a := f.attr[about] else { return meta::error(f.span, "write `@about(..)`") }
+        all.append(f"\n  {f.name.plain()}: {a.text}")
+    }
     code {
-        impl Count for $(s.ty.copy()) {
-            u32 count() => $n
+        impl Help for $(s.ty.copy()) {
+            [char] help() { $(meta::text(&all)).copy() }
         }
     }
 }
 ```
 
-`code { .. }` is an expression of type `Code`; its content is oof code with *holes*: `$(e)` splices the `Code` value
-`e` in at its place, `$name` is short for `$(name)`. (`code` is no keyword: it starts a template only directly before
-`{` on the same line, and not in the head of an `if`, a loop or a `match`, where `code {` is the name `code` before
-the body.)
+The file `main.oof`:
 
-1. The content is checked when the library is compiled: it must be items (impls, functions), members of an impl or
-   the statements of a block. A hole on a line of its own stands for any number of these; any other hole stands for
-   a name, a type or an expression. A syntax error is reported at its place in the template.
-2. Each hole is an expression of type `Code`; it takes the value it splices in (`c.copy()` splices a copy).
-   Besides templates, `meta::ident`, `meta::text`, `meta::int` and `Code::empty()` make code of a name, a string
-   literal or a number, or no code. A hole cannot stand inside a string or f-string literal: splice the text as a
-   literal of its own (`$(meta::text(&s.name))`).
-3. The value is the content with the holes' code spliced in: `std.meta::splice(parts, holes)`, which the compiler
-   writes for the template, joins the text between the holes and the holes' code.
-4. *Hygiene:* names in a template resolve in the module of the generator, not where the code is generated, so a
-   template may call the library's private helpers. The user's names enter only through the description (`s.ty`,
-   `f.name`, `meta::source(..)`), and those resolve where the user wrote them.
+```oof
+use std.io
+use src.help::Help
+
+@impl(Help)
+pub struct Settings(
+    @about("how many worker threads to start") u32 workers,
+    @about("where to write the log") [char] log,
+)
+
+u8 main() {
+    io::println(Settings::help())
+    0
+}
+```
+
+```text
+Settings
+  workers: how many worker threads to start
+  log: where to write the log
+```
+
+Whoever uses the library needs to know only the trait and its attributes. The rest of this page is for authors of
+libraries.
+
+## Generators
+
+A function with the attribute `@implements(Trait)` is the generator of `Trait`.
+
+1. It is a function of a module without type parameters.
+2. It has one parameter: a link to the description of a struct (`&Struct`), of an enum (`&Enum`), or of either
+   (`&Item`). It returns a `Code` and has no error clause. These types are declared in
+   [`std.meta`](../../../stdlib-reference/book/meta.html).
+3. A trait has at most one generator. `Copy`, `Clone`, `Fmt`, `Eq`, `Ord` and `Hash` cannot have one, because the
+   compiler implements them itself.
+4. A generator that takes `&Struct` cannot be used for an enum, and the other way round.
+5. The generated code must be safe, unless the generator is marked `@implements(unsafe Trait)`. The
+   [report](../hbc/report.md) then names the `@impl` that each piece of unsafe code comes from.
+
+## Templates
+
+The code to return is written as a *template*: `code { .. }` is an expression of the type `Code`. Its content is oof
+code with *holes*. The hole `$(e)` is replaced by the code that `e` evaluates to, and `$name` is short for `$(name)`:
+
+```oof
+use std.meta::{ Code, Struct }
+use std.meta
+
+pub trait FieldCount { u32 field_count() }
+
+@implements(FieldCount)
+Code derive_field_count(&Struct s) {
+    n := meta::int(s.fields.len as i64)
+    code {
+        impl FieldCount for $(s.ty.copy()) {
+            u32 field_count() => $n
+        }
+    }
+}
+```
+
+1. A template contains items, functions of an `impl` block, or statements. A hole on a line of its own stands for any
+   number of these. Every other hole stands for a name, a type or an expression.
+2. The syntax of a template is checked when the library is compiled.
+3. A hole uses up its `Code` value. If the value is needed again, splice in a copy: `$(c.copy())`.
+4. These functions make small pieces of code:
+
+   | Function | Code |
+   |---|---|
+   | `meta::ident(name)` | a name |
+   | `meta::text(s)` | a string literal |
+   | `meta::int(n)` | a number |
+   | `Code::empty()` | nothing |
+
+5. Holes do not work inside string literals and f-strings. Put the whole text in with `meta::text`.
+6. The names in a template are looked up in the module of the generator, so a template can use private functions of the
+   library. The names in the description of the type are looked up where the user wrote them.
+
+`code` is not a keyword. It starts a template only directly before `{`.
 
 ## Helper attributes
 
-A generator often needs data from the user: the short name of a command-line flag, a help text. A library declares
-*helper attributes* for this, next to its generator:
+A generator often needs information from the user, such as the text of `@about(..)` above. A library declares such
+attributes next to its generator:
 
-```oof
+```oof,item
 pub attr(field) for Parser arg(?char short, [char] help, ?[char] default)
 pub attr(struct) for Parser about([char] text)
 ```
 
-`attr(targets) for Trait name(params)` declares `@name(..)`, data for the generator of `Trait` (`attr` is no keyword:
-only at the start of an item and followed by `(` it starts a declaration). The targets say where it may be written:
-`struct`, `enum`, `field` (of a struct), `variant` (of an enum), `fn` (a method of an inherent `impl` of the type)
-and `param` (a parameter of such a method). The parameters take constants: integers, `u1`, `char`, `f32`, `f64`,
-text `[char]`, optionals `?T` and growable arrays `[T]` of these.
+```ebnf
+attr_decl = [ "pub" ] "attr" "(" target { "," target } ")" "for" path identifier "(" [ params ] ")" terminator ;
+target    = "struct" | "enum" | "field" | "variant" | "fn" | "param" ;
+```
 
-```oof
+The target says where the attribute may be written: on a struct, on an enum, on a field, on a variant, on a method of the
+type, or on a parameter of such a method. A program uses the attributes like this:
+
+```oof,item
 @impl(Parser)
 @about("copies files")
-struct Opts(
+struct Options(
     @arg(short = 'v', help = "print every file") u1 verbose,
     @arg(help = "where to copy to", default = ".") [char] target,
 )
 ```
 
-A helper attribute is found through the traits the type requests with `@impl(..)`, so the program imports nothing
-for it. Rules (each one is a compile error that labels the use and the declaration):
+1. The attribute works only on a type that has `@impl` with this trait, and on the parts of such a type. It needs no
+   import.
+2. It is written at most once per place.
+3. The parameters can have these types: integers, `u1`, `char`, `f32`, `f64`, `[char]`, and optionals `?T` and growable
+   arrays `[T]` of them.
+4. Arguments are given in order or by name, the named ones last. Only those of an optional type may be left out. An
+   optional parameter takes the value directly: `short = 'v'`.
+5. Every argument is a literal: a number, `true`, `'c'`, `"text"`, `none`, `some(..)` or `[..]`.
+6. Fields, variants and parameters take helper attributes only.
 
-1. The declaration names a trait with a generator; its name is no attribute of the language and is declared once
-   per trait; its targets and parameter names are distinct.
-2. A use needs `@impl(Trait)` on its type (on the struct or enum itself, or the type of the field, variant or
-   method); written anywhere else, the attribute has no meaning.
-3. It is written only on the declared targets, at most once per place.
-4. Arguments are positional or named (`help = "text"`), the named ones after the positional ones; each parameter
-   is given at most once, and only the optional ones (`?T`) may be left out. Each argument is a literal of the
-   parameter's type: a number, `true`, `'c'`, `"text"`, `none`, `some(..)` or `[..]`; an optional parameter also
-   takes its payload directly (`short = 'v'`).
-5. Fields, variants and parameters take only helper attributes, no attributes of the language.
+The generator reads the arguments with `f.attr[arg]`, on the description of a type, a field or a variant. The result is
+an optional: `none` if the attribute is not there, otherwise a struct with the parameters as fields (`a.help`,
+`a.short`). This struct has the name of the attribute, so nothing else in the module can have this name.
 
-The generator reads the values: `f.attr[arg]` on the description of a struct, enum, field or variant is `none` without
-the attribute, else the *record* of its arguments, a struct `arg` with one field per parameter that the declaration
-declares too (`a.help`, `a.short`):
+**Errors.** `meta::error(span, message)` as the result reports an error in the code of the user. `f.span` is the place of
+the field.
 
-```oof
-@implements(Parser)
-Code derive_parser(&Struct s) {
+```oof,file=help.oof
+use std.meta::{ Code, Struct }
+use std.meta
+
+pub trait Help { [char] help() }
+
+pub attr(field) for Help about([char] text)
+
+@implements(Help)
+Code derive_help(&Struct s) {
     for f in &s.fields {
-        a := f.attr[arg] else { return meta::error(f.span, "every field of a parser needs `@arg(..)`") }
-        ..
+        if f.attr[about] == none { return meta::error(f.span, "write `@about(..)`") }
     }
-    ..
+    Code::empty()
 }
 ```
 
-The record's name is a name of the library like any other, so a local variable cannot take it (`arg := ..` is an
-error next to `attr(..) for Parser arg(..)`). `meta::error(span, message)` as the generator's result reports an error
-in the user's code: at `span` (of the type, a field or a variant), labelling the `@impl(..)`, and nothing is generated.
+```oof,error
+use src.help::Help
+
+@impl(Help)
+pub struct Settings(
+    u32 workers                        // error: write `@about(..)`
+)
+```
 
 ## Expansion
 
-The compiler runs every generator once per `@impl(Trait)` that requests it, after compile-time evaluation and before
-type checking:
+The compiler runs a generator once for every `@impl` that asks for it:
 
-1. It describes the requesting type as the user wrote it (`std.meta::Struct` or `Enum`: name, type with parameters,
-   fields or variants with their types, the helper attributes with their arguments) and calls the generator on the
-   [compile-time interpreter](globals.md#compile-time-evaluation). The generator runs sandboxed: no input or output
-   (also no `print`), no `extern` functions, `unsafe` code, threads or shared storage; at most 10 million steps and
-   256 MiB. A panic, the step limit or an attempt at input or output is an error at the `@impl(..)` that says why.
-2. The code it returns is added to the module of the requesting type. Its names resolve as the hygiene rule says;
-   then it is type-checked, checked for memory safety and reported like the user's code. An error in it, or a
-   runtime check of the report, is shown at the `@impl(..)` with the generated line as a note.
-3. Generators do not see each other's output and run once, so a generator's code can request only the compiler's
-   own `@impl(..)`.
+1. It describes the type: its name, its type parameters, its fields or variants with their types, and the helper
+   attributes. It then calls the generator, by the rules of
+   [compile-time evaluation](globals.md#compile-time-evaluation): without input and output, `extern` functions, `unsafe`
+   code, tasks or shared variables, and with at most 10,000,000 steps and 256 MiB of memory. If the generator
+   panics or breaks one of these limits, that is an error at the `@impl`.
+2. The generated code becomes part of the module that contains the type. It is checked like code written by hand. Its
+   errors and its [runtime checks](../hbc/runtime-checks.md) are shown at the `@impl`, together with the generated line.
+3. Generators do not see what other generators produce. Generated code can use `@impl` only for the traits that the
+   compiler implements itself.
 
-In the editor, hovering over the trait in `@impl(Trait)` shows the generated code (the *expansion view*).
+In an editor, the generated code is shown when the pointer rests on the trait in `@impl(..)`.
 
-A complete library is in the compiler's repository, `compiler/examples/args`: a command-line parser whose
-`@impl(Parser)` reads `@arg(short = 'v', help = "..", default = "1")` on each field and generates `parse_args` and
-`help()`; its generated code needs no runtime checks.
+A larger example is in the repository of the compiler, in `compiler/examples/args`: a parser for command lines that is
+generated from a struct.
