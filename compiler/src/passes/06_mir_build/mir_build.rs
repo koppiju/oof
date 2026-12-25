@@ -72,6 +72,7 @@ mod lower;
 pub mod pretty;
 mod sites;
 mod ty_cx;
+mod view_links;
 mod viewed_globals;
 
 use crate::datastructures::capabilities::CapDecl;
@@ -122,6 +123,7 @@ pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     for ty in thread_locals {
         typed.types.link(true, ty);
     }
+    view_links::add_types(typed);
     diags
 }
 

@@ -116,7 +116,8 @@ Two other constructs hold views in the same way:
 
 - **Pattern matching.** If a pattern binds a part of a value in place, for example `match &e { Name(text) => .. }`, the
   arm holds a view of the matched value, so that nobody can replace it while `text` is in use
-  ([Bindings](../expr/match.md#bindings)).
+  ([Bindings](../expr/match.md#bindings)). The view stays on this value until the arm ends, even if the arm changes the
+  link or the owner through which it was reached.
 - **Tasks.** A running task holds a view of each variable it uses by link
   ([What a task may use](../concurrency.md#what-a-task-may-use)). A direct access that conflicts is a compile error.
 

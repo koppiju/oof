@@ -1,0 +1,30 @@
+//@ panic: access conflicts with a held view
+// The pattern goes through a link in the payload, and the arm replaces the payload. The view ends on the value the
+// link led to when the pattern matched.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] s))
+enum Wrapper(Linked(&mut Token token), Nothing)
+
+[char] text() {
+    "abcdefghijklmnopqrstuvwxyz".clone()
+}
+
+u0 change(&mut Token x, &mut Token same_x, &mut Token also_x, &mut Wrapper w, &mut Wrapper same_w) {
+    if Token::Identifier(a) = x {
+        if Wrapper::Linked(Token::Identifier(b)) = w {
+            *same_w = Wrapper::Linked(same_x)
+            b.push('x')
+        }
+        *also_x = Token::Number(1)
+        io::println(f"{a.len}")
+    }
+}
+
+u8 main() {
+    mut x := Token::Identifier(text())
+    mut z := Token::Identifier(text())
+    mut w := Wrapper::Linked(&mut z)
+    change(&mut x, &mut x, &mut x, &mut w, &mut w)
+    0
+}

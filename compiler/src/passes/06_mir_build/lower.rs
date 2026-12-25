@@ -244,25 +244,22 @@ fn lock_roots(tcx: &TyCx, containers: &Containers, body: &hir::Body, e: ExprId) 
 
 /// The types of the matched values that the arms with in-place bindings (D121) of `body` may hold views of: of every
 /// pattern that contains such a binding (a superset of the storage roots the views are registered on).
-fn in_place_view_types(body: &hir::Body) -> Vec<TyId> {
-    let contains = |p: &hir::Pat, inner: &dyn Fn(PatId) -> bool| match &p.kind {
-        hir::PatKind::Some(sub) => inner(*sub),
-        hir::PatKind::Variant { fields, .. } | hir::PatKind::Tuple(fields) => fields.iter().any(|f| inner(*f)),
-        hir::PatKind::Or(alts) => alts.iter().any(|a| inner(*a)),
-        _ => false,
-    };
-    fn has_in_place(body: &hir::Body, p: PatId) -> bool {
-        let pat = body.pat(p);
+pub(super) fn in_place_view_types(body: &hir::Body) -> Vec<TyId> {
+    fn has_in_place(body: &hir::Body, pat: &hir::Pat) -> bool {
+        matches!(pat.kind, hir::PatKind::Binding { mode: hir::BindingMode::Link { in_place: true, .. }, .. })
+            || contains_in_place(body, pat)
+    }
+    fn contains_in_place(body: &hir::Body, pat: &hir::Pat) -> bool {
+        let inner = |sub: &PatId| has_in_place(body, body.pat(*sub));
         match &pat.kind {
-            hir::PatKind::Binding { mode: hir::BindingMode::Link { in_place: true, .. }, .. } => true,
-            hir::PatKind::Some(sub) => has_in_place(body, *sub),
-            hir::PatKind::Variant { fields, .. } | hir::PatKind::Tuple(fields) => {
-                fields.iter().any(|f| has_in_place(body, *f))
+            hir::PatKind::Some(sub) => inner(sub),
+            hir::PatKind::Variant { fields: subs, .. } | hir::PatKind::Tuple(subs) | hir::PatKind::Or(subs) => {
+                subs.iter().any(inner)
             }
             _ => false,
         }
     }
-    body.pats.iter().filter(|p| contains(p, &|sub| has_in_place(body, sub))).map(|p| p.ty).collect()
+    body.pats.iter().filter(|p| contains_in_place(body, p)).map(|p| p.ty).collect()
 }
 
 /// The state of lowering one body.

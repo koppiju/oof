@@ -1,0 +1,31 @@
+//@ panic: access conflicts with a held view
+// Like `arm_view_released_on_owner_target_panics`, with the owner in the payload of the pattern: the inner arm replaces
+// the payload.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] s))
+enum Wrapper(Owned(?*mut Token token), Nothing)
+
+[char] text() {
+    "abcdefghijklmnopqrstuvwxyz".clone()
+}
+
+u0 change(&mut Wrapper first, &mut Wrapper same_first, &mut Wrapper second, &mut Wrapper same_second) {
+    mut ?*mut Token _keep = none
+    if Wrapper::Owned(some(Token::Identifier(a))) = first {
+        if Wrapper::Owned(some(Token::Identifier(b))) = second {
+            if Wrapper::Owned(owner) = same_second { _keep = owner }
+            if Wrapper::Owned(owner) = same_first { *same_second = Wrapper::Owned(owner) }
+            b.push('x')
+        }
+        if Wrapper::Owned(some(token)) = same_second { *token = Token::Number(1) }
+        io::println(f"{a.len}")
+    }
+}
+
+u8 main() {
+    mut first := Wrapper::Owned(some(new Token::Identifier(text())))
+    mut second := Wrapper::Owned(some(new Token::Identifier(text())))
+    change(&mut first, &mut first, &mut second, &mut second)
+    0
+}

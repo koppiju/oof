@@ -162,14 +162,14 @@ impl Builder<'_, '_> {
             .collect();
         // parts bound by value are copied or moved before the arm's views are held: the copies read the matched
         // value, which an exclusive view of the arm would forbid
-        let (values, links): (Vec<Bind>, Vec<Bind>) = binds.into_iter().partition(|b| b.mode == BindingMode::Value);
+        let (values, mut links): (Vec<Bind>, Vec<Bind>) = binds.into_iter().partition(|b| b.mode == BindingMode::Value);
         for b in values {
             let l = self.declare(b.local);
             let ty = self.body.locals[l.0 as usize].ty;
             let op = self.move_or_copy(b.place, ty);
             self.assign(Place::local(l), Rvalue::Use(op));
         }
-        let registrations = self.hold_in_place_views(&links, matched);
+        let registrations = self.hold_in_place_views(&mut links, matched);
         for b in links {
             let BindingMode::Link { mutable, in_place } = b.mode else { continue };
             let l = self.declare(b.local);
@@ -197,9 +197,13 @@ impl Builder<'_, '_> {
     /// matched value keeps its variant. Each registration relates the matched expression `matched` and its bindings,
     /// which the report labels at the accesses that conflict with the view. Returns the registration of the view of
     /// every in-place binding.
-    fn hold_in_place_views(&mut self, binds: &[Bind], matched: ExprId) -> Vec<(LocalId, InstrId)> {
+    ///
+    /// The view is released on the storage it was registered on, also if the arm changes a link or an owner on the
+    /// way to it: a root that may be other storage when it is evaluated again is reached through a link of the arm
+    /// from here on, by the view and by the bindings (whose places are changed accordingly).
+    fn hold_in_place_views(&mut self, binds: &mut [Bind], matched: ExprId) -> Vec<(LocalId, InstrId)> {
         let mut roots: Vec<(Place, bool, Vec<LocalId>)> = Vec::new();
-        for b in binds {
+        for b in binds.iter() {
             let BindingMode::Link { mutable, in_place: true } = b.mode else { continue };
             // the storage root lies behind the last link the place crosses, also if it is crossed implicitly (the
             // type checker reaches an element of an array through a link to it, so a root has a type of its own)
@@ -217,8 +221,15 @@ impl Builder<'_, '_> {
         }
         let depth = self.scopes.len() - 1;
         let mut registrations = Vec::new();
-        for (place, mutable, locals) in roots {
-            let root = self.matched_desc(&place, matched);
+        for (evaluated, mutable, locals) in roots {
+            let root = self.matched_desc(&evaluated, matched);
+            let place = self.saved_root(&evaluated, mutable);
+            if place != evaluated {
+                for b in binds.iter_mut().filter(|b| locals.contains(&b.local)) {
+                    let bound = self.tcx.explicit_derefs(&self.body.locals, &b.place);
+                    b.place = place.project_all(&bound.projection[evaluated.projection.len()..]);
+                }
+            }
             let span = self.hir.local(locals[0]).span;
             let desc = format!("held view: register the view of a match arm on `{root}`");
             let enter = RtOpKind::EnterView { place: place.clone(), mutable, holder: ViewHolder::Arm };
@@ -232,9 +243,22 @@ impl Builder<'_, '_> {
                 self.sites.add_subject(id, decl.name.clone());
                 registrations.push((l, id));
             }
-            self.scopes[depth].views.push(HeldView { place, mutable, span, arm: true });
+            self.scopes[depth].views.push(HeldView { place, of: root, mutable, span, arm: true });
         }
         registrations
+    }
+
+    /// The storage root `root` as a place that stays the same storage until the end of the innermost scope: `root`, or
+    /// the target of a new link to it.
+    fn saved_root(&mut self, root: &Place, mutable: bool) -> Place {
+        if !self.may_be_relinked(root) {
+            return root.clone();
+        }
+        let target = self.place_ty_id(root);
+        let link = self.tcx.typed.types.find(&TyKind::Link { mutable, target });
+        let link = self.temp(link.expect("the link type of a root that an arm views (`view_links`)"));
+        self.assign(Place::local(link), Rvalue::Link { mutable, place: root.clone() });
+        Place::local(link).project(Projection::Deref)
     }
 
     /// The matched value at `root`, a part of the scrutinee `matched`: the place, or for the target of the

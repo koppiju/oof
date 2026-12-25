@@ -26,6 +26,8 @@ pub(super) enum ScopeKind {
 #[derive(Debug)]
 pub(super) struct HeldView {
     pub place: Place,
+    /// the viewed value as the source names it
+    pub of: String,
     pub mutable: bool,
     /// where the view is written: the header of the `lock` block, or the in-place binding of the arm (D141)
     pub span: Span,
@@ -182,7 +184,7 @@ impl Builder<'_, '_> {
         let mut bindings = Vec::new();
         let mut dead = Vec::new();
         for s in self.scopes[from..to].iter().rev() {
-            views.extend(s.views.iter().rev().map(|v| (v.place.clone(), v.mutable, v.arm, v.span)));
+            views.extend(s.views.iter().rev().map(|v| (v.place.clone(), v.of.clone(), v.mutable, v.arm, v.span)));
             if !s.locks.is_empty() {
                 releases.push(StatementKind::ReleaseLocks { targets: s.locks.clone() });
             }
@@ -199,9 +201,9 @@ impl Builder<'_, '_> {
                 dead.push(*l);
             }
         }
-        for (place, mutable, arm, span) in views {
-            let of = if arm { "the view of a match arm on" } else { "the view of" };
-            let desc = format!("held view: release {of} `{}`", self.desc(&place));
+        for (place, of, mutable, arm, span) in views {
+            let view = if arm { "the view of a match arm on" } else { "the view of" };
+            let desc = format!("held view: release {view} `{of}`");
             self.explicit_rt(RtKind::ViewRegistration, RtOpKind::ExitView { place, mutable }, desc, span);
         }
         if !bindings.is_empty() {

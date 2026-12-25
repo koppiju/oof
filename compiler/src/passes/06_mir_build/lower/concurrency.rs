@@ -66,7 +66,7 @@ impl Builder<'_, '_> {
                 registration = Some(id);
                 let held = format!("this `lock` block holds a view of `{target}` until it ends");
                 self.sites.add_related(id, header, held);
-                let view = HeldView { place, mutable: t.mutable, span: header, arm: false };
+                let view = HeldView { place, of: target, mutable: t.mutable, span: header, arm: false };
                 self.scopes[depth].views.push(view);
             }
             self.lock_bindings.insert(l);
@@ -88,12 +88,14 @@ impl Builder<'_, '_> {
     }
 
     /// Whether `p` may be other storage when it is evaluated again: it is reached through a link, an owner or an
-    /// array that can be changed, i.e. not only through the target of an immutable variable.
-    fn may_be_relinked(&self, p: &Place) -> bool {
+    /// array that can be changed, i.e. not only through the link in a temporary or in an immutable variable (the
+    /// owner in such a variable can be moved out).
+    pub(super) fn may_be_relinked(&self, p: &Place) -> bool {
         let p = self.tcx.explicit_derefs(&self.body.locals, p);
-        let derefs = p.projection.iter().enumerate().filter(|(_, q)| matches!(q, Projection::Deref));
-        let changes = |k: usize| k > 0 || p.global.is_some() || self.body.local(p.local).mutable;
-        derefs.into_iter().any(|(k, _)| changes(k))
+        let base = Place { projection: Vec::new(), ..p.clone() };
+        let fixed_link = matches!(self.place_kind(&base), Some(TyKind::Link { .. }))
+            && (self.in_temporary(&p) || p.global.is_none() && !self.body.local(p.local).mutable);
+        p.projection.iter().skip(fixed_link.into()).any(|q| matches!(q, Projection::Deref))
     }
 
     /// The check `A` that the targets of a `lock` block on shared-mutable storage (`locks`) that may be the same
