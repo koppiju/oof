@@ -50,6 +50,10 @@ impl<'a> Machine<'a> {
             Invariant::Beside { link, holder, target } => {
                 format!("`{} of the object in {} is none or the object in {} of the same holder`", f(link), f(holder), f(target))
             }
+            Invariant::BesideIn { link, index } => {
+                format!("`{} of an element of {} is none or an element of the same index`", f(link), f(index))
+            }
+            Invariant::OwnedIn { link, index } => format!("`{} is none or an element of {} of the same object`", f(link), f(index)),
         }
     }
 
@@ -223,6 +227,31 @@ impl<'a> Machine<'a> {
                         && self.field_pointer(e, *target) == Some(Some(p));
                     if !fits {
                         return Some(format!("{h:?}, held by {e:?}, links to {p:?}, which is not the object {e:?} holds beside it"));
+                    }
+                }
+                None
+            }
+            Invariant::BesideIn { link, index } => {
+                for &h in heap.of(link.strukt) {
+                    let Some(Some(p)) = self.field_pointer(h, *link) else { continue };
+                    // (the claim speaks of the elements of an index only: an object held elsewhere, or by nothing,
+                    // may link anywhere)
+                    let Some(&e) = heap.holder.get(&h) else { continue };
+                    if heap.objects.get(&e) != Some(&index.strukt) {
+                        continue;
+                    }
+                    let elements: Vec<Addr> = self.index_links(e, *index).into_iter().flatten().collect();
+                    if elements.contains(&h) && !elements.contains(&p) {
+                        return Some(format!("{h:?}, an element of the index of {e:?}, links to {p:?}, which is not one"));
+                    }
+                }
+                None
+            }
+            Invariant::OwnedIn { link, index } => {
+                for &o in heap.of(link.strukt) {
+                    let Some(Some(p)) = self.field_pointer(o, *link) else { continue };
+                    if !self.index_links(o, *index).into_iter().flatten().any(|e| e == p) {
+                        return Some(format!("{o:?} links to {p:?}, which is no element of its own index"));
                     }
                 }
                 None

@@ -71,6 +71,11 @@ pub enum Invariant {
     /// an object whose `link` is set is held in the `holder` field of an object that owns the link's target in its
     /// `target` field
     Beside { link: Field, holder: Field, target: Field },
+    /// an object whose `link` is set is an element of the owning index `index` of an object that has the link's
+    /// target among the elements of that index too
+    BesideIn { link: Field, index: Field },
+    /// the link of an object, if set, points to an element of the object's own owning index `index`
+    OwnedIn { link: Field, index: Field },
 }
 
 /// A fact about a function's parameters when it is entered.
@@ -148,6 +153,7 @@ impl ProofAssertions {
                     vec![*pos]
                 }
                 Invariant::Beside { link, holder, target } => vec![*link, *holder, *target],
+                Invariant::BesideIn { link, index } | Invariant::OwnedIn { link, index } => vec![*link, *index],
             };
             out.extend(fields.iter().map(|f| f.strukt));
         }

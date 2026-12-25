@@ -170,3 +170,97 @@ fn a_mirrored_field_is_unique() {
     let p = proven(&list(skew, "a.skew()"));
     assert!(!p.iter().any(|c| c == UNIQUE || c.contains("mirrors")), "{p:#?}");
 }
+
+/// A table that owns its entries in buckets; `first` links to one of them and every entry may link to another one.
+/// `methods` are further methods of `Table`, `call` a statement of the loop of `main` (with `i`).
+fn table(methods: &str, call: &str) -> String {
+    let template = r#"struct Entry(i64 key, ?&mut Entry next)
+struct Table([[*mut Entry]] buckets, ?&mut Entry first)
+impl Table {
+    Table create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Table(b, none)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, none))
+    }
+    u0 mut.chain(i64 from, i64 to) {
+        if some(a) = this.find(from) {
+            if some(z) = this.find(to) { a.next = some(z) }
+        }
+    }
+    u0 mut.mark(i64 key) { this.first = this.find(key) }
+METHODS}
+u8 main() {
+    mut t := Table::create()
+    mut u := Table::create()
+    for i in 0..20 {
+        t.add(i)
+        u.add(i)
+        t.chain(i, i / 2)
+        t.mark(i / 3)
+        CALL
+    }
+    0
+}
+"#;
+    let methods = methods.lines().map(|l| format!("    {}\n", l.trim())).collect::<String>();
+    template.replace("METHODS", &methods).replace("CALL", call)
+}
+
+const OWNED_IN: &str = "the target of Table.first is an element of Table.buckets of its holder";
+const BESIDE: &str = "the target of Entry.next of an element of Table.buckets is an element of the same Table.buckets";
+
+/// Links found in the table's own buckets stay inside it: the link of the table and those of the entries.
+#[test]
+fn links_found_in_an_owning_index_point_into_it() {
+    let p = proven(&table("", ""));
+    assert!(p.iter().any(|c| c == OWNED_IN), "{p:#?}");
+    assert!(p.iter().any(|c| c == BESIDE), "{p:#?}");
+}
+
+/// A link to an entry of another table, or to an entry that is taken out while it may still be linked, breaks
+/// them.
+#[test]
+fn links_out_of_an_owning_index_are_found() {
+    let foreign = "u0 mut.mark_in(&mut Table other, i64 key) { this.first = other.find(key) }";
+    let p = proven(&table(foreign, "t.mark_in(&mut u, i)"));
+    assert!(!p.iter().any(|c| c == OWNED_IN), "{p:#?}");
+    let foreign = "u0 mut.chain_to(&mut Table other, i64 key) {\nif some(a) = this.find(key) { a.next = other.find(key) }\n}";
+    let p = proven(&table(foreign, "t.chain_to(&mut u, i)"));
+    assert!(!p.iter().any(|c| c == BESIDE), "{p:#?}");
+    let pop = "u0 mut.drop_one(i64 key) {\nthis.first = none\nb := this.bucket_of(key)\nif some(e) = this.buckets[b].pop() { e.next = none }\n}";
+    let p = proven(&table(pop, "t.drop_one(i)"));
+    assert!(!p.iter().any(|c| c == BESIDE), "an entry may still link to the one taken out: {p:#?}");
+    assert!(p.iter().any(|c| c == OWNED_IN), "`first` is cleared before: {p:#?}");
+    let pop = pop.replace("this.first = none\n", "");
+    let p = proven(&table(&pop, "t.drop_one(i)"));
+    assert!(!p.iter().any(|c| c == OWNED_IN), "{p:#?}");
+}
+
+/// Writes the window check does not follow as stores of a link into the index lose the links into it: a swap of
+/// the links of two tables, an entry that leaves one table through a returned owner and enters another, and a
+/// write through a raw pointer.
+#[test]
+fn links_moved_between_tables_are_found() {
+    let swap = "u0 mut.swap_first(&mut Table other) { swap(&mut this.first, &mut other.first) }";
+    let p = proven(&table(swap, "t.swap_first(&mut u)"));
+    assert!(!p.iter().any(|c| c == OWNED_IN), "{p:#?}");
+    let moved = "?*mut Entry mut.take(i64 key) {\nb := this.bucket_of(key)\nthis.buckets[b].pop()\n}\nu0 mut.give(*mut Entry e) {\nif some(_) = this.find(e.key) { return }\nb := this.bucket_of(e.key)\nthis.buckets[b].push(e)\n}";
+    let p = proven(&table(moved, "if some(e) = t.take(i) { u.give(e) }"));
+    assert!(!p.iter().any(|c| c == OWNED_IN || c == BESIDE), "{p:#?}");
+    let raw = "u0 mut.poke(&mut Table other, i64 key) {\nslot := &mut this.first\nunsafe {\nq := slot as #mut ?&mut Entry\n*q = other.find(key)\n}\n}";
+    let p = proven(&table(raw, "t.poke(&mut u, i)"));
+    assert!(!p.iter().any(|c| c == OWNED_IN), "{p:#?}");
+}

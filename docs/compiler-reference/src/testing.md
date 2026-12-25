@@ -38,9 +38,9 @@ test may miss a violation there but never reports one that is none. The test cos
 every sync point; it skips sync points once its work outgrows a budget proportional to the steps the program
 executes, so a large program is tested at its first sync points and then at a part of the rest.
 
-`tests/interpreter.rs` runs the corpus programs about object invariants and ownership (`object_invariants_*`,
-`ownership_*`) in this mode (`programs_keep_their_proofs`), and with them the wrong proofs the fuzzer found
-(`fuzz/findings/*_wrong-proof.oof`).
+`tests/interpreter.rs` runs the corpus programs about object invariants, ownership and owning indexes
+(`object_invariants_*`, `ownership_*`, `owning_index_*`, `lru_*`) in this mode (`programs_keep_their_proofs`), and
+with them the wrong proofs the fuzzer found (`fuzz/findings/*_wrong-proof.oof`).
 
 ## ThreadSanitizer
 

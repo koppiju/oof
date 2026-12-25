@@ -1,0 +1,39 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (links into an owning index): an element owns an index of elements of its own struct; the root links to a grandchild that is popped.
+use std.io
+struct Node(i64 key, ?&mut Node next, [[*mut Node]] kids)
+impl Node {
+    Node create(i64 key) {
+        mut b := new [[*mut Node]]
+        for _ in 0..4 { b.push(new [*mut Node]) }
+        Node(key, none, b)
+    }
+    usize .bucket_of(i64 key) { (key % this.kids.len as i64) as usize }
+    ?&mut Node mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.kids[b].len {
+            if this.kids[b][i].key == key { return some(&mut *this.kids[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.kids[b].push(new Node::create(key))
+    }
+    u0 mut.drop_key(i64 key) {
+        b := this.bucket_of(key)
+        if some(e) = this.kids[b].pop() { e.next = none }
+    }
+}
+u8 main() {
+    mut root := Node::create(0)
+    for i in 0..4 { root.add(i) }
+    if some(k) = root.find(1) {
+        for i in 0..4 { k.add(i) }
+        if some(g) = k.find(2) { root.next = some(g) }
+        k.drop_key(2)
+    }
+    if some(n) = root.next { io::println(f"{n.key}") }
+    0
+}

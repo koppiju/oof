@@ -58,6 +58,17 @@ pub(crate) struct IndexField {
     pub outer_fixed: bool,
 }
 
+/// The fields of the struct `s` that hold an optional link to an object of the struct `target`.
+fn optional_links<'r>(rel: &'r TypeRel<'_>, s: TyId, target: TyId) -> impl Iterator<Item = u32> + 'r {
+    (0..field_count(rel, s)).filter(move |i| {
+        let inner = field_ty(rel, s, *i).and_then(|t| match rel.kind(t) {
+            TyKind::Optional(inner) => Some(*inner),
+            _ => None,
+        });
+        inner.is_some_and(|t| matches!(rel.kind(t), TyKind::Link { target: u, .. } if *u == target))
+    })
+}
+
 /// A field of a struct whose value is a growable array of owners of objects of a struct (`[*mut T] verts`): the
 /// window check follows its elements ([`super::state::Buf`]); with the keys of `T` it may have distinct keys
 /// ([`super::Candidate::ArrDistinct`]).
@@ -278,6 +289,15 @@ impl Indexes {
                 out.push(super::Candidate::ElemDistinct { index: f.field, key });
                 out.extend(f.placements.iter().map(|(place, ..)| super::Candidate::ElemPlaced { index: f.field, key, place: *place }));
             }
+        }
+        // the links of the holder, and of the elements, into the objects the owning index owns
+        for f in self.fields.iter().filter(|f| f.owning) {
+            let s = f.field.strukt;
+            let links = |s: TyId| optional_links(rel, s, f.target).map(move |field| FieldRef { strukt: s, field });
+            out.extend(links(s).map(|link| super::Candidate::OwnedIn { link, index: f.field }));
+            let slots = super::Slots::Index;
+            let beside = |link| super::Candidate::Beside { link, holder: f.field, target: f.field, slots };
+            out.extend(links(f.target).map(beside));
         }
         for a in &self.arrays {
             out.extend(a.keys.iter().map(|key| super::Candidate::ArrDistinct { array: a.field, key: *key }));

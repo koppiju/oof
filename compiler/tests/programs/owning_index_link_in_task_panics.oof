@@ -1,0 +1,51 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (links into an owning index): inside a task, an entry is popped while the holder's link still points to it.
+use std.io
+use std.thread
+struct Entry(i64 key, ?&mut Entry next)
+struct Table([[*mut Entry]] buckets, ?&mut Entry first)
+impl Table {
+    Table create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Table(b, none)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, none))
+    }
+    u0 mut.mark(i64 key) { this.first = this.find(key) }
+    u0 mut.point(&mut Table other, i64 key) { this.first = other.find(key) }
+    u0 mut.drop_key(i64 key) {
+        b := this.bucket_of(key)
+        if some(e) = this.buckets[b].pop() { e.next = none }
+    }
+    i64 .first_key() {
+        if some(f) = this.first { return f.key }
+        -1
+    }
+}
+Table filled() {
+    mut t := Table::create()
+    for i in 0..8 { t.add(i) }
+    t
+}
+u8 main() {
+    p := thread::spawn {
+        mut t := filled()
+        t.mark(5)
+        t.drop_key(5)
+        t.first_key()
+    }
+    io::println(f"{Future::join(p)}")
+    0
+}

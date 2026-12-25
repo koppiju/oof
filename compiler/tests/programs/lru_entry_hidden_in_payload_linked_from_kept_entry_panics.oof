@@ -1,0 +1,102 @@
+//@ panic: in Cache::evict failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (LRU): an entry outside the index, linked from another entry outside it, is hidden in the payload of an
+// indexed entry. The claim that the recency links of index elements stay inside the index holds (it speaks of index
+// elements only, the outside entries may link anywhere), and the eviction keeps its check: it panics when it destroys
+// the payload with the hidden entry while the kept entry still links to it.
+use std.io
+
+struct Val(i64 x, ?*mut Entry spare)
+struct Entry(i64 key, ?&mut Entry newer, ?&mut Entry older, *mut Val val)
+
+struct Cache([[*mut Entry]] buckets, ?&mut Entry newest, ?&mut Entry oldest, ?*mut Entry keep)
+
+impl Cache {
+    Cache create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..4 { b.push(new [*mut Entry]) }
+        Cache(b, none, none, none)
+    }
+
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+
+    u0 mut.unlink(&mut Entry e) {
+        if some(o) = e.older { o.newer = e.newer } else { this.oldest = e.newer }
+        if some(n) = e.newer { n.older = e.older } else { this.newest = e.older }
+        e.newer = none
+        e.older = none
+    }
+
+    u0 mut.link_front(&mut Entry e) {
+        e.older = this.newest
+        e.newer = none
+        if some(n) = this.newest { n.newer = some(e) } else { this.oldest = some(e) }
+        this.newest = some(e)
+    }
+
+    u0 mut.evict() {
+        mut i64 key = 0
+        {
+            &mut Entry e = this.oldest?!
+            key = e.key
+            this.unlink(e)
+        }
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len {
+            this.buckets[b][i] = last
+        }
+    }
+
+    u0 mut.put(i64 key) {
+        if some(e) = this.find(key) {
+            this.unlink(e)
+            this.link_front(e)
+            return
+        }
+        entry := new Entry(key, none, none, new Val(key, none))
+        this.link_front(&mut *entry)
+        b := this.bucket_of(key)
+        this.buckets[b].push(entry)
+    }
+
+    ?i64 mut.get(i64 key) {
+        if some(e) = this.find(key) {
+            this.unlink(e)
+            this.link_front(e)
+            return some(e.val.x)
+        }
+        none
+    }
+
+    u0 mut.stash(i64 key) {
+        if some(e) = this.find(key) {
+            h := new Entry(key + 100, none, none, new Val(0, none))
+            x := new Entry(key + 200, none, none, new Val(0, none))
+            x.newer = some(&mut *h)
+            h.older = some(&mut *x)
+            e.val.spare = some(h)
+            this.keep = some(x)
+        }
+    }
+}
+
+u8 main() {
+    mut c := Cache::create()
+    c.put(1)
+    c.put(2)
+    c.stash(1)
+    c.evict()
+    if some(k) = c.keep { if some(n) = k.newer { io::println(f"dangling {n.key}") } }
+    io::println("done")
+    0
+}

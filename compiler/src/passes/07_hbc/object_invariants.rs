@@ -243,11 +243,27 @@ pub(crate) enum Candidate {
     /// element of a bag at most once, at the position it stores: taking out the element at `o.pos` (a swap-remove)
     /// takes `o` out of the bag
     BackIndex { bag: TyId, pos: FieldRef },
-    /// a link in the optional field `link` of an object `h` is `none`, or `h` is held in the owner field `holder` of
-    /// an object `e` and the link points to the object `e` owns in its owner field `target`: the health component
-    /// of an entity links to the physics component of the same entity. Ownership is a tree, so the only link of
-    /// this field into an object is that of its sibling
-    Beside { link: FieldRef, holder: FieldRef, target: FieldRef },
+    /// a link in the optional field `link` of an object `h` is `none`, or `h` is held in the slot `holder` of an
+    /// object `e` and the link points to an object `e` holds in its slot `target` (see [`Slots`]). With owner
+    /// fields: the health component of an entity links to the physics component of the same entity. With an owning
+    /// index (`holder == target`): the entries of a cache are linked into a list among themselves. Ownership is a
+    /// tree, so the only links of this field into an object are those of its siblings
+    Beside { link: FieldRef, holder: FieldRef, target: FieldRef, slots: Slots },
+    /// the optional link field `link` of an object points to an element of the owning index `index` of the same
+    /// object, if anywhere: the newest entry of a cache is one of the entries in its buckets. An element of an owning
+    /// index has one holder, so a link of this field into it is one of that holder. (The counterpart of `Owned` for
+    /// ownership through an owning index; it is a candidate of its own, so that what knows only ownership through
+    /// owner fields never takes it for that)
+    OwnedIn { link: FieldRef, index: FieldRef },
+}
+
+/// What the slots of a [`Candidate::Beside`] are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Slots {
+    /// two different owner fields of the holder, each holding one object
+    Owner,
+    /// one owning index field of the holder ([`index::IndexField::owning`]): both objects are elements of it
+    Index,
 }
 
 /// The field numbers in a set of fields ([`Candidate::MirrorAny`]).
@@ -266,7 +282,9 @@ impl Candidate {
             | Candidate::Up(back)
             | Candidate::Detached(back)
             | Candidate::OwnedOrFree(back)
-            | Candidate::Beside { link: back, .. } => back == class,
+            | Candidate::Beside { link: back, slots: Slots::Owner, .. } => back == class,
+            // (no destruction route follows these yet)
+            Candidate::Beside { slots: Slots::Index, .. } | Candidate::OwnedIn { .. } => false,
             _ => false,
         }
     }
@@ -292,7 +310,8 @@ impl Candidate {
             | Candidate::ArrDistinct { .. }
             | Candidate::ElemIn { .. }
             | Candidate::ElemMirror { .. }
-            | Candidate::BackIndex { .. } => None,
+            | Candidate::BackIndex { .. }
+            | Candidate::OwnedIn { .. } => None,
         }
     }
 
@@ -306,6 +325,8 @@ impl Candidate {
                 | Candidate::ArrDistinct { .. }
                 | Candidate::ElemIn { .. }
                 | Candidate::ElemMirror { .. }
+                | Candidate::OwnedIn { .. }
+                | Candidate::Beside { slots: Slots::Index, .. }
         )
     }
 
@@ -338,7 +359,10 @@ impl Candidate {
             Candidate::ElemIn { index, array, into } => vec![index, array, into],
             Candidate::ElemMirror { fwd, back } => vec![fwd, back],
             Candidate::BackIndex { pos, .. } => vec![pos],
-            Candidate::Beside { link, holder, target } => vec![link, holder, target],
+            Candidate::Beside { link, holder, target, slots: Slots::Owner } => vec![link, holder, target],
+            Candidate::Beside { link, holder: index, slots: Slots::Index, .. } | Candidate::OwnedIn { link, index } => {
+                vec![link, index]
+            }
         }
     }
 
@@ -359,7 +383,9 @@ impl Candidate {
             | Candidate::ElemIn { array: f, .. }
             | Candidate::ElemMirror { fwd: f, .. }
             | Candidate::BackIndex { pos: f, .. }
-            | Candidate::Beside { link: f, .. } => f.strukt,
+            | Candidate::Beside { link: f, slots: Slots::Owner, .. }
+            | Candidate::OwnedIn { link: f, .. }
+            | Candidate::Beside { holder: f, slots: Slots::Index, .. } => f.strukt,
             Candidate::Mirror { back, .. } | Candidate::MirrorAny { back, .. } => back.strukt,
         }
     }
@@ -2015,7 +2041,8 @@ fn beside_candidates(rel: &TypeRel, holders: &Holders, elsewhere: &TySet) -> Vec
             let Some(p) = pointee(rel, t) else { continue };
             match only(p) {
                 Some(target) if p != h && target.strukt == holder.strukt && target.field != holder.field => {
-                    out.push(Candidate::Beside { link: FieldRef { strukt: h, field: f }, holder, target });
+                    let link = FieldRef { strukt: h, field: f };
+                    out.push(Candidate::Beside { link, holder, target, slots: Slots::Owner });
                 }
                 _ => {}
             }
@@ -2837,16 +2864,16 @@ fn entries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<De
     Some(rel.called_indirectly(bodies).into_iter().chain(called).chain(destructors).collect())
 }
 
-/// The functions that can run in a program with a `main` function: those reached from it (and from the tests and
-/// every `pub` function) by direct calls and destructor runs, every function that may be called through a pointer,
-/// and what those reach. `None` if there is
-/// no `main` (a library that is checked without its users: every function may be called).
 /// The destruction checks that the types of the frames prove at function exits ([`exits`]), by themselves.
 #[cfg(test)]
 pub(crate) fn frame_exit_proofs(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Vec<InstrId> {
     exits::prove(rel, bodies).into_iter().map(|(id, _)| id).collect()
 }
 
+/// The functions that can run in a program with a `main` function: those reached from it (and from the tests and
+/// every `pub` function) by direct calls and destructor runs, every function that may be called through a pointer,
+/// and what those reach. `None` if there is
+/// no `main` (a library that is checked without its users: every function may be called).
 fn running(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
     // (a `pub` function may be called by code that is not there yet, so it takes part although nothing calls it;
     // the destructors among the entries are reached by the destructions that run them anyway)
@@ -3039,8 +3066,14 @@ fn describe(rel: &TypeRel, c: &Candidate) -> String {
         Candidate::BackIndex { bag, pos } => {
             format!("every element of an array {} links to an object whose {} is its position", rel.name(bag), field(pos))
         }
-        Candidate::Beside { link, holder, target } => {
+        Candidate::Beside { link, holder, target, slots: Slots::Owner } => {
             format!("{} of the object in {} is none or the object in {} of the same holder", field(link), field(holder), field(target))
+        }
+        Candidate::Beside { link, holder: index, slots: Slots::Index, .. } => {
+            format!("the target of {} of an element of {} is an element of the same {}", field(link), field(index), field(index))
+        }
+        Candidate::OwnedIn { link, index } => {
+            format!("the target of {} is an element of {} of its holder", field(link), field(index))
         }
     }
 }

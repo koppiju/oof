@@ -1,0 +1,54 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (links into an owning index): an error exit leaves the holder's link pointing into another table's index; the caller handles the error, and the other table pops the entry.
+use std.io
+@copy enum E(BAD)
+struct Entry(i64 key, ?&mut Entry next)
+struct Table([[*mut Entry]] buckets, ?&mut Entry first)
+impl Table {
+    Table create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Table(b, none)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, none))
+    }
+    u0 mut.mark(i64 key) { this.first = this.find(key) }
+    u0 mut.point(&mut Table other, i64 key) { this.first = other.find(key) }
+    u0 mut.drop_key(i64 key) {
+        b := this.bucket_of(key)
+        if some(e) = this.buckets[b].pop() { e.next = none }
+    }
+    i64 .first_key() {
+        if some(f) = this.first { return f.key }
+        -1
+    }
+}
+Table filled() {
+    mut t := Table::create()
+    for i in 0..8 { t.add(i) }
+    t
+}
+u0 retarget(&mut Table t, &mut Table other, i64 key, u1 fail) !E {
+    t.point(other, key)
+    if fail { oof::BAD }
+    t.first = none
+}
+u8 main() {
+    mut t := filled()
+    mut o := filled()
+    retarget(&mut t, &mut o, 5, true) catch {}
+    o.drop_key(5)
+    io::println(f"{t.first_key()}")
+    0
+}

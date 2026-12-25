@@ -71,7 +71,8 @@ impl Window<'_> {
                             let free = st.objs[p].kind == Kind::New
                                 || st.holds_at_start(f, p)
                                 || ends.iter().any(|g| some_at_start(p, *g))
-                                || (self.inv.contains(&Candidate::Owned(f)) && st.objs[p].rooted);
+                                || (self.inv.contains(&Candidate::Owned(f)) && st.objs[p].rooted)
+                                || self.linked_in_own(st, f, x, p);
                             !shared && free
                         }
                         _ => false,
@@ -243,7 +244,20 @@ impl Window<'_> {
             Candidate::ElemOwned(_) | Candidate::ElemPlaced { .. } | Candidate::ElemDistinct { .. } => self.broken_index(st, c),
             Candidate::ArrDistinct { .. } | Candidate::ElemIn { .. } | Candidate::ElemMirror { .. } => self.broken_keyed(st, c),
             Candidate::BackIndex { bag, pos } => self.broken_back_index(st, bag, pos),
-            Candidate::Beside { link, holder, target } => self.broken_beside(st, link, holder, target),
+            Candidate::Beside { link, holder, target, slots: Slots::Owner } => {
+                self.broken_beside(st, link, holder, target)
+            }
+            Candidate::Beside { link, holder: index, slots: Slots::Index, .. } => self.broken_sibling(st, link, index),
+            Candidate::OwnedIn { link, index } => {
+                let ok = |x: Sym| match (written(x, link.field), st.val(x, link.field)) {
+                    (_, Some(V::None)) => true,
+                    (_, Some(V::Ptr(p))) => self.in_own_index(st, x, index, p),
+                    // (an unread link of the start still points into the index if nothing left it)
+                    (false, _) => self.kept_all(st, x, index),
+                    (true, _) => false,
+                };
+                live(link.strukt).any(|x| !ok(x)).then_some("the link may point to an object that is no element of its holder's index")
+            }
             Candidate::Owned(f) => {
                 let owner = |ty: TyId, i: u32| self.owner(ty, i);
                 let ok = |x: Sym| match st.val(x, f.field) {

@@ -495,7 +495,7 @@ impl<'r> Exec<'_, 'r> {
             return self.bounded_up(class, group, detached).map(|()| (!detached).then_some(class.strukt));
         }
         let beside = inv.set.iter().chain(&assumed).find_map(|c| match *c {
-            Candidate::Beside { link, holder, target } if link == class => Some((holder, target)),
+            Candidate::Beside { link, holder, target, slots: Slots::Owner } if link == class => Some((holder, target)),
             _ => None,
         });
         if let Some((holder, target)) = beside

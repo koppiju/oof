@@ -1,7 +1,7 @@
 //! The proven invariants and facts as claims the interpreter tests while the program runs
 //! ([`crate::datastructures::proof_assertions`]).
 
-use super::{Candidate, Candidates, Fact, FieldRef, field_set};
+use super::{Candidate, Candidates, Fact, FieldRef, Slots, field_set};
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::proof_assertions::{EntryFact, Field, Invariant, ProofAssertions, ReturnFact};
 use crate::datastructures::types::def::DefId;
@@ -84,9 +84,12 @@ fn invariant(c: &Candidate) -> Option<Invariant> {
         Candidate::ElemOwned(f) => Invariant::ElemOwned(field(f)),
         Candidate::ElemDistinct { index, key } => Invariant::ElemDistinct { index: field(index), key },
         Candidate::BackIndex { bag, pos } => Invariant::BackIndex { bag, pos: field(pos) },
-        Candidate::Beside { link, holder, target } => {
+        Candidate::Beside { link, holder, target, slots: Slots::Owner } => {
             Invariant::Beside { link: field(link), holder: field(holder), target: field(target) }
         }
+        // (`holder == target`: one index holds both)
+        Candidate::Beside { link, holder, slots: Slots::Index, .. } => Invariant::BesideIn { link: field(link), index: field(holder) },
+        Candidate::OwnedIn { link, index } => Invariant::OwnedIn { link: field(link), index: field(index) },
         Candidate::ArrDistinct { array, key } => Invariant::ArrDistinct { array: field(array), key },
         Candidate::ElemIn { index, array, into } => {
             Invariant::ElemIn { index: field(index), array: field(array), into: field(into) }

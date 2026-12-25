@@ -245,13 +245,16 @@ fn wrong_proof_findings(root: &Path) -> Vec<(String, PathBuf, Expected)> {
     files.into_iter().map(|f| (f.file_stem().expect("a name").to_string_lossy().into_owned(), f, Expected::default())).collect()
 }
 
-/// The corpus programs about object invariants and ownership (`object_invariants_*`, `ownership_*`) and the wrong
-/// proofs the fuzzer found run with the test of the static proofs (`--assert-proofs`): every claim holds.
+/// The corpus programs about object invariants, ownership and owning indexes (`object_invariants_*`, `ownership_*`,
+/// `owning_index_*`, `lru_*`) and the wrong proofs the fuzzer found run with the test of the static proofs
+/// (`--assert-proofs`): every claim holds.
 #[test]
 fn programs_keep_their_proofs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     // (the workload runs long: tested by hand with `oofc run --interpret --assert-proofs`)
-    let about = |n: &str| (n.starts_with("object_invariants_") || n.starts_with("ownership_")) && !n.ends_with("_workload");
+    let about = |n: &str| {
+        ["object_invariants_", "ownership_", "owning_index_", "lru_"].iter().any(|p| n.starts_with(p)) && !n.ends_with("_workload")
+    };
     let listed = skipped_list(root);
     let corpus = runnable_programs(root).into_iter().filter(|(n, ..)| about(n) && !listed.contains(n));
     let programs: Vec<_> = corpus.chain(wrong_proof_findings(root)).collect();

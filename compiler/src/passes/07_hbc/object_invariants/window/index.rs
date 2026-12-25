@@ -41,6 +41,139 @@ impl Window<'_> {
         &self.inv.indexes.fields[k]
     }
 
+    /// The elements of the owning index `index` of `holder` at the start of the window that the path knows: those
+    /// read from a bucket it had not changed yet, the targets of the links of `holder` into it
+    /// ([`Candidate::OwnedIn`]) and, with [`Candidate::Beside`] over the index, the targets of the links of those
+    /// elements, as far as the path read them.
+    fn members_at_start(&self, st: &State, holder: Sym, index: FieldRef) -> Vec<Sym> {
+        let start = |o: Sym, link: FieldRef| match st.objs[o].init.get(&link.field) {
+            Some(V::Ptr(p)) if st.objs[o].ty == link.strukt => Some(*p),
+            _ => None,
+        };
+        let links = |sibling: bool| {
+            self.inv.set.iter().filter_map(move |c| match *c {
+                Candidate::OwnedIn { link, index: i } if i == index && !sibling => Some(link),
+                Candidate::Beside { link, holder: i, slots: Slots::Index, .. } if i == index && sibling => Some(link),
+                _ => None,
+            })
+        };
+        let mut members: Vec<Sym> = links(false).filter_map(|link| start(holder, link)).collect();
+        if let Some(x) = self.inv.indexes.of_field(index).and_then(|k| st.ix_of(holder, k)) {
+            members.extend(st.ixs[x].held_at_start.iter().copied());
+        }
+        let mut i = 0;
+        while i < members.len() {
+            let o = members[i];
+            let targets: Vec<Sym> = links(true).filter_map(|link| start(o, link)).collect();
+            for p in targets {
+                if !members.contains(&p) {
+                    members.push(p);
+                }
+            }
+            i += 1;
+        }
+        members
+    }
+
+    /// Whether `p` is an element of the owning index field `index` of `holder` now, as far as the path knows: read
+    /// from it or stored into it, or the target of a link of the holder into it at the start (and not taken out
+    /// since).
+    pub(super) fn in_own_index(&self, st: &State, holder: Sym, index: FieldRef, p: Sym) -> bool {
+        let Some(k) = self.inv.indexes.of_field(index) else { return false };
+        let at_start = || st.objs[holder].kind != Kind::New && self.members_at_start(st, holder, index).contains(&p);
+        let Some(x) = st.ix_of(holder, k) else {
+            // (the index is as it was at the start)
+            return at_start();
+        };
+        let ix = &st.ixs[x];
+        if ix.tainted || !ix.emptied.is_empty() || ix.emptied_below.is_some() {
+            return false;
+        }
+        let stored = ix.added.iter().filter(|a| a.obj == p).count() + usize::from(ix.from_start && at_start());
+        let taken = ix.removed.iter().filter(|(_, e)| *e == p).count();
+        ix.reads.iter().any(|(.., e)| *e == p) || stored > taken
+    }
+
+    /// Whether `p`, the target of the link field `f` of `holder`, is an element of an owning index of `holder` that
+    /// the field links into by [`Candidate::OwnedIn`]: then no object but `holder` has a link of the field to it.
+    pub(super) fn linked_in_own(&self, st: &State, f: FieldRef, holder: Sym, p: Sym) -> bool {
+        let indexes = self.inv.set.iter().filter_map(|c| match *c {
+            Candidate::OwnedIn { link, index } if link == f => Some(index),
+            _ => None,
+        });
+        indexes.into_iter().any(|index| self.in_own_index(st, holder, index, p))
+    }
+
+    /// Why [`Candidate::Beside`] over the owning index `index` (both slots are the index) for the link field `link`
+    /// of its elements may not hold of the state, if so. A link that was written must stay inside the index of a
+    /// named holder (or the object is in no index). A link that was not written still points where it did: into its
+    /// index, unless its target left the index. With a [`Candidate::Mirror`] of the field, the one link into a
+    /// removed element at the start was that of the object its mirror field pointed to then: that object is named,
+    /// and the link must have been written (or the object destroyed). An element moved into an index brings no
+    /// unwritten link along; one that is taken out and stored again in the same index stays where it was for this.
+    pub(super) fn broken_sibling(&self, st: &State, link: FieldRef, index: FieldRef) -> Option<&'static str> {
+        let Some(k) = self.inv.indexes.of_field(index) else { return Some("the field is no index the check follows") };
+        let live = |ty: TyId| (0..st.objs.len()).filter(move |&o| st.objs[o].ty == ty && !st.objs[o].dead);
+        let written = |o: Sym| st.objs[o].kind == Kind::New || st.objs[o].cur.contains_key(&link.field);
+        let ixs: Vec<&Ix> = st.ixs.iter().filter(|ix| ix.field == k && !st.objs[ix.holder].dead).map(|ix| &**ix).collect();
+        if ixs.iter().any(|ix| ix.tainted || !ix.emptied.is_empty() || ix.emptied_below.is_some()) {
+            return Some("the index is written in a way that is not followed");
+        }
+        // (an object that is in no index: new and never stored, or taken out and not stored again)
+        let in_none = |e: Sym| {
+            let stored = ixs.iter().any(|ix| ix.added.iter().any(|a| a.obj == e));
+            !stored && (st.objs[e].kind == Kind::New || ixs.iter().any(|ix| ix.removed.iter().any(|(_, r)| *r == e)))
+        };
+        let holders: Vec<Sym> = live(index.strukt).collect();
+        for e in live(link.strukt).filter(|e| written(*e)) {
+            let ok = match st.val(e, link.field) {
+                Some(V::None) => true,
+                Some(V::Ptr(p)) => {
+                    in_none(e) || holders.iter().any(|x| self.in_own_index(st, *x, index, e) && self.in_own_index(st, *x, index, p))
+                }
+                _ => false,
+            };
+            if !ok {
+                return Some("a link of an element may point out of its index");
+            }
+        }
+        let mirror = self.inv.set.iter().find_map(|c| match *c {
+            Candidate::Mirror { back, forward } if back == link && forward.strukt == link.strukt => Some(forward.field),
+            _ => None,
+        });
+        for ix in &ixs {
+            // (an element taken out and stored again in the same index, to move it within the index, stays in it)
+            let count = |e: Sym| (ix.added.iter().filter(|a| a.obj == e).count(), ix.removed.iter().filter(|(_, r)| *r == e).count());
+            let moved_within = |e: Sym| count(e).0 == count(e).1;
+            for &(_, r) in ix.removed.iter().filter(|(_, r)| !moved_within(*r)) {
+                let Some(g) = mirror else { return Some("an element leaves the index while other elements may link to it") };
+                let ok = match st.objs[r].init.get(&g) {
+                    Some(V::None) => true,
+                    Some(V::Ptr(q)) => st.objs[*q].dead || written(*q),
+                    _ => false,
+                };
+                if !ok {
+                    return Some("an element leaves the index while an element may still link to it");
+                }
+            }
+            for a in ix.added.iter().filter(|a| !moved_within(a.obj)) {
+                if !written(a.obj) && st.objs[a.obj].init.get(&link.field) != Some(&V::None) {
+                    return Some("an element enters the index with a link that was not written");
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether the owning index field `index` of `holder` holds every element it held at the start of the window.
+    pub(super) fn kept_all(&self, st: &State, holder: Sym, index: FieldRef) -> bool {
+        let Some(k) = self.inv.indexes.of_field(index) else { return false };
+        st.ix_of(holder, k).is_none_or(|x| {
+            let ix = &st.ixs[x];
+            ix.from_start && !ix.tainted && ix.removed.is_empty() && ix.emptied.is_empty() && ix.emptied_below.is_none()
+        })
+    }
+
     /// Whether the two buckets are the same, if the path knows.
     pub(super) fn same_bucket(st: &State, a: Bkt, b: Bkt) -> Option<bool> {
         match (a, b) {
@@ -346,6 +479,10 @@ impl<'r> Exec<'_, 'r> {
         }
         if b.is_none() {
             self.read_from_start(k, holder, o);
+        }
+        // (an element of an owning index at the start, for what links into the index say: [`Window::in_own_index`])
+        if f.owning && !self.st.ixs[x].held_at_start.contains(&o) {
+            self.st.ixs[x].held_at_start.push(o);
         }
         if self.w.inv.contains(&Candidate::ElemOwned(f.field)) && o != holder {
             let fact = Within { below: o, above: holder, holder };
