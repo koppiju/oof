@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
+use crate::datastructures::dependencies::{DEPENDENCY_ROOT, Dependencies, dependency_module_name, package_of};
 use crate::datastructures::types::def::{Def, DefId, DefKind, Defs, ModuleId};
 use crate::utils::diag::{Diag, Diags};
 use crate::utils::suggest::closest;
@@ -24,6 +25,7 @@ use crate::passes::parser::with_parser_stack;
 use crate::datastructures::span::Span;
 
 mod conformance;
+mod dependency_paths;
 mod destructors;
 mod layers;
 mod library;
@@ -37,7 +39,6 @@ pub use destructors::DROP;
 pub use layers::{DEFAULT_PORT, Layer, is_runtime_function, module_file};
 use layers::ExternRule;
 pub use library::{Library, embedded_files, is_stderr_print};
-use library::DEPENDENCY_ROOT;
 use prelude_index::PreludeIndex;
 
 pub use sources::{DiskSources, Overlay, SourceProvider};
@@ -126,6 +127,8 @@ pub struct Program {
     /// the modules imported by the prelude that the program does not need and that were therefore not loaded
     /// ([`PreludeModules::Used`]), sorted
     pub deferred_prelude: Vec<String>,
+    /// the packages the program depends on, whose modules it names under `dep`
+    pub dependencies: Dependencies,
 }
 
 /// The first component of the dotted names of the program's own modules: the source root, the directory of the root
@@ -183,15 +186,37 @@ pub fn item_import_of<'a>(module: &'a ModuleData, name: &str) -> Option<(&'a ast
 }
 
 /// The dotted name and file of the module that the `use`/`ext` path `names` (`.a.b` if `relative`) names in the
-/// module `from`, with the source root `src_dir` (`docs/language-reference/src/items/modules.md#module-paths`); `None`
-/// for a path that starts with neither `.`, `src` nor the root of a library layer (`estd`, `std`, `sal`, `cix`).
-/// Library modules have no file: theirs is their name.
-pub fn module_target(from: &ModuleData, src_dir: &FsPath, relative: bool, names: &[&str]) -> Option<(String, PathBuf)> {
+/// module `from`, with the source root `src_dir` and the dependencies `deps`
+/// (`docs/language-reference/src/items/modules.md#module-paths`); `None` for a path that starts with neither `.`,
+/// `src`, `dep` nor the root of a library layer (`estd`, `std`, `sal`, `cix`). Library modules have no file: theirs
+/// is their name. A path `dep.<name>` naming no dependency gets no file (the loader reports it).
+///
+/// In a module of a dependency, `.a.b` and `src.a.b` name the modules of that dependency (its `src/` directory is
+/// its source root).
+pub fn module_target(
+    from: &ModuleData,
+    src_dir: &FsPath,
+    deps: &Dependencies,
+    relative: bool,
+    names: &[&str],
+) -> Option<(String, PathBuf)> {
     let in_dir = |mut file: PathBuf, names: &[&str]| {
         file.extend(names);
         file.set_extension("oof");
         file
     };
+    if let Some(package) = package_of(&from.name)
+        && let Some(p) = deps.package(package)
+    {
+        let file = match names.first() {
+            _ if relative => Some(in_dir(from.file.parent().map(FsPath::to_path_buf).unwrap_or_default(), names)),
+            Some(&SOURCE_ROOT) => Some(in_dir(p.source_dir(), &names[1..])),
+            _ => None,
+        };
+        if let Some(file) = file {
+            return Some((dependency_module_name(package, &p.source_dir(), &file), file));
+        }
+    }
     if relative {
         let dir_name = from.name.rsplit_once('.').map_or(SOURCE_ROOT, |(dir, _)| dir);
         let dir = from.file.parent().map(FsPath::to_path_buf).unwrap_or_default();
@@ -199,6 +224,15 @@ pub fn module_target(from: &ModuleData, src_dir: &FsPath, relative: bool, names:
     }
     match names.first() {
         Some(&SOURCE_ROOT) => Some((names.join("."), in_dir(src_dir.to_path_buf(), &names[1..]))),
+        Some(&DEPENDENCY_ROOT) => {
+            let package = names.get(1)?;
+            let Some(p) = deps.package(package) else { return Some((names.join("."), PathBuf::new())) };
+            let file = match names.len() {
+                2 => p.root_file(),
+                _ => in_dir(p.source_dir(), &names[2..]),
+            };
+            Some((dependency_module_name(package, &p.source_dir(), &file), file))
+        }
         Some(root) if Layer::ALL.iter().any(|l| l.root() == *root) => {
             Some((names.join("."), PathBuf::from(names.join("."))))
         }
@@ -443,28 +477,32 @@ pub fn load_program(root_file: &FsPath, diags: &mut Diags) -> Program {
 
 /// Like [`load_program`], reading the module files through `sources`.
 pub fn load_program_from(root_file: &FsPath, sources: &dyn SourceProvider, diags: &mut Diags) -> Program {
-    load_program_with(root_file, sources, PreludeModules::Used, diags)
+    load_program_with(root_file, &Dependencies::default(), sources, PreludeModules::Used, diags)
 }
 
-/// Like [`load_program_from`], loading the modules of the prelude selected by `prelude`.
+/// Like [`load_program_from`], with the dependencies `deps` and loading the modules of the prelude selected by
+/// `prelude`.
 pub fn load_program_with(
     root_file: &FsPath,
+    deps: &Dependencies,
     sources: &dyn SourceProvider,
     prelude: PreludeModules,
     diags: &mut Diags,
 ) -> Program {
-    with_parser_stack(|| load_program_here(root_file, sources, prelude, diags))
+    with_parser_stack(|| load_program_here(root_file, deps, sources, prelude, diags))
 }
 
 /// [`load_program_with`] on the current thread.
 fn load_program_here(
     root_file: &FsPath,
+    deps: &Dependencies,
     sources: &dyn SourceProvider,
     prelude: PreludeModules,
     diags: &mut Diags,
 ) -> Program {
     let src_dir = root_file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let mut loader = Loader::new(src_dir, sources, Library::embedded(), prelude, diags);
+    loader.program.dependencies = deps.clone();
     let root = loader.load_file(root_module_name(root_file), root_file.to_path_buf(), None);
     loader.program.root = root.unwrap_or(ModuleId(0));
     loader.finish()
@@ -671,13 +709,41 @@ impl<'a> Loader<'a> {
             Ok(source) => Some(self.add_module(name, file, source)),
             Err(e) => {
                 let (module, span) = requested_at.unwrap_or((ModuleId(0), Span::default()));
-                let d = Diag::error(module, span, format!("cannot read module file '{}': {}", file.display(), e))
-                    .note("a module `a.b` of the program is the file `a/b.oof` next to the root module")
-                    .hint(format!("create the file '{}', or correct the module path", file.display()));
+                let d = match package_of(&name) {
+                    Some(package) => self.unreadable_dependency_module(module, span, package, &name, &file, &e),
+                    None => Diag::error(module, span, format!("cannot read module file '{}': {}", file.display(), e))
+                        .note("a module `a.b` of the program is the file `a/b.oof` next to the root module")
+                        .hint(format!("create the file '{}', or correct the module path", file.display())),
+                };
                 self.diags.push(d);
                 None
             }
         }
+    }
+
+    /// The error that the file `file` of the module `name` of the dependency `package`, used at `span` in `module`,
+    /// cannot be read: the package's root module `src/lib.oof` or one of its submodules.
+    fn unreadable_dependency_module(
+        &self,
+        module: ModuleId,
+        span: Span,
+        package: &str,
+        name: &str,
+        file: &FsPath,
+        e: &std::io::Error,
+    ) -> Diag {
+        let dir = self.program.dependencies.package(package).map(|p| p.dir.display().to_string()).unwrap_or_default();
+        if name == format!("{DEPENDENCY_ROOT}.{package}") {
+            return Diag::error(module, span, format!("the dependency '{package}' has no root module '{}'", file.display()))
+                .note(format!("cannot read it: {e}"))
+                .note("a library's root module is `src/lib.oof` in its directory; its other modules are the other files of `src/`")
+                .hint(format!("check that '{dir}' is the directory of the library (the one holding its poof.toml)"));
+        }
+        let msg = format!("the dependency '{package}' has no module '{name}'");
+        Diag::error(module, span, msg)
+            .note(format!("cannot read its file '{}': {e}", file.display()))
+            .note(format!("a module `dep.{package}.a.b` is the file `src/a/b.oof` of the library in '{dir}'"))
+            .hint("check the module path against the files of the library")
     }
 
     /// Loads the library module `name` (`std.io`); an error at `requested_at` if the library has no such module.
@@ -750,15 +816,16 @@ impl<'a> Loader<'a> {
         self.diags.push(d);
     }
 
-    /// Reports the `use` or `ext` path `segments` at `span` in `module` if it starts with the reserved root `dep`;
-    /// whether it did.
-    fn reject_dependency_path(&mut self, module: ModuleId, relative: bool, segments: &[ast::Ident], span: Span) -> bool {
+    /// Reports the `use` or `ext` path `segments` in `module` if it starts with the root `dep` but names no
+    /// dependency that the package of `module` declares (D237); whether it did.
+    fn reject_dependency_path(&mut self, module: ModuleId, relative: bool, segments: &[ast::Ident]) -> bool {
         if relative || segments.first().is_none_or(|s| s.name != DEPENDENCY_ROOT) {
             return false;
         }
-        let d = Diag::error(module, span, "dependencies are not supported yet")
-            .note("'dep.<package>' will name a dependency declared in poof.toml once poof manages packages")
-            .hint("copy the dependency's modules next to your sources and use them with `use .name`");
+        let Some(name) = segments.get(1) else { return false };
+        let user = package_of(&self.program.module(module).name);
+        let deps = &self.program.dependencies;
+        let Some(d) = dependency_paths::undeclared(deps, user, &name.name, module, name.span) else { return false };
         self.diags.push(d);
         true
     }
@@ -766,7 +833,7 @@ impl<'a> Loader<'a> {
     /// Determines the dotted name and file of the module named by a `use`/`ext` path.
     fn module_target(&self, from: ModuleId, relative: bool, segments: &[ast::Ident]) -> Option<(String, PathBuf)> {
         let names: Vec<&str> = segments.iter().map(|s| s.name.as_str()).collect();
-        module_target(self.program.module(from), &self.src_dir, relative, &names)
+        module_target(self.program.module(from), &self.src_dir, &self.program.dependencies, relative, &names)
     }
 
     fn new_def(&mut self, kind: DefKind, name: &str, module: ModuleId, parent: Option<DefId>, is_pub: bool, span: Span) -> DefId {
@@ -830,7 +897,7 @@ impl<'a> Loader<'a> {
         let span = item.span;
         let def = match &item.kind {
             ItemKind::Use(u) => {
-                if self.reject_dependency_path(module, u.relative, &u.module, span) {
+                if self.reject_dependency_path(module, u.relative, &u.module) {
                     return;
                 }
                 if let Some((name, file)) = self.module_target(module, u.relative, &u.module) {
@@ -840,12 +907,13 @@ impl<'a> Loader<'a> {
                     }
                 } else {
                     self.diags.push(
-                        Diag::error(module, span, "module paths must start with '.', 'src', 'std', 'sal' or 'cix'")
+                        Diag::error(module, span, "module paths must start with '.', 'src', 'dep', 'std', 'sal' or 'cix'")
                             .note(
                                 "'.' names a module relative to the current file, 'src' the directory of the root \
-                                 module, 'std', 'sal' and 'cix' the layers of the library shipped with the compiler",
+                                 module, 'dep' the dependencies, 'std', 'sal' and 'cix' the layers of the library \
+                                 shipped with the compiler",
                             )
-                            .hint("write `use .name`, `use src.a.b` or `use std.io`"),
+                            .hint("write `use .name`, `use src.a.b`, `use dep.name` or `use std.io`"),
                     );
                 }
                 return;
@@ -854,7 +922,7 @@ impl<'a> Loader<'a> {
             ItemKind::UnionEnum(u) => self.declare_named_type(DefKind::UnionEnum, module, item, u),
             ItemKind::Ext(ast::ExtItem::Type(e)) => self.declare_named_type(DefKind::Extension, module, item, e),
             ItemKind::Ext(ast::ExtItem::Entries { relative, module: path, entries }) => {
-                let target = match self.reject_dependency_path(module, *relative, path, span) {
+                let target = match self.reject_dependency_path(module, *relative, path) {
                     true => None,
                     false => self.module_target(module, *relative, path),
                 };

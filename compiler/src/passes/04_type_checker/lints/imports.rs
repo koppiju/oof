@@ -48,7 +48,7 @@ impl Lints<'_> {
     fn imported_module(&self, module: ModuleId, u: &ast::UseItem) -> Option<ModuleId> {
         let names: Vec<&str> = u.module.iter().map(|s| s.name.as_str()).collect();
         let src_dir = self.program.source_root();
-        let (name, _) = module_target(self.program.module(module), &src_dir, u.relative, &names)?;
+        let (name, _) = module_target(self.program.module(module), &src_dir, &self.program.dependencies, u.relative, &names)?;
         self.program.module_named(&name)
     }
 

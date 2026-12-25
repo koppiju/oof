@@ -1454,6 +1454,41 @@ fn completion_offers_the_errors_a_function_may_raise() {
     client.shutdown();
 }
 
+/// The dependencies that poof recorded for a project (`target/dependencies`): their modules are completed after
+/// `dep.`, and go to definition and hover lead into their files.
+#[test]
+fn dependencies_recorded_by_poof_are_navigable() {
+    let dir = workspace("dependencies");
+    let (app, lib) = (dir.join("app"), dir.join("greet"));
+    std::fs::create_dir_all(app.join("target")).unwrap();
+    std::fs::create_dir_all(lib.join("src")).unwrap();
+    std::fs::write(app.join("poof.toml"), "[package]\nname = \"app\"\n").unwrap();
+    std::fs::write(app.join("target/dependencies"), format!("greet={}\n", lib.display())).unwrap();
+    let lib_text = "use .words\n\n/// Greets.\npub u8 hello() { words::LEN }\n";
+    std::fs::write(lib.join("src/lib.oof"), lib_text).unwrap();
+    std::fs::write(lib.join("src/words.oof"), "pub u8 LEN = 5\n").unwrap();
+    let main = uri(&app.join("main.oof"));
+    let text = "use dep.greet\n\nu8 main() { greet::hello() }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let (file, contents, start) = client.definition_in_file(&main, text, "hello", 0);
+    assert_eq!(file, lib.join("src/lib.oof"));
+    assert_eq!(start, position(&contents, "hello", 0));
+    let hover = client.request("textDocument/hover", at(&main, text, "hello", 0));
+    assert!(hover.to_string().contains("Greets."), "{hover}");
+    let completions = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
+        client.change(&main, 2, text);
+        let items = client.completions_after(&main, text, needle, 0);
+        let mut labels: Vec<String> = items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect();
+        labels.sort();
+        labels
+    };
+    assert_eq!(completions(&mut client, "use dep.\nu8 main() { 0 }\n", "use dep."), ["greet"]);
+    assert_eq!(completions(&mut client, "use dep.greet.\nu8 main() { 0 }\n", "use dep.greet."), ["::hello", "words"]);
+    client.shutdown();
+}
+
 /// In `use` items: the roots, the library modules, the modules and directories next to the file (unsaved
 /// ones included) or below the source root, and the public items of a module after `::`.
 #[test]
@@ -1486,7 +1521,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "use "), ["cix", "estd", "sal", "src", "std"]);
+    assert_eq!(labels(&mut client, text, "use "), ["cix", "dep", "estd", "sal", "src", "std"]);
     // items: of a module that the program does not load yet, and of a loaded one
     let text = "use .util::\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use .util::"), ["answer"]);

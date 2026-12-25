@@ -18,9 +18,6 @@ mod embedded {
     include!(concat!(env!("OUT_DIR"), "/liboof.rs"));
 }
 
-/// The path root reserved for the dependencies of a package (`use dep.json`); not supported yet.
-pub const DEPENDENCY_ROOT: &str = "dep";
-
 /// The modules of liboof that a program can use: their dotted names and sources, and the SAL interface: the
 /// reference modules (`liboof/sal/api/x.oof` for `sal.x`) that every port's module must conform to.
 #[derive(Debug, Clone)]

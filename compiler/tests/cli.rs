@@ -552,3 +552,32 @@ fn the_generated_c_is_the_same_in_every_build() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `--dep <name>=<dir>` gives the program a dependency (D237): `use dep.<name>` names the library's `src/lib.oof`,
+/// `dep.<name>.x` its `src/x.oof`. The tests of a dependency are not run with the program's tests.
+#[test]
+fn dependencies_are_given_with_dep() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-dependencies");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("greet/src")).unwrap();
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    let lib = "use std.io\nuse .words\n\npub u0 hello() { io::println(f\"{words::HELLO}!\") }\n\n@test\nu0 not_the_app_s() { oof::FAILED!! }\n";
+    std::fs::write(dir.join("greet/src/lib.oof"), lib).unwrap();
+    std::fs::write(dir.join("greet/src/words.oof"), "pub [char] HELLO = \"Hello\"\n").unwrap();
+    let main = "use dep.greet\n\n@test\nu0 greets() { greet::hello() }\n\nu8 main() {\n    greet::hello()\n    0\n}\n";
+    std::fs::write(dir.join("app/main.oof"), main).unwrap();
+    let oofc = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_oofc")).args(args).current_dir(&dir).output().unwrap();
+    let out = oofc(&["build", "app/main.oof", "-o", "app/main", "--dep", "greet=greet"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let run = Command::new(dir.join("app/main")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "Hello!\n");
+    let out = oofc(&["test", "app/main.oof", "--dep=greet=greet"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && stdout.contains("running 1 test\ntest greets ... ok"), "{stdout}");
+    let out = oofc(&["check", "app/main.oof", "--diagnostics=plain"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("there is no dependency 'greet'"));
+    let out = oofc(&["check", "app/main.oof", "--dep", "greet"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is not of the form `<name>=<dir>`"));
+}

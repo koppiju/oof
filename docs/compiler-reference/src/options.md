@@ -1,11 +1,12 @@
 # Options
 
 Options of `oofc build`, `oofc check` and `oofc test`; they may appear before or after the file. Each option is
-written as one argument (`--report=json`, not `--report json`), except `-o <output>`.
+written as one argument (`--report=json`, not `--report json`), except `-o <output>` and `--dep <name>=<dir>`.
 
 | Option | Commands | Effect | Default |
 |---|---|---|---|
 | `-o <output>` | build | path of the executable | root file without extension |
+| `--dep <name>=<dir>`, `--dep=<name>=<dir>` | build, check, test | *preview (D237)*: the program depends on the library in `<dir>` (the directory holding its `poof.toml` and `src/lib.oof`) under the name `<name>`: `use dep.<name>` names its root module ([dependencies](../../language-reference/book/items/modules.html#dependencies)). `--dep <package>/<name>=<dir>` declares a dependency of the dependency `<package>` instead (each package may use only those it declares). Repeat it once per dependency; `poof` passes them from `poof.toml` and `poof.lock` | none |
 | `--report`, `--report=text` | build, check | print the instrumentation report in readable form | no report |
 | `--report=json` | build, check | print the instrumentation report as JSON | no report |
 | `--report=all` | build, check | *since 0.0.7*: the text report including the operations the program writes explicitly (acquiring and releasing the locks and views of `lock` blocks and of match arms with in-place bindings, D141; the checks of `assume` statements and the bookkeeping only they read, D157), which are not listed or counted otherwise | no report |

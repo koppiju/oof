@@ -109,7 +109,7 @@ fn library_functions_cannot_panic() {
     let mut findings = Vec::new();
     for file in library_programs() {
         let options = library_options();
-        let checked = check(&file, &DiskSources, options)
+        let checked = check(&file, &Default::default(), &DiskSources, options)
             .unwrap_or_else(|r| panic!("{}: {:#?}", file.display(), r.diags.iter().map(|d| &d.msg).collect::<Vec<_>>()));
         findings.extend(panicking_operations(&checked));
     }
@@ -124,7 +124,7 @@ fn library_functions_cannot_panic() {
 fn the_library_has_no_warnings() {
     let mut warnings = BTreeSet::new();
     for file in library_programs() {
-        let front = front_end(&file, &DiskSources, LibraryFns::All, PreludeModules::Used);
+        let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::All, PreludeModules::Used);
         let typed = front.typed.as_ref().filter(|_| !front.has_errors());
         let typed = typed.unwrap_or_else(|| panic!("{} does not type-check", file.display()));
         let diags = lint_modules(&front.program, typed, &front.symbols, &|m| m.is_library());
@@ -145,7 +145,7 @@ fn every_public_library_item_has_a_doc_comment() {
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("liboof-all-modules.oof");
     let uses: String = Library::embedded().module_names().map(|m| format!("use {m}\n")).collect();
     std::fs::write(&file, format!("{uses}u8 main() {{ 0 }}\n")).unwrap();
-    let front = front_end(&file, &DiskSources, LibraryFns::All, PreludeModules::Used);
+    let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::All, PreludeModules::Used);
     let docs = SymbolDocs::new(&front.program, front.typed.as_ref().unwrap(), &front.symbols);
     let mut missing = Vec::new();
     for (id, s) in front.symbols.symbols() {

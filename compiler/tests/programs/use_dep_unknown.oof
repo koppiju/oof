@@ -1,0 +1,5 @@
+//@ compile-fail: there is no dependency 'json'
+// `dep` names the dependencies given with `--dep` (or by poof); this program has none.
+use dep.json
+
+u8 main() { 0 }

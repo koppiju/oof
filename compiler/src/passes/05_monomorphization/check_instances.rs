@@ -163,7 +163,7 @@ mod tests {
         let mut sources = Overlay::default();
         let path = PathBuf::from("/virtual/main.oof");
         sources.set(path.clone(), src.to_string());
-        match check(&path, &sources, Options::default()) {
+        match check(&path, &Default::default(), &sources, Options::default()) {
             Ok(_) => Vec::new(),
             Err(rejected) => rejected.diags.into_iter().filter(|d| d.severity == Severity::Error).collect(),
         }

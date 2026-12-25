@@ -14,13 +14,8 @@ by a path root of [`use`](../items/modules.md#module-paths):
 | `sal` | the system abstraction layer | the minimal interface to the operating system or board (`sal.rt`, `sal.fs`, …), implemented by one *port* per target |
 | `cix` | the compiler intrinsics | machine-level operations the compiler lowers directly (bit operations, overflow-aware arithmetic, …) |
 
-A fourth root, `dep`, is reserved for the dependencies of a package (`use dep.json`). Until the build tool `poof`
-manages packages, a `dep` path is an error:
-
-```text
-error: dependencies are not supported yet
-   = note: 'dep.<package>' will name a dependency declared in poof.toml once poof manages packages
-```
+A further root, `dep`, names the modules of the package's [dependencies](../items/modules.md#dependencies)
+(`use dep.tui`): libraries outside liboof, which `poof` fetches and passes to the compiler.
 
 ## Modules
 

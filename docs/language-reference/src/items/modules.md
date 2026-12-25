@@ -33,7 +33,7 @@ The first component selects the directory in which the path is resolved:
 | `estd` | the extended standard library, embedded in the compiler (*preview*, [liboof](../stdlib/index.md#the-extended-standard-library)) |
 | `sal` | the system abstraction layer of the target's port (*since 0.0.8*) |
 | `cix` | the compiler intrinsics (*since 0.0.8*) |
-| `dep` | reserved for the dependencies of a package; an error until `poof` manages packages (*since 0.0.8*) |
+| `dep` | the [dependencies](#dependencies) of the package: `dep.<name>` is the root module of the library `<name>` (*preview*, D237; reserved since 0.0.8) |
 
 Every following component except the last names a subdirectory, and the last component names a file. `.oof` is
 appended to it:
@@ -46,11 +46,67 @@ appended to it:
 | `use std.io` | `liboof/std/io.oof` of the compiler |
 | `use estd.tui` | `liboof/estd/tui.oof` of the compiler |
 | `use sal.fs` | `liboof/sal/ports/posix/fs.oof` of the compiler (port `posix`) |
+| `use dep.tui` | `src/lib.oof` in the directory of the dependency `tui` |
+| `use dep.tui.widgets` | `src/widgets.oof` in the directory of the dependency `tui` |
 
 There is no way to name a parent directory relative to the current module; use a `src` path instead. The roots
 have this meaning only as the first component of a module path. Elsewhere they are ordinary identifiers.
 
 It is a compile error if the file does not exist, or if a module imports itself.
+
+## Dependencies
+
+*(preview, D237)*
+
+A program can use *libraries*: packages of oof modules kept in directories of their own, usually fetched from a git
+repository by the build tool `poof` ([`poof add`](../../../poof-reference/book/dependencies.html)). A library is a
+directory with a `poof.toml` that says `kind = "lib"` and its modules in `src/`:
+
+```text
+tui/
+  poof.toml         [package] name = "tui", kind = "lib"
+  src/lib.oof       the root module of the library:  dep.tui
+  src/widgets.oof   a submodule:                     dep.tui.widgets
+  src/style/x.oof   a submodule in a directory:      dep.tui.style.x
+```
+
+The path `dep.<name>` names the root module of the dependency `<name>`, `dep.<name>.a.b` its file `src/a/b.oof`. The
+name of a dependency is the name it is declared under (by default the name of its directory); it must be a valid
+identifier.
+
+```oof
+use dep.tui
+use dep.tui.widgets::{ Block }
+
+u8 main() {
+    mut term := tui::Terminal::open()!!
+    ...
+}
+```
+
+Inside a library, its modules refer to each other like the modules of a program: relative to the current file
+(`use .widgets` in `src/lib.oof`) or through `src`, which in a library names its own `src/` directory
+(`use src.style.x`). A library never names itself through `dep`.
+
+Each package uses only the dependencies it declares itself, in its `poof.toml`: a program cannot use a library that
+it reaches only through another library, and a library cannot use one that it does not declare. Dependencies are
+user code like the program's own modules: they may use every layer of [liboof](../stdlib/index.md) and declare
+`extern` functions, the whole program is analysed together (their runtime checks appear in the
+[instrumentation report](../hbc/report.md) like the program's), and their `@test` functions are not run with the
+program's tests.
+
+It is a compile error if a `dep` path names no dependency of the current package, or if the library has no
+`src/lib.oof`:
+
+```text
+error: there is no dependency 'json'
+ 1 | use dep.json
+   |         ──── not a dependency
+   = help: add it with `poof add <git url>//<dir> --as json` (or pass `--dep json=<dir>` to oofc)
+```
+
+`poof` passes the dependencies to the compiler; without it, `oofc build main.oof --dep tui=<dir>` gives them on the
+command line ([options](../../../compiler-reference/book/options.html)).
 
 ## `use` declarations
 

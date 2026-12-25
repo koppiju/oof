@@ -8,9 +8,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::datastructures::capabilities::Capability;
+use crate::datastructures::dependencies::{Dependencies, package_of};
 use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::instrumentation::{HbcMode, InstrTable, OwnershipRepr, Report, StaticMode};
 use crate::datastructures::layout::{Metadata, MirrorTier};
 use crate::datastructures::types::sigs::Typed;
@@ -156,10 +157,11 @@ pub struct BackEnd {
     pub warnings: Vec<Diag>,
 }
 
-/// Runs the pipeline on the program rooted at `path` (module files read through `sources`) from loading through
-/// hybrid borrow checking and static mode, stopping after the first pass that reports errors.
-pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Result<Checked, Box<Rejected>> {
-    let front = front_end(path, sources, options.library, options.prelude);
+/// Runs the pipeline on the program rooted at `path` with the dependencies `deps` (module files read through
+/// `sources`) from loading through hybrid borrow checking and static mode, stopping after the first pass that
+/// reports errors.
+pub fn check(path: &Path, deps: &Dependencies, sources: &dyn SourceProvider, options: Options) -> Result<Checked, Box<Rejected>> {
+    let front = front_end(path, deps, sources, options.library, options.prelude);
     let rejected = front.has_errors();
     let FrontEnd { mut program, typed, symbols, diags } = front;
     let Some(typed) = typed.filter(|_| !rejected) else {
@@ -171,25 +173,37 @@ pub fn check(path: &Path, sources: &dyn SourceProvider, options: Options) -> Res
     }
 }
 
-/// Loads the program rooted at `path` (module files read through `sources`), type-checks it and builds its symbol
-/// table. A program with syntax errors is type-checked as far as it was loaded (see [`reject_damaged`]). `library`
+/// Loads the program rooted at `path` with the dependencies `deps` (module files read through `sources`),
+/// type-checks it and builds its symbol table. A program with syntax errors is type-checked as far as it was loaded (see [`reject_damaged`]). `library`
 /// selects the library function bodies that are checked, `prelude` the modules of the prelude that are loaded.
 ///
 /// A program that is rejected while modules of the prelude were left out is checked again with all of them, so that
 /// its diagnostics are those of the complete prelude: a suggestion may name an item of a module the program did not
 /// need, and if leaving out a module ever hid something the program needs, the second check finds it.
-pub fn front_end(path: &Path, sources: &dyn SourceProvider, library: LibraryFns, prelude: PreludeModules) -> FrontEnd {
-    let front = front_end_once(path, sources, library, prelude);
+pub fn front_end(
+    path: &Path,
+    deps: &Dependencies,
+    sources: &dyn SourceProvider,
+    library: LibraryFns,
+    prelude: PreludeModules,
+) -> FrontEnd {
+    let front = front_end_once(path, deps, sources, library, prelude);
     if front.has_errors() && !front.program.deferred_prelude.is_empty() {
-        return front_end_once(path, sources, library, PreludeModules::All);
+        return front_end_once(path, deps, sources, library, PreludeModules::All);
     }
     front
 }
 
 /// [`front_end`] without the second check.
-fn front_end_once(path: &Path, sources: &dyn SourceProvider, library: LibraryFns, prelude: PreludeModules) -> FrontEnd {
+fn front_end_once(
+    path: &Path,
+    deps: &Dependencies,
+    sources: &dyn SourceProvider,
+    library: LibraryFns,
+    prelude: PreludeModules,
+) -> FrontEnd {
     let mut diags = Diags::default();
-    let program = timing::time("load", || load_program_with(path, sources, prelude, &mut diags));
+    let program = timing::time("load", || load_program_with(path, deps, sources, prelude, &mut diags));
     if diags.has_errors() {
         return reject_damaged(program, diags, library);
     }
@@ -220,11 +234,13 @@ pub fn back_end(
     options: Options,
 ) -> Result<BackEnd, Vec<Diag>> {
     let mut diags = Diags { list: diags };
-    if !options.tests {
-        for t in std::mem::take(&mut typed.tests) {
-            typed.bodies.remove(&t);
-            typed.fns.remove(&t);
-        }
+    // the tests of the dependencies are theirs: `poof test` runs them in the library's own project
+    let dropped = |t: &DefId| !options.tests || package_of(&program.module(program.def(*t).module).name).is_some();
+    let (dropped, kept): (Vec<DefId>, Vec<DefId>) = std::mem::take(&mut typed.tests).into_iter().partition(dropped);
+    typed.tests = kept;
+    for t in dropped {
+        typed.bodies.remove(&t);
+        typed.fns.remove(&t);
     }
     let generic_linearity = timing::time("generic linearity", || check_generic_linearity(program, &typed, options.library));
     let (mut typed, mono_diags) = timing::time("monomorphization", || monomorphization::run(program, typed, options.library));
@@ -328,7 +344,7 @@ fn damaged_items(program: &Program, diags: &[Diag]) -> Option<Vec<(ModuleId, Spa
 /// Returns the instrumentation report and the warnings; on failure the plain rendered errors ([`plain::render`]) or
 /// the error of the C compiler.
 pub fn compile(path: &Path, out: Option<&Path>, options: Options) -> Result<Compiled, Vec<String>> {
-    let checked = check(path, &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
+    let checked = check(path, &Dependencies::default(), &DiskSources, options).map_err(|r| plain::render_errors(&r.program, &r.diags))?;
     let report = emit(&checked, out, &[], options).map_err(|e| vec![e])?;
     let warnings = unique(&checked.warnings).into_iter().map(|d| plain::render(&checked.program, d)).collect();
     Ok(Compiled { report, table: checked.hbc.table, warnings })
@@ -413,6 +429,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      [--error-traces|--no-error-traces] [--ownership-repr=parent|label|descent|interleaved] [--metadata=table|header] \
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
+                     (build, check and test take --dep <name>=<dir> once per dependency)\n       \
                      oofc lsp";
 
 /// The form in which diagnostics and the text report are printed (`--diagnostics=...`).
@@ -442,6 +459,8 @@ impl DiagStyle {
 pub struct Job {
     /// the root module of the program
     pub file: PathBuf,
+    /// the packages the program depends on (`--dep`)
+    pub deps: Dependencies,
     /// the executable to write (`None`: only check the program)
     pub out: Option<PathBuf>,
     pub options: Options,
@@ -463,6 +482,7 @@ impl Job {
     pub fn new(file: PathBuf, out: Option<PathBuf>) -> Job {
         Job {
             file,
+            deps: Dependencies::default(),
             out,
             options: Options::default(),
             report: None,
@@ -553,6 +573,11 @@ fn parse_build_args(args: &[String], check_only: bool) -> Result<Job, String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" if !check_only => out = it.next().cloned(),
+            "--dep" => {
+                let spec = it.next().ok_or_else(|| "error: `--dep` needs a dependency: `--dep <name>=<dir>`".to_string())?;
+                job.deps.add_spec(spec).map_err(|e| format!("error: {e}"))?;
+            }
+            _ if let Some(spec) = a.strip_prefix("--dep=") => job.deps.add_spec(spec).map_err(|e| format!("error: {e}"))?,
             _ if job.apply_flag(a)? => {}
             _ if file.is_none() && !a.starts_with('-') => file = Some(PathBuf::from(a)),
             _ => return Err(format!("error: unexpected argument `{a}`\n{USAGE}")),
@@ -590,7 +615,7 @@ pub fn run(job: &Job) -> i32 {
 
 /// [`run`], whose passes are timed if timing is on ([`Job::time_passes`]).
 fn run_timed(job: &Job) -> i32 {
-    let checked = match check(&job.file, &DiskSources, job.options) {
+    let checked = match check(&job.file, &job.deps, &DiskSources, job.options) {
         Ok(checked) => checked,
         Err(rejected) => {
             print_diags(&rejected.program, &rejected.diags, job);
@@ -640,7 +665,7 @@ pub fn main_test(args: &[String]) -> i32 {
 /// stdout. Returns 0 if every test passed, 1 if one failed or the program has errors.
 pub fn run_tests(job: &Job) -> i32 {
     let options = Options { tests: true, ..job.options };
-    let checked = match check(&job.file, &DiskSources, options) {
+    let checked = match check(&job.file, &job.deps, &DiskSources, options) {
         Ok(checked) => checked,
         Err(rejected) => {
             print_diags(&rejected.program, &rejected.diags, job);
@@ -730,7 +755,7 @@ mod tests {
         let mut sources = Overlay::default();
         let path = PathBuf::from("/virtual/main.oof");
         sources.set(path.clone(), src.to_string());
-        match check(&path, &sources, Options::default()) {
+        match check(&path, &Default::default(), &sources, Options::default()) {
             Ok(_) => Vec::new(),
             Err(rejected) => rejected.diags.iter().filter(|d| d.severity == Severity::Error).map(|d| d.msg.clone()).collect(),
         }
@@ -784,7 +809,7 @@ mod tests {
     fn rejected_programs_are_checked_with_the_whole_prelude() {
         let mut sources = Overlay::default();
         let path = PathBuf::from("/virtual/main.oof");
-        let front = |sources: &Overlay| front_end(&path, sources, LibraryFns::Reached, PreludeModules::Used);
+        let front = |sources: &Overlay| front_end(&path, &Default::default(), sources, LibraryFns::Reached, PreludeModules::Used);
         sources.set(path.clone(), "u8 main() { 0 }\n".to_string());
         assert!(front(&sources).program.deferred_prelude.iter().any(|m| m == "std.io"));
         sources.set(path.clone(), "u8 main() { missing() }\n".to_string());
@@ -800,7 +825,7 @@ mod tests {
         let path = PathBuf::from("/virtual/main.oof");
         sources.set(path.clone(), "u8 main() { 0 }\n".to_string());
         timing::enable();
-        assert!(check(&path, &sources, Options::default()).is_ok());
+        assert!(check(&path, &Default::default(), &sources, Options::default()).is_ok());
         let report = timing::take_report().expect("a report");
         // the parts of a pass are indented below it
         let passes = ["  load ", "    parse program ", "  type check ", "  monomorphization ", "  MIR build ", "  hbc ", "      regions "];
