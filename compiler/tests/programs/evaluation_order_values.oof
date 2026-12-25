@@ -1,0 +1,85 @@
+//@ run
+// Operands are evaluated from left to right, and the value of each is fixed before the next one is evaluated: a later
+// operand that changes the variable does not change it (docs/language-reference/src/expr/index.md, "Evaluation order").
+use std.io
+
+struct Pair(u32 a, u32 b)
+enum Shape(Rect(u32 w, u32 h), Dot)
+struct Counter(u32 n)
+
+impl Counter {
+    u32 .scaled(u32 k) { this.n * 10 + k }
+}
+
+@tls mut u32 total = 7
+
+u32 bump(&mut u32 x) { *x += 1; *x }
+u32 two(u32 a, u32 b) { a * 10 + b }
+u32 weighted([u32] xs, u32 k) { xs.len as u32 * 10 + k }
+u32 minus(u32 a, u32 b) { a - b }
+
+u0 operators() {
+    mut a := 1u32
+    r := a * 10 + bump(&mut a)
+    a = 1
+    less := a < bump(&mut a)
+    a = 1
+    a = a + bump(&mut a) * a
+    io::println(f"{r} {less} {a}")
+}
+
+u0 values() {
+    mut a := 1u32
+    r := two(a, bump(&mut a))
+    p := Pair(a, bump(&mut a))
+    t := (a, bump(&mut a))
+    xs := [a, bump(&mut a)]
+    ys := new [a, bump(&mut a)]
+    io::println(f"{r} {p.a}{p.b} {t.0}{t.1} {xs[0]}{xs[1]} {ys[0]}{ys[1]}")
+    match Shape::Rect(a, bump(&mut a)) {
+        Shape::Rect(w, h) => io::println(f"{w}{h}"),
+        Shape::Dot => {}
+    }
+    io::println(f"{a} {bump(&mut a)} {a}")
+}
+
+u0 places() {
+    mut p := Pair(1, 1)
+    r := two(p.a, bump(&mut p.a))
+    o := new Pair(1, 1)
+    s := two(o.a, bump(&mut o.a))
+    mut xs := [1u32, 2]
+    t := two(xs[0], bump(&mut xs[0]))
+    mut c := Counter(1)
+    u := two(c.n, bump(&mut c.n))
+    link := &mut c.n
+    v := two(*link, bump(link))
+    io::println(f"{r} {s} {t} {u} {v} {c.scaled(5)}")
+}
+
+u32 next_total() { total += 1; total }
+
+u0 reassigned() {
+    io::println(f"{two(total, next_total())}")
+    mut xs := new [1u32]
+    n := weighted(xs, { xs = new [1, 2, 3]; 0 })      // the old array is moved before the new one is stored
+    io::println(f"{n} {xs.len}")
+    mut f := two
+    io::println(f"{f(5, { f = minus; 2 })}")
+    mut y := 1u32
+    mut [u32; 4] cells = [0; 4]
+    cells[bump(&mut y) as usize] = y                  // the value comes before the index
+    cells[bump(&mut y) as usize] += y
+    io::println(f"{cells[2]} {cells[3]}")
+    all := [0u32, 1, 2, 3, 4]
+    mut k := 1u32
+    io::println(f"{all[k as usize..bump(&mut k) as usize].len}")
+}
+
+u8 main() {
+    operators()
+    values()
+    places()
+    reassigned()
+    0
+}

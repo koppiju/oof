@@ -52,14 +52,14 @@ impl Builder<'_, '_> {
             return self.intrinsic_into(dest, *k, args);
         }
         if let Some(kind) = self.constructor(callee) {
-            let mut ops: Vec<Operand> = args.iter().map(|a| self.operand(*a)).collect();
+            let mut ops = self.operands(args);
             if let AggregateKind::Struct(def) = kind {
                 self.constructed(def, &mut ops);
             }
             self.assign(dest.clone(), Rvalue::Aggregate(kind, ops));
             return;
         }
-        let mut ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+        let mut ops = self.call_args(args);
         self.call_obligations(callee, &mut ops, args);
         self.recursive_call_measure(callee, &mut ops);
         self.emit_call(dest, Callee::Fn(callee), ops);
@@ -71,11 +71,15 @@ impl Builder<'_, '_> {
         match kind {
             Intrinsic::Println | Intrinsic::Print => {
                 // printing reads its arguments; temporaries are destroyed at the end of the statement
-                let ops = args
-                    .iter()
-                    .map(|a| match self.as_const(*a) {
+                let ops = self
+                    .in_order(args, |this, a| match this.as_const(a) {
                         Some(c) => Operand::Const(c),
-                        None => Operand::Copy(self.place(*a)),
+                        None => Operand::Copy(this.place(a)),
+                    })
+                    .into_iter()
+                    .map(|op| match op {
+                        Operand::Move(stored) => Operand::Copy(stored),
+                        op => op,
                     })
                     .collect();
                 self.emit_call(dest, callee(None), ops);
@@ -131,7 +135,7 @@ impl Builder<'_, '_> {
             }
             // the operands of the `cix` intrinsics are copy values (numbers, raw pointers)
             Intrinsic::Cix(_) => {
-                let ops = args.iter().map(|a| self.call_arg(*a)).collect();
+                let ops = self.call_args(args);
                 self.emit_call(dest, callee(None), ops);
             }
             // the type checker lowers `ignore(p)` to `ExprKind::Leak`

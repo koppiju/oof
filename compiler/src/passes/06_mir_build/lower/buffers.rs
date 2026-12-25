@@ -54,7 +54,7 @@ impl Builder<'_, '_> {
         let hir = self.hir;
         match &hir.expr(literal).kind {
             ExprKind::List(xs) => {
-                let elems: Vec<Operand> = xs.iter().map(|x| self.call_arg(*x)).collect();
+                let elems = self.call_args(xs);
                 self.assign(dest.clone(), Rvalue::NewBuffer);
                 for v in elems {
                     self.emit_push(&Place::local(self.unit_sink), dest.clone(), v, None);

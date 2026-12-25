@@ -1,0 +1,26 @@
+//@ run
+// The value of an operand is fixed before the next one changes it, for fields with conditions, `sync` storage and optionals
+// of move types too (docs/language-reference/src/expr/index.md, "Evaluation order").
+use std.io
+
+struct Span(u32 lo, u32 hi: lo <= hi)
+struct Bag([u32] items)
+
+sync u32 shared = 1
+
+u32 widen(&mut Span s) { s.hi += 5; s.hi }
+u32 raise() { lock shared as mut v { v += 1; v } }
+u32 read() { lock shared as v { v } }
+u32 empty(&mut ?Bag b) { *b = none; 7 }
+u32 size(?Bag b, u32 k) { (if some(x) = &b { x.items.len as u32 } else { 0 }) * 10 + k }
+
+u8 main() {
+    mut s := Span(1, 2)
+    io::println(f"{s.hi * 100 + widen(&mut s)} {s.lo * 100 + widen(&mut s)}")
+    t := (s.hi, widen(&mut s), s.hi)
+    io::println(f"{t.0} {t.1} {t.2}")
+    io::println(f"{read() * 10 + raise()} {raise() * 10 + read()}")
+    mut ?Bag bag = Bag([1, 2])
+    io::println(f"{size(bag, empty(&mut bag))}")
+    0
+}

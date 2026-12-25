@@ -19,6 +19,7 @@
 //! - `places.rs`: places of place expressions, bounds checks,
 //! - `moves.rs`: transfers out of places and the rules for moving out of places reached through links,
 //! - `operands.rs`: constants and operands,
+//! - `evaluation_order.rs`: the values of operands, fixed from left to right,
 //! - `rvalues.rs`: rvalues (value expressions without control flow),
 //! - `instrumentation.rs`: assignments with their bookkeeping (`l`, `o`) and ownership checks (`O`),
 //! - `expr.rs`: the expression dispatcher (`expr_into`) and assignments,
@@ -48,6 +49,7 @@ mod conditions;
 mod concurrency;
 mod control_flow;
 mod errors;
+mod evaluation_order;
 mod expr;
 mod field_conds;
 mod guards;
@@ -316,6 +318,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// the writes of the joint assignment being lowered, before its last one: the places with the temporaries
     /// holding their values (`expr::joint_assign`)
     joint_writes: Vec<(ExprId, ExprId)>,
+    /// the variables the body links mutably, computed when first needed (`evaluation_order.rs`)
+    linked_mutably: Option<HashSet<LocalId>>,
     /// the measure of the function (`decreases e`), checked before every call of itself
     fn_measure: Option<measures::FnMeasure>,
 }
@@ -373,6 +377,7 @@ pub(crate) fn lower_body(
         tail_leaves: HashSet::new(),
         errors: Vec::new(),
         joint_writes: Vec::new(),
+        linked_mutably: None,
         fn_measure: None,
     };
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);

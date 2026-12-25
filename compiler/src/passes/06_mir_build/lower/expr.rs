@@ -65,8 +65,9 @@ impl Builder<'_, '_> {
             ExprKind::Binary { op: BinOp::Coalesce, lhs, rhs } => self.coalesce_into(dest, *lhs, *rhs),
             ExprKind::Call { callee, args, .. } => self.call_into(dest, *callee, args),
             ExprKind::CallIndirect { callee, args } => {
-                let c = self.operand(*callee);
-                let mut ops: Vec<Operand> = args.iter().map(|a| self.call_arg(*a)).collect();
+                let mut values = self.call_args(&[&[*callee], args.as_slice()].concat());
+                let mut ops = values.split_off(1);
+                let c = values.remove(0);
                 self.indirect_call_obligations(hir.expr(*callee).ty, &mut ops, args);
                 self.emit_call(dest, Callee::Indirect(c), ops);
             }
@@ -124,13 +125,17 @@ impl Builder<'_, '_> {
     fn assign_value(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) -> Place {
         let ty = self.ty(place);
         if let Some(op) = op {
-            let v = self.operand(value);
+            let v = self.value_before_place(value, place);
             let p = self.place(place);
             self.write_field_checked(&p, Rvalue::Binary(op, Operand::Copy(p.clone()), v), ty);
             return p;
         }
         if !self.tcx.needs_destroy(ty) && !self.tcx.holds_owners(ty) {
-            let rv = self.rvalue(value);
+            let rv = if self.place_writes(place) {
+                Rvalue::Use(self.value_before_place(value, place))
+            } else {
+                self.rvalue(value)
+            };
             let p = self.place(place);
             if matches!(rv, Rvalue::Binary(..) | Rvalue::Unary(..)) {
                 self.body.operation_spans.insert(self.origin.span, self.hir.expr(value).span);

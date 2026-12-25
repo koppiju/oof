@@ -5,12 +5,14 @@
 //!   bounds,
 //! - an array, a growable array or a slice: a linear scan, the call `std.cmp::slice_contains(c[..], &x)`,
 //! - any other type: its method `c.contains(&x)` (a user type opts in by declaring it).
+//!
+//! `x` is evaluated before `c` ([`Checker::element_first`]).
 
 use super::memory::is_sequence;
 use super::methods::MemberCall;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast::{self, BinOp, CallOp, UnOp};
-use crate::datastructures::ir::hir::{Block, ExprId, ExprKind, Lit, LocalKind, Stmt};
+use crate::datastructures::ir::hir::{Block, ExprId, ExprKind, Lit, LocalId, LocalKind, Stmt};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
@@ -73,20 +75,12 @@ impl<'p> Checker<'p> {
             self.emit(d);
             return self.add_expr(ExprKind::Error, bool_ty, span, origin);
         }
-        // the tested value, evaluated once (a compiler temporary: no symbol)
-        let by_link = !self.is_copy(t);
-        let local_ty = if by_link { self.types.link(false, t) } else { t };
-        let v = self.b.add_local("<in>", local_ty, false, LocalKind::Var, self.ex(x).span);
-        let init = if by_link { self.link_to(x, t, false) } else { x };
-        let read = |this: &mut Self| {
-            let local = this.local_expr(v, span, origin);
-            if by_link { this.deref_expr(local, t) } else { local }
-        };
+        let tested = self.tested_value(x, t);
         let upper = if inclusive { BinOp::Le } else { BinOp::Lt };
         let mut tests = Vec::new();
         for (op, bound) in [(BinOp::Ge, lo), (upper, hi)] {
             if let Some(bound) = bound {
-                let value = read(self);
+                let value = self.read_tested(&tested, span, origin);
                 tests.push(self.compare(op, value, bound, t, span, origin));
             }
         }
@@ -94,8 +88,70 @@ impl<'p> Checker<'p> {
             .into_iter()
             .reduce(|a, b| self.add_expr(ExprKind::Binary { op: BinOp::And, lhs: a, rhs: b }, bool_ty, span, origin))
             .unwrap_or_else(|| self.add_expr(ExprKind::Lit(Lit::Bool(true)), bool_ty, span, origin));
-        let block = Block { stmts: vec![Stmt::Local { local: v, init: Some(init) }], tail: Some(test) };
-        self.add_expr(ExprKind::Block(block), bool_ty, span, origin)
+        self.with_tested(tested, test, span, origin)
+    }
+
+    /// The tested value `x` of type `t`, evaluated once and before the rest of the test: a copy, or a link to a value
+    /// that is not copied.
+    fn tested_value(&mut self, x: ExprId, t: TyId) -> Tested {
+        let by_link = !self.is_copy(t);
+        let local_ty = if by_link { self.types.link(false, t) } else { t };
+        // (a compiler temporary: no symbol)
+        let local = self.b.add_local("<in>", local_ty, false, LocalKind::Var, self.ex(x).span);
+        let init = if by_link { self.link_to(x, t, false) } else { x };
+        Tested { local, init, ty: t, by_link }
+    }
+
+    /// The place of the tested value.
+    fn read_tested(&mut self, tested: &Tested, span: Span, origin: ast::NodeId) -> ExprId {
+        let local = self.local_expr(tested.local, span, origin);
+        if tested.by_link { self.deref_expr(local, tested.ty) } else { local }
+    }
+
+    /// `{ v := x; test }`, where `test` reads the tested value `v`.
+    fn with_tested(&mut self, tested: Tested, test: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
+        let stmts = vec![Stmt::Local { local: tested.local, init: Some(tested.init) }];
+        let bool_ty = self.common.bool;
+        self.add_expr(ExprKind::Block(Block { stmts, tail: Some(test) }), bool_ty, span, origin)
+    }
+
+    /// The test `call` of `x in c`, a call with the arguments `c` and `&x`, with `x` evaluated before `c`: `{ v := x;
+    /// call(c, &v) }`. The call stays as it is if nobody can tell the order.
+    fn element_first(&mut self, call: ExprId, span: Span, origin: ast::NodeId) -> ExprId {
+        let ExprKind::Call { args, .. } = &self.ex(call).kind else { return call };
+        let &[c, link] = args.as_slice() else { return call };
+        let ExprKind::Link { place: x, .. } = self.ex(link).kind else { return call };
+        if self.is_constant(c) || self.is_constant(x) || self.only_reads(c) && self.only_reads(x) {
+            return call;
+        }
+        let t = self.ety_default(x);
+        let tested = self.tested_value(x, t);
+        let place = self.read_tested(&tested, span, origin);
+        let link = self.link_to(place, t, false);
+        if let ExprKind::Call { args, .. } = &mut self.b.exprs[call.0 as usize].kind {
+            args[1] = link;
+        }
+        self.with_tested(tested, call, span, origin)
+    }
+
+    /// Whether `e` is made of literals, constants and variants only: evaluating it has no effect and depends on none.
+    fn is_constant(&self, e: ExprId) -> bool {
+        match &self.ex(e).kind {
+            ExprKind::Lit(_) | ExprKind::Str(_) | ExprKind::Const(_) | ExprKind::None => true,
+            kind => combines(kind) && kind.children().0.into_iter().all(|c| self.is_constant(c)),
+        }
+    }
+
+    /// Whether evaluating `e` only reads variables and fields: it writes nothing and cannot panic.
+    fn only_reads(&self, e: ExprId) -> bool {
+        match &self.ex(e).kind {
+            ExprKind::Local(_) | ExprKind::Static(_) => true,
+            kind @ (ExprKind::Field { .. } | ExprKind::Deref(_)) => {
+                kind.children().0.into_iter().all(|c| self.only_reads(c))
+            }
+            kind if combines(kind) => kind.children().0.into_iter().all(|c| self.only_reads(c)),
+            _ => self.is_constant(e),
+        }
     }
 
     /// `a op b` of two values of the ordered type `t`: built in, or through `Ord`.
@@ -140,6 +196,7 @@ impl<'p> Checker<'p> {
                     args: &args,
                 };
                 let found = self.method_call_on(c, call, Expect::Hint(bool_ty), span, origin);
+                let found = self.element_first(found, span, origin);
                 self.coerce(found, bool_ty)
             }
             _ => {
@@ -177,6 +234,32 @@ impl<'p> Checker<'p> {
         let slice = self.types.intern(TyKind::Slice { mutable: false, elem: et });
         let s = self.coerce(c, slice);
         let link = self.link_to(x, et, false);
-        self.add_expr(ExprKind::Call { callee: scan, ty_args: vec![et], args: vec![s, link] }, bool_ty, span, origin)
+        let scan = ExprKind::Call { callee: scan, ty_args: vec![et], args: vec![s, link] };
+        let scan = self.add_expr(scan, bool_ty, span, origin);
+        self.element_first(scan, span, origin)
     }
+}
+
+/// The value `x` tested by `x in c`, in a variable of its own (see [`Checker::tested_value`]).
+struct Tested {
+    local: LocalId,
+    init: ExprId,
+    /// the type of `x`
+    ty: TyId,
+    /// whether the variable holds a link to `x` instead of a copy
+    by_link: bool,
+}
+
+/// Whether an expression only puts the values or places of its sub-expressions together.
+fn combines(kind: &ExprKind) -> bool {
+    matches!(
+        kind,
+        ExprKind::Some(_)
+            | ExprKind::List(_)
+            | ExprKind::Repeat { .. }
+            | ExprKind::Tuple(_)
+            | ExprKind::Link { .. }
+            | ExprKind::Coerce { .. }
+            | ExprKind::Slice { lo: None, hi: None, .. }
+    )
 }

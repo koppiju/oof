@@ -167,8 +167,36 @@ u8 main() {
 1
 ```
 
-Do not change a variable in one part of an expression and read it in another, as in `a + bump(&mut a)`. Write two
-statements instead.
+The value of an operand is fixed before the next operand is evaluated. A later operand that changes the variable does not
+change it:
+
+```oof
+use std.io
+
+u32 bump(&mut u32 x) { *x += 1; *x }
+
+u8 main() {
+    mut a := 1u32
+    io::println(f"{a * 10 + bump(&mut a)}")      // 1 * 10 + 2
+    io::println(f"{a} {bump(&mut a)} {a}")
+    0
+}
+```
+
+```text
+12
+2 3 3
+```
+
+Four things are no values yet when the next operand is evaluated:
+
+- A link: `f(&a, bump(&mut a))` gives `f` a link to `a`, which has changed by the time `f` reads it.
+- The left side of `a == b` or `a < b` if its type implements `Eq` or `Ord`, by hand or with `@impl`: the comparison is
+  a call with links to both sides, so it reads `a` after `b` has been evaluated.
+- The array in `xs[i]`: it is read after `i`. If `i` is a call that replaces `xs`, the element comes from the new array.
+- The array of a built-in method such as `xs.push(v)`: it is found after `v`.
+
+Two statements are easier to read than one expression that changes and reads the same variable.
 
 ## Statements
 

@@ -248,7 +248,7 @@ true
 | an array, growable array or slice | one of its elements is equal to `x`; they are searched in order |
 | any other type, such as `Set` or a [stored range](#range-values) | `c.contains(&x)`; the type must have this method |
 
-`x` is neither moved nor copied. It must have the type of the elements. In the head of a `for` loop, a membership test
+`x` is evaluated before `c`, and it is not moved. It must have the type of the elements. In the head of a `for` loop, a membership test
 needs parentheses, because the first `in` belongs to the loop.
 
 ## Logical operators

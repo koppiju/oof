@@ -24,7 +24,7 @@ impl Builder<'_, '_> {
                         TyKind::Array { elem, .. } => *elem,
                         _ => this.tcx.typed.common.error,
                     };
-                    let ops = xs.iter().map(|x| this.operand(*x)).collect();
+                    let ops = this.operands(xs);
                     Rvalue::Aggregate(AggregateKind::Array(elem), ops)
                 }
                 ExprKind::Repeat { elem, count } => Rvalue::Repeat(this.operand(*elem), count.value()),
@@ -35,8 +35,7 @@ impl Builder<'_, '_> {
                 }
                 ExprKind::NewBuffer => Rvalue::NewBuffer,
                 ExprKind::Binary { op, lhs, rhs } if !matches!(op, BinOp::And | BinOp::Or | BinOp::Coalesce) => {
-                    let a = this.operand(*lhs);
-                    let b = this.operand(*rhs);
+                    let [a, b] = this.operand_pair(*lhs, *rhs);
                     Rvalue::Binary(*op, a, b)
                 }
                 // a link converted to a raw pointer ends there: the cast reads it (its holder releases the
@@ -55,26 +54,29 @@ impl Builder<'_, '_> {
                     this.coerce_rvalue(*kind, *expr, ty)
                 }
                 ExprKind::StructInit { def, fields, clone } => {
-                    let mut ops: Vec<Operand> = fields.iter().map(|f| this.operand(*f)).collect();
+                    let mut ops = this.operands(fields);
                     if !clone {
                         this.constructed(*def, &mut ops);
                     }
                     Rvalue::Aggregate(AggregateKind::Struct(*def), ops)
                 }
                 ExprKind::VariantInit { variant, fields } => {
-                    let ops = fields.iter().map(|f| this.operand(*f)).collect();
+                    let ops = this.operands(fields);
                     Rvalue::Aggregate(AggregateKind::Variant(*variant), ops)
                 }
                 ExprKind::Slice { base, lo, hi, inclusive } => {
                     let mutable = matches!(this.kind(ty), TyKind::Slice { mutable: true, .. });
                     let base = this.place(*base);
                     let p = this.sequence_place(base);
-                    let lo = match lo {
-                        Some(l) => this.operand(*l),
-                        None => this.usize_const(0),
+                    let (lo, hi) = match (*lo, *hi) {
+                        (Some(lo), Some(hi)) => {
+                            let [lo, hi] = this.operand_pair(lo, hi);
+                            (Some(lo), Some(hi))
+                        }
+                        (lo, hi) => (lo.map(|e| this.operand(e)), hi.map(|e| this.operand(e))),
                     };
+                    let lo = lo.unwrap_or_else(|| this.usize_const(0));
                     let hi = hi.map(|h| {
-                        let h = this.operand(h);
                         if *inclusive {
                             // `lo..=hi` is `lo..hi + 1`
                             let t = Place::local(this.temp(this.tcx.typed.common.usize));
