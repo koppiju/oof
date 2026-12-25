@@ -1,76 +1,148 @@
 # std.slice
 
-Algorithms on slices: access by index without a panic, searching, counting, reversing and sorting in place, as
-methods of the slice types (`s.get(i)`, `s.index_of(&x)`, `a.sort()`).
-
-```oof
-use std.slice
-```
-
-The prelude loads this module into every program, so its methods, associated functions and constants need
-no `use`; a `use std.slice` is needed only to name its items through the module (`slice::x`).
-
-The methods are declared for `[]T` (and `[]mut T` where they change the elements), with the bounds each needs:
-`impl []T: Eq`, `impl []T: Ord`, `impl []mut T: Ord`, ... Arrays and growable arrays have them too: a method
-call on an array or growable array that finds no method of its own uses the slice of its elements. The methods
-that change the elements need a receiver that may be changed (`mut a`). Nothing here allocates, fails or panics;
-the elements are only linked, never copied or moved out; `reverse` and `sort` exchange them in place (*preview*), so
-they work for elements of any type, owned text (`[char]`) and move structs included. `get` and `get_mut` are declared without bounds (`impl []T`,
-`impl []mut T`); growable arrays have a `get_mut` of their own (`impl [T]`, *preview*), whose receiver is the array
-itself rather than a slice of it: the call keeps no slice alive besides the link it returns, which lets hybrid
-borrow checking prove more about calls through that link.
-
-Text (`[]char`) has these methods as well: `"hello".starts_with("he")`, `line.ends_with("\n")`. The text methods of
-[`std.str`](str.md) add what is specific to text.
-
-## Methods
-
-| Method | Description |
-|---|---|
-| `pub ?&T .get(usize i)` | A link to the element at index `i`, or `none` if `i` is not below the length: `if some(x) = s.get(i) { .. }`. Unlike `s[i]`, it cannot panic, and it costs no bounds check. |
-| `pub ?&mut T mut.get_mut(usize i)` | A mutable link to the element at index `i`, or `none` if `i` is not below the length. Needs `[]mut T`. |
-| `pub ?&mut T mut.get_mut(usize i)` (on `[T]`) | The same for a growable array (*preview*). |
-| `pub ?usize .index_of(&T x)` | The index of the first element equal to `x`, or `none`. Needs `T: Eq`. |
-| `pub ?usize .last_index_of(&T x)` | The index of the last element equal to `x`, or `none`. Needs `T: Eq`. |
-| `pub u1 .contains(&T x)` | Whether an element equals `x` (the same as `*x in s`). Needs `T: Eq`. |
-| `pub u1 .starts_with([]T prefix)` | Whether the slice begins with the elements of `prefix`; true for an empty `prefix`. Needs `T: Eq`. |
-| `pub u1 .ends_with([]T suffix)` | Whether the slice ends with the elements of `suffix`; true for an empty `suffix`. Needs `T: Eq`. |
-| `pub usize .count(&T x)` | The number of elements equal to `x`. Needs `T: Eq`. |
-| `pub u1 .is_sorted()` | Whether the elements are in ascending order. Needs `T: Ord`. |
-| `pub ?usize .binary_search(&T x)` | The index of an element equal to `x` in the ascending slice, or `none`; of several equal elements, any. On an unsorted slice the result is unspecified. Needs `T: Ord`. |
-| `pub ?T .min()` | A copy of the smallest element, `none` for an empty slice. Needs `T: Ord + Copy`. |
-| `pub ?T .max()` | A copy of the largest element, `none` for an empty slice. Needs `T: Ord + Copy`. |
-| `pub u0 mut.reverse()` | Reverses the order of the elements: `a.reverse()`. Needs `[]mut T` (before the preview also `T: Copy`). |
-| `pub u0 mut.sort()` | Sorts the elements in ascending order: insertion sort, stable and without allocation, but quadratic, so meant for short or nearly sorted slices. Needs `[]mut T`, `T: Ord` (before the preview also `T: Copy`). Text sorts by its bytes: `["bo", "Zoe", "ann"]` becomes `[Zoe, ann, bo]`. |
-
-## Example
+Methods for the elements of slices and arrays: access that cannot panic, searching, sorting and reversing.
 
 ```oof
 use std.io
 
 u8 main() {
-    mut [i32; 8] a = [5, -2, 9, 1, 7, 1, 0, 3]
-    io::println(f"{a.index_of(&1) else 99} {a.last_index_of(&1) else 99} {a.count(&1)} {a.contains(&9)}")
-    io::println(f"{a.min() else 0} {a.max() else 0} {a.is_sorted()} {a.starts_with(&[5, -2])} {a.ends_with(&[0, 3])}")
+    mut a := [5, -2, 9, 1, 7]
+    io::println(a.contains(&9))
+    io::println(a.max() else 0)
+
     a.sort()
-    io::println(f"{a[0]} {a[7]} {a.is_sorted()} {a.binary_search(&7) else 99}")
-    a.reverse()
-    io::println(f"{a[0]} {a[7]}")
-    mut [[char]] names = ["mia", "bo", "Ann"]
-    names.sort()
-    io::println(f"{names}")
+    io::println(a)
+
+    if some(x) = a.get(2) { io::println(f"element 2 is {x}") }
+    io::println(a.get(100) == none)
     0
 }
 ```
 
 ```text
-3 5 2 true
--2 9 false true true
--2 9 true 6
-9 -2
-[Ann, bo, mia]
+true
+9
+[-2, 1, 5, 7, 9]
+element 2 is 5
+true
 ```
 
-## Planned
+The methods need no `use`. They are declared for the slice types `[]T` and `[]mut T`, and arrays (`[T; N]`) and growable
+arrays (`[T]`) have them too, because a call on an array uses the slice of its elements. Text is a slice of `char`, so
+`"hello".starts_with("he")` works as well; [`std.str`](str.md) adds methods that only make sense for text.
 
-`rotate`, `split` and `windows`.
+The methods do not copy or move the elements, unless their description says so. None of them allocates, fails or panics.
+Values to search for are passed as a link: `a.index_of(&x)`.
+
+## Access by index
+
+### `get` {#get}
+
+```oof,item
+@pure pub ?&T .get(usize i)
+```
+
+A link to the element at index `i`, or `none` if there is no such element. Use it instead of `a[i]`, which panics, when
+the index may be out of range.
+
+### `get_mut` {#get_mut}
+
+```oof,item
+pub ?&mut T mut.get_mut(usize i)
+```
+
+A mutable link to the element at index `i`, or `none`: `if some(x) = a.get_mut(0) { *x += 1 }`. The receiver must be
+mutable. Growable arrays have a method of their own with the same signature and the same meaning.
+
+## Searching
+
+The elements must implement [`Eq`](cmp.md#Eq).
+
+### `contains` {#contains}
+
+```oof,item
+@pure pub u1 .contains(&T x)
+```
+
+Whether an element equals `x`. The operator `in` does the same: `x in a`.
+
+### `index_of`, `last_index_of` {#index_of}
+
+```oof,item
+@pure pub ?usize .index_of(&T x)
+@pure pub ?usize .last_index_of(&T x)
+```
+
+The index of the first and of the last element that equals `x`, or `none`.
+
+### `count` {#count}
+
+```oof,item
+@pure pub usize .count(&T x)
+```
+
+The number of elements that equal `x`.
+
+### `starts_with`, `ends_with` {#starts_with}
+
+```oof,item
+@pure pub u1 .starts_with([]T prefix)
+@pure pub u1 .ends_with([]T suffix)
+```
+
+Whether the slice begins with the elements of `prefix`, or ends with those of `suffix`. For an empty argument, the
+result is `true`.
+
+## Order
+
+The elements must implement [`Ord`](cmp.md#Ord).
+
+### `sort` {#sort}
+
+```oof,item
+pub u0 mut.sort()
+```
+
+Sorts the elements in ascending order. The receiver must be mutable. Elements of every type can be sorted, also text:
+`["bo", "Zoe", "ann"]` becomes `[Zoe, ann, bo]`, because upper-case letters come before lower-case ones.
+
+The method is an insertion sort. It needs no additional memory and keeps the order of equal elements, but its running
+time grows with the square of the length, so it is meant for short or almost sorted slices.
+
+### `is_sorted` {#is_sorted}
+
+```oof,item
+@pure pub u1 .is_sorted()
+```
+
+Whether the elements are in ascending order.
+
+### `binary_search` {#binary_search}
+
+```oof,item
+@pure pub ?usize .binary_search(&T x)
+```
+
+The index of an element that equals `x`, or `none`, in a slice sorted in ascending order. The method halves the
+searched part in every step, so it is much faster than `index_of` for long slices. If several elements are equal to `x`,
+the index can be that of any of them. If the slice is not sorted, the method may miss the element.
+
+### `min`, `max` {#min}
+
+```oof,item
+@pure pub ?T .min()
+@pure pub ?T .max()
+```
+
+A copy of the smallest and of the largest element, `none` for an empty slice. The elements must be of a
+[copy type](../../language-reference/book/ownership/copy-move.html) (`T: Ord + Copy`).
+
+## Reversing
+
+### `reverse` {#reverse}
+
+```oof,item
+pub u0 mut.reverse()
+```
+
+Reverses the order of the elements in place. The receiver must be mutable.

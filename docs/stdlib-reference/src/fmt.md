@@ -1,71 +1,71 @@
 # std.fmt
 
-Formatting: the trait of the values that can be written into an
-[f-string](../../language-reference/book/expr/format.html), and the formatter f-strings are written to.
-
-```oof
-use std.fmt::{ Fmt, Formatter }      // both are also available through the prelude
-```
-
-The compiler turns an f-string into writes to a `Formatter`: [`io::print`](io.md) and friends write to standard
-output or standard error, `.to_str()` to a new text buffer, and an implementation of `Fmt` writes its value with
-`out.write(..)`.
-
-## Items
-
-```oof
-@copy
-pub struct Formatter(#mut u8 sink, u1 alt)
-
-pub trait Fmt {
-    u0 .fmt(&mut Formatter out)
-    [char] .to_str() { f"{this}" }
-}
-```
-
-| Item | Description |
-|---|---|
-| `pub struct Formatter` | Where formatted text goes. Made by the compiler and passed to `Fmt::fmt`; programs do not create one. Its methods are provided by the compiler: `out.write(x)` writes a value or an f-string (`out.write(f"({this.x}, {this.y})")`), and `out.alternate()` tells whether the value is written in its alternate form. |
-| `pub trait Fmt` | A value that can be written into a hole of an f-string (`{x}`) and printed with `io::println(x)`. |
-| `u0 .fmt(&mut Formatter out)` | Writes the value to `out`, usually with one `out.write(f"..")`. `this` is only borrowed. |
-| `[char] .to_str()` | The formatted value as a new string, owned by the caller: `Point(1, 2).to_str()`. |
-
-**Writing never panics** (*preview*, D-2026-12-12d). `out.write(..)` does not fail and does not panic: the
-formatter is a sink with a sticky error. The first failure (no memory left to grow the text of `.to_str()`, a failed
-write of `io::try_print` and friends) is recorded, and every later write does nothing. When the value is written,
-the caller looks at the recorded failure: `io::try_print` and friends fail with it (`!IoErr`), `.to_str()` panics with
-"out of memory" (it cannot return an incomplete string), and `io::print` and friends ignore it as they ignore every
-write error. Because the text is streamed, a failure after some pieces were written leaves those pieces written
-(partial output). So the built-in implementations and those of `@impl(Fmt)` are free of panics, and `Fmt` stays
-`u0 .fmt(&mut Formatter out)` without an error clause: a `fmt` written by hand panics only through its own code
-(arithmetic, indexing, its own allocations such as a `.to_str()`), which the capability analysis reports at the call
-in `@nopanic` code (`main` calls `Loud::fmt` here, which may panic).
-
-**Who implements `Fmt`.** The numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`; every enum
-without payloads that is not generic and every enum set (written as the variant, `NotFound`; with `{e:#}` as
-`IoErr::NotFound`; *since 0.0.9-preview*, before for error sets); every optional `?T` and owner `*T`
-whose `T` implements it (`none` / `some(..)`; an owner as its target); arrays, slices and growable arrays of
-elements that implement it (`[1, 2, 3]`, nested sequences nested; `#` reaches the elements, *since 0.0.14*); a struct or enum declared `@impl(Fmt)`
-(written `Point(x: 1, y: -2)`, `Circle(r: 1.5)`; with `{v:#}` the variant is qualified by its enum,
-`Shape::Square(side: 2)`; link fields are written shallowly as `&Node`); and any type that implements it by hand.
-
-**Error traces** (*preview, D227*). `e.trace()` of a caught error `e` (of any type) returns a `pub struct ErrorTrace`, a copy of
-the [error trace](../../language-reference/book/errors.html#error-traces) of the running thread if it belongs to
-`e`. It implements `Fmt`: one site per line, oldest first (`raised at main.oof:9:29 in digit`), without a final line
-break; `{e:trace}` writes the same. Programs do not create one otherwise.
-
-**Format specifications.** `{x:>8}`, `{x:<8}`, `{x:.2}`, `{x:x}` and the like apply to numbers, `u1`, `char`,
-strings and the variants of enums without payloads and enum sets. A value written by its `fmt` takes only `#`, its alternate form, and formats itself as a
-whole. Inside `fmt`, the holes of `out.write(..)` choose their own form (`{x}` plain, `{x:#}` alternate);
-`this.x.fmt(out)` passes the formatter and its form on.
-
-## Example
+How values become text. `Fmt` is the trait of all values that can be printed with `io::println(x)` or written into an
+[f-string](../../language-reference/book/expr/format.html), as in `f"x = {x}"`. For your own types, `@impl(Fmt)` lets
+the compiler implement it; implement it by hand to choose the text yourself.
 
 ```oof
 use std.io
 
 @impl(Fmt)
 struct Point(i32 x, i32 y)
+
+struct Celsius(f64 degrees)
+
+impl Fmt for Celsius {
+    u0 .fmt(&mut Formatter out) { out.write(f"{this.degrees:.1} °C") }
+}
+
+u8 main() {
+    io::println(Point(1, -2))
+    io::println(f"It is {Celsius(21.5)}.")
+    [char] text = Point(3, 4).to_str()
+    io::println(text.len)
+    0
+}
+```
+
+```text
+Point(x: 1, y: -2)
+It is 21.5 °C.
+17
+```
+
+`Fmt` and `Formatter` are part of the [prelude](prelude.md), so they need no `use`. How to choose the width, the number
+of decimals or the base of a number (`{x:>8.2}`, `{x:x}`) is described under
+[format strings](../../language-reference/book/expr/format.html).
+
+## The trait
+
+### `Fmt` {#Fmt}
+
+```oof,item
+pub trait Fmt {
+    /// Writes the value to `out`, usually with one `out.write(f"..")`. Check `out.alternate()` to support `{v:#}`;
+    /// other format specifications do not apply to values written by `fmt`.
+    u0 .fmt(&mut Formatter out)
+    /// The formatted value as a new string, which the caller owns: `Point(1, 2).to_str()`, `f"x = {x}".to_str()`.
+    [char] .to_str()
+}
+```
+
+A value that can be written as text. An implementation defines `fmt`, usually with one call of `out.write`. `to_str` is
+provided and returns the text as a new `[char]`.
+
+These types implement `Fmt`:
+
+- numbers, `u1`, `char` and text,
+- arrays, slices and growable arrays whose elements do: `[1, 2, 3]`,
+- optionals (`none`, `some(5)`) and owners `*T`, which are written like their value,
+- enums whose variants hold no values, and error sets, by the name of the variant: `NotFound`,
+- structs and enums declared `@impl(Fmt)`: `Point(x: 1, y: -2)`, `Circle(r: 1.5)`,
+- the [collections](collections.md) and [ranges](range.md).
+
+`{x:#}` asks for the *alternate form*, which an implementation can support by testing `out.alternate()`. For enums, the
+alternate form includes the name of the type.
+
+```oof
+use std.io
 
 @impl(Fmt)
 enum Shape(Circle(f64 r), Square(f64 side))
@@ -83,24 +83,50 @@ impl Fmt for Celsius {
 }
 
 u8 main() {
-    p := Point(1, -2)
-    io::println(f"{p} {Shape::Circle(1.5)} {Shape::Square(2.0):#}")
+    s := Shape::Square(2.0)
+    io::println(f"{s} or {s:#}")
     t := Celsius(21.5)
-    io::println(f"{t} / {t:#}")
-    [char] s = p.to_str()
-    io::println(f"{s.len} characters: {s}")
-    io::println(f"[{42:>6}] [{42:<6}] [{3.14159:.2}] [{255:x}]")
+    io::println(f"{t} or {t:#}")
     0
 }
 ```
 
 ```text
-Point(x: 1, y: -2) Circle(r: 1.5) Shape::Square(side: 2)
-21.5 °C / 21.500 degrees Celsius
-18 characters: Point(x: 1, y: -2)
-[    42] [42    ] [3.14] [ff]
+Square(side: 2) or Shape::Square(side: 2)
+21.5 °C or 21.500 degrees Celsius
 ```
 
-## Planned
+## The formatter
 
-A `Writer` trait and formatting into a fixed `[]mut u8` buffer without allocation.
+### `Formatter` {#Formatter}
+
+```oof,item
+@copy
+pub struct Formatter
+```
+
+The destination of the text, passed to `fmt`: standard output, standard error, or a new text. Programs do not create
+one. The compiler provides its two methods:
+
+- `out.write(x)` writes a value or an f-string: `out.write(f"({this.x}, {this.y})")`.
+- `out.alternate()` returns whether the alternate form was asked for (`{x:#}`).
+
+To write a field in the same form as the whole value, pass the formatter on: `this.x.fmt(out)`.
+
+Writing never panics and returns no error. If a write fails, the formatter remembers it and ignores what follows. What
+happens then depends on the function that was called: `io::print` and `io::println` ignore the failure,
+[`io::try_print`](io.md) and `io::try_println` return it, and `to_str` panics if there was not enough memory for the
+text. A part of the text may already have been written.
+
+## Error traces
+
+### `ErrorTrace` {#ErrorTrace}
+
+```oof,item
+pub struct ErrorTrace
+```
+
+The path of an error through the program: where it was raised, and every function that passed it on. `e.trace()` of a
+caught error `e` returns it, and `{e:trace}` writes it into a text, one line for each place. Programs built without
+error traces only say that there is none. See
+[error traces](../../language-reference/book/errors.html#error-traces).

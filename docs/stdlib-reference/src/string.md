@@ -1,61 +1,19 @@
 # std.string
 
-Building text: copying, concatenating, changing case, replacing, repeating and joining. Every operation returns a
-new growable `[char]`, owned by the caller.
-
-```oof
-use std.string
-```
-
-The prelude loads this module into every program, so its methods, associated functions and constants need
-no `use`; a `use std.string` is needed only to name its items through the module (`string::x`).
-
-Like those of [`std.str`](str.md), the operations are methods of built-in types, declared by this module: methods
-of `[]char` (which string literals, slices and growable arrays have) and of lists of text. An f-string becomes text
-where `[char]` is expected (`[char] s = f"x = {x}"`), or with `.to_str()`; searching, trimming and splitting are in
-`std.str`.
-
-Nothing here fails; every method allocates its result (and running out of memory ends the program like every
-allocation). The receiver and the arguments are only read.
-
-## Methods of `[]char`
-
-```oof
-impl []char { .. }
-```
-
-| Method | Description |
-|---|---|
-| `pub [char] .copy()` | A copy of the text as a new growable array: `"ada".copy()`. |
-| `pub [char] .concat([]char other)` | The text followed by `other`, as a new string. |
-| `pub [char] .to_upper()` | A copy with the ASCII letters in upper case; other bytes unchanged. |
-| `pub [char] .to_lower()` | A copy with the ASCII letters in lower case; other bytes unchanged. |
-| `pub [char] .replace([]char from, []char to)` | A copy with every occurrence of `from` replaced by `to`, from left to right without overlaps; a plain copy if `from` is empty. |
-| `pub [char] .repeat(usize n)` | The text repeated `n` times. |
-
-## Joining lists of text
-
-```oof
-impl [][char] { .. }
-impl [][]char { .. }
-```
-
-| Method | Description |
-|---|---|
-| `pub [char] .join([]char sep)` | Of a list of `[char]` (a `[][char]`, or a `[[char]]` such as the result of `split`): the parts with `sep` between each two of them; `""` for no parts. |
-| `pub [char] .join([]char sep)` | Of a list of slices `[][]char`: the same. |
-
-## Example
+Creating new text from existing text: copying, joining, replacing, and changing between upper and lower case.
 
 ```oof
 use std.io
 
 u8 main() {
-    parts := "x y z".split(' ')
-    io::println(parts.join(", "))
-    io::println(f"{"MiXed".to_upper()} {"MiXed".to_lower()} {"ab".repeat(3)}")
-    io::println(f"{"a-b-c".replace("-", " + ")} {"foo".concat("bar")}")
-    mut s := "growable".copy()
+    io::println("Ada".to_upper())
+    io::println("a-b-c".replace("-", " + "))
+    io::println("ab".repeat(3))
+
+    words := "red green blue".split(' ')
+    io::println(words.join(", "))
+
+    mut s := "hello".copy()     // text that can grow
     s.push('!')
     io::println(s)
     0
@@ -63,8 +21,71 @@ u8 main() {
 ```
 
 ```text
-x, y, z
-MIXED mixed ababab
-a + b + c foobar
-growable!
+ADA
+a + b + c
+ababab
+red, green, blue
+hello!
 ```
+
+The methods need no `use`. They work for string literals, slices of text (`[]char`) and growable text (`[char]`). Each
+one only reads its receiver and its arguments and returns a new `[char]`.
+
+To put values into a text, use an [f-string](../../language-reference/book/expr/format.html):
+`[char] s = f"x = {x}"`. Searching and splitting are in [`std.str`](str.md).
+
+## Methods of text
+
+### `copy` {#copy}
+
+```oof,item
+pub [char] .copy()
+```
+
+A copy of the text that can be changed and grown.
+
+### `concat` {#concat}
+
+```oof,item
+pub [char] .concat([]char other)
+```
+
+The text followed by `other`: `"foo".concat("bar")` is `"foobar"`.
+
+### `to_upper`, `to_lower` {#to_upper}
+
+```oof,item
+@pure pub [char] .to_upper()
+@pure pub [char] .to_lower()
+```
+
+The text with its ASCII letters in upper or in lower case. All other characters, such as `ä`, stay as they are.
+
+### `replace` {#replace}
+
+```oof,item
+pub [char] .replace([]char from, []char to)
+```
+
+The text with every occurrence of `from` replaced by `to`. The search goes from left to right and continues after each
+occurrence, so `"aaa".replace("aa", "b")` is `"ba"`. If `from` is empty, nothing is replaced.
+
+### `repeat` {#repeat}
+
+```oof,item
+pub [char] .repeat(usize n)
+```
+
+The text `n` times in a row.
+
+## Methods of lists of text
+
+### `join` {#join}
+
+```oof,item
+pub [char] .join([]char sep)
+pub [char] .join([]char sep)
+```
+
+The texts of the list with `sep` between them; an empty list gives an empty text. The first form is for lists of
+growable text such as the result of `split`, the second for lists of slices.
