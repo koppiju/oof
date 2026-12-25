@@ -55,8 +55,8 @@ that thread.
   prevented by the rules in [Concurrency](../concurrency.md).
 - A `@tls` variable may have a move type, for example `?*Node`, which is initialized with `none` and assigned at
   run time. The values held by a thread's `@tls` variables are destroyed when the thread terminates normally, in
-  the reverse initialization order (*since 0.0.6*; before, they were not destroyed): for the thread of a context
-  when the context's code has finished, for the main thread after `main` returns. The type must therefore be
+  the reverse initialization order (*since 0.0.6*; before, they were not destroyed): for the thread of a task
+  when the task's code has finished, for the main thread after `main` returns. The type must therefore be
   affine, or a [linear global](#linear-globals) that the thread empties. A panic aborts the process without
   destroying anything.
 
@@ -114,7 +114,7 @@ u32 E = compute()   // ok since 0.0.6: a run-time initializer
 expression of its type: it may call functions, allocate with `new`, build growable arrays and be a lambda. An
 initializer that is not a constant expression, or that reads a global with such an initializer, runs at run time,
 on the thread whose instance it initializes — before `main` on the main thread for the globals shared by all
-threads; for a `@tls` global on every thread when the thread starts (contexts started by the functions an
+threads; for a `@tls` global on every thread when the thread starts (tasks started by the functions an
 initializer calls are joined in them, as always):
 
 ```oof
@@ -137,7 +137,7 @@ The initializers run in this order:
    `main`): first the constant initializers, then the run-time ones in the same order as above.
 
 An initializer may only read the globals initialized before it, also through the functions it calls (or starts as
-contexts, or refers to as function values). Reading a global that is initialized later, or the global itself, is a
+tasks, or refers to as function values). Reading a global that is initialized later, or the global itself, is a
 compile error that labels both globals with their places in the order and the read:
 
 ```text
@@ -149,20 +149,20 @@ hint: declare `parts` before `total`, or compute the value without reading `part
 ```
 
 In particular, the initializer of a shared global cannot read a `@tls` global (``the initializer of `total` reads
-the `@tls` global `factor`, which is initialized after it``). A context started by an initializer runs on a thread
-of its own, which initializes its `@tls` globals first: the context may read them, but not the global whose
-initializer is still running or the globals after it. The initializer of a `@tls` global must not start a context
-at all, also not through the functions it calls: the context's thread would run the same initializer again, and
-start another context, without end (``the initializer of the `@tls` global `worker_id` starts a context``).
+the `@tls` global `factor`, which is initialized after it``). A task started by an initializer runs on a thread
+of its own, which initializes its `@tls` globals first: the task may read them, but not the global whose
+initializer is still running or the globals after it. The initializer of a `@tls` global must not start a task
+at all, also not through the functions it calls: the task's thread would run the same initializer again, and
+start another task, without end (``the initializer of the `@tls` global `worker_id` starts a task``).
 
 ## Program initialization and end
 
 The constant initializers that the compiler folds are part of the program; the others run in the order above
 when the program starts, before any other code: the shared globals, then the main thread's `@tls` globals. Then
-`main` is called. A context's thread initializes its `@tls` globals before it runs the context's code.
+`main` is called. A task's thread initializes its `@tls` globals before it runs the task's code.
 
-When a thread ends (the code of a context has finished, or `main` has returned), its `@tls` globals are destroyed
-in the reverse initialization order. After `main` returns (all contexts have been joined by then: futures are
+When a thread ends (the code of a task has finished, or `main` has returned), its `@tls` globals are destroyed
+in the reverse initialization order. After `main` returns (all tasks have been joined by then: futures are
 linear and no global may hold one) and the main thread's `@tls` globals are destroyed, the shared globals are
 destroyed in the reverse initialization order, running the destructors of the objects they own. The types of all
 globals must therefore be affine, except for linear globals that the program empties (below).
@@ -173,25 +173,25 @@ globals must therefore be affine, except for linear globals that the program emp
 array `[T]` (of a linear `T`): when its thread ends, it must be **provably empty**, a static obligation like the
 emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements), checked in every mode.
 
-- The obligation point is the end of `main` for every linear global (all contexts have been joined there), and for
-  a `@tls` global also the end of every `context` block, where the context's thread destroys its instance.
+- The obligation point is the end of `main` for every linear global (all tasks have been joined there), and for
+  a `@tls` global also the end of every `context` block, where the task's thread destroys its instance.
 - The global is known to be empty after `g = none`, `g = new [T]` or `replace(&mut g, none)`; on the branch where
   a test shows it (`if g == none`, `g.len == 0`, a `pop` that returned `none`), also through a link to it, such as
   the binding of `lock g as mut v`; and after `assume g == none` or `assume g.len == 0`. It is empty at the start if
   its initializer is `none` or `new [T]`.
 - The fact survives only while nothing may write the global: an assignment, a mutable link to it (a `lock g as mut`
   block), `push`, and every call of a function that **may write** it — directly, through the functions it calls, the
-  destructors it runs or the contexts it starts; a call through a function pointer may write every global. A
+  destructors it runs or the tasks it starts; a call through a function pointer may write every global. A
   mutable link into the global writes it as well: a write through it or through a copy of it, and a call given it.
   If such a link may leave the function that created it (given to a call, stored outside a local variable,
   returned), every call and every write through a link may write the global.
-- A context runs concurrently from its start until it is joined, so every operation that may join a context —
+- A task runs concurrently from its start until it is joined, so every operation that may join a task —
   `Future::join`, `Future::cancel`, a call of a function that may join one (also through destructors and function
-  pointers) — counts as a write of every global that some context may write, including what the `@tls`
-  initializers that every context's thread runs first may write. The global must therefore be emptied
+  pointers) — counts as a write of every global that some task may write, including what the `@tls`
+  initializers that every task's thread runs first may write. The global must therefore be emptied
   (or tested, or assumed empty) after the last join. This is sound without a runtime check: futures are linear and
-  held only along the spawn tree, so every context has been joined before `main` ends, and after the last possible
-  join no context runs.
+  held only along the spawn tree, so every task has been joined before `main` ends, and after the last possible
+  join no task runs.
 - An immutable linear global keeps the value of its initializer: it must be initialized empty.
 - No destructor of another global may write it: those run after `main`, when nothing can empty it any more.
 - Assigning a linear global destroys its old value implicitly, which is an error: `replace` exchanges the value and
@@ -229,5 +229,5 @@ so it could never be consumed; declare it `?Conn`.
 *Implementation note.* A `@tls` global is thread-local storage of the SAL port (`_Thread_local` on POSIX; a port
 for a target without threads may make it plain storage). The generated `main` registers the functions
 initializing and destroying the `@tls` globals with the runtime, which runs them at the start and end of the thread
-of every context; the main thread runs them around `main`. A context's thread is started for the context and ends
-with it, so the `@tls` globals have exactly the lifetime of the context's code.
+of every task; the main thread runs them around `main`. A task's thread is started for the task and ends
+with it, so the `@tls` globals have exactly the lifetime of the task's code.

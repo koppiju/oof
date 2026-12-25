@@ -1,4 +1,4 @@
-//@ compile-fail: `t` cannot be written here: a running context reads it until its future is joined
+//@ compile-fail: `t` cannot be written here: a running task reads it until its future is joined
 // A shared view allows reads only: a write by the enclosing code while a context reads the value is rejected.
 // Twin of `concurrency_shared_view_owned_objects.oof`.
 use std.io

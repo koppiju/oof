@@ -599,7 +599,7 @@ impl<'a> TyCx<'a> {
     }
 
     /// What the whole temporary `t` is passed to as an argument of a call in `body`: "`max`", "a function pointer"
-    /// for an indirect call, or "the context" for a context start (which captures it).
+    /// for an indirect call, or "the task" for a task start (which captures it).
     pub fn call_argument(&self, body: &mir::Body, t: Local) -> Option<String> {
         body.blocks.iter().find_map(|b| {
             let mir::TerminatorKind::Call { callee, args, .. } = &b.terminator.kind else { return None };
@@ -609,7 +609,7 @@ impl<'a> TyCx<'a> {
             match callee {
                 mir::Callee::Fn(def) => Some(format!("`{}`", items::item_path(self.program, *def))),
                 mir::Callee::Indirect(_) => Some("a function pointer".to_string()),
-                mir::Callee::Spawn(_) => Some("the context".to_string()),
+                mir::Callee::Spawn(_) => Some("the task".to_string()),
                 mir::Callee::Intrinsic { .. } => None,
             }
         })

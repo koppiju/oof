@@ -1339,7 +1339,7 @@ fn context_captures_follow_the_uses() {
     );
     let modes: Vec<Vec<CaptureMode>> = b.typed.contexts.values().cloned().collect();
     assert_eq!(modes, vec![vec![Copy, Read, Write, Move, Smu]]);
-    let lifted = b.body("context#1");
+    let lifted = b.body("task#1");
     assert_eq!(lifted.arg_count, 5);
 }
 
@@ -1389,7 +1389,7 @@ fn context_lifting_rejects_unstructured_uses() {
     assert!(errs.iter().any(|e| e.contains("cannot use a copy of the link `l`")), "{errs:?}");
 }
 
-/// D95: a context captures the copy values it reads in place (printed, fields read, receivers) by value, so its
+/// D95: a task captures the copy values it reads in place (printed, fields read, receivers) by value, so its
 /// future may leave the scope; writing such a copy is an error. Move types are still moved, and explicit links
 /// keep the structured rule (see `context_lifting_rejects_unstructured_uses`).
 #[test]
@@ -1406,12 +1406,12 @@ fn contexts_capture_copy_values_by_value() {
     // a write in place to a copied value is an error; through an explicit mutable link it is a capture by link
     let src = "u8 main() {\n mut n := 1\n p := thread::spawn {\n  n += 1\n  n\n }\n i32 r = Future::join(p)\n 0\n}";
     let errs = lift_contexts(src);
-    let msg = "`n` is a copy captured by the context: writes inside the context would not be seen outside";
+    let msg = "`n` is a copy captured by the task: writes inside the task would not be seen outside";
     assert_eq!(errs[0].msg, msg);
     let (labels, hints) = labels_of(src, &errs[0]);
-    assert_eq!(labels, vec!["2: `n` is declared here; the context gets its own copy when it starts"]);
+    assert_eq!(labels, vec!["2: `n` is declared here; the task gets its own copy when it starts"]);
     assert_eq!(src[errs[0].span.lo..errs[0].span.hi].trim(), "n");
-    assert!(hints[0].starts_with("to change the value only inside the context"), "{hints:?}");
+    assert!(hints[0].starts_with("to change the value only inside the task"), "{hints:?}");
     let errs = lift_contexts(
         "u8 main() {\n mut n := 1\n p := thread::spawn {\n  &mut i32 l = &mut n\n  n += 1\n  *l\n }\n \
          i32 r = Future::join(p)\n 0\n}",
@@ -1451,22 +1451,22 @@ fn initializers_read_tls_globals_only_on_their_threads() {
 fn tls_initializers_cannot_start_contexts() {
     let src = "u32 fresh() {\n id := thread::spawn { 7u32 }->join()\n id\n}\n@tls mut u32 worker = fresh()\nu8 main() { 0 }";
     let errs = lift_contexts(src);
-    assert_eq!(errs[0].msg, "the initializer of the `@tls` global `worker` starts a context");
+    assert_eq!(errs[0].msg, "the initializer of the `@tls` global `worker` spawns a thread");
     let (labels, hints) = labels_of(src, &errs[0]);
     assert_eq!(
         labels,
         vec![
             "5: `worker` is initialized on every thread when the thread starts",
-            "2: the context is started here, in `fresh`",
+            "2: the thread is spawned here, in `fresh`",
         ]
     );
-    assert!(hints[0].starts_with("start the context in `main`"), "{hints:?}");
+    assert!(hints[0].starts_with("spawn the thread in `main`"), "{hints:?}");
     // shared initializers may start contexts; the context cannot read the global being initialized
     let src = "[u32] build() {\n n := thread::spawn { table.len }->join()\n new [n as u32]\n}\n[u32] table = build()\n\
                u8 main() { 0 }";
     let errs = lift_contexts(src);
     assert_eq!(errs[0].msg, "the initializer of `table` reads `table` itself before it is initialized");
-    assert!(errs[0].notes.iter().any(|n| n.contains("made by a context")), "{:?}", errs[0].notes);
+    assert!(errs[0].notes.iter().any(|n| n.contains("made by a task")), "{:?}", errs[0].notes);
 }
 
 /// D124: the binding of a `lock` block is not a link that ends at its last use: it lives, with the held view, until

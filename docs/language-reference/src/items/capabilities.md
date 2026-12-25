@@ -8,9 +8,9 @@ function states such a promise, and the compiler checks it:
 
 | Attribute | The function, and everything it may call, never ... |
 |---|---|
-| `@nowait` | blocks: no `lock` block that another thread may hold, no join or cancel of a context, no context start, no blocking system call (sleeping, reading the console or a file, waiting on an address or for a process) |
+| `@nowait` | blocks: no `lock` block that another thread may hold, no join or cancel of a task, no task start, no blocking system call (sleeping, reading the console or a file, waiting on an address or for a process) |
 | `@nopanic` | panics: no runtime check that may fail, no integer operation whose overflow (or division by zero, or out-of-range shift) is not excluded, no `!!` or `oof e!!`, no allocation (an allocation panics when memory is exhausted) |
-| `@noalloc` | allocates heap memory: no `new`, no growth of a growable array (`push`), no context start (its task), no formatted output (its text buffer), no destruction of a recursive structure (the runtime's work list may grow) |
+| `@noalloc` | allocates heap memory: no `new`, no growth of a growable array (`push`), no task start (its task), no formatted output (its text buffer), no destruction of a recursive structure (the runtime's work list may grow) |
 
 ```oof
 @nowait @nopanic @noalloc
@@ -95,7 +95,7 @@ capability, one line each, with the function and the reason:
 
 ```text
 main.oof:3:18: in `note`: acquires a lock that another thread may hold (a contended `lock` block)
-main.oof:7:19: in `main`: waits for a context to end (`Future::join`)
+main.oof:7:19: in `main`: waits for a task to end (`Future::join`)
 2 sites may wait
 ```
 

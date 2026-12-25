@@ -1,5 +1,5 @@
 //@ compile-fail: `pass` does not only join or cancel `p`
-// A future of a context that uses a local by link can only be passed to a function that joins it: `pass` returns
+// A future of a task that uses a local by link can only be passed to a function that joins it: `pass` returns
 // it, so the context could outlive `point`.
 use std.thread
 struct Point(u32 x, u32 y)

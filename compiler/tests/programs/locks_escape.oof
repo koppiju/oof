@@ -1,6 +1,6 @@
 //@ run
 // The future leaves the function that starts the context: the context may run at any time.
-//@ report-all: a context whose future leaves its function may run at any time
+//@ report-all: a task whose future leaves its function may run at any time
 use std.io
 use std.thread
 

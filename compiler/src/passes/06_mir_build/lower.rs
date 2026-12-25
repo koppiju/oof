@@ -332,16 +332,16 @@ impl<'a> Builder<'a, '_> {
 
     /// The link in the temporary `place` that the site `id` counts: "`&a` passed to `max`" (by its source text),
     /// "passed to `add`" (a link copied from elsewhere),
-    /// "to `counter` captured by the context", "stored in the new `Node` in `curr.next`" (where the temporary's value
+    /// "to `counter` captured by the task", "stored in the new `Node` in `curr.next`" (where the temporary's value
     /// goes, `TyCx::place_ref_in`) or "to `x`" (the link the temporary holds, `TyCx::held_link`).
     fn temporary_link(&self, id: InstrId, place: &Place) -> String {
         let body = &self.body;
         let whole = place.projection.is_empty();
         let held = || self.tcx.held_link(body, place.local).filter(|_| whole);
         match self.tcx.call_argument(body, place.local).filter(|_| whole) {
-            Some(callee) if callee == "the context" => match held() {
-                Some(link) => return format!("{link} captured by the context"),
-                None => return "captured by the context".to_string(),
+            Some(callee) if callee == "the task" => match held() {
+                Some(link) => return format!("{link} captured by the task"),
+                None => return "captured by the task".to_string(),
             },
             Some(callee) => {
                 // the site is at the link expression `&a`, or at the whole call for a link copied from elsewhere

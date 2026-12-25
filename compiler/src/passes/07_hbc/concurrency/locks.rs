@@ -263,7 +263,7 @@ fn contention_reasons(
 ) -> Vec<Reason> {
     let mut reasons = Vec::new();
     if others.contains(&site) {
-        let why = format!("several contexts may run this block on {} at the same time", t.name);
+        let why = format!("several tasks may run this block on {} at the same time", t.name);
         reasons.push(Reason::new(ReasonKind::Threads, why));
     }
     let other: Vec<&InstrId> = others.iter().filter(|o| **o != site).collect();
@@ -272,7 +272,7 @@ fn contention_reasons(
             0 => String::new(),
             n => format!(" (and {n} more)"),
         };
-        let unbounded = if alive.unbounded > 0 { "; a context whose future leaves its function may run at any time" } else { "" };
+        let unbounded = if alive.unbounded > 0 { "; a task whose future leaves its function may run at any time" } else { "" };
         let why = format!(
             "another thread may be in the `lock` block at {}{more} while this block locks {}{unbounded}",
             locate(**first),

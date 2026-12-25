@@ -1,4 +1,4 @@
-//@ panic: access conflicts with the exclusive view of a running context
+//@ panic: access conflicts with the exclusive view of a running task
 // D149: the view of a context stays registered when an access that may conflict with it lies between the start
 // and the join: `l` links to `p` here (the compiler cannot tell), so the write through it fails at run time.
 use std.io

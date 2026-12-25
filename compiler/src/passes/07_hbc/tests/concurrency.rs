@@ -1,5 +1,5 @@
 //! Concurrency: deadlock checks (`D`), isolation checks (`T`), lock acquisitions (`K`), context views (`a`) and
-//! access checks that conflict with a running context (`A`).
+//! access checks that conflict with a running task (`A`).
 
 use super::*;
 
@@ -18,7 +18,7 @@ fn run_locked(src: &str) -> Out {
     run_with(src, crate::passes::hbc::Settings { atomic_locks: false, ..Default::default() })
 }
 
-/// The `lock` blocks of the item with the path `item` (a function, or a context `f::context#1`), in id order:
+/// The `lock` blocks of the item with the path `item` (a function, or a context `f::task#1`), in id order:
 /// `true` for the blocks that acquire nothing.
 fn erased(o: &Out, item: &str) -> Vec<bool> {
     let entries = o.hbc.table.entries.iter();
@@ -39,9 +39,9 @@ fn locks_are_erased_where_no_other_context_is_alive() {
  lock c as v { }
  0 }");
     assert_eq!(erased(&o, "main"), [true, true]);
-    assert_eq!(erased(&o, "main::context#1"), [true]);
+    assert_eq!(erased(&o, "main::task#1"), [true]);
     assert_eq!(o.hbc.table.locks.erased, 3);
-    // `main` locks while the context runs: both blocks keep the lock, the block after the join does not
+    // `main` locks while the task runs: both blocks keep the lock, the block after the join does not
     let o = run("smu [i64] c = new [i64]
                  u8 main() { p := thread::spawn { lock c as mut v { v.push(2) } }
  lock c as mut v { v.push(1) }
@@ -49,7 +49,7 @@ fn locks_are_erased_where_no_other_context_is_alive() {
  lock c as v { }
  0 }");
     assert_eq!(erased(&o, "main"), [false, true]);
-    assert_eq!(erased(&o, "main::context#1"), [false]);
+    assert_eq!(erased(&o, "main::task#1"), [false]);
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn contexts_started_in_a_loop_contend_with_themselves() {
                   for p in ps { Future::join(p) }
  lock c as v { }
  0 }");
-    assert_eq!(erased(&o, "main::context#1"), [false]);
+    assert_eq!(erased(&o, "main::task#1"), [false]);
     assert_eq!(erased(&o, "main"), [true]);
 }
 
@@ -93,7 +93,7 @@ fn a_future_that_leaves_its_function_keeps_every_lock() {
  lock c as v { }
  0 }");
     assert_eq!(erased(&o, "main"), [false]);
-    assert_eq!(erased(&o, "start::context#1"), [false]);
+    assert_eq!(erased(&o, "start::task#1"), [false]);
 }
 
 #[test]
@@ -108,7 +108,7 @@ smu [i64] d = new [i64]
  work() }
  0 }");
     // the context waits for `d` (held by `main` around the call), never for `c`
-    assert_eq!(erased(&o, "work::context#1"), [true, false]);
+    assert_eq!(erased(&o, "work::task#1"), [true, false]);
 }
 
 #[test]
@@ -169,11 +169,11 @@ fn waits_while_holding_a_lock_are_refuted() {
     assert!(o.errors().iter().any(|e| e.contains("`b` is locked while a lock on other shared-mutable storage")));
     let src = "u8 main() { smu i64 a = 1\n p := thread::spawn { 2 }\n lock a as mut x { x += Future::join(p) }\n 0 }";
     let o = run(src);
-    assert!(o.errors().iter().any(|e| e.contains("waiting for a context while holding a lock")));
+    assert!(o.errors().iter().any(|e| e.contains("waiting for a task while holding a lock")));
     let d = &o.hbc.diags[0];
     let labels = d.labels_by_line(src);
     assert!(labels.contains(&"3: this `lock` block holds a lock on shared-mutable storage until its end".into()));
-    assert!(labels.contains(&"3: waiting for a context here".into()), "{labels:?}");
+    assert!(labels.contains(&"3: waiting for a task here".into()), "{labels:?}");
     assert!(d.hints()[0].starts_with("join or cancel futures after the `lock` block"), "{:?}", d.hints());
 }
 
@@ -183,7 +183,7 @@ fn view_conflicts_name_the_context_start() {
                p := thread::spawn { &Acc l = &acc\n l.total * 2 }\n \
                acc.total = 7\n i64 r = Future::join(p)\n 0 }";
     let d = &run(src).hbc.diags[0];
-    assert_eq!(d.labels_by_line(src), vec!["3: the context started here reads `acc` by link"]);
+    assert_eq!(d.labels_by_line(src), vec!["3: the task spawned here reads `acc` by link"]);
     assert!(d.hints()[0].starts_with("join (or cancel) the future before this access"), "{:?}", d.hints());
 }
 
@@ -269,7 +269,7 @@ fn context_views_without_observers_are_erased() {
     let o = run(owner);
     assert!(o.all_proven("main", RtKind::ViewRegistration));
     assert!(o.all_proven("main", RtKind::AccessCheck));
-    // a write through a link that may point to `p` while the context runs is checked against the view
+    // a write through a link that may point to `p` while the task runs is checked against the view
     let o = run("struct Point(u32 x, u32 y)\nu0 f(u1 b) { mut p := Point(23, 56)\n mut q := Point(1, 2)\n \
                  &mut Point l = if b { &mut p } else { &mut q }\n future := thread::spawn { p.x += 1 }\n \
                  l.y += 1\n future->join() }\nu8 main() { f(true)\n 0 }");
@@ -313,7 +313,7 @@ fn context_views_and_definite_conflicts() {
     let o = run("@copy struct A(i32 t)\nu8 main() { mut a := A(1)\n \
                  p := thread::spawn { &mut A l = &mut a\n l.t = 3 }\n i32 b = a.t\n \
                  Future::join(p)\n 0 }");
-    assert!(o.errors().iter().any(|e| e.contains("`a` cannot be read here: a running context uses it")));
+    assert!(o.errors().iter().any(|e| e.contains("`a` cannot be read here: a running task uses it")));
 }
 
 /// Every context thread runs the initializers of the `@tls` globals when it starts: their blocks may overlap with

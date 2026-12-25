@@ -223,9 +223,9 @@ impl<'p> Checker<'p> {
         if self.b.context_depth > 0 {
             self.error_because(
                 span,
-                format!("{} out of a `context` block", action),
-                "a context runs on its own thread; its errors cannot reach the function that started it",
-                "handle the errors in the context with `catch { .. }`, and return them as its value",
+                format!("{} out of a spawned block", action),
+                "a spawned block runs on another thread; its errors cannot reach the function that spawned it",
+                "handle the errors in the block with `catch { .. }`, or end the block with the failing call: its result becomes the value of the future",
             );
             return;
         }

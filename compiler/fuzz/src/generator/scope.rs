@@ -154,7 +154,7 @@ impl Scope {
         saved
     }
 
-    /// Hides the variables with the given names (the ones a running context uses). Returns the previous state for
+    /// Hides the variables with the given names (the ones a running task uses). Returns the previous state for
     /// [`Scope::restore_visibility`].
     pub fn hide(&mut self, names: &[String]) -> Vec<Visibility> {
         let saved = self.visibility();

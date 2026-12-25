@@ -1,6 +1,6 @@
 //! Concurrency (`docs/language-reference/src/concurrency.md`; design notes `concurrency-design.md` §4, §5a): the operations of
 //! context starts, lock acquisitions on shared-mutable storage, deadlock checks, and accesses that definitely
-//! conflict with the view of a running context.
+//! conflict with the view of a running task.
 //!
 //! - **Context views** (`a` of a context start) protect the locals a context uses by link while it runs; they are
 //!   bookkeeping, erased with the other views where no remaining check observes them (`access`).
@@ -200,17 +200,17 @@ fn view_conflicts(
             let name = body.local(place.local).name.clone().unwrap_or_else(|| "a temporary".into());
             let use_ = if *exclusive { "uses" } else { "reads" };
             let what = if *write { "written" } else { "read" };
-            let msg = format!("`{name}` cannot be {what} here: a running context {use_} it until its future is joined");
+            let msg = format!("`{name}` cannot be {what} here: a running task {use_} it until its future is joined");
             let span = instrs.iter().find(|i| i.id == op.id).map(|i| i.origin.span).unwrap_or(st.origin.span);
             let given = |temps: &[Local]| temps.iter().any(|t| linked.get(t) == Some(&place.local));
             let starts = context_start_sites(body, b, given);
             let d = starts.into_iter().fold(Diag::error(module, span, msg.clone()), |d, s| {
-                d.local_label(s, format!("the context started here {use_} `{name}` by link"))
+                d.local_label(s, format!("the task spawned here {use_} `{name}` by link"))
             });
             diags.push(
-                d.note("a context holds a view on the variables it uses by link until its future is joined, so that \
-                        the enclosing code cannot change them while the context runs")
-                    .hint("join (or cancel) the future before this access, or let the context use a copy"),
+                d.note("a task holds a view on the variables it uses by link until its future is joined, so that \
+                        the enclosing code cannot change them while the task runs")
+                    .hint("join (or cancel) the future before this access, or let the task use a copy"),
             );
             verdicts.insert(op.id, Verdict::Refuted(msg));
         }

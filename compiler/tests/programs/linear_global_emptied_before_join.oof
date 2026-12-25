@@ -1,4 +1,4 @@
-//@ compile-fail: a context may be joined here, which may have written `pool` until then
+//@ compile-fail: a task may be joined here, which may have written `pool` until then
 // Emptiness proven while a context that may write the global may still run ends at its join, also when an
 // `assume` established it: the global must be emptied after the last join.
 use std.thread

@@ -17,7 +17,7 @@ tried, and finally the `else` block, if any. Each block is its own scope.
 
 A pattern condition holds if the value of `e` matches the refutable pattern `p`
 (see [Pattern matching](match.md)). The bindings of `p` are in scope only in the block that follows. `e` is a place
-context: it is inspected in place, and payloads are transferred only into the bindings, as for `match`.
+task: it is inspected in place, and payloads are transferred only into the bindings, as for `match`.
 
 ```oof
 if some(x) = cache.lookup(key) {
@@ -31,7 +31,7 @@ if Shape::Circle(r) = s { area = 3.14 * r * r }
 
 ### `if` as an expression
 
-An `if` with an `else` branch has a value: the value of the executed block. If the context expects a type `T`
+An `if` with an `else` branch has a value: the value of the executed block. If the task expects a type `T`
 (declaration with explicit type, argument, return value), each non-diverging branch must be implicitly convertible
 to `T`. Otherwise the type of the `if` is that of the first non-diverging branch to which all other branches convert
 (see [Unifying branches](../types/conversions.md#unifying-branches)). The `if` is diverging if all branches are
@@ -39,7 +39,7 @@ diverging.
 
 An `if` without `else` whose block has type `u0` or is diverging has type `u0`. *Since 0.0.2*, an `if` without
 `else` whose block has a value of another type `T` has the [optional](../types/optionals.md) type `?T`: its value is
-`some` of the block's value if a condition holds, and `none` otherwise (in 0.0.1 this was an error). If the context
+`some` of the block's value if a condition holds, and `none` otherwise (in 0.0.1 this was an error). If the task
 expects `?T`, the block is converted to `T`.
 
 ```oof
@@ -240,7 +240,7 @@ constant globals and operators on them; a bound that names a local variable is n
 `[U; N]` (by value or by link). A loop can skip elements if it is the target of a `continue` or `break`, or if its
 values are filtered (below).
 
-If the context expects a type (a declaration with explicit type, an argument, a return value), the expected type
+If the task expects a type (a declaration with explicit type, an argument, a return value), the expected type
 decides: `[T]` makes the loop collect into a growable array even if the count is known; `[T; N]` requires a known
 count equal to `N` (a compile error otherwise). The values are converted to the expected element type.
 

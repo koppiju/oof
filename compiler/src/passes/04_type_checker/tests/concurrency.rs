@@ -42,8 +42,8 @@ fn context_blocks() {
         "p := thread::spawn { 1 + 2 }\ni32 r = Future::join(p)\nFuture[i64] q = thread::spawn { mut total := 0i64\n total }\ni64 s = Future::join(q)",
     );
     assert_eq!(local_ty(&t, "p"), "Future[i32]");
-    err_main("loop { p := thread::spawn { break } }", "`break` cannot leave a `context` block");
-    err("u32 f() { p := thread::spawn { return 1 }; 0 }\nu8 main() { 0 }", "`return` cannot be used in a `context` block");
+    err_main("loop { p := thread::spawn { break } }", "`break` cannot leave a spawned block");
+    err("u32 f() { p := thread::spawn { return 1 }; 0 }\nu8 main() { 0 }", "`return` cannot be used in a spawned block");
 }
 
 /// D46: futures are consumed by the associated functions `Future::join(p)` / `Future::cancel(p)`, never by

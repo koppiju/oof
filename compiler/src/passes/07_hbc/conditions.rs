@@ -157,7 +157,7 @@ fn has_obligations(body: &Body) -> bool {
 /// The in-states of the blocks of the body.
 /// The facts each function lifted from a `context` block starts with: those that hold at its start about the
 /// values it captures by value (copies and moves keep the values they had; captures by link are left out, since
-/// the captured storage may change while the context runs). Bodies are visited in definition order, so a context
+/// the captured storage may change while the task runs). Bodies are visited in definition order, so a context
 /// is visited after the body that starts it (it is lifted from it) and gets the facts of its own captures.
 fn context_entries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<DefId, State> {
     let mut entries: HashMap<DefId, State> = HashMap::new();

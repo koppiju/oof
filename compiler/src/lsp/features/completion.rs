@@ -23,6 +23,7 @@ use crate::datastructures::types::sigs::{FnSig, Typed};
 use crate::datastructures::types::ty::{EnumSetTy, PRIMITIVE_TYPE_NAMES, TyId, TyKind};
 use crate::passes::resolver::{Binding, ImplInfo};
 use crate::passes::type_checker::{QueryReceiver, QueryScope, primitive_assoc_fns, receiver_methods};
+use crate::utils::items::{STD_THREAD, thread_executor};
 
 use super::FileView;
 use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, name_chain, trigger};
@@ -31,6 +32,14 @@ use postfix::{Passing, Postfix};
 mod attributes;
 mod postfix;
 mod use_paths;
+
+/// The contextual keyword `spawn` after `thread::` (D232).
+const SPAWN: (&str, CompletionItemKind, &str) =
+    ("spawn", CompletionItemKind::KEYWORD, "thread::spawn { .. } | thread::spawn f(x): run concurrently on a new thread");
+
+/// The contextual keyword `spawn` after an executor (D232).
+const SPAWN_ON: (&str, CompletionItemKind, &str) =
+    ("spawn", CompletionItemKind::KEYWORD, "e.spawn { .. } | e.spawn f(x): run concurrently on the executor");
 
 /// The keywords that start a statement (besides expressions).
 const STATEMENT_KEYWORDS: [&str; 15] = [
@@ -304,6 +313,9 @@ impl FileView<'_> {
                 if typed.generic.lang.formatter == Some(*def) {
                     items.extend(builtin_items(&FORMATTER_METHODS));
                 }
+                if thread_executor(&self.analysis.program, *def).is_some() {
+                    items.extend(builtin_items(&[SPAWN_ON]));
+                }
                 items
             }
             // the elements of a tuple (D153): `0`, `1`, ..
@@ -453,6 +465,11 @@ impl FileView<'_> {
         let program = &self.analysis.program;
         let typed = self.analysis.typed.as_ref();
         match program.resolve_path(self.module, &path_of(segments.iter().copied())) {
+            Some(Binding::Module(m)) if program.module(m).name == STD_THREAD => {
+                let mut items = self.module_items(m);
+                items.push(plain_item(SPAWN.0, SPAWN.1, SPAWN.2, Rank::Item));
+                items
+            }
             Some(Binding::Module(m)) => self.module_items(m),
             // a union enum or an alias of an enum set (D228, D234)
             Some(Binding::Def(d))

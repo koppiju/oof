@@ -729,7 +729,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let s = match rule {
             Rule::Future => {
                 return "futures are linear: a future is consumed only by `Future::join` (which waits for its \
-                        context) or `Future::cancel`"
+                        task) or `Future::cancel`"
                     .to_string();
             }
             Rule::OwnRaw => {

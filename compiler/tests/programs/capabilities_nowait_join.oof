@@ -1,4 +1,4 @@
-//@ compile-fail: waits for a context to end (`Future::join`)
+//@ compile-fail: waits for a task to end (`Future::join`)
 use std.thread
 @nowait
 i64 compute() {

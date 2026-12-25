@@ -1,4 +1,4 @@
-//@ compile-fail: the global `current` holds linear values and may not be empty when the context ends
+//@ compile-fail: the global `current` holds linear values and may not be empty when the task ends
 // A context's thread destroys its own instances of the `@tls` globals when the context ends: there, too, a linear
 // `@tls` global must be empty.
 use std.thread

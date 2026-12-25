@@ -89,7 +89,7 @@ the place is not modified by other code — as if no other links to it existed.
 
 *Since 0.0.6* (before, an access was checked against every view of the program on a root of a matching type). An
 access is checked only if a conflicting view can be held on its storage root while it runs. The views that can be
-held at an access are those of the running function (the `lock` blocks around the access, the contexts it started
+held at an access are those of the running function (the `lock` blocks around the access, the tasks it started
 and has not joined) and those its callers hold at the call.
 
 - The frame storage of a local variable can only be viewed by the function it belongs to, unless a link to it is
@@ -99,7 +99,7 @@ and has not joined) and those its callers hold at the call.
   checked because some other integer is locked.
 - An access to any other root (through a link parameter, a stored link) is checked if the function itself or one of
   its (transitive) callers may hold a conflicting view on a root of a matching type at that point. Functions that
-  are called through function pointers or run as contexts are assumed to run under every view of the program.
+  are called through function pointers or run as tasks are assumed to run under every view of the program.
 
 ```oof
 i64 scale(&mut Cell c, i64 by) {
@@ -111,7 +111,7 @@ i64 scale(&mut Cell c, i64 by) {
 }
 ```
 
-The view of a context is registered at run time only if an access that may conflict with it can run while it is
+The view of a task is registered at run time only if an access that may conflict with it can run while it is
 held (*since 0.0.7*): between the start and the join in the starting function, or anywhere through a link that may
 reach the viewed storage. Accesses after the join do not need it; an access that conflicts on every run is a compile
 error, one that may conflict keeps its check `A` and the view.
@@ -140,7 +140,7 @@ target of an owner) is not lent: views on that root are other views.
 Why this is safe: a lent access concerns the root the lender's view is held on, while the view is held. Any other
 `lock` or arm view held on that root at the same time is compatible with the lender's: one that conflicts fails when
 it is registered (`a`). An exclusive lender therefore holds the root alone, and the links a shared lender lends are
-`&` links, which only read. What a lent access can still conflict with are the views of contexts and the locks of
+`&` links, which only read. What a lent access can still conflict with are the views of tasks and the locks of
 shared-mutable storage; where those cannot be ruled out, the access keeps a check `A` that looks at them only.
 
 A function that is called with lent links by some calls and with other links by others keeps the checks of its
@@ -148,7 +148,7 @@ accesses through the parameter, but they skip the views of `lock` blocks and mat
 compiler passes the function a hidden *lending flag* for the parameter — set by the calls that lend the link,
 cleared by the others, and passed on with the parameter to further functions. The check reads the same word of the
 root's header as any access check; the flag is an ordinary argument, so no header grows. (Functions called through
-function pointers, run as contexts or as destructors take no flags: their parameters are never lent.)
+function pointers, run as tasks or as destructors take no flags: their parameters are never lent.)
 
 Limits: a view registered through the binding on the same root (an arm matching `&mut v.field` inside the arm that
 binds `v`) still conflicts with the outer view when it is registered.

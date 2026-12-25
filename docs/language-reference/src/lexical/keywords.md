@@ -31,7 +31,9 @@ now a `struct`, see [Structs](../items/structs.md)); both stay reserved so that 
 [Error handling](../errors.md)), and `errset` is an ordinary identifier. A declaration in the old form `errset E (
 .. )` is still a compile error whose fix rewrites it ([Former error sets](../appendix/errsets.md)).
 
-`smu` and `own` are *contextual* keywords (`own` only directly after `#`: `#own T`, *since 0.0.7*).
+`smu`, `own` and `spawn` are *contextual* keywords (`own` only directly after `#`: `#own T`, *since 0.0.7*; `spawn`
+only after `thread::` or `.` when a block or a call follows on the same line, D232). `context` is reserved: the
+`context { .. }` blocks of earlier versions are an error with the fix `thread::spawn { .. }`.
 `copy` and `linear` were modifiers before `struct` / `enum` until 0.0.7; the kind of a type is now an attribute
 (`@copy struct Point(i32 x, i32 y)`, `@linear struct File(i32 fd)`), and both are ordinary identifiers. `empty` and
 `all` denoted built-in error sets until 0.0.9-preview and are ordinary identifiers now (`List::empty()`). `smu` is a modifier in declarations

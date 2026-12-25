@@ -1,4 +1,4 @@
-//@ compile-fail: `l` cannot be read here: a running context uses it until its future is joined
+//@ compile-fail: `l` cannot be read here: a running task uses it until its future is joined
 // A shared view does not protect the targets of mutable links stored in the value: the enclosing code could read
 // `l.tail` and write the tail node through it while the context reads the list. A context that reads a value
 // storing mutable links therefore holds an exclusive view on it, and the enclosing code cannot even read it.

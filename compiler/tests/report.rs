@@ -268,9 +268,9 @@ fn explicit_locks_are_not_counted_in_the_summary() {
 fn kept_locks_name_their_contenders() {
     let (stdout, stderr) = check_output("locks_kept.oof", &["--report=all", "--diagnostics=plain"]);
     let all = stdout + &stderr;
-    assert!(all.contains("several contexts may run this block on `log` at the same time"), "{all}");
+    assert!(all.contains("several tasks may run this block on `log` at the same time"), "{all}");
     assert!(all.contains("another thread may be in the `lock` block at locks_kept.oof:20:5 (in `main`)"), "{all}");
-    assert!(all.contains("use the storage only while no other context that locks it runs"), "{all}");
+    assert!(all.contains("use the storage only while no other task that locks it runs"), "{all}");
     assert!(!default_report("locks_kept.oof").contains("locks:"));
 }
 
@@ -374,7 +374,7 @@ fn invariant_checks_are_marked() {
 fn site_reports_list_what_breaks_a_capability() {
     let (waits, _) = check_output("locks_kept.oof", &["--report=waits"]);
     assert!(waits.contains("locks_kept.oof:13:5: in `note`: acquires a lock that another thread may hold"), "{waits}");
-    assert!(waits.contains("in `main`: waits for a context to end (`Future::join`)"), "{waits}");
+    assert!(waits.contains("in `main`: waits for a task to end (`Future::join`)"), "{waits}");
     assert!(waits.lines().last().is_some_and(|l| l.ends_with("sites may wait")), "{waits}");
     let (allocs, _) = check_output("locks_kept.oof", &["--report=allocs"]);
     assert!(allocs.contains("in `note`: may grow a growable array (`push`)"), "{allocs}");

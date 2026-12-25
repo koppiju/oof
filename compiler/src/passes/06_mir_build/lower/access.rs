@@ -9,7 +9,7 @@
 //! - an access to a place reached from the root through owners and growable arrays (a heap object it owns) is also
 //!   checked against the root itself (its *owning root*), and
 //! - creating a link to such a place counts as an access (a read for `&`, a write for `&mut`): a link created while
-//!   a context holds a view on the subtree could otherwise be used to reach the subtree later without passing the
+//!   a task holds a view on the subtree could otherwise be used to reach the subtree later without passing the
 //!   owning root.
 //!
 //! Intrinsics that modify the place they are given a link to (`push`, `pop`, `replace`, `swap`) write it.

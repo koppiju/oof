@@ -1,4 +1,4 @@
-//@ panic: access conflicts with the exclusive view of a running context
+//@ panic: access conflicts with the exclusive view of a running task
 // Two contexts started in a loop both write `p`: the second start finds the view of the first one, whose future is
 // still in the array, and fails at run time.
 use std.thread

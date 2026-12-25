@@ -811,7 +811,7 @@ impl Facts<'_> {
 }
 
 /// Whether a call of `callee` can neither register views, create links nor take locks: printing, lengths and
-/// the test whether the running context is cancelled. Every other call may run code the analyses do not see.
+/// the test whether the running task is cancelled. Every other call may run code the analyses do not see.
 pub(crate) fn is_transparent(callee: &Callee) -> bool {
     matches!(
         callee,

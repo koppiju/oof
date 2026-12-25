@@ -1,4 +1,4 @@
-//! The global variables a function may write, whether it may join a context, and the globals contexts may write
+//! The global variables a function may write, whether it may join a task, and the globals contexts may write
 //! (book: `items/globals.md`, "Linear globals"): transitive effects over the call graph, used by the obligations of
 //! linear globals (`linear_globals`).
 //!
@@ -133,7 +133,7 @@ impl GlobalWrites {
         out
     }
 
-    /// The shared globals that the thread of a context may write when it starts, before the context's code: the
+    /// The shared globals that the thread of a task may write when it starts, before the context's code: the
     /// initializers of the `@tls` globals run there.
     fn thread_start_writes(&self, tls: &HashSet<DefId>) -> Globals {
         let mut out = Globals::default();
@@ -151,7 +151,7 @@ impl GlobalWrites {
         out
     }
 
-    /// Whether the function `f` may join a context.
+    /// Whether the function `f` may join a task.
     pub fn may_join(&self, f: DefId) -> bool {
         self.joins.contains(&f)
     }

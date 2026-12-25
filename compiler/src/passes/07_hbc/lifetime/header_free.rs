@@ -64,7 +64,7 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
                         ),
                         Escape::Context { .. } => Reason::new(
                             ReasonKind::StoredLink,
-                            format!("a link to `{}` is stored in a context", name(l)),
+                            format!("a link to `{}` is stored in a task", name(l)),
                         ),
                         Escape::Returned => {
                             Reason::new(ReasonKind::StoredLink, format!("a link to `{}` is returned", name(l)))

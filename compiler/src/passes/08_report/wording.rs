@@ -27,7 +27,7 @@ pub fn checks(kind: RtKind, reasons: &[Reason]) -> Option<String> {
         RtKind::AccessCheck => return Some(access_goal(reasons)),
         RtKind::OwnershipCheck => "that the object does not end up owning itself (an ownership cycle)",
         RtKind::BoundsCheck => "that the index is smaller than the length",
-        RtKind::IsolationCheck => "that nothing outside the context links into the value the context uses",
+        RtKind::IsolationCheck => "that nothing outside the task links into the value the task uses",
         RtKind::DeadlockCheck if is_order_check(reasons) => {
             "that the lock comes after every lock the thread holds in the lock order"
         }
@@ -69,7 +69,7 @@ fn access_goal(reasons: &[Reason]) -> String {
         .filter_map(|h| match h {
             ViewHolder::Lock => Some("`lock` block"),
             ViewHolder::Arm => Some("match arm binding in place"),
-            ViewHolder::Context => Some("running context"),
+            ViewHolder::Context => Some("running task"),
             ViewHolder::SmuLock => None,
         })
         .collect();
@@ -195,7 +195,7 @@ fn goal(kind: RtKind, reasons: &[Reason]) -> Option<String> {
         RtKind::AccessCheck => return Some(access_goal(reasons)),
         RtKind::OwnershipCheck => "that the object does not end up owning itself",
         RtKind::BoundsCheck => "that the index is smaller than the length",
-        RtKind::IsolationCheck => "that nothing outside the context links into it",
+        RtKind::IsolationCheck => "that nothing outside the task links into it",
         RtKind::DeadlockCheck if is_order_check(reasons) => "that it comes after every lock the thread holds",
         RtKind::DeadlockCheck => "that the thread holds no lock there",
         RtKind::Assumption
@@ -229,7 +229,7 @@ fn checked(kind: RtKind, reasons: &[Reason]) -> Option<String> {
              length; if it is not, it stops with a panic instead of accessing memory outside the array."
         }
         RtKind::IsolationCheck => {
-            "before the context starts, the program checks at run time that nothing outside the context links into \
+            "before the task starts, the program checks at run time that nothing outside the task links into \
              the value it uses; if something does, it stops with a panic instead of letting two threads reach the \
              same storage."
         }
@@ -489,7 +489,7 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
             out.extend(remedies);
         }
         RtKind::ViewRegistration if has(ReasonKind::Threads) => out.push(
-            "pass a copy or move the value into the context instead: a context holds this view while it runs.",
+            "pass a copy or move the value into the task instead: a task holds this view while it runs.",
         ),
         RtKind::LinkCount | RtKind::ParentUpdate | RtKind::ViewRegistration => {
             out.push("make the checks that need it static: it disappears together with them.")
@@ -498,7 +498,7 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
             "move values whose types contain no links, or that are built in this function and never linked.",
         ),
         RtKind::LockAcquire => out.push(
-            "use the storage only while no other context that locks it runs (before the contexts start, after their \
+            "use the storage only while no other task that locks it runs (before the tasks start, after their \
              futures are joined): such a block acquires nothing. Otherwise keep the block short: the operation \
              waits while another thread holds the lock.",
         ),

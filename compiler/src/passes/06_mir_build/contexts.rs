@@ -12,7 +12,7 @@
 //! - **Storage rules** ([`storage`]): `smu` storage must not contain links to other storage (a link stored there
 //!   could be used by any thread without a view of its target), and neither `smu` storage nor globals hold futures.
 //!
-//! The lifted functions are named `<function>::context#<n>` (in the report and in runtime failures) and recorded
+//! The lifted functions are named `<function>::task#<n>` (in the report and in runtime failures) and recorded
 //! in [`Typed::contexts`] with the mode of each parameter.
 //!
 //! **Order:** outermost contexts first; a nested context is lifted out of the function its enclosing context
@@ -66,13 +66,13 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     for (def, (_, body)) in &typed.statics {
         if let Some(c) = body.find_outermost(is_context) {
             let span = body.expr(c).span;
-            let msg = "a `context` block cannot run in the initializer of a global variable";
+            let msg = "a thread cannot be spawned in the initializer of a global variable";
             let decl = program.def(*def);
             diags.push(
                 Diag::error(def_module(program, *def), span, msg)
                     .label(decl.module, decl.span, format!("the global variable `{}` is declared here", decl.name))
-                    .note("global variables are initialized before `main` runs, where no context can be started")
-                    .hint("start the context in a function, e.g. in `main`, and store its result in the global"),
+                    .note("global variables are initialized before `main` runs, where no thread can be spawned")
+                    .hint("spawn the thread in a function, e.g. in `main`, and store its result in the global"),
             );
         }
     }
@@ -103,7 +103,7 @@ fn lift_one(program: &mut Program, typed: &mut Typed, def: DefId, ctx: ExprId, n
     let ret = lifted_body.expr(lifted_body.value).ty;
     let ret = if ret == typed.common.never { typed.common.unit } else { ret };
     let span = body.expr(ctx).span;
-    let lifted = super::add_lifted_fn(program, typed, def, format!("context#{n}"), span, params, ret);
+    let lifted = super::add_lifted_fn(program, typed, def, format!("task#{n}"), span, params, ret);
     lifted_body.owner = lifted;
     typed.contexts.insert(lifted, captured.iter().map(|c| c.mode).collect());
     typed.bodies.insert(lifted, lifted_body);
