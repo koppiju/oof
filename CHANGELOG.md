@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Fixed a memory-safety hole of constant indexes: an index written as a typed literal (`tab[200u8]` into a
+  `[u8; 100]`) was neither rejected nor checked at run time, and neither was a plain literal into an array whose
+  length is a const parameter (`xs[5]` in `u8 sixth[usize N](&[u8; N] xs)`, called with two elements); both read
+  and wrote past the array, also with `--hbc=full`. A typed or converted literal beyond a known length is the same
+  error as `tab[200]` now, and a constant index goes without the run-time check only if it is below the length of
+  the array in that instance.
 - The released compiler checks its own arithmetic: a computation of an analysis that leaves its range stops the
   compiler with an internal error instead of going on with a wrong number, which could count as a proof. A panic of
   the compiler ends with the request to report it with the program.

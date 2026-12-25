@@ -1,0 +1,14 @@
+//@ panic: index 5 out of range for length 2
+// A literal index into an array whose length is a const parameter: the length is a number only per instance, so the
+// index is compared with it there. `sixth` of eight elements needs no check; `sixth` of two fails its check.
+use std.io
+
+u8 sixth[usize N](&[u8; N] xs) { xs[5] }
+
+u8 main() {
+    [u8; 8] long = [1, 2, 3, 4, 5, 6, 7, 8]
+    [u8; 2] short = [1, 2]
+    io::println(f"{sixth(&long)}")
+    io::println(f"{sixth(&short)}")
+    0
+}

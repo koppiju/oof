@@ -134,6 +134,17 @@ fn arrays_and_slices() {
     assert_eq!(local_ty(&t, "z"), "[u8; 64]");
     assert_eq!(local_ty(&t, "n2"), "usize");
     err_main("[u32; 3] a = [1, 2, 3]\nx := a[3]", "index out of bounds: the length is 3 but the index is 3");
+    err_main("[u32; 3] a = [1, 2, 3]\nx := a[3u8]", "index out of bounds: the length is 3 but the index is 3");
+    err_main("[u32; 3] a = [1, 2, 3]\nx := a[200 as usize]", "the length is 3 but the index is 200");
+    err_main("[u32; 3] a = [1, 2, 3]\nx := a[259 as u8]", "the length is 3 but the index is 3");
+    err_main("[u32; 3] a = [1, 2, 3]\nx := a[-1 as usize]", "the length is 3 but the index is 18446744073709551615");
+    err_main("mut [[u8; 2]; 2] n = [[1, 2], [3, 4]]\nn[1u8][5u8] = 3", "the length is 2 but the index is 5");
+    // every conversion of a chain cuts the value, in both directions
+    err_main("[u32; 3] a = [1, 2, 3]\nx := a[-1i8 as i16 as usize]", "the index is 18446744073709551615");
+    err_main("[u32; 3] a = [1, 2, 3]\nx := a[3 as u8 as u16]", "the length is 3 but the index is 3");
+    err_main("[u32; 3] a = [1, 2, 3]\nx := a[255u8 as i8 as u16]", "the length is 3 but the index is 65535");
+    ok_main("[u32; 3] a = [1, 2, 3]\nx := a[2u8]\ny := a[258 as u8]\nz := a[1 as usize]");
+    ok_main("[u32; 3] a = [1, 2, 3]\nx := a[258 as u16 as u8]\ny := a[65537 as u16 as u32]\nz := a[-255 as u8]");
     err_main("[u32; 3] a = [1, 2, 3]\nx := &a[1..2]", "a slice is not created with `&`");
     let t = ok_main("mut [u32; 3] a = [1, 2, 3]\nall := a[..]\ntail := a[1..]\n[]mut u32 m = a[..2]");
     assert_eq!(local_ty(&t, "all"), "[]u32");

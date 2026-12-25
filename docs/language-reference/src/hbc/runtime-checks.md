@@ -31,7 +31,7 @@ for bookkeeping.
 | `R` | relocation | an operation that may reallocate a growable array buffer | links into the buffer exist |
 | `A` | access | an access to a storage root while a [held view](links-views.md#held-views) of it may be active, or a task may hold a view on it; a `lock` block whose targets on shared-mutable storage may be [the same storage](../concurrency.md#targets-are-distinct) while it may write one of them | the access conflicts with an active held view or a task's view, or accesses shared-mutable storage without holding its lock; two targets of the block are the same storage |
 | `O` | ownership | moving an owner into a place inside a heap object | the destination is owned by the moved object |
-| `B` | bounds | indexing with a non-constant index | the index is out of range |
+| `B` | bounds | indexing, except with a literal index below the length of an array | the index is out of range |
 | `T` | isolation | the start of a [task](../concurrency.md#isolation) that is given a value by move or by link; a move of a value that owns heap storage [into `sync` storage](../concurrency.md#lock-blocks) | a link connects the value with storage the task cannot use; a link points into the storage the moved value owns |
 | `S` | assumption | an [`assume`](assume.md) statement whose condition the compiler cannot prove | the condition is false |
 | `N` | reachability | an [`unreachable`](../expr/control-flow.md#unreachable) expression that the compiler cannot prove never reached | the point is reached |

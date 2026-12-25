@@ -1,0 +1,17 @@
+//@ compile-fail: index out of bounds: the length is 100 but the index is 200
+//@ compile-fail: index out of bounds: the length is 4 but the index is 9
+//@ compile-fail: index out of bounds: the length is 2 but the index is 5
+//@ compile-fail: index out of bounds: the length is 100 but the index is 18446744073709551615
+// A literal index beyond the length of an array is an error in every form it is written in: with a type, in the
+// array of a struct, in a nested array, converted.
+struct Samples([u8; 4] values, u64 guard)
+
+u8 main() {
+    mut [u8; 100] tab = [0; 100]
+    tab[200u8] = 9
+    mut s := Samples([1, 2, 3, 4], 7)
+    s.values[9u8] = 1
+    mut [[u8; 2]; 2] nested = [[1, 2], [3, 4]]
+    nested[1u8][5u8] = 3
+    tab[-1i8 as usize] + s.values[0] + nested[0][0]
+}

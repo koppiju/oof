@@ -2,6 +2,7 @@
 //! (`docs/language-reference/src/types/optionals.md`), arrays, growable arrays and slices (`docs/language-reference/src/types/arrays.md`):
 //! allocation, links, dereferences, field access and indexing.
 
+use super::super::consts::truncate;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Intrinsic, Lit};
@@ -512,7 +513,30 @@ impl<'p> Checker<'p> {
         matches!(ex.ty().map(|t| self.kind_of(t)), Some(TyKind::Slice { mutable: true, .. }))
     }
 
-    /// `a[i]` with an index of type `usize`; constant indexes into arrays are bounds-checked here.
+    /// The value of `e` if it is an integer literal, a typed one (`200u8`) or a converted one: every conversion
+    /// (`259 as u16 as u8`, `-1i8 as i16 as usize`) cuts the value to its integer type, as it does when the program
+    /// runs.
+    fn literal_value(&mut self, e: ExprId) -> Option<i128> {
+        match self.ex(e).kind {
+            ExprKind::Lit(Lit::Int(v)) => Some(v as i128),
+            ExprKind::Coerce { kind: Coercion::NumericWiden | Coercion::Unify, expr } => self.literal_value(expr),
+            ExprKind::Cast(inner) => {
+                let v = self.literal_value(inner)?;
+                let TyKind::Int(to) = self.kind_of(self.ety(e)) else { return None };
+                Some(truncate(v, to.bits(), to.is_signed()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The value of the index `e` if it is a literal ([`Self::literal_value`]). A literal that is negative as an
+    /// index (`-1` without a conversion to an unsigned type) is `None`: it is an error as a `usize` already.
+    fn literal_index(&mut self, e: ExprId) -> Option<i128> {
+        self.literal_value(e).filter(|v| *v >= 0)
+    }
+
+    /// `a[i]` with an index of type `usize`; literal indexes into arrays of a known length are bounds-checked here
+    /// (an error). Lowering rechecks them: it omits the run-time check only below the length of the instance.
     /// With a range index, `a[lo..hi]` is a slice ([`Self::check_slice`]), mutable if a mutable slice is expected.
     pub(super) fn check_index(
         &mut self,
@@ -552,15 +576,18 @@ impl<'p> Checker<'p> {
         let bt = self.ety(b);
         let elem = match self.kind_of(bt) {
             TyKind::Array { elem, len } => {
-                if let ExprKind::Lit(Lit::Int(v)) = self.ex(i).kind
+                if let Some(v) = self.literal_index(i)
                     && let ArrayLen::Known(len) = len
-                    && v >= len as u128
+                    && v >= i128::from(len)
                 {
                     let ts = self.ty_str(bt);
                     let d = self
                         .err(index.span, format!("index out of bounds: the length is {} but the index is {}", len, v))
                         .local_label(base.span, format!("this array has type `{ts}`"))
-                        .note(format!("the indexes of an array of length {len} are 0 to {}", len.saturating_sub(1)))
+                        .note(match len {
+                            0 => "an array of length 0 has no elements".to_string(),
+                            _ => format!("the indexes of an array of length {len} are 0 to {}", len - 1),
+                        })
                         .hint("use an index smaller than the length");
                     self.emit(d);
                 }
