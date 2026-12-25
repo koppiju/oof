@@ -4,6 +4,7 @@
 
 - [Commands](commands.md)
   - [`oofc check-fn`](check-fn.md)
+  - [The interpreter](interpreter.md)
 - [Options](options.md)
 - [Diagnostics](diagnostics.md)
 - [Warnings](warnings.md)

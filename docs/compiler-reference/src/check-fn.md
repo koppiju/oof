@@ -1,164 +1,171 @@
 # `oofc check-fn`
 
-*Since 0.2.9 (preview).*
+`oofc check-fn` answers one question about one function: **what can go wrong in it?** It runs the tests of the function,
+lists every place where it may panic, wait or never end, and searches for inputs that make it fail.
 
 ```text
-oofc check-fn <file.oof> <fn> [--json] [--own] [--reaching] [--no-tests] [--budget=<time>] [--allow-effects]
-              [--require-proof] [options]
+oofc check-fn <file.oof> <function> [--json] [--own] [--reaching] [--no-tests] [--budget=<time>]
+              [--allow-effects] [--require-proof] [options]
 ```
 
-`check-fn` answers one question about one function: **what can go wrong in it?** It checks the program like
-`oofc check` (and accepts the options of `oofc build` except `-o`), runs the tests of the function, then lists
-everything in the function and in the functions it calls that may panic, that the compiler assumes or trusts, that
-may not halt, or that waits — each with its place, the chain of calls that reaches it, why the compiler does not
-exclude it and how to change that. For everything that may panic, a **search** tells whether it fails (and for which
-input), cannot fail, or stays open.
-
-`<fn>` is the path of a function or method as the root module writes it, private items included: `mean`,
-`stats::mean`, `Stack::push`. Every overload of the name is checked, and a generic function in each of its
-instances.
-
-## Tests
-
-First the tests of the function run: those whose
-[systems under test](../../language-reference/book/items/functions.html#systems-under-test) (`@test(sut = ..)`)
-cover it — the function itself, its type or its module, as for `oofc test --sut`. With **`--reaching`**, also the
-tests whose systems under test reach the function through calls. They are built and run as `oofc test` does it (the
-test executable is `<file>.test`), one line per test, with the reason of a failure below it:
-
-```text
-tests: 1 ran (`@test(sut = ..)` covers the function)
-  test rounds_up ... FAILED
-    panic: runtime check S0001 in rounds_up failed: the assumed condition `mean(7, 2) == 4` does not hold
-      at stats.oof:28:12
-```
-
-**`--no-tests`** skips them. A test that passes shows behaviour for its inputs; it proves nothing, and nothing
-below depends on it.
-
-## What it lists
-
-The entries come in six groups:
-
-| Group | Entries |
-|---|---|
-| **may panic** | the checks that remain after compiling: integer overflow, division, shifts, bounds, the measures of `decreases`, the [memory checks](../../language-reference/book/hbc/runtime-checks.html) of hybrid borrow checking; `x?!` on a `none`, `!!` on an error, a failed `panic`; allocations (which panic when memory is exhausted) and stack checks; the preconditions the calls must meet (proven by the compiler at every call: listed so that nothing is hidden) |
-| **is assumed** | `assume` statements, postconditions and loop invariants — proven ones, and those written with `assume`, which are checked at run time |
-| **is trusted** | `unsafe` code, calls of foreign functions, calls through function pointers, and the proofs that only the solver gave (`--solver=z3`): they trust z3. (Shared memory declared for foreign code, `@shared`, joins this group with safe FFI; it is not in the language yet.) |
-| **may not halt** | loops and recursions the [termination inference](../../language-reference/book/items/capabilities.html#termination) does not prove, and calls of functions that are not proven to halt |
-| **waits for input** | calls of functions declared `@halts(input)` |
-| **waits for other threads** | contended `lock` blocks, joins of tasks, task starts |
-
-Each entry gives its place (`file:line:col`), its kind (`overflow`, `bounds`, `memory check`, `assume`, `unsafe`,
-…), what happens, and where it can: the **call path** from the checked function (``call path: `run` at
-stats.oof:8:24 → `step` ``), **why** the compiler does not exclude it, and a **hint**.
-
-By default the listing covers the **whole call tree** of the function within the program. Functions of the
-standard library are not entered: a call of one is an entry of its own if the library function may panic or wait.
-With **`--own`**, only the function's own body is listed, and every call is listed by what the callee may do
-(``calls `mean`, which may panic``).
-
-`check-fn` reads what the normal run of the compiler found and removes nothing: only a normal compiler run proves
-code safe and removes its checks. Its hints are changes to the source after which a normal run proves more.
-
-## The search
-
-For every entry that may panic, the search gives a verdict:
-
-| Verdict | Meaning |
-|---|---|
-| `fails for n = 2147483648: panic: integer overflow` | a run of the function with this input panics here |
-| `cannot fail: …` | the compiler proved it (the preconditions of calls), the facts of the conditions or z3 show it, or all inputs the preconditions admit ran without failing here |
-| `open: …` | neither was shown; the reason says why (the function did not run, not every input ran, a resource such as memory decides it) |
-
-Two engines work together:
-
-- **The solver.** The facts of the [conditions](../../language-reference/book/conditions.html) and z3 look at the
-  division, overflow, bounds and measure checks of every function of the call tree — more thoroughly than a build
-  does (every function, with a higher resource limit). A model in which a check of the checked function fails gives
-  an input that runs first.
-- **Runs.** The compiler's MIR interpreter (as in `oofc run --interpret`) calls the function with the inputs its
-  preconditions admit: every one if there are at most 65536 of them, otherwise the boundary values and a seeded
-  sample. A run that panics makes the entry where it panicked fail — an entry in a callee or in a library function
-  is found at the call that reaches it — and its input is shrunk towards the lower bounds, so that it sits next to
-  the boundary between the inputs that fail there and those that do not. If every admitted input ran to its end, the
-  checks no run failed at cannot fail when the function is called.
-
-Only functions whose parameters are integers, `bool` or `char` run, and only pure ones (no output, no locks, no
-global that changes, D213): their runs depend on their inputs alone. **`--allow-effects`** runs a function with side
-effects too (its output is discarded), but its runs prove nothing. The runs take at most **`--budget=<time>`**
-together (default `5s`; it also bounds the cases of each parameterized test).
-
-An entry that cannot fail but whose check remains gets a **suggestion**: what to write so that the normal build
-proves it — the precondition of the hint, an `ensure` instead of an `assume`, a postcondition or a loop invariant.
-`check-fn` never removes the check itself.
-
-With **`--require-proof`**, an entry that stays open makes the exit code 3.
-
-## Example
+Take this program in the file `stats.oof`:
 
 ```oof
-u32 step(u32 a, u32 b) => a + b
+use std.io
 
 u32 mean(u32 total, u32 count) => total / count
 
-u32 run(u32 n) => mean(step(n, n), n)
+u32 mean_of_pair(u32 a, u32 b) => mean(a + b, 2)
+
+@test(sut = mean)
+u0 mean_of_four() {
+    assume mean(12, 4) == 3
+}
+
+u8 main() {
+    io::println(mean_of_pair(1, 3))
+    0
+}
 ```
 
 ```text
-$ oofc check-fn stats.oof run
+2
+```
+
+The function `mean` passes its test, but `check-fn` finds an input with which it fails:
+
+```console
+$ oofc check-fn stats.oof mean
 tests: 1 ran (`@test(sut = ..)` covers the function)
-  test runs_small ... ok
+  test mean_of_four ... ok
 
-check-fn `run` (stats.oof:8): it reaches 2 other functions of the program
-search: 4096 runs of `run` with inputs its preconditions admit; the solver decided 0 checks; 2 fail, 0 cannot fail, 0 open
+check-fn `mean` (stats.oof:3): it reaches no other function of the program
+search: 4097 runs of `mean` with inputs its preconditions admit; the solver decided 1 check; 1 fail, 0 cannot fail, 0 open
 
-may panic (2)
-  stats.oof:4:27: overflow: an integer overflow is not excluded
-    call path: `run` at stats.oof:8:24 → `step`
-    why: nothing in `step` bounds the parameters `a` and `b`: `a + b` may overflow `u32` when they are large
-    hint: add the preconditions `a <= 2147483647` and `b <= 2147483647` to the parameters `a` and `b` of `step` …
-    search: fails for n = 2147483648: panic: integer overflow
-  stats.oof:6:35: division: a division by zero (or an overflow) is not excluded
-    call path: `run` at stats.oof:8:19 → `mean`
+may panic (1)
+  stats.oof:3:35: division: a division by zero (or an overflow) is not excluded
     why: nothing in `mean` excludes 0 for the parameter `count`: `total / count` panics when `count` is 0
     hint: add the precondition `count != 0` to the parameter `count` of `mean` (`u32 count: count != 0`); …
-    search: fails for n = 0: panic: division by zero
+    search: fails for total = 0, count = 0: panic: division by zero
 
 is assumed: nothing
-
-is trusted: nothing
 …
 ```
 
-## JSON
+A *precondition* is a condition that a caller must meet, such as `count != 0`; see
+[conditions](../../language-reference/book/conditions.html).
 
-With **`--json`** the result is one JSON document on standard output:
+The function is named as in the main file, also if it is private: `mean`, `stats::mean`, `Stack::push`. If there are
+several functions with the name, all are checked, and a generic function is checked for each type it is used with.
+
+`check-fn` only reports. The runtime checks of the program stay as they are until you change the source, for example
+as the hint says.
+
+## What it lists
+
+| Group | Contents |
+|---|---|
+| **may panic** | arithmetic that may overflow or divide by zero, indexing, `!!` and `?!`, allocating memory, and the other [runtime checks](../../language-reference/book/hbc/runtime-checks.html); also the preconditions of the functions it calls, even if the compiler has proven them |
+| **is assumed** | `assume` statements, postconditions and loop invariants |
+| **is trusted** | code the compiler does not check: `unsafe` code, C functions, calls through function pointers; also what only the [solver](../../language-reference/book/conditions.html#the-solver) z3 has proven |
+| **may not halt** | loops and recursions for which the compiler cannot prove that they [end](../../language-reference/book/items/capabilities.html#termination-halts-and-diverges) |
+| **waits for input** | calls of functions that wait for input |
+| **waits for other threads** | `lock` blocks, starting and joining threads |
+
+Each entry shows the place, the reason (`why`), and a `hint` how to change the code. The functions that the checked
+function calls are included; the *call path* then says how the place is reached:
+
+```console
+$ oofc check-fn stats.oof mean_of_pair
+…
+  stats.oof:3:35: division: a division by zero (or an overflow) is not excluded
+    call path: `mean_of_pair` at stats.oof:5:35 → `mean`
+…
+```
+
+Functions of the standard library are not entered. A call of one is listed if it may panic or wait.
+
+## The search
+
+For each place that may panic, the search tries to find out whether that can really happen:
+
+| Result | Meaning |
+|---|---|
+| `fails for n = 0: panic: …` | called with this input, the function panics here |
+| `cannot fail: …` | this never happens, for example because every possible input was tried |
+| `open: …` | neither could be shown, for the reason given |
+
+It works in two ways:
+
+- **Proving.** The compiler and the solver z3 examine the arithmetic and the indexing in all functions involved, with
+  more effort than for a build.
+- **Trying.** The [interpreter](interpreter.md) calls the function with inputs that meet its preconditions: with all of
+  them if there are at most 65536, otherwise with values at the limits and a random selection, which is the same in every
+  run. When it finds an input that fails, it looks for the smallest one.
+
+A function can be tried if its parameters are integers, `u1` or `char`, and if it has no side effects, such as printing.
+
+If a place cannot fail but the program checks it anyway, a `suggestion` says what to write so that the compiler can prove
+it. The next build then leaves out the check.
+
+## Options
+
+The [options](options.md) of `oofc check` are accepted as well.
+
+### `--own`
+
+Lists only the function itself. Each function it calls is a single entry: ``calls `mean`, which may panic``.
+
+### `--no-tests`
+
+Does not run the tests.
+
+### `--reaching`
+
+Also runs the tests of other functions that call this one. Without it, only the tests run that name the function, its type
+or its module as their [system under test](../../language-reference/book/items/functions.html#systems-under-test).
+
+### `--budget=<time>` {#budget}
+
+How long the search may try inputs, and how long the cases of each test may take: `--budget=30s`. The default is `5s`.
+
+### `--allow-effects`
+
+Also tries functions with side effects. What they print is not shown. Such runs can find a failure, but never show that
+there is none.
+
+### `--require-proof`
+
+Exits with code 3 if an entry stays `open`. Use this in scripts to insist on a clear answer.
+
+### `--json`
+
+Prints the result as JSON:
 
 ```json
 {
   "tests": {
     "reaching": false,
     "ran": true,
-    "results": [{ "name": "runs_small", "passed": true }]
+    "results": [{ "name": "mean_of_four", "passed": true }]
   },
   "functions": [
     {
-      "function": "run",
-      "location": "stats.oof:8",
-      "call_tree": ["run", "step", "mean"],
-      "search": { "runs": 4096, "every_input": false, "decided": 0 },
+      "function": "mean",
+      "location": "stats.oof:3",
+      "call_tree": ["mean"],
+      "search": { "runs": 4097, "every_input": false, "decided": 1 },
       "entries": [
         {
           "group": "panics",
-          "kind": "overflow",
-          "function": "step",
-          "location": "stats.oof:4:27",
-          "what": "an integer overflow is not excluded",
-          "why": "nothing in `step` bounds the parameters `a` and `b`: …",
-          "hint": "add the preconditions …",
-          "call_path": [{ "function": "run", "location": "stats.oof:8:24" }],
-          "verdict": { "result": "fails", "input": "n = 2147483648", "message": "panic: integer overflow" }
+          "kind": "division",
+          "function": "mean",
+          "location": "stats.oof:3:35",
+          "what": "a division by zero (or an overflow) is not excluded",
+          "why": "nothing in `mean` excludes 0 for the parameter `count`: …",
+          "hint": "add the precondition `count != 0` …",
+          "call_path": [],
+          "verdict": { "result": "fails", "input": "total = 0, count = 0", "message": "panic: division by zero" }
         }
       ]
     }
@@ -166,18 +173,19 @@ With **`--json`** the result is one JSON document on standard output:
 }
 ```
 
-`group` is one of `panics`, `assumptions`, `trusted`, `halting`, `input` and `waits`; `why` and `hint` are left out
-where there is nothing to say. `verdict` is `{"result": "fails", "input": .., "message": ..}`, `{"result": "cannot
-fail", "by": ..}` (`by` is `compiler`, `facts`, `solver` or `every input`, the last with the number of `inputs`) or
-`{"result": "open", "why": ..}`; `suggestion` comes with an entry that cannot fail but whose check remains;
-`search.not_run` says why the function did not run. A test that failed has `"passed": false` and its `failure`, the text `oofc test`
-prints; a parameterized test has a `note` such as `"92 cases, every input"`.
+- `group` is `panics`, `assumptions`, `trusted`, `halting`, `input` or `waits`. `why` and `hint` can be missing.
+- `verdict.result` is `fails`, `cannot fail` or `open`. With `cannot fail`, `by` says how this was shown: `compiler`,
+  `facts`, `solver` or `every input` (then `inputs` is their number). With `open`, `why` gives the reason.
+- `suggestion` is present if an entry cannot fail but is still checked.
+- `search.not_run` says why the function was not tried.
+- A test that failed has `"passed": false` and its output in `failure`. A test with parameters has a `note` with the number
+  of its cases.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | the listing was printed, every test passed and no entry fails |
-| 1 | the program has errors, its tests do not build, a test failed, or an entry fails for an input |
-| 2 | wrong usage, or `<fn>` names no function with a body |
-| 3 | with `--require-proof`: an entry stays open (and nothing failed) |
+| 0 | all tests passed, and nothing was found that fails |
+| 1 | the program has errors, a test failed, or an input was found with which the function fails |
+| 2 | the command line is wrong, or the function does not exist |
+| 3 | with `--require-proof`: an entry stays open |
