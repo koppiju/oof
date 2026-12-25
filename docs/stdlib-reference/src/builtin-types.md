@@ -1,101 +1,160 @@
 # Built-in types
 
-The compiler provides some operations on built-in types directly; they need no import. Beyond them, modules of the
-standard library declare methods, associated functions and constants of the built-in types. The prelude loads these
-modules into every program, so their methods need no import either:
-
-| Type | Module | Examples |
-|---|---|---|
-| integers | [`std.num`](num.md), [`std.bits`](bits.md) | `u32::MAX`, `u32::parse("42")`, `x.try_add(y)`, `x.count_ones()` |
-| `f32`, `f64` | [`std.math`](math.md) | `f64::EPSILON`, `x.sqrt()`, `x.floor()` |
-| `char` | [`std.num`](num.md), [`std.str`](str.md) | `c.digit_value(16)`, `c.is_space()` |
-| slices, arrays, growable arrays | [`std.slice`](slice.md), [`std.mem`](mem.md) | `a.sort()`, `s.index_of(&x)`, `dst.copy_from(src)`, `v.append(items)` |
-| text (`[]char`, `[char]`) | [`std.str`](str.md), [`std.string`](string.md) | `s.trim()`, `s.split(',')`, `parts.join(", ")` |
-
-Type `.` after a value to see what can be done with it.
-
-## Arrays and slices: `[T; N]`, `[]T`, `[]mut T`
-
-| Operation | Result |
-|---|---|
-| `a.len` | the number of elements (`usize`), a field, not a method |
-| `a[i]` | element `i`; bounds-checked unless the compiler proves `i` in range |
-| `a[i..j]`, `a[i..]`, `a[..j]`, `a[..]` | a slice of the elements `i` to `j - 1` (`[]mut T` where a mutable slice is expected) |
-| `x in a`, `x !in a` | whether an element `== x` exists (a linear scan, *since 0.0.7*, see [Membership](../../language-reference/book/expr/operators.html#membership)) |
-| `a == b`, `a != b` | equal lengths and equal elements; arrays, growable arrays and slices compare with each other |
-| `a < b`, `a <= b`, `a > b`, `a >= b` | the lexicographic order; a prefix comes before the longer sequence |
-
-An array or growable array converts implicitly to a slice of its elements (`[]u32 all = a` for an array,
-`[]u32 view = v` for a growable array, the same as `&a` and `&v`; a `[]mut u32` needs `&mut a`). A method of a slice type that the standard library declares applies to
-arrays and growable arrays too: `fixed.contains(" ")` for a `[char; 3]`. See
-[Arrays and slices](../../language-reference/book/types/arrays.html).
-
-## Growable arrays: `[T]`
-
-| Operation | Result |
-|---|---|
-| `new [T]` | an empty growable array |
-| `new [a, b, c]`, `new [e; n]` | a growable array holding the listed elements, or `n` copies of the copy value `e` |
-| `v.push(x)` | appends `x`, which is moved into the array; may relocate the buffer |
-| `v.pop()` | removes the last element and returns it as `?T`: `none` if the array is empty |
-| `v.swap_remove(i)` | removes the element at `i` and returns it as `?T` (`none` if `i` is not below `v.len`); the last element takes its place, so the order of the others changes (*since 0.0.8*) |
-| `v.clear()` | removes and drops all elements, keeping the buffer ([`std.mem`](mem.md), *since 0.0.9*) |
-| `v.len`, `v[i]`, slicing, comparisons | as for arrays |
-| `for x in v`, `for &x in v`, `for &mut x in v` | copies of the elements (copy types) or the elements themselves, consuming `v`; links to the elements ([`for`](../../language-reference/book/expr/control-flow.html#for)) |
-
-Where a growable array `[T]` is expected (a parameter, a declaration with a type, a return value, a field of a
-constructor, ...), an array `[T; N]` and a link `&[T; N]` to an array of copy elements (a string literal) convert to
-a new growable array, and an f-string converts to a new `[char]` (*since 0.0.14*): `m.insert(0, "ada")` for a
-`Map[u32, [char]]`, `[char] label = f"item {n}"`. The conversion allocates. A slice `[]T` and a link to a growable
-array do not convert, since that would copy a sequence of any length without a trace: copy them explicitly with
-`s.to_array()` (`s.copy()` for text). See
-[Conversions](../../language-reference/book/types/conversions.html#growable-arrays).
-
-`v.push`, `v.pop` and `v.swap_remove` need `v` to be a mutable place. Growing the buffer may move its elements, so
-`push` is rejected or checked while links into the array exist
-([address stability](../../language-reference/book/hbc/address-stability.html)). The result of `v.pop()` may be
-dropped by ending the statement with `;` (`v.pop();`); the other results must be used or dropped with `discard`.
-
-## Text
-
-Text is a sequence of bytes: the owned, growable `[char]` and the view `[]char`. A string literal `"abc"` is a link
-to a constant array (`&[char; 3]`) that converts to `[]char` wherever a slice is expected; it is not a `[char]`,
-but converts to a new one where a `[char]` is expected.
-An f-string becomes a new `[char]` where text is expected (`[char] s = f"x = {x}"`) or with `.to_str()`.
-
-## Futures: `Future[T]`
-
-The value of `thread::spawn { .. }`, `thread::spawn f(x)` and `executor.spawn { .. }`
-([concurrency](../../language-reference/book/concurrency.html#spawning-threads), [std.thread](thread.md)); it was
-called `Promise[T]` before D232 (`Promise` is reserved for coroutines). A future is linear: it must be consumed by
-exactly one of
-
-```oof
-pub T  Future::join(Future[T] f)      // waits for the task and returns its value
-pub u0 Future::cancel(Future[T] f)    // requests cancellation, waits for the task to stop, discards the value
-```
-
-called as `f->join()` and `f->cancel()` (the move-call operator, *since 0.0.6*; `Future::join(f)` is the same
-call).
-
-## Example
+What numbers, text and arrays can do without any `use`. Some operations are part of the language, others are methods
+that the standard library declares for the built-in types. Both are called the same way: type `.` after a value to see
+them in the [editor](../../compiler-reference/book/editors.html).
 
 ```oof
 use std.io
 
 u8 main() {
-    mut v := new [10, 20, 30, 40]
-    v.push(50)
-    last := v.pop() else 0
-    moved := v.swap_remove(0) else 0
-    io::println(f"{last} {moved} {v.len} {v[0]}")
-    []i32 view = &v
-    io::println(f"{view[1..] == [20, 30]} {20 in v} {new [1, 2] < new [1, 3]}")
+    mut v := new [10, 20, 30]
+    v.push(40)
+    io::println(v.pop() else 0)
+    io::println(f"{v.len} elements, the first is {v[0]}")
+    io::println(v[1..])
+
+    io::println("  Ada ".trim())
+    io::println(u8::MAX)
     0
 }
 ```
 
 ```text
-50 10 3 40
-true true true
+40
+3 elements, the first is 10
+[20, 30]
+Ada
+255
 ```
+
+| Type | Methods and constants, for example | Described in |
+|---|---|---|
+| integers | `u32::MAX`, `u32::parse("42")`, `x.try_add(y)`, `x.count_ones()` | [std.num](num.md), [std.bits](bits.md) |
+| `f32`, `f64` | `f64::EPSILON`, `x.sqrt()`, `x.floor()` | [std.math](math.md) |
+| `char` | `c.is_digit()`, `c.digit_value(16)` | [std.str](str.md), [std.num](num.md) |
+| arrays, slices, growable arrays | `a.sort()`, `a.contains(&x)`, `a.fill(0)` | [std.slice](slice.md), [std.mem](mem.md) |
+| text | `s.trim()`, `s.split(',')`, `s.to_upper()` | [std.str](str.md), [std.string](string.md) |
+| numbers, `char` and other ordered copy types | `a.max(b)`, `a.clamp(lo, hi)` | [std.cmp](cmp.md) |
+
+This page describes the operations that are part of the language.
+
+## Arrays and slices
+
+An array `[T; N]` has a fixed number of elements. A slice (`[]T`, or `[]mut T` to change the elements) is a view of
+elements that belong to something else. See [arrays and slices](../../language-reference/book/types/arrays.html).
+
+- `a.len` is the number of elements. It is a field, so there are no parentheses.
+- `a[i]` is the element at index `i`, counted from 0. If the compiler cannot prove that the index is in range, the
+  program checks it and panics if it is not.
+- `a[i..j]` is the slice of the elements from `i` up to but not including `j`. Either end can be left out: `a[1..]`,
+  `a[..3]`, `a[..]`.
+- `x in a` and `x !in a` test whether an element equals `x`.
+- `a == b` and `a < b` compare element by element; see [std.cmp](cmp.md#which-types-can-be-compared).
+
+Where a slice is expected, an array and a growable array convert to one: `[]u32 all = a`. For a mutable slice, write
+`&mut a`.
+
+## Growable arrays: `[T]`
+
+A growable array owns its elements and can change its length. `new [T]` is an empty one, `new [1, 2, 3]` has the given
+elements, and `new [0; 100]` contains 100 copies of a value. It can do everything arrays can, and in addition what
+follows. More methods, such as `append` and `clear`, are in [std.mem](mem.md#growable-arrays).
+
+### `push` {#push}
+
+```oof,item
+u0 mut.push(T x)
+```
+
+Adds `x` at the end. When there is no room left, the elements move to a larger block of memory, so there must be no link
+to an element at that time; the compiler proves this or adds a check
+([address stability](../../language-reference/book/hbc/address-stability.html)). Panics if no memory is left;
+[`try_push`](mem.md#try_push) returns an error instead.
+
+### `pop` {#pop}
+
+```oof,item
+?T mut.pop()
+```
+
+Removes the last element and returns it, or `none` if the array is empty. If you don't need the element, end the call
+with a semicolon: `v.pop();`.
+
+### `swap_remove` {#swap_remove}
+
+```oof,item
+?T mut.swap_remove(usize i)
+```
+
+Removes the element at index `i` and returns it, or `none` if there is no such element. The last element takes its place,
+so the order changes, but no other element has to move.
+
+## Converting to a growable array
+
+Where a growable array is expected, an array and a string literal convert to a new one, and an f-string converts to a new
+`[char]`:
+
+```oof
+use std.io
+
+u8 main() {
+    [char] name = "Ada"
+    [char] label = f"user {name}"
+    [u32] numbers = [1, 2, 3]
+    io::println(f"{label} {numbers.len}")
+    0
+}
+```
+
+```text
+user Ada 3
+```
+
+A slice does not convert by itself, because copying it could take long without anyone noticing. Copy it with
+[`s.to_array()`](mem.md#to_array), or `s.copy()` for text. See
+[conversions](../../language-reference/book/types/conversions.html#growable-arrays).
+
+## Text
+
+Text is a sequence of `char`, and a `char` is one byte. There are two types: `[char]` is text that belongs to its variable
+and can grow, and `[]char` is a view of text stored elsewhere. A string literal such as `"abc"` converts to either. An
+[f-string](../../language-reference/book/expr/format.html) such as `f"x = {x}"` creates new text.
+
+## Futures: `Future[T]`
+
+The result of starting a task with `thread::spawn { .. }` or on a [pool](thread.md#Pool): a value of type `T` that will be
+there when the task has ended. A future is a [linear type](../../language-reference/book/ownership/lifecycle.html): the
+compiler requires that each one is joined or cancelled, so no task is forgotten.
+
+```oof
+use std.io
+use std.thread
+
+u8 main() {
+    f := thread::spawn { 6 * 7 }
+    io::println(f->join())
+    0
+}
+```
+
+```text
+42
+```
+
+### `join` {#future-join}
+
+```oof,item
+pub T join(Future[T] f)
+```
+
+Waits until the task has ended and returns its value: `f->join()`.
+
+### `cancel` {#future-cancel}
+
+```oof,item
+pub u0 cancel(Future[T] f)
+```
+
+Asks the task to stop, waits until it has ended and throws its value away: `f->cancel()`. The task finds out with
+[`thread::cancelled()`](thread.md#cancelled).

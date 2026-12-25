@@ -1,215 +1,492 @@
 # std.collections
 
-Containers that own their elements: `Map[K, V]` (a hash table), `Set[T]`, `Deque[T]` (a double-ended queue) and
-`Heap[T]` (a priority queue).
-
-```oof
-use std.collections::{ Map, Set, Deque, Heap }
-```
-
-Elements are moved in by `insert` and `push` and moved out by `remove` and `pop`. The functions that return an
-element without removing it either return a link into the container (`get`, `key_at`, `value_at`, `peek`) or a copy
-(`get_copy`, `front_copy`, `peek_copy`, ...), which needs a copy type. A link into a container keeps it from
-being changed: the compiler rejects a program that inserts into a map while a link returned by `get` is still used.
-None of the functions fails or panics; growing allocates, and running out of memory ends the program like every
-allocation.
-
-Keys and set elements are compared with `==` (the [`Eq`](cmp.md) trait) and hashed with [`Hash`](hash.md). The
-numbers, `char`, `u1`, text (`[char]`, `[]char`) and bytes (`[u8]`, `[]u8`) can be keys; `@impl(Hash, Eq)` makes a
-struct or enum a key. Text and bytes implement `Eq` like every sequence of `Eq` elements ([std.cmp](cmp.md)).
-
-An array literal initializes a collection where one is expected (a *collection literal*, D200): `Set[u8] s = [1, 2]`,
-`Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. Every collection declares an implicit constructor taking a
-growable array of its elements (`@implicit pub Self init([T] elements)`, D224), which the literal converts by: its
-elements are moved into a new growable array, so the literal allocates. A collecting `for` expression converts the
-same way (`Set[u32] squares = for x in xs { x * x }`), and so does a growable array value (`Set[u8] s = bytes`);
-`Set[u8](a)` converts other values explicitly. A local variable may leave out the type arguments when its
-initializer gives them: `Set s = [1, 2]`. A map literal that gives the same constant key
-twice gets the warning `duplicate_key`.
-
-The hash function is FNV-1a: fast, but not suitable for keys chosen by an attacker who wants to make the table slow.
-
-Every collection works with `for` loops through the iterator traits of the prelude (D225, see
-[prelude](prelude.md#iterators)): `for x in &c` links to the elements (`Iterable`), `for x in &mut c` links to them
-mutably (`IterableMut`, not for sets and heaps, whose elements must not change in place), and `for x in c` consumes
-the collection (`IntoIterator`):
-
-| Collection | `for x in &c` | `for x in &mut c` | `for x in c` |
-|---|---|---|---|
-| `Map[K, V]` | `(&K, &V)`, in the order of the entries | `(&K, &mut V)` | `(K, V)`, in the order of the entries |
-| `Set[T]` | `&T`, in the order of insertion | — | `T`, in the order of insertion |
-| `Deque[T]` | `&T`, front to back | `&mut T`, front to back | `T`, front to back |
-| `Heap[T]` | `&T`, in no particular order | — | `T`, largest first (as `pop`) |
-
-The iterator types (`MapIter`, `MapIterMut`, `MapDrain`, `SetIter`, `SetDrain`, `DequeIter`, `DequeIterMut`,
-`DequeDrain`, `HeapIter`, `HeapDrain`) are public, so that an iterator can be stored or advanced by hand
-(`mut it := m.iter()`, `it.next()`). An iterator of links holds a link to its collection: changing the collection
-while one of its links is still used is checked like every link into it (a relocation or lifetime check in the
-report; a loop that only reads needs none). A collecting loop converts into another collection where one is
-expected: `Set[[char]] names = for (name, _) in &ages { name.copy() }`.
-
-## `Map[K, V]`
-
-```oof
-pub struct Map[K, V]([Entry[K, V]] entries, [u32] index)
-```
-
-A map from keys to values. The entries are kept densely in the order of insertion, until a removal moves the last
-entry into the gap; an open-addressing index over them is at most half full. The methods need `K: Hash + Eq`.
-
-| Method | Description |
-|---|---|
-| `pub Self init()` | An empty map: `Map[[char], u32]()`. |
-| `@implicit pub Self init([(K, V)] entries)` | The map with the entries `entries`; a list literal converts implicitly: `Map[u32, [char]] m = [(0, "ju"), (1, "joseph")]`. A later entry with the same key replaces an earlier one, as `insert` does. |
-| `pub usize .len()` | The number of entries. |
-| `pub u1 .is_empty()` | Whether the map has no entries. |
-| `pub u1 .contains(&K key)` | Whether the map has an entry for `key`. Pure where the key type's `Hash` and `Eq` are: the precondition of `m[&k]` calls it. |
-| `pub ?V mut.insert(K key, V value)` | Sets the value of `key` to `value` (both moved in) and returns the value it had, or `none` for a new key. The result must be used or dropped with `discard`. |
-| `pub ?V mut.remove(&K key)` | Removes the entry of `key` and returns its value, `none` if there was none. The last entry moves into the gap. |
-| `pub ?&V .get(&K key)` | A link to the value of `key`, or `none`. The map cannot be changed while the link is used. |
-| `pub ?&K .key_at(usize i)` | The key of the entry at position `i` (`0..len()`, in the order of the entries), `none` past the end. With `value_at`, a way to visit every entry. |
-| `pub ?&V .value_at(usize i)` | The value of the entry at position `i`, `none` past the end. |
-| `pub u0 mut.clear()` | Removes every entry, destroying keys and values. |
-| `pub ?V .get_copy(&K key)` | A copy of the value of `key`, or `none`. Needs `V: Copy`. |
-| `pub [V] .values()` | Copies of the values, in the order of the entries. Needs `V: Copy`. |
-| `pub [K] .keys()` | Copies of the keys, in the order of the entries. Needs `K: Copy`. |
-| `&V .index(&K key: this.contains(key))` | `m[&k]` (`Index[&K, V]`): the value of `key`. The precondition is proven where the caller tested `m.contains(&k)`, and otherwise checked at the call and reported (*since 0.2.10, preview*, D-2026-12-22l): a panic there if the map has no entry for `key` (`get` returns `none` instead). For a key type whose `Hash` or `Eq` has side effects, `contains` is not pure and `m[&k]` has no precondition: no check at the call, a panic inside if the entry is missing. |
-| `&mut V mut.index_mut(&K key: this.contains(key))` | `m[&k] = v`, `m[&k] += 1`, `m[&k].push(x)` (`IndexMut[&K, V]`): changes the value of an existing entry, with the precondition of `index` (`insert` adds entries). |
-| `MapIter[K, V] .iter()` | An iterator over the entries `(&K, &V)` (`Iterable`): `for (k, v) in &m`. |
-| `MapIterMut[K, V] mut.iter_mut()` | An iterator over the entries with mutable values `(&K, &mut V)` (`IterableMut`): `for (k, v) in &mut m`. |
-| `MapDrain[K, V] into_iter(Self m)` | Consumes the map: an iterator over the entries `(K, V)` (`IntoIterator`): `for (k, v) in m`. |
-
-## `Set[T]`
-
-```oof
-pub struct Set[T](Map[T, u1] map)
-```
-
-A set of values: a `Map` without values. The methods need `T: Hash + Eq`.
-
-| Method | Description |
-|---|---|
-| `pub Self init()` | An empty set: `Set[u32]()`. |
-| `@implicit pub Self init([T] elements)` | The set with the elements `elements`; a list literal converts implicitly: `Set[u8] s = [1, 2, 3]`. Repeated elements are kept once. |
-| `pub usize .len()` | The number of elements. |
-| `pub u1 .is_empty()` | Whether the set has no elements. |
-| `pub u1 .contains(&T x)` | Whether `x` is an element. |
-| `pub u1 mut.insert(T x)` | Adds `x` and returns whether it was new; if not, the set keeps its element and `x` is destroyed. |
-| `pub u1 mut.remove(&T x)` | Removes `x` and returns whether it was an element. |
-| `pub u0 mut.clear()` | Removes every element. |
-| `pub [T] .elements()` | Copies of the elements, in the order of insertion (until a removal moves the last one into the gap). Needs `T: Copy`. |
-| `SetIter[T] .iter()` | An iterator over links to the elements (`Iterable`): `for x in &s`. |
-| `SetDrain[T] into_iter(Self s)` | Consumes the set: an iterator over the elements (`IntoIterator`): `for x in s`. |
-
-## `Deque[T]`
-
-```oof
-pub struct Deque[T]([T] front, [T] back)
-```
-
-A double-ended queue of two stacks: `front` holds the first elements in reverse order, `back` the others in order.
-An end that runs empty takes half of the elements of the other, so adding and removing at both ends takes constant
-time (amortized), and every element is an element of a growable array that an iterator can link to.
-
-| Method | Description |
-|---|---|
-| `pub Self init()` | An empty queue: `Deque[i32]()`. |
-| `@implicit pub Self init([T] elements)` | The queue with the elements `elements`, the first in front; a list literal converts implicitly: `Deque[u8] q = [1, 2]`. |
-| `@pure pub usize .len()` | The number of elements. Conditions can call it (the precondition of `q[i]`). |
-| `pub u1 .is_empty()` | Whether the queue has no elements. |
-| `pub u0 mut.push_back(T x)` | Adds `x` at the back. |
-| `pub u0 mut.push_front(T x)` | Adds `x` at the front. |
-| `pub ?T mut.pop_front()` | Removes the front element and returns it; `none` if the queue is empty. |
-| `pub ?T mut.pop_back()` | Removes the back element and returns it; `none` if the queue is empty. |
-| `pub u0 mut.clear()` | Removes every element. |
-| `pub ?T .get_copy(usize i)` | A copy of the element at position `i` from the front, `none` if `i` is not below `len()`. Needs `T: Copy`. |
-| `pub ?T .front_copy()` | A copy of the front element, `none` if the queue is empty. Needs `T: Copy`. |
-| `pub ?T .back_copy()` | A copy of the back element, `none` if the queue is empty. Needs `T: Copy`. |
-| `&T .index(usize i: i < this.len())` | `q[i]` (`Index[usize, T]`): the element at position `i` from the front. Like an index into an array, the precondition is proven where the caller shows it (`for i in 0..q.len()`), and otherwise checked at the call and reported (*since 0.2.10, preview*, D-2026-12-22l): a panic there if `i` is not below `len()`. |
-| `&mut T mut.index_mut(usize i: i < this.len())` | `q[i] = x` (`IndexMut[usize, T]`): changes the element at position `i` from the front, with the precondition of `index`. A loop that changes `q[i]` keeps the check: the call through `&mut q` may change the length, as far as the caller knows. |
-| `DequeIter[T] .iter()` | An iterator over links to the elements, front to back (`Iterable`): `for x in &q`. |
-| `DequeIterMut[T] mut.iter_mut()` | An iterator over mutable links to the elements, front to back (`IterableMut`): `for x in &mut q`. |
-| `DequeDrain[T] into_iter(Self q)` | Consumes the queue: an iterator over the elements, front to back (`IntoIterator`): `for x in q`. |
-
-## `Heap[T]`
-
-```oof
-pub struct Heap[T]([T] items)
-```
-
-A priority queue: a binary heap in a growable array, `pop` removes the largest element by `Ord`. The methods need
-`T: Ord`.
-
-| Method | Description |
-|---|---|
-| `pub Self init()` | An empty heap: `Heap[u32]()`. |
-| `@implicit pub Self init([T] elements)` | The heap with the elements `elements`; a list literal converts implicitly: `Heap[u8] h = [3, 1, 2]`. |
-| `pub usize .len()` | The number of elements. |
-| `pub u1 .is_empty()` | Whether the heap has no elements. |
-| `pub u0 mut.push(T x)` | Adds `x`. |
-| `pub ?T mut.pop()` | Removes the largest element and returns it; `none` if the heap is empty. Of equal elements, any may come first. |
-| `pub ?&T .peek()` | A link to the largest element, `none` if the heap is empty. |
-| `pub ?T .peek_copy()` | A copy of the largest element, `none` if the heap is empty. Needs `T: Copy`. |
-| `HeapIter[T] .iter()` | An iterator over links to the elements in the order of the array, not sorted (`Iterable`): `for x in &h`. |
-| `HeapDrain[T] into_iter(Self h)` | Consumes the heap: an iterator over the elements, largest first (`IntoIterator`): `for x in h`. |
-
-## Formatting
-
-Every collection implements `Fmt` when its elements do (*since 0.0.9*), so `io::println(m)` and `f"{m}"` work:
-
-| Collection | Written as |
-|---|---|
-| `Map[K: Fmt, V: Fmt]` | `{k: v, ..}` in iteration order, `{}` when empty |
-| `Set[T: Fmt]` | `{a, ..}` in iteration order, `{}` when empty |
-| `Deque[T: Fmt]` | `[a, ..]`, front first |
-| `Heap[T: Fmt]` | `[a, ..]` in the order of the array: the largest element first, the others not sorted |
-
-```oof
-Map m := for i in 0 .. 3usize { (i, f"v{i}") }
-io::println(m)                                   // {0: v0, 1: v1, 2: v2}
-```
-
-## Example
+Containers for many values: `Map` finds a value by its key, `Set` knows which values it contains, `Deque` is a queue with
+two ends, and `Heap` always returns its largest element first.
 
 ```oof
 use std.io
-use std.collections::{ Map, Set, Deque, Heap }
+use std.collections::{ Map, Set }
 
 u8 main() {
-    mut Map[[char], u32] ages = [("ada", 36), ("alan", 41)]      // a collection literal
-    old := ages.insert("ada", 37)                                // the key converts to a new `[char]`
-    [char] key = "ada"
-    io::println(f"{ages.get_copy(&key) else 0} (was {old else 0}), {ages.len()} entries")
-    for (k, v) in &ages { io::println(f"  {k}: {v}") }
-    mut seen := Set[u32]()
-    for x in [3u32, 1, 3, 2, 1] {
-        if !seen.insert(x) { io::println(f"duplicate {x}") }
-    }
-    io::println(f"{seen.len()} distinct")
-    mut Deque[i32] queue = [2, 3]
-    queue.push_front(1)
-    io::println(f"front {queue.front_copy() else 0}, back {queue.back_copy() else 0}")
-    while some(x) = queue.pop_front() { io::print(f"{x} ") }
-    io::println("")
-    mut Heap[u32] heap = [5, 1, 8, 3]
-    while some(x) = heap.pop() { io::print(f"{x} ") }
-    io::println("")
+    mut Map[[char], u32] ages = [("ada", 36), ("alan", 41)]
+    discard ages.insert("grace", 45)
+    [char] name = "ada"
+    io::println(ages.get_copy(&name) else 0)
+    for (k, v) in &ages { io::println(f"{k} is {v}") }
+
+    Set[u32] seen = [3, 1, 3, 2]
+    io::println(seen.len())
     0
 }
 ```
 
 ```text
-37 (was 36), 2 entries
-  ada: 37
-  alan: 41
-duplicate 3
-duplicate 1
-3 distinct
-front 1, back 3
-1 2 3 
-8 5 3 1 
+36
+ada is 36
+alan is 41
+grace is 45
+3
 ```
 
-## Planned
+For a simple list of values, use a [growable array](builtin-types.md#growable-arrays-t).
 
-A sorted map (`BTreeMap`) and fixed-capacity containers backed by arrays (`std.collections.fixed`).
+## What all collections have in common
+
+**Creating one.** `Set[u32]()` is an empty set. Where a collection is expected, a list creates one with these elements:
+`Set[u32] s = [1, 2]`, or `Map[u32, [char]] m = [(0, "a"), (1, "b")]` for a map. The list can also be a growable array
+or a collecting `for`: `Set[u32] squares = for x in xs { x * x }`.
+
+**Ownership.** Elements are moved into the collection and belong to it. `remove` and `pop` move them out again. Methods
+such as `get` and `peek` return a *link* to an element; while the link is used, the collection cannot be changed.
+Methods whose name ends in `_copy` return a copy instead and need a
+[copy type](../../language-reference/book/ownership/copy-move.html).
+
+**Failure.** The methods don't fail and don't panic; if there is nothing to return, the result is `none`. Only `m[&k]`
+and `q[i]` panic if the element does not exist.
+
+**Loops.** Every collection can be used in a `for` loop:
+
+- `for x in &c` visits links to the elements,
+- `for x in &mut c` visits mutable links, so that the loop can change the elements (`Map` and `Deque` only),
+- `for x in c` uses the collection up and moves the elements out one by one.
+
+The elements of a map are pairs: `for (k, v) in &m`.
+
+**Printing.** If the elements can be printed, so can the collection: `{ada: 36, alan: 41}` for a map, `{3, 1, 2}` for a
+set, `[1, 2]` for a deque and a heap.
+
+## Map
+
+A map stores values under keys. Each key exists at most once. Numbers, `char`, `u1`, text and bytes can be keys. A type of
+your own can too if it implements [`Hash`](hash.md#Hash) and [`Eq`](cmp.md#Eq), which `@impl(Hash, Eq)` does.
+
+### `Map` {#Map}
+
+```oof,item
+pub struct Map[K, V]
+```
+
+A hash table. The entries stay in the order in which they were inserted, until one is removed: then the last entry takes
+its place.
+
+### `Map()` {#map-init}
+
+```oof,item
+pub Self init()
+@implicit pub Self init([(K, V)] entries)
+```
+
+An empty map, or one with the given entries. If a key appears more than once, the last value counts.
+
+### `insert` {#map-insert}
+
+```oof,item
+pub ?V mut.insert(K key, V value)
+```
+
+Stores `value` under `key` and returns the value that was there before, or `none` if the key is new. Write
+`discard m.insert(k, v)` if you don't need the result.
+
+### `get` {#map-get}
+
+```oof,item
+pub ?&V .get(&K key)
+```
+
+A link to the value of `key`, or `none`:
+
+```oof
+use std.io
+use std.collections::{ Map }
+
+u8 main() {
+    Map[u32, [char]] names = [(1, "ada"), (2, "alan")]
+    if some(name) = names.get(&2) { io::println(name) }
+    io::println(names.get(&3) == none)
+    0
+}
+```
+
+```text
+alan
+true
+```
+
+### `get_copy` {#map-get_copy}
+
+```oof,item
+pub ?V .get_copy(&K key)
+```
+
+A copy of the value of `key`, or `none`. The values must be of a copy type.
+
+### `contains` {#map-contains}
+
+```oof,item
+pub u1 .contains(&K key)
+```
+
+Whether there is an entry for `key`.
+
+### `m[&k]` {#map-index}
+
+```oof,item
+&V .index(&K key: this.contains(key))
+&mut V mut.index_mut(&K key: this.contains(key))
+```
+
+The value of an existing key, to read or to change: `m[&k]`, `m[&k] = v`, `m[&k] += 1`. The key must exist; use `insert` to
+add one and `get` if you are not sure. The compiler proves that it exists, for example after `if m.contains(&k)`, or
+checks it when the program runs, and the program panics if it does not.
+
+### `remove` {#map-remove}
+
+```oof,item
+pub ?V mut.remove(&K key)
+```
+
+Removes the entry of `key` and returns its value, or `none` if there was no entry.
+
+### `clear` {#map-clear}
+
+```oof,item
+pub u0 mut.clear()
+```
+
+Removes and destroys all entries.
+
+### `len`, `is_empty` {#map-len}
+
+```oof,item
+pub usize .len()
+pub u1 .is_empty()
+```
+
+The number of entries, and whether there are none.
+
+### `keys`, `values` {#map-keys}
+
+```oof,item
+pub [K] .keys()
+pub [V] .values()
+```
+
+Copies of all keys, and copies of all values, in the order of the entries. They must be of a copy type.
+
+### `key_at`, `value_at` {#map-key_at}
+
+```oof,item
+pub ?&K .key_at(usize i)
+pub ?&V .value_at(usize i)
+```
+
+Links to the key and the value of the entry at position `i`, or `none` if `i` is not smaller than `len()`.
+
+## Set
+
+A set contains each value at most once. The elements must implement [`Hash`](hash.md#Hash) and [`Eq`](cmp.md#Eq), like the
+keys of a map.
+
+### `Set` {#Set}
+
+```oof,item
+pub struct Set[T]
+```
+
+A hash table without values. The order of the elements is that of the entries of a map.
+
+### `Set()` {#set-init}
+
+```oof,item
+pub Self init()
+@implicit pub Self init([T] elements)
+```
+
+An empty set, or one with the given elements.
+
+### `insert` {#set-insert}
+
+```oof,item
+pub u1 mut.insert(T x)
+```
+
+Adds `x` and returns whether it is new. If the set contains an equal element already, it keeps that one, and `x` is
+destroyed.
+
+```oof
+use std.io
+use std.collections::{ Set }
+
+u8 main() {
+    mut seen := Set[u32]()
+    for x in [3u32, 1, 3] {
+        if !seen.insert(x) { io::println(f"{x} appears twice") }
+    }
+    0
+}
+```
+
+```text
+3 appears twice
+```
+
+### `contains` {#set-contains}
+
+```oof,item
+pub u1 .contains(&T x)
+```
+
+Whether `x` is an element.
+
+### `remove` {#set-remove}
+
+```oof,item
+pub u1 mut.remove(&T x)
+```
+
+Removes `x` and returns whether it was an element.
+
+### `clear` {#set-clear}
+
+```oof,item
+pub u0 mut.clear()
+```
+
+Removes all elements.
+
+### `len`, `is_empty` {#set-len}
+
+```oof,item
+pub usize .len()
+pub u1 .is_empty()
+```
+
+The number of elements, and whether there are none.
+
+### `elements` {#set-elements}
+
+```oof,item
+pub [T] .elements()
+```
+
+Copies of all elements. They must be of a copy type.
+
+## Deque
+
+A queue to which elements can be added, and from which they can be removed, at both ends. Both take constant time on
+average, however long the queue is.
+
+```oof
+use std.io
+use std.collections::{ Deque }
+
+u8 main() {
+    mut Deque[i32] queue = [2, 3]
+    queue.push_front(1)
+    queue.push_back(4)
+    while some(x) = queue.pop_front() { io::println(x) }
+    0
+}
+```
+
+```text
+1
+2
+3
+4
+```
+
+### `Deque` {#Deque}
+
+```oof,item
+pub struct Deque[T]
+```
+
+A queue with two ends, *front* and *back*.
+
+### `Deque()` {#deque-init}
+
+```oof,item
+pub Self init()
+@implicit pub Self init([T] elements)
+```
+
+An empty queue, or one with the given elements, the first one at the front.
+
+### `push_front`, `push_back` {#deque-push_front}
+
+```oof,item
+pub u0 mut.push_front(T x)
+pub u0 mut.push_back(T x)
+```
+
+Adds an element at the front or at the back.
+
+### `pop_front`, `pop_back` {#deque-pop_front}
+
+```oof,item
+pub ?T mut.pop_front()
+pub ?T mut.pop_back()
+```
+
+Removes the element at the front or at the back and returns it, or `none` if the queue is empty.
+
+### `q[i]` {#deque-index}
+
+```oof,item
+&T .index(usize i: i < this.len())
+&mut T mut.index_mut(usize i: i < this.len())
+```
+
+The element at position `i` from the front, to read or to change: `q[0]`, `q[i] = x`. As for an array, `i` must be smaller
+than `len()`. The compiler proves that, for example in `for i in 0..q.len()`, or checks it when the program runs, and the
+program panics if it is not.
+
+### `get_copy` {#deque-get_copy}
+
+```oof,item
+pub ?T .get_copy(usize i)
+```
+
+A copy of the element at position `i`, or `none` if there is no such position. Needs a copy type.
+
+### `front_copy`, `back_copy` {#deque-front_copy}
+
+```oof,item
+pub ?T .front_copy()
+pub ?T .back_copy()
+```
+
+A copy of the element at the front or at the back, or `none` if the queue is empty. Needs a copy type.
+
+### `clear` {#deque-clear}
+
+```oof,item
+pub u0 mut.clear()
+```
+
+Removes all elements.
+
+### `len`, `is_empty` {#deque-len}
+
+```oof,item
+@pure pub usize .len()
+pub u1 .is_empty()
+```
+
+The number of elements, and whether there are none.
+
+## Heap
+
+A heap returns its elements ordered by size, the largest first, no matter in which order they were added. Use it as a
+queue in which the most important element comes next. The elements must implement [`Ord`](cmp.md#Ord).
+
+```oof
+use std.io
+use std.collections::{ Heap }
+
+u8 main() {
+    mut Heap[u32] heap = [5, 1, 8]
+    heap.push(6)
+    while some(x) = heap.pop() { io::println(x) }
+    0
+}
+```
+
+```text
+8
+6
+5
+1
+```
+
+### `Heap` {#Heap}
+
+```oof,item
+pub struct Heap[T]
+```
+
+A priority queue.
+
+### `Heap()` {#heap-init}
+
+```oof,item
+pub Self init()
+@implicit pub Self init([T] elements)
+```
+
+An empty heap, or one with the given elements.
+
+### `push` {#heap-push}
+
+```oof,item
+pub u0 mut.push(T x)
+```
+
+Adds an element.
+
+### `pop` {#heap-pop}
+
+```oof,item
+pub ?T mut.pop()
+```
+
+Removes the largest element and returns it, or `none` if the heap is empty. Elements that are equal come in any order.
+
+### `peek`, `peek_copy` {#heap-peek}
+
+```oof,item
+pub ?&T .peek()
+pub ?T .peek_copy()
+```
+
+The largest element without removing it, as a link or as a copy, or `none` if the heap is empty.
+
+### `len`, `is_empty` {#heap-len}
+
+```oof,item
+pub usize .len()
+pub u1 .is_empty()
+```
+
+The number of elements, and whether there are none.
+
+A `for` loop over `&heap` visits the elements in no particular order; one over `heap` visits them from the largest to
+the smallest.
+
+## Iterators
+
+The types behind the `for` loops. You need their names only to store an iterator, for example in a struct. To step
+through a collection by hand, call `mut it := m.iter()` and then `it.next()`. See
+[`Iterator`](prelude.md#Iterator).
+
+### `MapIter`, `SetIter`, `DequeIter`, `HeapIter` {#MapIter}
+
+```oof,item
+pub struct MapIter[K, V]
+pub struct SetIter[T]
+pub struct DequeIter[T]
+pub struct HeapIter[T]
+```
+
+Returned by `iter()`, for `for x in &c`: visit links to the elements.
+
+### `MapIterMut`, `DequeIterMut` {#MapIterMut}
+
+```oof,item
+pub struct MapIterMut[K, V]
+pub struct DequeIterMut[T]
+```
+
+Returned by `iter_mut()`, for `for x in &mut c`: visit mutable links to the elements.
+
+### `MapDrain`, `SetDrain`, `DequeDrain`, `HeapDrain` {#MapDrain}
+
+```oof,item
+pub struct MapDrain[K, V]
+pub struct SetDrain[T]
+pub struct DequeDrain[T]
+pub struct HeapDrain[T]
+```
+
+Returned by `c->into_iter()`, for `for x in c`: own the elements and move them out.
