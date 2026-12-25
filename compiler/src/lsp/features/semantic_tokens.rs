@@ -5,7 +5,7 @@
 //!
 //! Only the control-flow keywords (and `unsafe`, D126, and `discard`, 0.0.7) are sent as `keyword` (which VS Code colours like
 //! `keyword.control`); the others have token types of their own (declaring, modifying and constant keywords, the
-//! modifier `pub`), which the VS Code extension maps to the TextMate scopes its grammar gives
+//! variants `none` and `some`, the modifier `pub`), which the VS Code extension maps to the TextMate scopes its grammar gives
 //! them, so both colour a word alike. `as` and the contextual `own` of `#own T` are modifying keywords like `mut` (0.0.7). The
 //! keywords that are operators (`new`, `typeof`, `sizeof`), `this`, `Self` and the reserved words
 //! are left to the grammar. Keywords in the holes of f-strings are classified too.
@@ -53,11 +53,13 @@ enum TokenType {
     VisibilityModifier,
     /// `override`
     OverrideModifier,
-    /// `true`, `false`, `none`, `some`
+    /// `true`, `false`
     ConstantKeyword,
+    /// `none`, `some`: the variants of an optional
+    VariantKeyword,
 }
 
-const TOKEN_TYPES: [SemanticTokenType; 19] = [
+const TOKEN_TYPES: [SemanticTokenType; 20] = [
     SemanticTokenType::NAMESPACE,
     SemanticTokenType::TYPE,
     SemanticTokenType::STRUCT,
@@ -78,6 +80,7 @@ const TOKEN_TYPES: [SemanticTokenType; 19] = [
     SemanticTokenType::new("visibilityModifier"),
     SemanticTokenType::new("overrideModifier"),
     SemanticTokenType::new("constantKeyword"),
+    SemanticTokenType::new("variantKeyword"),
 ];
 
 /// The modifiers of the legend, as bits.
@@ -287,7 +290,8 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
         K::Mut | K::As => TokenType::ModifierKeyword,
         K::Override => TokenType::OverrideModifier,
         K::Pub => TokenType::VisibilityModifier,
-        K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,
+        K::True | K::False => TokenType::ConstantKeyword,
+        K::None | K::Some => TokenType::VariantKeyword,
         K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Class | K::Static => {
             return None;
         }

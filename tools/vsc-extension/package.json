@@ -58,7 +58,8 @@
       { "id": "modifierKeyword", "superType": "keyword", "description": "A modifier: `mut`, `as`, `own` (of `#own T`)." },
       { "id": "visibilityModifier", "superType": "modifier", "description": "The modifier `pub`." },
       { "id": "overrideModifier", "superType": "modifierKeyword", "description": "The modifier `override`." },
-      { "id": "constantKeyword", "superType": "keyword", "description": "A keyword that denotes a value: `true`, `false`, `none`, `some`." },
+      { "id": "constantKeyword", "superType": "keyword", "description": "A keyword that denotes a value: `true`, `false`." },
+      { "id": "variantKeyword", "superType": "keyword", "description": "A keyword that is a variant of an optional: `none`, `some`." },
       { "id": "attribute", "superType": "decorator", "description": "An attribute with its arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)`." }
     ],
     "semanticTokenScopes": [{
@@ -69,6 +70,7 @@
         "visibilityModifier": ["variable.other.enummember.oof"],
         "overrideModifier": ["storage.modifier.override.oof", "storage.modifier.oof"],
         "constantKeyword": ["constant.language.oof"],
+        "variantKeyword": ["constant.language.none.oof"],
         "attribute": ["entity.other.attribute-name.oof"]
       }
     }],

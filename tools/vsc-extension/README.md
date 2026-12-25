@@ -82,7 +82,8 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 | `struct` `enum` `trait` `impl` `extern` `fn` | `storage.type.*` | `declarationKeyword` | dark blue `#569CD6` |
 | `mut` `sync` `as` `own` (of `#own T`) | `storage.modifier.*` | `modifierKeyword` (`sync`: grammar only) | dark blue `#569CD6` |
 | `override` | `storage.modifier.override.oof` | `overrideModifier` | dark blue `#569CD6` |
-| `true` `false` `none` `some` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
+| `true` `false` | `constant.language.*` | `constantKeyword` | dark blue `#569CD6` |
+| `none` `some` | `constant.language.*` | `variantKeyword` | dark blue `#569CD6` |
 | `pub` | `storage.modifier.* variable.other.enummember.oof` | `visibilityModifier` | light blue `#4FC1FF` (like variants) |
 | `Result` `Fallible` `FromError`, `Ok(..)` `Err(..)` (the prelude's error handling) | `support.type.result.oof`, `support.constant.result.oof` | none (grammar only; the server classifies them as types and variants) | as the theme colours these scopes |
 | `new` `typeof` `sizeof`, `this`, `Self` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self` | none (grammar only) | as the theme colours these scopes |

@@ -1648,7 +1648,7 @@ fn semantic_tokens_of_override() {
 fn semantic_tokens_tell_types_from_values() {
     let main = uri(&workspace("semantic_tokens").join("main.oof"));
     let text = "@copy struct Point(i32 x, i32 y)\n@impl(Clone) @linear struct Cell[T](T value)\nT first[T](T a) { a }\n\
-                pub u8 main() {\n    mut p := Point(1, 2)\n    p.x = first[i32](3)\n    o := none\n    return 0\n}\n";
+                pub u8 main() {\n    mut p := Point(1, 2)\n    p.x = first[i32](3)\n    o := none\n    b := true\n    return 0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     let tokens = semantic_tokens(&mut client, &main, text);
@@ -1664,7 +1664,8 @@ fn semantic_tokens_tell_types_from_values() {
     assert_eq!(find("pub", 0), ("visibilityModifier".into(), vec![]));
     assert_eq!(find("struct", 0), ("declarationKeyword".into(), vec![]));
     assert_eq!(find("mut", 0), ("modifierKeyword".into(), vec![]));
-    assert_eq!(find("none", 0), ("constantKeyword".into(), vec![]));
+    assert_eq!(find("none", 0), ("variantKeyword".into(), vec![]));
+    assert_eq!(find("true", 0), ("constantKeyword".into(), vec![]));
     assert_eq!(find("Point", 0), ("struct".into(), strings(&["declaration"])));
     assert_eq!(find("i32", 0), ("type".into(), strings(&["defaultLibrary"])));
     assert_eq!(find("x", 0), ("property".into(), strings(&["declaration"])));
