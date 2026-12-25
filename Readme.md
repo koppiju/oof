@@ -1,6 +1,6 @@
 <div align="center">
 
-# <img alt="" src="docs/images/oof.png" height="48" align="center"> The oof Programming Language
+# <img alt="" src="docs/images/oof.png" height="54" align="absmiddle"> The oof Programming Language
 
 [Installation](#installation) | [Getting Started](#getting-started) | [Documentation](#documentation) | [Changelog](https://oof-lang.dev/changelog.html)
 </div>
