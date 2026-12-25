@@ -11,6 +11,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links
   `parent` and `window` to the panel that owns it. The compiler could take the paths on which such an item exists for
   impossible, and the lifetime check of its destruction was removed although a link to it was left.
+- A use after free in safe code is fixed for owners in an optional of an optional (`?(?*mut Node)`, also by way of a
+  generic struct like `Cell[?*mut Node]`). The compiler could take a node for one that lives on although it was destroyed
+  as part of such a field, and removed the lifetime check.
 - Another use after free in safe code is fixed. If a node was destroyed that held an object in an enum payload or another
   field the analysis does not follow, and only a variable (or an array of links in a variable) linked to that object, the
   destruction could lose its lifetime check: the compiler asked only whether links in struct fields point there.

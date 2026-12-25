@@ -1321,8 +1321,9 @@ impl<'w, 'r> Exec<'w, 'r> {
         Ok(match rv {
             Rvalue::Use(o) if dest.whole_local().is_some_and(|l| !self.is_cell(l)) => self.read(o)?,
             Rvalue::Use(o) => self.operand(o)?,
+            // (an optional in an optional is not followed: its value would be taken for that of the outer one)
             Rvalue::Some(o) => match self.operand(o)? {
-                v @ (V::Ptr(_) | V::At(_)) => v,
+                v @ (V::Ptr(_) | V::At(_)) if !self.nested_optional(dest) => v,
                 V::Num(n) => V::SomeNum(n),
                 v => {
                     self.escape(v);

@@ -1798,3 +1798,42 @@ u8 main() {
 "#;
     assert!(checks(&run(src), "close_item") >= 1);
 }
+
+/// `keep` stores a node in the field `box` (of type `held`) of another one with the statement `store`, which is then
+/// destroyed while a third node links to the first. The number of checks in `main`.
+fn owner_kept_in(decls: &str, held: &str, init: &str, store: &str) -> usize {
+    let src = format!(
+        r#"{decls}
+struct Node(u32 id, ?*mut Node next, ?&mut Node last, {held} box)
+*mut Node leaf(u32 id) {{ new Node(id, none, none, {init}) }}
+u0 keep(&mut Node g, *mut Node a, u32 depth) {{
+    if depth > 0 {{
+        keep(g, a, depth - 1)
+        return
+    }}
+    {store}
+}}
+u8 main() {{
+    z := leaf(9)
+    a := leaf(1)
+    g := leaf(2)
+    z.last = some(&mut *a)
+    keep(&mut *g, a, 2)
+    {{ _h := g }}
+    if some(n) = z.last {{ discard n.id }}
+    0
+}}
+"#
+    );
+    checks(&run(&src), "main")
+}
+
+/// An owner in an optional of an optional is in a place the state does not follow, whatever way the type comes about:
+/// `Owned` and `OwnedOrFree` must not speak about its struct.
+#[test]
+fn an_owner_in_a_nested_optional_is_not_followed() {
+    let cell = "struct Cell[T](?T value)";
+    assert!(owner_kept_in("", "?(?*mut Node)", "none", "g.box = some(some(a))") >= 1);
+    assert!(owner_kept_in(cell, "Cell[?*mut Node]", "Cell[?*mut Node](none)", "g.box.value = some(some(a))") >= 1);
+    assert!(owner_kept_in("", "?(?(?*mut Node))", "none", "g.box = some(some(some(a)))") >= 1);
+}

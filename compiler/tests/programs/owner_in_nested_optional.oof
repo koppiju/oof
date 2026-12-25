@@ -1,0 +1,24 @@
+//@ panic: runtime check L0002 in main failed
+// `a` is moved into an optional of an optional owner of `g`, a field the invariant check does not follow, and is
+// destroyed with `g`. The link `z.last` still points to it: the check stays, and it fails.
+use std.io
+struct Node(u32 id, ?*mut Node next, ?&mut Node last, ?(?*mut Node) box)
+*mut Node leaf(u32 id) { new Node(id, none, none, none) }
+u0 put(&mut Node g, *mut Node a, u32 d) {
+    if d > 0 {
+        put(g, a, d - 1)
+        return
+    }
+    g.box = some(some(a))
+}
+u8 main() {
+    z := leaf(9)
+    a := leaf(1)
+    g := leaf(2)
+    z.last = some(&mut *a)
+    put(&mut *g, a, 2)
+    { _h := g }
+    _f := leaf(77)
+    io::println(f"{(z.last?!).id}")
+    0
+}

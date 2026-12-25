@@ -110,11 +110,7 @@ impl<'w, 'r> Exec<'w, 'r> {
 
     /// Whether values of the type are owners (possibly optional).
     pub(super) fn is_owner(&self, t: TyId) -> bool {
-        match self.rel().kind(t) {
-            TyKind::Owner { .. } => true,
-            TyKind::Optional(inner) => matches!(self.rel().kind(*inner), TyKind::Owner { .. }),
-            _ => false,
-        }
+        super::super::is_owner(self.rel(), Some(t))
     }
 
     /// The state before the statement, for a case split on the value in `slot` that starts from it: the statement has
@@ -433,6 +429,10 @@ impl<'w, 'r> Exec<'w, 'r> {
                         return Err(Stop::Infeasible);
                     }
                     ty = tcx.project_ty(ty, p);
+                    // (the value in the slot says whether the outer optional is `none`, nothing about the inner one)
+                    if matches!(ty, PTy::Ty(t) if is_optional(rel, t)) {
+                        loc = Loc::Unmodeled;
+                    }
                 }
                 Projection::Field(i) => {
                     // a field projection dereferences a pointer implicitly
@@ -507,6 +507,13 @@ impl<'w, 'r> Exec<'w, 'r> {
             PTy::Ty(t) if *last == Projection::Deref && is_optional(rel, t) => Some(pointee(rel, t)),
             _ => None,
         }
+    }
+
+    /// Whether the place holds an optional of an optional.
+    pub(super) fn nested_optional(&self, place: &Place) -> bool {
+        let rel = self.w.rel;
+        let ty = rel.place_ty(&self.w.body.locals, place);
+        ty.is_some_and(|t| matches!(rel.kind(t), TyKind::Optional(inner) if is_optional(rel, *inner)))
     }
 
     /// A case split on whether the optional in `slot` (which holds no pointer to a struct) is `none`.

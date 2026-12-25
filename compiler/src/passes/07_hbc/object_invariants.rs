@@ -45,9 +45,9 @@
 //! - *A sync point judges every candidate about the objects whose changes the state follows*, whatever statement
 //!   changed them: a store into an owner field of any struct changes what holds the stored object, and with it the
 //!   candidates about links to it (`o.held = some(b)` can break `OwnedOrFree(Node.parent)` although `o` is no node).
-//!   So the end of a window asks the state who holds an object, never which field was written. An owner stored where
-//!   the state does not follow it must mark its object as escaped, or no such place may exist for the struct
-//!   (`held_elsewhere`): the rules rely on it, the state does not notice if it is missed.
+//!   So the end of a window asks the state who holds an object, never which field was written. Which
+//!   places the state follows is decided by one function (`followed`): an object stored in any other place is marked
+//!   as escaped, and its struct is in `held_elsewhere`. The rules rely on it, the state does not notice if it is missed.
 //! - *An object is left out of a sync point only if it is passed on there*: `Detached` and `OwnedOrFree` make an
 //!   exception for an object that a variable holds and gives to a call or returns (`State::transit_out`), for no
 //!   object holds it on either side. A link that is passed on hands over nothing: its target stays where it is
@@ -1194,14 +1194,31 @@ fn owner_array(rel: &TypeRel, t: TyId) -> Option<(TyId, TyId)> {
     }
 }
 
-/// The struct whose objects a field of type `t` holds, if it holds objects: an owner field (possibly optional), a
-/// field that stores the struct inline, a field with a growable array of owners.
-fn held_in(rel: &TypeRel, t: TyId) -> Option<TyId> {
+/// The way storage holds objects of a struct (the struct in each case) that the state follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// the struct itself, stored inline: an object of its own that its container owns
+    Inline(TyId),
+    /// an owner of one object, or an optional owner
+    Owner(TyId),
+    /// a growable array of owners
+    Array(TyId),
+}
+
+/// How storage of type `t` (a field, a variable) holds objects, if the state follows it. This is the one answer to the
+/// question which owners are followed: a type it gives no answer for may still hold objects (an optional of an
+/// optional owner, a payload, a tuple, an array), and then they are in [`held_elsewhere`].
+fn followed(rel: &TypeRel, t: TyId) -> Option<Held> {
     match rel.kind(t) {
-        TyKind::Struct { .. } => Some(t),
-        TyKind::Buffer(_) => owner_array(rel, t).map(|(_, s)| s),
-        _ => pointee(rel, t).filter(|_| is_owner(rel, Some(t))),
+        TyKind::Struct { .. } => Some(Held::Inline(t)),
+        TyKind::Buffer(_) => owner_array(rel, t).map(|(_, s)| Held::Array(s)),
+        _ => pointee(rel, t).filter(|_| is_owner(rel, Some(t))).map(Held::Owner),
     }
+}
+
+/// The struct whose objects a field of type `t` holds where the state follows them ([`followed`]).
+fn held_in(rel: &TypeRel, t: TyId) -> Option<TyId> {
+    followed(rel, t).map(|(Held::Inline(s) | Held::Owner(s) | Held::Array(s))| s)
 }
 
 /// The fields of the structs the bodies use that hold objects of a struct ([`held_in`]).
@@ -1235,46 +1252,28 @@ fn held_by(holders: &Holders, s: TyId) -> BTreeSet<TyId> {
 
 /// The structs whose objects may live in heap storage that is no holder field ([`holder_fields`]): in elements of
 /// other arrays, in payloads of enums, in tuples or optionals stored in fields, in globals. (An object in such
-/// storage is held by no object, but by no variable either.)
+/// storage is held by no object, but by no variable either.) A field is either [`followed`] or searched here.
 fn held_elsewhere(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
-    #[derive(Clone, Copy, PartialEq)]
-    enum At {
-        Field,
-        FieldElement,
-        Elsewhere,
-    }
-    fn visit(rel: &TypeRel, t: TyId, at: At, seen: &mut BTreeSet<(TyId, bool)>, out: &mut TySet) {
-        if at == At::Elsewhere && !seen.insert((t, true)) {
+    /// Adds the structs whose objects storage of type `t`, which the state does not follow, may hold.
+    fn visit(rel: &TypeRel, t: TyId, seen: &mut BTreeSet<TyId>, out: &mut TySet) {
+        if !seen.insert(t) {
             return;
         }
         match rel.kind(t) {
-            TyKind::Optional(x) => {
-                let owner = pointee(rel, *x).is_some() && is_owner(rel, Some(*x));
-                visit(rel, *x, if at == At::Field && owner { At::Field } else { At::Elsewhere }, seen, out);
-            }
-            TyKind::Owner { target, .. } => match rel.kind(*target) {
-                TyKind::Struct { .. } if at != At::Elsewhere => {}
-                TyKind::Struct { .. } => {
-                    out.set.insert(*target);
-                }
-                _ => visit(rel, *target, At::Elsewhere, seen, out),
-            },
-            TyKind::Struct { .. } if at == At::Field => {}
             TyKind::Struct { .. } => {
                 out.set.insert(t);
             }
-            TyKind::Buffer(x) => {
-                let element = if at == At::Field && owner_array(rel, t).is_some() { At::FieldElement } else { At::Elsewhere };
-                visit(rel, *x, element, seen, out);
-            }
-            TyKind::Array { elem: x, .. } | TyKind::Future(x) | TyKind::Sync { inner: x, .. } => {
-                visit(rel, *x, At::Elsewhere, seen, out);
-            }
+            TyKind::Optional(x)
+            | TyKind::Owner { target: x, .. }
+            | TyKind::Buffer(x)
+            | TyKind::Array { elem: x, .. }
+            | TyKind::Future(x)
+            | TyKind::Sync { inner: x, .. } => visit(rel, *x, seen, out),
             TyKind::Result { ok, err } => {
-                visit(rel, *ok, At::Elsewhere, seen, out);
-                visit(rel, *err, At::Elsewhere, seen, out);
+                visit(rel, *ok, seen, out);
+                visit(rel, *err, seen, out);
             }
-            TyKind::Tuple(xs) => xs.iter().for_each(|x| visit(rel, *x, At::Elsewhere, seen, out)),
+            TyKind::Tuple(xs) => xs.iter().for_each(|x| visit(rel, *x, seen, out)),
             TyKind::Param { .. } | TyKind::Error | TyKind::Ext { .. } => out.all = true,
             _ => {}
         }
@@ -1284,23 +1283,20 @@ fn held_elsewhere(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
     for t in scan::types(rel, bodies) {
         match rel.kind(t) {
             TyKind::Struct { .. } => {
-                for i in 0..field_count(rel, t) {
-                    if let Some(f) = field_ty(rel, t, i) {
-                        visit(rel, f, At::Field, &mut seen, &mut out);
-                    }
-                }
+                let fields = (0..field_count(rel, t)).filter_map(|i| field_ty(rel, t, i));
+                fields.filter(|f| followed(rel, *f).is_none()).for_each(|f| visit(rel, f, &mut seen, &mut out));
             }
             TyKind::Enum { def, .. } => {
                 let variants = rel.tcx.typed.enums.get(def).map_or(&[][..], |e| &e.variants);
                 for f in variants.iter().flat_map(|v| &v.fields) {
-                    visit(rel, *f, At::Elsewhere, &mut seen, &mut out);
+                    visit(rel, *f, &mut seen, &mut out);
                 }
             }
             _ => {}
         }
     }
     for (ty, _) in rel.tcx.typed.statics.values() {
-        visit(rel, *ty, At::Elsewhere, &mut seen, &mut out);
+        visit(rel, *ty, &mut seen, &mut out);
     }
     out
 }
@@ -1951,7 +1947,8 @@ fn field_count(rel: &TypeRel, s: TyId) -> u32 {
     }
 }
 
-/// The struct type a pointer type (owner or link, possibly optional) points to.
+/// The struct type a pointer type (owner or link, possibly optional) points to. An optional of an optional pointer is
+/// no pointer: one symbolic value could not tell which of the two is `none`.
 fn pointee(rel: &TypeRel, t: TyId) -> Option<TyId> {
     match rel.kind(t) {
         TyKind::Optional(inner) => match rel.kind(*inner) {
@@ -2082,7 +2079,7 @@ fn beside_candidates(rel: &TypeRel, holders: &Holders, elsewhere: &TySet) -> Vec
 
 /// Whether a value of type `t` is the struct `s` or a (possibly optional) owner of one: the object in it can be named.
 fn holds_plainly(rel: &TypeRel, t: TyId, s: TyId) -> bool {
-    t == s || (is_owner(rel, Some(t)) && pointee(rel, t) == Some(s))
+    matches!(followed(rel, t), Some(Held::Inline(x) | Held::Owner(x)) if x == s)
 }
 
 /// Whether some function takes or returns an object of struct `s` that no object holds inside a value in which the
@@ -2094,7 +2091,7 @@ fn passed_unnamed(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, s: TyId) -> bo
     })
 }
 
-/// Whether values of the type are owners (possibly optional).
+/// Whether values of the type are owners (possibly optional, but not an optional of an optional one: see [`pointee`]).
 fn is_owner(rel: &TypeRel, t: Option<TyId>) -> bool {
     match t.map(|t| rel.kind(t)) {
         Some(TyKind::Owner { .. }) => true,
@@ -2105,17 +2102,17 @@ fn is_owner(rel: &TypeRel, t: Option<TyId>) -> bool {
 
 /// The fields of the struct `s` that own an object of a struct type.
 fn owner_fields(rel: &TypeRel, s: TyId) -> Vec<FieldRef> {
-    let owns = |i: &u32| {
-        let t = field_ty(rel, s, *i);
-        is_owner(rel, t) && t.and_then(|t| pointee(rel, t)).is_some()
-    };
+    let owns = |i: &u32| matches!(field_ty(rel, s, *i).and_then(|t| followed(rel, t)), Some(Held::Owner(_)));
     (0..field_count(rel, s)).filter(owns).map(|field| FieldRef { strukt: s, field }).collect()
 }
 
 /// The struct stored inline in field `i` of the struct type `ty`, if the field holds one (not an optional one, nor
 /// one in an array or a payload). The window check names it as an object of its own, which its container owns.
 fn inline_struct(rel: &TypeRel, ty: TyId, i: u32) -> Option<TyId> {
-    field_ty(rel, ty, i).filter(|t| matches!(rel.kind(*t), TyKind::Struct { .. }))
+    match followed(rel, field_ty(rel, ty, i)?) {
+        Some(Held::Inline(s)) => Some(s),
+        _ => None,
+    }
 }
 
 /// The fields of the struct `s` that store a struct inline ([`inline_struct`]).
