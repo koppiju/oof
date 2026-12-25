@@ -303,6 +303,22 @@ impl<'a> Slots<'a> {
         }
     }
 
+    /// The test "may a write to `dest` change where the slot lies?": the slot is found through a pointer that the
+    /// write may replace — one in the written local, an index it is found with, or (for a write that other places
+    /// may name too) a pointer stored in memory. Such a slot names other storage afterwards, whatever link is
+    /// stored: it does not hold the stored link like a slot that is the written storage.
+    pub fn renamed_by_write(&self, dest: &Place) -> impl Fn(&Slot) -> bool + '_ {
+        let written = self.normal(dest);
+        let direct = written.global.is_none() && !written.has_explicit_deref();
+        let in_memory = !direct || self.addressed.contains(&written.local);
+        move |slot: &Slot| {
+            let through_written_pointer = direct
+                && (slot.local == written.local && Self::in_memory(slot) && Self::in_local(slot).may_overlap(&written)
+                    || slot.projection.contains(&Projection::Index(written.local)));
+            through_written_pointer || (in_memory && Self::deep(slot))
+        }
+    }
+
     /// Whether the place dereferences a raw pointer.
     fn through_raw(&self, place: &Place) -> bool {
         self.rel.through_raw(&self.body.locals, place)

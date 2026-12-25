@@ -177,8 +177,8 @@ impl<'a> Walker<'a> {
     }
 
     /// The slots satisfying `changed` hold another link from now on (or lie elsewhere): they leave their classes,
-    /// except those of the class `keep` (the stored link is the one they hold), and a token that may be carried by
-    /// one of them is dropped.
+    /// except those of the class `keep` (the stored link is the one they hold; only for slots that may be the
+    /// written storage, see [`Self::write_around`]), and a token that may be carried by one of them is dropped.
     fn change(&mut self, changed: &dyn Fn(&Slot) -> bool, keep: Option<usize>) {
         self.drop_tokens(|t| t.carriers.iter().any(changed));
         for (i, class) in self.state.classes.iter_mut().enumerate() {
@@ -368,7 +368,8 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// A write to `dest`: the slots it may change leave their classes, except those of `keep`.
+    /// A write to `dest`: the slots it may change leave their classes, except those of `keep` that the write does
+    /// not rename.
     fn write(&mut self, dest: &Place, keep: Option<usize>) {
         self.write_around(dest, keep, &BTreeSet::new());
     }
@@ -377,7 +378,12 @@ impl<'a> Walker<'a> {
     /// them, which the write does not drop.
     fn write_around(&mut self, dest: &Place, keep: Option<usize>, arrived: &BTreeSet<Slot>) {
         let changed = self.slots.changed_by_write(dest);
-        self.change(&|m| changed(m) && !arrived.contains(m), keep);
+        let changed = |m: &Slot| changed(m) && !arrived.contains(m);
+        // a slot found through a pointer the write replaces names other storage now: it holds some other link,
+        // also where the link stored is the one of its class
+        let renamed = self.slots.renamed_by_write(dest);
+        self.change(&|m| changed(m) && renamed(m), None);
+        self.change(&changed, keep);
         if let Some(l) = dest.whole_local() {
             self.state.tests.remove(&l);
         }

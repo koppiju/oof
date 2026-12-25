@@ -1,0 +1,31 @@
+//@ run
+// The slot `a.prev?!.prev` lies in another object after `a.prev = keep`: clearing it releases the link it holds
+// there, not the one of `keep`. The program is correct and runs without a failing check.
+use std.io
+struct Node(i64 v, ?&mut Node prev, ?&mut Node other)
+u0 unset(&mut Node n, u1 really) { if really { n.other = none } }
+u0 evil(&mut Node a, *mut Node d) {
+    ?&mut Node keep = a.prev?!.prev
+    a.prev = keep
+    a.prev?!.prev = none
+    {
+        _x := d
+    }
+}
+u0 round(u1 link) {
+    c := new Node(3, none, none)
+    b := new Node(2, some(&mut *c), none)
+    a := new Node(1, some(&mut *b), none)
+    d := new Node(4, none, none)
+    c.prev = some(&mut *d)
+    if link { b.other = some(&mut *d) }
+    unset(&mut *b, link)
+    evil(&mut *a, d)
+    if some(p) = a.prev { io::println(f"{p.v}") }
+    io::println("done")
+}
+u8 main() {
+    round(true)
+    round(false)
+    0
+}

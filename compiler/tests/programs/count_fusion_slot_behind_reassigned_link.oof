@@ -1,0 +1,34 @@
+//@ panic: runtime check L0001 in evil failed: the object is destroyed or relocated while links to it still exist
+// `(*cur).prev` names another slot after `cur = n`, although the link assigned is the one that slot held: the
+// release of the link in it must not be paired with the count of `keep`.
+use std.io
+struct Node(i64 v, ?&mut Node prev)
+u0 evil(&mut Node a, *mut Node b) {
+    mut ?&mut Node keep = none
+    mut cur := a
+    if some(n) = cur.prev {
+        keep = some(n)
+        cur = n
+        cur.prev = none
+    }
+    a.prev = none
+    {
+        _d := b
+    }
+    if some(k) = keep { io::println(f"{k.v}") }
+}
+// (two callers' worth of shapes, so that the lifetime check in `evil` is not proven from `main`)
+u0 round(u1 link) {
+    c := new Node(3, none)
+    b := new Node(2, none)
+    if link { b.prev = some(&mut *c) }
+    a := new Node(1, none)
+    if link { a.prev = some(&mut *b) }
+    evil(&mut *a, b)
+    io::println("done")
+}
+u8 main() {
+    round(true)
+    round(false)
+    0
+}
