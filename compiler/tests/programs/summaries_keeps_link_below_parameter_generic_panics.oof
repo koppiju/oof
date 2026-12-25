@@ -1,0 +1,26 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `keep` leaves a link into heap storage that its parameter's target owns in a global: a generic callee returns
+// it, its caller keeps it. The links stored there are readable by code the caller does not see: the link to `y`
+// that `main` stores into `x` afterwards escapes, and the destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node[T](?T next)
+struct X[T](*mut Node[T] n)
+@tls mut ?&mut Node[&Y] gx = none
+@tls mut ?&Y gy = none
+
+&mut Node[T] inner[T](&mut X[T] p) { &mut *p.n }
+u0 keep(&mut X[&Y] p) { gx = some(inner(p)) }
+u0 copy() { gy = gx?!.next; gx = none }
+u8 main() {
+    {
+        y := new Y(41)
+        mut x := X(new Node[&Y](none))
+        keep(&mut x)
+        x.n.next = some(&*y)
+        copy()
+        discard x
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

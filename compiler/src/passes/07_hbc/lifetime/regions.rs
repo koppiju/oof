@@ -720,7 +720,9 @@ impl Point {
     fn passes_closed(&self, call: &CallSite, i: usize, harmless: &BTreeSet<Local>) -> bool {
         let Some(arg) = call.args.get(i) else { return false };
         if arg.reach.roots.is_empty() && !arg.reach.foreign {
-            return true;
+            // an owning value without heap storage gives the callee no region; a link without a known target is
+            // not known to point into a closed one
+            return !arg.link;
         }
         !arg.reach.foreign
             && self.all_tracked(&arg.reach.roots)

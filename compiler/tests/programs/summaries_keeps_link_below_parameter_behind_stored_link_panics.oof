@@ -1,0 +1,29 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `keep` leaves a link into heap storage that its parameter's target owns behind a link read from a global. The
+// links stored there are readable by code the caller does not see: the link to `y` that `main` stores into `x`
+// afterwards escapes, and the destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+struct X(*mut Node n)
+struct Shelf(?&mut Node spot)
+@tls mut ?&mut Shelf gs = none
+@tls mut ?&Y gy = none
+
+u0 keep(&mut X p) { gs?!.spot = some(&mut *p.n) }
+u0 copy() { gy = gs?!.spot?!.next; gs?!.spot = none }
+u8 main() {
+    mut shelf := Shelf(none)
+    gs = some(&mut shelf)
+    {
+        y := new Y(41)
+        mut x := X(new Node(none))
+        keep(&mut x)
+        x.n.next = some(&*y)
+        copy()
+        discard x
+    }
+    io::println(f"{gy?!.v}")
+    gs = none
+    0
+}

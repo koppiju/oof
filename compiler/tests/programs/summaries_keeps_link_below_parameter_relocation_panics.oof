@@ -1,0 +1,26 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `keep` leaves a link into heap storage that its parameter's target owns in a global, and `plant` stores a link
+// to `z` there. The link `main` reads from `x` afterwards is of unknown origin, so `grow` is not known to be given
+// a region nothing links into, and the relocation in it keeps its check.
+use std.io
+struct Z([i64] items)
+struct Node(?&mut Z next)
+struct X(*mut Node n)
+@tls mut ?&mut Node gx = none
+
+u0 keep(&mut X p) { gx = some(&mut *p.n) }
+u0 plant(&mut Z z) { gx?!.next = some(z) }
+u0 grow(&mut Z p) {
+    mut i64 i = 0
+    while i < 100 { p.items.push(i); i += 1 }
+}
+u8 main() {
+    mut z := Z(new [41i64, 2, 3])
+    mut x := X(new Node(none))
+    keep(&mut x)
+    plant(&mut z)
+    e := &z.items[0]
+    grow(x.n.next?!)
+    io::println(f"{*e}")
+    0
+}

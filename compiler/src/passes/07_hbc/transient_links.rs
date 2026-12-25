@@ -19,10 +19,11 @@
 //!   a context start), which does not also take `t` as its destination. The link count of `t` itself
 //!   (`Retain`/`Release` of `t`), its storage markers and its destruction are no mentions: they do not read the
 //!   target ([`Mentions`]: a use visitor over every statement and terminator, counted once per body);
-//! - the callee's summaries say that it keeps nothing derived from the parameter: it does not retain it (`retains`
-//!   is known and false: no copy and no derived link outlives the call, in storage, a global or a task), stores it
-//!   behind no other parameter (`mixes` is empty), and returns no link into the parameter's target or into heap
-//!   storage that target owns (`returns`: neither `direct` nor `owned`).
+//! - the callee's summaries say that it keeps nothing derived from the parameter: it forgets it
+//!   (`Summaries::forgets`: it is a known function, no copy, no link derived from the parameter and no link found
+//!   behind it outlives the call, in storage, a global or a task, and none is stored behind another parameter),
+//!   and it returns no link into the parameter's target or into heap storage that target owns (`returns`: neither
+//!   `direct` nor `owned`).
 //!
 //! **What the call may do.** Through the link the callee may change anything in the local: its values, and the
 //! lengths of its growable arrays and slices, except those its length summary keeps ([`super::writes`]). A shared
@@ -179,9 +180,10 @@ fn terminator_mentions(term: &Terminator) -> Vec<Local> {
     mentioned
 }
 
-/// Whether the function `f` keeps nothing derived from its parameter `i` by its summaries: it neither retains it,
-/// nor stores it behind another parameter, nor returns a link into its target or into heap storage the target owns.
+/// Whether the function `f` keeps nothing derived from its parameter `i` by its summaries: it leaves no link into
+/// its target, into heap storage the target owns or found there anywhere (`Summaries::forgets`), and returns no
+/// link into the target or into heap storage the target owns.
 fn keeps_nothing(summaries: &Summaries, f: DefId, i: usize) -> bool {
     let returned = summaries.returns(f, i);
-    summaries.retains(f, i) == Some(false) && summaries.mixes(f, i).is_empty() && !returned.direct && !returned.owned
+    summaries.forgets(f, i) && !returned.direct && !returned.owned
 }

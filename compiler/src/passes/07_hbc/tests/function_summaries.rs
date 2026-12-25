@@ -1,4 +1,4 @@
-//! Function summaries (`retains`, `leaks`, `mixes`, `lodges`, `stores_into`, `departs`, `destroys`, `uses_metadata`).
+//! Function summaries (`keeps`, `mixes`, `lodges`, `stores_into`, `departs`, `destroys`, `uses_metadata`).
 
 use super::*;
 
@@ -44,8 +44,8 @@ fn summaries_detect_retained_parameters() {
         assert_eq!(s.stores_into(def("fetch"), 0), Some(true), "a link of unknown origin is stored behind `h`");
         let found_behind_h = vec![Mix { found: true, below: false, behind: 1, reached: false }];
         assert_eq!(mixes("peek", 0), found_behind_h, "a link found behind `h`");
-        assert_eq!(s.leaks(def("peek"), 0), Some(false));
-        assert_eq!(s.leaks(def("leak"), 0), Some(true), "a link read from what `h` points at is kept");
+        assert_eq!(s.keeps(def("peek"), 0).map(|k| k.found), Some(false));
+        assert_eq!(s.keeps(def("leak"), 0).map(|k| k.found), Some(true), "a link read from what `h` points at is kept");
         assert_eq!(s.retains(def("leak"), 0), Some(false), "but not the link to `h` itself");
         assert_eq!(s.departs(def("keep")), Some(false));
         assert_eq!(s.departs(def("give")), Some(false), "the object stays in storage the callers know");
@@ -67,8 +67,33 @@ fn links_converted_into_a_link_free_result_are_retained() {
         for f in ["addr", "num", "wrap", "via"] {
             assert_eq!(s.retains(def(f), 0), Some(true), "`{f}`");
         }
-        assert_eq!(s.leaks(def("field"), 0), Some(true), "the link found in `l`");
+        assert_eq!(s.keeps(def("field"), 0).map(|k| k.found), Some(true), "the link found in `l`");
         assert_eq!(s.retains(def("back"), 0), Some(false), "a returned link is the callers' to follow");
+    });
+}
+
+/// A link into heap storage owned by what a parameter points into is kept like a link to the parameter's target:
+/// whoever has it reads and writes the links stored there.
+#[test]
+fn links_into_storage_owned_by_a_parameter_are_kept() {
+    let src = "@copy struct P(i32 x)\nstruct N(?&P p)\nstruct X(*mut N n, [N] more)\n\
+               @tls\nmut ?&mut N G = none\n@tls\nmut ?[]mut N S = none\n\
+               u0 below(&mut X x) { G = some(&mut *x.n) }\nu0 elements(&mut X x) { S = some(x.more[..]) }\n\
+               u0 through(&mut X x) { below(x) }\n&mut N lend(&mut X x) { &mut *x.n }\n\
+               u0 inner(&mut N n) { G = some(n) }\nu0 outer(&mut X x) { inner(&mut *x.n) }\n\
+               i32 read(&X x) { if some(p) = x.n.p { p.x } else { 0 } }\nu8 main() { 0 }";
+    summaries_of(src, |s, def| {
+        use summaries::Kept;
+        for f in ["below", "elements", "through", "outer"] {
+            let kept = s.keeps(def(f), 0).expect("a function with a body");
+            assert!(kept.owned && !kept.direct, "`{f}` keeps a link below `x`, not one to `x`: {kept:?}");
+            assert_eq!(s.retains(def(f), 0), Some(true), "`{f}`");
+            assert!(!s.forgets(def(f), 0), "`{f}`");
+        }
+        let inner = s.keeps(def("inner"), 0).expect("a function with a body");
+        assert!(inner.direct && !inner.owned, "{inner:?}");
+        assert_eq!(s.keeps(def("lend"), 0), Some(Kept::default()), "a returned link is the callers' to follow");
+        assert!(s.forgets(def("lend"), 0) && s.forgets(def("read"), 0));
     });
 }
 

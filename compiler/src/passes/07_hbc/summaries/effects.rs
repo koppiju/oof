@@ -26,10 +26,8 @@ pub(super) struct Departures {
 /// The effects of a body, with the current summaries of its callees (see the module documentation of
 /// `summaries` for the meaning of each summary).
 pub(super) struct Effects {
-    /// the link parameters that may be retained (`retains`)
-    pub retained: Vec<usize>,
-    /// the parameters a link the callers stored behind may be kept of (`leaks`)
-    pub leaked: Vec<usize>,
+    /// the targets of the links that may be kept, as far as they name parameters (`keeps`)
+    pub kept: Vec<Tgt>,
     /// the parameters into whose storage links may be stored (`stores_into`)
     pub written: Vec<usize>,
     /// where owned storage may leave the regions of the locals (`departs`, `departs_into`, `departs_found`)
@@ -49,8 +47,7 @@ impl Effects {
     pub(super) fn of(rel: &TypeRel, body: &Body, sums: &Summaries) -> Effects {
         let flow = LinkFlow::new(rel, body, sums);
         let mut out = Effects {
-            retained: Vec::new(),
-            leaked: Vec::new(),
+            kept: Vec::new(),
             written: Vec::new(),
             departures: Departures::default(),
             lodged: BTreeSet::new(),
@@ -77,10 +74,8 @@ impl Effects {
             Event::Escape(targets, Escape::Returned) => self.returned_links(flow, &targets),
             // a link stored behind a parameter is the business of `mixes` and `lodges`
             Event::Escape(_, Escape::IntoParam) => {}
-            Event::Escape(targets, _) => {
-                self.retained.extend(targets.iter().filter_map(|t| link_param(*t)));
-                self.leaked.extend(targets.iter().filter_map(|t| carried_by(*t)));
-            }
+            // every other escape keeps the link where the callers do not follow it
+            Event::Escape(targets, _) => self.kept.extend(targets.iter().filter(|t| t.param().is_some())),
             Event::StoresInto(targets) => self.written.extend(targets.iter().filter_map(|t| param_index(*t))),
             Event::Departs { into, found } => {
                 self.departures.found |= found;
@@ -136,21 +131,4 @@ impl Effects {
 /// The parameter a target names, if any.
 fn param_index(t: Tgt) -> Option<usize> {
     t.param().map(|i| i as usize)
-}
-
-/// The link parameter a target in its storage root stands for. (Heap storage owned by a parameter's target is the
-/// business of the region summaries.)
-fn link_param(t: Tgt) -> Option<usize> {
-    match t {
-        Tgt::Param(i) => Some(i as usize),
-        _ => None,
-    }
-}
-
-/// The parameter whose callers stored the link.
-fn carried_by(t: Tgt) -> Option<usize> {
-    match t {
-        Tgt::Carried(i) => Some(i as usize),
-        _ => None,
-    }
 }

@@ -1,0 +1,31 @@
+//@ run
+//@ report: 2 checks (1 arithmetic, 1 bounds), 0 bookkeeping operations
+// Callees that make links into heap storage their parameter's target owns, use them and return them, but keep
+// none: the links `main` stores into `x` stay in sight, and every destruction is proven.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+struct X(*mut Node n, [Node] more)
+@tls mut i64 seen = 0
+
+&mut Node lend(&mut X p) { &mut *p.n }
+u0 look(&X p) { if some(y) = p.n.next { seen += y.v } }
+u0 clear(&mut X p) {
+    n := &mut *p.n
+    n.next = none
+    m := &mut p.more[0]
+    m.next = none
+}
+u8 main() {
+    {
+        y := new Y(41)
+        mut x := X(new Node(none), new [Node(none)])
+        clear(&mut x)
+        x.n.next = some(&*y)
+        look(&x)
+        n := lend(&mut x)
+        n.next = none
+    }
+    io::println(f"{seen}")
+    0
+}

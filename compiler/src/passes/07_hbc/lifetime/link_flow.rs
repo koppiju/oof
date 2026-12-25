@@ -54,8 +54,10 @@
 //! ([`LodgeAt::Receiver`](crate::passes::hbc::summaries::LodgeAt)), which the destructors after it find there.
 //!
 //! *Calls.* Inside a callee a link read from the storage of a parameter is `Carried(i)`: it points into storage
-//! of the callers that the callee never treats as tracked, and its escape is an escape of parameter `i` (the
-//! `retains` summary). A callee that stores links into what a parameter gives access to has the `stores_into`
+//! of the callers that the callee never treats as tracked, and its escape is an escape of what parameter `i` gives
+//! access to (the `keeps` summary, which also says whether the callee keeps a link into the storage the parameter
+//! points into, or into heap storage that storage owns: the caller's carrier is then written by code the analysis
+//! does not see). A callee that stores links into what a parameter gives access to has the `stores_into`
 //! summary; the caller then adds `Other` to the carriers reachable through the argument (what was stored is a link
 //! that escaped, or one into an opened region). The user destructors run by a destruction are calls given the
 //! destroyed value.
@@ -77,7 +79,7 @@ use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::futures::{Futures, Step};
 use crate::passes::hbc::local_map::{ChunkSummaries, LocalMap, SeenChunks};
-use crate::passes::hbc::summaries::{LodgeAt, Mix, Returned, Summaries, destroyed_values};
+use crate::passes::hbc::summaries::{Kept, LodgeAt, Mix, Returned, Summaries, destroyed_values};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
 use crate::passes::resolver::Program;
@@ -1157,22 +1159,18 @@ impl<'r> LinkFlow<'r> {
         if f.and_then(|f| sums.stores_into(f, i)) != Some(false) {
             self.foreign_stores(s, t, ev);
         }
-        let Some(f) = f.filter(|f| sums.retains(*f, i).is_some()) else {
+        let Some((f, kept)) = f.and_then(|f| Some((f, sums.keeps(f, i)?))) else {
             return self.escape(s, t, Escape::Callee(None), ev);
         };
-        let kept = Escape::Callee(Some(f));
+        let how = Escape::Callee(Some(f));
         let found = self.found_in(s, arg);
         for mix in sums.mixes(f, i) {
             let Some(other) = given.get(mix.behind) else { continue };
             let stored = arg.mixed(&mix, || self.reachable(s, &found));
-            let into = Stored { whole: false, owning: false, outside: kept.clone() };
+            let into = Stored { whole: false, owning: false, outside: how.clone() };
             self.store(s, Pos::At(self.behind(s, other, mix.reached)), stored, &into, ev);
         }
-        if arg.link && sums.retains(f, i) == Some(true) {
-            self.escape(s, t, kept, ev);
-        } else if sums.leaks(f, i) != Some(false) {
-            self.escape(s, &found, kept, ev);
-        }
+        self.escape(s, &arg.kept(kept, found), how, ev);
     }
 
     /// Where a callee stores what its summary says it stores behind the argument `arg`: in what the argument
@@ -1798,6 +1796,22 @@ impl Arg {
         } else {
             self.targets.clone()
         }
+    }
+}
+
+impl Arg {
+    /// The targets of the links a callee keeps by `kept` out of what the argument gives it (`found`: the links
+    /// stored in what it gives access to): the argument's link, a link into heap storage its target owns (whoever
+    /// has that one reads and writes the links stored there, but does not reach the target itself), and the links
+    /// found.
+    fn kept(&self, kept: Kept, found: BTreeSet<Tgt>) -> BTreeSet<Tgt> {
+        let mut out = if kept.found { found } else { BTreeSet::new() };
+        if self.link && kept.direct {
+            out.extend(self.targets.iter().copied());
+        } else if self.link && kept.owned {
+            out.extend(self.targets.iter().map(|t| t.owned()));
+        }
+        out
     }
 }
 

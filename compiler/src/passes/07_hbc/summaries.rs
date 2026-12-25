@@ -1,12 +1,14 @@
 //! Effect summaries of functions (analysis notes §3), computed bottom-up as whole-program fixpoints.
 //!
-//! - `retains(i)`: the function may store (a copy of, or a link derived from) its link parameter `i` somewhere that
-//!   outlives the call (storage behind a parameter or a link of unknown origin, a global, or a parameter of a
-//!   callee that retains it). Returning the link is *not* a retain; callers treat the result of a call that
-//!   returns links as derived from all arguments with links.
-//! - `leaks(i)`: the same for the links the callers stored in what parameter `i` gives access to: the links carried
-//!   by a value parameter, and the links read from the storage a parameter gives access to. The link parameter
-//!   itself is not kept by this.
+//! - `keeps(i)`: what the function may keep of what parameter `i` gives it, in storage that outlives the call and
+//!   that its callers do not follow (a global, storage behind a link of unknown origin, a task, a raw pointer, or a
+//!   callee that keeps it) ([`Kept`]): a link into the storage root its link parameter `i` points into (a copy of
+//!   the parameter or a link derived from it), a link into heap storage that root owns (`&mut *p.node`,
+//!   `p.items[..]`), or a link the callers stored in what the parameter gives access to: the links carried by a
+//!   value parameter, and the links read from the storage a parameter gives access to. Returning a link is *not*
+//!   keeping it (`returns`), and neither is storing it behind a parameter (`mixes`): the callers follow both.
+//!   [`Summaries::forgets`] is the question most analyses ask: nothing derived from the parameter is left anywhere
+//!   but in the result.
 //! - `mixes(j)`: the parameters behind which the function may store a link it was given through parameter `j` (the
 //!   link, a link derived from it, or a link the callers stored in what `j` gives access to): `put(&mut Shelf s,
 //!   &Item x) { s.items.push(x) }` mixes `x` into `s`. Such a store is neither a retain nor a leak: the caller adds
@@ -118,6 +120,40 @@ pub(crate) enum LodgeAt {
     Receiver,
 }
 
+/// What a function may keep of what one of its parameters gives it, in storage that outlives the call and that its
+/// callers do not follow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Kept {
+    /// a link into the storage root the link parameter points into (`Tgt::Param`)
+    pub direct: bool,
+    /// a link into heap storage owned by that root (`Tgt::ParamOwned`): whoever has it reads and writes the links
+    /// stored there, but reaches neither the root itself nor what it stores inline
+    pub owned: bool,
+    /// a link the callers stored in what the parameter gives access to, or a link derived from one (`Tgt::Carried`)
+    pub found: bool,
+}
+
+impl Kept {
+    /// What an unknown callee may keep.
+    pub(crate) const ANY: Kept = Kept { direct: true, owned: true, found: true };
+
+    /// Whether nothing is kept.
+    pub(crate) fn nothing(self) -> bool {
+        self == Kept::default()
+    }
+
+    /// Adds what a kept link with the target `t` says about the parameter `t` names; returns whether it is new.
+    pub(crate) fn add(&mut self, t: Tgt) -> bool {
+        let flag = match t {
+            Tgt::Param(_) => &mut self.direct,
+            Tgt::ParamOwned(_) => &mut self.owned,
+            Tgt::Carried(_) => &mut self.found,
+            Tgt::Local(_) | Tgt::Owned(_) | Tgt::Other | Tgt::Exposed => return false,
+        };
+        !std::mem::replace(flag, true)
+    }
+}
+
 /// How a link returned by a function may be derived from one of its parameters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Returned {
@@ -143,11 +179,8 @@ pub(crate) type Mixed = BTreeSet<Mix>;
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Summaries {
-    /// per function with a body: whether parameter `i` may be retained
-    pub retains: FxHashMap<DefId, Vec<bool>>,
-    /// per function with a body: whether a link the callers stored in what parameter `i` gives access to may be
-    /// kept
-    pub leaks: FxHashMap<DefId, Vec<bool>>,
+    /// per function with a body: what it may keep of what parameter `i` gives it
+    pub keeps: FxHashMap<DefId, Vec<Kept>>,
     /// per function with a body: the parameters behind which links given through parameter `j` may be stored
     pub mixes: FxHashMap<DefId, Vec<Mixed>>,
     /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
@@ -217,15 +250,22 @@ impl Summaries {
         }
     }
 
-    /// `None` for unknown callees.
-    pub fn retains(&self, f: DefId, i: usize) -> Option<bool> {
-        self.retains.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
+    /// What `f` may keep of what its parameter `i` gives it; `None` for unknown callees, which may keep anything.
+    pub fn keeps(&self, f: DefId, i: usize) -> Option<Kept> {
+        self.keeps.get(&f).map(|v| v.get(i).copied().unwrap_or(Kept::ANY))
     }
 
-    /// Whether `f` may keep a link that it found in what its parameter `i` gives access to; `None` for unknown
-    /// callees.
-    pub fn leaks(&self, f: DefId, i: usize) -> Option<bool> {
-        self.leaks.get(&f).map(|v| v.get(i).copied().unwrap_or(true))
+    /// Whether `f` may keep a link into the storage root its link parameter `i` points into, or into heap storage
+    /// that root owns; `None` for unknown callees.
+    pub fn retains(&self, f: DefId, i: usize) -> Option<bool> {
+        self.keeps(f, i).map(|k| k.direct || k.owned)
+    }
+
+    /// Whether `f` is known to leave nothing it derives from its parameter `i` anywhere but in its result: it keeps
+    /// neither a link into what the parameter points into or owns nor a link it finds there, and stores none of
+    /// them behind another parameter (where the callers would find it after the call).
+    pub fn forgets(&self, f: DefId, i: usize) -> bool {
+        self.keeps(f, i).is_some_and(Kept::nothing) && self.mixes(f, i).is_empty()
     }
 
     /// The parameters behind which `f` may store links it is given through parameter `j` (none for unknown callees,
@@ -294,13 +334,10 @@ impl Summaries {
         self.keeps_nothing_after(f, i) && self.region(f).is_some_and(|r| r.touched_by_links_only(i))
     }
 
-    /// Whether `f` keeps nothing it derives from its link parameter `i` once it returns: neither the link nor a link
-    /// it finds behind it, not behind another parameter, and lodges no link.
+    /// Whether `f` keeps nothing it derives from its link parameter `i` once it returns ([`Self::forgets`]), and
+    /// lodges no link.
     fn keeps_nothing_after(&self, f: DefId, i: usize) -> bool {
-        self.retains(f, i) == Some(false)
-            && self.leaks(f, i) == Some(false)
-            && self.mixes(f, i).is_empty()
-            && self.lodges(f).is_empty()
+        self.forgets(f, i) && self.lodges(f).is_empty()
     }
 
     /// Root types `f` may destroy or relocate; all types for unknown callees.
@@ -422,8 +459,7 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
 pub(crate) fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summaries {
     let defs = callees_first(bodies);
     let mut sums = Summaries {
-        retains: no_params(bodies),
-        leaks: no_params(bodies),
+        keeps: bodies.iter().map(|(d, b)| (*d, vec![Kept::default(); b.arg_count])).collect(),
         departs: bodies.keys().map(|d| (*d, false)).collect(),
         departs_into: no_params(bodies),
         departs_found: bodies.keys().map(|d| (*d, false)).collect(),
@@ -472,9 +508,8 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summari
 type Update = fn(&mut Summaries, DefId, &mut Effects) -> bool;
 
 /// The summaries read from the link flow, in the order they are applied.
-const UPDATES: [Update; 8] = [
-    |sums, d, e| mark(sums.retains.get_mut(&d).expect("summary"), std::mem::take(&mut e.retained)),
-    |sums, d, e| mark(sums.leaks.get_mut(&d).expect("summary"), std::mem::take(&mut e.leaked)),
+const UPDATES: [Update; 7] = [
+    |sums, d, e| keep(sums.keeps.get_mut(&d).expect("summary"), std::mem::take(&mut e.kept)),
     |sums, d, e| mark(sums.stores_into.get_mut(&d).expect("summary"), std::mem::take(&mut e.written)),
     |sums, d, e| {
         let departures = std::mem::take(&mut e.departures);
@@ -587,8 +622,7 @@ impl<'r> Shared<'r> {
 fn add_noescape_externs(rel: &TypeRel, sums: &mut Summaries) {
     for (d, sig) in rel.tcx.typed.fns.iter().filter(|(_, sig)| sig.noescape) {
         let none = vec![false; sig.params.len()];
-        sums.retains.insert(*d, none.clone());
-        sums.leaks.insert(*d, none.clone());
+        sums.keeps.insert(*d, vec![Kept::default(); sig.params.len()]);
         sums.departs_into.insert(*d, none.clone());
         sums.stores_into.insert(*d, none);
         sums.mixes.insert(*d, vec![Mixed::default(); sig.params.len()]);
@@ -675,6 +709,18 @@ fn mark(flags: &mut [bool], marks: Vec<usize>) -> bool {
         if i < flags.len() && !flags[i] {
             flags[i] = true;
             changed = true;
+        }
+    }
+    changed
+}
+
+/// Adds the kept links with the targets `links` to what is kept of the parameters they name; returns whether
+/// something changed.
+fn keep(kept: &mut [Kept], links: Vec<Tgt>) -> bool {
+    let mut changed = false;
+    for t in links {
+        if let Some(k) = t.param().and_then(|i| kept.get_mut(i as usize)) {
+            changed |= k.add(t);
         }
     }
     changed

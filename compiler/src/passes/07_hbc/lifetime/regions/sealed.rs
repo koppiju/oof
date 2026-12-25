@@ -211,9 +211,7 @@ fn walk(flow: &LinkFlow, visit: &mut dyn FnMut(&Step)) {
 /// storage out of the regions it knows, and leaves the region of the parameter alone (it merges it with no other
 /// and does not open it).
 fn inert(summaries: &Summaries, g: DefId, j: usize) -> bool {
-    summaries.retains(g, j) == Some(false)
-        && summaries.leaks(g, j) == Some(false)
-        && summaries.mixes(g, j).is_empty()
+    summaries.forgets(g, j)
         && summaries.stores_into(g, j) == Some(false)
         && summaries.departs(g) == Some(false)
         && summaries.region(g).is_some_and(|r| r.untouched(j))
