@@ -8,6 +8,13 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The advice for an integer operation that may overflow (`@nopanic`, `@static`, `@strict`, `--report=panics`) says
+  where its limit comes from: "4294967295 is the largest `n` for which `n * n` fits in `usize` (64 bits); any smaller
+  limit works too". If the operation is part of a condition, the first help is the test in front of it
+  (`n <= 4294967295 && n * n <= seats.len`), which editors insert. The other forms are written with the operands of
+  the program (`n.try_mul(n)`), and a function that returns `u1`, an optional or a result is not advised to return an
+  optional. The help for `-x` named the method `checked_neg`, which does not exist; it is `try_neg`.
+- A help that only repeated the title of a quick fix is no longer printed; editors show the fix as before.
 - Messages explain themselves instead of naming files of the documentation: the note of an unproven condition says
   what the compiler proves conditions from, the error of an unknown library module lists the modules there are, and
   hovers name the page of the reference (`Language reference: Capabilities`).

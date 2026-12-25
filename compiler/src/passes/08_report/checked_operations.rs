@@ -14,6 +14,7 @@
 //! editor, and the program cannot change their code.
 
 use super::capabilities::sites::{CheckedOperation, OperationCheck, Site, Sites};
+use super::capabilities::remedies::{Form, forms};
 use super::wording::how_to_remove;
 use super::{SortKey, entry_fix, quick_fix};
 use crate::datastructures::instrumentation::{EntryKind, Insertion, ReportEntry};
@@ -154,8 +155,8 @@ struct Explanation {
     why: String,
     /// the sentence after "How to remove it: "
     hint: String,
-    /// the quick fix of the hint, if it is one insertion
-    insertion: Option<Insertion>,
+    /// the quick fixes of the hint
+    insertions: Vec<Insertion>,
     /// the condition that proves the check where it holds right before the operation, if it can be written
     condition: Option<String>,
 }
@@ -185,10 +186,7 @@ impl Operation<'_> {
             .note(format!("What is checked: {}", e.checked))
             .note(format!("Why it can't be proven: {}", e.why))
             .note(how_to_remove(&e.hint));
-        match e.insertion {
-            Some(i) => d.fix(quick_fix(&i)),
-            None => d,
-        }
+        e.insertions.iter().fold(d, |d, i| d.fix(quick_fix(i)))
     }
 
     /// The report entry of the operation, without its id (the caller numbers the entries of a function), and the
@@ -213,7 +211,7 @@ impl Operation<'_> {
             rt: None,
             site: (self.module, self.site.span),
             related: Vec::new(),
-            fixes: e.insertion.into_iter().map(|i| entry_fix(program, self.module, i)).collect(),
+            fixes: e.insertions.into_iter().map(|i| entry_fix(program, self.module, i)).collect(),
             inside: None,
             called_at: Vec::new(),
             links_from: Vec::new(),
@@ -228,11 +226,11 @@ impl Operation<'_> {
         let expr = quoted_operation(&program.module(self.module).source, self.site.span);
         let advice = sites.advice(self.body, self.site);
         let why = advice.as_ref().map_or_else(|| self.why(&expr), |a| format!("{}.", a.why));
-        let (hint, insertion, condition) = match advice {
-            Some(a) => (a.remedy.hint, a.remedy.insertion, a.condition),
-            None => (self.hint(), None, self.condition()),
+        let (hint, insertions, condition) = match advice {
+            Some(a) => (a.hint(), a.remedies.into_iter().filter_map(|r| r.insertion).collect(), a.condition),
+            None => (self.hint(), Vec::new(), self.condition()),
         };
-        Explanation { message: self.headline(&expr), checked: self.checked(&expr), why, hint, insertion, condition, expr }
+        Explanation { message: self.headline(&expr), checked: self.checked(&expr), why, hint, insertions, condition, expr }
     }
 
     /// The condition on the variables of the operation that proves its check without a precondition, where one that
@@ -364,11 +362,10 @@ impl Operation<'_> {
                     };
                     ways.push(format!("compute in a wider type (`a as {wider} {symbol} b as {wider}`)"));
                 }
-                ways.push(match op {
-                    BinOp::Add => "use the wrapping `+%` or the saturating `+|` if that result is intended".into(),
-                    BinOp::Sub => "use the wrapping `-%` or the saturating `-|` if that result is intended".into(),
-                    _ => "use the wrapping `*%` if that result is intended".into(),
-                });
+                let named = |kind: &str, form: Option<Form>| form.map(|f| format!("the {kind} {}", f.name()));
+                let intended = forms(self.op.check).map(|f| [named("wrapping", f.wrapping), named("saturating", f.saturating)]);
+                let intended: Vec<String> = intended.into_iter().flatten().flatten().collect();
+                ways.push(format!("use {} if that result is intended", intended.join(" or ")));
                 format!("{}.", or_list(&ways))
             }
             OperationCheck::Division(_) => {

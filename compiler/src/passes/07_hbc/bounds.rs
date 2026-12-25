@@ -1199,7 +1199,7 @@ impl<'r> Bounds<'r> {
                     missing.or_else(|| hints.get_or_init(|| Hints::new(self)).advice(s, b, i, n))
                 });
                 let (why, remedy, missing) = match advice {
-                    Some(a) => (a.why, Some(a.remedy), a.condition),
+                    Some(a) => (a.why, Some(a.remedy), a.condition.map(|c| c.holds)),
                     None => (UNKNOWN_INDEX.to_string(), None, None),
                 };
                 let condition = self.check_condition(b, id).or(missing);

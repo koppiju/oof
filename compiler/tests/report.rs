@@ -505,7 +505,8 @@ fn reports_name_missing_preconditions() {
     assert!(advice.contains(why), "{advice}");
     assert!(advice.contains("How to remove it: add the precondition `players.len > 0` to the parameter `players` of \
                              `best` (`[]Player players: players.len > 0`)"), "{advice}");
-    assert!(advice.contains("Help: add the precondition `players.len > 0`"), "{advice}");
+    // the text names the change once; the fix of the JSON form has the title
+    assert!(!advice.contains("Help: add the precondition `players.len > 0`"), "{advice}");
     let (json, _) = check_output("missing_preconditions.oof", &["--report=json"]);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     let fix = &json["items"][0]["entries"][0]["fixes"][0];
@@ -516,7 +517,8 @@ fn reports_name_missing_preconditions() {
     for expected in [
         "  Why: nothing in `share` excludes 0 for the parameter `d`: `a / d` panics when `d` is 0.\n  How to remove it: \
          add the precondition `d != 0` to the parameter `d` of `share` (`u32 d: d != 0`)",
-        "  Why: nothing in `add` bounds the parameter `b`: `a + b` may overflow `u8` when `b` is larger than 155.\n  \
+        "  Why: nothing in `add` limits the parameter `b` enough: the compiler can prove that `a + b` fits in `u8` (8 bits) for \
+         `b` up to 155; any smaller limit works too.\n  \
          How to remove it: add the precondition `b <= 155` to the parameter `b` of `add` (`u8 b: b <= 155`)",
         "add the preconditions `a <= 127` and `b <= 127` to the parameters `a` and `b` of `add2`",
         "add the precondition `b <= a` to the parameter `b` of `sub`",

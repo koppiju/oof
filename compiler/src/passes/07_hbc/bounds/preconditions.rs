@@ -308,7 +308,7 @@ impl<'b, 'r> Search<'b, 'r> {
             _ => return None,
         };
         let remedy = suggestion(rel, body, c, &cond, &alternative(rel, body, &cond, &case));
-        Some(Advice { why, remedy, condition: c.text_in_body(rel, body) })
+        Some(Advice { why, remedy, alternative: None, condition: c.condition(rel, body, false) })
     }
 }
 

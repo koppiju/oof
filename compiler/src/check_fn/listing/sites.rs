@@ -27,8 +27,8 @@ pub(super) fn of_function(cx: &Context, f: DefId) -> Vec<Entry> {
         let mut entry = Entry { at: site.at, ..Entry::new(group, kind, f, site.span, what(&site)) };
         match cx.sites.advice(body, &site) {
             Some(advice) => {
+                entry.hint = Some(advice.hint());
                 entry.why = Some(advice.why);
-                entry.hint = Some(advice.remedy.hint);
             }
             None => entry.hint = Some(remedy(cx, f, &site)),
         }
@@ -92,6 +92,5 @@ fn what(site: &Site) -> String {
 /// How to remove the site, as the errors of the capabilities say it.
 fn remedy(cx: &Context, f: DefId, site: &Site) -> String {
     let module = cx.program.module(def_module(cx.program, f));
-    let code = module.source.get(site.span.lo..site.span.hi).unwrap_or_default();
-    remedies::of_site(site.cap, &site.kind, code)
+    remedies::of_site(site.cap, site, module, false)
 }

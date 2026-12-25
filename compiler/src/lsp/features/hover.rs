@@ -156,7 +156,7 @@ impl FileView<'_> {
 /// headline is left out: the editor shows it already, as the message of the diagnostic at the operation (whose
 /// notes are therefore not part of the message, see `DiagSource::notes_in_hover`). `None` without notes.
 fn residual_text(d: &Diag) -> Option<String> {
-    let items: Vec<String> = d.notes.iter().map(|n| format!("- {n}")).collect();
+    let items: Vec<String> = d.shown_notes().map(|n| format!("- {n}")).collect();
     (!items.is_empty()).then(|| items.join("\n"))
 }
 

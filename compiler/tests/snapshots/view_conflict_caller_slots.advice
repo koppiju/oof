@@ -19,8 +19,6 @@ Advice: runtime check B0001 in `clear`: index into `*slots`, and the compiler ca
    │                             ────┬───  
    │                                 ╰───── bounds check
    │ 
-   │ Help: add the precondition `slots.len > 0`
-   │ 
    │ Note 1: What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
    │ 
    │ Note 2: Why it can't be proven: the index is 0, and nothing in `clear` shows that `slots` is not empty: the check fails when `slots` is empty.

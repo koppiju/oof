@@ -218,6 +218,20 @@ main.oof:1:31: in `ratio`: a division by zero (or an overflow) is not excluded
 1 site may panic
 ```
 
+Where the operation is part of a condition, the help starts with a test in front of it. `&&` evaluates its right side
+only if its left side is true, so the operation then runs only with operands for which it cannot panic:
+
+```oof
+@nopanic
+pub u1 is_free([]u8 seats, usize n) {
+    // `n * n` alone may overflow; 4294967295 is the largest `n` for which it fits in 64 bits
+    if n <= 4294967295 && n * n <= seats.len { return true }
+    false
+}
+
+u8 main() { 0 }
+```
+
 Integer operations of your own code that may panic are also part of the normal report
 ([Arithmetic checks](../hbc/report.md#arithmetic-checks)).
 

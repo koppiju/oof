@@ -16,6 +16,7 @@ pub mod json;
 pub mod pretty;
 pub mod probe;
 pub mod stack;
+mod guard;
 mod statement;
 pub mod static_mode;
 pub mod termination;

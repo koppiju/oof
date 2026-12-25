@@ -1,5 +1,5 @@
-//@ compile-fail: bound the operands of `+` by a precondition or a test, write `+%` (wrapping) or `+|` (saturating) where that is intended, or use `x.try_add(y)` (`std.num`)
-// The help of an overflow names the operation and its wrapping and saturating forms.
+//@ compile-fail: or use `s.try_add(x)` (`std.num`), which is `none` on overflow, or, where that is intended, `s +% x` wraps around or `s +| x` stops at the limit of the type
+// The help of an overflow writes the forms that cannot panic with the operands of the operation.
 
 @nopanic
 u32 total([]u32 xs) {

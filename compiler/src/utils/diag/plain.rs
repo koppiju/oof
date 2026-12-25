@@ -13,7 +13,7 @@ pub fn render(program: &Program, d: &Diag) -> String {
         let (f, ln, c) = location(program, l.module, l.span.lo);
         s.push_str(&format!("\n{f}:{ln}:{c}: note: {}", l.msg));
     }
-    for n in &d.notes {
+    for n in d.shown_notes() {
         s.push_str(&format!("\n  note: {n}"));
     }
     s

@@ -7,14 +7,77 @@
 //! early, or where the program does not need it.
 
 use crate::datastructures::ir::ast::{
-    BinOp, Block, CatchHandler, Cond, Expr, ExprKind, FStrPart, Item, ItemKind, Module, OofTarget, StmtKind,
+    BinOp, Block, CatchHandler, Cond, Expr, ExprKind, FStrPart, Item, ItemKind, Module, OofTarget, Stmt, StmtKind,
 };
 use crate::datastructures::span::Span;
+use crate::passes::resolver::ModuleData;
 
 /// The innermost statement of `module` that contains the operation at `at`, if it evaluates the operation exactly
 /// once and starts its line in `source`.
 pub(super) fn insertable_before(module: &Module, source: &str, at: Span) -> Option<Span> {
-    in_items(&module.items, at).filter(|s| starts_line(source, *s))
+    body_in(&module.items, at).and_then(|b| in_block(b, at)).filter(|s| starts_line(source, *s))
+}
+
+/// The expressions of `module` around the operation at `at`, from the outermost of its statement to the operation.
+pub(super) fn enclosing(module: &Module, at: Span) -> Vec<&Expr> {
+    let mut out = Vec::new();
+    let mut next = body_in(&module.items, at).and_then(|b| expr_in(b, at));
+    while let Some(e) = next {
+        out.push(e);
+        if e.span == at {
+            // (a parenthesized operation has the span of its parentheses: the operation is inside)
+            break;
+        }
+        next = match parts(&e.kind).into_iter().find(|p| p.span().contains(at)) {
+            Some(Part::Once(x) | Part::Varying(x)) => Some(x),
+            Some(Part::Block(b)) => {
+                out.clear();
+                expr_in(b, at)
+            }
+            None => None,
+        };
+    }
+    out
+}
+
+/// The longest operand that a message repeats.
+const MAX_OPERAND: usize = 24;
+
+/// The operands of the operation at `at` as a method call or another operator can use them (`a + b` in parentheses);
+/// `None` where they are too long to repeat, or the first one is a number, whose type the rewritten form may not know.
+pub(super) fn operands(module: &ModuleData, at: Span) -> Option<(String, Option<String>)> {
+    let mut e = *enclosing(&module.ast, at).last()?;
+    while let ExprKind::Paren(inner) = &e.kind {
+        e = inner;
+    }
+    let (x, y) = match &e.kind {
+        ExprKind::Binary { lhs, rhs, .. } => (lhs, Some(rhs)),
+        ExprKind::Assign { op: Some(_), place, value } => (place, Some(value)),
+        ExprKind::Unary { operand, .. } => (operand, None),
+        _ => return None,
+    };
+    if matches!(x.kind, ExprKind::Lit(_)) {
+        return None;
+    }
+    let text = |e: &Expr| {
+        let text = module.source.get(e.span.lo..e.span.hi).filter(|t| t.len() <= MAX_OPERAND && !t.contains('\n'))?;
+        let whole = matches!(
+            e.kind,
+            ExprKind::Path { .. }
+                | ExprKind::Lit(_)
+                | ExprKind::This
+                | ExprKind::Paren(_)
+                | ExprKind::Field { .. }
+                | ExprKind::Index { .. }
+                | ExprKind::Call { .. }
+                | ExprKind::MethodCall { .. }
+        );
+        Some(if whole { text.to_string() } else { format!("({text})") })
+    };
+    Some((text(x)?, match y {
+        Some(y) => Some(text(y)?),
+        None => None,
+    }))
 }
 
 /// Whether `span` starts a line of `source` (only blanks before it on its line).
@@ -24,11 +87,12 @@ pub(super) fn starts_line(source: &str, span: Span) -> bool {
     source[line_start..lo].trim().is_empty()
 }
 
-fn in_items(items: &[Item], at: Span) -> Option<Span> {
+/// The body of the function around `at`.
+fn body_in(items: &[Item], at: Span) -> Option<&Block> {
     items.iter().find_map(|item| match &item.kind {
-        ItemKind::Fn(f) => f.body.as_ref().filter(|b| b.span.contains(at)).and_then(|b| in_block(b, at)),
-        ItemKind::Impl(i) => in_items(&i.items, at),
-        ItemKind::Trait(t) => in_items(&t.items, at),
+        ItemKind::Fn(f) => f.body.as_ref().filter(|b| b.span.contains(at)),
+        ItemKind::Impl(i) => body_in(&i.items, at),
+        ItemKind::Trait(t) => body_in(&t.items, at),
         _ => None,
     })
 }
@@ -40,13 +104,24 @@ fn in_block(block: &Block, at: Span) -> Option<Span> {
         return in_expr(tail, at, (!block.arrow).then_some(tail.span));
     }
     let stmt = block.stmts.iter().find(|s| s.span.contains(at))?;
+    in_expr(expr_of(stmt, at)?, at, Some(stmt.span))
+}
+
+/// The expression of the block `block` itself around `at`: its tail, or one of a statement.
+fn expr_in(block: &Block, at: Span) -> Option<&Expr> {
+    let tail = block.tail.as_deref().filter(|e| e.span.contains(at));
+    tail.or_else(|| expr_of(block.stmts.iter().find(|s| s.span.contains(at))?, at))
+}
+
+/// The expression of the statement `stmt` around `at`.
+fn expr_of(stmt: &Stmt, at: Span) -> Option<&Expr> {
     let parts: Vec<&Expr> = match &stmt.kind {
         StmtKind::Local { cond, init, .. } => init.iter().chain(cond.as_deref()).collect(),
         StmtKind::Unpack { value, .. } => vec![value],
         StmtKind::JointAssign { places, values } => places.iter().chain(values).collect(),
         StmtKind::Expr { expr, .. } => vec![expr],
     };
-    in_expr(parts.into_iter().find(|e| e.span.contains(at))?, at, Some(stmt.span))
+    parts.into_iter().find(|e| e.span.contains(at))
 }
 
 /// The statement around `at` in the expression `e`, which contains it: one of a block inside `e`, or `around`, the

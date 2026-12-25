@@ -154,6 +154,15 @@ impl Diag {
         self.notes.iter().filter_map(|n| n.strip_prefix("hint: ")).collect()
     }
 
+    /// The notes as a text shows them: without the titles of fixes ([`Diag::fix`]) that another note already says, in
+    /// the same words or, in a hint, with the same code. An editor offers the fixes by their titles.
+    pub fn shown_notes(&self) -> impl Iterator<Item = &str> {
+        self.notes.iter().map(String::as_str).filter(|note| {
+            let title = note.strip_prefix("hint: ").filter(|t| self.fixes.iter().any(|f| f.title == *t));
+            title.is_none_or(|title| !self.notes.iter().any(|other| other.len() > note.len() && says(other, title)))
+        })
+    }
+
     /// Adds a hint that a mechanical fix performs, with the fix.
     pub fn fix(self, fix: Fix) -> Diag {
         let mut d = self.hint(&fix.title);
@@ -180,6 +189,17 @@ impl Diag {
         let module = self.module;
         self.label(module, span, msg)
     }
+}
+
+/// Whether `note` already describes the change of the fix `title`: it contains the title, or it is a hint with all of
+/// the title's code, of which at least one piece is more than a name (`` `if b != 0` ``).
+fn says(note: &str, title: &str) -> bool {
+    if note.contains(title) {
+        return true;
+    }
+    let mut code = title.split('`').skip(1).step_by(2).peekable();
+    let is_name = |c: &str| c.chars().all(|c| c.is_alphanumeric() || "_.@".contains(c));
+    note.starts_with("hint: ") && code.clone().any(|c| !is_name(c)) && code.all(|c| note.contains(c))
 }
 
 #[cfg(test)]
@@ -262,5 +282,25 @@ mod tests {
         let second = source.rfind("@explicit").unwrap();
         let removal = Edit::removal(source, Span::new(second, second + "@explicit".len()));
         assert!(apply(source, &removal).ends_with("}\nu0 f() {}\n"));
+    }
+}
+
+#[cfg(test)]
+mod shown_notes_tests {
+    use super::*;
+
+    #[test]
+    fn a_text_leaves_out_a_fix_that_a_hint_already_describes() {
+        for (hint, title, shown) in [
+            ("add the precondition `n <= 4` to `f`", "add the precondition `n <= 4`", 1),
+            ("test the condition first (`if b != 0 { .. }`)", "guard the call with `if b != 0`", 1),
+            // the same name in both does not make them the same change
+            ("call `f` after the lock", "remove `f`", 2),
+            ("or return an optional", "add the precondition `n <= 4`", 2),
+        ] {
+            let fix = Fix::replace(title, Span::new(0, 0), "");
+            let d = Diag::error(ModuleId(0), Span::new(0, 1), "m").hint(hint).fix(fix);
+            assert_eq!(d.shown_notes().count(), shown, "{hint} / {title}");
+        }
     }
 }

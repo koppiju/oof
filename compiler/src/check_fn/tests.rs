@@ -91,7 +91,7 @@ fn the_call_tree_is_listed_with_its_paths() {
     assert_eq!(r.tree.path(step)[0].caller, r.tree.root());
     // the advice of D242 says why and how
     let overflow = r.entries.iter().find(|e| e.kind == "overflow").unwrap();
-    assert!(overflow.why.as_deref().is_some_and(|w| w.contains("`a + b` may overflow")), "{overflow:?}");
+    assert!(overflow.why.as_deref().is_some_and(|w| w.contains("the largest common limit for which `a + b` fits in `u32`")), "{overflow:?}");
     assert!(overflow.hint.as_deref().is_some_and(|h| h.starts_with("add the precondition")), "{overflow:?}");
 }
 

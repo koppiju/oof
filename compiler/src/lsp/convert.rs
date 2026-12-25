@@ -160,7 +160,7 @@ impl<'p> ProgramFiles<'p> {
                 Some(DiagnosticRelatedInformation { location, message: l.msg.clone() })
             })
             .collect();
-        let notes = d.notes.iter().filter(|_| !source.notes_in_hover()).map(String::as_str);
+        let notes = d.shown_notes().filter(|_| !source.notes_in_hover());
         let message = std::iter::once(d.msg.as_str()).chain(notes).collect::<Vec<_>>();
         let diagnostic = Diagnostic {
             range: location.range,

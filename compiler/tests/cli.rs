@@ -398,7 +398,7 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert!(stdout.contains("tests/programs/static_mode.oof:19:33 ]"), "{stdout}");
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
     assert!(stdout.contains("How to remove it: add the precondition `i < values.len` to the parameter `i` of `at`"), "{stdout}");
-    assert!(stdout.contains("Help: add the precondition `i < values.len`"), "{stdout}");
+    assert!(!stdout.contains("Help: add the precondition `i < values.len`"), "{stdout}");
     let summary = "2 checks (2 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 2 functions; 16 of 18 runtime \
                    operations eliminated statically\n";
     assert!(stdout.ends_with(summary), "{stdout}");

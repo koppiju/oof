@@ -39,9 +39,23 @@ use crate::utils::items::item_path;
 pub(crate) struct Advice {
     pub why: String,
     pub remedy: Remedy,
+    /// what the function can do instead of requiring a precondition, if `remedy` does not say it already
+    pub alternative: Option<String>,
     /// the condition that proves the check where it holds right before the operation, if the cause shows one
     /// ([`Reason::condition`](crate::datastructures::instrumentation::Reason::condition))
-    pub condition: Option<String>,
+    pub condition: Option<Condition>,
+}
+
+/// A condition as it can be written anywhere in the body of the function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Condition {
+    /// `n <= 10`
+    pub holds: String,
+    /// its negation, `n > 10`
+    pub fails: String,
+    /// whether the condition holds for all operands with which the operation does not panic, so that a test of it
+    /// excludes no others
+    pub exact: bool,
 }
 
 /// A term of a candidate precondition.
@@ -92,9 +106,9 @@ impl Candidate {
         self.render(rel, body, negated)
     }
 
-    /// The condition as it can be written anywhere in the body: its text, if no other variable of the body has the name
-    /// of one it mentions.
-    pub(crate) fn text_in_body(&self, rel: &TypeRel, body: &Body) -> Option<String> {
+    /// The condition as it can be written anywhere in the body, if no other variable of the body has the name of one it
+    /// mentions. `exact`: see [`Condition::exact`].
+    pub(crate) fn condition(&self, rel: &TypeRel, body: &Body, exact: bool) -> Option<Condition> {
         let unique = |l: Local| {
             let name = body.local(l).name.as_deref();
             name.is_some_and(is_source_name) && body.locals.iter().filter(|d| d.name.as_deref() == name).count() == 1
@@ -105,7 +119,10 @@ impl Candidate {
             Term::Product(a, b) => unique(*a) && unique(*b),
             Term::Int(_) => true,
         };
-        if names_one(&self.lhs) && names_one(&self.rhs) { self.text(rel, body) } else { None }
+        if !names_one(&self.lhs) || !names_one(&self.rhs) {
+            return None;
+        }
+        Some(Condition { holds: self.text(rel, body)?, fails: self.negated_text(rel, body)?, exact })
     }
 
     fn render(&self, rel: &TypeRel, body: &Body, op: BinOp) -> Option<String> {
@@ -354,21 +371,21 @@ fn existing_condition(source: &str, at: usize) -> Option<(String, usize)> {
     (!text.is_empty()).then(|| (text.to_string(), end))
 }
 
-/// The other way to remove a check that the precondition `cond` removes: handle the case in the function itself, by
-/// returning an optional that is `none` where the condition does not hold. `case`: what the callers would pass then
-/// ("an empty `players`", "`d == 0`").
+/// The other way to remove a check that the precondition `cond` removes: handle the case in the function itself, with
+/// the result that its type has for a failure (`none`, `false`, an error). `case`: what the callers would pass then
+/// ("an empty `players`", "`d == 0`"). Empty where the function has no such result: it never returns.
 pub(crate) fn alternative(rel: &TypeRel, body: &Body, cond: &str, case: &str) -> String {
     let function = item_path(rel.tcx.program, body.owner);
     let ret = body.locals[0].ty;
-    match rel.kind(ret) {
-        TyKind::Unit => format!("Or, if callers may pass {case}, test `{cond}` in `{function}` and skip the operation \
-                                 otherwise."),
-        TyKind::Optional(_) => format!("Or, if callers may pass {case}, test `{cond}` and return `none` otherwise."),
-        _ => format!(
-            "Or, if callers may pass {case}, return an optional (`?{}`): test `{cond}` and return `none` otherwise.",
-            rel.name(ret)
-        ),
-    }
+    let otherwise = match rel.kind(ret) {
+        TyKind::Never => return String::new(),
+        TyKind::Unit => format!("test `{cond}` in `{function}` and skip the operation otherwise"),
+        TyKind::Optional(_) => format!("test `{cond}` and return `none` otherwise"),
+        TyKind::Bool => format!("test `{cond}` and return `false` otherwise"),
+        TyKind::Result { .. } => format!("test `{cond}` and return an error otherwise (`oof ..`)"),
+        _ => format!("return an optional (`?{}`): test `{cond}` and return `none` otherwise", rel.name(ret)),
+    };
+    format!("Or, if callers may pass {case}, {otherwise}.")
 }
 
 #[cfg(test)]

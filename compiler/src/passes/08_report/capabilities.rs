@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use self::sites::{Site, Sites};
 use super::checked_operations;
-use super::probe;
+use super::{probe, quick_fix};
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::span::Span;
@@ -40,7 +40,7 @@ use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
-use crate::utils::diag::{Diag, Fix, Label};
+use crate::utils::diag::{Diag, Label};
 use super::wording::how_to_remove;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::{def_module, item_path, location, short_location};
@@ -125,7 +125,7 @@ pub fn sites_text(
             let (file, line, col) = short_location(program, module, s.span.lo);
             let mut text = format!("{file}:{line}:{col}: in `{name}`: {}\n", s.what);
             if let Some(a) = finder.advice(&bodies[&f], &s) {
-                text += &format!("  Why: {}.\n  {}\n", a.why, how_to_remove(&a.remedy.hint));
+                text += &format!("  Why: {}.\n  {}\n", a.why, how_to_remove(&a.hint()));
             }
             let (file, line, col) = location(program, module, s.span.lo);
             let at = format!("{file}:{line}:{col}");
@@ -195,8 +195,9 @@ impl Check<'_> {
         let mut remedies = Vec::new();
         for site in own.iter().take(MAX_LABELS) {
             d = d.label(module, site.span, site.what.clone());
-            advice.extend(self.finder.advice(&self.bodies[&f], site));
-            remedies.push(self.site_remedy(module, site));
+            let found = self.finder.advice(&self.bodies[&f], site);
+            remedies.push(self.site_remedy(module, site, found.is_some()));
+            advice.extend(found);
         }
         // each callee that breaks the capability once, with one chain down to a site
         let mut callees = BTreeMap::new();
@@ -222,11 +223,14 @@ impl Check<'_> {
             ));
         }
         d = d.note(note(cap));
-        // the preconditions that remove sites of the function itself (D242) come before the general hint
+        // the tests and preconditions that remove sites of the function itself (D242) come before the general hint
         for a in advice {
-            d = d.note(format!("{}.", capitalized(&a.why))).hint(a.remedy.hint.clone());
-            if let Some(i) = a.remedy.insertion {
-                d = d.fix(Fix::replace(i.title.clone(), i.span(), i.text));
+            d = d.note(format!("{}.", capitalized(&a.why)));
+            for r in a.remedies {
+                d = d.hint(&r.hint);
+                if let Some(i) = r.insertion {
+                    d = d.fix(quick_fix(&i));
+                }
             }
         }
         let help = remedies::help(cap, remedies, more.map(|_| report.as_str()));
@@ -250,7 +254,7 @@ impl Check<'_> {
             let d = Diag::error(module, span, headline(&site.what)).with_label_opt(declared.clone());
             parts.push(match checked_operations::note(self.rel, self.finder, body, module, site) {
                 Some(note) => Diag { notes: note.notes, fixes: note.fixes, ..d },
-                None => d.hint(remedies::help(cap, [self.site_remedy(module, site)], None)),
+                None => d.hint(remedies::help(cap, [self.site_remedy(module, site, false)], None)),
             });
         }
         let mut seen = FxHashSet::default();
@@ -275,11 +279,11 @@ impl Check<'_> {
         self.summary.contains_key(&g) && !declares(self.typed, g, self.cap)
     }
 
-    /// How to remove `site`, a site of a function of `module`.
-    fn site_remedy(&self, module: ModuleId, site: &Site) -> String {
-        let source = self.program.modules.get(module.0 as usize).map(|m| m.source.as_str()).unwrap_or_default();
-        let code = source.get(site.span.lo..site.span.hi).unwrap_or_default();
-        remedies::of_site(self.cap, &site.kind, code)
+    /// How to remove `site`, a site of a function of `module`; `advised`: the error already says which test or
+    /// precondition removes it.
+    fn site_remedy(&self, module: ModuleId, site: &Site, advised: bool) -> String {
+        let Some(module) = self.program.modules.get(module.0 as usize) else { return String::new() };
+        remedies::of_site(self.cap, site, module, advised)
     }
 
     /// How to remove a call of `g`, which breaks the capability: with the `try_` form of `g` if it has one (a

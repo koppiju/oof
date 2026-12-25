@@ -96,7 +96,7 @@ impl SourceFiles for SingleFile<'_> {
     }
 
     fn plain(&self, d: &Diag) -> String {
-        let notes: String = d.notes.iter().map(|n| format!("\n  note: {n}")).collect();
+        let notes: String = d.shown_notes().map(|n| format!("\n  note: {n}")).collect();
         format!("{}: {}: {}{notes}", self.name, d.severity.name(), d.msg)
     }
 }
@@ -133,7 +133,7 @@ impl<'p> Renderer<'p> {
             .with_config(self.config)
             .with_message(&d.msg)
             .with_labels(labels(d));
-        for n in &d.notes {
+        for n in d.shown_notes() {
             match n.strip_prefix("hint: ") {
                 Some(hint) => report.add_help(hint),
                 None => report.add_note(n),

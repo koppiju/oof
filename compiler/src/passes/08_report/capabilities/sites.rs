@@ -5,10 +5,11 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 
+use super::super::guard::tested_first;
 use super::super::operation_text;
 use super::super::wording::hints;
 use crate::datastructures::capabilities::Capability::{self, NoAlloc, NoPanic, NoWait};
-use crate::datastructures::instrumentation::{Classified, Verdict};
+use crate::datastructures::instrumentation::{Classified, Remedy, Verdict};
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::{Coercion, ExprKind, Intrinsic};
 use crate::datastructures::ir::mir::{
@@ -153,6 +154,24 @@ pub(crate) struct Sites<'a> {
     arithmetic: OnceCell<Arithmetic<'a, 'a>>,
 }
 
+/// What is known about an integer operation that may panic ([`Sites::advice`]).
+pub(crate) struct SiteAdvice {
+    /// why the operation may panic
+    pub why: String,
+    /// the changes after which it cannot, the one that suits the code best first; at least one
+    pub remedies: Vec<Remedy>,
+    /// the condition that proves the operation where it holds right before it, if it can be written
+    pub condition: Option<String>,
+}
+
+impl SiteAdvice {
+    /// The changes as one text: "write `..`: .. Or add the precondition ..".
+    pub fn hint(&self) -> String {
+        let hints: Vec<&str> = self.remedies.iter().map(|r| r.hint.as_str()).collect();
+        hints.join(" Or ")
+    }
+}
+
 impl<'a> Sites<'a> {
     /// The sites of the final `bodies`, as hybrid borrow checking (`hbc`) left them.
     pub fn new(rel: &'a TypeRel<'a>, hbc: &'a HbcOutput, bodies: &'a FxHashMap<DefId, Body>) -> Sites<'a> {
@@ -171,12 +190,20 @@ impl<'a> Sites<'a> {
         }
     }
 
-    /// For an integer operation that may panic, the precondition after which it cannot, with why it may panic
-    /// without it (D242).
-    pub fn advice(&self, body: &Body, site: &Site) -> Option<Advice> {
+    /// For an integer operation that may panic, the changes after which it cannot, with why it may panic without them:
+    /// the test in front of it where it is part of a condition, and the missing precondition (D242).
+    pub fn advice(&self, body: &Body, site: &Site) -> Option<SiteAdvice> {
         let op = site.checked?;
         let prover = || self.overflow.cloned().unwrap_or_else(|| OverflowProver::new(self.rel, self.bodies));
-        self.arithmetic.get_or_init(|| Arithmetic::new(self.rel, prover())).missing(body, op.block, op.statement)
+        let search = self.arithmetic.get_or_init(|| Arithmetic::new(self.rel, prover()));
+        let Advice { why, mut remedy, alternative, condition } = search.missing(body, op.block, op.statement)?;
+        let module = self.rel.tcx.program.module(self.rel.tcx.def_module(body.owner));
+        let test = condition.as_ref().and_then(|c| tested_first(module, site.span, c));
+        if let (None, Some(alternative)) = (&test, alternative) {
+            remedy.hint = format!("{} {alternative}", remedy.hint);
+        }
+        let remedies = test.into_iter().chain([remedy]).collect();
+        Some(SiteAdvice { why, remedies, condition: condition.map(|c| c.holds) })
     }
 
     /// The integer operations and slices of `body` whose checks remain (the sites of [`Sites::of`] with

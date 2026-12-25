@@ -352,23 +352,7 @@ fn assume_hint(condition: &str, before: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use crate::driver::{Options, check};
-    use crate::datastructures::dependencies::Dependencies;
-    use crate::passes::resolver::Overlay;
-    use crate::utils::diag::{Diag, Severity};
-
-    /// The errors of the program `src`.
-    fn errors(src: &str) -> Vec<Diag> {
-        let path = PathBuf::from("strict.oof");
-        let mut sources = Overlay::default();
-        sources.set(path.clone(), src.to_string());
-        match check(&path, &Dependencies::default(), &sources, Options::default()) {
-            Ok(_) => Vec::new(),
-            Err(rejected) => rejected.diags.into_iter().filter(|d| d.severity == Severity::Error).collect(),
-        }
-    }
+    use crate::driver::check_source;
 
     /// Strict mode with every category offers to insert an `assume` for each check whose condition can be written, and
     /// the program compiles with it.
@@ -390,12 +374,12 @@ mod tests {
             ("u32 f(u32 a, u32 b) {\n    a + b\n}", "a <= 2147483647 && b <= 2147483647"),
         ] {
             let src = format!("@!strict(all)\npub {function}\nu8 main() {{ 0 }}\n");
-            let found = errors(&src);
+            let found = check_source(&src);
             assert_eq!(found.len(), 1, "{function}: {found:#?}");
             let title = format!("check it at run time where the program knows it holds: insert `assume {condition}`");
             let fix = found[0].fixes.iter().find(|f| f.title == title);
             let fixed = fix.unwrap_or_else(|| panic!("{function}: {:#?}", found[0])).apply(&src);
-            let left = errors(&fixed);
+            let left = check_source(&fixed);
             assert!(left.is_empty(), "{fixed}: {left:#?}");
         }
     }

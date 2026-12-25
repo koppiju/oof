@@ -1293,6 +1293,18 @@ fn print_summary(instr_report: &Report, job: &Job) {
     }
 }
 
+/// The errors of the program `src`, checked with the default options.
+#[cfg(test)]
+pub(crate) fn check_source(src: &str) -> Vec<Diag> {
+    let path = PathBuf::from("main.oof");
+    let mut sources = Overlay::default();
+    sources.set(path.clone(), src.to_string());
+    match check(&path, &Dependencies::default(), &sources, Options::default()) {
+        Ok(_) => Vec::new(),
+        Err(rejected) => rejected.diags.into_iter().filter(|d| d.severity == Severity::Error).collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

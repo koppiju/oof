@@ -19,7 +19,7 @@
 //! unsigned `a - b`) and the facts of the conditions (divisions).
 
 use super::{
-    Advice, Candidate, Term, alternative, assumed, copied_from, moved, searched, suggestion, unchanged_parameters,
+    Advice, Candidate, Condition, Term, alternative, assumed, copied_from, moved, searched, suggestion, unchanged_parameters,
 };
 use crate::datastructures::instrumentation::Remedy;
 use crate::datastructures::ir::ast::BinOp;
@@ -46,6 +46,9 @@ struct Site<'b> {
     op: BinOp,
     int: IntTy,
 }
+
+/// The bounds of a parameter of which one must prove the operation before the largest one is searched.
+const SMALL_BOUNDS: [u128; 3] = [0, 15, 255];
 
 impl<'a, 'r> Arithmetic<'a, 'r> {
     /// The search with the range summaries of the program in `overflow`.
@@ -104,7 +107,7 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
             .find(|c| self.proves(site, std::slice::from_ref(c)))?;
         let (name, function) = (self.name(site.body, d), item_path(self.rel.tcx.program, site.body.owner));
         let why = format!("nothing in `{function}` excludes 0 for the parameter `{name}`: {expr} panics when `{name}` is 0");
-        self.advice(site.body, &c, why)
+        self.advice(site.body, &c, !site.int.is_signed(), why)
     }
 
     /// `b <= a` for the unsigned `a - b` of two parameters.
@@ -116,7 +119,7 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
         let (a, b) = (self.name(site.body, a), self.name(site.body, b));
         let function = item_path(self.rel.tcx.program, site.body.owner);
         let why = format!("nothing in `{function}` shows that `{b}` is at most `{a}`: {expr} panics for calls with `{b} > {a}`");
-        self.advice(site.body, &c, why)
+        self.advice(site.body, &c, true, why)
     }
 
     /// `a >= c` for the unsigned `a - c` of a parameter and a constant.
@@ -126,7 +129,7 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
         let name = self.name(site.body, a);
         let function = item_path(self.rel.tcx.program, site.body.owner);
         let why = format!("nothing in `{function}` shows that `{name}` is at least {c}: {expr} panics for calls with `{name} < {c}`");
-        self.advice(site.body, &cand, why)
+        self.advice(site.body, &cand, true, why)
     }
 
     /// The weakest bound `p <= c` under which the operation is proven, unless it leaves `p` no useful value (`b <= 0`
@@ -144,45 +147,79 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
         let cand = Candidate::new(Term::Param(p), BinOp::Le, Term::Int(c), p);
         let name = self.name(site.body, p);
         let function = item_path(self.rel.tcx.program, site.body.owner);
+        let ty = format!("`{}` ({} bits)", site.int.name(), site.int.bits());
+        let largest = self.is_largest(site, &[p], c);
+        let exact = largest || op_is_shift(site.op) && c + 1 == u128::from(site.int.bits());
         let why = match site.op {
-            BinOp::Shl | BinOp::Shr => {
-                format!("nothing in `{function}` bounds the parameter `{name}`: {expr} panics when `{name}` is larger than {c}")
-            }
+            BinOp::Shl | BinOp::Shr => format!(
+                "nothing in `{function}` limits the parameter `{name}` enough: {expr} panics when `{name}` is larger than {c}, \
+                 since {ty} can only be shifted by less than its number of bits"
+            ),
+            _ if largest => format!(
+                "nothing in `{function}` limits the parameter `{name}` enough: {c} is the largest `{name}` for which \
+                 {expr} fits in {ty}; any smaller limit works too"
+            ),
             _ => format!(
-                "nothing in `{function}` bounds the parameter `{name}`: {expr} may overflow `{}` when `{name}` is \
-                 larger than {c}",
-                site.int.name()
+                "nothing in `{function}` limits the parameter `{name}` enough: the compiler can prove that {expr} fits in \
+                 {ty} for `{name}` up to {c}; any smaller limit works too"
             ),
         };
-        self.advice(site.body, &cand, why)
+        self.advice(site.body, &cand, exact, why)
+    }
+
+    /// Whether `c` is exactly the largest value of the operands `params` for which the result fits: it fits for `c`
+    /// and not for `c + 1`. Known only where the other operand is one of `params` too or a constant; elsewhere the
+    /// bound is the largest one the analyses prove.
+    fn is_largest(&self, site: &Site, params: &[Local], c: u128) -> bool {
+        let StatementKind::Assign(_, Rvalue::Binary(op, x, y)) = &site.body.blocks[site.block].statements[site.statement].kind
+        else {
+            return false;
+        };
+        let value = |o: &Operand, v: u128| match o {
+            Operand::Const(Const::Int { value, .. }) => Some(*value),
+            _ => self.parameter(site.body, o).filter(|p| params.contains(p)).map(|_| v),
+        };
+        // (`None`: an operand is not known)
+        let fits = |v: u128| {
+            let (x, y) = (value(x, v)?, value(y, v)?);
+            let result = match op {
+                BinOp::Add => x.checked_add(y),
+                BinOp::Sub => x.checked_sub(y),
+                BinOp::Mul => x.checked_mul(y),
+                _ => return None,
+            };
+            Some(result.is_some_and(|r| r <= site.int.range().1.max(0) as u128))
+        };
+        fits(c) == Some(true) && c.checked_add(1).and_then(fits) == Some(false)
     }
 
     /// The same bound on both operands, where no bound on one of them helps (advice without a quick fix).
     fn both_bounded(&self, site: &Site, a: Local, b: Local, expr: &str) -> Option<Advice> {
         let c = self.largest_bound(site, &[a, b])?;
-        let both = [a, b].map(|p| Candidate::new(Term::Param(p), BinOp::Le, Term::Int(c), p));
+        let conditions = [a, b].map(|p| Candidate::new(Term::Param(p), BinOp::Le, Term::Int(c), p).condition(self.rel, site.body, false));
+        let largest = self.is_largest(site, &[a, b], c);
         let (a, b) = (self.name(site.body, a), self.name(site.body, b));
         let function = item_path(self.rel.tcx.program, site.body.owner);
-        let why = format!(
-            "nothing in `{function}` bounds the parameters `{a}` and `{b}`: {expr} may overflow `{}` when they are \
-             large",
-            site.int.name()
-        );
-        // there is no saturating multiplication operator, only the method of `std.num`
-        let saturating = match site.op {
-            BinOp::Mul => format!("`{a}.saturating_mul({b})`"),
-            op => format!("`{}|`", op_symbol(op)),
+        let ty = format!("`{}` ({} bits)", site.int.name(), site.int.bits());
+        let bound = match largest {
+            true => format!("{c} is the largest common limit for which {expr} fits in {ty}"),
+            false => format!("the compiler can prove that {expr} fits in {ty} when both are at most {c}"),
         };
+        let why = format!("nothing in `{function}` limits the parameters `{a}` and `{b}` enough: {bound}");
         let hint = format!(
             "add the preconditions `{a} <= {c}` and `{b} <= {c}` to the parameters `{a}` and `{b}` of `{function}` (or \
-             other bounds whose {} fits in `{}`); the callers then show them where they call `{function}`. Or use \
-             wrapping (`{}%`) or saturating ({saturating}) arithmetic where overflow is intended.",
+             other limits whose {} fits); the callers then show them where they call `{function}`.",
             if site.op == BinOp::Mul { "product" } else { "sum" },
-            site.int.name(),
-            op_symbol(site.op),
         );
-        let conditions: Option<Vec<String>> = both.iter().map(|c| c.text_in_body(self.rel, site.body)).collect();
-        Some(Advice { why, remedy: Remedy { hint, insertion: None }, condition: conditions.map(|c| c.join(" && ")) })
+        let condition = match conditions {
+            [Some(a), Some(b)] => Some(Condition {
+                holds: format!("{} && {}", a.holds, b.holds),
+                fails: format!("{} || {}", a.fails, b.fails),
+                exact: false,
+            }),
+            _ => None,
+        };
+        Some(Advice { why, remedy: Remedy { hint, insertion: None }, alternative: None, condition })
     }
 
     /// The largest `c` such that the operation is proven with `p <= c` for every parameter `p` of `params` (of one
@@ -191,9 +228,10 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
         let with = |c: u128| -> Vec<Candidate> {
             params.iter().map(|p| Candidate::new(Term::Param(*p), BinOp::Le, Term::Int(c), *p)).collect()
         };
-        self.proves(site, &with(0)).then_some(())?;
         let int = self.int_of(site.body, &Operand::Copy(Place::local(params[0])))?;
-        let (mut lo, mut hi) = (0u128, int.range().1.max(0) as u128);
+        let mut hi = int.range().1.max(0) as u128;
+        // (a bound of 0 proves nothing where a test before the operation excludes it, as `n > 2 && ..` does)
+        let mut lo = SMALL_BOUNDS.into_iter().find(|c| *c <= hi && self.proves(site, &with(*c)))?;
         while lo < hi {
             let mid = lo + (hi - lo).div_ceil(2);
             if self.proves(site, &with(mid)) { lo = mid } else { hi = mid - 1 }
@@ -214,12 +252,13 @@ impl<'a, 'r> Arithmetic<'a, 'r> {
         }
     }
 
-    /// The advice of the precondition `c`.
-    fn advice(&self, body: &Body, c: &Candidate, why: String) -> Option<Advice> {
+    /// The advice of the precondition `c`; `exact`: see [`Condition::exact`].
+    fn advice(&self, body: &Body, c: &Candidate, exact: bool, why: String) -> Option<Advice> {
         let cond = c.text(self.rel, body)?;
         let case = format!("`{}`", c.negated_text(self.rel, body)?);
-        let remedy = suggestion(self.rel, body, c, &cond, &alternative(self.rel, body, &cond, &case));
-        Some(Advice { why, remedy, condition: c.text_in_body(self.rel, body) })
+        let remedy = suggestion(self.rel, body, c, &cond, "");
+        let alternative = Some(alternative(self.rel, body, &cond, &case)).filter(|a| !a.is_empty());
+        Some(Advice { why, remedy, alternative, condition: c.condition(self.rel, body, exact) })
     }
 
     /// The parameter an operand holds: the parameter itself, or a temporary that is a copy of it (assigned once).
@@ -262,14 +301,4 @@ pub(crate) fn quoted_operation(source: &str, span: Span) -> String {
 
 fn op_is_shift(op: BinOp) -> bool {
     matches!(op, BinOp::Shl | BinOp::Shr)
-}
-
-/// The operator of an arithmetic operation (`+`).
-fn op_symbol(op: BinOp) -> &'static str {
-    match op {
-        BinOp::Add => "+",
-        BinOp::Sub => "-",
-        BinOp::Mul => "*",
-        _ => "",
-    }
 }
