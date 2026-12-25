@@ -3,13 +3,12 @@
 use std::collections::HashSet;
 use std::hash::BuildHasher;
 
-use crate::datastructures::ir::mir::{
-    Body, Const, InstrId, Operand, RtOpKind, Rvalue, StatementKind, TerminatorKind,
-};
+use crate::datastructures::ir::mir::{Body, InstrId, RtOpKind, StatementKind, TerminatorKind};
 
 /// Removes the runtime operations with the given ids: `Rt` statements are deleted (a test of a memory predicate is
-/// replaced by storing `true`, its result; a lock acquisition loses its targets), lifetime checks of destruction groups and the sites of calls (relocation
-/// checks of `push`, operations of context starts) are detached (the group / the call itself stays).
+/// replaced by storing its result, [`RtOp::once_proven`](crate::datastructures::ir::mir::RtOp::once_proven); a lock
+/// acquisition loses its targets), lifetime checks of destruction groups and the sites of calls (relocation checks of
+/// `push`, operations of context starts) are detached (the group / the call itself stays).
 pub(crate) fn remove<S: BuildHasher>(body: &mut Body, ids: &HashSet<InstrId, S>) {
     if ids.is_empty() {
         return;
@@ -28,13 +27,9 @@ pub(crate) fn remove<S: BuildHasher>(body: &mut Body, ids: &HashSet<InstrId, S>)
                 targets.clear();
                 return true;
             }
-            match &op.test {
-                Some(result) => {
-                    st.kind = StatementKind::Assign(result.clone(), Rvalue::Use(Operand::Const(Const::Bool(true))));
-                    true
-                }
-                None => false,
-            }
+            let Some(left) = op.once_proven() else { return false };
+            st.kind = left;
+            true
         });
         for st in &mut bb.statements {
             if let StatementKind::DestroyGroup { check, .. } = &mut st.kind

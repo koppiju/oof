@@ -1026,6 +1026,16 @@ pub struct RtOp {
     pub test: Option<Place>,
 }
 
+impl RtOp {
+    /// What takes the place of the operation once its check is known to succeed: nothing, or for a test, whose result
+    /// is read, the store of `true`. Whoever removes an operation from a body asks this, so that no result stays
+    /// unwritten.
+    pub fn once_proven(&self) -> Option<StatementKind> {
+        let result = self.test.clone()?;
+        Some(StatementKind::Assign(result, Rvalue::Use(Operand::Const(Const::Bool(true)))))
+    }
+}
+
 /// The kinds of runtime operations.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RtOpKind {

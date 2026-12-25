@@ -1,0 +1,12 @@
+7
+counter: true
+config: true
+config.level: true
+config.inner.v: true
+config.limits[1]: true
+config.limits[i]: true
+slot: true
+START: true
+viewed: false
+unviewed: true
+node 8
