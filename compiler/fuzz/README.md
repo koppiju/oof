@@ -39,6 +39,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--structure-break-percent P` | probability, in percent, that an operation of a structure scenario breaks an invariant of the structure (default 3; `0`: the structures stay intact, and no check inside them may fail) |
 | `--count-percent P` | percentage of programs with counting scenarios: intrusive lists, parent links, local worklists, objects owned by locals (default 30; with `--context-weight 0` the node types of most of them get typed count updates) |
 | `--error-percent P` | percentage of programs with error scenarios: chains of fallible functions whose errors are values (text, structs, enums with payloads, union enums, a linear handle, an owner), forwarded, converted, caught and stored as results (default 20; e.g. 100 for a campaign on them) |
+| `--extreme-percent P` | percentage of programs with claims about values near the limits of the integer types: sums, differences and products with the smallest and largest values of a type, compared, around a division, another operation that may overflow or an index (default 20; e.g. 100 for a campaign on the arithmetic of the analyses) |
 | `--configs C1,C2,..` | compile every program only in these configurations, named as in the reports (e.g. `full/parent,optimized/parent` for quick runs of a modified compiler; default: all sixteen) |
 | `--max-per-signature K` | minimize and save at most `K` violations per signature (default 2; `0`: only report) |
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
@@ -386,6 +387,18 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   worker like a returned value, so the lifetime checks must catch the link when the caller destroys the error, and
   no payload may leak. A few scenarios (breakers) lose a linear value — a handle alive at a failure point, a linear
   error caught without a binding, a linear stored result dropped — which the compiler must reject.
+- `extremes.rs`: claims about values near the limits of the integer types, each a function
+  `ex_fN(T a, T b, T c)` of one of the ten integer types (a 64-bit one half of the time) and a runner `ex_runN()`,
+  run last by `main`. The function computes up to three values with checked `+`, `-` and `*` from its parameters
+  and constants at the limits of `T` (smallest and largest value, their halves and neighbours, powers of two),
+  tests comparisons of them and inside the test observes a division or remainder, another operation that may
+  overflow, or an index into an array of five elements. The analyses that remove these checks compute with the
+  bounds of such values (up to about 2^127 for a product of two `u64` values), and a computation of theirs that
+  leaves its range must lose the proof, not make one; four in ten functions compare a product by a constant around
+  half of the largest value with a sum or difference of parameters, two results whose bounds lie that far apart.
+  The generator evaluates each function for the arguments it passes: up to four calls in which nothing fails, and
+  last, in most scenarios, a call in which the observed operation fails if it finds arguments for one (a panic,
+  the same one in every configuration: only a wrongly removed check makes a difference).
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `sync i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves

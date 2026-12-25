@@ -14,7 +14,9 @@
 //! [`structures`] intrusive lists and trees used through their operations, with rare writes that break their
 //! invariants, [`counting`] the structures the counting rules are made for (intrusive lists, parent links, local
 //! worklists, objects owned by locals), and [`errors`] chains of fallible functions whose errors are values (text,
-//! structs, enums with payloads, union enums, linear handles, owners) forwarded, converted, caught and stored.
+//! structs, enums with payloads, union enums, linear handles, owners) forwarded, converted, caught and stored, and
+//! [`extremes`] tests of values computed with constants at the limits of the integer types, around an operation with
+//! a check.
 //! Dynamic violations (dangling links, relocation while linked, ownership cycles, out-of-bounds indices, ...) are
 //! *not* avoided: they are what the runtime checks have to catch.
 //!
@@ -27,6 +29,7 @@ mod counting;
 mod destructors;
 mod errors;
 mod exchange;
+mod extremes;
 mod expr;
 mod graphs;
 mod indexing;
@@ -104,6 +107,8 @@ pub struct Limits {
     pub count_percent: usize,
     /// the percentage of programs with error scenarios ([`errors`])
     pub error_percent: usize,
+    /// the percentage of programs with claims about values near the limits of the integer types ([`extremes`])
+    pub extreme_percent: usize,
 }
 
 impl Default for Limits {
@@ -131,6 +136,7 @@ impl Default for Limits {
             structure_break_percent: 3,
             count_percent: 30,
             error_percent: 20,
+            extreme_percent: 20,
         }
     }
 }

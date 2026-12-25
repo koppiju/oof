@@ -102,6 +102,9 @@ struct Cli {
     /// percentage of programs with error scenarios (chains of fallible functions with value errors)
     #[arg(long, default_value_t = Limits::default().error_percent)]
     error_percent: usize,
+    /// percentage of programs with claims about values near the limits of the integer types
+    #[arg(long, default_value_t = Limits::default().extreme_percent)]
+    extreme_percent: usize,
     /// the configurations a campaign compiles every program in, as printed in reports (comma-separated, e.g.
     /// `full/parent,optimized/parent`; default: all)
     #[arg(long, value_delimiter = ',')]
@@ -160,6 +163,7 @@ fn main() -> ExitCode {
         structure_break_percent: cli.structure_break_percent,
         count_percent: cli.count_percent,
         error_percent: cli.error_percent,
+        extreme_percent: cli.extreme_percent,
         ..Limits::default()
     };
     let work_dir = cli.work_dir.clone().unwrap_or_else(campaign::default_work_dir);
