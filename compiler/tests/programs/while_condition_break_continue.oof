@@ -1,0 +1,29 @@
+//@ run
+// `break` and `continue` in the condition of a `while` belong to that loop, also inside another loop. A collecting loop
+// around it therefore stores a value in every iteration; one that is left from the bounds of an inner `for` doesn't.
+use std.io
+
+?i32 below(i32 n) { if n < 3 { some(n) } else { none } }
+
+u8 main() {
+    mut n := 0
+    while (if n == 3 { break } else { true }) { n += 1 }
+
+    mut tries := 0
+    [i32; 3] all = for i in 0..3 => {
+        mut skipped := i == 1
+        while (if skipped { skipped = false; tries += 1; continue } else { false }) {}
+        i * 10
+    }
+
+    mut last := 0
+    while some(x) = below(if last == 2 { break } else { last }) { last = x + 1 }
+
+    some_of := for i in 0..4 => {
+        mut sum := 0
+        for j in (if i == 1 { continue } else { 0 })..i { sum += j }
+        sum
+    }
+    io::println(f"{n} {all} {tries} {last} {some_of}")
+    0
+}

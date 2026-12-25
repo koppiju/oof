@@ -105,7 +105,8 @@ impl Builder<'_, '_> {
         self.cur = exit;
     }
 
-    /// `while` with its invariant and measure; every iteration that goes on passes the measure's latch.
+    /// `while` with its invariant and measure; every iteration that goes on passes the measure's latch. A `break` or
+    /// `continue` in the condition belongs to this loop, like those in the body.
     pub(super) fn while_into(&mut self, cond: &Cond, body: ExprId, (invariant, measure): LoopClaims) {
         let header = self.new_block();
         let exit = self.new_block();
@@ -114,21 +115,25 @@ impl Builder<'_, '_> {
         let measure = self.start_loop_measure(measure);
         let next = measure.as_ref().map_or(header, |m| m.latch);
         let end = self.end_of_body(body);
+        let depth = self.scopes.len();
+        let lp = LoopCx { break_bb: exit, continue_bb: next, dest: None, depth, invariant: inv.clone() };
         match cond {
             Cond::Expr(c) => {
-                let op = self.cond_value(*c);
-                let body_bb = self.new_block();
-                self.branch(op, body_bb, exit);
-                self.cur = body_bb;
-                let depth = self.scopes.len();
-                let lp = LoopCx { break_bb: exit, continue_bb: next, dest: None, depth, invariant: inv.clone() };
-                self.in_loop(lp, |this| this.loop_body(body));
+                self.in_loop(lp, |this| {
+                    let op = this.cond_value(*c);
+                    let body_bb = this.new_block();
+                    this.branch(op, body_bb, exit);
+                    this.cur = body_bb;
+                    this.loop_body(body)
+                });
                 self.next_iteration(inv.as_deref(), end, false, next);
             }
             Cond::Pattern { pat, expr } => {
-                let (depth, fail) = self.enter_pattern(*pat, *expr);
-                let lp = LoopCx { break_bb: exit, continue_bb: next, dest: None, depth, invariant: inv.clone() };
-                self.in_loop(lp, |this| this.loop_body(body));
+                let (depth, fail) = self.in_loop(lp, |this| {
+                    let entered = this.enter_pattern(*pat, *expr);
+                    this.loop_body(body);
+                    entered
+                });
                 self.cleanup(depth);
                 self.next_iteration(inv.as_deref(), end, false, next);
                 self.leave_failed_pattern(depth, fail);

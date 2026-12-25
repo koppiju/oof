@@ -225,9 +225,10 @@ impl Builder<'_, '_> {
     }
 
     /// Runs `body` as the body of the innermost loop (`break` / `continue` targets in `lp`).
-    pub(super) fn in_loop(&mut self, lp: LoopCx, body: impl FnOnce(&mut Self)) {
+    pub(super) fn in_loop<R>(&mut self, lp: LoopCx, body: impl FnOnce(&mut Self) -> R) -> R {
         self.loops.push(lp);
-        body(self);
+        let r = body(self);
         self.loops.pop();
+        r
     }
 }

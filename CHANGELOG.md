@@ -26,6 +26,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that is taken. The lifetime check of a destruction behind it was removed then. The same held where the struct lies
   deeper inside the object, in an array or in a tuple, and for an optional struct that was set to `none` after its
   payload had been used.
+- Fixed `break` and `continue` in the condition of a `while` loop: the type checker took them for jumps of that loop,
+  the generated code for jumps of the loop around it, or the compiler stopped with an internal error if there was
+  none. They belong to the `while` loop. A collecting loop around one could return an array that was not full.
 - Fixed the values of constant expressions: they were computed as numbers without the types of their operands, so
   `u64 HALF = ~0u64 / 2` was 0 and `u8 K = ~0u8 / 128 + 1` was 1, in the generated code, in the facts of the
   analyses, in array lengths, in associated constants and in the interpreter alike. An operator computes in the type
