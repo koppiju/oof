@@ -14,6 +14,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A use after free in safe code is fixed: passing a link to a function (`take(n)`) made the compiler believe that the
   linked object itself was handed over. It could then prove a rule about links that did not hold, and a child taken out
   of a destroyed structure could keep a link to its parent without a lifetime check.
+- Links could break the condition of a `sync` variable: with `sync usize at: at < 4 = 0`, a function that took `&mut at`
+  as a `&mut sync usize` could store any value, and an index proven by the condition read out of bounds. Such a link is
+  an error now, as it is for other variables; change the variable in a `lock` block of its own.
+- A `@pure` function can no longer take a `&mut sync T`, just as it cannot take other mutable links.
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
   lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an

@@ -143,8 +143,8 @@ pub u32 total([]u32 xs) {                        // error: `note` writes text
 
 A `@pure` function
 
-- has no parameter that gives write access: no `&mut T`, no `[]mut T`, no struct that holds one, and no `mut.` before
-  its name,
+- has no parameter that gives write access: no `&mut T`, no `&mut sync T`, no `[]mut T`, no struct that holds
+  one, and no `mut.` before its name,
 - reads only global variables that never change and that own no memory and hold no links,
 - does no input or output, does not lock, wait or start tasks,
 - uses no raw pointers,

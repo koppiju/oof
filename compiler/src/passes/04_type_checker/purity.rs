@@ -11,7 +11,7 @@ use crate::datastructures::ir::ast::{self, DeclModifier};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{ParamSig, PureUse};
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{TyId, TyKind, Types};
 use crate::utils::diag::Diag;
 
 /// What a `@pure` function promises, for the notes of the errors.
@@ -92,12 +92,17 @@ impl Checker<'_> {
                 true => format!("is the mutable link `{ts}`"),
                 false => format!("holds the mutable link `{ts}`"),
             };
+            let hint = match self.links_shared(link) {
+                true => "read the shared storage in a `lock` block before the call, pass the value and write the result \
+                         back in another one, or remove `@pure`",
+                false => "pass the value (or a shared link `&T`, a slice `[]T`) instead of a mutable link and return the \
+                          changed value, or remove `@pure`",
+            };
             let d = self
                 .err(ast_p.ty.span, format!("the parameter `{}` of a `@pure` function {what}", p.name))
                 .local_label(at, "`@pure` is declared here")
                 .note(PURE_NOTE)
-                .hint("pass the value (or a shared link `&T`, a slice `[]T`) instead of a mutable link and return the \
-                       changed value, or remove `@pure`");
+                .hint(hint);
             self.emit(d);
         }
     }
@@ -139,21 +144,15 @@ impl Checker<'_> {
     /// The first mutable link, mutable slice, mutable raw pointer or writable `sync` link stored in a value of type
     /// `ty` (a shared link's target cannot be written through it).
     fn mutable_link_in(&mut self, ty: TyId) -> Option<TyId> {
-        let mutable = |k: &TyKind| {
-            matches!(
-                k,
-                TyKind::Link { mutable: true, .. }
-                    | TyKind::Slice { mutable: true, .. }
-                    | TyKind::Raw { mutable: true, .. }
-                    | TyKind::Sync { writable: true, .. }
-            )
+        let writable = |types: &Types, k: &TyKind| {
+            types.writable_target(k).is_some() || matches!(k, TyKind::Sync { writable: true, .. })
         };
-        self.first_stored(ty, &mutable)
+        self.first_stored(ty, &writable)
     }
 
     /// The first type `found` selects that is stored in a value of type `ty`: the type itself, or one inside it
     /// through fields, payloads, elements, optionals, owners, results and futures (not through links).
-    pub(super) fn first_stored(&mut self, ty: TyId, found: &dyn Fn(&TyKind) -> bool) -> Option<TyId> {
+    pub(super) fn first_stored(&mut self, ty: TyId, found: &dyn Fn(&Types, &TyKind) -> bool) -> Option<TyId> {
         let mut seen = Vec::new();
         let mut pending = vec![ty];
         while let Some(t) = pending.pop() {
@@ -162,7 +161,7 @@ impl Checker<'_> {
             }
             seen.push(t);
             let kind = self.kind_of(t);
-            if found(&kind) {
+            if found(&self.types, &kind) {
                 return Some(t);
             }
             match kind {
@@ -208,7 +207,7 @@ impl Checker<'_> {
     /// by pure code.
     fn check_pure_constant(&mut self, g: DefId, name: &str, span: Span, why: PureDecl) {
         let ty = self.static_tys.get(&g).copied().unwrap_or(self.common.error);
-        let indirect = |k: &TyKind| {
+        let indirect = |_: &Types, k: &TyKind| {
             matches!(
                 k,
                 TyKind::Owner { .. }

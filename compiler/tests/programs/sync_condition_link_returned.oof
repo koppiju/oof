@@ -1,0 +1,10 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// A function returns the link and its caller writes through it.
+sync usize at: at < 4 = 0
+
+&mut sync usize position() { &mut at }
+
+u8 main() {
+    lock position() as mut v { v = 100000000 }
+    0
+}

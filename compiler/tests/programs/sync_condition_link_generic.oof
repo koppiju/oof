@@ -1,0 +1,11 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// The link passes through a generic function, which knows nothing of shared storage.
+sync usize at: at < 4 = 0
+
+T same[T](T x) { x }
+
+u8 main() {
+    l := same(&mut at)
+    lock l as mut v { v = 100000000 }
+    0
+}

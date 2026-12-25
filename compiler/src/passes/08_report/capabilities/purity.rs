@@ -453,19 +453,13 @@ fn impure_intrinsic(kind: Intrinsic) -> Option<String> {
 /// contain mutable links, of a lambda that captures a variable by mutable link, or of a function without `@pure`.
 /// (The type checker reports those of the declared signature of a `@pure` function.)
 fn mutable_link_params(rel: &TypeRel, body: &Body) -> Vec<Impurity> {
-    let mutable = |k: &TyKind| {
-        matches!(
-            k,
-            TyKind::Link { mutable: true, .. }
-                | TyKind::Slice { mutable: true, .. }
-                | TyKind::Raw { mutable: true, .. }
-                | TyKind::Sync { writable: true, .. }
-        )
+    let writable = |k: &TyKind| {
+        rel.tcx.writable_target(k).is_some() || matches!(k, TyKind::Sync { writable: true, .. })
     };
     (1..=body.arg_count)
         .filter_map(|i| {
             let d = &body.locals[i];
-            let ty = rel.tcx.find_stored(d.ty, true, &mutable)?;
+            let ty = rel.tcx.find_stored(d.ty, true, &writable)?;
             let name = d.name.clone().unwrap_or_else(|| format!("#{i}"));
             let what = format!("takes `{name}`, which holds the mutable link `{}`", rel.name(ty));
             Some(Impurity { span: d.span, what })

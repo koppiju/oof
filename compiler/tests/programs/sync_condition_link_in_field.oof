@@ -1,0 +1,11 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// The link is stored in a struct first and locked there.
+sync usize at: at < 4 = 0
+
+struct Holder(&mut sync usize link)
+
+u8 main() {
+    h := Holder(&mut at)
+    lock h.link as mut v { v = 100000000 }
+    0
+}

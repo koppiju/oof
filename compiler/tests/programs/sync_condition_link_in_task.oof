@@ -1,0 +1,13 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// A task takes the link to a variable it shares with its creator.
+use std.thread
+
+sync usize at: at < 4 = 0
+
+u0 go(&mut sync usize l) { lock l as mut v { v = 100000000 } }
+
+u8 main() {
+    f := thread::spawn { go(&mut at) }
+    f->join()
+    0
+}

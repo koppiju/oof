@@ -329,6 +329,23 @@ impl Types {
         self.map.get(kind).copied()
     }
 
+    /// The storage that code holding a link, slice or raw pointer of the kind `pointer` may write through it: the
+    /// target of a `mut` one, and the shared storage behind a `&mut sync T`, which is written in `lock` blocks.
+    ///
+    /// The type of the latter is a read-only link, as the capability lies in its target ([`TyKind::Sync`]): looking at
+    /// `mutable` alone misses it. Whoever asks whether a value can change behind a link asks here; `mutable` alone is
+    /// right only for exclusive access (`&mut T`), which no link to shared storage gives.
+    pub fn writable_target(&self, pointer: &TyKind) -> Option<TyId> {
+        match pointer {
+            TyKind::Raw { mutable, target, .. } => mutable.then_some(*target),
+            TyKind::Link { mutable, target } | TyKind::Slice { mutable, elem: target } => {
+                let locked = matches!(self.kind(*target), TyKind::Sync { writable: true, .. });
+                (*mutable || locked).then_some(*target)
+            }
+            _ => None,
+        }
+    }
+
     /// The type of the error word of a failed call whose error type is `error` (D228), if the word carries the error
     /// as its variant id: the set type `error` itself or, for an enum without payloads, the set of that enum (interned
     /// with the variant ids, see `VariantIds`). `None` for the other error types, which the outcome holds as values.

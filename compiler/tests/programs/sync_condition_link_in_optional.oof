@@ -1,0 +1,12 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// The link may be wrapped into an optional on the way.
+sync usize at: at < 4 = 0
+
+u0 go(?&mut sync usize l) {
+    if some(p) = l { lock p as mut v { v = 100000000 } }
+}
+
+u8 main() {
+    go(&mut at)
+    0
+}

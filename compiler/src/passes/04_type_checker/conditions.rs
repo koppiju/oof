@@ -745,12 +745,14 @@ struct MutableLink {
     span: Span,
     what: &'static str,
     var: String,
+    /// whether it links to shared storage (`&mut sync T`)
+    shared: bool,
     declared: Label,
 }
 
 impl Checker<'_> {
     /// Writes to variables with conditions (D148) must be visible, so that each one can be checked: a mutable link
-    /// to (a part of) such a variable — `&mut x`, a `mut` receiver, a mutable slice — is an error. A `lock`
+    /// to (a part of) such a variable — `&mut x` (also of a `sync` variable), a `mut` receiver, a mutable slice — is an error. A `lock`
     /// of the whole variable is allowed (MIR construction checks every write through its binding), but a mutable
     /// link to the binding's target is an error too.
     pub(super) fn check_condition_writes(&mut self, body: &hir::Body) {
@@ -764,7 +766,7 @@ impl Checker<'_> {
                     Some((var, true, declared)) => carriers.push((t.binding, var, declared)),
                     Some((var, false, declared)) => {
                         let span = body.expr(t.place).span;
-                        found.push(MutableLink { span, what: "locks a part of", var, declared });
+                        found.push(MutableLink { span, what: "locks a part of", var, shared: false, declared });
                     }
                     None => {}
                 }
@@ -772,35 +774,50 @@ impl Checker<'_> {
         }
         for ex in &body.exprs {
             let (place, what) = match &ex.kind {
-                K::Link { mutable: true, place } => (*place, "takes a mutable link to"),
+                K::Link { place, .. } if self.writable_link_ty(ex.ty) => (*place, "takes a mutable link to"),
                 K::Coerce { kind: Coercion::ToSlice | Coercion::OwnerToLink | Coercion::OptionalOwnerToLink, expr }
-                    if self.mutable_link_ty(ex.ty) =>
+                    if self.writable_link_ty(ex.ty) =>
                 {
                     (*expr, "takes a mutable link to")
                 }
                 _ => continue,
             };
             if let Some((var, _, declared)) = self.constrained_root(body, place, &carriers) {
-                found.push(MutableLink { span: ex.span, what, var, declared });
+                found.push(MutableLink { span: ex.span, what, var, shared: self.links_shared(ex.ty), declared });
             }
         }
         for m in found {
+            let hint = match m.shared {
+                true => format!("change `{0}` itself in a `lock` block (`lock {0} as mut v {{ v = .. }}`), where the \
+                                 assignment checks the condition; a function can return the new value", m.var),
+                false => format!("copy the value into a variable without a condition, change that one and assign it \
+                                  back to `{}` (the assignment checks the condition)", m.var),
+            };
             let d = self
                 .err(m.span, format!("this {} `{}`, which has a condition", m.what, m.var))
                 .with_label(Label { msg: format!("`{}` is declared with a condition here", m.var), ..m.declared })
                 .note("every write to a variable with a condition must establish it; a write through a mutable link \
                        could not be checked")
-                .hint(format!("copy the value into a variable without a condition, change that one and assign it \
-                               back to `{}` (the assignment checks the condition)", m.var));
+                .hint(hint);
             self.emit(d);
         }
     }
 
-    /// Whether `ty` is a mutable link or slice (or an optional one).
-    pub(super) fn mutable_link_ty(&mut self, ty: TyId) -> bool {
+    /// Whether `ty` is a link or slice through which its target may be written (or an optional one):
+    /// [`Types::writable_target`](crate::datastructures::types::ty::Types::writable_target).
+    pub(super) fn writable_link_ty(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::Link { mutable, .. } | TyKind::Slice { mutable, .. } => mutable,
-            TyKind::Optional(inner) => self.mutable_link_ty(inner),
+            TyKind::Optional(inner) => self.writable_link_ty(inner),
+            TyKind::Raw { .. } => false,
+            pointer => self.types.writable_target(&pointer).is_some(),
+        }
+    }
+
+    /// Whether `ty` is a link to shared storage (or an optional one).
+    pub(super) fn links_shared(&mut self, ty: TyId) -> bool {
+        match self.kind_of(ty) {
+            TyKind::Optional(inner) => self.links_shared(inner),
+            TyKind::Link { target, .. } => matches!(self.kind_of(target), TyKind::Sync { .. }),
             _ => false,
         }
     }

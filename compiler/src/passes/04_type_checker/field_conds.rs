@@ -69,9 +69,9 @@ impl Checker<'_> {
         let mut found = Vec::new();
         for ex in &body.exprs {
             let (place, span, what) = match &ex.kind {
-                K::Link { mutable: true, place } => (*place, ex.span, "takes a mutable link to"),
+                K::Link { place, .. } if self.writable_link_ty(ex.ty) => (*place, ex.span, "takes a mutable link to"),
                 K::Coerce { kind: Coercion::ToSlice | Coercion::OwnerToLink | Coercion::OptionalOwnerToLink, expr }
-                    if self.mutable_link_ty(ex.ty) =>
+                    if self.writable_link_ty(ex.ty) =>
                 {
                     (*expr, ex.span, "takes a mutable link to")
                 }

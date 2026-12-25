@@ -1,0 +1,17 @@
+//@ run
+// A shared variable with a condition is changed in its own `lock` block, also by a task, and lent for reading.
+use std.io
+use std.thread
+
+sync usize at: at < 4 = 0
+
+usize read(&sync usize l) { lock l as v { v } }
+
+u8 main() {
+    lock at as mut v { v = 3 }
+    io::println(f"{read(&at)}")
+    f := thread::spawn { lock at as mut v { v = 2 } }
+    f->join()
+    io::println(f"{read(&at)}")
+    0
+}

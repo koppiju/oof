@@ -15,7 +15,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{Term, TermStep};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{TyId, TyKind, Types};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::expr::methods::MethodLookup;
@@ -322,7 +322,7 @@ impl Checker<'_> {
     /// The first link, slice, raw pointer, function pointer, `sync` link or type parameter stored in a value of type
     /// `ty`.
     fn stored_link(&mut self, ty: TyId) -> Option<TyId> {
-        let link = |k: &TyKind| {
+        let link = |_: &Types, k: &TyKind| {
             matches!(
                 k,
                 TyKind::Link { .. }

@@ -1,0 +1,15 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// `go` writes through the link without knowing the condition, so `get` would read out of bounds.
+use std.io
+
+sync usize at: at < 4 = 0
+
+u0 go(&mut sync usize l) { lock l as mut v { v = 100000000 } }
+i64 get(&[i64; 4] xs, usize i: i < 4) { xs[i] }
+
+u8 main() {
+    [i64; 4] xs = [1, 2, 3, 4]
+    go(&mut at)
+    lock at as v { io::println(f"{get(&xs, v)}") }
+    0
+}

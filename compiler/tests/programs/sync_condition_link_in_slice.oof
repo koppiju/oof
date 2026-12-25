@@ -1,0 +1,14 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// One of several links that a function takes as a slice.
+sync usize other = 0
+sync usize at: at < 4 = 0
+
+u0 all([]&mut sync usize links) {
+    for l in links { lock l as mut v { v = 100000000 } }
+}
+
+u8 main() {
+    [&mut sync usize; 2] links = [&mut other, &mut at]
+    all(&links)
+    0
+}

@@ -1,0 +1,8 @@
+//@ compile-fail: the parameter `l` of a `@pure` function is the mutable link `&mut sync i64`
+// A `&mut sync` link is a mutable link: with it, the function could change what its caller sees.
+@pure i64 two(&mut sync i64 l) { 2 }
+
+u8 main() {
+    sync i64 x = 5
+    two(&mut x) as u8
+}
