@@ -1,0 +1,29 @@
+//@ run
+// Raw pointers in fields next to links: links made from them are used while their targets live, and the target is
+// destroyed after the last use.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+
+u0 eat(*mut Q q) { io::println(f"free {q.v}") }
+
+i32 through(&Mark m) {
+    v := unsafe (*m.raw).v
+    v + *(m.other?!)
+}
+
+u8 main() {
+    x := new Q(1, none)
+    n := 5
+    mut m := Mark(0usize as #mut Q, some(&n))
+    m.raw = &mut *x as #mut Q
+    {
+        k := unsafe { &mut *m.raw }
+        k.v += 1
+    }
+    io::println(f"{through(&m)} {x.v}")
+    eat(x)
+    0
+}

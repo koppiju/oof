@@ -1,0 +1,24 @@
+//@ panic: L0001 in eat failed: the object is destroyed or relocated while links to it still exist
+//@ metadata: table
+// `volatile::read` returns the bits of the link `l` as a number. The number is the address of `*x`: a link made from it
+// counts after `l` has ended, and the destruction of `*x` is checked.
+use std.io
+use cix.volatile
+
+struct Q(i32 v, ?*mut Q next)
+
+u0 eat(*mut Q q) { io::println(f"free {q.v}") }
+
+u8 main() {
+    x := new Q(1, none)
+    mut a := 0usize
+    {
+        l := &*x
+        a = unsafe { volatile::read(&l as #&Q as #usize) }
+    }
+    k := unsafe { &*(a as #Q) }
+    eat(x)
+    y := new Q(77, none)
+    io::println(f"{k.v} {y.v}")
+    0
+}

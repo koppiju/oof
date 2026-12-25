@@ -233,6 +233,12 @@ this tracking. Unsafe code must therefore maintain the following invariants:
    foreign functions. A link created from an address
    that lies in no exposed object is not counted.
 
+   The bits of a link, an owner or a growable array are an address too. Reading them as an integer with an intrinsic
+   (`volatile::read(&l as #&T as #usize)`, `atomic::load`) counts as making a raw pointer of the link: the checks of its
+   target stay. (With `--metadata=header` this exposes nothing, so a link made from the number is not counted.)
+   A `@noescape` function that copies such bits to a place where the program can read them breaks the
+   [promise of the attribute](items/extern.md#noescape): the checks may be missing, and nothing detects it.
+
    ```oof,panic
    struct Node(u32 value)
    struct Holder(?&Node link)

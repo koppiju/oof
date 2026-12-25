@@ -1,0 +1,18 @@
+//@ panic: L0001 in eat failed: the object is destroyed or relocated while links to it still exist
+// An object keeps its own address in a field: the link made from the address points to the object like any other link.
+use std.io
+
+struct Q(i32 v, #mut Q raw)
+
+u0 eat(*mut Q q) { io::println(f"free {q.v}") }
+
+u8 main() {
+    x := new Q(1, 0usize as #mut Q)
+    h := &mut *x
+    h.raw = h as #mut Q
+    k := unsafe { &mut *h.raw }
+    eat(x)
+    y := new Q(77, 0usize as #mut Q)
+    io::println(f"{k.v} {y.v}")
+    0
+}

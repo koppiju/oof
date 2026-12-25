@@ -1,0 +1,19 @@
+//@ panic: L0001 in eat failed: the object is destroyed or relocated while links to it still exist
+// The raw pointer is kept in a tuple, next to a link to something else.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+u0 eat(*mut Q q) { io::println(f"free {q.v}") }
+
+u8 main() {
+    x := new Q(1, none)
+    n := 5
+    mut t := (0usize as #mut Q, &n)
+    t.0 = &mut *x as #mut Q
+    k := unsafe { &mut *t.0 }
+    eat(x)
+    y := new Q(77, none)
+    io::println(f"{k.v} {y.v}")
+    0
+}

@@ -1,0 +1,21 @@
+//@ run
+// The address of a variable of a loop body is kept in a field that outlives the body. An address is no link: the variable
+// may end before it, as long as no link made from the address is left.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+
+u8 main() {
+    mut m := Mark(0usize as #mut Q, none)
+    mut sum := 0
+    for i in 0..3 {
+        mut q := Q(i, none)
+        m.raw = &mut q as #mut Q
+        unsafe { (*m.raw).v += 10 }
+        sum += q.v
+    }
+    io::println(f"{sum}")
+    0
+}

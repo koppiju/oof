@@ -1,0 +1,23 @@
+//@ panic: L0001 in eat failed: the object is destroyed or relocated while links to it still exist
+// A task keeps the address of an object in a field of a variable it captures: a link made from the address after the task
+// has ended counts when the object is destroyed.
+use std.io
+use std.thread
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+
+u0 eat(*mut Q q) { io::println(f"free {q.v}") }
+
+u8 main() {
+    x := new Q(1, none)
+    mut m := Mark(0usize as #mut Q, none)
+    task := thread::spawn { m.raw = &mut *x as #mut Q }
+    task->join()
+    k := unsafe { &mut *m.raw }
+    eat(x)
+    y := new Q(77, none)
+    io::println(f"{k.v} {y.v}")
+    0
+}

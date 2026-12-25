@@ -1,0 +1,21 @@
+//@ panic: L0001 in eat failed: the object is destroyed or relocated while links to it still exist
+// A raw pointer is kept in a field of a struct that can hold links as well. A link made from the pointer may point
+// anywhere, as if the pointer were kept in a variable: `k` counts, and the destruction of its target is checked.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+
+u0 eat(*mut Q q) { io::println(f"free {q.v}") }
+
+u8 main() {
+    x := new Q(1, none)
+    mut m := Mark(0usize as #mut Q, none)
+    m.raw = &mut *x as #mut Q
+    k := unsafe { &mut *m.raw }
+    eat(x)
+    y := new Q(77, none)
+    io::println(f"{k.v} {y.v}")
+    0
+}

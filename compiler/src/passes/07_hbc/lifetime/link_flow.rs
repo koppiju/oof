@@ -839,9 +839,11 @@ impl<'r> LinkFlow<'r> {
         (p.global.is_none() && self.through_holder(p, p.projection.len())).then_some(p.local)
     }
 
+    /// The targets of the links in the value of `rv`.
     fn rvalue_targets(&self, s: &Pts, rv: &Rvalue) -> BTreeSet<Tgt> {
         let of = |o: &Operand| self.operand_targets(s, o).unwrap_or_default();
         match rv {
+            _ if self.makes_address(rv) => BTreeSet::new(),
             Rvalue::Use(o) | Rvalue::Some(o) | Rvalue::Cast(o, _) | Rvalue::New(o) | Rvalue::Repeat(o, _) => of(o),
             // an error value leaves the function in its result like a returned value (D228)
             Rvalue::Failure(o, _) => of(o),
@@ -849,6 +851,49 @@ impl<'r> LinkFlow<'r> {
             Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => self.link_root(s, place),
             _ => BTreeSet::new(),
         }
+    }
+
+    /// Whether `rv` makes a raw pointer or a number of a link or a place.
+    fn makes_address(&self, rv: &Rvalue) -> bool {
+        match rv {
+            Rvalue::RawAddr { .. } => true,
+            Rvalue::Cast(_, to) => !self.rel.carries_links(*to),
+            Rvalue::Use(_)
+            | Rvalue::Link { .. }
+            | Rvalue::Unary(..)
+            | Rvalue::Binary(..)
+            | Rvalue::UncheckedBinary(..)
+            | Rvalue::Overflows(..)
+            | Rvalue::Some(_)
+            | Rvalue::Aggregate(..)
+            | Rvalue::Repeat(..)
+            | Rvalue::New(_)
+            | Rvalue::NewBuffer
+            | Rvalue::Len(_)
+            | Rvalue::IsSome(_)
+            | Rvalue::Discriminant(_)
+            | Rvalue::Failure(..)
+            | Rvalue::SliceOf { .. }
+            | Rvalue::SizeOf(_) => false,
+        }
+    }
+
+    /// `rv`, which is stored into `dest`, makes an address of a link or a place ([`Self::makes_address`]): the link
+    /// escapes here, wherever the address goes. The analysis follows links, not addresses: it finds the target of a
+    /// link in the set of the holder or carrier it is read from, but a link made from a raw pointer has an unknown
+    /// target, whether the pointer is read from a variable, a field, an element or a heap object, or computed from a
+    /// number. So the address never counts as a link stored in `dest`, whose other fields may well hold links.
+    fn address_escapes(&self, s: &mut Pts, dest: &Place, rv: &Rvalue, ev: &mut dyn FnMut(Event)) {
+        let (targets, sink) = match rv {
+            Rvalue::RawAddr { place, .. } => (self.link_root(s, place), Sink::RawPointer),
+            Rvalue::Cast(o, _) if self.makes_address(rv) => {
+                let result = dest.global.is_none() && dest.local == RETURN_PLACE;
+                let sink = if result { Sink::Result } else { Sink::Place(dest.clone()) };
+                (self.operand_targets(s, o).unwrap_or_default(), sink)
+            }
+            _ => return,
+        };
+        self.escape(s, &targets, Escape::Stored(sink), ev);
     }
 
     /// A reference to `p` for messages, naming where a temporary's value goes (`TyCx::place_ref_in`).
@@ -1039,11 +1084,7 @@ impl<'r> LinkFlow<'r> {
                 if !tg.is_empty() {
                     ev(Event::Result(tg.clone()));
                 }
-                if !self.rel.carries_links(self.body.local(RETURN_PLACE).ty) {
-                    // by its type the result holds no link (a raw pointer or a number made from one): the callers
-                    // follow nothing in it, so the links it was made from escape, as into any such local
-                    self.escape(s, &tg, Escape::Stored(Sink::Result), ev);
-                } else if self.returns_dead_ends() {
+                if self.returns_dead_ends() {
                     // the callers can read no link from what the result points to: only its own links escape
                     if !tg.is_empty() {
                         ev(Event::Escape(tg.clone(), Escape::Returned));
@@ -1368,10 +1409,8 @@ impl<'r> LinkFlow<'r> {
                 // a contained address gives no access to its target
                 let contained = dest.whole_local().is_some_and(|l| self.contained.contains(&l));
                 let tg = self.rvalue_targets(s, rv);
-                if let Rvalue::RawAddr { place, .. } = rv
-                    && !contained
-                {
-                    self.escape(s, &self.link_root(s, place), Escape::Stored(Sink::RawPointer), ev);
+                if !contained {
+                    self.address_escapes(s, dest, rv, ev);
                 }
                 for o in rv.operands() {
                     if let Operand::Move(p) = o

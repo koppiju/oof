@@ -79,11 +79,15 @@ true false
 
 - keep a pointer argument, or a pointer made from it, after it returns,
 - return such a pointer,
+- copy an address out of the storage behind the argument to a place where the program can read it,
 - call oof code.
 
 So it is wrong for `strchr`, which returns a pointer into its argument, for `pthread_create`, which gives its argument
 to another thread, and for `qsort`, which calls a function of the program. On a function written in oof the attribute is
 an error.
+
+The third point concerns storage that holds a link, an owner or another pointer. `memcpy` must not be `@noescape` if it
+copies such storage: the program could make a second link from the copied bits, and nothing would count it.
 
 The promise helps only if the pointer is used for nothing else. It may be compared, converted to another raw pointer
 type, copied into a variable or put into a tuple on its way to the call. If it is dereferenced or passed to an oof

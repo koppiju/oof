@@ -20,6 +20,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A `sync` optional that was `none` and was filled through a `&mut sync` link or by a task was not destroyed at the
   end of its scope: its destructor did not run, and its memory was never freed.
 - A `@pure` function can no longer take a `&mut sync T`, just as it cannot take other mutable links.
+- Links made from a raw pointer that is kept in a field, a tuple, an array element or the payload of an enum are checked
+  again: if the struct could hold links as well (`struct Mark(#mut Q raw, ?&i32 other)`), or if an object kept its own
+  address, the destruction of the target and moving an owner into its own object went unchecked, and the program could
+  read freed memory. Raw pointers in variables were not affected.
+  Kept in a field, a raw pointer to a payload bound in place (`if Slot::Full(q) = &mut e { m.raw = &mut q as #mut Q }`)
+  is an error now, as it already was in a variable. In return, the address of a variable of a loop body may be kept in a
+  field that outlives the body.
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
   lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an

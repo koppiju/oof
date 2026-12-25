@@ -1,0 +1,16 @@
+//@ panic: L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// The address of the first element of a slice is kept in a field.
+use std.io
+
+struct Mark(#mut i32 raw, ?&i32 other)
+
+u8 main() {
+    mut a := new [1, 2, 3]
+    mut m := Mark(0usize as #mut i32, none)
+    []mut i32 s = &mut a
+    m.raw = s as #mut i32
+    k := unsafe { &mut *m.raw }
+    a = new [77, 78, 79]
+    io::println(f"{*k} {a[0]}")
+    0
+}

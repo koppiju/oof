@@ -1,0 +1,19 @@
+//@ panic: O0001 in main failed
+// A function stores the raw pointer behind one of its parameters: its caller makes a link from it.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+
+u0 keep(&mut Mark m, &mut Q q) { m.raw = q as #mut Q }
+
+u8 main() {
+    x := new Q(1, none)
+    mut m := Mark(0usize as #mut Q, none)
+    keep(&mut m, &mut *x)
+    k := unsafe { &mut *m.raw }
+    k.next = some(x)
+    io::println("cycle")
+    0
+}

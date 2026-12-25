@@ -1,0 +1,18 @@
+//@ panic: O0001 in main failed
+// The raw pointer is kept in the payload of an enum: the link made from it leads back to `x`, which must not become
+// its own owner.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+enum Mark(At(#mut Q, ?&i32), Nowhere)
+
+u8 main() {
+    x := new Q(1, none)
+    mut m := Mark::At(0usize as #mut Q, none)
+    if Mark::At(mut p, _) = &mut m { p = &mut *x as #mut Q }
+    k := unsafe { &mut *(if Mark::At(p, _) = m { p } else { 0usize as #mut Q }) }
+    k.next = some(x)
+    io::println("cycle")
+    0
+}

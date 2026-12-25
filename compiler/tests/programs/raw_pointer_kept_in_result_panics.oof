@@ -1,0 +1,25 @@
+//@ panic: L0001 in eat failed: the object is destroyed or relocated while links to it still exist
+// A function returns the raw pointer in a field of its result.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+
+u0 eat(*mut Q q) { io::println(f"free {q.v}") }
+
+Mark mark(&mut Q q) {
+    mut m := Mark(0usize as #mut Q, none)
+    m.raw = q as #mut Q
+    m
+}
+
+u8 main() {
+    x := new Q(1, none)
+    m := mark(&mut *x)
+    k := unsafe { &mut *m.raw }
+    eat(x)
+    y := new Q(77, none)
+    io::println(f"{k.v} {y.v}")
+    0
+}

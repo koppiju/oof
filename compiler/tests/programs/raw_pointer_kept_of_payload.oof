@@ -1,0 +1,20 @@
+//@ compile-fail: a link into the payload bound in place by `q` is kept where its variant cannot be guarded: it is stored into `m.raw`
+// A raw pointer to a payload bound in place is kept in a field: a link made from it could outlive the variant, as if the
+// pointer were kept in a variable.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+
+enum Slot(Full(Q), Empty)
+
+u8 main() {
+    mut e := Slot::Full(Q(1, none))
+    mut m := Mark(0usize as #mut Q, none)
+    if Slot::Full(q) = &mut e { m.raw = &mut q as #mut Q }
+    k := unsafe { &mut *m.raw }
+    e = Slot::Empty
+    io::println(f"{k.v}")
+    0
+}

@@ -1,0 +1,15 @@
+//@ panic: O0001 in main failed
+// Through the address that an object keeps in its own field, the object would become its own owner.
+use std.io
+
+struct Q(i32 v, #mut Q raw, ?*mut Q next)
+
+u8 main() {
+    x := new Q(1, 0usize as #mut Q, none)
+    h := &mut *x
+    h.raw = h as #mut Q
+    k := unsafe { &mut *h.raw }
+    k.next = some(x)
+    io::println("cycle")
+    0
+}

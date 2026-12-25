@@ -1,0 +1,19 @@
+//@ panic: L0002 in main failed
+// The address of a variable is kept in a field: a link made from it counts when the variable is moved away.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+
+u0 eat(Q q) { io::println(f"eaten {q.v}") }
+
+u8 main() {
+    mut x := Q(1, none)
+    mut m := Mark(0usize as #mut Q, none)
+    m.raw = &mut x as #mut Q
+    k := unsafe { &mut *m.raw }
+    eat(x)
+    io::println(f"{k.v}")
+    0
+}

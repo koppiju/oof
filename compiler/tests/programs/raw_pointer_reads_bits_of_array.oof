@@ -1,0 +1,14 @@
+//@ panic: R0001 in main failed: the object is destroyed or relocated while links to it still exist
+//@ metadata: table
+// The first word of a growable array is the address of its elements, which `push` relocates.
+use std.io
+use cix.volatile
+
+u8 main() {
+    mut xs := new [1i32; 4]
+    a := unsafe { volatile::read(&xs as #[i32] as #usize) }
+    k := unsafe { &*(a as #i32) }
+    for i in 0..100 { xs.push(i) }
+    io::println(f"{*k}")
+    0
+}

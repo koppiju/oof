@@ -1,0 +1,21 @@
+//@ panic: L0001 in eat failed: the object is destroyed or relocated while links to it still exist
+// The raw pointer is kept in a field of an array element, inside a further struct.
+use std.io
+
+struct Q(i32 v, ?*mut Q next)
+
+struct Mark(#mut Q raw, ?&i32 other)
+struct Row(Mark mark, i32 n)
+
+u0 eat(*mut Q q) { io::println(f"free {q.v}") }
+
+u8 main() {
+    x := new Q(1, none)
+    mut rows := [Row(Mark(0usize as #mut Q, none), 1), Row(Mark(0usize as #mut Q, none), 2)]
+    rows[1].mark.raw = &mut *x as #mut Q
+    k := unsafe { &mut *rows[1].mark.raw }
+    eat(x)
+    y := new Q(77, none)
+    io::println(f"{k.v} {y.v}")
+    0
+}
