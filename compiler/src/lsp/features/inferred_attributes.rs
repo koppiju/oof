@@ -9,7 +9,9 @@
 //! one, `insert all`, if there are several: most functions should declare only some of their attributes (those that
 //! callers rely on), so each is offered on its own. A lens runs the command [`INSERT_ATTRIBUTES`] with the edit that
 //! writes its attributes; the server has the client apply it (`workspace/applyEdit`), so that every client with code
-//! lenses can use them.
+//! lenses can use them. What an attribute means, why it holds and what a click does is in the `data` of its lens ([`tooltip`]):
+//! the protocol has no tooltips for lenses, so a client shows it on hover only if it knows this field (the VS Code
+//! extension does).
 //!
 //! The hover section names the inferred attributes, the declared ones, and for every attribute that does
 //! not hold the first reason ("not `@nopanic`: `a / b`: a division by zero (or an overflow) is not excluded
@@ -25,7 +27,9 @@ use lsp_types::{
     WorkspaceEdit,
 };
 
-use crate::datastructures::capabilities::{Capability, CapDecl, Halting, Inferred};
+use serde_json::json;
+
+use crate::datastructures::capabilities::{Capability, CapDecl, Evidence, Halting, Inferred};
 use crate::datastructures::ir::ast::{FnSig, Item, ItemKind};
 use crate::datastructures::types::def::DefId;
 
@@ -98,26 +102,28 @@ impl FileView<'_> {
     /// own right above the signature, and if there are several a last lens that writes them all.
     pub(super) fn inferred_attribute_lenses(&self, uri: &Url) -> Vec<CodeLens> {
         let mut lenses = Vec::new();
-        for (item, sig, _, undeclared) in self.undeclared_attributes() {
+        for (item, sig, def, undeclared) in self.undeclared_attributes() {
+            let Some(inferred) = self.analysis.inferred.get(&def) else { continue };
             let first = item.attrs.iter().map(|a| a.span).chain([item.span]).min_by_key(|span| span.lo);
             let top = first.and_then(|span| self.range(span)).map(|r| r.start);
             let (Some(top), Some(signature)) = (top, self.range(sig.ret.span)) else { continue };
             let insert = |attributes: &[String]| self.insertion(uri, signature.start.line, attributes);
-            let lens = |title: String, attributes: &[String]| CodeLens {
+            let lens = |title: String, tooltip: String, attributes: &[String]| CodeLens {
                 range: Range::new(top, top),
                 command: Some(Command {
                     title,
                     command: INSERT_ATTRIBUTES.to_string(),
                     arguments: Some(vec![to_value(insert(attributes))]),
                 }),
-                data: None,
+                data: Some(json!({ "tooltip": tooltip })),
             };
             for (i, attribute) in undeclared.iter().enumerate() {
                 let title = if i == 0 { format!("inferred: {attribute}") } else { attribute.clone() };
-                lenses.push(lens(title, std::slice::from_ref(attribute)));
+                lenses.push(lens(title, tooltip(attribute, inferred), std::slice::from_ref(attribute)));
             }
             if undeclared.len() > 1 {
-                lenses.push(lens("insert all".to_string(), &undeclared));
+                let tooltip = format!("Click to write all of them above the function: {}.", undeclared.join(", "));
+                lenses.push(lens("insert all".to_string(), tooltip, &undeclared));
             }
         }
         lenses
@@ -165,6 +171,78 @@ impl FileView<'_> {
         attributes.halting(inferred, &sig.caps, sig.diverges.is_some());
         Some(attributes)
     }
+}
+
+/// The text a client shows over the lens of `attribute` (plain text, since editors do not format it there): what the
+/// attribute says, why it holds for the function, and what a click does.
+fn tooltip(attribute: &str, inferred: &Inferred) -> String {
+    let evidence = &inferred.evidence;
+    let (meaning, why) = match attribute {
+        "@pure" => (
+            "This function has no side effects: it changes nothing its caller can see, does no input or output, and \
+             reads no global variable that may change.",
+            format!("nothing in its body has a side effect{}", calls_too(evidence, "have none")),
+        ),
+        "@nopanic" => {
+            let proven = match evidence.proven_checks {
+                0 => String::new(),
+                1 => " (1 runtime check is proven unnecessary)".to_string(),
+                n => format!(" ({n} runtime checks are proven unnecessary)"),
+            };
+            let why = format!("no operation in its body can fail{proven}{}", calls_too(evidence, "never panic"));
+            ("This function never panics, and neither does anything it calls.", why)
+        }
+        "@noalloc" => (
+            "This function never allocates memory on the heap, and neither does anything it calls.",
+            format!("nothing in its body creates or grows a value on the heap{}", calls_too(evidence, "never allocate")),
+        ),
+        "@nowait" => (
+            "This function never waits, and neither does anything it calls: not for a lock, a task, or input and output.",
+            format!("nothing in its body can wait{}", calls_too(evidence, "never wait")),
+        ),
+        HALTS => ("Every call of this function ends: it cannot run forever.", why_it_ends(evidence)),
+        HALTS_INPUT => {
+            let Halting::GivenInput(wait) = &inferred.halting else { unreachable!("`{HALTS_INPUT}` waits for input") };
+            let why = format!("{}. It waits for input here: {}", why_it_ends(evidence), wait.replace('`', ""));
+            ("Every call of this function ends once the input it waits for has arrived.", why)
+        }
+        _ => unreachable!("`{attribute}` is not inferred"),
+    };
+    format!(
+        "{meaning}\n\nWhy: {why}.\n\nClick to write {attribute} above the function. The compiler then makes sure that \
+         it stays true."
+    )
+}
+
+/// Why a function ends: its loops, its recursion and its calls.
+fn why_it_ends(evidence: &Evidence) -> String {
+    let mut why = match evidence.loops {
+        0 => "it has no loop".to_string(),
+        1 => "its loop is proven to end".to_string(),
+        n => format!("its {n} loops are proven to end"),
+    };
+    if evidence.recursive {
+        why.push_str(", so is its recursion");
+        if evidence.loops == 0 {
+            why = "its recursion is proven to end".to_string();
+        }
+    }
+    why + &calls_too(evidence, "always end")
+}
+
+/// The end of a reason: that the functions the function calls `keep` the attribute as well, or that there are none.
+fn calls_too(evidence: &Evidence, keep: &str) -> String {
+    /// How many functions are named; of more, all but one less.
+    const NAMED: usize = 3;
+    let calls = &evidence.calls;
+    let (named, more) = if calls.len() > NAMED { calls.split_at(NAMED - 1) } else { (&calls[..], &[][..]) };
+    let named = match (named, more.len()) {
+        ([], _) if evidence.other_calls || evidence.recursive => return String::new(),
+        ([], _) => return ", and it calls no other function".to_string(),
+        (named, 0) => named.join(", "),
+        (named, more) => format!("{} and {more} more", named.join(", ")),
+    };
+    format!(", and the functions it calls {keep}: {named}")
 }
 
 impl Attributes {

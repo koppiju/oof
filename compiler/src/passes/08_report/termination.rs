@@ -224,6 +224,8 @@ pub(crate) struct Termination {
     pub unproven_given_input: Summary<()>,
     pub graph: CallGraph,
     pub stats: Stats,
+    /// the number of loops of each function that has some
+    pub loops: BTreeMap<DefId, usize>,
 }
 
 impl Termination {
@@ -261,7 +263,7 @@ pub(crate) fn analyse(
     assumptions: Assumptions,
 ) -> Termination {
     let graph = CallGraph::new(rel, bodies);
-    let (mut sites, mut stats) = sites(program, rel, bodies, stack, assumptions, &graph);
+    let Found { mut sites, mut stats, loops } = sites(program, rel, bodies, stack, assumptions, &graph);
     let optimistic = may_not_halt(rel, &graph, &sites, Strictness::Always);
     for (f, waits) in locks::waits(&graph.defs, bodies, &optimistic) {
         *stats.sites.entry(wording::kind_name(Kind::LockWait).to_string()).or_default() += waits.len();
@@ -269,7 +271,7 @@ pub(crate) fn analyse(
     }
     let unproven = may_not_halt(rel, &graph, &sites, Strictness::Always);
     let unproven_given_input = may_not_halt(rel, &graph, &sites, Strictness::GivenInput);
-    Termination { sites, unproven, unproven_given_input, graph, stats }
+    Termination { sites, unproven, unproven_given_input, graph, stats, loops }
 }
 
 /// The sites of every body, with their counts.
@@ -280,14 +282,18 @@ fn sites(
     stack: &StackPlan,
     assumptions: Assumptions,
     graph: &CallGraph,
-) -> (BTreeMap<DefId, Vec<Site>>, Stats) {
+) -> Found {
     let installers = descent::installers(rel, bodies);
-    let mut out = Found { sites: BTreeMap::new(), stats: Stats::default() };
+    let mut out = Found::default();
     out.recursions(rel, bodies, stack, assumptions, &installers, graph);
     let calls = CallSites::new(program, rel, bodies, graph);
     for (k, f) in graph.defs.iter().enumerate() {
         let descent = Descent { rel, body: &bodies[f], installers: &installers };
+        let before = out.stats.loops;
         let mut sites = out.loops(&descent, assumptions);
+        if out.stats.loops > before {
+            out.loops.insert(*f, out.stats.loops - before);
+        }
         sites.extend(calls.of(&descent, k, *f));
         if !sites.is_empty() {
             out.sites.entry(*f).or_default().extend(sites);
@@ -297,13 +303,16 @@ fn sites(
     for site in out.sites.values().flatten() {
         *out.stats.sites.entry(wording::kind_name(site.kind).to_string()).or_default() += 1;
     }
-    (out.sites, out.stats)
+    out
 }
 
 /// The sites and counts while they are collected.
+#[derive(Default)]
 struct Found {
     sites: BTreeMap<DefId, Vec<Site>>,
     stats: Stats,
+    /// see [`Termination::loops`]
+    loops: BTreeMap<DefId, usize>,
 }
 
 impl Found {

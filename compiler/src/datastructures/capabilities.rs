@@ -207,6 +207,22 @@ pub struct Inferred {
     pub lacks: Vec<(Capability, String)>,
     /// what the termination inference proves of it
     pub halting: Halting,
+    /// what the capabilities it keeps rest on
+    pub evidence: Evidence,
+}
+
+/// What the inferred capabilities of a function rest on, for the explanation of each in the editor.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Evidence {
+    /// the other functions it calls (user destructors too), by name, sorted
+    pub calls: Vec<String>,
+    /// whether it also calls built-in operations (`push`, a join) or functions through pointers
+    pub other_calls: bool,
+    /// whether it calls itself
+    pub recursive: bool,
+    pub loops: usize,
+    /// its runtime checks (bounds, lifetimes, ..) that are proven unnecessary
+    pub proven_checks: usize,
 }
 
 /// What the termination inference proves of a function.

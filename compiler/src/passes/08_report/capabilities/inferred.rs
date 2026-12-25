@@ -7,13 +7,16 @@
 
 use super::Check;
 use super::purity;
-use crate::datastructures::capabilities::{Capability, Halting, Inferred};
-use crate::datastructures::ir::mir::Body;
+use crate::datastructures::capabilities::{Capability, Evidence, Halting, Inferred};
+use crate::datastructures::ir::mir::{Body, Callee, TerminatorKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::hbc::HbcOutput;
 use crate::passes::hbc::call_summaries::{self, Cause, Summary};
+use crate::passes::hbc::summaries::callees;
+use crate::passes::hbc::types::TypeRel;
+use crate::passes::report::termination::EditorView;
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path, location};
@@ -34,10 +37,14 @@ pub(crate) struct Checked<'c> {
 }
 
 /// What the compiler infers for each function of the program (not for lambdas and the initializers of globals),
-/// with `halting`, what the termination inference proves of each (`termination::EditorView::halting`; a function
-/// without an entry is taken to halt).
-pub(crate) fn infer(code: &Checked, halting: &FxHashMap<DefId, Halting>) -> FxHashMap<DefId, Inferred> {
+/// with what the termination inference proves of each (a function without an entry in [`EditorView::halting`] is
+/// taken to halt).
+pub(crate) fn infer(code: &Checked, termination: &EditorView) -> FxHashMap<DefId, Inferred> {
     let Checked { program, typed, bodies, hbc, impure } = *code;
+    let mut proven_checks: FxHashMap<DefId, usize> = FxHashMap::default();
+    for site in hbc.table.entries.iter().filter(|e| e.erased() && e.info.id.kind.is_check()) {
+        *proven_checks.entry(site.info.id.item).or_default() += 1;
+    }
     let side_effects = purity::reasons(program, typed, bodies, impure);
     super::with_checks(program, typed, bodies, hbc, |checks| {
         let named = |f: &&DefId| matches!(program.def(**f).kind, DefKind::Fn | DefKind::AssocFn);
@@ -47,10 +54,34 @@ pub(crate) fn infer(code: &Checked, halting: &FxHashMap<DefId, Halting>) -> FxHa
                 checks.iter().filter_map(|c| Some((c.cap, c.lack(f)?))).collect();
             lacks.extend(side_effects.get(&f).map(|why| (Capability::Pure, why.clone())));
             lacks.sort_by_key(|(cap, _)| *cap);
-            Inferred { lacks, halting: halting.get(&f).cloned().unwrap_or(Halting::Proven) }
+            let halting = termination.halting.get(&f).cloned().unwrap_or(Halting::Proven);
+            let evidence = Evidence {
+                loops: termination.loops.get(&f).copied().unwrap_or(0),
+                proven_checks: proven_checks.get(&f).copied().unwrap_or(0),
+                ..checks.first().map_or_else(Evidence::default, |c| calls(program, c.rel, &bodies[&f]))
+            };
+            Inferred { lacks, halting, evidence }
         };
         functions.map(|f| (*f, infer(*f))).collect()
     })
+}
+
+/// The calls of `body`, as the [`Evidence`] names them.
+fn calls(program: &Program, rel: &TypeRel, body: &Body) -> Evidence {
+    let callees = callees(rel, body);
+    let named = callees.iter().flatten().filter(|g| **g != body.owner);
+    let mut calls: Vec<String> = named.map(|g| item_path(program, *g)).collect();
+    calls.sort();
+    calls.dedup();
+    let built_in = |callee: &Callee| matches!(callee, Callee::Intrinsic { .. } | Callee::Spawn(_));
+    let terminators = body.blocks.iter().map(|bb| &bb.terminator.kind);
+    let built_in = terminators.into_iter().any(|t| matches!(t, TerminatorKind::Call { callee, .. } if built_in(callee)));
+    Evidence {
+        calls,
+        other_calls: built_in || callees.contains(&None),
+        recursive: callees.contains(&Some(body.owner)),
+        ..Evidence::default()
+    }
 }
 
 impl Check<'_> {

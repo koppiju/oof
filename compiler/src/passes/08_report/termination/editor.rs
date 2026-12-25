@@ -23,6 +23,8 @@ pub struct EditorView {
     pub advice: Vec<Diag>,
     /// what is proven of each function that is not proven to halt (the others halt)
     pub halting: FxHashMap<DefId, Halting>,
+    /// the number of loops of each function that has some
+    pub loops: BTreeMap<DefId, usize>,
 }
 
 /// Runs the inference once for the editor.
@@ -35,6 +37,7 @@ pub fn editor(
     Inferred::with(program, typed, code, assumptions, |inferred| EditorView {
         advice: inferred.advice(),
         halting: inferred.halting(),
+        loops: inferred.result.loops.clone(),
     })
 }
 

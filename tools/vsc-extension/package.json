@@ -34,6 +34,7 @@
     "README.md",
     "extension.js",
     "debug.js",
+    "lenses.js",
     "language-configuration.json",
     "syntaxes/**",
     "node_modules/**"

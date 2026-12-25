@@ -1121,6 +1121,10 @@ fn inferred_attributes_show_as_code_lenses() {
     let lenses = client.code_lenses(&main);
     let all = ["inferred: @pure", "@nopanic", "@noalloc", "@nowait", "@halts", "insert all"];
     assert_eq!(lens_titles(&lenses, 3), all, "the method `half`");
+    let tooltips: Vec<&str> = lenses.iter().map(|l| l["data"]["tooltip"].as_str().unwrap()).collect();
+    assert!(tooltips[2].contains("never allocates memory") && tooltips[2].contains("Click to write @noalloc"), "{tooltips:#?}");
+    assert!(tooltips[4].contains("Why: it has no loop, and it calls no other function."), "{tooltips:#?}");
+    assert!(tooltips[5].ends_with("@pure, @nopanic, @noalloc, @nowait, @halts."), "{tooltips:#?}");
     let (at, text) = lens_insertion(&lenses, &main, 3, "@noalloc");
     assert_eq!((at, text.as_str()), (json!({ "line": 3, "character": 0 }), "    @noalloc\n"));
     let (_, text) = lens_insertion(&lenses, &main, 3, "insert all");
@@ -3083,5 +3087,27 @@ fn requests_right_after_an_edit_answer_for_the_edited_text() {
     assert!(client.hover(&main, &text, "y", 1).unwrap().contains("u8 y"));
     let items = client.completions_after(&main, &text, "thrice(y", 0);
     assert!(items.iter().any(|i| i.starts_with("y: ")), "{items:#?}");
+    client.shutdown();
+}
+
+/// The tooltip of a lens says why the attribute holds: the loops, the removed checks and the calls of the function.
+#[test]
+fn code_lens_tooltips_give_reasons() {
+    let text = "u32 twice(u32 n) { n *% 2 }\n\n\
+                u32 total([]u32 xs) {\n    mut sum := 0u32\n    for i in 0..xs.len { sum +%= twice(xs[i]) }\n    sum\n}\n\n\
+                u8 main() { total([1, 2]) as u8 }\n";
+    let main = uri(&workspace("attribute_lens_reasons").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let lenses = client.code_lenses(&main);
+    let tooltip = |title: &str| {
+        let lens = lenses.iter().find(|l| l["range"]["start"]["line"] == json!(2) && l["command"]["title"] == json!(title));
+        lens.unwrap()["data"]["tooltip"].as_str().unwrap().to_string()
+    };
+    let halts = tooltip("@halts");
+    assert!(halts.contains("Why: its loop is proven to end, and the functions it calls always end: twice."), "{halts}");
+    let nopanic = tooltip("@nopanic");
+    assert!(nopanic.contains("(1 runtime check is proven unnecessary), and the functions it calls never panic: twice."), "{nopanic}");
     client.shutdown();
 }

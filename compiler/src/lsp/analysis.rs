@@ -301,10 +301,10 @@ impl BackEndInput {
                 // the advice on what is not proven to halt (D-2026-12-13b)
                 let assumptions = Options::default().termination_assumptions();
                 let termination = report::termination::editor(&program, &typed, (&mir.bodies, &hbc.stack), assumptions);
-                residual.extend(termination.advice);
                 let (bodies, impure) = (&mir.bodies, &impure);
                 let checked = Checked { program: &program, typed: &typed, bodies, hbc: &hbc, impure };
-                let inferred = capabilities::inferred::infer(&checked, &termination.halting);
+                let inferred = capabilities::inferred::infer(&checked, &termination);
+                residual.extend(termination.advice);
                 let error_releases = mir.error_releases;
                 BackEndResult { index, diags: warnings, residual, error_releases, inferred: Some(inferred) }
             }

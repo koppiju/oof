@@ -8,6 +8,7 @@
 const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 const debug = require("./debug");
+const { withTooltips } = require("./lenses");
 
 /** @type {LanguageClient | undefined} */
 let client;
@@ -38,6 +39,9 @@ function activate(context) {
         diagnostics: { delay: settings.get("diagnostics.delay", 200) },
       },
       synchronize: { configurationSection: "oof" },
+      middleware: {
+        provideCodeLenses: async (document, token, next) => withTooltips(await next(document, token)),
+      },
     },
   );
   client.start().catch((error) => {

@@ -144,8 +144,9 @@ not write above the function:
 inferred: @pure | @nopanic | @noalloc | @nowait | @halts | insert all
 ```
 
-A click writes an attribute into the code. From then on the compiler makes sure that it stays true. When the mouse is over the name
-of a function, you also see why an attribute does *not* hold: "not `@nopanic`: `a / b`: a division by zero (or an overflow) is
+In VS Code, rest the mouse on an attribute to see what it means and why it holds for the function. A click writes the
+attribute into the code. From then on the compiler makes sure that it stays true. When the mouse is over the name of a
+function, you also see why an attribute does *not* hold: "not `@nopanic`: `a / b`: a division by zero (or an overflow) is
 not excluded (line 2)".
 
 The attributes appear when the program has no errors, and not for generic functions.
