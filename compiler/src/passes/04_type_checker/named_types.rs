@@ -16,15 +16,9 @@ impl<'p> Checker<'p> {
     /// Checks the name and declares the type parameters of the `what` (`"alias"`, `` "`ext` type" ``) `def`
     /// declared by `named` in the current module.
     pub(super) fn declare_named_type(&mut self, def: DefId, named: &ast::NamedType, what: &str) {
-        if is_primitive_type(&named.name.name) {
-            let d = self
-                .err(named.name.span, format!("`{}` is a primitive type and cannot name an {what}", named.name.name))
-                .note("the names of the primitive types are reserved: every use would name the primitive type")
-                .hint(format!("choose another name for the {what}"));
-            self.emit(d);
-        }
+        self.reject_primitive_name(&named.name, &format!("an {what}"));
         for p in &named.generics {
-            if is_primitive_type(&p.name.name) || self.program.lookup(self.module, &p.name.name).is_some() {
+            if self.program.lookup(self.module, &p.name.name).is_some() {
                 let msg = format!(
                     "`{}` names something visible here, so it cannot be a parameter of `{}`",
                     p.name.name, named.name.name
@@ -43,6 +37,20 @@ impl<'p> Checker<'p> {
         if !generics.is_empty() {
             self.item_generics.insert(def, generics);
         }
+    }
+
+    /// Reports the `name` of a declared type, trait or type parameter (`what`, with its article) if it is the name of a
+    /// primitive type.
+    pub(super) fn reject_primitive_name(&mut self, name: &ast::Ident, what: &str) {
+        if !is_primitive_type(&name.name) {
+            return;
+        }
+        let (_, noun) = what.split_once(' ').unwrap_or(("", what));
+        let d = self
+            .err(name.span, format!("`{}` is a primitive type and cannot name {what}", name.name))
+            .note("the names of the primitive types are reserved: every use would name the primitive type")
+            .hint(format!("choose another name for the {noun}"));
+        self.emit(d);
     }
 
     /// The type of the `what` `def` declared by `named` in `module`, in terms of its parameters (`Param 0 ..`).

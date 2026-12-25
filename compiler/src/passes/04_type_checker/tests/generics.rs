@@ -235,3 +235,17 @@ fn ord_does_not_include_eq() {
     let d = error_with(src, "operator `==` cannot be applied");
     assert!(d.fixed(src).contains("impl Tree[T: Ord + Eq]"), "{}", d.fixed(src));
 }
+
+/// The names of primitive types are reserved for every kind of type declaration.
+#[test]
+fn primitive_type_names_cannot_be_declared() {
+    for (declaration, what) in [
+        ("struct u8(u32 x)", "a struct"),
+        ("enum char(A, B)", "an enum"),
+        ("trait never { u32 .id() }", "a trait"),
+        ("u0 f[u64](u32 x) { }", "a generic parameter"),
+        ("use u32 as f64", "an alias"),
+    ] {
+        err(&format!("{declaration}\nu8 main() {{ 0 }}"), &format!("is a primitive type and cannot name {what}"));
+    }
+}

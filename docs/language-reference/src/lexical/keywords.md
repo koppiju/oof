@@ -37,8 +37,12 @@ Some words are keywords only in certain places and ordinary names everywhere els
 | `code` | directly before `{` on the same line | [Annotations in libraries](../items/annotations.md) |
 | `attr` | at the start of an item, before `(` | [Annotations in libraries](../items/annotations.md) |
 
-The names of the [primitive types](../types/primitive.md) such as `u32` and `char` are not keywords. They are names
-that every module already knows.
+The names of the [primitive types](../types/primitive.md) such as `u32` and `char` are not keywords, but names that every
+module already knows. Types, traits and generic parameters cannot take these names:
+
+```oof,error
+struct char(u32 code)           // error: `char` is a primitive type
+```
 
 ## No labels
 

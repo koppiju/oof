@@ -62,8 +62,12 @@ impl<'p> Checker<'p> {
                 }
             }
             ast::ItemKind::Ext(e) => self.collect_ext(module, item, e),
-            ast::ItemKind::Trait(t) => self.collect_trait(module, item, t),
+            ast::ItemKind::Trait(t) => {
+                self.reject_primitive_name(&t.name, "a trait");
+                self.collect_trait(module, item, t)
+            }
             ast::ItemKind::Struct(s) => {
+                self.reject_primitive_name(&s.name, "a struct");
                 if s.opaque {
                     let d = self
                         .err(s.name.span, format!("the struct `{}` has no field list", s.name.name))
@@ -86,6 +90,7 @@ impl<'p> Checker<'p> {
                 }
             }
             ast::ItemKind::Enum(e) => {
+                self.reject_primitive_name(&e.name, "an enum");
                 if let Some(d) = self.def_of(module, item.id) {
                     self.declare_generics(d, &Generics::default(), &e.generics);
                     self.enum_items.insert(d, (module, item, e));

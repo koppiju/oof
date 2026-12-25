@@ -1,0 +1,6 @@
+//@ compile-fail: `u32` is a primitive type and cannot name a struct
+// Types, traits and type parameters cannot be declared with the name of a primitive type
+// (docs/language-reference/src/lexical/keywords.md): `u32` would keep meaning the number.
+struct u32(u8 value)
+
+u8 main() { 0 }

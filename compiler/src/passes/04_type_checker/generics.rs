@@ -46,6 +46,7 @@ impl<'p> Checker<'p> {
         let mut out = inherited.clone();
         out.inherited = inherited.len();
         for p in params {
+            self.reject_primitive_name(&p.name, "a generic parameter");
             if out.params.iter().any(|q| q.name == p.name.name) {
                 self.error_hint(
                     p.name.span,

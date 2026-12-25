@@ -99,7 +99,7 @@ fn an_ext_type_cannot_contain_itself() {
 fn ext_names_follow_the_item_rules() {
     err("ext u64 as Meters\nu8 main() { Meters := 3; 0 }", "`Meters` is already the name of an extension type");
     err("ext u64 as u32\nu8 main() { 0 }", "`u32` is a primitive type and cannot name an `ext` type");
-    err("ext [T] as List[u8]\nu8 main() { 0 }", "`u8` names something visible here");
+    err("ext [T] as List[u8]\nu8 main() { 0 }", "`u8` is a primitive type and cannot name a generic parameter");
 }
 
 /// A method call is looked up on the receiver's own type: text does not find the methods of an `@implicit` ext type
