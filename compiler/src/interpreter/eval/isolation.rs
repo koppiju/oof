@@ -102,6 +102,7 @@ impl<'a> Machine<'a> {
             return Ok(());
         }
         for (root, inside) in iso.roots.iter().zip(&internal) {
+            self.audit_read(*root)?;
             if self.roots.get(*root).map_or(0, |m| m.count) != *inside {
                 let why = "the value is not isolated: a link from outside points into it";
                 return Err(self.check_failed(site, why, self.span));

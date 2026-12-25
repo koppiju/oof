@@ -631,12 +631,53 @@ fn the_audit_finds_a_link_that_is_not_counted_at_the_lifetime_check_it_escapes()
 fn the_audit_finds_a_release_of_a_link_that_was_not_counted() {
     let rest = "io::println(f\"{second.off}\")";
     let checked = copied_link_without("released", rest, &retain_of_second);
-    // no lifetime check sees the link: its release leaves the count below zero, whatever the instrumentation
-    for mode in [HbcMode::Full, HbcMode::Optimized] {
-        let Some(Stop::WrongCount(why)) = run_audited(&checked, Some(mode)) else { panic!("no wrong count") };
-        assert!(why.contains("fell to -1: a link was released that was never counted"), "{why}");
-    }
+    // no lifetime check sees the link: its release leaves the count below zero
+    let Some(Stop::WrongCount(why)) = run_audited(&checked, Some(HbcMode::Full)) else { panic!("no wrong count") };
+    assert!(why.contains("fell to -1: a link was released that was never counted"), "{why}");
+    // with links left uncounted on purpose that is only wrong if a check reads the count: here at the end of `main`
+    let Some(Stop::WrongCount(why)) = run_audited(&checked, Some(HbcMode::Optimized)) else { panic!("no wrong count") };
+    assert!(why.contains("which is -1 but fell below zero before"), "{why}");
     assert_eq!(run_audited(&checked, None), None, "the program itself runs to its end");
+}
+
+#[test]
+fn a_count_that_fell_below_zero_stays_wrong_when_a_counted_link_raises_it_again() {
+    // the release of `second` leaves -1 and `third` brings the count back to zero: the lifetime check of the
+    // assignment would pass although `third` links the `Block`
+    let rest = "io::println(f\"{second.off}\")\n    third := &*b\n    b = new Block(2)\n    \
+                io::println(f\"{third.off} {b.off}\")";
+    let checked = copied_link_without("raised", rest, &retain_of_second);
+    let Some(Stop::WrongCount(why)) = run_audited(&checked, Some(HbcMode::Optimized)) else { panic!("no wrong count") };
+    assert!(why.contains("a check reads the link count of the heap object #"), "{why}");
+    assert!(why.contains("which is 0 but fell below zero before"), "{why}");
+    assert!(why.contains("raised.oof:14:5 in main"), "{why}");
+    // without the audit, safe code reads the freed object
+    let unaudited = run_audited(&checked, None);
+    assert!(matches!(&unaudited, Some(Stop::Fault(m)) if m.contains("after it was freed")), "{unaudited:?}");
+}
+
+#[test]
+fn the_test_of_unlinked_reads_a_count_that_fell_below_zero() {
+    // the count is back at zero, so `unlinked(b)` would be true although `third` links the `Block`
+    let rest = "io::println(f\"{second.off}\")\n    third := &*b\n    if unlinked(b) { io::println(\"unlinked\") }\n    \
+                io::println(f\"{third.off}\")";
+    let checked = copied_link_without("tested", rest, &retain_of_second);
+    let Some(Stop::WrongCount(why)) = run_audited(&checked, Some(HbcMode::Optimized)) else { panic!("no wrong count") };
+    assert!(why.contains("which is 0 but fell below zero before"), "{why}");
+    assert!(why.contains("tested.oof:14:"), "{why}");
+}
+
+#[test]
+fn a_count_below_zero_that_no_check_reads_is_only_noted() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let path = root.join("tests/programs/unread_count_of_variable_linked_by_task.oof");
+    for (hbc, below_zero) in [(HbcMode::Optimized, Some(1)), (HbcMode::Full, None)] {
+        let options = Options { hbc, ..Options::default() };
+        let checked = check(&path, &Dependencies::default(), &DiskSources, options).expect("compiles");
+        let config = Config { audit_links: Some(hbc), ..Config::default() };
+        let outcome = interpreter::run(&checked, &config, &mut Captured::default());
+        assert_eq!((outcome.result, outcome.counts_below_zero), (Ok(0), below_zero), "{hbc:?}");
+    }
 }
 
 #[test]

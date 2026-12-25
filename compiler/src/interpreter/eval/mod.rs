@@ -186,6 +186,8 @@ pub struct Machine<'a> {
     watch: Option<Box<watch::Watch>>,
     /// the instrumentation of the program if the run audits its link counts (`audit`)
     audit: Option<crate::datastructures::instrumentation::HbcMode>,
+    /// the number of roots whose count fell below zero in an audited run of the optimized instrumentation
+    counts_below_zero: usize,
 }
 
 impl<'a> Machine<'a> {
@@ -241,6 +243,7 @@ impl<'a> Machine<'a> {
             proofs: config.proofs.clone().map(|claims| Box::new(proofs::Proofs::new(claims))),
             watch: None,
             audit: config.audit_links,
+            counts_below_zero: 0,
         }
     }
 

@@ -29,10 +29,10 @@
 //!
 //! - the links the shadow knows may not be more than the count (an *under-count*: a link was stored without a retain).
 //!
-//! In both modes:
+//! And at every release: it leaves no count below zero (the released link was never counted).
 //!
-//! - no release leaves a count below zero (the released link was never counted), and
-//! - no retain or release finds its target in freed storage (an object destroyed while a link to it existed).
+//! In both modes, no retain or release finds its target in freed storage (an object destroyed while a link to it
+//! existed).
 //!
 //! Together they find every link that is stored without a retain and released later, or alive when its root is
 //! checked: the count of its root ends below zero, or the check sees one link more than the count.
@@ -46,7 +46,13 @@
 //! being destroyed), and a link that unsafe code makes from a raw pointer is unknown to it.
 //!
 //! With the optimized instrumentation the compiler leaves links uncounted on purpose (uncounted holders, erased
-//! retains, links whose count nothing reads), so the comparison would report them; only the last two checks run.
+//! retains, links whose count nothing reads), so the comparison would report them. A count may fall below zero too:
+//! retains are left out for each link, releases only for all links to a type (`hbc/lifetime.rs`, "Unread counts"), so
+//! the release of a link may stay whose retain is gone. That is right as long as nothing reads the count. The audit
+//! therefore marks the root ([`RootMeta::fell_below_zero`](crate::interpreter::roots::RootMeta)) and reports it at the
+//! first operation that reads its count, whatever the count is by then: a counted link after the uncounted release
+//! brings it back to zero, and a lifetime check would pass although the link exists. Two operations read counts:
+//! the lifetime check, which the test of `unlinked(x)` runs too, and the isolation check.
 
 use super::Machine;
 use super::scheduler::{Task, TaskState};
@@ -101,21 +107,47 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Audits the count of the root `root` after a release into it: it is not negative.
+    /// Audits the count of the root `root` after a release into it: with the full instrumentation it is not negative;
+    /// with the optimized one, a root whose count is negative is marked for [`Self::audit_read`].
     #[inline]
     pub(crate) fn audit_released(&mut self, root: Addr) -> Run<()> {
         let count = self.roots.meta(root).count;
         if self.audit.is_none() || count >= 0 {
             return Ok(());
         }
+        if self.audit == Some(HbcMode::Optimized) {
+            let marked = std::mem::replace(&mut self.roots.meta(root).fell_below_zero, true);
+            self.counts_below_zero += usize::from(!marked);
+            return Ok(());
+        }
         let root = self.describe_address(root);
         Err(self.wrong_count(format!("the link count of {root} fell to {count}: a link was released that was never counted")))
     }
 
-    /// Audits the count of the root `root` where a lifetime check reads it: with the full instrumentation it covers
-    /// every live link into the root.
+    /// Audits the count of the root `root` where a check reads it: it never fell below zero.
+    #[inline]
+    pub(crate) fn audit_read(&mut self, root: Addr) -> Run<()> {
+        if self.audit.is_none() || !self.roots.get(root).is_some_and(|m| m.fell_below_zero) {
+            return Ok(());
+        }
+        let count = self.roots.meta(root).count;
+        let root = self.describe_address(root);
+        Err(self.wrong_count(format!(
+            "a check reads the link count of {root}, which is {count} but fell below zero before: a link was released \
+             that was never counted"
+        )))
+    }
+
+    /// The number of roots whose count fell below zero, if the run audits the optimized instrumentation.
+    pub(crate) fn counts_below_zero(&self) -> Option<usize> {
+        (self.audit == Some(HbcMode::Optimized)).then_some(self.counts_below_zero)
+    }
+
+    /// Audits the count of the root `root` where a lifetime check reads it: it never fell below zero, and with the
+    /// full instrumentation it covers every live link into the root.
     #[inline]
     pub(crate) fn audit_checked(&mut self, root: Addr) -> Run<()> {
+        self.audit_read(root)?;
         if self.audit != Some(HbcMode::Full) || self.retains_pending() {
             return Ok(());
         }

@@ -15,6 +15,9 @@ use crate::utils::fx_hash::FxHashMap;
 pub(crate) struct RootMeta {
     /// the number of counted links into the root
     pub(crate) count: i64,
+    /// whether the count was ever below zero: a link was released that was not counted, and the count is wrong from
+    /// then on, whatever its value (only an audited run asks, `eval/audit.rs`)
+    pub(crate) fell_below_zero: bool,
     /// the view state, in the encoding of the C runtime (`oofrt.h`: lock views in the low half, the views of
     /// threads and the lock of shared-mutable storage in the high half)
     pub(crate) views: i64,
@@ -32,7 +35,7 @@ pub(crate) struct Roots {
 impl Roots {
     /// Registers the allocation starting at `start` as a root with no links and the view state `views`.
     pub(crate) fn enter_alloc(&mut self, start: Addr, views: i64) {
-        self.allocs.insert(start.alloc(), RootMeta { count: 0, views });
+        self.allocs.insert(start.alloc(), RootMeta { views, ..RootMeta::default() });
     }
 
     /// Ends the root of the allocation starting at `start` (if it is one).
@@ -43,7 +46,7 @@ impl Roots {
     /// Registers (again) the `size` bytes of a stack at `at` as the root of a local, with no links and the view
     /// state `views`.
     pub(crate) fn enter_local(&mut self, at: Addr, size: u64, views: i64) {
-        self.stack.insert(at.0, (at.0 + size.max(1), RootMeta { count: 0, views }));
+        self.stack.insert(at.0, (at.0 + size.max(1), RootMeta { views, ..RootMeta::default() }));
     }
 
     /// Ends the roots of the locals at or above `base` in its stack (a frame that returns).

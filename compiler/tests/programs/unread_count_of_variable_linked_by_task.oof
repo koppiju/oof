@@ -1,0 +1,29 @@
+//@ run
+// A task links `shelf`, the variable of `fill`. Its lifetime check is proven, so nothing reads its link count and the
+// retain of the link is left out, while the release in the task stays: a link of this type may also point into a
+// `Slot`, whose count is read. The count ends at -1, which is no mistake (`tests/interpreter.rs` audits it).
+use std.io
+use std.thread
+
+struct Slot(i32 v, *mut Shelf shelf)
+struct Tag(i32 v, ?&mut Shelf shelf)
+struct Shelf(i32 v, [*mut Slot] slots, ?*mut Tag tag)
+
+*mut Shelf empty_shelf(i32 v) {
+    new Shelf(v, new [*mut Slot], some(new Tag(6, none)))
+}
+
+i32 fill(*mut Shelf shelf) {
+    task := thread::spawn {
+        shelf.slots[0].v += 1
+        shelf.slots[0].v
+    }
+    task->join()
+}
+
+u8 main() {
+    shelf := empty_shelf(3)
+    shelf.slots.push(new Slot(4, empty_shelf(5)))
+    io::println(f"{fill(shelf)}")
+    0
+}

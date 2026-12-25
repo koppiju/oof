@@ -1,0 +1,27 @@
+//@ run
+//@ warning: the variable `m` is never used
+// The count of the shared-mutable variable `n` is read by no check and falls below zero, which is no mistake
+// (`tests/interpreter.rs` audits it): the lock block ends its link, whose retain is left out.
+use std.io
+
+struct S(i64 v)
+struct H(&S l)
+
+u8 main() {
+    sync i64 n = 1
+    lock n as mut a {
+        sync ?*mut S m = some(new S(21))
+        a += 1
+    }
+    s := new S(30)
+    lock n as mut b {
+        match some(new H(&*s)) {
+            some(_) => { b += 1 }
+            none => { }
+        }
+    }
+    lock n as c {
+        io::println(f"{c}")
+    }
+    0
+}

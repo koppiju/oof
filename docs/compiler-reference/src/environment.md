@@ -67,13 +67,15 @@ on the compiler.
 Set to any value, [`oofc run --interpret`](options.md#interpret) audits the link counts of the program while it runs. The
 interpreter then counts the links that point into every object by itself, from the values the program stores, and compares
 its number with the link count that the program keeps. It stops with `error: wrong link count` when a count is lower than
-the number of links, when a count falls below zero, or when a link is released whose target was already freed. The message
-names the object, both numbers and the variables that hold the links. Such a stop is a mistake of the compiler, not of the
-program: the compiler left a link uncounted. The exit status is 123.
+the number of links, when a link is released that was never counted, or when a link is released whose target was already
+freed. The message names the object, its count and, if links are missing in the count, the variables that hold them. Such
+a stop is a mistake of the compiler, not of the program: the compiler left a link uncounted. The exit status is 123.
 
 The comparison of the two numbers needs a program in which every link is counted, so it is made only with `--hbc=full`.
-Without that option, the audit only looks for counts below zero and for links to freed objects. This is meant for work on
-the compiler; the tests of the compiler run every test program this way.
+Without that option, the compiler leaves out counts that no check reads, and some of them fall below zero. That is no
+mistake, so the audit only stops when a check reads a count that was below zero at any time before, or when it finds a
+link to a freed object. At the end it prints how many counts fell below zero. This is meant for work on the compiler; the
+tests of the compiler run every test program this way.
 
 ## Directories
 

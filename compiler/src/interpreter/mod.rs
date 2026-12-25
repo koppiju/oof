@@ -77,6 +77,9 @@ pub struct Outcome {
     /// `Ok(status)`: `main` returned (or the program exited) with the status; `Err`: it stopped otherwise
     pub result: Result<i32, Stop>,
     pub steps: u64,
+    /// the number of objects and variables whose link count fell below zero, if the run audited the counts of the
+    /// optimized instrumentation (with the full one, the first of them stops the run)
+    pub counts_below_zero: Option<usize>,
 }
 
 impl Outcome {
@@ -96,7 +99,7 @@ pub fn run(checked: &Checked, config: &Config, host: &mut dyn Host) -> Outcome {
             Err(Stop::Exit(status)) => Ok(status),
             other => other,
         };
-        Outcome { result, steps: machine.steps() }
+        Outcome { result, steps: machine.steps(), counts_below_zero: machine.counts_below_zero() }
     })
 }
 

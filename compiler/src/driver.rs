@@ -1166,6 +1166,9 @@ fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64, assert_proofs
     if let Err(stop) = &outcome.result {
         crate::interpreter::Host::write(&mut console, crate::interpreter::Stream::Stderr, stop.message().as_bytes());
     }
+    if let Some(below) = outcome.counts_below_zero {
+        eprintln!("audit of the link counts: {below} fell below zero");
+    }
     outcome.exit_code()
 }
 
