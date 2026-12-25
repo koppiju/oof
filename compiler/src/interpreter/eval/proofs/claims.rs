@@ -196,14 +196,16 @@ impl<'a> Machine<'a> {
                 None
             }
             Invariant::ElemMirror { fwd, back } => {
+                // (a link to a struct that is no object of the snapshot has a counterpart the snapshot does not see)
+                let seen = |y: &Addr, f: &Field| heap.objects.get(y) == Some(&f.strukt);
                 let mut count: FxHashMap<(Addr, Addr), i64> = FxHashMap::default();
                 for &x in heap.of(fwd.strukt) {
-                    for y in self.index_links(x, *fwd).into_iter().flatten() {
+                    for y in self.index_links(x, *fwd).into_iter().flatten().filter(|y| seen(y, back)) {
                         *count.entry((x, y)).or_default() += 1;
                     }
                 }
                 for &y in heap.of(back.strukt) {
-                    for x in self.index_links(y, *back).into_iter().flatten() {
+                    for x in self.index_links(y, *back).into_iter().flatten().filter(|x| seen(x, fwd)) {
                         *count.entry((x, y)).or_default() -= 1;
                     }
                 }

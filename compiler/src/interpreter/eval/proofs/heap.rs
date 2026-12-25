@@ -149,9 +149,11 @@ impl Machine<'_> {
     fn walk_object(&mut self, heap: &mut Heap, addr: Addr, ty: TyId, within: Option<Addr>) {
         match self.shape(ty) {
             Shape::Struct(fields) => {
-                if heap.objects.insert(addr, ty).is_some() {
+                // (a struct at the start of an object shares its address, which stands for the object)
+                if heap.objects.contains_key(&addr) {
                     return;
                 }
+                heap.objects.insert(addr, ty);
                 heap.by_struct.entry(ty).or_default().push(addr);
                 if let Some(h) = within {
                     heap.holder.insert(addr, h);

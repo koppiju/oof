@@ -1,0 +1,44 @@
+//@ run
+// The arrays of links `Hub.spokes` and `Spoke.hubs` mirror each other, also where a hub is no heap object of its own:
+// one lies in a variable, the other one at the start of a heap object, whose address it shares. The test of the static
+// proofs does not see the links of those two hubs, and must not take the links back to them for links without a
+// counterpart.
+use std.io
+
+struct Spoke(i64 row, [&mut Hub] hubs)
+
+struct Hub([&mut Spoke] spokes, u32 size)
+
+struct Node(u32 id, Spoke spoke, ?*mut Node next)
+
+struct Net(Hub hub, ?*mut Node first)
+
+impl Net {
+    Self empty() { Net(Hub(new [&mut Spoke], 0), none) }
+
+    u0 mut.push(u32 id) {
+        n := new Node(id, Spoke(id as i64, new [&mut Hub]), none)
+        this.hub.spokes.push(&mut n.spoke)
+        n.spoke.hubs.push(&mut this.hub)
+        if some(old) = this.first { n.next = some(old) }
+        this.first = some(n)
+        io::println(f"pushed {id}")
+    }
+
+    i64 .total() {
+        mut sum := 0i64
+        for i in 0..this.hub.spokes.len { sum += this.hub.spokes[i].row }
+        sum
+    }
+}
+
+u8 main() {
+    mut in_variable := Net::empty()
+    on_heap := new Net::empty()
+    for i in 1..4 {
+        in_variable.push(i)
+        on_heap.push(10 * i)
+    }
+    io::println(f"{in_variable.total()} {on_heap.total()}")
+    0
+}
