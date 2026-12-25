@@ -159,7 +159,7 @@ impl Window<'_> {
                     _ => return true,
                 };
                 // `p` owned `m` through one of them
-                parent == Some(p) && forwards.iter().any(|n| st.objs[p].init.get(n).is_none_or(|v| *v == V::Ptr(m)))
+                parent == Some(p) && forwards.iter().any(|n| st.objs[p].init.get(n).is_none_or(|v| v.may_point_to(m)))
             })
         })
     }

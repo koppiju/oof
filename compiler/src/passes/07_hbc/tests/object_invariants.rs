@@ -1764,3 +1764,37 @@ fn a_variable_beside_a_destroyed_node_needs_no_check() {
     assert_eq!(variable_link("[u32]", "new [u32]", read), 0);
     assert_eq!(variable_link("u32", "0", &format!("g.next = some(new Node(0, 3, none, 0))\n    {read}")), 0);
 }
+
+/// A field that is known not to be `none`, with an unknown target, contradicts nothing: the path learns from the link
+/// back what it points to. The item links to its panel twice, so the path hears of the second link before it has
+/// followed the first one back.
+#[test]
+fn two_links_to_the_holder_do_not_rule_out_the_path() {
+    let src = r#"struct Item(u32 id, ?&mut Panel parent, ?&mut Panel window)
+struct Panel(u32 id, ?*mut Item item, ?&mut Item focus)
+u0 attach(&mut Panel p, *mut Item c) {
+    c.parent = some(&mut *p)
+    c.window = some(&mut *p)
+    p.item = some(c)
+}
+u0 set_focus(&mut Panel p) {
+    ?&mut Item i = p.item
+    p.focus = i
+}
+u0 close_item(&mut Panel p) { p.item = none }
+u32 twice(u32 d) {
+    if d > 0 { return twice(d - 1) + 2 }
+    0
+}
+u8 main() {
+    p := new Panel(1, none, none)
+    attach(&mut *p, new Item(2, none, none))
+    set_focus(&mut *p)
+    discard twice(2)
+    close_item(&mut *p)
+    if some(f) = p.focus { discard f.id }
+    0
+}
+"#;
+    assert!(checks(&run(src), "close_item") >= 1);
+}

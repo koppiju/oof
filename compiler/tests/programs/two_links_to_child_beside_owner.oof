@@ -1,0 +1,25 @@
+//@ panic: runtime check L0002 in main failed
+// Parent and child link to each other twice each, and the parent owns the child. `a.prev` still links to the child when
+// it is destroyed: the check stays, and it fails.
+use std.io
+struct Node(u32 id, ?*mut Node next, ?&mut Node prev, ?&mut Node last)
+*mut Node leaf(u32 id) { new Node(id, none, none, none) }
+u0 pair(&mut Node p, *mut Node c, u32 d) {
+    if d > 0 {
+        pair(p, c, d - 1)
+        return
+    }
+    p.prev = some(&mut *c)
+    p.last = some(&mut *c)
+    c.prev = some(&mut *p)
+    c.last = some(&mut *p)
+    p.next = some(c)
+}
+u8 main() {
+    a := leaf(1)
+    pair(&mut *a, leaf(2), 1)
+    a.next = none
+    _f := leaf(77)
+    if some(y) = a.prev { io::println(f"{y.id}") }
+    0
+}

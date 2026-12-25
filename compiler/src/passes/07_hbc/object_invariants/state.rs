@@ -139,6 +139,12 @@ where
 pub(super) type Sym = usize;
 
 /// A symbolic value.
+///
+/// Two of them leave something open: [`V::Unknown`] (or no value at all) says nothing, and [`V::Some`] says only
+/// that the optional is not `none`. A rule that reads a value must keep to that: an open value contradicts nothing it
+/// does not exclude (a path is impossible only if two values that are known disagree, or `none` meets a value that
+/// is not `none`), and it proves nothing about the target (whoever asks where a link points, or where it does not,
+/// needs [`V::None`] or [`V::Ptr`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum V {
     /// anything
@@ -178,6 +184,11 @@ impl V {
     /// Whether the value is known not to be `none`.
     pub(super) fn is_some(self) -> bool {
         matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..) | V::SomeNum(_) | V::Bag(_))
+    }
+
+    /// Whether the value may be a pointer to the object: it is one, or its target is open.
+    pub(super) fn may_point_to(self, o: Sym) -> bool {
+        matches!(self, V::Unknown | V::Some) || self == V::Ptr(o)
     }
 }
 
@@ -1149,14 +1160,7 @@ impl State {
                     V::Ptr(p) => self.set_init(inv, p, forward.field, V::Ptr(o)),
                     _ => true,
                 },
-                // the forward field does not point to an object whose back field points here
-                Candidate::Mirror { back, forward } if forward == field => {
-                    let target = match v {
-                        V::Ptr(m) => Some(m),
-                        _ => None,
-                    };
-                    !(0..self.objs.len()).any(|m| Some(m) != target && self.started_with(m, back, o))
-                }
+                Candidate::Mirror { back, forward } if forward == field => self.mirrors_back(inv, o, i, back),
                 Candidate::Owned(f) if f == field => {
                     if let V::Ptr(p) = v {
                         let fact = Within { below: p, above: o, holder: o };
@@ -1172,6 +1176,20 @@ impl State {
             }
         }
         true
+    }
+
+    /// The forward half of [`Candidate::Mirror`], once a value is known for the forward field `i` of `o`: the field
+    /// points to the object whose field `back` points to `o`. A field that is not `none` and whose target is not
+    /// known yet ([`V::Some`]) points to that object, so the path learns its target. Returns whether what is known
+    /// is consistent.
+    fn mirrors_back(&mut self, inv: &Candidates, o: Sym, i: u32, back: FieldRef) -> bool {
+        let linking: Vec<Sym> = (0..self.objs.len()).filter(|m| self.started_with(*m, back, o)).collect();
+        match (linking[..].split_first(), self.objs[o].init.get(&i)) {
+            (None, _) => true,
+            (Some((_, [_, ..])), _) | (_, Some(V::None)) => false,
+            (Some((m, [])), Some(V::Ptr(p))) => m == p,
+            (Some((&m, [])), _) => self.set_init(inv, o, i, V::Ptr(m)),
+        }
     }
 
     /// Whether the object `y` is of the struct of `f` and its field `f` held a pointer to `p` at the start.
