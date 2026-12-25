@@ -100,9 +100,6 @@ const UNCONVERTED: &[&str] = &[
     "stdlib/cix.md",
     "stdlib/index.md",
     "stdlib/numeric-bounds.md",
-    "types/conversions.md",
-    "types/generics.md",
-    "types/indirection.md",
     "unsafe.md",
 ];
 
