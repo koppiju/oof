@@ -1,0 +1,23 @@
+//@ panic: runtime check L0001 in evil failed: the object is destroyed or relocated while links to it still exist
+// As count_fusion_slot_written_through_itself_panics.oof, with the link stored directly by a call.
+use std.io
+struct Node(i64 v, ?&mut Node prev, ?&mut Node other)
+?&mut Node find(&mut Node n) { some(n) }
+u0 evil(&mut Node a, &mut Node n, *mut Node d) {
+    a.prev?!.prev = find(n)
+    a.prev?!.prev = none
+    { _x := d }
+    if some(p) = a.prev { io::println(f"{p.v}") }
+}
+u8 main() {
+    c := new Node(3, none, none)
+    d := new Node(4, some(&mut *c), none)
+    a := new Node(1, none, none)
+    a.prev = some(&mut *a)
+    a.other = some(&mut *a)
+    evil(&mut *a, &mut *d, d)
+    a.prev = none
+    a.other = none
+    io::println("end")
+    0
+}

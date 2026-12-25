@@ -878,6 +878,11 @@ pub(super) struct Rare {
     /// field — and that field was written or moved out of since: `p`, with what it owns, may no longer be owned by
     /// the objects that owned `q`. An `OwnedOrFree` invariant asks at the end of the window where `p` is
     pub cuts: Shared<Vec<(Sym, Sym)>>,
+    /// What the storage of a slot still points to after its value was moved out ([`State::leave`]): a move does not
+    /// clear the storage, and a place that runs through the slot may be evaluated again before the slot is written
+    /// (`P = x` moves the old value out of `P` first; if `P` runs through itself, as `a.prev?!.prev` does with
+    /// `a.prev == a`, the store reads it again).
+    pub left: Shared<BTreeMap<Slot, V>>,
     /// the scalar that stands for a named object as an argument of a term ([`Op::Call`])
     pub idents: Shared<BTreeMap<Sym, u32>>,
 }
@@ -1101,6 +1106,9 @@ impl State {
             _ => {}
         }
         let v = if lost { V::Unknown } else { v };
+        if self.rare.left.contains_key(&slot) {
+            self.rare.left.remove(&slot);
+        }
         match slot {
             Slot::Local(l) => {
                 self.locals.insert(l, v);
@@ -1108,6 +1116,13 @@ impl State {
             Slot::Field(o, i) => {
                 self.obj_mut(o).cur.insert(i, v);
             }
+        }
+    }
+
+    /// The value `v` was moved out of the slot, whose storage still points to what `v` points to ([`Rare::left`]).
+    pub(super) fn leave(&mut self, slot: Slot, v: V) {
+        if matches!(v, V::Ptr(_) | V::At(_)) && !self.rare.lost.contains(&slot) {
+            self.rare.left.insert(slot, v);
         }
     }
 
@@ -1399,6 +1414,13 @@ impl State {
             let Slot::Field(_, i) = slot else { unreachable!() };
             self.rare.lost.insert(Slot::Field(to, i));
         }
+        if !self.rare.left.is_empty() {
+            let left = self.rare.left.iter().map(|(s, v)| match moved(V::At(*s)) {
+                V::At(s) => (s, moved(*v)),
+                _ => unreachable!("a slot is redirected to a slot"),
+            });
+            self.rare.left = left.collect::<BTreeMap<Slot, V>>().into();
+        }
         if self.rare.blind.iter().any(|(_, v)| moved(*v) != *v) {
             let blind: Vec<(TyId, V)> = self.rare.blind.iter().map(|(t, v)| (*t, moved(*v))).collect();
             self.rare.blind = blind.into();
@@ -1443,6 +1465,12 @@ impl State {
         self.objs.push(Rc::new(storage));
         let shell = self.objs.len() - 1;
         self.redirect(o, shell);
+        // (after the redirection: a field may have pointed to the storage it lies in)
+        for i in 0..fields {
+            if let Some(v) = self.val(o, i) {
+                self.leave(Slot::Field(shell, i), v);
+            }
+        }
         shell
     }
 

@@ -1,0 +1,17 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// As object_invariants_store_through_itself_new_panics.oof, with the store in a destructor.
+use std.io
+struct Node(i64 v, ?&mut Node prev, ?&mut Node other)
+struct Late(&mut Node at, ?&mut Node to)
+impl Late { @implicit pub u0 drop(Self self) { self.at.prev?!.prev = self.to } }
+u8 main() {
+    a := new Node(1, none, none)
+    d := new Node(4, none, none)
+    a.prev = some(&mut *a)
+    { _l := Late(&mut *a, some(&mut *d)) }
+    a.prev?!.prev = none
+    { _x := d }
+    if some(p) = a.prev { io::println(f"{p.v}") }
+    a.prev = none
+    0
+}

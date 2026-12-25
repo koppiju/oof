@@ -1305,6 +1305,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 }
             }
             self.st.set(s, emptied.map_or(V::Unknown, V::Agg));
+            self.st.leave(s, v);
         }
         Ok(v)
     }

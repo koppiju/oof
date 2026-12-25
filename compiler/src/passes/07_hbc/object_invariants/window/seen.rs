@@ -7,7 +7,7 @@
 //! [`Pending`] by destructuring them completely, so that a new field does not compile until it is decided here
 //! whether it tells states apart; each part that does not is named with the reason.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::state::{Bag, Buf, Carried, Ix, Nums, Pending, Rare, Shared, Slot, State, Sym, V};
 use super::super::{Candidate, Fact, FieldIs, IxFact, Rel, View};
@@ -38,9 +38,10 @@ struct Blank {
 
 /// The rest of what a state without objects knows, compared but not hashed: what the path knows of its scalars (a
 /// length the path knew to be zero would make what follows the loop that fills the array unreachable), the arrays of
-/// owners, the bags of links and the indexes it follows, the candidates it broke for objects it cannot name, the slots and cells it
-/// lost track of, the values it stored into arrays it does not know, the structs an object of which may have left
-/// its holder unseen, the types of the owners it moved without naming them, and where it stands in its window.
+/// owners, the bags of links and the indexes it follows, the candidates it broke for objects it cannot name, the slots
+/// and cells it lost track of, the values it stored into arrays it does not know, the structs an object of which may
+/// have left its holder unseen, the types of the owners it moved without naming them, what emptied slots still point
+/// to, and where it stands in its window.
 #[derive(PartialEq)]
 struct Known {
     nums: Nums,
@@ -53,6 +54,7 @@ struct Known {
     blind: Shared<Vec<(TyId, V)>>,
     unseen_free: Shared<BTreeSet<TyId>>,
     moved_unnamed: Shared<BTreeSet<Option<TyId>>>,
+    left: Shared<BTreeMap<Slot, V>>,
     transit_out: Vec<Sym>,
     synced_at: Option<(usize, usize)>,
     started: bool,
@@ -101,6 +103,7 @@ fn parts(st: &State) -> (Blank, Known) {
         blind,
         unseen_free,
         moved_unnamed,
+        left,
         cuts,
         idents,
     } = &**rare;
@@ -138,6 +141,7 @@ fn parts(st: &State) -> (Blank, Known) {
         blind: blind.clone(),
         unseen_free: unseen_free.clone(),
         moved_unnamed: moved_unnamed.clone(),
+        left: left.clone(),
         transit_out: transit_out.clone(),
         synced_at: *synced_at,
         started: *started,

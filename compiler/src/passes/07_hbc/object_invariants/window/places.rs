@@ -154,7 +154,13 @@ impl<'w, 'r> Exec<'w, 'r> {
         if optional && pre.get(slot) != Some(V::Some) {
             alternative(pre.clone(), V::None);
         }
-        for e in pre.may_be(target, from_start) {
+        let known = pre.may_be(target, from_start);
+        // (storage a value was moved out of may still point to a new object that nothing else can refer to)
+        let left = match pre.rare.left.get(&slot) {
+            Some(V::Ptr(o)) if !known.contains(o) => Some(*o),
+            _ => None,
+        };
+        for e in known.into_iter().chain(left) {
             alternative(pre.clone(), V::Ptr(e));
         }
         let mut s = pre.clone();
@@ -195,6 +201,10 @@ impl<'w, 'r> Exec<'w, 'r> {
         }
         for k in (0..pre.rare.cells.len()).filter(|k| pre.rare.cells[*k] == target) {
             alternative(pre.clone(), V::At(State::cell(locals, k)));
+        }
+        // (as in [`Exec::split_pointer`]; a slot that is among the alternatives already is only tried twice)
+        if let Some(left @ V::At(_)) = pre.rare.left.get(&slot) {
+            alternative(pre.clone(), *left);
         }
         let mut s = pre.clone();
         let cell = s.add_cell(locals, target);

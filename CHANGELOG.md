@@ -12,6 +12,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   back the count of one link for another. This happened where a link replaced the one it was stored through
   (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), and where a variable that is a link was changed through a
   link to it (`q := &mut p; *q = y`). For the same reason, a correct program could stop at a lifetime check.
+- The proofs about linked structures (lists, trees with parent links) had the same fault: after a store through a link that
+  is replaced by the store (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), the compiler lost track of the
+  object the link still led to if it was created in the same function, and could remove the lifetime check of `n`.
 - A use after free in safe code is fixed: a link stored in a `sync` variable inside of a `lock` block (`lock links as mut v
   { v.push(&*job) }`) was treated as gone when the block ended. The object it points to could then be destroyed without
   a lifetime check. The destruction is checked now, and panics if the link still exists.

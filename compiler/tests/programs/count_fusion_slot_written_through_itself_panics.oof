@@ -1,0 +1,23 @@
+//@ panic: runtime check L0001 in evil failed: the object is destroyed or relocated while links to it still exist
+// `a.prev` links to `a`, so the first store replaces the link it goes through: `a.prev?!.prev` names a slot of `d`
+// afterwards. The second store clears that one, and `a.prev` still links to `d` when `d` is destroyed.
+use std.io
+struct Node(i64 v, ?&mut Node prev, ?&mut Node other)
+u0 evil(&mut Node a, &mut Node n, *mut Node d) {
+    a.prev?!.prev = some(n)
+    a.prev?!.prev = none
+    { _x := d }
+    if some(p) = a.prev { io::println(f"{p.v}") }
+}
+u8 main() {
+    c := new Node(3, none, none)
+    d := new Node(4, some(&mut *c), none)
+    a := new Node(1, none, none)
+    a.prev = some(&mut *a)
+    a.other = some(&mut *a)
+    evil(&mut *a, &mut *d, d)
+    a.prev = none
+    a.other = none
+    io::println("end")
+    0
+}
