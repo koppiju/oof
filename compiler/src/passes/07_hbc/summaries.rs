@@ -312,15 +312,6 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
         {
             out.extend(&buffer_roots(rel, body, args.first().and_then(Operand::place)));
         }
-        // a context checks the isolation of the values it is given and destroys them on its own thread, and a join
-        // waits for one that does: the link counts of every root may be read
-        if let TerminatorKind::Call {
-            callee: Callee::Spawn(_) | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. },
-            ..
-        } = &bb.terminator.kind
-        {
-            return TySet::all();
-        }
     }
     out
 }

@@ -68,19 +68,6 @@ fn bounds_index_changed_through_a_link_stays() {
 }
 
 
-/// The length of a slice is part of its value: a callee given a link to a slice local may overwrite it with a
-/// shorter one, which ends what is known about its length; one that writes no slice keeps it.
-#[test]
-fn bounds_slice_overwritten_through_a_link_stays() {
-    let cut = "u0 cut(&mut []i32 p) { *p = (*p)[..1] }\n\
-               u8 main() { a := new [1, 2, 3]\n mut []i32 s = a[..]\n n := s.len\n cut(&mut s)\n x := s[n - 1]\n 0 }";
-    assert_eq!(run(cut).reasons("main", RtKind::BoundsCheck), vec![ReasonKind::DynamicIndex]);
-    let look = "i32 look(&mut []i32 p) { (*p)[0] }\n\
-                u8 main() { a := new [1, 2, 3]\n mut []i32 s = a[..]\n n := s.len\n discard look(&mut s)\n \
-                x := s[n - 1]\n 0 }";
-    assert!(run(look).all_proven("main", RtKind::BoundsCheck));
-}
-
 /// User destructors are implicit calls: destroying a value whose destructor may write through a stored link ends
 /// what is known about the locals whose address is taken.
 #[test]

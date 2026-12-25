@@ -8,10 +8,9 @@
 //!   that is found through such a pointer stored in memory may name another sequence afterwards
 //!   ([`Lengths::overwrite`], [`Lengths::through_stored_pointer`]).
 //! - A length is *volatile* — a callee, a destructor or a write through a link may change it — if the sequence is
-//!   reached through a dereference, is a global, or is a growable array or a slice in a local whose own storage is
-//!   linked. The handle of a growable array in a local that no link points into changes only by writes to the local,
-//!   and the length of a slice is part of its value, which changes only by writes to the slice: through the local,
-//!   or through a link to it ([`Lengths::volatile`]).
+//!   reached through a dereference, is a global, or is a growable array in a local whose own storage is linked. The
+//!   handle of a growable array in a local that no link points into changes only by writes to the local, and the
+//!   length of a slice is part of its value ([`Lengths::volatile`]).
 //! - `push` and `pop` run no code of the program and change the length of their own array only; through a link (or in
 //!   a global), that array may be any volatile one of the same type ([`Resize`]). A push to a local array, even one
 //!   whose address is taken, names that array: no other place is it.
@@ -41,11 +40,10 @@ impl<'r> Lengths<'r> {
         &self.addressed
     }
 
-    /// Whether the length of the sequence at `p` may change through aliases (calls, writes through links). The
-    /// length of an array is part of its type: it never changes.
+    /// Whether the length of the sequence at `p` may change through aliases (calls, writes through links).
     pub fn volatile(&self, p: &Place) -> bool {
-        let resizable = || self.place_kind(p).is_none_or(|k| matches!(k, TyKind::Buffer(_) | TyKind::Slice { .. }));
-        p.global.is_some() || p.has_deref() || (self.addressed.contains(&p.local) && resizable())
+        let buffer = || self.place_kind(p).is_none_or(|k| matches!(k, TyKind::Buffer(_)));
+        p.global.is_some() || p.has_deref() || (self.addressed.contains(&p.local) && buffer())
     }
 
     /// Whether the length of the sequence at `q` survives a call of `callee`: by the length summary of a function

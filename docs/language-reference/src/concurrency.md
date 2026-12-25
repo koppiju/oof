@@ -514,10 +514,6 @@ whose types are shared too, so every thread uses atomic operations on it; all ot
 time — values moved into a context change threads only when the context starts and is joined, which orders the
 accesses — and keep plain (non-atomic) bookkeeping.
 
-A link that ends at its last use, where its value is copied into another place (an argument, say), is released only
-after the copy is counted (*since 0.0.8*). Releasing it first left the target uncounted for a moment, and a lifetime
-check on another thread could find the count zero and destroy the object the copy still links to.
-
 ## Implementation
 
 The v1 implementation (compiler and runtime `oofrt`):

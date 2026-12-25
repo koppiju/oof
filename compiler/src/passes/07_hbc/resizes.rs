@@ -9,8 +9,7 @@
 //!   (and a `pop` replaces its last element, as a write would: see below); one on an array in a local of the function
 //!   (or a field of one) resizes that array only, which is the function's own;
 //! - a write (assignment, `none`, move out of, destruction) through a dereference or into a global of a value that
-//!   contains arrays or slices replaces arrays and slices of those types (also those in the elements of a contained
-//!   array; the length of a slice is part of its value), and one
+//!   contains arrays replaces arrays of those types (also the arrays in the elements of a contained array), and one
 //!   of a value that contains links, owners or raw pointers may *redirect* a place of the caller that is reached
 //!   through them (`redirects`);
 //! - a call adds the summary of its callee (and of the destructors a destruction runs); a call through a function
@@ -25,9 +24,8 @@
 //! (the handle), or by a write that makes a place of the caller name another array; the callee and everything it
 //! runs see the caller's arrays only through dereferences (the caller's locals are reachable only through links), so
 //! each such operation is one of the cases above, at the type of the array (an array of another type is another
-//! array). Slices are values: their length changes only by a write of the slice, which for a caller's slice is a write
-//! through a dereference (a replacement of its type); a slice in a local no link points into cannot change by a call
-//! at all, which [`super::lengths::Lengths::volatile`] says.
+//! array). Slices are values: their length cannot change by a call at all, which [`super::lengths::Lengths::volatile`]
+//! already says for slices in locals no link points into.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -42,7 +40,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 /// What a function may change of the lengths of its callers' arrays.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Resizes {
-    /// the types of the arrays it may resize or replace, and of the slices it may overwrite
+    /// the types of the arrays it may resize or replace
     pub types: BTreeSet<TyId>,
     /// whether it may overwrite a link, owner or raw pointer reachable from its callers, so that a place of a caller
     /// reached through a dereference may name another array afterwards
@@ -180,13 +178,7 @@ fn replaced(rel: &TypeRel, ty: TyId, out: &mut Resizes) {
                 out.types.insert(t);
                 work.push(*elem);
             }
-            // (the length of a slice is part of its value: overwriting it may change the length of the caller's
-            // slice behind a link, `*s = (*s)[..1]`)
-            TyKind::Slice { .. } => {
-                out.types.insert(t);
-                out.redirects = true;
-            }
-            TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => out.redirects = true,
+            TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } | TyKind::Slice { .. } => out.redirects = true,
             TyKind::Param { .. } | TyKind::Error => out.redirects = true,
             _ => work.extend(rel.tcx.children(t, false)),
         }

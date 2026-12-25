@@ -21,9 +21,7 @@
 //!
 //! Parameters are holders like any other (the callee-side rule of §4.2): whether a link parameter is counted is
 //! decided by the callee, from its own body and its callees' summaries. The parameters of functions whose address
-//! is taken are always counted (their callers are not known), and so are the parameters of contexts and the
-//! arguments a task is started with: the task holds them while the code after its start and other tasks run, which
-//! may destroy their targets at any time.
+//! is taken are always counted (their callers are not known).
 //!
 //! # Consistency of the contributions
 //!
@@ -354,17 +352,16 @@ fn constraints(
         }
         for (i, a) in args.iter().enumerate() {
             let Some(s) = moved(a) else { continue };
-            // the argument and the callee's parameter it is moved into are one class (the callee releases it). A
-            // context's argument and parameter are counted: the task holds the link from its start until it ends,
-            // while the code after the start (and other tasks) may destroy the target; the destructions the task's
-            // own body sees are not all that may check the target's count meanwhile
-            match callee {
-                Callee::Fn(g) if bodies.get(g).is_some_and(|b| i < b.arg_count) && !address_taken.contains(g) => {
-                    classes.union((d, s), (*g, Local(i as u32 + 1)));
-                }
-                Callee::Spawn(sp) => {
-                    counted.insert((d, s));
-                    counted.insert((sp.func, Local(i as u32 + 1)));
+            // the argument and the callee's parameter it is moved into are one class (the callee releases it); the
+            // same holds for the parameters of a context started with the arguments
+            let target = match callee {
+                Callee::Fn(g) => Some(*g),
+                Callee::Spawn(sp) => Some(sp.func),
+                _ => None,
+            };
+            match target {
+                Some(g) if bodies.get(&g).is_some_and(|b| i < b.arg_count) && !address_taken.contains(&g) => {
+                    classes.union((d, s), (g, Local(i as u32 + 1)));
                 }
                 _ => {
                     counted.insert((d, s));

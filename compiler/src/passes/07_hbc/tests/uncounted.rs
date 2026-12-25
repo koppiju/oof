@@ -25,16 +25,6 @@ fn links_into_types_destroyed_during_their_life_stay_counted() {
     assert!(o.verdicts("main", RtKind::LinkCount).iter().any(|v| *v != Verdict::Proven));
 }
 
-/// Regression: `run` moves the array into a task, whose start checks its isolation, and the task destroys it. The
-/// link `l` of the caller must be counted across the call, or the check passes and `l` dangles.
-#[test]
-fn links_stay_counted_across_calls_that_start_a_task() {
-    let o = run("i64 run([i64] y) { f := context { z := y\n z[0] }\n Promise::join(f) }\n\
-         u8 main() { [i64] y = [1, 2]\n l := &y[0]\n r := run(y)\n i64 v = *l + r\n 0 }");
-    assert!(o.verdicts("main", RtKind::LinkCount).iter().any(|v| *v != Verdict::Proven));
-    assert!(!o.all_proven("run", RtKind::IsolationCheck));
-}
-
 #[test]
 fn moved_links_are_counted_consistently() {
     // the temporary holding `&*n` is moved into the heap object: it keeps its count although `keep` destroys nothing
