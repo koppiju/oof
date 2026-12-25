@@ -202,7 +202,7 @@ fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
     let joins = RefCell::new(vec![0u32; cx.body.blocks.len()]);
     let join = |b: usize, acc: &mut State, new: &State| {
         let mut joins = joins.borrow_mut();
-        let changed = Facts::join(acc, new, !heads[b] && joins[b] < IMPLIED_JOINS);
+        let changed = cx.join(acc, new, !heads[b] && joins[b] < IMPLIED_JOINS);
         if changed {
             joins[b] += 1;
         }
