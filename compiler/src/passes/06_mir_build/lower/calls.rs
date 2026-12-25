@@ -1,7 +1,7 @@
 //! Calls: functions, constructors of structs and enum variants, and intrinsics.
 
 use super::Builder;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
+use crate::datastructures::ir::hir::{ExprId, Intrinsic};
 use crate::datastructures::ir::mir::{AggregateKind, Callee, Operand, Place, Projection, Rvalue, TerminatorKind};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::TyId;
@@ -89,8 +89,7 @@ impl Builder<'_, '_> {
                 self.assign(dest.clone(), Rvalue::Len(p));
             }
             Intrinsic::Push => {
-                let buf = self.link_target_place(args[0]);
-                let v = self.call_arg(args[1]);
+                let (buf, v) = self.place_after(self.link_target(args[0]), &args[1..], |this| this.call_arg(args[1]));
                 self.push_onto(dest, buf, v);
             }
             Intrinsic::Pop => {
@@ -99,24 +98,22 @@ impl Builder<'_, '_> {
             }
             Intrinsic::Reserve => {
                 // the argument is a link `&mut [T]`: a new one (`&mut v`) or a link value (`this`)
-                let buf = match self.hir.expr(args[0]).kind {
-                    ExprKind::Link { .. } => self.link_target_place(args[0]),
-                    _ => self.place(args[0]).project(Projection::Deref),
-                };
-                let count = self.call_arg(args[1]);
+                let target = self.link_target(args[0]);
+                let (mut buf, count) = self.place_after(target, &args[1..], |this| this.call_arg(args[1]));
+                if target == args[0] {
+                    buf = buf.project(Projection::Deref);
+                }
                 self.reserve_in(dest, buf, count);
             }
             Intrinsic::Replace | Intrinsic::Swap => {
                 // the links are read (like the arguments of `print`), not moved into the intrinsic: their
                 // temporaries keep their link counts until the end of the statement, which releases them
-                let ops: Vec<Operand> = args
-                    .iter()
-                    .enumerate()
-                    .map(|(i, a)| match (kind, i) {
-                        (Intrinsic::Replace, 1) => self.call_arg(*a),
-                        _ => Operand::Copy(self.place(*a)),
-                    })
-                    .collect();
+                let ops: Vec<Operand> = if kind == Intrinsic::Replace {
+                    let (link, value) = self.place_after(args[0], &args[1..], |this| this.call_arg(args[1]));
+                    vec![Operand::Copy(link), value]
+                } else {
+                    self.places_together(args, |this| args.iter().map(|a| Operand::Copy(this.place(*a))).collect())
+                };
                 if let (Some(a), Some(b)) = (ops.first().and_then(Operand::place), ops.get(1).and_then(Operand::place)) {
                     let target_a = a.project(Projection::Deref);
                     if kind == Intrinsic::Replace {

@@ -83,15 +83,12 @@ impl Builder<'_, '_> {
                 }
                 ExprKind::Slice { base, lo, hi, inclusive } => {
                     let mutable = matches!(this.kind(ty), TyKind::Slice { mutable: true, .. });
-                    let base = this.place(*base);
+                    let bounds: Vec<ExprId> = lo.iter().chain(hi).copied().collect();
+                    let (base, bounds) = this.place_after(*base, &bounds, |this| this.operands(&bounds));
                     let p = this.sequence_place(base);
-                    let (lo, hi) = match (*lo, *hi) {
-                        (Some(lo), Some(hi)) => {
-                            let [lo, hi] = this.operand_pair(lo, hi);
-                            (Some(lo), Some(hi))
-                        }
-                        (lo, hi) => (lo.map(|e| this.operand(e)), hi.map(|e| this.operand(e))),
-                    };
+                    let mut bounds = bounds.into_iter();
+                    let lo = lo.and_then(|_| bounds.next());
+                    let hi = hi.and_then(|_| bounds.next());
                     let lo = lo.unwrap_or_else(|| this.usize_const(0));
                     let hi = hi.map(|h| {
                         if *inclusive {

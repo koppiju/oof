@@ -194,7 +194,19 @@ Four things are no values yet when the next operand is evaluated:
 - The left side of `a == b` or `a < b` if its type implements `Eq` or `Ord`, by hand or with `@impl`: the comparison is
   a call with links to both sides, so it reads `a` after `b` has been evaluated.
 - The array in `xs[i]`: it is read after `i`. If `i` is a call that replaces `xs`, the element comes from the new array.
-- The array of a built-in method such as `xs.push(v)`: it is found after `v`.
+- The array of a built-in method such as `xs.push(v)`: it is found after `v`. The same goes for the array of a slice
+  `xs[i..j]`, which is found after `i` and `j`, and for the targets of a `lock` block: if a later target calls a function, the
+  earlier ones are found after this call.
+
+This holds for the whole way to an element or a field. In `grid[f()].cells[g()]`, first `f()` runs, then `g()`. Only
+then does the program look up `grid`, check the first index, look up `cells` and check the second index. None of your
+code runs between these steps. So if `g()` empties `grid`, the program stops with a panic at the first index. In the same
+way, `(o?!).items.push(take(&mut o))` stops with `unwrapped none` if `take` has emptied `o`. An assignment looks up its
+target in this way after it has evaluated the right side.
+
+`replace` and `swap` get links, and a link is a value like any other argument: `replace(&mut xs[0], f())` first makes the
+link to `xs[0]`, then calls `f()`. If `f()` moves or destroys the elements of `xs`, that is a compile error, or a panic
+where the compiler cannot see it.
 
 Two statements are easier to read than one expression that changes and reads the same variable.
 

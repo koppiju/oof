@@ -6,7 +6,12 @@
 //! temporary ([`Builder::operands`]). What an operand may write is read off its expression ([`Writes`]): this errs on
 //! the side of a temporary, but the common operands, which write nothing, need none.
 //!
-//! A place itself is found last: `p` in `p[i]` is read after `i`, and the target of an assignment after its value.
+//! A place itself is found last: `p` in `p[i]` is read after `i`, and the target of an assignment after its value. This
+//! holds for the whole path of a place ([`Builder::place_after`]): first all values on it are computed, from left to
+//! right (its indices, and the value it starts from if that is not a variable), then the operands of the operation;
+//! only then is the path walked, with its checks (a payload is there, an index is in bounds). No code of the program
+//! runs between a check and the use of the place, so what a check found still holds: an operand that empties the array
+//! or the optional on the path makes the check fail.
 
 use std::collections::HashMap;
 
@@ -24,6 +29,12 @@ struct Writes {
     locals: HashMap<LocalId, usize>,
     /// whatever a call, or an assignment through a link, can reach: globals, heap objects and the targets of links
     reachable: Option<usize>,
+}
+
+impl Writes {
+    fn is_empty(&self) -> bool {
+        self.reachable.is_none() && self.locals.is_empty()
+    }
 }
 
 impl Builder<'_, '_> {
@@ -76,6 +87,77 @@ impl Builder<'_, '_> {
         self.in_order(&[lhs, rhs], compared).try_into().expect("two expressions make two operands")
     }
 
+    /// The place of the expression `place` and what `evaluate` makes of the `operands` evaluated after it. If one of
+    /// them may write something, the values on the path of the place are computed first, then the operands, and the
+    /// place is found last (see the module documentation). Otherwise nothing tells the orders apart, and the place is
+    /// found first, without temporaries.
+    pub(super) fn place_after<T>(
+        &mut self,
+        place: ExprId,
+        operands: &[ExprId],
+        evaluate: impl FnOnce(&mut Self) -> T,
+    ) -> (Place, T) {
+        if !operands.iter().any(|e| self.may_write(*e)) {
+            let p = self.place(place);
+            return (p, evaluate(self));
+        }
+        let mut settled = Vec::new();
+        self.settle_path(place, &mut settled);
+        let value = evaluate(self);
+        let p = self.place(place);
+        self.unsettle(settled);
+        (p, value)
+    }
+
+    /// What `find` makes of the place expressions `es`, which one operation uses together: it runs after all values on
+    /// their paths have been computed from left to right, unless computing them writes nothing.
+    pub(super) fn places_together<T>(&mut self, es: &[ExprId], find: impl FnOnce(&mut Self) -> T) -> T {
+        let mut settled = Vec::new();
+        if es.iter().skip(1).any(|e| self.place_writes(*e)) {
+            es.iter().for_each(|e| self.settle_path(*e, &mut settled));
+        }
+        let found = find(self);
+        self.unsettle(settled);
+        found
+    }
+
+    /// Computes the values on the path of the place expression `e` from left to right, each into a temporary that
+    /// [`Self::place`] reads until [`Self::unsettle`] is called for the expressions added to `settled`.
+    fn settle_path(&mut self, e: ExprId, settled: &mut Vec<ExprId>) {
+        if self.preplaced.contains_key(&e) {
+            return;
+        }
+        if !self.is_place(e) {
+            return self.settle(e, settled);
+        }
+        if let ExprKind::Index { base, index } = self.hir.expr(e).kind {
+            self.settle_path(base, settled);
+            if self.const_index(index).is_none() && !self.preplaced.contains_key(&index) {
+                self.settle(index, settled);
+            }
+        } else if let Some(base) = path_base(self.hir, e) {
+            self.settle_path(base, settled);
+        }
+    }
+
+    /// Computes the value of `e` into a temporary that [`Self::place`] reads.
+    fn settle(&mut self, e: ExprId, settled: &mut Vec<ExprId>) {
+        let t = self.with_origin(e, |this| {
+            let t = this.temp(this.ty(e));
+            this.expr_into(&Place::local(t), e);
+            t
+        });
+        self.preplaced.insert(e, t);
+        settled.push(e);
+    }
+
+    /// Ends the use of the temporaries of [`Self::settle_path`]: an expression that is lowered again is computed again.
+    fn unsettle(&mut self, settled: Vec<ExprId>) {
+        for e in settled {
+            self.preplaced.remove(&e);
+        }
+    }
+
     /// The value assigned to `place`, read before evaluating the place can write what it is read from.
     pub(super) fn value_before_place(&mut self, value: ExprId, place: ExprId) -> Operand {
         if self.place_writes(place) { Operand::Move(self.eval_to_temp(value)) } else { self.operand(value) }
@@ -85,7 +167,7 @@ impl Builder<'_, '_> {
     pub(super) fn place_writes(&self, place: ExprId) -> bool {
         let mut writes = Writes::default();
         self.path_writes(place, 0, &mut writes);
-        writes.reachable.is_some() || !writes.locals.is_empty()
+        !writes.is_empty()
     }
 
     /// The operand `op` of type `ty`, stored in a temporary. The copy of a value that is not copied otherwise (an operand
@@ -96,6 +178,13 @@ impl Builder<'_, '_> {
         let t = Place::local(if duplicate { self.temp_unscoped(ty) } else { self.temp(ty) });
         self.assign(t.clone(), Rvalue::Use(op));
         if duplicate { Operand::Copy(t) } else { Operand::Move(t) }
+    }
+
+    /// Whether evaluating `e` may write something, or run code that may (see [`Self::value_writes`]).
+    fn may_write(&self, e: ExprId) -> bool {
+        let mut writes = Writes::default();
+        self.value_writes(e, 0, &mut writes);
+        !writes.is_empty()
     }
 
     /// What the expressions `es` after the first may write.
@@ -220,7 +309,9 @@ impl Builder<'_, '_> {
 }
 
 /// Whether an expression only computes a value from its sub-expressions. All others count as writes: calls and
-/// assignments, and the expressions with blocks, whose variables may have destructors.
+/// assignments, and the expressions with blocks or conditions, at whose end variables and temporaries may be destroyed.
+/// The type checker has made calls of the operators and conversions that a program defines (`==` by an `Eq`, an `@implicit
+/// init`), so the operations here are those of the language, which run no code of the program.
 fn computes_only(kind: &ExprKind) -> bool {
     matches!(
         kind,
@@ -237,7 +328,6 @@ fn computes_only(kind: &ExprKind) -> bool {
             | ExprKind::Coerce { .. }
             | ExprKind::StructInit { .. }
             | ExprKind::VariantInit { .. }
-            | ExprKind::If { .. }
     )
 }
 

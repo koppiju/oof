@@ -1,0 +1,17 @@
+//@ panic: unwrapped none
+// The optional on the way is unwrapped after the index, which has emptied it.
+use std.io
+
+struct Box([i64; 3] a)
+
+usize empty(&mut ?*mut Box o) {
+    *o = none
+    2
+}
+
+u8 main() {
+    mut ?*mut Box o = some(new Box([5, 6, 7]))
+    x := (o?!).a[empty(&mut o)]
+    io::println(f"read {x}")
+    0
+}

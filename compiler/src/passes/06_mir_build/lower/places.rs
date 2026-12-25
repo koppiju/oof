@@ -103,7 +103,7 @@ impl Builder<'_, '_> {
     }
 
     /// The value of a constant index expression.
-    fn const_index(&self, e: ExprId) -> Option<u64> {
+    pub(super) fn const_index(&self, e: ExprId) -> Option<u64> {
         match &self.hir.expr(e).kind {
             ExprKind::Lit(hir::Lit::Int(v)) => u64::try_from(*v).ok(),
             ExprKind::Coerce { kind: Coercion::NumericWiden | Coercion::Unify, expr } => self.const_index(*expr),
@@ -116,17 +116,29 @@ impl Builder<'_, '_> {
     /// but the length of `[T; N]` is a number only per instance, and nothing may rely on an error that another pass
     /// gives for some of the forms a constant index is written in.
     fn index_place(&mut self, base: ExprId, index: ExprId) -> Place {
-        let b = self.place(base);
+        let usize = self.tcx.typed.common.usize;
+        let constant = self.const_index(index);
+        let (b, i) = self.place_after(base, &[index], |this| match (constant, this.preplaced.get(&index).copied()) {
+            (Some(_), _) => None,
+            (None, Some(settled)) => Some(settled),
+            (None, None) => {
+                let i = this.temp(usize);
+                this.expr_into(&Place::local(i), index);
+                Some(i)
+            }
+        });
         if let Some(TyKind::Array { len, .. }) = self.place_kind(&b)
             && let Some(len) = len.known()
-            && let Some(c) = self.const_index(index)
+            && let Some(c) = constant
             && c < len
         {
             return b.project(Projection::ConstIndex(c));
         }
-        let usize = self.tcx.typed.common.usize;
-        let i = self.temp(usize);
-        self.expr_into(&Place::local(i), index);
+        let i = i.unwrap_or_else(|| {
+            let i = self.temp(usize);
+            self.expr_into(&Place::local(i), index);
+            i
+        });
         let len = self.temp(usize);
         self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(b.clone())));
         let desc = format!("bounds check: index into `{}`", self.desc(&b));
@@ -167,14 +179,16 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// The place a link argument points to (`&mut buf` → `buf`), or the link place itself.
-    pub(super) fn link_target_place(&mut self, e: ExprId) -> Place {
-        match &self.hir.expr(e).kind {
-            ExprKind::Link { place, .. } => {
-                let place = *place;
-                self.place(place)
-            }
-            _ => self.place(e),
+    /// The expression of the place a link argument points to (`&mut buf` → `buf`), or of the link itself.
+    pub(super) fn link_target(&self, e: ExprId) -> ExprId {
+        match self.hir.expr(e).kind {
+            ExprKind::Link { place, .. } => place,
+            _ => e,
         }
+    }
+
+    /// The place of [`Self::link_target`].
+    pub(super) fn link_target_place(&mut self, e: ExprId) -> Place {
+        self.place(self.link_target(e))
     }
 }

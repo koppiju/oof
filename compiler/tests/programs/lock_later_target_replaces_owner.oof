@@ -1,0 +1,29 @@
+//@ run
+// The second target replaces the owner in `p` before the first target is looked up: the block locks the new object, and nothing
+// links to the old one, which is destroyed.
+use std.io
+
+struct Account(i64 balance)
+impl Account {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.balance}") }
+}
+
+&mut sync Account renew(&mut *mut sync Account p, &mut *mut sync Account q) {
+    *p = new Account(10)
+    &mut **q
+}
+
+i64 joined(*mut sync Account from, *mut sync Account to) {
+    mut p := from
+    mut q := to
+    lock *p as mut a, *renew(&mut p, &mut q) as mut b {
+        a.balance += b.balance
+        a.balance
+    }
+}
+
+u8 main() {
+    io::println(f"{joined(new Account(1), new Account(2))}")
+    0
+}
