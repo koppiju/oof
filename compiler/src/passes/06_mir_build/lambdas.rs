@@ -55,7 +55,6 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     diags
 }
 
-/// The body of the function or the initializer of the global `def`.
 /// The prefix of the names of lifted lambdas (`lambda#3`): a lambda has no name in the source.
 const LIFTED_NAME: &str = "lambda#";
 
@@ -65,12 +64,13 @@ pub(super) fn is_lifted(program: &Program, def: DefId) -> bool {
     d.parent.is_some() && d.name.starts_with(LIFTED_NAME)
 }
 
-fn body(typed: &Typed, def: DefId) -> &Body {
+/// The body of the function or the initializer of the global `def`.
+pub(super) fn body(typed: &Typed, def: DefId) -> &Body {
     typed.bodies.get(&def).unwrap_or_else(|| &typed.statics[&def].1)
 }
 
 /// The body of the function or the initializer of the global `def`, to change.
-fn body_mut(typed: &mut Typed, def: DefId) -> &mut Body {
+pub(super) fn body_mut(typed: &mut Typed, def: DefId) -> &mut Body {
     match typed.bodies.get_mut(&def) {
         Some(b) => b,
         None => &mut typed.statics.get_mut(&def).expect("a function or global").1,

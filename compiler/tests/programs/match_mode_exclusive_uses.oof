@@ -1,0 +1,32 @@
+//@ run
+// Uses of a binding that write it, in a match without `&mut`: they change the matched value.
+use std.io
+
+struct Inventory([u32] items)
+impl Inventory { u0 mut.add(u32 item) { this.items.push(item) } }
+enum Slot(Full(Inventory inventory), Empty)
+enum Outer(Inner(Slot slot), Nothing)
+struct Player(Outer outer, u32 gold)
+
+u0 grow(&mut Inventory inventory) { inventory.items.push(10) }
+
+u0 change(&mut Player player) {
+    // through a method, a link that is passed, an element, a loop and a link variable
+    if Outer::Inner(Slot::Full(inventory)) = player.outer { inventory.add(1) }
+    if Outer::Inner(Slot::Full(inventory)) = player.outer { grow(&mut inventory) }
+    if Outer::Inner(Slot::Full(inventory)) = player.outer { inventory.items[0] = 7 }
+    if Outer::Inner(Slot::Full(inventory)) = player.outer {
+        for item in &mut inventory.items { *item += 1 }
+    }
+    if Outer::Inner(Slot::Full(inventory)) = player.outer {
+        link := &mut inventory
+        link.items.push(20)
+    }
+}
+
+u8 main() {
+    mut player := Player(Outer::Inner(Slot::Full(Inventory([0]))), 4)
+    change(&mut player)
+    if Outer::Inner(Slot::Full(inventory)) = &player.outer { io::println(f"{inventory.items}") }
+    0
+}

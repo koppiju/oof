@@ -1,0 +1,36 @@
+//@ run
+// A value behind a `&mut` link is matched without `&`. The arms only read what they bind, so they hold shared views, and
+// the matched value can be read by other code meanwhile. This also holds for guards,
+// loops over the binding and links to parts of it.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+u32 total(&Slot slot) {
+    mut sum := 0u32
+    if Slot::Full(inventory) = slot { for item in &inventory.items { sum += *item } }
+    sum
+}
+
+u0 look(&mut Player player, &Player same) {
+    if Slot::Full(inventory) = player.slot {
+        io::println(f"{inventory.items.len} {total(&same.slot)}")
+        for item in &inventory.items { io::print(f"{item} ") }
+        first := &inventory.items[0]
+        io::println(f"{*first} {total(&same.slot)}")
+    }
+    match player.slot {
+        Slot::Full(inventory) if inventory.items.len > 5 => io::println("many"),
+        Slot::Full(inventory) => io::println(f"{inventory.items.len} {total(&same.slot)}"),
+        Slot::Empty => {}
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])), 4)
+    link := &player
+    look(&mut player, link)
+    0
+}

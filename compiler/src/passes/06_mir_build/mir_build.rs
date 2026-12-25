@@ -69,6 +69,7 @@ mod init_order;
 mod lambdas;
 mod last_use;
 mod lower;
+mod pattern_modes;
 pub mod pretty;
 mod sites;
 mod ty_cx;
@@ -107,12 +108,13 @@ pub struct MirOutput {
     pub error_releases: Vec<mir::ErrorRelease>,
 }
 
-/// Phase 0 (HIR → HIR, before [`build`]): lifts every lambda into a function of its own, specializes the functions
-/// closures are passed to, then lifts every `context` block. Returns the errors of lambda lifting (captures a lambda
-/// cannot make), of closure specialization (closures that escape, see [`closures`]), of context lifting (see
-/// [`contexts::lift`]) and of the initialization order of the globals ([`init_order`], which needs the lifted
-/// bodies).
+/// Phase 0 (HIR → HIR, before [`build`]): decides the modes of in-place bindings ([`pattern_modes`]), lifts every
+/// lambda into a function of its own, specializes the functions closures are passed to, then lifts every `context`
+/// block. Returns the errors of lambda lifting (captures a lambda cannot make), of closure specialization (closures
+/// that escape, see [`closures`]), of context lifting (see [`contexts::lift`]) and of the initialization order of the
+/// globals ([`init_order`], which needs the lifted bodies).
 pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
+    pattern_modes::infer(program, typed);
     let mut diags = lambdas::lift(program, typed);
     diags.extend(closures::specialize(program, typed));
     diags.extend(contexts::lift(program, typed));

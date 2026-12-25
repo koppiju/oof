@@ -94,7 +94,7 @@ pub(crate) struct BadCapture {
 /// The locals of `body` (declared outside of `root`, a context block or a lambda) that `root` uses, in the order of
 /// the locals, with their capture modes.
 pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId, capturer: Capturer) -> Result<Vec<Captured>, BadCapture> {
-    let mut c = Classifier { tcx, body, inner: HashSet::new(), uses: BTreeMap::new(), copy_writes: BTreeMap::new() };
+    let mut c = Classifier::new(tcx, body);
     c.declared_inside(root);
     c.walk(root, Use::Value);
     if capturer == Capturer::Closure {
@@ -134,6 +134,15 @@ pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId, capturer: Capturer
         out.push(Captured { local, mode, span });
     }
     Ok(out)
+}
+
+/// The locals of `body` that hold a link whose target is only read in place, for links that patterns bind
+/// ([`super::pattern_modes`]): no use writes the target, moves out of it, links it mutably, copies the link itself, or
+/// is made by a task.
+pub(crate) fn targets_only_read(tcx: &TyCx, body: &Body) -> HashSet<LocalId> {
+    let mut c = Classifier::new(tcx, body);
+    c.walk(body.value, Use::Value);
+    c.targets.into_iter().filter(|(l, read)| *read && !c.copied.contains(l)).map(|(l, _)| l).collect()
 }
 
 /// The captures of a lambda from the strongest use of each local (`uses`) and the writes in place to copy values
@@ -216,9 +225,28 @@ struct Classifier<'a, 'b> {
     uses: BTreeMap<LocalId, (CaptureMode, Span)>,
     /// the first write in place to each captured copy value (an error unless it is captured by link)
     copy_writes: BTreeMap<LocalId, Span>,
+    /// the locals that are dereferenced links, and whether every dereference only reads the target
+    targets: BTreeMap<LocalId, bool>,
+    /// the locals that are used other than by dereferencing them
+    copied: HashSet<LocalId>,
+    /// the expression being walked belongs to a context block inside of the walked code
+    in_context: bool,
 }
 
-impl Classifier<'_, '_> {
+impl<'a, 'b> Classifier<'a, 'b> {
+    fn new(tcx: &'b TyCx<'a>, body: &'b Body) -> Classifier<'a, 'b> {
+        Classifier {
+            tcx,
+            body,
+            inner: HashSet::new(),
+            uses: BTreeMap::new(),
+            copy_writes: BTreeMap::new(),
+            targets: BTreeMap::new(),
+            copied: HashSet::new(),
+            in_context: false,
+        }
+    }
+
     fn ty(&self, e: ExprId) -> TyId {
         self.body.expr(e).ty
     }
@@ -274,6 +302,16 @@ impl Classifier<'_, '_> {
         }
     }
 
+    /// Records a use `u` of the target (of type `ty`) of the link in the local `l`.
+    fn record_target(&mut self, l: LocalId, u: Use, ty: TyId) {
+        let reads = match u {
+            Use::Value => self.tcx.is_copy(ty),
+            Use::Read | Use::Link { mutable: false } => true,
+            Use::Write | Use::Link { mutable: true } => false,
+        };
+        *self.targets.entry(l).or_insert(true) &= reads && !self.in_context;
+    }
+
     /// Whether the link `link` to `place` was inserted by the type checker (a method receiver, an operand of a
     /// comparison) rather than written as `&place`: an inserted link is derived from its place and has its origin.
     fn inserted_link(&self, link: ExprId, place: ExprId) -> bool {
@@ -290,23 +328,30 @@ impl Classifier<'_, '_> {
     }
 
     /// The use of the place of a pattern test (`match`, `if x = e`): a binding by value of a move type moves out of
-    /// it, otherwise the place is only read.
+    /// it, a binding by `&mut` link may write it, otherwise the place is only read.
     fn scrutinee_use(&self, pats: &[PatId]) -> Use {
-        let moves = |p: &PatId| self.pattern_moves(*p);
-        if pats.iter().any(moves) { Use::Value } else { Use::Read }
+        let moves = |p: PatId, mode| mode == BindingMode::Value && !self.tcx.is_copy(self.body.pat(p).ty);
+        let writes = |_, mode| matches!(mode, BindingMode::Link { mutable: true, .. });
+        if pats.iter().any(|p| self.pattern_binds(*p, &moves)) {
+            Use::Value
+        } else if pats.iter().any(|p| self.pattern_binds(*p, &writes)) {
+            Use::Write
+        } else {
+            Use::Read
+        }
     }
 
-    fn pattern_moves(&self, p: PatId) -> bool {
-        let pat = self.body.pat(p);
-        let mut kind = pat.kind.clone();
-        if let PatKind::Binding { mode: BindingMode::Value, .. } = kind
-            && !self.tcx.is_copy(pat.ty)
+    /// Whether `pred` holds for a binding of the pattern `p` and its mode.
+    fn pattern_binds(&self, p: PatId, pred: &dyn Fn(PatId, BindingMode) -> bool) -> bool {
+        let mut kind = self.body.pat(p).kind.clone();
+        if let PatKind::Binding { mode, .. } = kind
+            && pred(p, mode)
         {
             return true;
         }
         let mut subs = Vec::new();
         kind.visit_ids_mut(&mut |q| subs.push(*q));
-        subs.into_iter().any(|q| self.pattern_moves(q))
+        subs.into_iter().any(|q| self.pattern_binds(q, pred))
     }
 
     fn walk_all(&mut self, es: &[ExprId], u: Use) {
@@ -345,11 +390,20 @@ impl Classifier<'_, '_> {
         let ex = self.body.expr(e);
         let (ty, span) = (ex.ty, ex.span);
         match &ex.kind {
-            ExprKind::Local(l) => self.record(*l, u, span),
+            ExprKind::Local(l) => {
+                self.copied.insert(*l);
+                self.record(*l, u, span)
+            }
             ExprKind::Deref(inner) => match self.kind(self.ty(*inner)) {
                 TyKind::Owner { .. } => self.walk(*inner, self.base_use(u, ty)),
                 // the link (or raw pointer) itself is copied
-                _ => self.walk(*inner, Use::Value),
+                _ => match self.body.expr(*inner).kind {
+                    ExprKind::Local(l) => {
+                        self.record_target(l, u, ty);
+                        self.record(l, Use::Value, self.body.expr(*inner).span)
+                    }
+                    _ => self.walk(*inner, Use::Value),
+                },
             },
             ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.walk(*base, self.base_use(u, ty)),
             // the same place, seen with an `ext` type or its representation
@@ -471,6 +525,12 @@ impl Classifier<'_, '_> {
                     self.walk(t.place, Use::Link { mutable: t.mutable });
                 }
                 self.walk(*body, u)
+            }
+            ExprKind::Context { body, executor } => {
+                self.walk_all(&executor.iter().map(|x| x.handle).collect::<Vec<_>>(), Use::Value);
+                let outside = std::mem::replace(&mut self.in_context, true);
+                self.walk(*body, Use::Value);
+                self.in_context = outside;
             }
             // a block passes its use on to its value; everything else evaluates its operands
             ExprKind::Block(b) => {

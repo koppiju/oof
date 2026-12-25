@@ -384,9 +384,9 @@ impl Access<'_> {
                  accessed here: writing {accessed} would overwrite or destroy the payload the binding still points into"
             ),
             (ViewHolder::Arm, false) => format!(
-                "a match arm that binds in place for writing (`&mut`) is still running, and its binding {points} \
-                 into the storage accessed here: reading {accessed} would bypass the binding while it may change the \
-                 payload"
+                "a match arm that may write what it binds is still running (it writes its binding, or the match is \
+                 written with `&mut`), and its binding {points} into the storage accessed here: reading {accessed} \
+                 would bypass the binding while it may change the payload"
             ),
             (ViewHolder::Context, _) => format!(
                 "a task spawned here may still be running and {uses} the storage accessed here by link: its \

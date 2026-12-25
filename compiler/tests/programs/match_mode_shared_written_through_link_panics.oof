@@ -1,0 +1,20 @@
+//@ panic: access conflicts with a held view
+// The arm only reads what it binds. Its view is shared, but a write to the matched value still conflicts with it.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+u0 look(&mut Player player, &mut Slot slot) {
+    if Slot::Full(inventory) = player.slot {
+        *slot = Slot::Empty
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])), 4)
+    look(&mut player, &mut player.slot)
+    0
+}

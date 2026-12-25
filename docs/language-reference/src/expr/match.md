@@ -210,6 +210,10 @@ value must keep its variant, otherwise the name would stand for nothing. So the 
 nobody else may use it. An access that breaks this is a compile error, or a runtime check (`A`) where the compiler cannot
 tell.
 
+A value behind a link can also be matched without `&` or `&mut`: `if some(x) = a.slot`, where `a` is a `&mut` link. Then
+the arm decides. If it only reads `x`, the match works like one with `&`; if it writes `x`, passes `&mut x`, or calls a
+`mut.` method on it, like one with `&mut`.
+
 If the part is an owner, the variable is an ordinary link to the object it owns: matching a `&?*Node` with `some(n)`
 gives a `&Node`.
 

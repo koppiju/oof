@@ -1,0 +1,28 @@
+//@ panic: access conflicts with a held view
+// The arm writes what it binds, so it holds an exclusive view although the match is written without `&mut`: other code
+// cannot read the matched value meanwhile.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+u32 total(&Slot slot) {
+    mut sum := 0u32
+    if Slot::Full(inventory) = slot { for item in &inventory.items { sum += *item } }
+    sum
+}
+
+u0 add(&mut Player player, &Player same) {
+    if Slot::Full(inventory) = player.slot {
+        inventory.items.push(4)
+        io::println(f"{total(&same.slot)}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])), 4)
+    link := &player
+    add(&mut player, link)
+    0
+}
