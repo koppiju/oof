@@ -7,6 +7,8 @@
   default theme Seti).
 - *(preview)* The colour themes "oof Light" and "oof Dark". Choose one with the command
   "Preferences: Color Theme".
+- *(preview)* In these themes modules have a colour of their own instead of that of types, numbers are a paler green, and
+  attributes are bold in "oof Dark" as well.
 - *(preview)* `.oof` files are formatted with `poof fmt` on every save, and by "Format Document". Switch it off with
   `"[oof]": { "editor.formatOnSave": false }`. Needs a poof with `poof fmt --stdin`.
 - *(preview)* In a poof project, editors indent `.oof` files by the `indent` of the table `[fmt]` in `poof.toml` (4 spaces

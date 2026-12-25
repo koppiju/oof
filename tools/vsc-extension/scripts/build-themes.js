@@ -3,8 +3,8 @@
 // Generates the colour themes "oof Light" and "oof Dark" (themes/*.json) from the palettes below: `node
 // scripts/build-themes.js`. The colours of words have about the same lightness and saturation (in OKLCH) and differ in
 // hue; declaration keywords are a little darker, and the variants of enums are a paler shade of `pub`. Variables and
-// fields have the colour of the text. The background is tinted with the violet of the website, and the colours of the
-// window are mixed from the palette.
+// fields have the colour of the text, numbers a pale green, and modules a slate blue. The background is tinted with
+// the violet of the website, and the colours of the window are mixed from the palette.
 // `npm test` checks that the committed themes are the generated ones and that their text is readable.
 
 const fs = require("fs");
@@ -15,7 +15,8 @@ const PALETTES = {
     type: "light",
     bg: "#FBFAFF", surface: "#F3F1FF", border: "#E2DDF7", text: "#2F2945", muted: "#645F78",
     primary: "#7C5FE0", onPrimary: "#FFFFFF", accent: "#2F9C92", link: "#6E52D1",
-    keyword: "#8840C6", typeName: "#087B6E", string: "#BE2765", number: "#367B14", comment: "#817C97", func: "#0169C1",
+    keyword: "#8840C6", typeName: "#087B6E", string: "#BE2765",
+    module: "#4D6089", number: "#55704A", comment: "#817C97", func: "#0169C1",
     modifier: "#4246C2", visibility: "#01769F", variant: "#47738B", attribute: "#434A6E",
     green: "#43701F", magenta: "#A02BA8", error: "#C22F4D", warning: "#9A5B00",
   },
@@ -23,7 +24,8 @@ const PALETTES = {
     type: "dark",
     bg: "#141120", surface: "#1C182B", border: "#2F2847", text: "#E8E6F3", muted: "#ABA7C2",
     primary: "#C4B5FD", onPrimary: "#1A1726", accent: "#7DD3C8", link: "#D6CCFE",
-    keyword: "#D0A9FD", typeName: "#48D4C0", string: "#FB98B4", number: "#93CD7F", comment: "#787390", func: "#8AC3FE",
+    keyword: "#D0A9FD", typeName: "#48D4C0", string: "#FB98B4",
+    module: "#A9BBDD", number: "#B5CEA8", comment: "#787390", func: "#8AC3FE",
     modifier: "#91A1FE", visibility: "#4DCCF2", variant: "#8CC2DC", attribute: "#E8D0AF",
     green: "#BEE3A0", magenta: "#F09CF0", error: "#FF8A9E", warning: "#F0B860",
   },
@@ -148,9 +150,10 @@ function tokenColors(p) {
     rule(p.keyword, ["keyword", "keyword.control", "keyword.operator.new", "keyword.operator.expression", "variable.language"]),
     rule(p.modifier, ["storage.type", "storage.modifier"]),
     rule(p.typeName, [
-      "entity.name.type", "entity.name.class", "entity.other.inherited-class", "entity.name.namespace", "support.type",
+      "entity.name.type", "entity.name.class", "entity.other.inherited-class", "support.type",
       "support.class", "entity.name.tag",
     ]),
+    rule(p.module, ["entity.name.namespace"]),
     rule(p.func, ["entity.name.function", "support.function", "meta.function-call.generic"]),
     rule(p.variant, ["variable.other.enummember", "variable.other.constant", "support.constant", "constant.language"]),
     // the grammar gives `pub` the scope of variants as well, for themes without a colour for it
@@ -170,7 +173,7 @@ function tokenColors(p) {
 /** The colours of the words that a language server classifies: the same as those of the scopes. */
 function semanticTokenColors(p) {
   return {
-    namespace: p.typeName, type: p.typeName, struct: p.typeName, class: p.typeName, enum: p.typeName,
+    namespace: p.module, type: p.typeName, struct: p.typeName, class: p.typeName, enum: p.typeName,
     interface: p.typeName, typeParameter: p.typeName, function: p.func, method: p.func, macro: p.func,
     property: p.text, parameter: p.text, variable: p.text, enumMember: p.variant, keyword: p.keyword,
     declarationKeyword: p.modifier, modifierKeyword: p.modifier, visibilityModifier: p.visibility,

@@ -88,7 +88,7 @@
           "attribute:oof": { "foreground": "#B180D7", "bold": true }
         },
         "[oof Light]": { "rules": { "attribute:oof": { "foreground": "#434A6E", "bold": true } } },
-        "[oof Dark]": { "rules": { "attribute:oof": { "foreground": "#E8D0AF", "bold": false } } }
+        "[oof Dark]": { "rules": { "attribute:oof": { "foreground": "#E8D0AF", "bold": true } } }
       },
       "editor.tokenColorCustomizations": {
         "textMateRules": [
@@ -109,7 +109,7 @@
           "textMateRules": [
             {
               "scope": "entity.other.attribute-name.oof",
-              "settings": { "foreground": "#E8D0AF", "fontStyle": "" }
+              "settings": { "foreground": "#E8D0AF", "fontStyle": "bold" }
             }
           ]
         }

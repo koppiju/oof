@@ -233,7 +233,7 @@
         "constant.other.placeholder"
       ],
       "settings": {
-        "foreground": "#93CD7F"
+        "foreground": "#B5CEA8"
       }
     },
     {
@@ -262,13 +262,20 @@
         "entity.name.type",
         "entity.name.class",
         "entity.other.inherited-class",
-        "entity.name.namespace",
         "support.type",
         "support.class",
         "entity.name.tag"
       ],
       "settings": {
         "foreground": "#48D4C0"
+      }
+    },
+    {
+      "scope": [
+        "entity.name.namespace"
+      ],
+      "settings": {
+        "foreground": "#A9BBDD"
       }
     },
     {
@@ -376,7 +383,7 @@
     }
   ],
   "semanticTokenColors": {
-    "namespace": "#48D4C0",
+    "namespace": "#A9BBDD",
     "type": "#48D4C0",
     "struct": "#48D4C0",
     "class": "#48D4C0",
@@ -399,7 +406,7 @@
     "attribute": "#E8D0AF",
     "decorator": "#E8D0AF",
     "string": "#FB98B4",
-    "number": "#93CD7F",
+    "number": "#B5CEA8",
     "comment": "#787390"
   }
 }
