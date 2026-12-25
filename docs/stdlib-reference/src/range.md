@@ -1,45 +1,81 @@
 # std.range
 
-*Since 0.0.16.* Ranges as values: `lo..hi` and `lo..=hi` written where a value is expected (a variable, an argument,
-a field, a return value) make a `Range[T]`
-([range values](../../language-reference/book/expr/operators.html#range-values)). The prelude re-exports `Range`, so
-no `use` is needed.
-
-The head of a `for` loop, an index and the right side of `in` take a written range directly and never make a value:
-`for i in 0..n` stays a counting loop. A `Range` value is iterated by the same counting loop (`for i in r`, integer
-and `char` bounds), tested with `x in r` (`contains`), and slices with `a[r]` (a `Range[usize]`).
-
-## Items
-
-| Item | Description |
-|---|---|
-| `@copy @impl(Eq) pub struct Range[T](pub T lo, pub T hi, pub u1 inclusive)` | The values from `lo` up to `hi`: `lo..hi` leaves `hi` out, `lo..=hi` includes it (`inclusive`). A copy value of three fields; `==` compares all three. |
-| `pub u1 .contains(&T x)` | For an ordered `T` (`T: Ord`): whether `x` lies in the range, `lo <= x` and `x < hi` (`x <= hi` if inclusive). `x in r` calls it. |
-| `pub u1 .is_empty()` | For an ordered `T`: whether the range holds no value, `hi <= lo` (`hi < lo` if inclusive). `(3..3).is_empty()` is true, `(3..=3).is_empty()` false. |
-| `pub usize .len()` | For an integer `T` (`T: int`): the number of values, `(2..5).len()` is 3, `(2..=5).len()` is 4, 0 if the range is empty. Panics if the count does not fit in a `usize` (only `0..=u64::MAX` and the full `i64` range). |
-
-None of the methods fails or allocates. The language implements `Fmt` for a range of `Fmt` values: `{r}` writes it as
-it is written in code, `2..5` or `2..=5`.
-
-## Example
+Ranges as values. `lo..hi` contains the values from `lo` up to but not including `hi`; `lo..=hi` includes `hi`. Written
+where a value is expected (a variable, an argument, a field, a return value), a range is a value of the type `Range[T]`,
+which can be stored, passed on and asked for its length.
 
 ```oof
 use std.io
 
-Range[usize] inner(usize n) { 1..n - 1 }
-
 u8 main() {
-    a := [3u32, 1, 4, 1, 5, 9]
-    r := inner(a.len)
-    mut sum := 0u32
-    for i in r { sum += a[i] }
-    io::println(f"{r} has {r.len()} values, sum {sum}, slice {a[r]}")
-    io::println(f"{2 in r} {5 in r} {(0..=0).is_empty()}")
+    r := 2usize..5
+    for i in r { io::println(i) }
+    io::println(f"{r} has {r.len()} values")
+    io::println(4 in r)
+
+    letters := ['a', 'b', 'c', 'd', 'e', 'f']
+    io::println(letters[r])
     0
 }
 ```
 
 ```text
-1..5 has 4 values, sum 11, slice [1, 4, 1, 5]
-true false false
+2
+3
+4
+2..5 has 3 values
+true
+cde
 ```
+
+`Range` needs no `use`: it is part of the [prelude](prelude.md). A range value can be used in the same places as a
+written range:
+
+- `for i in r` counts through a range of integers or `char` values,
+- `x in r` tests whether `x` lies in the range,
+- `a[r]` is the slice of `a` with these positions (`r` must be a `Range[usize]`).
+
+Printed with `{r}`, a range looks as in the code: `2..5` or `2..=5`. See also
+[range values](../../language-reference/book/expr/operators.html#range-values) in the language reference.
+
+## The type
+
+### `Range` {#Range}
+
+```oof,item
+@copy @impl(Eq)
+pub struct Range[T](pub T lo, pub T hi, pub u1 inclusive)
+```
+
+The values from `lo` to `hi`; `inclusive` says whether `hi` itself is included. `Range` is a
+[copy type](../../language-reference/book/ownership/copy-move.html), and `==` compares all three fields, so `0..3` and
+`0..=2` are different ranges although they contain the same integers.
+
+## Methods
+
+### `contains` {#range-contains}
+
+```oof,item
+pub u1 .contains(&T x)
+```
+
+Whether `x` lies in the range. `T` can be any type with an order (`T: Ord`). `x in r` calls this method.
+
+### `is_empty` {#range-is_empty}
+
+```oof,item
+pub u1 .is_empty()
+```
+
+Whether the range contains no value: `(3..3).is_empty()` is `true`, `(3..=3).is_empty()` is `false`. `T` can be any
+type with an order (`T: Ord`).
+
+### `len` {#range-len}
+
+```oof,item
+pub usize .len()
+```
+
+The number of values, for a range of integers: `(2..5).len()` is 3, `(2..=5).len()` is 4, and an empty range has the
+length 0. Panics if the number does not fit into a `usize`; for 64-bit types that happens for the few ranges with more
+than `usize::MAX` values, such as `0..=u64::MAX`.

@@ -1,73 +1,169 @@
 # std.bits
 
-Bit operations on integers: counting, rotating and reversing bits, byte order, and the bits of an integer used as
-a set, as methods of the integer types.
-
-```oof
-use std.bits
-```
-
-The prelude loads this module into every program, so its methods, associated functions and constants need
-no `use`; a `use std.bits` is needed only to name its items through the module (`bits::x`).
-
-With the module in the program, every integer type has these methods (`x.count_ones()`, `x.rotate_left(3)`) and
-the associated functions `T::from_be` and `T::from_le` (`u32::from_be(x)`); the unsigned types also have the powers
-of two. They are declared by `impl T: int` and `impl T: unsigned`. Every method is defined for every input (zero,
-the full width, positions beyond the width), compiles to single machine instructions where the target has them and
-is `@nowait @nopanic @noalloc`. `int` and `unsigned` are re-exported from [`cix.num`](cix.md#cixnum).
-
-The bit methods treat an integer as a set of bit positions: positions beyond the width are never set, and changing
-them leaves the value unchanged. They return a new value; the receiver is copied, not changed.
-
-## Methods of every integer type
-
-| Method | Description |
-|---|---|
-| `pub u32 .count_ones()` | The number of one bits. |
-| `pub u32 .count_zeros()` | The number of zero bits. |
-| `pub u32 .leading_zeros()` | The number of zero bits above the highest one bit; the width for zero. |
-| `pub u32 .trailing_zeros()` | The number of zero bits below the lowest one bit; the width for zero. |
-| `pub u32 .leading_ones()` | The number of one bits above the highest zero bit. |
-| `pub u32 .trailing_ones()` | The number of one bits below the lowest zero bit. |
-| `pub T .rotate_left(u32 n)` | `this` rotated left by `n` bits (modulo the width). |
-| `pub T .rotate_right(u32 n)` | `this` rotated right by `n` bits (modulo the width). |
-| `pub T .reverse_bits()` | The bits of `this` in reverse order. |
-| `pub T .swap_bytes()` | The bytes of `this` in reverse order. |
-| `pub T .to_be()` | `this` in big-endian byte order: its bytes swapped on a little-endian target. |
-| `pub T .to_le()` | `this` in little-endian byte order: its bytes swapped on a big-endian target. |
-| `pub T from_be(T x)` | The number whose big-endian representation is `x`. |
-| `pub T from_le(T x)` | The number whose little-endian representation is `x`. |
-| `pub u1 .bit(u32 i)` | Whether bit `i` of `this` is set (`false` for `i` beyond the width). |
-| `pub T .with_bit(u32 i)` | `this` with bit `i` set (`this` itself for `i` beyond the width). |
-| `pub T .without_bit(u32 i)` | `this` with bit `i` cleared (`this` itself for `i` beyond the width). |
-| `pub T .with_bit_flipped(u32 i)` | `this` with bit `i` flipped (`this` itself for `i` beyond the width). |
-
-## Methods of the unsigned types
-
-| Method | Description |
-|---|---|
-| `pub u1 .is_power_of_two()` | Whether `this` is a power of two (exactly one bit is set). |
-| `pub ?T .next_power_of_two()` | The smallest power of two that is at least `this` (1 for 0), or `none` if it is out of range. |
-
-## Example
+Operations on the bits of integers: counting, rotating and reversing them, changing the byte order, and using an integer
+as a set of flags.
 
 ```oof
 use std.io
 
 u8 main() {
     x := 0b0110_1000u8
-    io::println(f"{x.count_ones()} {x.leading_zeros()} {x.trailing_zeros()}")
-    io::println(f"{x.rotate_left(4)} {x.reverse_bits()} {0x1234u16.swap_bytes():x}")
-    io::println(f"{64u32.is_power_of_two()} {100u32.next_power_of_two() else 0} {200u8.next_power_of_two() == none}")
-    flags := 0u32.with_bit(3).with_bit_flipped(0)
-    io::println(f"{flags} {flags.bit(3)} {flags.bit(40)} {flags.without_bit(3)} {u32::from_be(7u32.to_be())}")
+    io::println(x.count_ones())
+    io::println(x.trailing_zeros())
+    io::println(f"{x.rotate_left(4):b}")
+
+    mut flags := 0u32
+    flags = flags.with_bit(3)
+    io::println(f"{flags} {flags.bit(3)} {flags.bit(4)}")
     0
 }
 ```
 
 ```text
-3 1 3
-134 22 3412
-true 128 true
-9 true false 1 7
+3
+3
+10000110
+8 true false
 ```
+
+No `use` is needed: these are methods of the integer types. In generic code, they are available for a type parameter
+with the bound `T: int`. In the signatures below, `T` stands for the integer type itself. The methods return a new
+value and leave the receiver unchanged.
+
+Every method has a result for every input and never panics, waits or allocates. All are declared
+`@nowait @nopanic @noalloc @pure` ([capabilities](../../language-reference/book/items/capabilities.html)); as pure
+methods, they can be used in [conditions](../../language-reference/book/conditions.html).
+
+## Counting bits
+
+### `count_ones`, `count_zeros` {#int-count_ones}
+
+```oof,item
+pub u32 .count_ones()
+pub u32 .count_zeros()
+```
+
+The number of bits that are 1 and 0.
+
+### `leading_zeros`, `leading_ones` {#int-leading_zeros}
+
+```oof,item
+pub u32 .leading_zeros()
+pub u32 .leading_ones()
+```
+
+The number of equal bits at the upper end, before the first other bit: `0b0110_1000u8.leading_zeros()` is 1. For a
+value without another bit, the result is the width of the type: `0u8.leading_zeros()` is 8.
+
+### `trailing_zeros`, `trailing_ones` {#int-trailing_zeros}
+
+```oof,item
+pub u32 .trailing_zeros()
+pub u32 .trailing_ones()
+```
+
+The number of equal bits at the lower end, before the first other bit: `0b0110_1000u8.trailing_zeros()` is 3 and
+`0u8.trailing_zeros()` is 8.
+
+## Moving bits
+
+### `rotate_left`, `rotate_right` {#int-rotate_left}
+
+```oof,item
+pub T .rotate_left(u32 n)
+pub T .rotate_right(u32 n)
+```
+
+The bits shifted by `n` places, where those pushed out at one end come in at the other. `n` may be larger than the
+width; the bits then go around more than once.
+
+### `reverse_bits` {#int-reverse_bits}
+
+```oof,item
+pub T .reverse_bits()
+```
+
+The bits in reverse order: `0b0110_1000u8` becomes `0b0001_0110`.
+
+### `swap_bytes` {#int-swap_bytes}
+
+```oof,item
+pub T .swap_bytes()
+```
+
+The bytes in reverse order: `0x1234u16.swap_bytes()` is `0x3412`.
+
+## Byte order
+
+File formats and network protocols fix the order of the bytes of a number: *big-endian* stores the highest byte first,
+*little-endian* the lowest. Most current processors are little-endian.
+
+### `to_be`, `T::from_be` {#int-to_be}
+
+```oof,item
+pub T .to_be()
+pub T from_be(T x)
+```
+
+Convert between the order of the processor and big-endian. `x.to_be()` is the number whose bytes in memory are those of
+`x` in big-endian order; `T::from_be` turns it back.
+
+### `to_le`, `T::from_le` {#int-to_le}
+
+```oof,item
+pub T .to_le()
+pub T from_le(T x)
+```
+
+The same for little-endian. On a little-endian processor, both return their argument.
+
+## Single bits
+
+Bit 0 is the lowest. A position beyond the width of the type is not an error: `bit` returns `false` for it, and the
+other methods return `this` unchanged.
+
+### `bit` {#int-bit}
+
+```oof,item
+pub u1 .bit(u32 i)
+```
+
+Whether bit `i` is 1.
+
+### `with_bit`, `without_bit` {#int-with_bit}
+
+```oof,item
+pub T .with_bit(u32 i)
+pub T .without_bit(u32 i)
+```
+
+`this` with bit `i` set to 1 or to 0.
+
+### `with_bit_flipped` {#int-with_bit_flipped}
+
+```oof,item
+pub T .with_bit_flipped(u32 i)
+```
+
+`this` with bit `i` changed from 0 to 1 or from 1 to 0.
+
+## Powers of two
+
+Only the unsigned types have these methods.
+
+### `is_power_of_two` {#unsigned-is_power_of_two}
+
+```oof,item
+pub u1 .is_power_of_two()
+```
+
+Whether `this` is 1, 2, 4, 8 and so on, that is, has exactly one bit that is 1.
+
+### `next_power_of_two` {#unsigned-next_power_of_two}
+
+```oof,item
+pub ?T .next_power_of_two()
+```
+
+The smallest power of two that is not smaller than `this`: `100u32.next_power_of_two()` is 128, and for 0 it is 1. The
+result is `none` if it does not fit into the type, as for `200u8`.
