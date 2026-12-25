@@ -18,7 +18,7 @@
 
 use std::collections::HashSet;
 
-use super::types::TypeRel;
+use super::types::{Crossing, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -29,11 +29,36 @@ pub(crate) struct Lengths<'r> {
     body: &'r Body,
     /// locals whose own storage is linked: they may change through links
     addressed: HashSet<Local>,
+    /// the addressed locals with a link to storage that holds a growable array or a slice: the lengths of the
+    /// sequences in them may change through links ([`Lengths::links_sequence`])
+    resizable: HashSet<Local>,
 }
 
 impl<'r> Lengths<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Lengths<'r> {
-        Lengths { rel, body, addressed: locals_linked_in_place(rel, body) }
+        let mut lengths = Lengths { rel, body, addressed: HashSet::new(), resizable: HashSet::new() };
+        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+            let Some(place) = linked_in_place(rel, body, &st.kind) else { continue };
+            lengths.addressed.insert(place.local);
+            if lengths.links_sequence(place) {
+                lengths.resizable.insert(place.local);
+            }
+        }
+        lengths
+    }
+
+    /// Whether a write through a pointer into `place`, which lies in the frame of a local or in the element storage
+    /// of a growable array in it, may change the length of a sequence: any pointer into the frame may (a raw one
+    /// reaches all of the local, whatever part it was made of), one into element storage only if the elements hold
+    /// growable arrays or slices.
+    fn links_sequence(&self, place: &Place) -> bool {
+        match self.rel.last_crossing(&self.body.locals, place) {
+            Crossing::Buffer(array) => match self.rel.kind(array) {
+                TyKind::Buffer(elem) => self.overwrite_of(*elem, 0) == Overwrite::Sequences,
+                _ => true,
+            },
+            _ => true,
+        }
     }
 
     /// The locals whose own storage a link, raw pointer or slice is taken to ([`linked_in_place`]).
@@ -46,6 +71,7 @@ impl<'r> Lengths<'r> {
     /// what that call may change ([`super::transient_links`]).
     pub fn without_transient(mut self, transient: &HashSet<Local>) -> Lengths<'r> {
         self.addressed.retain(|l| !transient.contains(l));
+        self.resizable.retain(|l| !transient.contains(l));
         self
     }
 
@@ -53,7 +79,7 @@ impl<'r> Lengths<'r> {
     /// length of an array is part of its type: it never changes.
     pub fn volatile(&self, p: &Place) -> bool {
         let resizable = || self.place_kind(p).is_none_or(|k| matches!(k, TyKind::Buffer(_) | TyKind::Slice { .. }));
-        p.global.is_some() || self.through_pointer(p) || (self.addressed.contains(&p.local) && resizable())
+        p.global.is_some() || self.through_pointer(p) || (self.resizable.contains(&p.local) && resizable())
     }
 
     /// Whether the length of the sequence at `q` survives a call of `callee`: by the length summary of a function
@@ -255,38 +281,20 @@ pub(crate) fn replaces(p: &Place, q: &Place) -> bool {
         && p.projection.iter().zip(&q.projection).all(|(x, y)| may_equal(x, y))
 }
 
-/// The locals whose own storage a link, raw pointer or slice is taken to: they may change through it
-/// ([`linked_in_place`]).
-fn locals_linked_in_place(rel: &TypeRel, body: &Body) -> HashSet<Local> {
-    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
-    statements.filter_map(|st| linked_in_place(rel, body, &st.kind)).collect()
-}
-
-/// The local whose own storage the statement takes a link, raw pointer or slice to, if any. A slice of an array
-/// stored in the local (`a[..]` of `[u64; 4] a`) points into the local's own storage like a link, and so does a
-/// slice of a growable array stored in it (`v[..]`, the place `(*v)[..]`): its elements are named as parts of the
-/// local (`v[i]`, without a dereference), so they change through the slice like the local itself, and a write to
-/// one changes what the slice reads. A slice of a slice or of a link's target points into that target. A link
-/// through a dereference (`&(*p).f`) or to an element of a slice (`&s[i]`) points into a target, which leaves the
-/// local itself (the link, the slice and its length) unchanged.
-pub(crate) fn linked_in_place(rel: &TypeRel, body: &Body, st: &StatementKind) -> Option<Local> {
-    let place = match st {
-        StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. }) => place.clone(),
-        StatementKind::Assign(_, Rvalue::SliceOf { place, .. }) => sliced_holder(rel, body, place),
-        _ => return None,
+/// The place in a local's own storage that the statement takes a link, raw pointer or slice to, if any. A slice of
+/// an array stored in the local (`a[..]` of `[u64; 4] a`) points into the local's own storage like a link, and so
+/// does a slice of a growable array stored in it (`v[..]`, the place `(*v)[..]`): its elements are named as parts
+/// of the local (`v[i]`, without a dereference), so they change through the slice like the local itself, and a
+/// write to one changes what the slice reads. A slice of a slice or of a link's target points into that target. A
+/// link through a dereference (`&(*p).f`) or to an element of a slice (`&s[i]`) points into a target, which leaves
+/// the local itself (the link, the slice and its length) unchanged.
+pub(crate) fn linked_in_place<'b>(rel: &TypeRel, body: &Body, st: &'b StatementKind) -> Option<&'b Place> {
+    let StatementKind::Assign(_, rv) = st else { return None };
+    let (Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. }) = rv else {
+        return None;
     };
-    let is_slice = matches!(rel.kind(body.local(place.local).ty), TyKind::Slice { .. });
-    let own = place.global.is_none() && !place.has_explicit_deref() && (place.projection.is_empty() || !is_slice);
-    own.then_some(place.local)
-}
-
-/// The place whose storage a slice of `place` points into, as the analysis names it: the growable array for a slice
-/// of its elements (`v` for `(*v)[..]`), else the place itself.
-fn sliced_holder(rel: &TypeRel, body: &Body, place: &Place) -> Place {
-    let Some((Projection::Deref, holder)) = place.projection.split_last() else { return place.clone() };
-    let holder = Place { projection: holder.to_vec(), ..place.clone() };
-    match rel.place_ty(&body.locals, &holder).map(|t| rel.kind(t)) {
-        Some(TyKind::Buffer(_)) => holder,
-        _ => place.clone(),
-    }
+    // the frame of the local and the elements of the growable arrays in it (`(*v)` is the element storage of `v`,
+    // whether a slice is taken of it or a link, as by the coercion of `&mut v` to a slice)
+    let own = |c: &(usize, Crossing)| matches!(c.1, Crossing::Buffer(_));
+    (place.global.is_none() && rel.crossings(&body.locals, place).iter().all(own)).then_some(place)
 }

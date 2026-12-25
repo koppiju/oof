@@ -1,0 +1,18 @@
+//@ stdin: 5
+//@ panic: division by zero
+// The divisor `first(s)` was tested before the write to `v[0]`, which changes what the slice reads: the division is
+// checked.
+use std.io
+u64 rd() { u64::parse(io::readln())!! }
+@pure
+u64 first([]u64 s) { if s.len > 0 { s[0] } else { 1 } }
+u8 main() {
+    n := rd()
+    mut v := new [n, 2, 3]
+    s := v[..]
+    if first(s) != 0 {
+        v[0] = 0
+        io::println(f"{100 / first(s)}")
+    }
+    0
+}

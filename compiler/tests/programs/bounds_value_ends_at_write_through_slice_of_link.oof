@@ -1,0 +1,17 @@
+//@ stdin: 0
+//@ panic: runtime check B0003 in main failed: index 100 out of range for length 3
+// `[]mut usize s = &mut v` points into the elements of `v`: the store `s[0] = 100` ends what the test established
+// about `v[i]`.
+use std.io
+usize rd() { usize::parse(io::readln())!! }
+u8 main() {
+    i := rd()
+    mut v := new [0usize, 1, 2]
+    a := [10u64, 20, 30]
+    []mut usize s = &mut v
+    if i < v.len && v[i] < a.len {
+        s[0] = 100
+        io::println(f"{a[v[i]]}")
+    }
+    0
+}

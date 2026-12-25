@@ -1,0 +1,18 @@
+//@ stdin: 0
+//@ run
+//@ report: 1 check (1 bounds), 0 bookkeeping operations
+// A store through a slice of another array leaves what the test established about `v[i]`.
+use std.io
+usize rd() { usize::parse(io::readln())!! }
+u8 main() {
+    i := rd()
+    v := new [0usize, 1, 2]
+    mut w := new [5usize, 6]
+    a := [10u64, 20, 30]
+    []mut usize s = &mut w
+    if i < v.len && v[i] < a.len {
+        s[0] = 100
+        io::println(f"{a[v[i]]} {s[0]}")
+    }
+    0
+}

@@ -42,7 +42,7 @@
 //!   argument is renamed;
 //! - for a *deep* call, whose arguments reach memory through links, slices, owners, growable arrays or raw pointers
 //!   ([`Facts::deep`]): also at every event that may write memory outside the body's private locals — a write that
-//!   is not to a private local ([`Facts::private_write`]: a local that no link, slice or raw address is taken of,
+//!   is not to a private local ([`Facts::private`]: a local that no link, slice or raw address is taken of,
 //!   not through a pointer), a call that is not `@pure`, `push`, `pop`, a destruction, a lock operation.
 //!
 //! *Soundness of the call facts.* A `@pure` function's result is a function of the values its arguments have and of
@@ -352,7 +352,7 @@ impl<'r> Facts<'r> {
             rel,
             body,
             addressed: rel.writable_through_links(body),
-            linked: body.addressed_locals(),
+            linked: rel.addressed_locals(body),
             lengths: Lengths::new(rel, body),
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
@@ -544,21 +544,22 @@ impl<'r> Facts<'r> {
     }
 
     /// Whether the length of the sequence at `p` may change without an assignment naming its place: the volatile
-    /// lengths of the bounds analysis ([`Lengths::volatile`]), and the lengths of slices in locals whose address is
-    /// taken (the slice may be replaced through the link).
+    /// lengths of the bounds analysis ([`Lengths::volatile`]), which a link to the elements of a growable array
+    /// doesn't make volatile, and those in shared-mutable storage.
     fn volatile_length(&self, p: &Place) -> bool {
-        self.lengths.volatile(p) || self.addressed.contains(&p.local) || self.sync(p)
+        self.lengths.volatile(p) || self.sync(p)
+    }
+
+    /// Whether no code but the body's own can change the value at `p`: a place in a local that no link, slice or raw
+    /// address is taken of (and that is not shared-mutable), not reached through a pointer (a callee gets copies of
+    /// such values only). A write to such a place changes no memory a link reaches.
+    pub fn private(&self, p: &Place) -> bool {
+        !self.lengths.through_pointer(p) && !self.linkable(p)
     }
 
     /// Whether links may point to (a part of) the storage of `p`, which is not reached through a dereference: a
     /// global, a local that a link (shared or `mut`), a slice of its array or a raw address is taken of, or
     /// shared-mutable storage.
-    /// Whether no code but the body's own can change the value at `p`: a place in a local that no link, slice or raw
-    /// address is taken of, not reached through a pointer (a callee gets copies of such values only).
-    pub fn private(&self, p: &Place) -> bool {
-        !p.has_explicit_deref() && !self.linkable(p)
-    }
-
     fn linkable(&self, p: &Place) -> bool {
         p.global.is_some() || self.linked.contains(&p.local) || self.sync(p)
     }
@@ -586,7 +587,7 @@ impl<'r> Facts<'r> {
         // (a write through a link leaves the links on the way, and the conditions, untouched)
         let local = (p.global.is_none() && !p.has_explicit_deref()).then_some(p.local);
         let overwritten = self.overwritten_by(p);
-        let memory = !self.private_write(p);
+        let memory = !self.private(p);
         let ending = self.ending(&overwritten, kept, memory);
         if self.relational {
             relations::restate_through_dead(s, &ending);
@@ -657,13 +658,6 @@ impl<'r> Facts<'r> {
         self.rel.tcx.reaches(t, true, &indirect)
     }
 
-    /// Whether a write to the (normalized) place `p` can only change the storage of a local that nothing links to,
-    /// and so no memory a link reaches: `p` lies in a local, is not reached through a pointer, and no link, slice or
-    /// raw address is taken of the local (which is not shared-mutable either).
-    fn private_write(&self, p: &Place) -> bool {
-        !self.lengths.through_pointer(p) && !self.linkable(p)
-    }
-
     /// Kills the deep `@pure` calls ([`Facts::deep`]): an event that may write any memory reached through links.
     fn kill_deep_calls(&self, s: &mut State) {
         kill(s, &|v| matches!(v, Val::Call(..)) && self.deep(v), &|_| false);
@@ -675,7 +669,7 @@ impl<'r> Facts<'r> {
     fn changed_by_write(&self, p: &Place) -> impl Fn(&Val) -> bool + '_ {
         let overwritten = self.overwritten_by(p);
         let aliased = self.lengths.through_pointer(p).then(|| self.aliased_dead(self.lengths.write_may_resize(p)));
-        let memory = !self.private_write(p);
+        let memory = !self.private(p);
         move |v| {
             let changed = |v: &Val| overwritten(v) || aliased.as_ref().is_some_and(|dead| dead(v));
             self.call_changed(v, &changed, memory)

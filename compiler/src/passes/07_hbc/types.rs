@@ -9,7 +9,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use crate::datastructures::ir::mir::{Body, Callee, Local, LocalDecl, Place, Projection};
+use crate::datastructures::ir::mir::{Body, Callee, Local, LocalDecl, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::conditions::Term;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -287,9 +287,45 @@ impl<'a> TypeRel<'a> {
     /// raw address is taken of.
     pub fn writable_through_links(&self, body: &Body) -> FxHashSet<Local> {
         match &*read(&self.shared_writes) {
-            Some(writes) => writes.writable(body),
-            None => body.addressed_locals(),
+            Some(writes) => {
+                let mut out = writes.writable(body);
+                out.extend(self.element_linked(body, !writes.may_write(body.owner)));
+                out
+            }
+            None => self.addressed_locals(body),
         }
+    }
+
+    /// The locals whose address is taken ([`Body::addressed_locals`]), and those whose growable arrays have their
+    /// elements linked ([`Self::element_linked`]): the locals with places that links may read.
+    pub fn addressed_locals(&self, body: &Body) -> FxHashSet<Local> {
+        let mut out = body.addressed_locals();
+        out.extend(self.element_linked(body, false));
+        out
+    }
+
+    /// The locals that store a growable array (in their frame, or in the elements of such arrays) of whose element
+    /// storage a link, slice or raw address is taken as a whole (`v[..]`, or `&mut v` as a slice: the place `(*v)`);
+    /// `mutable`: only by `mut` ones and raw addresses. [`Body::addressed_locals`] leaves them out as places behind a
+    /// dereference, but the analyses name the elements like parts of the local (`v[i]`, as a link to one element
+    /// does, which counts there): what they know about them may change through that link.
+    fn element_linked(&self, body: &Body, mutable: bool) -> impl Iterator<Item = Local> {
+        let taken = move |rv: &Rvalue| match rv {
+            Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. } => {
+                let counts = !mutable || rv.mutably_linked_place().is_some() || matches!(rv, Rvalue::RawAddr { .. });
+                let elements = || {
+                    let crossings = self.crossings(&body.locals, place);
+                    !crossings.is_empty() && crossings.iter().all(|(_, c)| matches!(c, Crossing::Buffer(_)))
+                };
+                (counts && place.global.is_none() && place.has_explicit_deref() && elements()).then_some(place.local)
+            }
+            _ => None,
+        };
+        let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+        statements.filter_map(move |st| match &st.kind {
+            StatementKind::Assign(_, rv) => taken(rv),
+            _ => None,
+        })
     }
 
     /// Whether the call may write through the shared links it is given

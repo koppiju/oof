@@ -1,0 +1,19 @@
+//@ stdin: 5
+//@ panic: runtime check C0001 in main failed: the precondition `(first(s)) > 0` of `div` does not hold
+// A write to an element of a growable array changes what a slice of the array reads: the result of the `@pure` call
+// `first(s)` is not known after `v[0] = 0`.
+use std.io
+u64 rd() { u64::parse(io::readln())!! }
+@pure
+u64 first([]u64 s) { if s.len > 0 { s[0] } else { 1 } }
+u64 div(u64 a, u64 b: b > 0) { a / b }
+u8 main() {
+    n := rd()
+    mut v := new [n, 2, 3]
+    s := v[..]
+    if first(s) > 0 {
+        v[0] = 0
+        io::println(f"{div(100, first(s))}")
+    }
+    0
+}

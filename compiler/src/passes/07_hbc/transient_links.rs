@@ -65,7 +65,7 @@ impl TransientLinks {
         let mut lasting: FxHashSet<Local> = FxHashSet::default();
         for (b, bb) in body.blocks.iter().enumerate() {
             for st in &bb.statements {
-                let Some(local) = linked_in_place(rel, body, &st.kind) else { continue };
+                let Some(local) = linked_in_place(rel, body, &st.kind).map(|p| p.local) else { continue };
                 let StatementKind::Assign(dest, rv) = &st.kind else { continue };
                 let one_call = !matches!(rv, Rvalue::RawAddr { .. })
                     && !body.local(local).sync

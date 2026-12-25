@@ -1,0 +1,17 @@
+//@ stdin: 0
+//@ panic: runtime check B0003 in main failed: index 100 out of range for length 3
+// As bounds_value_ends_at_write_through_slice_of_link.oof, with the growable array in a field of a struct.
+use std.io
+usize rd() { usize::parse(io::readln())!! }
+struct W([usize] items, usize n)
+u8 main() {
+    i := rd()
+    mut w := W(new [0usize, 1, 2], 3)
+    a := [10u64, 20, 30]
+    []mut usize s = &mut w.items
+    if i < w.items.len && w.items[i] < a.len {
+        s[0] = 100
+        io::println(f"{a[w.items[i]]}")
+    }
+    0
+}
