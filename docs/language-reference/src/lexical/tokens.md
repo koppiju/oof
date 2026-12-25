@@ -1,39 +1,33 @@
 # Source text and tokens
 
-Source files are encoded in UTF-8. Outside of comments, character literals and string literals only ASCII
-characters may appear.
+Source files are encoded in UTF-8. Characters outside of ASCII, such as `ä`, may appear in comments and in text
+literals, but not in names.
 
-The source text is split into a sequence of tokens from left to right; at each position the longest possible token is
-taken. Whitespace (space, horizontal tab, carriage return, line feed) and comments separate tokens and are otherwise
-ignored, with one exception: a line break can end a statement or an item (see
-[Statement termination](../expr/blocks.md#statement-termination)). The lexer therefore records for every token
-whether a line break precedes it.
+The text is split into tokens from left to right. There are four kinds: [identifiers](keywords.md),
+[keywords](keywords.md#keywords), [literals](literals.md) and punctuation. At each position the longest possible token
+is taken: `a!!b` is `a`, `!!`, `b`.
 
-There are five kinds of tokens: identifiers, keywords, literals, punctuation and the end of input. There are no
-label tokens: oof has no loop labels (see [No labels](keywords.md#no-labels)).
+Spaces, tabs, line breaks and comments separate tokens and have no other meaning, with one exception: a line break can
+end a statement or an item ([Statement termination](../expr/blocks.md#statement-termination)).
 
 ## Punctuation
 
-```text
-+   -   *   /   %   &   |   ^   ~   !   =   <   >   .   ,   ;   :   @   #   ?
-(   )   [   ]   {   }
-==  !=  <=  >=  &&  ||  <<  >>  +=  -=  *=  /=  %=  &=  |=  ^=  <<= >>=
-::  :=  ..  ..= =>  ->  !!  ??  ?!  ?.  ?->
-+%  -%  *%  +|  -|  +%= -%= *%= +|= -|=
+```ebnf
+punctuation =
+    "+"  | "-"  | "*"  | "/"  | "%"  | "&"  | "|"  | "^"  | "~"   | "!"
+  | "="  | "<"  | ">"  | "."  | ","  | ";"  | ":"  | "@"  | "#"   | "?"
+  | "("  | ")"  | "["  | "]"  | "{"  | "}"
+  | "==" | "!=" | "<=" | ">=" | "&&" | "||" | "<<" | ">>"
+  | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+  | "+%" | "-%" | "*%" | "+|" | "-|" | "+%=" | "-%=" | "*%=" | "+|=" | "-|="
+  | "::" | ":=" | ".." | "..=" | "=>" | "->" | "!!" | "?!" | "?." | "?->" ;
 ```
 
-The wrapping and saturating operators (`+%`, `+|`, …, *since 0.0.8*) are tokens of their own: `a +|b` is `a`, `+|`,
-`b`.
+What the operators do is described under [Operators](../expr/operators.md).
 
-`->` (the [move call](../expr/calls.md#move-calls)) is a token since 0.0.6: `a->b` is no longer `a - >b`.
+Two of these tokens need care:
 
-`?.` and `?->` ([optional chaining](../expr/operators.md#optional-chaining), *since 0.0.9*) are tokens, except
-that `?.` is not one before another `.`: `e?..b` is `e`, `?`, `..`, `b`. A `?` after an operand that starts none of
-`?.`, `?->`, `?!` is an error: oof has no postfix `?` (`e? .m` and `e?.m` would differ only by the space); the hint
-suggests `e else return none` or `e?.m`.
-
-`??` is a token only so that the removed operator `a ?? b` can be reported with a fix to
-[`a else b`](../expr/operators.md#else) (*since 0.0.9*).
-
-Because of the longest-match rule, `a!!b` is lexed as `a`, `!!`, `b`. Where a sequence of two `>` must close two
-nested type argument lists (as in `Map[K, Vec[V]]`) no ambiguity arises, because type arguments use square brackets.
+- `+|` is one token, so `a +|b` is a [saturating addition](../expr/operators.md#wrapping-and-saturating-arithmetic).
+- `?.` and `?->` belong to [optional chaining](../expr/operators.md#optional-chaining) and are written without a space
+  inside. A `?` after an expression that starts none of `?.`, `?->` and `?!` is an error. `?.` is not a token before
+  another `.`.

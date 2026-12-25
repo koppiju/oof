@@ -1,8 +1,25 @@
 # Literals
 
+A literal is a value written directly in the code.
+
+```oof
+# use std.io
+# u8 main() {
+count := 1_000_000        // an integer
+mask := 0xffu8            // an integer of type `u8`, in hexadecimal
+ratio := 0.25             // a floating point number
+ready := true             // a truth value
+newline := '\n'           // a character
+name := "Ada"             // text
+greeting := f"Hi {name}".to_str()  // text with a value inside
+#     io::println(f"{count} {mask} {ratio} {ready} {newline as u8} {greeting}")
+#     0
+# }
+```
+
 ## Integer literals
 
-```text
+```ebnf
 int_literal = ( dec_digits | "0x" hex_digits | "0b" bin_digits | "0o" oct_digits ) [ int_suffix ] ;
 dec_digits  = digit { digit | "_" } ;
 hex_digits  = hex_digit { hex_digit | "_" } ;      // 0-9, a-f, A-F
@@ -11,30 +28,34 @@ oct_digits  = ( "0" .. "7" ) { "0" .. "7" | "_" } ;
 int_suffix  = "u8" | "u16" | "u32" | "u64" | "usize" | "i8" | "i16" | "i32" | "i64" | "isize" ;
 ```
 
-Underscores are digit separators and have no value: `1_000_000`. Integer literals are never negative; `-5` is the
-unary minus operator applied to `5`. The value of a literal must lie in the range `0 ..= u64::MAX`.
+Integers are written in decimal, hexadecimal (`0x`), binary (`0b`) or octal (`0o`). Underscores between the digits
+make long numbers readable and have no value. A literal is at most 2^64 - 1. There are no negative literals: `-5` is the
+operator `-` applied to `5`.
 
-**Type.** A literal with a suffix has the type of its suffix, and its value must be representable in that type.
-A literal without a suffix is *untyped*: it takes the type that its context requires (the declared type of a
-variable, a parameter type, the type of the other operand of a binary operator, ...). If the context does not
-determine an integer type, the literal has type `i32` if its value fits, `i64` otherwise, and `u64` if it does not
-fit `i64` either. It is a compile error if the value is not representable in the type taken from the context.
-For a floating point type this means *exactly* representable (*since 0.0.7*): `f32` holds every integer up to
-2^24 = 16777216 and `f64` every integer up to 2^53 exactly, larger ones only if no rounding is needed. To accept the
-rounding, write a float literal (`16777217.0`) or convert explicitly (`x as f32`).
+**Type.** A suffix gives a literal its type: `7u64` is a `u64`. A literal without a suffix is *untyped*: it takes the
+type that is needed where it stands, for example that of a declared variable, of a parameter, or of the other operand
+of `+`. If nothing requires a type, it is an `i32` if the value fits, otherwise an `i64`, otherwise a `u64`.
 
-```oof
-u8  a = 200         // ok
-u8  b = 300         // error: 300 does not fit u8
-c := 7              // i32
-d := 7u64           // u64
-f64 e = 3           // ok: an untyped integer literal may take a floating point type
-f32 g = 16777217    // error: not exactly representable in f32 (it would be rounded to 16777216)
+The value must fit the type. An untyped integer literal can also become a floating point number, if that type can
+hold the value exactly. `f32` holds every integer up to 2^24, `f64` every integer up to 2^53.
+
+```oof,error
+# @allow(unused_variable)
+# u8 main() {
+u8  a = 200
+u8  b = 300         // error: 300 does not fit `u8`
+c := 7              // `i32`
+d := 7u64           // `u64`
+f64 e = 3           // an integer literal for a floating point variable
+f32 g = 16777217    // error: `f32` would round it to 16777216
+f32 h = 16777217.0  // a floating point literal may be rounded
+#     0
+# }
 ```
 
 ## Floating point literals
 
-```text
+```ebnf
 float_literal = dec_digits "." dec_digits [ exponent ] [ float_suffix ]
               | dec_digits exponent [ float_suffix ]
               | dec_digits float_suffix ;
@@ -42,84 +63,125 @@ exponent      = ( "e" | "E" ) [ "+" | "-" ] dec_digits ;
 float_suffix  = "f32" | "f64" ;
 ```
 
-An unsuffixed floating point literal takes a floating point type from its context and defaults to `f64`. It is a
-compile error if its value lies beyond the largest finite value of its type (`f32 x = 1e40`, `1e40f32`); values
-between are rounded to the nearest value of the type.
+Examples are `1.5`, `2e3` (2000), `1.5e-3` and `1f32`. Without a suffix, the literal takes the floating point type
+that is needed where it stands, or `f64`. The value is rounded to the nearest number the type can represent. A value
+beyond the largest number of the type, such as `f32 x = 1e40`, is an error.
 
 ## Boolean literals
 
-`true` and `false`, of type `u1`.
+`true` and `false` are the values of the type `u1`.
 
 ## Character literals
 
-```text
+```ebnf
 char_literal = "'" ( ascii character except "'", "\" and line feed | escape ) "'" ;
 escape       = "\n" | "\r" | "\t" | "\0" | "\\" | "\'" | "\"" | "\x" hex_digit hex_digit ;
 ```
 
-A character literal denotes a single byte and has type `char`.
+A character literal such as `'a'` is one byte and has the type `char`. Characters outside of ASCII take several bytes,
+so they are written as text: `"ä"`.
+
+An *escape* stands for a character that cannot be written directly:
+
+| Escape | Character |
+|---|---|
+| `\n`, `\r`, `\t` | line feed, carriage return, tab |
+| `\0` | the zero byte |
+| `\\`, `\'`, `\"` | backslash, single quote, double quote |
+| `\x41` | the byte with this hexadecimal number |
 
 ## String literals
 
-```text
+```ebnf
 string_literal = '"' { utf-8 character except '"', "\" and line feed | escape } '"' ;
 ```
 
-A string literal denotes a sequence of `N` bytes (the UTF-8 encoding of its content, with escapes replaced),
-stored in statically allocated, immutable storage that lives for the entire execution of the program. Its type is
-`&[char; N]` (*since 0.0.7*; before, `[]char`): a link to that array, one pointer at run time, whose length is
-known at compile time. `"Hello"` has type `&[char; 5]`. No terminating zero byte is part of the array; the compiler
-stores one after the last byte so that string literals can be passed to C functions expecting zero-terminated
-strings (see [FFI](../unsafe.md)).
+A string literal is text: a sequence of bytes in UTF-8. The bytes are part of the program and exist as long as it
+runs, so using a literal copies nothing.
 
-Where a slice `[]char` is expected (a parameter, a declared type, a field), the literal converts implicitly to it
-([Conversions](../types/conversions.md)); only there is the pair of address and length built. Branches that yield
-literals of different lengths meet in `[]char`:
+The type of `"Hello"` is `&[char; 5]`, a [link](../types/indirection.md#links) to an [array](../types/arrays.md) of
+five bytes. Most functions take text as a [slice](../types/arrays.md#slices) `[]char`, which fits text of any length.
+A string literal converts to it by itself:
 
 ```oof
-s := "Hello"                          // &[char; 5]: no copy, no slice
-io::println(s)                        // converts to []char here
-[]char t = "x"                        // a slice right away
-answer := if ok { "yes" } else { "no" } // []char: &[char; 3] and &[char; 2] meet in the slice type
-n := s.len                            // 5, a constant
+use std.io
+
+u0 greet([]char name) { io::println(name) }
+
+u8 main() {
+    greet("Ada")                         // converts to `[]char`
+    mut []char title = "Dr."             // a variable for text of any length
+    title = "Prof."
+    greet(title)
+
+    formal := title.len > 4
+    // `[]char`, since the lengths differ
+    answer := if formal { "yes" } else { "no" }
+    greet(answer)
+    0
+}
 ```
 
-A variable of type `&[char; N]` only takes literals of the same length; declare it as `[]char` to assign texts of
-different lengths.
+```text
+Ada
+Prof.
+yes
+```
+
+A variable declared as `s := "Hello"` has the type `&[char; 5]` and can only take other text of five bytes. Declare it
+as `[]char` to assign text of any length.
+
+After the last byte, the compiler stores a zero byte that is not part of the text. So a literal can be passed to C
+functions, which expect it ([Unsafe code and FFI](../unsafe.md)).
 
 ## f-strings
 
-*Since 0.0.7.*
-
-```text
+```ebnf
 f_string  = 'f"' { utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}" | hole } '"' ;
 hole      = "{" expression [ ":" format_spec ] "}" ;     // on one line; inside, `\"` stands for `"`
 ```
 
-An f-string is text with *holes*: `f"x = {x}, {name:>8}"`. The text has the escapes of string literals, and `{{` /
-`}}` stand for a brace. A hole holds an expression and optionally a format specification after a `:`; the hole and
-with it the f-string end on the line where they start. f-strings are formatted where they are used; see
-[Formatting](../expr/format.md).
-
-The expression in a hole is ordinary code: string and char literals are written as everywhere else, with their own
-quotes, and may contain braces and quotes of their own; a hole may also contain f-strings, blocks and brackets. A `:`
-inside brackets, in a literal or in `::` does not start the format specification.
+An f-string is text with *holes*. A hole is an expression in braces, and its value becomes part of the text:
 
 ```oof
-n := u32::parse("17")!!
-io::println(f"{m.get("k")?!} {"{}"} {'"'} {f"<{n}>".to_str()} {if n > 9 { "big" } else { "small" }:>6}")
+# use std.io
+# u8 main() {
+name := "Ada"
+n := 42
+io::println(f"{name:>6} is {n}")   // `:>6` aligns the name to the right in 6 columns
+io::println(f"{{n}} is {n + 1}")   // doubled braces are plain braces
+#     0
+# }
 ```
 
-*Since 0.0.9*, a string literal in a hole may also be written with escaped quotes, as the text of the f-string would
-spell a quote: inside a hole, `\"` stands for `"`, so `f"{u32::parse(\"17\")!!}"` and `f"{u32::parse("17")!!}"`
-are the same. A string opened with `\"` ends at the next `\"`; its other escapes are those of string literals (a
-quote inside it is written in the plain form, `"a\"b"`). Outside of string literals a hole has no escapes: `{{` in
-a hole is two braces of code, and a string in a hole keeps its text (`f"{\"{{\"}"` writes `{{`).
+```text
+   Ada is 42
+{n} is 43
+```
 
-A malformed f-string — a hole without its `}`, a string in a hole without its closing quote, a single `}` in the
-text — is reported at the f-string, with the hole or brace and the start of the f-string marked; the rest of the
-line after the f-string is read as usual.
+After a `:`, a hole can say how the value is written. This and where f-strings can be used is described under
+[Formatting](../expr/format.md).
+
+**Quotes in holes.** The expression in a hole is ordinary code, and may contain text literals, brackets, blocks and
+other f-strings. Text in a hole may be written with plain or with escaped quotes:
+
+```oof
+# use std.io
+# u8 main() {
+io::println(f"{u32::parse("17")!!} {u32::parse(\"17\")!!}")
+n := 3
+io::println(f"{if n > 9 { "big" } else { "small" }:>8} {f"<{n}>".to_str()}")
+#     0
+# }
+```
+
+```text
+17 17
+   small <3>
+```
+
+An f-string ends on the line where it starts. A `:` starts the format only outside of brackets, literals and `::`.
 
 ## The `none` literal
 
-`none` denotes the empty value of every optional type `?T`; see [Optionals](../types/optionals.md).
+`none` is the empty value of every optional type `?T`; see [Optionals](../types/optionals.md).
