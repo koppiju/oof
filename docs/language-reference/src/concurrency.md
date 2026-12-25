@@ -633,7 +633,7 @@ note: locks inside `sync` storage are nested in tree order: each one inside the 
 hint: lock the places together in one block: `lock r.players[0] as .., r.players[1] as .. { .. }`
 
 error: `r` cannot be used here: other tasks may write parts of what it locks
-hint: lock what is read here in an inner block: `lock r.. as v { .. }`
+hint: lock what is read here in an inner block: `lock r.epoch as v { .. }`
 
 error: cannot lock all of `ps` inside the block that holds it for reading
 note: this block holds `players` for reading: other tasks hold it at the same time

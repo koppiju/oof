@@ -23,7 +23,7 @@
 //!
 //! Links taken through the binding of an inner lock cannot outlive its block (the rule for all `lock` bindings).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, LocalId};
 use crate::datastructures::span::Span;
@@ -349,8 +349,12 @@ impl Checker<'_> {
         let mut allowed = self.b.navigations.clone();
         let mut stack = vec![body];
         let mut uses = Vec::new();
+        let mut place_parent = HashMap::new();
         while let Some(e) = stack.pop() {
             let kind = self.ex(e).kind.clone();
+            if let Some(base) = projection_base(&kind) {
+                place_parent.insert(base, e);
+            }
             match &kind {
                 ExprKind::Local(l) if frames.contains(l) => uses.push((e, *l)),
                 ExprKind::Intrinsic { kind: Intrinsic::Len, args } => {
@@ -370,6 +374,7 @@ impl Checker<'_> {
             }
             let name = self.b.local(l).name.clone();
             let span = self.ex(e).span;
+            let hint = self.inner_lock_hint(e, &name, &place_parent);
             let d = self
                 .err(span, format!("`{name}` cannot be used here: other tasks may write parts of what it locks"))
                 .note(
@@ -377,9 +382,28 @@ impl Checker<'_> {
                      parts meanwhile; its binding only names the places of the inner `lock` blocks (and the length of \
                      a growable array it holds)",
                 )
-                .hint(format!("lock what is read here in an inner block: `lock {name}.. as v {{ .. }}`"));
+                .hint(hint);
             self.emit(d);
         }
+    }
+
+    /// The hint for a use `e` of the frame binding `name`: an inner lock on the whole place read there (the
+    /// longest field, index or unwrap chain on top of `e`), e.g. `lock r.players as v { .. }` for `r.players.len`.
+    fn inner_lock_hint(&self, e: ExprId, name: &str, place_parent: &HashMap<ExprId, ExprId>) -> String {
+        let mut place = e;
+        let mut projected = false;
+        while let Some(&parent) = place_parent.get(&place) {
+            projected |= !matches!(self.ex(parent).kind, ExprKind::Deref(_));
+            place = parent;
+        }
+        if !projected {
+            return format!(
+                "lock the parts read here in inner blocks, e.g. `lock {name}.<field> as v {{ .. }}`, or lock the \
+                 whole value for writing"
+            );
+        }
+        let text = self.source_text(self.ex(place).span);
+        format!("lock what is read here in an inner block: `lock {} as v {{ .. }}`", text.trim())
     }
 
     /// The use of a frame binding (`Local`) that `e` (`x` or `&x` for the binding `x`) is.
@@ -394,6 +418,15 @@ impl Checker<'_> {
             },
             _ => None,
         }
+    }
+}
+
+/// The base of a place projection (`b.f`, `b[i]`, `b!!`, `*b`; uses of lock bindings are elaborated to `*v`).
+fn projection_base(kind: &ExprKind) -> Option<ExprId> {
+    match kind {
+        ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => Some(*base),
+        ExprKind::Unwrap(x) | ExprKind::Deref(x) => Some(*x),
+        _ => None,
     }
 }
 
