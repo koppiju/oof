@@ -1,0 +1,18 @@
+//@ compile-fail: may still link into it and is used afterwards
+// The stored link is cleared through a link to the field that holds it.
+// The compiler does not follow the store through the link: it rejects the program because `l` may still link to `n`,
+// and no longer claims that the check always fails.
+use std.io
+struct N(i64 v)
+struct L(?&mut N tail, i64 k)
+u8 main() {
+    mut l := L(none, 0)
+    {
+        n := new N(1)
+        l.tail = some(&mut *n)
+        p := &mut l.tail
+        *p = none
+    }
+    io::println(f"{l.k}")
+    0
+}

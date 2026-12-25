@@ -1,0 +1,20 @@
+//@ compile-fail: may still link into it and is used afterwards
+// As refuted_stored_link_cleared_through_link.oof, in every round of a loop.
+// The compiler does not follow the store through the link: it rejects the program because `l` may still link to `n`,
+// and no longer claims that the check always fails.
+use std.io
+struct N(i64 v)
+struct L(?&mut N tail, i64 k)
+u8 main() {
+    mut l := L(none, 0)
+    mut i64 i = 0
+    while i < 2 {
+        n := new N(i)
+        l.tail = some(&mut *n)
+        p := &mut l
+        p.tail = none
+        i += 1
+    }
+    io::println(f"{l.k}")
+    0
+}

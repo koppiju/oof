@@ -12,10 +12,11 @@
 //!
 //! **Stored links (D158).** A holder is a local link variable (or a temporary optional link), or a place inside an
 //! object that a link was stored into (`this.tail = some(&mut *head)`): a field path from a local, possibly through
-//! links. Such a place may be changed behind the analysis' back by every write through a link and by every call, so
-//! its fact survives only writes that provably go elsewhere: to a disjoint field of the same local path, or to a local
-//! whose address is not taken. A link stored inside what the check destroys (the owned objects of a destruction
-//! group) is released with it and does not make the check fail.
+//! links. Such a place may be changed behind the analysis' back by every write through a link, by every call and by
+//! every destructor, so its fact survives only writes that provably go elsewhere: to a disjoint field of the same
+//! local path, or to a local whose address is not taken (for a holder that is not found through a link itself). A
+//! link stored inside what the check destroys (the owned objects of a destruction group) is released with it and
+//! does not make the check fail.
 //!
 //! **Empty buffers.** A growable array allocates its element storage on its first `push`; before that it has no
 //! storage, and a link into it carries a null root, which the runtime neither counts nor checks. A link into the
@@ -43,6 +44,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
+use crate::passes::hbc::summaries::runs_destructors;
 use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
 
 /// What a holder definitely links to.
@@ -268,17 +270,26 @@ impl<'r> MustLinks<'r> {
         !roots.intersects(&destroyed)
     }
 
-    /// Kills the facts of the stored holders that a write to (or move out of) `p` may change: every one not provably
-    /// disjoint from `p` if `p` goes through a link, is a global or a local whose address is taken; otherwise those
-    /// on the same local.
+    /// Kills the facts of the stored holders that a write to (or move out of) `p` may change: those on the same
+    /// local, and those the write may reach under another name — a write behind a pointer (or into a global) the
+    /// holders found through a link and those in a local whose address is taken; a write to a local whose address
+    /// is taken the holders found through a link. Holders provably disjoint from `p` stay.
     fn kill_stored(&self, s: &mut Must, p: &Place) {
-        let anywhere = p.global.is_some()
-            || p.projection.contains(&Projection::Deref)
-            || self.addressed.contains(&p.local);
+        let through_pointer = |p: &Place| self.rel.tcx.through_pointer(&self.body.locals, p);
+        let in_memory = p.global.is_some() || through_pointer(p);
+        let linked = in_memory || self.addressed.contains(&p.local);
         s.stored.retain(|(q, _)| {
-            let may_alias = anywhere && q.projection.contains(&Projection::Deref);
+            let may_alias = (linked && through_pointer(q)) || (in_memory && self.addressed.contains(&q.local));
             disjoint(p, q) || (!may_alias && q.local != p.local)
         });
+    }
+
+    /// A destruction that runs a user destructor is a call: it may write anything reachable through links, so the
+    /// facts of the stored holders end.
+    fn destructors(&self, s: &mut Must, st: &StatementKind) {
+        if runs_destructors(self.rel, self.body, st) {
+            s.stored.clear();
+        }
     }
 
     fn classify(&self, p: &Place) -> Option<MustTgt> {
@@ -366,7 +377,12 @@ impl<'r> MustLinks<'r> {
                 }
                 true
             }
-            StatementKind::SetNone(p) | StatementKind::Drop(p) => {
+            StatementKind::SetNone(p) => {
+                self.overwritten(s, p);
+                true
+            }
+            StatementKind::Drop(p) => {
+                self.destructors(s, st);
                 self.overwritten(s, p);
                 true
             }
@@ -377,6 +393,8 @@ impl<'r> MustLinks<'r> {
                 true
             }
             StatementKind::DestroyGroup { places, check, .. } => {
+                // (before the check is judged: a destructor of the group may clear the link that would fail it)
+                self.destructors(s, st);
                 for p in places {
                     self.kill_stored(s, p);
                     if let Some(h) = p.whole_local() {

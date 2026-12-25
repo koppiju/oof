@@ -1,0 +1,21 @@
+//@ run
+// The destructor of `_g` clears the link stored in `me.tail` before `n` is destroyed: the lifetime check passes.
+use std.io
+struct N(i64 v)
+struct L(?&mut N tail, i64 k)
+struct G(&mut L l)
+impl G { @implicit pub u0 drop(Self self) { self.l.tail = none } }
+u0 f(&mut L me) {
+    {
+        n := new N(1)
+        me.tail = some(&mut *n)
+        { _g := G(&mut *me) }
+    }
+    me.k = 1
+}
+u8 main() {
+    mut l := L(none, 0)
+    f(&mut l)
+    io::println(f"{l.k}")
+    0
+}
