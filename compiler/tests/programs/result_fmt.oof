@@ -1,0 +1,38 @@
+//@ run
+// D241: `Result[T, E]` implements `Fmt` when `T` and `E` do: `{r}` writes `Ok(..)` or `Err(..)` with the value and
+// the error formatted as on their own.
+use std.io
+
+@copy
+enum ParseErr(Empty, BadDigit(char c))
+
+impl Fmt for ParseErr {
+    u0 .fmt(&mut Formatter out) {
+        match *this {
+            ParseErr::Empty => out.write("empty"),
+            ParseErr::BadDigit(c) => out.write(f"bad digit '{c}'"),
+        }
+    }
+}
+
+Result[u32, ParseErr] number([]char s) {
+    if s.len == 0 { oof::Empty }
+    mut u32 n = 0
+    for c in s {
+        if c < '0' || c > '9' { oof::BadDigit(c) }
+        n = n * 10 + (c as u8 - '0' as u8) as u32
+    }
+    n
+}
+
+u8 main() {
+    for s in ["42", "", "4x"] {
+        r := number(s)
+        io::println(f"{s}: {r}")
+    }
+    Result[[char], ParseErr] text = f"owned".to_str()
+    Result[?u32, ParseErr] maybe = some(3)
+    Result[u32, ParseErr] seven = number("7")
+    io::println(f"{text} {maybe} {seven.to_str()}")
+    0
+}

@@ -60,6 +60,8 @@ Result[u32, ParseErr] none = Err(ParseErr::Empty)
 7. Stored results are laid out like any enum (a tag and the payload of the variant). The outcome of a call keeps
    its compact form (see [Error types](../errors.md#error-types)); converting it into a stored result, and back
    where it is handled or returned, costs a branch.
+8. `Result[T, E]` implements [`Fmt`](../../stdlib-reference/book/fmt.html) if `T` and `E` do (*since 0.0.9-preview*,
+   D241): `{r}` writes `Ok(5)` or `Err(BadDigit)`, with the value and the error formatted as they are on their own.
 
 ## Results and optionals
 
@@ -74,4 +76,5 @@ Result[?u32, ParseErr] r = find(key)           // fails, or gives a value that m
 u32 a = r catch 0 else 0                       // catch: ?u32 (`0` is `some(0)`), else: u32
 ?Result[u32, ParseErr] o = cached(key)         // missing, or an outcome
 u32 b = o else 0 catch 1                       // else: Result[u32, ParseErr] (`0` is `Ok(0)`), catch: u32
+io::println(f"{r} {o else Err(ParseErr::Empty)}")   // e.g. `Ok(some(3)) Err(Empty)`
 ```
