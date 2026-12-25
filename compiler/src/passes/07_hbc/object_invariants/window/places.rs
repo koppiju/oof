@@ -5,7 +5,7 @@ use super::super::state::Op;
 use super::*;
 use crate::datastructures::ir::hir::Intrinsic;
 
-impl<'r> Exec<'_, 'r> {
+impl<'w, 'r> Exec<'w, 'r> {
     /// An owner field of `q` is about to be written (or moved out of): what `q` owned through it at the start is no
     /// longer below the objects above `q`. For every `Owned` invariant whose holder may be above `q`, the holder
     /// must be known; the ways that led through `q` are forgotten, and the holder's link is checked at the end of
@@ -117,13 +117,23 @@ impl<'r> Exec<'_, 'r> {
         }
     }
 
+    /// The state before the statement, for a case split on the value in `slot` that starts from it: the statement has
+    /// not changed the value. The storage may also be new, a field of an object the statement itself has added (the
+    /// storage a struct value was moved out of by an earlier operand): the state before does not know that object, and
+    /// the path is given up.
+    pub(super) fn before(&self, slot: Slot) -> Res<&'w State> {
+        let pre = self.pre;
+        let known = !matches!(slot, Slot::Field(o, _) if o >= pre.objs.len());
+        if known && pre.get(slot) == self.st.get(slot) && pre.is_unwritten(slot) == self.st.is_unwritten(slot) {
+            return Ok(pre);
+        }
+        Err(Stop::GiveUp("a value changed and read by one statement"))
+    }
+
     /// A case split on the pointer in `slot` (to a struct of type `target`): `none` if `optional`, each named
     /// object it may be, or an object not named so far.
     pub(super) fn split_pointer<T>(&self, slot: Slot, target: TyId, optional: bool) -> Res<T> {
-        let (pre, inv) = (self.pre, self.w.inv);
-        if pre.get(slot) != self.st.get(slot) || pre.is_unwritten(slot) != self.st.is_unwritten(slot) {
-            return Err(Stop::GiveUp("a value changed and read by one statement"));
-        }
+        let (pre, inv) = (self.before(slot)?, self.w.inv);
         let from_start = pre.is_unwritten(slot);
         // the target of an owner that a variable held at the start of the window was owned by no object (a cell may
         // lie in an array or a payload in a field: it is no such variable)
@@ -163,10 +173,7 @@ impl<'r> Exec<'_, 'r> {
     /// A case split on the link in `slot` to storage of type `target` (which holds no struct): a field of that type
     /// of a named object or of one not named so far, a variable of this function a link was taken of, or a cell ([`State::cells`]).
     pub(super) fn split_slot<T>(&self, slot: Slot, target: TyId) -> Res<T> {
-        let (pre, inv) = (self.pre, self.w.inv);
-        if pre.get(slot) != self.st.get(slot) || pre.is_unwritten(slot) != self.st.is_unwritten(slot) {
-            return Err(Stop::GiveUp("a value changed and read by one statement"));
-        }
+        let (pre, inv) = (self.before(slot)?, self.w.inv);
         // (the same for a cell or a linked variable of a type that overlaps with the target's)
         let overlaps = |t: TyId| t != target && (self.part_of(t, target) || self.part_of(target, t));
         let linked = pre.rare.linked.iter().map(|l| self.w.body.locals[l.0 as usize].ty);
@@ -206,10 +213,7 @@ impl<'r> Exec<'_, 'r> {
     /// ([`super::super::index`]): a bucket of an index field of that type of a named object, or of one not named so
     /// far. (Every such link points to a bucket of an index field: the index check refuses any other.)
     pub(super) fn split_bucket<T>(&self, slot: Slot, target: TyId) -> Res<T> {
-        let pre = self.pre;
-        if pre.get(slot) != self.st.get(slot) || pre.is_unwritten(slot) != self.st.is_unwritten(slot) {
-            return Err(Stop::GiveUp("a value changed and read by one statement"));
-        }
+        let pre = self.before(slot)?;
         let from_start = pre.is_unwritten(slot);
         let rel = self.w.rel;
         let mut states = Vec::new();
@@ -247,10 +251,7 @@ impl<'r> Exec<'_, 'r> {
 
     /// A case split on the struct value in `slot`: a named object it may be, or one not named so far.
     pub(super) fn split_value<T>(&self, slot: Slot, ty: TyId) -> Res<T> {
-        let (pre, inv) = (self.pre, self.w.inv);
-        if pre.get(slot) != self.st.get(slot) || pre.is_unwritten(slot) != self.st.is_unwritten(slot) {
-            return Err(Stop::GiveUp("a value changed and read by one statement"));
-        }
+        let (pre, inv) = (self.before(slot)?, self.w.inv);
         let from_start = pre.is_unwritten(slot);
         let home = match slot {
             Slot::Local(l) => Some(l),
@@ -510,8 +511,9 @@ impl<'r> Exec<'_, 'r> {
 
     /// A case split on whether the optional in `slot` (which holds no pointer to a struct) is `none`.
     pub(super) fn split_some<T>(&self, slot: Slot) -> Res<T> {
+        let pre = self.before(slot)?;
         let states = [V::None, V::Some].into_iter().filter_map(|v| {
-            let mut s = self.pre.clone();
+            let mut s = pre.clone();
             s.refine(self.w.inv, slot, v).then_some(s)
         });
         Err(Stop::Fork(states.collect()))
@@ -594,6 +596,11 @@ impl<'r> Exec<'_, 'r> {
             return Ok(Some(*s).filter(|s| *s != usize::MAX));
         }
         let pre = self.pre;
+        // (the scratch list names objects by number, and a later case split of the statement may add one to the state
+        // before: an object the statement itself has added has another number then)
+        if named.iter().any(|e| *e >= pre.objs.len()) {
+            return Err(Stop::GiveUp("a choice of an object that the statement has added"));
+        }
         let mut states: Vec<State> = Vec::new();
         for e in named {
             let mut s = pre.clone();

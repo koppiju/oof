@@ -1,0 +1,33 @@
+//@ run
+// A task overwrites a struct in an array of owners by a new value: the check of the field invariants looked up an object
+// that only this statement adds in the state before it, which stopped the compiler with an internal error.
+use std.io
+use std.thread
+
+struct Item(i32 v, ?&mut Item parent)
+&mut Item same(&mut Item item) {
+    &mut Item r = item
+    r
+}
+
+struct Slot(i32 v, *mut Shelf shelf)
+struct Tag(i32 v, ?&mut Shelf shelf)
+struct Shelf(i32 v, ?*mut Tag tag, [*mut Slot] slots)
+impl Tag { @implicit pub u0 drop(Self self) { io::println(f"drop {self.v}") } }
+
+i32 fill(*mut Shelf shelf) {
+    task := thread::spawn {
+        *shelf.slots[0] = Slot(7, new Shelf(1, some(new Tag(2, none)), new [*mut Slot]))
+        shelf.slots[0].v
+    }
+    task->join()
+}
+
+u8 main() {
+    shelf := new Shelf(3, none, new [*mut Slot])
+    shelf.slots.push(new Slot(4, new Shelf(5, some(new Tag(6, none)), new [*mut Slot])))
+    io::println(f"{fill(shelf)}")
+    mut item := Item(8, none)
+    io::println(f"{same(&mut item).v}")
+    0
+}

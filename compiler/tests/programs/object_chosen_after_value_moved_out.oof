@@ -1,0 +1,32 @@
+//@ run
+// `s.idx[0]` may be any object named so far, also the storage that `B(1, none)` was moved out of, which only this
+// statement adds; the split on `c.o` then starts the statement again with one object more. The check of the field
+// invariants must not take the one for the other.
+use std.io
+struct B(i32 v, ?*mut B next)
+struct C(?&B o)
+struct A(B b, i32 w, &B e, ?&B f)
+struct Set([&mut B] idx, ?*mut B head)
+impl Set {
+    Self empty() { Set(new [&mut B], none) }
+    u0 mut.add(i32 v) {
+        e := new B(v, this.head)
+        this.idx.push(&mut *e)
+        this.head = some(e)
+    }
+}
+i32 f(&B b, i32 v) { if v <= 0 { 0 } else { f(b, v - 1) + 1 } }
+i32 g(&B b, &C c, &Set s) {
+    if s.idx.len == 0 { return 0 }
+    a := new A(B(1, none), f(b, 3), s.idx[0], c.o)
+    io::println(f"{a.b.v} {a.w} {a.e.v}")
+    a.e.v
+}
+u8 main() {
+    b := B(1, none)
+    mut s := Set::empty()
+    s.add(7)
+    c := C(some(&b))
+    io::println(f"{g(&b, &c, &s)}")
+    0
+}

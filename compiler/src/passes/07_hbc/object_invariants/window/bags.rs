@@ -100,10 +100,7 @@ impl<'r> Exec<'_, 'r> {
             // (its changes would go unrecorded)
             Some(_) => Err(Stop::GiveUp("a bag the path does not follow")),
             None => {
-                if self.pre.get(slot).is_some() {
-                    return Err(Stop::GiveUp("a value changed and read by one statement"));
-                }
-                let mut s = self.pre.clone();
+                let mut s = self.before(slot)?.clone();
                 let len = s.nums.fresh();
                 s.bags.push(Bag::new(ty, target, true, len).into());
                 let k = s.bags.len() - 1;
