@@ -26,6 +26,14 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that is taken. The lifetime check of a destruction behind it was removed then. The same held where the struct lies
   deeper inside the object, in an array or in a tuple, and for an optional struct that was set to `none` after its
   payload had been used.
+- Fixed a memory-safety hole of collecting loops: a `for` loop that collects into an array wrote its elements
+  without a check and relied on a count that could be wrong. In a function with the const parameter `N` and a global
+  of the same name, `for i in 0..N => i` took its length from the global and ran as often as the parameter said, so
+  `f[3000]()` wrote 3000 elements into an array of 2; a bound such as `~10u8 as u16` was counted with a wrong value
+  (see below). Such loops wrote past the array or left a part of it uninitialized, also with `--hbc=full`. A bound
+  that names a const parameter is no constant now (the loop gives a growable array). Where the loop is built, the
+  compiler computes the count once more from the loop itself; a loop that it cannot see filling its array checks
+  every write and that the array is full at the end, with bounds checks that appear in the report.
 - Fixed `break` and `continue` in the condition of a `while` loop: the type checker took them for jumps of that loop,
   the generated code for jumps of the loop around it, or the compiler stopped with an internal error if there was
   none. They belong to the `while` loop. A collecting loop around one could return an array that was not full.

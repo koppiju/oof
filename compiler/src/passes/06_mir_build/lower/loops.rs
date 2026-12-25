@@ -80,7 +80,7 @@ impl Builder<'_, '_> {
         invariant: Option<&Claim>,
     ) {
         self.push_scope(ScopeKind::Block);
-        let body = ForBody { expr: body, collector: self.start_collection(dest, collect), invariant };
+        let body = ForBody { expr: body, collector: self.start_collection(dest, collect, (iter, body)), invariant };
         let body = &body;
         let blocks = LoopBlocks { header: self.new_block(), latch: self.new_block(), exit: self.new_block() };
         match iter {

@@ -402,7 +402,9 @@ expects optional elements, the `none`s are kept.
 
 **Array or growable array.** The loop gives an array `[T; N]` if the compiler knows how often it runs, no element can be
 left out, and the values are plain data: numbers, or copy types without links. In all other cases it gives a growable
-array `[T]`. The number of iterations is known for a range between constants and for an array `[U; N]`.
+array `[T]`. The number of iterations is known for a range between constants and for an array `[U; N]`. A bound that
+names a variable or a const parameter is no constant, so `for i in 0..N { i }` gives a growable array in a function
+with the const parameter `N`.
 
 If the context names a type, that type counts:
 

@@ -1,0 +1,26 @@
+//@ run
+// The count of a collecting loop comes from the names the loop sees: `N` in `ones` and `fixed` is the const
+// parameter, not the global `N` of the module. `ones[100]` collects 100 values (into a growable array, since the
+// count differs between the instances), and nothing is written past an array of the two elements that the global
+// would promise.
+use std.io
+
+usize N = 2
+
+usize ones[usize N]() {
+    all := for i in 0..N => 1usize + i - i
+    mut sum := 0usize
+    for one in all { sum += one }
+    sum
+}
+
+usize fixed[usize N]() {
+    [usize; 2] pair = for i in 0..2 => i + N
+    pair[0] + pair[1]
+}
+
+u8 main() {
+    two := for i in 0..N => i
+    io::println(f"{ones[100]()} {fixed[2]()} {two.len}")
+    0
+}

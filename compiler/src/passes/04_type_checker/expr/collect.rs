@@ -235,18 +235,25 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The value of a range bound (`ast`, checked as `hir`) if it is an integer constant expression. A bound that
-    /// mentions a local variable is never constant (a local may shadow a global of the same name).
+    /// The value of a range bound (`ast`, checked as `hir`) if it is an integer constant expression, computed in
+    /// the type of the bound. A bound that names a variable or a const parameter is never constant: the evaluation
+    /// of constant expressions resolves names in the module, where a global may have the same name.
     fn const_bound(&mut self, ast: &ast::Expr, hir: ExprId) -> Option<i128> {
-        if self.mentions_local(hir) || self.kind_of(self.ety(hir)) == TyKind::Error {
+        let ty = match self.kind_of(self.ety(hir)) {
+            TyKind::Error => return None,
+            TyKind::Int(it) => Some(it),
+            _ => None,
+        };
+        if self.names_variable(hir) {
             return None;
         }
-        self.const_int(self.module, ast).ok()
+        self.const_int_as(self.module, ast, ty).ok()
     }
 
-    /// Whether the expression or one of its sub-expressions is a local variable.
-    fn mentions_local(&self, e: ExprId) -> bool {
+    /// Whether the expression or one of its sub-expressions is a local variable or a const parameter.
+    fn names_variable(&self, e: ExprId) -> bool {
         let kind = &self.ex(e).kind;
-        matches!(kind, ExprKind::Local(_)) || kind.children().0.into_iter().any(|c| self.mentions_local(c))
+        let variable = matches!(kind, ExprKind::Local(_) | ExprKind::ConstArg(_));
+        variable || kind.children().0.into_iter().any(|c| self.names_variable(c))
     }
 }

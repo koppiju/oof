@@ -1,0 +1,19 @@
+//@ run
+// The bounds of a collecting loop are computed in their types, as the loop computes them: `~0u16 / 256 + 1` is 256
+// (`~0u16` is 65535), `~250u8` is 5 and `~10u8 as u16` is 245. Every loop fills an array of exactly its count.
+use std.io
+
+u16 ROWS = ~0u16 / 256 + 1
+
+u8 main() {
+    wide := for i in 0u16..(~0u16 / 256 + 1) => i as u64
+    few := for i in ~250u8..10u8 => i
+    many := for i in (~10u8 as u16)..65535u16 => i
+    rows := for i in 0..ROWS => i
+    half := for i in 0..(ROWS / 2) => i
+    bits := for i in 0..u8::BITS => i
+    shifted := for i in 0..(1 << 4) => i
+    io::println(f"{wide.len} {wide[255]} {few.len} {few[0]} {many.len} {many[0]} {rows.len} {half.len}")
+    io::println(f"{bits.len} {shifted.len}")
+    0
+}

@@ -3,6 +3,7 @@
 //!
 //! Set `UPDATE_SNAPSHOTS=1` to print the actual MIR of failing snapshots in a form that can be pasted.
 
+use oof::datastructures::ir::hir::{ExprKind, Lit};
 use oof::datastructures::ir::mir::{self, RtKind, StatementKind};
 use oof::passes::mir_build::{self, pretty, MirOutput};
 use oof::passes::type_checker::check_program;
@@ -24,11 +25,17 @@ fn with_thread_import(src: &str) -> String {
 }
 
 fn build(src: &str) -> Built {
+    build_changed(src, |_, _| {})
+}
+
+/// [`build`] of the checked program after `change`, which can make it one that the type checker would not produce.
+fn build_changed(src: &str, change: impl FnOnce(&Program, &mut Typed)) -> Built {
     let mut diags = Diags::default();
     let mut program = load_source(&with_thread_import(src), &mut diags);
     let mut typed = check_program(&program, &mut diags);
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "front end errors: {errors:#?}");
+    change(&program, &mut typed);
     let lift_errors = mir_build::lift(&mut program, &mut typed);
     assert!(lift_errors.is_empty(), "context lifting errors: {lift_errors:#?}");
     let mir = mir_build::build(&program, &typed);
@@ -1756,4 +1763,21 @@ fn a_view_on_buffer_elements_checks_writes_into_buffers() {
     let slice = "u0 w(&mut [A] a) { a[0] = A(9) }\nu0 f([]mut A s) { lock s[0] as x { } }\n";
     let slice = build(&format!("{types}{slice}u8 main() {{ mut [A] v = [A(1)]\n f(v[..])\n w(&mut v)\n 0 }}"));
     assert!(access_checks(&slice, "w") > 0);
+}
+
+/// Building a collecting loop does not trust the type checker's count: if the loop is not seen to fill its array
+/// (here because its bound was changed after the check), every write and the end of the loop are checked.
+#[test]
+fn collecting_loops_check_a_count_that_does_not_hold() {
+    let src = "u8 main() { a := for i in 0..3 => i\n 0 }";
+    let bounds_checks = |b: &Built| b.pretty("main").matches("check_bounds(").count();
+    assert_eq!(bounds_checks(&build(src)), 0);
+    for bound in [2, 4] {
+        let changed = build_changed(src, |program, typed| {
+            let (_, main) = typed.bodies.iter_mut().find(|(d, _)| program.def(**d).name == "main").expect("main");
+            let hi = main.exprs.iter_mut().find(|e| matches!(e.kind, ExprKind::Lit(Lit::Int(3)))).expect("the bound");
+            hi.kind = ExprKind::Lit(Lit::Int(bound));
+        });
+        assert_eq!(bounds_checks(&changed), 2, "{}", changed.pretty("main"));
+    }
 }

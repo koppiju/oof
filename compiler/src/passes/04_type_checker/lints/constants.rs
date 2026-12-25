@@ -3,11 +3,13 @@
 //! division or remainder by a constant zero, and a shift by a constant amount that is negative or not smaller than the
 //! width of the shifted type (`1u8 << 9`). Each would panic whenever it runs; the compiler computed the values.
 //!
-//! Constants are integer literals, immutable globals with constant initializers (`Typed::static_consts`) and the
-//! operators, conversions and widenings of constants. The wrapping and saturating operators never overflow.
+//! Constants are integer literals, immutable globals with constant initializers (`Typed::static_consts`), `sizeof`,
+//! converted enum variants and the operators, conversions and widenings of constants. The wrapping and saturating
+//! operators never overflow.
 //!
-//! The arithmetic of constants in an integer type is defined here once ([`evaluate`]): for these checks and for the
-//! constant expressions of the type checker ([`constant_operation`]: lengths, discriminants, the values of globals).
+//! The arithmetic of constants in an integer type is defined here once ([`evaluate`]): for these checks, for the
+//! constant expressions of the type checker ([`constant_operation`]: lengths, discriminants, the values of
+//! globals) and for the constants of a checked body that later passes ask for ([`constant_values`]).
 
 use super::super::consts::{int_ty_of, truncate};
 use super::Lints;
@@ -15,12 +17,13 @@ use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, Lit};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::ty::IntTy;
+use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::utils::diag::Diag;
 
 /// The constant values of the integer expressions of a body, computed on demand.
 struct Values<'b> {
-    lints: &'b Lints<'b>,
+    typed: &'b Typed,
     body: &'b hir::Body,
     memo: Vec<Option<Option<i128>>>,
 }
@@ -28,7 +31,7 @@ struct Values<'b> {
 impl Values<'_> {
     /// The integer type of `e`, if it has one.
     fn int_ty(&self, e: ExprId) -> Option<IntTy> {
-        int_ty_of(&self.lints.typed.types, self.body.expr(e).ty)
+        int_ty_of(&self.typed.types, self.body.expr(e).ty)
     }
 
     /// The value of `e` if it is an integer constant whose operations do not fail.
@@ -41,19 +44,27 @@ impl Values<'_> {
         v
     }
 
+    /// The number of the variant `variant` of the enum type `ty`.
+    fn discriminant(&self, ty: TyId, variant: DefId) -> Option<i128> {
+        let TyKind::Enum { def, .. } = self.typed.types.kind(ty) else { return None };
+        self.typed.enums.get(def)?.variants.iter().find(|v| v.def == variant).map(|v| v.discriminant)
+    }
+
     fn compute(&mut self, e: ExprId) -> Option<i128> {
+        match &self.body.expr(e).kind {
+            // constants of the type `char` have values too (the bounds of a range of characters)
+            ExprKind::Lit(Lit::Char(c)) => return Some(*c as i128),
+            ExprKind::Static(d) => return self.typed.static_consts.get(d).copied(),
+            // the operand of a conversion `Level::High as usize`
+            ExprKind::Const(variant) => return self.discriminant(self.body.expr(e).ty, *variant),
+            _ => {}
+        }
         let it = self.int_ty(e)?;
         match &self.body.expr(e).kind {
             ExprKind::Lit(Lit::Int(v)) => Some(truncate(*v as i128, it.bits(), it.is_signed())),
-            ExprKind::Static(d) => self.lints.typed.static_consts.get(d).copied(),
+            ExprKind::SizeOf(ty) => self.typed.types.fixed_size(*ty).map(i128::from),
             ExprKind::Coerce { kind: Coercion::NumericWiden, expr } => self.value(*expr),
-            ExprKind::Cast(inner) => {
-                let v = match self.body.expr(*inner).kind {
-                    ExprKind::Lit(Lit::Char(c)) => c as i128,
-                    _ => self.value(*inner)?,
-                };
-                Some(truncate(v, it.bits(), it.is_signed()))
-            }
+            ExprKind::Cast(inner) => Some(truncate(self.value(*inner)?, it.bits(), it.is_signed())),
             ExprKind::Unary { op: UnOp::Neg, operand } => fits(it, -self.value(*operand)?),
             ExprKind::Unary { op: UnOp::BitNot, operand } => {
                 Some(truncate(!self.value(*operand)?, it.bits(), it.is_signed()))
@@ -69,6 +80,18 @@ impl Values<'_> {
             _ => None,
         }
     }
+}
+
+/// The values of the integer expressions `exprs` of `body` that are constants, computed in the types of the
+/// expressions: what the program computes when it runs. `None` for an expression that is no constant or whose
+/// computation fails.
+pub(crate) fn constant_values<const N: usize>(
+    typed: &Typed,
+    body: &hir::Body,
+    exprs: [ExprId; N],
+) -> [Option<i128>; N] {
+    let mut values = Values { typed, body, memo: vec![None; body.exprs.len()] };
+    exprs.map(|e| values.value(e))
 }
 
 /// `a op b` on constants of the integer type `it`: the value the program computes, or why there is none (an
@@ -147,7 +170,7 @@ fn fits(it: IntTy, v: i128) -> Option<i128> {
 
 /// The operations of `body` that always fail.
 fn failures(lints: &Lints<'_>, body: &hir::Body) -> Vec<Failure> {
-    let mut values = Values { lints, body, memo: vec![None; body.exprs.len()] };
+    let mut values = Values { typed: lints.typed, body, memo: vec![None; body.exprs.len()] };
     let mut found = Vec::new();
     for (i, e) in body.exprs.iter().enumerate() {
         let (op, lhs, rhs) = match e.kind {

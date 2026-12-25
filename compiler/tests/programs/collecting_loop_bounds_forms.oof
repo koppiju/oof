@@ -1,0 +1,28 @@
+//@ run
+//@ report: 4 checks (4 arithmetic)
+// The bounds a collecting loop into an array may have: products and quotients of globals, the length of an array,
+// the elements of an array, a converted enum variant, `sizeof`, an associated constant, characters. The compiler sees
+// that each loop fills its array, so no write is checked.
+// The four checks are those of the index that counts the values.
+use std.io
+
+usize SIZE = 8
+
+enum Level(Low = 2, High = 5)
+
+u8 main() {
+    [u8; 4] tab = [1, 2, 3, 4]
+    [usize; 16] doubled = for i in 0..SIZE * 2 => i
+    [usize; 4] halved = for i in 0..(SIZE / 2) => i
+    by_len := for i in 0..tab.len => tab[i]
+    [u8; 4] squares = for x in tab => x * x
+    [u8; 4] copy = for x in &tab => *x
+    [usize; 5] levels = for i in 0..(Level::High as usize) => i
+    [usize; 7] sizes = for i in 1..sizeof([u32; 2]) => i
+    [u32; 17] bits = for i in 0..=u16::BITS => i
+    [char; 5] letters = for c in 'a'..='e' => c
+    [u8; 256] bytes = for b in 0..=255u8 => b
+    io::println(f"{doubled.len} {halved.len} {by_len.len} {squares[3]} {copy[2]}")
+    io::println(f"{levels[4]} {sizes[6]} {bits[16]} {letters[4]} {bytes[255]}")
+    0
+}
