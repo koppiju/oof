@@ -1,367 +1,9 @@
 # sal: the system abstraction layer
 
-`sal` is the small interface through which the library reaches the operating system. Each of its functions is
-roughly one system call: no buffering, no retries, no formatting. Programs normally use the `std` modules built on
-it ([`std.io`](io.md), [`std.fs`](fs.md), [`std.env`](env.md), [`std.time`](time.md),
-[`std.random`](random.md), [`std.process`](process.md)); `sal` is open to them for low-level code:
-
-```oof
-use sal.console
-use sal.fs::{ File, FsErr }
-```
-
-## The interface and its ports
-
-The interface of every `sal` module is fixed by liboof in a *reference module*, `liboof/sal/api/x.oof` for `sal.x`:
-declarations only, functions without bodies and handle types without fields (`pub struct Dir`). A *port*
-implements the interface for one kind of target, and `use sal.x` names the port's module. When a program uses a
-`sal` module, the compiler checks the port's module against its reference module: it must declare exactly the
-public items of the interface, with the same signatures and attributes. So code written against the interface
-works on every port.
-
-The only port so far is **`posix`** (`liboof/sal/ports/posix/`), for **Linux** and **macOS** (and in principle the other
-Unix systems), written in oof on top of the C library. It is selected for every hosted target; no option selects
-another one yet. Where Linux and macOS differ, it calls small C helpers of the compiler's runtime, compiled only
-into programs that use them. Its modules `sal.sys` and `sal.codes` are internal to it. The language runtime stands
-on the port too: it allocates from `sal.heap`, writes panic messages through `sal.rt` and waits for locks through
-`sal.sync`.
-
-## Conventions
-
-- Buffers are slices. Functions that take or fill a buffer are overloaded for text (`[]char`) and binary data
-  (`[]u8`).
-- Failures are the variants of small error enums without payloads, one per module (`FsErr`, `ConsoleErr`, ...).
-  The port maps the system's error codes to them; codes without a portable meaning become `Other`. The `std` modules
-  re-export these enums, so the errors are the same at every layer.
-- A started process (`process::Child`) is [linear](../../language-reference/book/items/structs.html): forgetting to
-  wait for one is a compile error. The other handles (`fs::File`, `fs::Dir`, `fs::DirHandle`, `net::Socket`,
-  `net::Lookup`) are affine (*since 0.0.16*; linear before): a handle is closed where it is destroyed, ignoring a
-  failure; `try_close` reports one.
-- Functions that cannot be made safe at this level (`sal.heap`, `sal.sync`) are `unsafe`.
-- Every function is proven statically: using `sal` adds no entry to the instrumentation report.
-
-## sal.rt
-
-The one module every port must provide.
-
-| Function | Description |
-|---|---|
-| `pub never abort()` | Ends the program at once, without running destructors or flushing buffered output (`SIGABRT` on POSIX). |
-| `pub never exit(u8 code)` | Ends the program with the exit status `code`. Runs no destructors; standard output buffered by the C library is flushed. |
-| `pub u0 panic_write([]char bytes)` | Writes `bytes` to the panic output (standard error) as far as possible; failures are ignored. |
-
-## sal.console
-
-```oof
-@copy
-pub enum ConsoleErr( BrokenPipe, Interrupted, NoSpace, Invalid, NotTerminal, Busy, Other )
-```
-
-`ConsoleErr`: why console input or output failed. `BrokenPipe`: the other end of the stream is closed (a pipe
-whose reader has exited); `Interrupted`: a signal interrupted the operation; `NoSpace`: the device or file behind
-the stream is full; `Invalid`: the stream is not open or does not allow the operation; `NotTerminal`: terminal
-control needs a terminal, and standard input or output is none; `Busy`: the terminal is already in raw mode;
-`Other`: any other failure.
-
-| Function | Description |
-|---|---|
-| `pub usize write_out([]u8 bytes) !ConsoleErr` | Writes `bytes` to standard output (buffered). Returns the number of bytes written, which may be smaller than `bytes.len`. |
-| `pub usize write_out([]char text) !ConsoleErr` | The same for text. |
-| `pub usize write_err([]u8 bytes) !ConsoleErr` | Writes `bytes` to standard error (unbuffered). Returns the number of bytes written. |
-| `pub usize write_err([]char text) !ConsoleErr` | The same for text. |
-| `pub u0 flush() !ConsoleErr` | Writes the buffered standard output. |
-| `@nopanic pub u0 print_result() !ConsoleErr` | The first write error of the `try_` prints of this thread (`io::try_println`, ...) since the last call, which forgets it. The compiler ends every `try_` print with it (*preview*). |
-| `pub usize read([]mut u8 buf) !ConsoleErr` | Reads from standard input into `buf`, after flushing standard output. Returns the number of bytes read, 0 at the end of the input. |
-| `pub usize read([]mut char buf) !ConsoleErr` | The same for text. |
-
-Standard output is buffered in the C library's buffer, which `io::print` shares, so both keep their order. It is
-flushed when the program ends normally (also through `sal.rt::exit`), by `flush`, and before every `read`. A panic
-does not flush it.
-
-Terminal control (*preview*, D233; programs use it through [`std.term`](term.md)):
-
-| Item | Description |
-|---|---|
-| `pub u1 is_terminal()` | Whether standard input and standard output are both terminals. |
-| `pub (u16, u16) size() !ConsoleErr` | The size of the terminal in columns and rows; `NotTerminal` without one. |
-| `pub u0 enter_raw([]char leave) !ConsoleErr` | Switches the terminal to raw mode (bytes as typed, no echo, no line editing, no signal keys, no output processing). `leave`, at most `LEAVE_CAP` bytes, is written whenever raw mode ends, before the saved mode is restored. `NotTerminal`, `Busy`, `Invalid` (too long a `leave`). |
-| `pub u0 leave_raw()` | Writes the buffered output and `leave`, and restores the saved mode; nothing if raw mode is off. |
-| `pub usize LEAVE_CAP = 256` | The longest `leave` sequence. |
-| `pub u1 wait_input(i64 timeout_ns) !ConsoleErr` | Waits until standard input has bytes (or its end), at most `timeout_ns` (negative: no limit); false after the timeout or when a signal interrupted the wait. |
-| `pub u1 take_resized()` | Whether the terminal's size changed since the last call while raw mode was on; resets the flag. |
-
-The runtime restores a terminal in raw mode whenever the mode ends, not only through `leave_raw`: when the program
-exits, before a panic message is written (so that the message appears on the normal screen, readable), and when
-SIGHUP, SIGINT, SIGQUIT or SIGTERM end the program (if the program did not install a handler for them). While raw
-mode is on, SIGWINCH sets the flag of `take_resized` and interrupts `wait_input`.
-
-## sal.fs
-
-```oof
-@copy
-pub enum FsErr(
-    NotFound, Denied, Exists, IsDir, NotDir, NotEmpty, NoSpace, Busy, TooMany, Interrupted, Invalid,
-    Unsupported, Other,
-)
-```
-
-`FsErr`: why a file system operation failed. `NotFound`: the path, or a directory on it, does not exist;
-`Denied`: permission denied, or a read-only file system; `Exists`: the path exists already (`create_new`,
-`create_dir`); `IsDir`: a directory where a file is needed; `NotDir`: a component of the path is not a
-directory; `NotEmpty`: the directory to remove is not empty; `NoSpace`: the device is full or the quota is
-exhausted; `Busy`: in use by the system; `TooMany`: too many open files; `Interrupted`: a signal interrupted the
-operation; `Invalid`: an invalid argument (a path longer than 4095 bytes or containing a zero byte, a name buffer
-that is too small); `Unsupported`: the file system does not support the operation; `Other`: any other failure.
-
-### Types
-
-| Type | Description |
-|---|---|
-| `@copy pub struct OpenFlags(pub u1 read, pub u1 write, pub u1 create, pub u1 create_new, pub u1 truncate, pub u1 append, pub Permissions permissions)` | How `open` opens a file. `read` and `write` select the access (neither: reading); `create` creates a missing file, `create_new` requires that it does not exist yet, `truncate` empties it, `append` makes every write go to its end. A created file gets `permissions` minus the umask (*since 0.0.9*; a `Permissions` instead of the bits `u32 mode` since Q99c). |
-| `@copy @impl(Fmt, Eq) pub struct Permissions` | Who may read, write and execute a file. On POSIX the permission bits of the mode: `Permissions::from_mode(0o644)` and `p.mode()` convert (bits above `0o7777` are ignored); a port for another system maps them onto its own (`readonly` onto a read-only attribute). Methods: `readonly()`, `set_readonly(u1)` (`false` makes it writable by the owner), `readable(Who)`, `writable(Who)`, `executable(Who)` and their setters `set_readable(Who, u1)`, `set_writable(Who, u1)`, `set_executable(Who, u1)`. *Since 0.0.9.* |
-| `@copy @impl(Eq) pub enum Who(Owner, Group, Others)` | The classes of users that permissions apply to. *Since 0.0.9.* |
-| `@copy pub enum Seek(Start(u64 offset), Current(i64 offset), End(i64 offset))` | A position for `File::seek`: an offset from the start, from the current position or from the end. |
-| `@copy @impl(Eq) pub enum FileKind(File, Dir, Symlink, Other)` | What a path names: a regular file, a directory, a symbolic link (only where links are not followed), anything else (a device, a pipe, a socket). |
-| `@copy @impl(Fmt) pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)` | The size in bytes, the kind, the permissions (*since 0.0.9*; `permissions.mode()` gives the POSIX bits, e.g. `0o644`) and the time of the last modification (seconds and nanoseconds since 1970-01-01 UTC). |
-| `pub struct File` | An open file or pipe end. Affine (*since 0.0.16*; linear before): it is closed where it is destroyed, ignoring a failure to close; `f->try_close()` closes it earlier and returns that failure (`f->close()` of `std.fs` panics on it). |
-| `pub struct Dir` | An open directory, read entry by entry with `next`. Affine (*since 0.0.16*; linear before): it is closed where it is destroyed, ignoring a failure to close; `d->try_close()` closes it earlier and returns that failure. |
-| `@copy pub struct DirEntry(pub usize name_len, pub ?FileKind kind)` | An entry of a directory: the length of its name, which `next` wrote into the caller's buffer, and its kind as the listing reports it (`d_type`; a link is not followed), or `none` where the file system does not report kinds in listings (`DT_UNKNOWN`): `symlink_metadata` tells it then (*optional since 0.0.9*). |
-| `pub struct DirHandle` | An open directory by which its entries are listed, opened and removed relative to it, never through a symbolic link (`openat`, `unlinkat`). Names given to it are single entries (not empty, not `.` or `..`, without `/`; `Invalid` otherwise), so it never reaches outside its directory, whatever another process does to the paths meanwhile. Affine like `Dir` (*since 0.0.16*): closed where it is destroyed, or earlier by `h->try_close()`. *Since 0.0.9.* |
-
-### Functions
-
-Every function can fail with `FsErr`. Paths are byte strings passed to the system unchanged. Files are opened with
-`O_CLOEXEC`; new files get the permissions of `OpenFlags` minus the process's umask.
-
-| Function | Description |
-|---|---|
-| `pub File open([]char path, OpenFlags flags) !FsErr` | Opens the file `path` as `flags` say. The caller owns the file, which is closed when it goes out of scope. |
-| `pub unsafe File from_fd(i32 fd)` | `File::from_fd(fd)`: the file with the open file descriptor `fd`, which it owns from now on (it closes it). Unsafe: nothing else may use or close the descriptor afterwards. |
-| `pub usize mut.read([]mut u8 buf) !FsErr` | Reads into `buf` from the current position. Returns the number of bytes read, 0 at the end of the file; it may be fewer than `buf.len` before the end. |
-| `pub usize mut.read([]mut char buf) !FsErr` | The same for text. |
-| `pub usize mut.write([]u8 bytes) !FsErr` | Writes `bytes`. Returns the number of bytes written, which may be smaller than `bytes.len`. |
-| `pub usize mut.write([]char text) !FsErr` | The same for text. |
-| `pub usize .read_at([]mut u8 buf, u64 offset) !FsErr` | Reads into `buf` from the byte `offset` without moving the position (`pread`); 0 at or after the end. *Since 0.0.9.* |
-| `pub usize .read_at([]mut char buf, u64 offset) !FsErr` | The same for text. |
-| `pub usize mut.write_at([]u8 bytes, u64 offset) !FsErr` | Writes `bytes` at the byte `offset` without moving the position (`pwrite`); possibly fewer than given. In append mode, Linux writes at the end instead. *Since 0.0.9.* |
-| `pub usize mut.write_at([]char text, u64 offset) !FsErr` | The same for text. |
-| `pub u64 mut.seek(Seek to) !FsErr` | Moves the position for the next read or write. Returns the new position from the start. |
-| `pub u64 .position() !FsErr` | The position for the next read or write, from the start. *Since 0.0.9.* |
-| `pub u0 mut.set_len(u64 len) !FsErr` | Truncates the file to `len` bytes or extends it with zeros (`ftruncate`); the position does not change. *Since 0.0.9.* |
-| `pub u0 mut.sync() !FsErr` | Writes the file's data and metadata through to the storage device and waits until it is there (`fsync`; on macOS `F_FULLFSYNC`, which also empties the drive's cache, falling back to `fsync` where the file system does not support it). |
-| `pub u0 mut.sync_data() !FsErr` | Like `sync`, but the metadata only as far as needed to read the data back (`fdatasync`; macOS: as `sync`). *Since 0.0.9.* |
-| `pub Metadata .metadata() !FsErr` | The metadata of the open file (`fstat`). *Since 0.0.9.* |
-| `pub u0 mut.set_permissions(Permissions p) !FsErr` | Sets the permissions of the open file (`fchmod`). *Since 0.0.9.* |
-| `pub usize mut.copy_range_to(&mut File to, usize max) !FsErr` | Copies at most `max` bytes from the position of this file to that of `to` inside the system and moves both positions (`copy_file_range` on Linux); returns the bytes copied, 0 at the end (and for files of `/proc`, whose size the system reports as 0: finish through a buffer after a 0). `Unsupported` where the system cannot copy these files this way: every system but Linux, special files, a destination in append mode, different file systems before Linux 5.19; copy through a buffer then. *Since 0.0.9.* |
-| `pub File .try_clone() !FsErr` | A second handle to the same open file (`fcntl` with `F_DUPFD_CLOEXEC`), which the caller owns and which is closed on its own: both share the position and the open flags. *Since 0.0.9.* |
-| `pub u0 try_close(Self f) !FsErr` | `f->try_close()`: closes the file (named `close` before 0.0.9; `std.fs` adds a `close` that panics on a failure). The handle is released also when closing fails; an error then means that written data may be lost. |
-| `@implicit pub u0 drop(Self self)` | Closes the file and ignores a failure (`close`): runs wherever a file is destroyed (*since 0.0.16*; before, an error-path destructor that `f->drop()` called). |
-| `pub u8 wait_readable(&File a, &File b) !FsErr` | Waits until `a` or `b` can be read without blocking (data, the end of the file, or an error to report): bit 0 of the result for `a`, bit 1 for `b`. For reading two pipes without one of them filling up while the reader waits on the other. |
-| `pub Metadata metadata([]char path) !FsErr` | The metadata of `path`, following symbolic links. |
-| `pub Metadata symlink_metadata([]char path) !FsErr` | The metadata of `path` itself, also if it is a symbolic link. |
-| `pub u0 set_permissions([]char path, Permissions p) !FsErr` | Sets the permissions of `path`, following symbolic links (`chmod`). *Since 0.0.9.* |
-| `pub usize real_path([]char path, []mut char buf) !FsErr` | Writes the absolute form of `path` without symbolic links, `.` and `..` to the start of `buf` and returns its length (`realpath`; `Invalid` if it does not fit, 4096 bytes always suffice). *Since 0.0.9.* |
-| `pub u0 symlink([]char target, []char link) !FsErr` | Creates the symbolic link `link` pointing to `target`, stored as given. *Since 0.0.9.* |
-| `pub u0 hard_link([]char target, []char link) !FsErr` | Creates the hard link `link` to the file `target` (`linkat` without following a symbolic link `target`, on every system). *Since 0.0.9.* |
-| `pub usize read_link([]char path, []mut char buf) !FsErr` | Writes the target of the symbolic link `path` to the start of `buf` and returns its length (`Invalid` for no link or a target that does not fit). *Since 0.0.9.* |
-| `pub u0 remove_file([]char path) !FsErr` | Removes the file `path` (not a directory). |
-| `pub u0 remove_dir([]char path) !FsErr` | Removes the empty directory `path`. |
-| `pub u0 rename([]char from, []char to) !FsErr` | Renames `from` to `to`, replacing a file `to` if it exists. |
-| `pub u0 create_dir([]char path) !FsErr` | Creates the directory `path`; its parent must exist. |
-| `pub Dir open_dir([]char path) !FsErr` | Opens the directory `path` for reading its entries. |
-| `pub ?DirEntry mut.next([]mut char name) !FsErr` | The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name` (`Invalid` if it does not fit; 256 bytes always suffice). |
-| `pub u0 try_close(Self d) !FsErr` | `d->try_close()`: closes the directory; the handle is released also when closing fails. |
-| `@implicit pub u0 drop(Self self)` | Closes the directory and ignores a failure: runs wherever a `Dir` is destroyed (*since 0.0.16*; before, an error-path destructor). |
-| `pub DirHandle open_dir_handle([]char path) !FsErr` | Opens the directory `path` as a handle, not through a symbolic link at its last component (`O_DIRECTORY \| O_NOFOLLOW`): `NotDir` for a link or a non-directory. *Since 0.0.9.* |
-| `pub DirHandle .open_subdir([]char name) !FsErr` | Opens the subdirectory `name` as a handle, not following a link (`openat`): `NotDir` if it is no directory, also for a link to one. *Since 0.0.9.* |
-| `pub Dir .entries() !FsErr` | A stream over the entries from the first one (`fdopendir` on a duplicate of the descriptor, so the handle stays usable). *Since 0.0.9.* |
-| `pub u0 mut.remove_file([]char name) !FsErr` | Removes the entry `name` that is no directory: a file, or a link itself, never its target (`unlinkat`); `IsDir` for a directory. *Since 0.0.9.* |
-| `pub u0 mut.remove_dir([]char name) !FsErr` | Removes the empty subdirectory `name` (`unlinkat` with `AT_REMOVEDIR`); `NotDir` for a link. *Since 0.0.9.* |
-| `pub u0 try_close(Self h) !FsErr` | `h->try_close()`: closes the handle; it is released also when closing fails. *Since 0.0.9.* |
-| `@implicit pub u0 drop(Self self)` | Closes the handle and ignores a failure: runs wherever a `DirHandle` is destroyed (*since 0.0.16*; before, an error-path destructor). |
-
-## sal.env
-
-```oof
-@copy
-pub enum EnvErr( NotFound, Denied, Invalid, Other )
-```
-
-`EnvErr`: why the current directory cannot be determined. `NotFound`: it was removed; `Denied`: a directory on
-its path cannot be read; `Invalid`: the request is invalid on this system; `Other`: any other failure.
-
-| Function | Description |
-|---|---|
-| `pub usize arg_count()` | The number of command-line arguments, including the program name. |
-| `pub ?[char] arg(usize i)` | A copy of the command-line argument `i` (0: the program name as it was started), or `none` if there are fewer arguments. |
-| `pub ?[char] var([]char name)` | A copy of the value of the environment variable `name`, or `none` if it is not set (or `name` is no valid name). |
-| `@nopanic pub [char] current_dir() !EnvErr \| HeapErr` | The current working directory; `HeapErr::OutOfMemory` (of `sal.heap`) if no memory is left for it (*since 0.0.12, preview*). |
-
-The arguments cost nothing in programs that do not use them: the posix port's `sal.env` receives them through an
-*entry hook*, which the compiler emits (with a C `main(int argc, char **argv)`) only in programs that use the
-module.
-
-## sal.time
-
-```oof
-@copy
-pub enum TimeErr( Interrupted, Other )
-```
-
-`TimeErr`: why sleeping ended early. `Interrupted`: a signal ended the sleep; `Other`: any other failure.
-
-| Function | Description |
-|---|---|
-| `@nowait @nopanic @noalloc pub i64 monotonic_ns()` | Nanoseconds of the monotonic clock: it never goes backwards and is not changed by setting the system time; its starting point is unspecified (usually the boot of the system). |
-| `@nowait @nopanic @noalloc pub i64 wall_ns()` | Nanoseconds since 1970-01-01 00:00 UTC by the system's wall clock (which may jump when the time is set). |
-| `@nopanic @noalloc pub u0 sleep_ns(u64 ns) !TimeErr` | Sleeps for `ns` nanoseconds; `Interrupted` if a signal ended the sleep early. |
-
-## sal.random
-
-```oof
-@copy
-pub enum RandomErr( Unsupported, Other )
-```
-
-`RandomErr`: why no random bytes could be obtained. `Unsupported`: the system has no source of randomness;
-`Other`: any other failure.
-
-| Function | Description |
-|---|---|
-| `pub u0 fill([]mut u8 buf) !RandomErr` | Fills `buf` with random bytes of the operating system (`getentropy` on POSIX), suitable for keys and seeds. |
-
-## sal.heap
-
-The heap of the port; on POSIX the C library's `malloc`. All functions are unsafe: the caller must not use a block
-after giving it back (see [Unsafe code and FFI](../../language-reference/book/unsafe.html)). The heap is typed
-(*since 0.0.9*): a block holds `count` values of an element type `T`, is aligned for `T` and is an owning raw pointer
-`#own T`, which is linear: the compiler makes sure every block is given back exactly once, handed on or deliberately
-leaked with `ignore(p)`, and a forgotten block is an error whose hint names `unsafe heap::dealloc(p)` (see
-[Owning raw pointers](../../language-reference/book/types/indirection.html#owning-raw-pointers)). Sizes are element
-counts; a count whose size in bytes, `count * sizeof(T)`, does not fit into a `usize` fails like a block for which no
-memory is left, never with a smaller block. A block for no bytes (`count` 0, or a zero-sized `T` like `u0`) is a real
-block too and is given back the same way.
-
-`HeapErr`: why the heap could not hand out a block. `OutOfMemory`: no memory is left, or `count * sizeof(T)` does
-not fit into a `usize`.
-
-| Function | Description |
-|---|---|
-| `pub unsafe #own T alloc[T](usize count) !HeapErr` | A new uninitialized block for `count` values of type `T`. |
-| `pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr` | Resizes the block `p` in place to `count` values, keeping its contents up to the smaller size; the block may move, `p` then owns the moved one. On an error `p` is unchanged and still owns the old block. |
-| `pub unsafe u0 dealloc[T](#own T p)` | Gives the block `p` back and consumes it. |
-
-`realloc` takes a link to the owning pointer, so it resizes a block that lives in a field through `&mut this.buf`
-without moving it out of the value. (Until the heap was typed, `alloc(size, align)` returned `?#own u8`,
-`realloc(p, size)` returned the resized block and a flag, and `free` gave a block back; calls written that way are
-errors that say how to write them now.)
-
-```oof
-use std.io
-use sal.heap
-
-u8 main() {
-    mut #own u32 p = unsafe heap::alloc[u32](16)!!
-    unsafe { *p = 7 }
-    unsafe heap::realloc(&mut p, 1024) catch e {       // `p` is unchanged on an error
-        io::println(f"not resized: {e}")
-    }
-    io::println(f"{unsafe *p}")
-    unsafe heap::dealloc(p)
-    0
-}
-```
-
-```text
-7
-```
-
-## sal.process
-
-```oof
-@copy
-pub enum ProcessErr( NotFound, Denied, Interrupted, Invalid, TooMany, Other )
-```
-
-`ProcessErr`: why starting or waiting for a program failed. `NotFound`: no such program; `Denied`: not
-executable, or permission denied; `Interrupted`: a signal interrupted the operation; `Invalid`: an invalid
-argument; `TooMany`: too many processes or open files; `Other`: any other failure.
-
-| Item | Description |
-|---|---|
-| `@nowait @nopanic @noalloc pub u32 pid()` | The id of the process. |
-| `pub never exit(u8 code)` | Ends the process with the exit status `code`, like `sal.rt::exit`. |
-| `@copy @impl(Fmt, Eq) pub enum ExitStatus(Exited(u8 code), Signaled(u8 signal))` | How a process ended: with an exit status, or killed by a signal. |
-| `pub u1 .success()` | Whether the process exited with status 0. |
-| `@linear pub struct Child` | A started process. Linear: it must be waited for with `c->wait()`. |
-| `@linear pub struct Spawned(pub Child child, pub ?fs::File stdin, pub ?fs::File stdout, pub ?fs::File stderr)` | A started process and the parent's ends of the pipes connected to its standard streams (`none` for an inherited stream). Take it apart with `child, stdin, stdout, stderr := s`. |
-| `@copy pub struct Pipes(pub u1 stdin, pub u1 stdout, pub u1 stderr)` | Which standard streams of a new process are connected to pipes. |
-| `pub Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr` | Starts the program `argv[0]` (searched in `PATH` unless it contains a `/`) with the `argc` arguments in `argv`, each followed by a zero byte (`"ls\0-l\0"`); `argv[0]` is also the program's name for itself. Uses `posix_spawnp` on POSIX. |
-| `pub u32 .pid()` | The id of the child process. |
-| `pub ExitStatus wait(Self c) !ProcessErr` | `c->wait()`: waits for the process to end (also across interruptions by signals) and releases it. |
-
-## sal.thread and sal.sync
-
-Starting and joining threads is the job of the runtime (`context` blocks); `sal.thread` and `sal.sync` provide what
-it builds on. `sal.sync` is a futex-like waiting primitive on raw pointers, and therefore unsafe: on Linux a futex,
-on macOS `os_sync_wait_on_address` (macOS 14.4 and later) or `__ulock_wait`.
-
-| Function | Description |
-|---|---|
-| `@nopanic @noalloc pub u0 yield_now()` | `sal.thread`: gives the processor to another thread that is ready to run, if there is one. |
-| `@nopanic @noalloc pub unsafe u0 wait(#mut u32 addr, u32 expected, u64 timeout_ns)` | `sal.sync`: blocks while `*addr == expected`, until a `wake_one` or `wake_all` on `addr`, at most `timeout_ns` nanoseconds (0: no limit), or spuriously; the caller checks its condition again after every return. |
-| `@nowait @nopanic @noalloc pub unsafe u0 wake_one(#mut u32 addr)` | Wakes one thread waiting on `addr`. |
-| `@nowait @nopanic @noalloc pub unsafe u0 wake_all(#mut u32 addr)` | Wakes all threads waiting on `addr`. |
-
-## sal.net
-
-*Preview (not in a released version yet).* Sockets with one handle type for every kind of socket, roughly one
-system call per function; [`std.net`](net.md) builds the typed sockets and the address types on it.
-
-```text
-@copy
-enum NetErr( Refused, Reset, Aborted, TimedOut, AddrInUse, AddrNotAvailable, Unreachable, NotConnected,
-                BrokenPipe, WouldBlock, Interrupted, NotFound, Denied, TooMany, Invalid, Unsupported, Other )
-@copy enum Domain(V4, V6, Unix)
-@copy enum Kind(Stream, Datagram)
-@copy struct SockAddr(u8 family, u64 hi, u64 lo, u16 port, u32 flowinfo, u32 scope_id)
-@copy enum Shutdown(Read, Write, Both)
-@copy enum Opt(NoDelay, KeepAlive, ReuseAddr, Broadcast, NonBlocking, ReadTimeout, WriteTimeout, Ttl, V6Only,
-               MulticastLoop, MulticastTtl, RecvBuffer, SendBuffer)
-struct Socket(..)                   // affine: closed where it is destroyed (since 0.0.16)
-struct Lookup(..)                   // affine: released where it is destroyed (since 0.0.16)
-```
-
-| Function | |
-|---|---|
-| `Socket open(Domain, Kind, u1 nonblocking)` | a new socket: close-on-exec, and without SIGPIPE (see below) |
-| `s.bind(SockAddr)`, `s.bind_unix([]char path)`, `s.listen(u32 backlog)` | |
-| `(Socket, SockAddr) s.accept()` | the new socket is blocking on every system |
-| `u1 s.connect(SockAddr, i64 timeout_ns)` | `timeout_ns >= 0`: waits at most that long (`TimedOut`); negative: as the socket's mode says, `false` while a non-blocking connect is in progress |
-| `s.connect_unix([]char path)` | |
-| `usize s.recv([]mut u8 / []mut char, u1 peek)`, `usize s.send([]u8 / []char)` | 0 at the end of a stream |
-| `(usize, SockAddr) s.recv_from([]mut u8, u1 peek)`, `usize s.send_to([]u8, SockAddr)` | datagrams |
-| `s.shutdown(Shutdown)`, `SockAddr s.local_addr()`, `s.peer_addr()` | |
-| `s.set_option(Opt, i64)`, `i64 s.option(Opt)` | switches 0/1, timeouts in nanoseconds (0: none), counts |
-| `?NetErr s.take_error()` | the pending error (`SO_ERROR`), cleared |
-| `s.membership(u1 join, SockAddr group, SockAddr iface)` | multicast groups (IPv6: the interface index in `iface.scope_id`) |
-| `i32 s.fd()`, `i32 s->into_fd()`, `unsafe Socket from_fd(i32)` | raw descriptors |
-| `s->try_close()` | consumes the handle (released also on failure); a socket that is destroyed is closed by its implicit destructor, ignoring a failure |
-| `usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns)` | readiness of several descriptors (`READABLE`, `WRITABLE`; `HANGUP`, `ERROR` in `ready`) |
-| `Lookup resolve([]char host, u16 port, Kind)`, `?SockAddr l.next()`, `l->close()` | name resolution (`getaddrinfo`), read address by address; the list is released by `close` or where the lookup is destroyed |
-
-`SockAddr` is the port-independent form of an address: `family` 4 or 6 (0: none, as for the peer of a Unix socket),
-the IP address in `hi` and `lo` (IPv4 in the low 32 bits of `lo`). The functions that cannot wait (`open`, `bind`,
-`listen`, `shutdown`, the addresses and options, `try_close`) are `@nowait @nopanic @noalloc`; `accept`, `connect`, the
-transfers, `poll` and `resolve` may wait.
-
-The port maps the differences between Linux and macOS in a C helper (`sal_posix_net.c`, compiled only into programs
-that use sockets): socket addresses (BSD systems have a length byte `sin_len`), `SOCK_CLOEXEC`/`SOCK_NONBLOCK` and
-`accept4` where they exist and `fcntl` otherwise, and SIGPIPE: a write to a connection whose peer has closed fails
-with `BrokenPipe` and never kills the process (`MSG_NOSIGNAL` on Linux, the socket option `SO_NOSIGPIPE` on macOS).
-A read or write timeout on a blocking socket is reported as `TimedOut`, `WouldBlock` only for non-blocking sockets.
-
-## Example
+The functions through which the library reaches the operating system. Each one does roughly what one call of the system
+does: it does not buffer, retry or format anything. Programs normally use the modules of `std` that are built on it,
+such as [`std.io`](io.md), [`std.fs`](fs.md) and [`std.net`](net.md). Use `sal` directly for low-level code, or if you
+need exactly one call of the system.
 
 ```oof
 use std.io
@@ -369,21 +11,1584 @@ use sal.console
 use sal.time
 
 u8 main() {
-    n := console::write_out("written by sal.console\n") catch { 0 }
-    console::flush() catch {}
-    t0 := time::monotonic_ns()
+    discard console::write_out("written by sal.console\n") catch { 0 }
+    start := time::monotonic_ns()
     time::sleep_ns(1_000_000) catch {}
-    io::println(f"{n} bytes, slept: {time::monotonic_ns() - t0 >= 1_000_000}")
+    io::println(time::monotonic_ns() - start >= 1_000_000)
     0
 }
 ```
 
 ```text
 written by sal.console
-23 bytes, slept: true
+true
 ```
 
-## Planned
+## Common rules
 
-The modules `sal.shm` (shared memory) and `sal.vmem` (reserving and protecting pages), more of
-`sal.thread`, and the ports `none` (bare metal), `wasi` and `windows`.
+- Every module has an enum for its errors, such as `FsErr`. The errors of the system are translated to its variants;
+  those without a counterpart become `Other`. `std` re-exports these types, so an error looks the same everywhere.
+- Functions with a buffer exist for text (`[]char`) and for bytes (`[]u8`).
+- Files, directories and sockets are closed when they go out of scope; an error is ignored then. `try_close` returns it. A
+  started program is a [linear type](../../language-reference/book/ownership/lifecycle.html) and must be waited for.
+- Functions that can only be used correctly if the caller keeps certain rules are
+  [`unsafe`](../../language-reference/book/unsafe.html).
+
+## Ports
+
+The interface described here is the same on every system. What is behind it is called a *port*. There is one port, `posix`,
+for Linux and macOS; it uses the C library. The compiler selects it by itself, and checks that it offers exactly this
+interface.
+
+## sal.console
+
+Standard input, standard output, standard error and the terminal. Programs use [`std.io`](io.md) and
+[`std.term`](term.md).
+
+### `ConsoleErr` {#console-ConsoleErr}
+
+```oof,item
+@copy
+pub enum ConsoleErr(
+    /// The other end of the stream is closed (a pipe whose reader has exited).
+    BrokenPipe,
+    /// A signal interrupted the operation before anything was transferred.
+    Interrupted,
+    /// The device or file behind the stream is full.
+    NoSpace,
+    /// The stream is not open or does not allow the operation.
+    Invalid,
+    /// Standard input or output is not a terminal, so terminal control (raw mode, the size) is not available.
+    NotTerminal,
+    /// The terminal is already in raw mode.
+    Busy,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why console input or output failed. `std.io` re-exports it as `io::ConsoleErr`.
+
+### `write_out` {#console-write_out}
+
+```oof,item
+pub usize write_out([]u8 bytes) !ConsoleErr
+pub usize write_out([]char text) !ConsoleErr
+```
+
+Writes `bytes` to standard output (buffered, see `flush`). Returns the number of bytes written, which may be smaller
+than `bytes.len`: call it again with the rest. The slice is only read during the call.
+
+### `write_err` {#console-write_err}
+
+```oof,item
+pub usize write_err([]u8 bytes) !ConsoleErr
+pub usize write_err([]char text) !ConsoleErr
+```
+
+Writes `bytes` to standard error (unbuffered). Returns the number of bytes written, which may be smaller than
+`bytes.len`.
+
+### `flush` {#console-flush}
+
+```oof,item
+pub u0 flush() !ConsoleErr
+```
+
+Writes the buffered standard output. Standard output is also flushed when the program ends normally (not after a
+panic) and before every `read`.
+
+### `print_result` {#console-print_result}
+
+```oof,item
+@nopanic pub u0 print_result() !ConsoleErr
+```
+
+The first write error of the `try_` prints of this thread (`io::try_println` and its friends) since the last call,
+which forgets it. The compiler ends every `try_` print with it.
+
+### `read` {#console-read}
+
+```oof,item
+pub usize read([]mut u8 buf) !ConsoleErr
+pub usize read([]mut char buf) !ConsoleErr
+```
+
+Reads from standard input into the start of `buf`, after flushing standard output. Returns the number of bytes read
+(at most `buf.len`), 0 at the end of the input; it may return fewer bytes than are available.
+
+### `is_terminal` {#console-is_terminal}
+
+```oof,item
+pub u1 is_terminal()
+```
+
+Whether standard input and standard output are both terminals.
+
+### `size` {#console-size}
+
+```oof,item
+pub (u16, u16) size() !ConsoleErr
+```
+
+The size of the terminal in columns and rows: `NotTerminal` if standard output and input are no terminals.
+
+### `enter_raw` {#console-enter_raw}
+
+```oof,item
+pub u0 enter_raw([]char leave) !ConsoleErr
+```
+
+Switches the terminal to raw mode: input byte by byte without echo and line editing, keys like Ctrl-C as bytes,
+output without processing. `leave` (at most `LEAVE_CAP` bytes, else `Invalid`) is written to standard output when
+raw mode ends, before the saved mode is restored: the escape sequence that undoes what the program set up, such as
+an alternate screen. `NotTerminal` without a terminal, `Busy` if raw mode is already on.
+
+### `leave_raw` {#console-leave_raw}
+
+```oof,item
+pub u0 leave_raw()
+```
+
+Writes the buffered output and the `leave` bytes of `enter_raw` and restores the mode saved by it; nothing if raw
+mode is off.
+
+### `LEAVE_CAP` {#console-LEAVE_CAP}
+
+```oof,item
+pub usize LEAVE_CAP = 256
+```
+
+The largest number of `leave` bytes `enter_raw` accepts.
+
+### `wait_input` {#console-wait_input}
+
+```oof,item
+pub u1 wait_input(i64 timeout_ns) !ConsoleErr
+```
+
+Waits until standard input has bytes to read (or is at its end), at most `timeout_ns` nanoseconds (negative: no
+limit), after flushing standard output. False after the timeout, and when a signal interrupted the wait, such as a
+change of the terminal's size in raw mode (see `take_resized`).
+
+### `take_resized` {#console-take_resized}
+
+```oof,item
+pub u1 take_resized()
+```
+
+Whether the size of the terminal changed since the last call, while raw mode was on; resets the flag.
+
+## sal.env
+
+The environment of the program. Programs use [`std.env`](env.md).
+
+### `EnvErr` {#env-EnvErr}
+
+```oof,item
+@copy
+pub enum EnvErr(
+    /// The current directory no longer exists.
+    NotFound,
+    /// A directory on the path to the current directory cannot be read.
+    Denied,
+    /// The request is invalid on this system.
+    Invalid,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why the current directory cannot be determined. `std.env` re-exports it as `env::EnvErr`.
+
+### `arg_count` {#env-arg_count}
+
+```oof,item
+pub usize arg_count()
+```
+
+The number of command-line arguments, including the program name (so at least 1 on POSIX).
+
+### `arg` {#env-arg}
+
+```oof,item
+pub ?[char] arg(usize i)
+```
+
+A copy of the command-line argument `i` (0: the program name as it was started), or `none` if there are fewer
+arguments. The caller owns the returned text.
+
+### `var` {#env-var}
+
+```oof,item
+pub ?[char] var([]char name)
+```
+
+A copy of the value of the environment variable `name`, or `none` if it is not set (or `name` is not a valid name,
+for example because it contains `=` or a zero byte).
+
+### `current_dir` {#env-current_dir}
+
+```oof,item
+@nopanic pub [char] current_dir() !EnvErr | HeapErr
+```
+
+The absolute path of the current working directory, as a new string.
+
+Errors: `NotFound` if the directory was removed, `Denied` if a directory on its path cannot be read, `Other`
+otherwise; `HeapErr::OutOfMemory` if no memory is left for the path.
+
+## sal.fs
+
+Files and directories. Programs use [`std.fs`](fs.md). Paths are plain texts here and are passed to the system unchanged.
+
+### `FsErr` {#fs-FsErr}
+
+```oof,item
+@copy
+pub enum FsErr(
+    /// The path, or a directory on it, does not exist.
+    NotFound,
+    /// Permission denied, or the file system is read-only.
+    Denied,
+    /// The path exists already (`create_new`, `create_dir`).
+    Exists,
+    /// The path names a directory where a file is needed.
+    IsDir,
+    /// A component of the path is not a directory, or the path is not one where a directory is needed.
+    NotDir,
+    /// The directory to remove is not empty.
+    NotEmpty,
+    /// The device is full, or the quota is exhausted.
+    NoSpace,
+    /// The file or directory is in use by the system.
+    Busy,
+    /// Too many files are open in the process or the system.
+    TooMany,
+    /// A signal interrupted the operation.
+    Interrupted,
+    /// An invalid argument: a path longer than 4095 bytes or containing a zero byte, a closed handle, a name buffer
+    /// that is too small.
+    Invalid,
+    /// The file system or the system does not support the operation.
+    Unsupported,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why a file system operation failed. `std.fs` and `std.process` re-export it.
+
+### `OpenFlags` {#fs-OpenFlags}
+
+```oof,item
+@copy
+pub struct OpenFlags(
+    /// Open for reading.
+    pub u1 read,
+    /// Open for writing.
+    pub u1 write,
+    /// Create the file if it is missing.
+    pub u1 create,
+    /// Create the file, `Exists` if it exists already; checking and creating are one step.
+    pub u1 create_new,
+    /// Empty an existing file.
+    pub u1 truncate,
+    /// Open for writing, every write going to the end.
+    pub u1 append,
+    /// The permissions of a file that `open` creates (usually `0o666`), minus those of the process's umask.
+    pub Permissions permissions,
+)
+```
+
+How `open` opens a file. `File::open`, `File::create` and `File::append` of `std.fs` choose the usual
+combinations, `std.fs::OpenOptions` any other.
+
+### `Permissions` {#fs-Permissions}
+
+```oof,item
+@copy @impl(Fmt, Eq)
+pub struct Permissions
+```
+
+The permissions of a file: which classes of users (`Who`) may read, write and execute it. Every port maps them
+onto its system; on POSIX systems they are the permission bits of the file mode (`0o644`: the owner may read and
+write, everyone else may read), which `from_mode` and `mode` convert from and to. A copy: the setters change only
+the value, `set_permissions` of a file or path applies it.
+
+### `Who` {#fs-Who}
+
+```oof,item
+@copy @impl(Eq)
+pub enum Who(
+    /// The owner of the file.
+    Owner,
+    /// The members of the file's group.
+    Group,
+    /// Everyone else.
+    Others,
+)
+```
+
+A class of users that permissions apply to.
+
+### `Permissions::from_mode` {#fs-Permissions-from_mode}
+
+```oof,item
+pub Permissions from_mode(u32 mode)
+```
+
+The permissions with the POSIX permission bits `mode` (e.g. `0o644`; bits above `0o7777` are ignored).
+
+### `Permissions::mode` {#fs-Permissions-mode}
+
+```oof,item
+pub u32 .mode()
+```
+
+The POSIX permission bits (e.g. `0o644`).
+
+### `Permissions::readonly` {#fs-Permissions-readonly}
+
+```oof,item
+pub u1 .readonly()
+```
+
+Whether nobody may write the file.
+
+### `Permissions::set_readonly` {#fs-Permissions-set_readonly}
+
+```oof,item
+pub u0 mut.set_readonly(u1 readonly)
+```
+
+Makes the file writable by nobody (`true`) or by its owner (`false`; the others' write permissions stay as
+they are).
+
+### `Permissions::readable` {#fs-Permissions-readable}
+
+```oof,item
+pub u1 .readable(Who who)
+```
+
+Whether `who` may read the file.
+
+### `Permissions::writable` {#fs-Permissions-writable}
+
+```oof,item
+pub u1 .writable(Who who)
+```
+
+Whether `who` may write the file.
+
+### `Permissions::executable` {#fs-Permissions-executable}
+
+```oof,item
+pub u1 .executable(Who who)
+```
+
+Whether `who` may execute the file (or, for a directory, enter it).
+
+### `Permissions::set_readable` {#fs-Permissions-set_readable}
+
+```oof,item
+pub u0 mut.set_readable(Who who, u1 on)
+```
+
+Allows (`true`) or forbids (`false`) `who` to read the file.
+
+### `Permissions::set_writable` {#fs-Permissions-set_writable}
+
+```oof,item
+pub u0 mut.set_writable(Who who, u1 on)
+```
+
+Allows (`true`) or forbids (`false`) `who` to write the file.
+
+### `Permissions::set_executable` {#fs-Permissions-set_executable}
+
+```oof,item
+pub u0 mut.set_executable(Who who, u1 on)
+```
+
+Allows (`true`) or forbids (`false`) `who` to execute the file (or, for a directory, to enter it).
+
+### `Seek` {#fs-Seek}
+
+```oof,item
+@copy
+pub enum Seek(
+    /// `offset` bytes from the start of the file.
+    Start(u64 offset),
+    /// `offset` bytes from the current position (negative: backwards).
+    Current(i64 offset),
+    /// `offset` bytes from the end of the file (negative: before the end).
+    End(i64 offset),
+)
+```
+
+A position for `File::seek`: an offset from the start, from the current position or from the end.
+
+### `FileKind` {#fs-FileKind}
+
+```oof,item
+@copy @impl(Eq)
+pub enum FileKind(
+    /// A regular file.
+    File,
+    /// A directory.
+    Dir,
+    /// A symbolic link (only reported where links are not followed: `symlink_metadata`, directory entries).
+    Symlink,
+    /// Anything else: a device, a pipe, a socket.
+    Other,
+)
+```
+
+What a path names. `std.fs` re-exports it as `fs::Kind`.
+
+### `Metadata` {#fs-Metadata}
+
+```oof,item
+@copy @impl(Fmt)
+pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)
+```
+
+The metadata of a file: its size in bytes, its kind, its permissions (`permissions.mode()` gives the POSIX bits,
+e.g. `0o644`) and the time of its last modification (`modified_s` seconds and `modified_ns` nanoseconds since
+1970-01-01 00:00 UTC). A copy: it does not change when the file does.
+
+### `File` {#fs-File}
+
+```oof,item
+pub struct File
+```
+
+An open file, or one end of a pipe. Affine: a file is closed when it goes out of scope, ignoring a failure to close;
+`f->try_close()` closes it earlier and returns that failure (`f->close()` of `std.fs` panics on it), which matters
+for a written file: data may be lost. Only one handle owns the descriptor, so a `File` cannot be copied.
+
+### `open` {#fs-open}
+
+```oof,item
+pub File open([]char path, OpenFlags flags) !FsErr
+```
+
+Opens the file `path` as `flags` say. The path is a byte string passed to the system unchanged. The caller owns the
+returned file, which is closed when it goes out of scope.
+
+Errors: `NotFound`, `Denied`, `Exists` (with `create_new`), `IsDir` (a directory opened for writing), `NotDir`,
+`TooMany`, `NoSpace`, `Invalid` (path too long or containing a zero byte), `Other`.
+
+### `File::from_fd` {#fs-File-from_fd}
+
+```oof,item
+pub unsafe File from_fd(i32 fd)
+```
+
+The file with the open file descriptor `fd`, which it owns from now on (it closes it). Unsafe: nothing else may
+use or close the descriptor afterwards.
+
+### `File::read` {#fs-File-read}
+
+```oof,item
+pub usize mut.read([]mut u8 buf) !FsErr
+pub usize mut.read([]mut char buf) !FsErr
+```
+
+Reads into the start of `buf` from the current position. Returns the number of bytes read, 0 at the end of the
+file; it may be fewer than `buf.len` even before the end.
+
+### `File::write` {#fs-File-write}
+
+```oof,item
+pub usize mut.write([]u8 bytes) !FsErr
+pub usize mut.write([]char text) !FsErr
+```
+
+Writes `bytes` at the current position (at the end in append mode). Returns the number of bytes written, which
+may be smaller than `bytes.len`: `write_all` of `std.io::Write` repeats until everything is written.
+
+### `File::read_at` {#fs-File-read_at}
+
+```oof,item
+pub usize .read_at([]mut u8 buf, u64 offset) !FsErr
+pub usize .read_at([]mut char buf, u64 offset) !FsErr
+```
+
+Reads into the start of `buf` from the byte `offset` of the file, without moving the position for `read` and
+`write`. Returns the number of bytes read, 0 at or after the end of the file; it may be fewer than `buf.len`
+even before the end. Pipes have no offsets (`Other` or `Invalid`); `Invalid` for an offset beyond `i64::MAX`.
+
+### `File::write_at` {#fs-File-write_at}
+
+```oof,item
+pub usize mut.write_at([]u8 bytes, u64 offset) !FsErr
+pub usize mut.write_at([]char text, u64 offset) !FsErr
+```
+
+Writes `bytes` at the byte `offset` of the file, without moving the position for `read` and `write`; a gap
+after the end reads as zeros. Returns the number of bytes written, which may be smaller than `bytes.len`. In
+append mode, Linux writes at the end instead. Pipes have no offsets (`Other` or `Invalid`).
+
+### `File::seek` {#fs-File-seek}
+
+```oof,item
+pub u64 mut.seek(Seek to) !FsErr
+```
+
+Moves the position for the next read or write. Returns the new position, counted from the start. `Invalid` for a
+position before the start; pipes cannot seek (`Other` or `Invalid`).
+
+### `File::position` {#fs-File-position}
+
+```oof,item
+pub u64 .position() !FsErr
+```
+
+The position for the next read or write, counted from the start. Pipes have none (`Other` or `Invalid`).
+
+### `File::set_len` {#fs-File-set_len}
+
+```oof,item
+pub u0 mut.set_len(u64 len) !FsErr
+```
+
+Truncates the file to `len` bytes, or extends it with zeros. The position does not change, also when it lies
+beyond the new end. Errors: `Invalid` (not open for writing, or `len` beyond `i64::MAX`), `NoSpace`, `Other`.
+
+### `File::sync` {#fs-File-sync}
+
+```oof,item
+pub u0 mut.sync() !FsErr
+```
+
+Writes the file's data and metadata through to the storage device and waits until it is there, also out of the
+drive's own cache where the system can ask for that (macOS).
+
+### `File::sync_data` {#fs-File-sync_data}
+
+```oof,item
+pub u0 mut.sync_data() !FsErr
+```
+
+Writes the file's data through to the storage device, like `sync`, but its metadata only as far as needed to
+read the data back (the size, not the modification time). Faster than `sync` where the system distinguishes
+the two (Linux; macOS does not).
+
+### `File::metadata` {#fs-File-metadata}
+
+```oof,item
+pub Metadata .metadata() !FsErr
+```
+
+The size, kind, permissions and modification time of the open file. Errors: `Other`.
+
+### `File::set_permissions` {#fs-File-set_permissions}
+
+```oof,item
+pub u0 mut.set_permissions(Permissions p) !FsErr
+```
+
+Sets the permissions of the open file to `p`. Errors: `Denied` (not the owner), `Other`.
+
+### `File::copy_range_to` {#fs-File-copy_range_to}
+
+```oof,item
+pub usize mut.copy_range_to(&mut File to, usize max) !FsErr
+```
+
+Copies at most `max` bytes from the position of this file to the position of `to` inside the system, without
+passing them through the program, and moves both positions; the file system may share the data between the
+files instead of copying it (reflinks on Btrfs and XFS). Returns the number of bytes copied, 0 at the end of
+this file, but also for files whose size the system does not know (those of `/proc` on Linux): a caller that
+copies a whole file finishes the copy through a buffer after a 0, which then ends at once at a real end.
+`Unsupported` where the system cannot copy between these files this way (every system but Linux; on Linux
+special files, a destination in append mode, different file systems before Linux 5.19): copy through a
+buffer instead, from the positions where this stopped. Errors besides: `NoSpace`, `IsDir`, `Invalid`,
+`Other`.
+
+### `File::try_clone` {#fs-File-try_clone}
+
+```oof,item
+@nopanic pub File .try_clone() !FsErr
+```
+
+A second handle to the same open file, which the caller owns: both share the position, so a
+read or seek through one moves it for the other, and the open flags (append mode). The file stays open until
+both are closed. The new descriptor is not inherited by started programs. Errors: `TooMany`, `Other`.
+
+### `File::try_close` {#fs-File-try_close}
+
+```oof,item
+@nopanic pub u0 try_close(Self f) !FsErr
+```
+
+Closes the file: `f->try_close()`. Consumes the handle, which is released also when closing fails; an error
+then means that written data may be lost. `std.fs` adds `f->close()`, which panics on that rare failure.
+
+### `File::drop` {#fs-File-drop}
+
+```oof,item
+@implicit pub u0 drop(Self self)
+```
+
+Closes the file and ignores a failure: runs by itself wherever a file is destroyed (it goes out of scope, is
+overwritten or given up with `discard f`), also where an error leaves a function. Use `try_close` where the
+result matters: a failed close of a written file means that data may be lost.
+
+### `wait_readable` {#fs-wait_readable}
+
+```oof,item
+pub u8 wait_readable(&File a, &File b) !FsErr
+```
+
+Waits until `a` or `b` can be read without blocking (data is there, the end of the file, or an error to report).
+Returns a bit set: bit 0 for `a`, bit 1 for `b`. For reading two pipes at once without one of them filling up while
+the reader waits on the other; `Interrupted` if a signal ends the wait.
+
+### `metadata` {#fs-metadata}
+
+```oof,item
+pub Metadata metadata([]char path) !FsErr
+```
+
+The metadata of `path`, following symbolic links. Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
+
+### `symlink_metadata` {#fs-symlink_metadata}
+
+```oof,item
+pub Metadata symlink_metadata([]char path) !FsErr
+```
+
+The metadata of `path` itself: for a symbolic link, the link (`kind` is `Symlink`), not its target.
+
+### `set_permissions` {#fs-set_permissions}
+
+```oof,item
+pub u0 set_permissions([]char path, Permissions p) !FsErr
+```
+
+Sets the permissions of `path`, following symbolic links, to `p`. Errors: `NotFound`, `Denied` (not the owner),
+`NotDir`, `Invalid`, `Other`.
+
+### `real_path` {#fs-real_path}
+
+```oof,item
+pub usize real_path([]char path, []mut char buf) !FsErr
+```
+
+Writes the absolute form of `path` without symbolic links, `.` and `..` components to the start of `buf` and
+returns its length; `Invalid` if it does not fit (4096 bytes always suffice). The path must exist. Errors:
+`NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
+
+### `symlink` {#fs-symlink}
+
+```oof,item
+pub u0 symlink([]char target, []char link) !FsErr
+```
+
+Creates the symbolic link `link` pointing to `target`. The target is stored as given: a relative target is
+resolved from the directory of the link when the link is followed, and it need not exist. Errors: `Exists`,
+`NotFound` (missing directory of `link`), `Denied`, `NotDir`, `NoSpace`, `Invalid`, `Unsupported`, `Other`.
+
+### `hard_link` {#fs-hard_link}
+
+```oof,item
+pub u0 hard_link([]char target, []char link) !FsErr
+```
+
+Creates the hard link `link` to the existing file `target`: a second name for the same file, which stays until
+every name is removed. A symbolic link `target` is linked itself, not followed; a directory cannot be linked.
+Errors: `Exists`, `NotFound`, `Denied` (also for a directory), `NotDir`, `NoSpace`, `Invalid`, `Unsupported`
+(the file system has no hard links), `Other` (`target` on another file system, or with the most links the file
+system allows).
+
+### `read_link` {#fs-read_link}
+
+```oof,item
+pub usize read_link([]char path, []mut char buf) !FsErr
+```
+
+Writes the target of the symbolic link `path`, as it was stored, to the start of `buf` and returns its length;
+`Invalid` if `path` is no symbolic link or the target does not fit (4096 bytes always suffice). Errors:
+`NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
+
+### `remove_file` {#fs-remove_file}
+
+```oof,item
+pub u0 remove_file([]char path) !FsErr
+```
+
+Removes the file `path`. `IsDir` (or `Denied` on some systems) for a directory: use `remove_dir`.
+
+### `remove_dir` {#fs-remove_dir}
+
+```oof,item
+pub u0 remove_dir([]char path) !FsErr
+```
+
+Removes the empty directory `path`. `NotEmpty` if it has entries, `NotDir` if it is no directory.
+
+### `rename` {#fs-rename}
+
+```oof,item
+pub u0 rename([]char from, []char to) !FsErr
+```
+
+Renames `from` to `to`, replacing a file `to` if it exists. Both must be on the same file system (`Other`
+otherwise).
+
+### `create_dir` {#fs-create_dir}
+
+```oof,item
+pub u0 create_dir([]char path) !FsErr
+```
+
+Creates the directory `path`; its parent must exist (`NotFound` otherwise). `Exists` if `path` exists already.
+
+### `Dir` {#fs-Dir}
+
+```oof,item
+pub struct Dir
+```
+
+An open directory, read entry by entry with `next`. Affine: it is closed when it goes out of scope, ignoring a
+failure to close; `d->try_close()` closes it earlier and returns that failure.
+
+### `DirEntry` {#fs-DirEntry}
+
+```oof,item
+@copy
+pub struct DirEntry(pub usize name_len, pub ?FileKind kind)
+```
+
+An entry of a directory, from `Dir::next`: the length of its name, which `next` wrote into the caller's buffer, and
+its kind as the listing reports it (a symbolic link is not followed), or `none` where the file system does not
+report kinds in listings: `symlink_metadata` tells it then.
+
+### `open_dir` {#fs-open_dir}
+
+```oof,item
+pub Dir open_dir([]char path) !FsErr
+```
+
+Opens the directory `path` for reading its entries. The caller owns the returned handle, which is closed when it
+goes out of scope. Errors:
+`NotFound`, `Denied`, `NotDir`, `TooMany`, `Invalid`, `Other`.
+
+### `Dir::next` {#fs-Dir-next}
+
+```oof,item
+pub ?DirEntry mut.next([]mut char name) !FsErr
+```
+
+The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name`
+(the entry says how long it is); `Invalid` if it does not fit. 256 bytes always suffice.
+
+### `Dir::try_close` {#fs-Dir-try_close}
+
+```oof,item
+@nopanic pub u0 try_close(Self d) !FsErr
+```
+
+Closes the directory: `d->try_close()`. Consumes the handle, which is released also when closing fails.
+
+### `Dir::drop` {#fs-Dir-drop}
+
+```oof,item
+@implicit pub u0 drop(Self self)
+```
+
+Closes the directory and ignores a failure: runs by itself wherever a directory is destroyed (it goes out of
+scope, is overwritten or given up with `discard d`), also where an error leaves a function.
+
+### `DirHandle` {#fs-DirHandle}
+
+```oof,item
+pub struct DirHandle
+```
+
+An open directory by which its entries are listed, opened and removed: names given to its methods are resolved in
+this directory, whatever happens to the path it was opened by. A name is a single entry: not empty, not `.` or `..`,
+without `/` (`Invalid` otherwise), so a handle never reaches outside its directory, and symbolic links are never
+followed. For walking a tree that another process may change at the same time (`Path::remove_dir_all`). Affine: it
+is closed when it goes out of scope, ignoring a failure to close; `h->try_close()` closes it earlier and returns
+that failure.
+
+### `open_dir_handle` {#fs-open_dir_handle}
+
+```oof,item
+pub DirHandle open_dir_handle([]char path) !FsErr
+```
+
+Opens the directory `path` as a handle, not through a symbolic link at its last component (links on the way to it
+are followed). The caller owns the returned handle, which is closed when it goes out of scope. Errors: `NotDir`
+(also for a symbolic link), `NotFound`, `Denied`, `TooMany`, `Invalid`, `Other`.
+
+### `DirHandle::open_subdir` {#fs-DirHandle-open_subdir}
+
+```oof,item
+pub DirHandle .open_subdir([]char name) !FsErr
+```
+
+Opens the subdirectory `name` of this directory as a handle, not following a symbolic link: `NotDir` if the
+entry is no directory, also when it is a link to one. The caller owns the returned handle. Errors: `NotDir`,
+`NotFound`, `Denied`, `TooMany`, `Invalid` (no single entry name), `Other`.
+
+### `DirHandle::entries` {#fs-DirHandle-entries}
+
+```oof,item
+pub Dir .entries() !FsErr
+```
+
+A stream over the entries of this directory, from the first one, which the caller owns. It reads
+through a duplicate of the handle's descriptor, so the handle stays usable while and after it is read. Errors:
+`TooMany`, `Other`.
+
+### `DirHandle::remove_file` {#fs-DirHandle-remove_file}
+
+```oof,item
+pub u0 mut.remove_file([]char name) !FsErr
+```
+
+Removes the entry `name` of this directory that is no directory: a file, or a symbolic link itself, never its
+target. Errors: `IsDir` for a directory, `NotFound`, `Denied`, `Busy`, `Invalid` (no single entry name),
+`Other`.
+
+### `DirHandle::remove_dir` {#fs-DirHandle-remove_dir}
+
+```oof,item
+pub u0 mut.remove_dir([]char name) !FsErr
+```
+
+Removes the empty subdirectory `name` of this directory. Errors: `NotEmpty`, `NotDir` (also for a symbolic
+link), `NotFound`, `Denied`, `Busy`, `Invalid` (no single entry name), `Other`.
+
+### `DirHandle::try_close` {#fs-DirHandle-try_close}
+
+```oof,item
+@nopanic pub u0 try_close(Self h) !FsErr
+```
+
+Closes the handle: `h->try_close()`. Consumes it, which is released also when closing fails.
+
+### `DirHandle::drop` {#fs-DirHandle-drop}
+
+```oof,item
+@implicit pub u0 drop(Self self)
+```
+
+Closes the handle and ignores a failure: runs by itself wherever a handle is destroyed (it goes out of scope, is
+overwritten or given up with `discard h`), also where an error leaves a function.
+
+## sal.heap
+
+Memory for values whose number is only known when the program runs. Programs use
+[growable arrays](builtin-types.md#growable-arrays-t) or owners (`*T`); these functions are for writing new containers.
+
+A block belongs to its [owning raw pointer](../../language-reference/book/types/indirection.html#owning-raw-pointers)
+`#own T`. The compiler rejects a program that forgets to give a block back.
+
+```oof
+use std.io
+use sal.heap
+
+u8 main() {
+    numbers := unsafe heap::alloc[u64](2) catch e {
+        io::eprintln(f"no memory: {e}")
+        return 1
+    }
+    unsafe {
+        *numbers[0] = 20
+        *numbers[1] = 22
+        io::println(*numbers[0] + *numbers[1])
+        heap::dealloc(numbers)
+    }
+    0
+}
+```
+
+```text
+42
+```
+
+### `HeapErr` {#heap-HeapErr}
+
+```oof,item
+@copy
+pub enum HeapErr(
+    /// No memory is left, or the size of the block (`count * sizeof(T)`) does not fit into a `usize`.
+    OutOfMemory,
+)
+```
+
+Why the heap could not hand out a block.
+
+### `alloc` {#heap-alloc}
+
+```oof,item
+pub unsafe #own T alloc[T](usize count) !HeapErr
+```
+
+A new uninitialized block for `count` values of type `T`, aligned for `T`. The caller owns the block (`#own T`,
+linear): it must give it back with `dealloc` (or hand it on), the compiler rejects a block that is forgotten. A
+block for no bytes (`count` 0, or a zero-sized `T`) is a real block too and is given back the same way.
+`OutOfMemory` if no memory is left or `count * sizeof(T)` overflows.
+
+### `realloc` {#heap-realloc}
+
+```oof,item
+pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr
+```
+
+Resizes the block `p` (from `alloc`) in place to hold `count` values of type `T`, keeping its contents up to the
+smaller size; the block may move, `p` then owns the moved one. `OutOfMemory` if no memory is left or
+`count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block.
+
+### `dealloc` {#heap-dealloc}
+
+```oof,item
+pub unsafe u0 dealloc[T](#own T p)
+```
+
+Releases the block `p`, which came from `alloc` (possibly resized by `realloc`), and consumes it. Addresses derived
+from it must not be used afterwards.
+
+## sal.net
+
+Sockets. Programs use [`std.net`](net.md), which has a type for each kind of socket. Functions that never wait are marked
+`@nowait`; the others may wait.
+
+### `NetErr` {#net-NetErr}
+
+```oof,item
+@copy
+pub enum NetErr(
+    Refused, Reset, Aborted, TimedOut, AddrInUse, AddrNotAvailable, Unreachable, NotConnected, BrokenPipe,
+    WouldBlock, Interrupted, NotFound, Denied, TooMany, Invalid, Unsupported, Other,
+)
+```
+
+Why a network operation failed.
+
+`Refused`: nobody listens at the address; `Reset`/`Aborted`: the peer or the network dropped the connection;
+`TimedOut`: a timeout expired (connecting, reading or writing with a timeout, or a name server did not answer);
+`AddrInUse`: another socket is bound to the address; `AddrNotAvailable`: the address is not one of this
+machine; `Unreachable`: no route to the host or network; `NotConnected`: the socket is not connected;
+`BrokenPipe`: writing after the peer closed (never a SIGPIPE); `WouldBlock`: a non-blocking socket has nothing
+to do now; `Interrupted`: a signal ended the wait; `NotFound`: a host name does not resolve, or a Unix socket
+path does not exist; `Denied`: not permitted (a port below 1024, a broadcast without the option); `TooMany`: the
+process or system has too many open descriptors; `Invalid`: an argument the system rejects (a malformed address,
+a datagram that is too large); `Unsupported`: an address family or option the system lacks; `Other`: anything else.
+
+### `Domain` {#net-Domain}
+
+```oof,item
+@copy
+pub enum Domain(V4, V6, Unix)
+```
+
+The address family of a new socket: IPv4, IPv6 or a Unix domain socket (a path in the file system).
+
+### `Kind` {#net-Kind}
+
+```oof,item
+@copy
+pub enum Kind(Stream, Datagram)
+```
+
+The type of a new socket: a byte stream (TCP, or a Unix stream socket) or datagrams (UDP).
+
+### `SockAddr` {#net-SockAddr}
+
+```oof,item
+@copy
+pub struct SockAddr(pub u8 family, pub u64 hi, pub u64 lo, pub u16 port, pub u32 flowinfo, pub u32 scope_id)
+```
+
+A socket address in the form every port understands. `family` is 4 or 6 (0: no address, as for the peer of a
+Unix socket); the IP address is 128 bits big-endian in `hi` (the first 8 bytes) and `lo` (the last 8; an IPv4
+address is the low 32 bits of `lo`, `hi` is 0); `flowinfo` and `scope_id` are used by IPv6 only.
+
+### `Shutdown` {#net-Shutdown}
+
+```oof,item
+@copy
+pub enum Shutdown(Read, Write, Both)
+```
+
+Which direction of a connection `Socket::shutdown` ends.
+
+### `Opt` {#net-Opt}
+
+```oof,item
+@copy
+pub enum Opt(
+    NoDelay, KeepAlive, ReuseAddr, Broadcast, NonBlocking, ReadTimeout, WriteTimeout, Ttl, V6Only, MulticastLoop,
+    MulticastTtl, RecvBuffer, SendBuffer,
+)
+```
+
+A socket option for `Socket::set_option` and `Socket::option`. The switches (`NoDelay`, `KeepAlive`,
+`ReuseAddr`, `Broadcast`, `NonBlocking`, `V6Only`, `MulticastLoop`) take 0 or 1, the timeouts nanoseconds (0: no
+timeout), the others a count (`Ttl` and `MulticastTtl` in hops, the buffers in bytes). `Ttl`, `MulticastLoop`
+and `MulticastTtl` act on IPv4 or IPv6 as the socket is.
+
+### `Socket` {#net-Socket}
+
+```oof,item
+pub struct Socket
+```
+
+An open socket. Affine: it is closed when it goes out of scope, ignoring a failure to close; `s->try_close()`
+closes it earlier and returns that failure.
+
+### `open` {#net-open}
+
+```oof,item
+@nowait @nopanic @noalloc
+pub Socket open(Domain domain, Kind kind, u1 nonblocking) !NetErr
+```
+
+A new socket of the family `domain` and the type `kind`; non-blocking if `nonblocking`. It is not inherited by
+started programs, and writing to it after the peer closed fails with `BrokenPipe` instead of raising SIGPIPE.
+
+### `Socket::from_fd` {#net-Socket-from_fd}
+
+```oof,item
+@nowait @nopanic @noalloc pub unsafe Socket from_fd(i32 fd)
+```
+
+The socket with the open descriptor `fd`, which it owns from now on (it closes it): nothing else may use or
+close the descriptor. Unsafe: `fd` must be a socket that no other handle owns, without `SO_LINGER` (so that
+closing never blocks).
+
+### `Socket::fd` {#net-Socket-fd}
+
+```oof,item
+@nowait @nopanic @noalloc pub i32 .fd()
+```
+
+The socket's descriptor, still owned by the socket.
+
+### `Socket::into_fd` {#net-Socket-into_fd}
+
+```oof,item
+@nowait @nopanic @noalloc pub i32 into_fd(Self s)
+```
+
+Gives up the socket without closing it: the caller owns the returned descriptor.
+
+### `Socket::bind` {#net-Socket-bind}
+
+```oof,item
+@nowait @nopanic @noalloc pub u0 mut.bind(SockAddr a) !NetErr
+```
+
+Binds the socket to the local address `a` (port 0: a free port the system picks).
+
+### `Socket::bind_unix` {#net-Socket-bind_unix}
+
+```oof,item
+@nopanic @noalloc pub u0 mut.bind_unix([]char path) !NetErr
+```
+
+Binds a Unix domain socket to the path `path`, which it creates (`AddrInUse` if it exists).
+
+### `Socket::listen` {#net-Socket-listen}
+
+```oof,item
+@nowait @nopanic @noalloc pub u0 mut.listen(u32 backlog) !NetErr
+```
+
+Lets a bound stream socket accept connections, at most `backlog` of them waiting at once.
+
+### `Socket::accept` {#net-Socket-accept}
+
+```oof,item
+@nopanic @noalloc pub (Socket, SockAddr) mut.accept() !NetErr
+```
+
+Waits for a connection (unless the socket is non-blocking: `WouldBlock`) and returns its new socket, which
+is blocking, and the peer's address.
+
+### `Socket::connect` {#net-Socket-connect}
+
+```oof,item
+@nopanic @noalloc pub u1 mut.connect(SockAddr to, i64 timeout_ns) !NetErr
+```
+
+Connects to `to`. With `timeout_ns >= 0` it waits at most that long (`TimedOut`). With a negative timeout
+a blocking socket waits until the connection is made or fails, and a non-blocking socket returns `false`
+while it is still being made (it is writable once done; `take_error` then tells how it went). `true` once
+connected.
+
+### `Socket::connect_unix` {#net-Socket-connect_unix}
+
+```oof,item
+@nopanic @noalloc pub u0 mut.connect_unix([]char path) !NetErr
+```
+
+Connects a Unix domain socket to the socket at `path`.
+
+### `Socket::recv` {#net-Socket-recv}
+
+```oof,item
+@nopanic @noalloc pub usize mut.recv([]mut u8 buf, u1 peek) !NetErr
+@nopanic @noalloc pub usize mut.recv([]mut char buf, u1 peek) !NetErr
+```
+
+Receives into `buf`; returns the number of bytes, 0 at the end of a stream. With `peek` the data stays
+queued for the next receive.
+
+### `Socket::send` {#net-Socket-send}
+
+```oof,item
+@nopanic @noalloc pub usize mut.send([]u8 bytes) !NetErr
+@nopanic @noalloc pub usize mut.send([]char text) !NetErr
+```
+
+Sends `bytes`; returns the number of bytes sent, which may be smaller than `bytes.len` on a stream.
+
+### `Socket::recv_from` {#net-Socket-recv_from}
+
+```oof,item
+@nopanic @noalloc pub (usize, SockAddr) mut.recv_from([]mut u8 buf, u1 peek) !NetErr
+```
+
+Receives a datagram into `buf` (the part that does not fit is lost); returns its length and its sender.
+
+### `Socket::send_to` {#net-Socket-send_to}
+
+```oof,item
+@nopanic @noalloc pub usize mut.send_to([]u8 bytes, SockAddr to) !NetErr
+```
+
+Sends `bytes` as one datagram to `to`; returns the number of bytes sent.
+
+### `Socket::shutdown` {#net-Socket-shutdown}
+
+```oof,item
+@nowait @nopanic @noalloc pub u0 mut.shutdown(Shutdown how) !NetErr
+```
+
+Ends reading, writing or both on a connection; the peer sees the end of the stream after a write shutdown.
+
+### `Socket::local_addr` {#net-Socket-local_addr}
+
+```oof,item
+@nowait @nopanic @noalloc pub SockAddr .local_addr() !NetErr
+```
+
+The local address of the socket.
+
+### `Socket::peer_addr` {#net-Socket-peer_addr}
+
+```oof,item
+@nowait @nopanic @noalloc pub SockAddr .peer_addr() !NetErr
+```
+
+The address of the connected peer (`NotConnected` if there is none).
+
+### `Socket::set_option` {#net-Socket-set_option}
+
+```oof,item
+@nowait @nopanic @noalloc pub u0 mut.set_option(Opt o, i64 value) !NetErr
+```
+
+Sets the option `o` to `value` (see `Opt` for the units).
+
+### `Socket::option` {#net-Socket-option}
+
+```oof,item
+@nowait @nopanic @noalloc pub i64 .option(Opt o) !NetErr
+```
+
+The value of the option `o`.
+
+### `Socket::take_error` {#net-Socket-take_error}
+
+```oof,item
+@nowait @nopanic @noalloc pub ?NetErr mut.take_error() !NetErr
+```
+
+The pending error of the socket, which it clears (`none` if there is none): how a non-blocking connect
+ended, or an error a datagram socket received.
+
+### `Socket::membership` {#net-Socket-membership}
+
+```oof,item
+@nowait @nopanic @noalloc
+pub u0 mut.membership(u1 join, SockAddr group, SockAddr iface) !NetErr
+```
+
+Joins (`join`) or leaves the multicast group `group`: IPv4 on the interface with the address `iface` (0.0.0.0:
+the system's choice), IPv6 on the interface with the index `iface.scope_id` (0: the system's choice).
+
+### `Socket::try_close` {#net-Socket-try_close}
+
+```oof,item
+@nowait @nopanic @noalloc pub u0 try_close(Self s) !NetErr
+```
+
+Closes the socket: `s->try_close()`. The handle is released also when closing fails.
+
+### `Socket::drop` {#net-Socket-drop}
+
+```oof,item
+@nowait @nopanic @noalloc @implicit pub u0 drop(Self self)
+```
+
+Closes the socket and ignores a failure: runs by itself wherever a socket is destroyed (it goes out of scope,
+is overwritten or given up with `discard s`), also where an error leaves a function.
+
+### `READABLE` {#net-READABLE}
+
+```oof,item
+pub u8 READABLE = 1
+```
+
+Interest and readiness for `poll`: readable (data, a connection to accept, or the end of the stream).
+
+### `WRITABLE` {#net-WRITABLE}
+
+```oof,item
+pub u8 WRITABLE = 2
+```
+
+Interest and readiness: writable.
+
+### `HANGUP` {#net-HANGUP}
+
+```oof,item
+pub u8 HANGUP = 4
+```
+
+Readiness: the peer hung up.
+
+### `ERROR` {#net-ERROR}
+
+```oof,item
+pub u8 ERROR = 8
+```
+
+Readiness: an error is pending or the descriptor is not open.
+
+### `poll` {#net-poll}
+
+```oof,item
+@nopanic pub usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns) !NetErr
+```
+
+Waits until one of the descriptors `fds` is ready for what `interest` asks (`READABLE`, `WRITABLE`), at most
+`timeout_ns` (negative: no limit). Writes the readiness bits of each descriptor to `ready` and returns how many
+are ready, 0 after the timeout. The three slices must have the same length (`Invalid` otherwise); a negative
+descriptor is skipped.
+
+### `Lookup` {#net-Lookup}
+
+```oof,item
+pub struct Lookup
+```
+
+The addresses a host name resolved to, read one by one with `next`. Affine: the list is released when it goes out
+of scope; `l->close()` releases it earlier.
+
+### `resolve` {#net-resolve}
+
+```oof,item
+@nopanic pub Lookup resolve([]char host, u16 port, Kind kind) !NetErr
+```
+
+Resolves the host name or numeric address `host` for sockets of the type `kind`; the addresses carry the port
+`port`. Blocks while name servers are asked.
+
+### `Lookup::next` {#net-Lookup-next}
+
+```oof,item
+@nowait @nopanic @noalloc pub ?SockAddr mut.next()
+```
+
+The next address, `none` after the last.
+
+### `Lookup::close` {#net-Lookup-close}
+
+```oof,item
+@nowait @nopanic @noalloc pub u0 close(Self l)
+```
+
+Releases the list.
+
+### `Lookup::drop` {#net-Lookup-drop}
+
+```oof,item
+@nowait @nopanic @noalloc @implicit pub u0 drop(Self self)
+```
+
+Releases the list like `close`; runs by itself wherever a lookup is destroyed (it goes out of scope, is
+overwritten or given up with `discard l`), also where an error leaves a function.
+
+## sal.process
+
+Starting other programs. Programs use [`std.process`](process.md).
+
+### `ProcessErr` {#process-ProcessErr}
+
+```oof,item
+@copy
+pub enum ProcessErr(
+    /// The program was not found (in `PATH`, or at the given path).
+    NotFound,
+    /// The program is not executable, or permission was denied.
+    Denied,
+    /// A signal interrupted the operation.
+    Interrupted,
+    /// An invalid argument, for example an argument list that is not zero-terminated.
+    Invalid,
+    /// Too many processes or open files.
+    TooMany,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why starting or waiting for a program failed. `std.process` re-exports it.
+
+### `pid` {#process-pid}
+
+```oof,item
+@nowait @nopanic @noalloc pub u32 pid()
+```
+
+The id of the running process.
+
+### `exit` {#process-exit}
+
+```oof,item
+pub never exit(u8 code)
+```
+
+Ends the process with the exit status `code`, like `sal.rt::exit`: flushes standard output, runs no destructors.
+
+### `ExitStatus` {#process-ExitStatus}
+
+```oof,item
+@copy @impl(Fmt, Eq)
+pub enum ExitStatus(
+    /// The process exited with the status `code` (0 means success).
+    Exited(u8 code),
+    /// The process was killed by the signal number `signal`.
+    Signaled(u8 signal),
+)
+```
+
+How a process ended: with an exit status, or killed by a signal. Formats as `Exited(code: 0)` or
+`Signaled(signal: 9)`.
+
+### `ExitStatus::success` {#process-ExitStatus-success}
+
+```oof,item
+pub u1 .success()
+```
+
+Whether the process exited with status 0.
+
+### `Child` {#process-Child}
+
+```oof,item
+@linear
+pub struct Child
+```
+
+A started process. Linear: it must be waited for with `c->wait()`, so that no process is left behind unnoticed.
+
+### `Spawned` {#process-Spawned}
+
+```oof,item
+@linear
+pub struct Spawned(pub Child child, pub ?fs::File stdin, pub ?fs::File stdout, pub ?fs::File stderr)
+```
+
+What `spawn` returns: the started process and the parent's ends of the pipes connected to its standard streams
+(`none` for a stream it inherits). Linear: take it apart with `child, stdin, stdout, stderr := s`; the pipes are
+owned by the caller and must be closed.
+
+### `Pipes` {#process-Pipes}
+
+```oof,item
+@copy
+pub struct Pipes(pub u1 stdin, pub u1 stdout, pub u1 stderr)
+```
+
+Which standard streams of a new process are connected to pipes (`true`) instead of being inherited from this
+process.
+
+### `spawn` {#process-spawn}
+
+```oof,item
+pub Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr
+```
+
+Starts the program `argv[0]` (searched in `PATH` unless it contains a `/`) with the `argc` arguments in `argv`, each
+followed by a zero byte (`"ls\0-l\0"`, `argc` 2); `argv[0]` is also the program's name for itself. Standard output
+is flushed first. The pipes `pipes` asks for are created.
+
+Errors: `NotFound`, `Denied`, `TooMany`, `Invalid`, `Other`.
+
+### `Child::pid` {#process-Child-pid}
+
+```oof,item
+pub u32 .pid()
+```
+
+The id of the process.
+
+### `Child::wait` {#process-Child-wait}
+
+```oof,item
+pub ExitStatus wait(Self c) !ProcessErr
+```
+
+Waits for the process to end, also across interruptions by signals, and releases it: `c->wait()`. Consumes the
+handle.
+
+## sal.random
+
+Random bytes. Programs use [`std.random`](random.md).
+
+### `RandomErr` {#random-RandomErr}
+
+```oof,item
+@copy
+pub enum RandomErr(
+    /// The system has no source of randomness.
+    Unsupported,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why no random bytes could be obtained. `std.random` re-exports it.
+
+### `fill` {#random-fill}
+
+```oof,item
+pub u0 fill([]mut u8 buf) !RandomErr
+```
+
+Fills all of `buf` with random bytes of the operating system (`getentropy` on POSIX), suitable for keys and seeds.
+
+## sal.rt
+
+What the compiler needs from the system in every program.
+
+### `abort` {#rt-abort}
+
+```oof,item
+pub never abort()
+```
+
+Ends the program at once, without running destructors or flushing buffered output (`SIGABRT` on POSIX).
+
+### `exit` {#rt-exit}
+
+```oof,item
+pub never exit(u8 code)
+```
+
+Ends the program with the exit status `code`. Runs no destructors; standard output buffered by the C library is
+flushed.
+
+### `panic_write` {#rt-panic_write}
+
+```oof,item
+pub u0 panic_write([]char bytes)
+```
+
+Writes `bytes` to the panic output (standard error) as far as possible; failures are ignored. Used for panic
+messages.
+
+## sal.sync
+
+Waiting for a change of a value in memory, the basis of locks.
+
+### `wait` {#sync-wait}
+
+```oof,item
+@nopanic @noalloc pub unsafe u0 wait(#mut u32 addr, u32 expected, u64 timeout_ns)
+```
+
+Blocks while `*addr == expected`, until a `wake_one` or `wake_all` on `addr`, at most `timeout_ns` nanoseconds (0:
+no limit), or spuriously: the caller checks its condition again after every return. Unsafe: `addr` must be valid and
+aligned for the whole call. A futex on Linux, `os_sync_wait_on_address` or `__ulock_wait` on macOS.
+
+### `wake_one` {#sync-wake_one}
+
+```oof,item
+@nowait @nopanic @noalloc pub unsafe u0 wake_one(#mut u32 addr)
+```
+
+Wakes one thread waiting on `addr` in `wait`, if there is one.
+
+### `wake_all` {#sync-wake_all}
+
+```oof,item
+@nowait @nopanic @noalloc pub unsafe u0 wake_all(#mut u32 addr)
+```
+
+Wakes all threads waiting on `addr` in `wait`.
+
+## sal.thread
+
+### `yield_now` {#thread-yield_now}
+
+```oof,item
+@nopanic @noalloc pub u0 yield_now()
+```
+
+Lets another thread run, if one is ready. Threads are started with [`thread::spawn`](thread.md).
+
+## sal.time
+
+The clocks of the system. Programs use [`std.time`](time.md).
+
+### `TimeErr` {#time-TimeErr}
+
+```oof,item
+@copy
+pub enum TimeErr(
+    /// A signal ended the sleep early.
+    Interrupted,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why sleeping ended early.
+
+### `monotonic_ns` {#time-monotonic_ns}
+
+```oof,item
+@nowait @nopanic @noalloc pub i64 monotonic_ns()
+```
+
+Nanoseconds of the monotonic clock: it never goes backwards and is not changed by setting the system time; its
+starting point is unspecified (usually the boot of the system).
+
+### `wall_ns` {#time-wall_ns}
+
+```oof,item
+@nowait @nopanic @noalloc pub i64 wall_ns()
+```
+
+Nanoseconds since 1970-01-01 00:00 UTC by the system's wall clock (which may jump when the time is set).
+
+### `sleep_ns` {#time-sleep_ns}
+
+```oof,item
+@nopanic @noalloc pub u0 sleep_ns(u64 ns) !TimeErr
+```
+
+Sleeps for `ns` nanoseconds. `Interrupted` if a signal ended the sleep early; `d.sleep()` of `std.time` continues
+sleeping in that case.
