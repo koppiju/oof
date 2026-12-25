@@ -9,7 +9,7 @@ use std::thread;
 use crate::passes::resolver::Overlay;
 use crate::utils::cancel::{self, Token};
 
-use super::analysis::{BackEndJob, BackEndResults, Snapshot};
+use super::analysis::{BackEndJob, BackEndResults, RestJob, RestResults, Snapshot};
 
 /// What a run computes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub enum Kind {
     FrontEnd,
     /// the back end of an analysis ([`BackEndJob::run`])
     BackEnd,
+    /// what holds in the programs of an analysis despite their errors ([`RestJob::run`])
+    Rest,
 }
 
 /// How a run ended.
@@ -26,6 +28,8 @@ pub enum Outcome {
     Analysed(Box<Snapshot>),
     /// the back end is done
     Checked(BackEndResults),
+    /// what holds despite the errors is known
+    CheckedRest(RestResults),
     /// the run stopped because it was cancelled
     Cancelled,
     /// the compiler failed (panicked) on the input
@@ -56,6 +60,11 @@ impl Run {
     /// Starts the back end `job` of the analysis of the generation `generation`.
     pub fn check(generation: u64, job: BackEndJob, done: impl FnOnce(Outcome) + Send + 'static) -> Run {
         Run::spawn(generation, Kind::BackEnd, move || Outcome::Checked(job.run()), done)
+    }
+
+    /// Starts `job` for the programs with errors of the analysis of the generation `generation`.
+    pub fn check_rest(generation: u64, job: RestJob, done: impl FnOnce(Outcome) + Send + 'static) -> Run {
+        Run::spawn(generation, Kind::Rest, move || Outcome::CheckedRest(job.run()), done)
     }
 
     fn spawn(

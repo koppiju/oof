@@ -1,7 +1,9 @@
 pub mod datastructures;
 pub mod check_fn;
 mod counterexamples;
+mod despite_errors;
 pub mod driver;
+pub mod findings;
 pub mod interpreter;
 pub mod lsp;
 pub mod passes;

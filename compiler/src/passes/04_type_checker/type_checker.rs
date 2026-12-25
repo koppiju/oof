@@ -69,6 +69,7 @@ mod sources;
 mod const_generics;
 mod consts;
 mod ctors;
+pub(crate) mod damage;
 mod derived;
 mod empty_list;
 mod enum_sets;

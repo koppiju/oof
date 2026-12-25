@@ -186,7 +186,7 @@ fn the_library_has_no_warnings() {
         let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::All, PreludeModules::Used);
         let typed = front.typed.as_ref().filter(|_| !front.has_errors());
         let typed = typed.unwrap_or_else(|| panic!("{} does not type-check", file.display()));
-        let diags = lint_modules(&front.program, typed, &front.symbols, &|m| m.is_library());
+        let diags = lint_modules(&front.program, typed, &front.symbols, &Default::default(), &|m| m.is_library());
         warnings.extend(diags.iter().map(|d| plain::render(&front.program, d)));
     }
     let warnings: Vec<String> = warnings.into_iter().collect();

@@ -1,8 +1,9 @@
 //! Lints: the warnings about code that is accepted but most likely not what the program means, and the errors about
 //! operations on constants that always fail (`docs/compiler-reference/src/warnings.md`).
 //!
-//! [`lint_program`] runs after type checking and the symbol table, on the programs the type checker accepted, over
-//! the code of the program's own modules only (never over liboof):
+//! [`lint_program`] runs after type checking and the symbol table, over the code of the program's own modules only
+//! (never over liboof). In a program with errors, it leaves out the broken code ([`Damage`]) and takes every name that
+//! occurs in it as used, so that no warning is there only because of an error:
 //!
 //! - `locals`: unused variables, `mut` that is never needed, and changes to a value a pattern moved out of a place
 //!   that are lost (D173),
@@ -34,6 +35,8 @@ use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::{ModuleData, Program};
 use crate::utils::diag::Diag;
 use crate::utils::suggest::closest;
+
+use super::damage::Damage;
 
 /// A warning that `@allow` can silence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -111,10 +114,10 @@ pub fn allowed_at(program: &Program, module: ModuleId, span: Span, lint: Lint) -
     attrs.iter().filter(|a| a.name.name == "allow").flat_map(|a| &a.args).any(|arg| arg_name(arg) == Some(lint.name()))
 }
 
-/// Checks the program's own modules of `program`, type-checked into `typed` without errors, and returns the
-/// warnings (and the errors about constants) in module order.
-pub fn lint_program(program: &Program, typed: &Typed, symbols: &SymbolTable) -> Vec<Diag> {
-    lint_modules(program, typed, symbols, &|m| !m.is_library())
+/// Checks the program's own modules of `program`, type-checked into `typed`, except for the code that `damage`
+/// spoils, and returns the warnings (and the errors about constants) in module order.
+pub fn lint_program(program: &Program, typed: &Typed, symbols: &SymbolTable, damage: &Damage) -> Vec<Diag> {
+    lint_modules(program, typed, symbols, damage, &|m| !m.is_library())
 }
 
 /// [`lint_program`] for the modules `select` accepts (the tests of liboof check the library itself).
@@ -122,12 +125,14 @@ pub fn lint_modules(
     program: &Program,
     typed: &Typed,
     symbols: &SymbolTable,
+    damage: &Damage,
     select: &dyn Fn(&ModuleData) -> bool,
 ) -> Vec<Diag> {
-    let mut cx = Lints { program, typed, symbols, select, allows: Allows::default(), diags: Vec::new() };
+    let mut cx = Lints { program, typed, symbols, damage, select, allows: Allows::default(), diags: Vec::new() };
     let owned = cx.collect_allows();
     for def in owned {
-        if let Some(body) = cx.body(def) {
+        let d = program.def(def);
+        if let Some(body) = cx.body(def).filter(|_| !damage.covers(d.module, d.span)) {
             cx.check_body(def, body);
         }
     }
@@ -143,6 +148,7 @@ struct Lints<'a> {
     program: &'a Program,
     typed: &'a Typed,
     symbols: &'a SymbolTable,
+    damage: &'a Damage,
     /// the modules checked
     select: &'a dyn Fn(&ModuleData) -> bool,
     allows: Allows,

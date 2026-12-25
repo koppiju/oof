@@ -288,7 +288,12 @@ fn may_hold_raw(rel: &TypeRel, with_body: &FxHashSet<DefId>, body: &Body) -> boo
 /// The globals the statements and calls of the body name.
 pub(crate) fn used_globals(body: &Body) -> FxHashSet<DefId> {
     let mut out = FxHashSet::default();
-    let mut note = |p: &Place| out.extend(p.global);
+    each_place(body, |p| out.extend(p.global));
+    out
+}
+
+/// Calls `note` with the places that the statements and calls of the body name.
+pub(crate) fn each_place(body: &Body, mut note: impl FnMut(&Place)) {
     for bb in &body.blocks {
         for st in &bb.statements {
             match &st.kind {
@@ -306,7 +311,6 @@ pub(crate) fn used_globals(body: &Body) -> FxHashSet<DefId> {
             args.iter().filter_map(Operand::place).for_each(&mut note);
         }
     }
-    out
 }
 
 /// Whether a value of the type is or stores a raw pointer, or reaches one through the links, slices and owners it

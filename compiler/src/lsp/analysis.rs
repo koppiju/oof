@@ -10,7 +10,10 @@
 //!    program the front end accepted; the runtime operations that remain become `oof-hbc` diagnostics, and the
 //!    values given up at error exits by error-path destructors become inlay hints; the capabilities the checks infer
 //!    for each function become code lenses (or inlay hints) and hover text. The server runs the job in the
-//!    background and publishes the diagnostics when it is done.
+//!    background and publishes the diagnostics when it is done;
+//! 3. for a program with errors, found by either step, a [`RestJob`] finds the warnings, the runtime operations and the
+//!    capabilities of the functions that the errors do not affect ([`crate::despite_errors`]). The server runs it once
+//!    the errors are published.
 //!
 //! Every open document is checked as the root of a program unless a program checked before already contains it. A
 //! program whose root declares `main` is a complete program: its diagnostics replace those of a document checked on
@@ -29,9 +32,10 @@ use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::datastructures::symbols::SymbolTable;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::Typed;
+use crate::despite_errors::{self, Rest};
 use crate::driver::{self, BackEnd, FrontEnd, Options};
-use crate::passes::report::{self, capabilities};
-use crate::passes::report::capabilities::inferred::Checked;
+use crate::findings::Findings;
+use crate::passes::report;
 use crate::passes::resolver::{Binding, Overlay, Program};
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
@@ -53,26 +57,50 @@ pub struct ProgramAnalysis {
     pub symbols: SymbolTable,
     /// the errors and warnings of the passes that ran
     pub diags: Vec<Diag>,
+    /// see [`FrontEnd::follow_ups`]
+    follow_ups: Vec<Diag>,
     /// one note per runtime operation that remains, at its site: the entries of the instrumentation report (its
-    /// arithmetic checks included) and the slices whose bounds are checked (none for a rejected program and until the
-    /// back end ran)
+    /// arithmetic checks included) and the slices whose bounds are checked (none until the back end ran; for a program
+    /// with errors, those of the functions that the errors do not affect)
     pub residual: Vec<Diag>,
     /// the values given up by error-path destructors at error exits (none until the back end ran)
     pub error_releases: Vec<ErrorRelease>,
     /// the capabilities inferred for each function, declared or not (generic functions have none: their instances
-    /// are checked). Until the back end ran, and if it rejects the program, those of the older analysis this one
-    /// replaced ([`Analysis::keep_inferred`]).
+    /// are checked). Until the back end ran, and for the functions that errors affect, those of the older analysis
+    /// this one replaced ([`Analysis::keep_inferred`]).
     pub inferred: FxHashMap<DefId, Inferred>,
-    /// the front end accepted the program and its back end has not been started yet
-    back_end_pending: bool,
+    /// the step to run next
+    next: Step,
+}
+
+/// The steps of the analysis of a program after its front end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// the front end accepted the program: its back end
+    BackEnd,
+    /// the program has errors: what holds despite them
+    Rest,
+    /// nothing is left to do, or the step runs already
+    Done,
 }
 
 impl ProgramAnalysis {
     fn new(front: FrontEnd) -> Self {
-        let back_end_pending = !front.has_errors() && front.typed.is_some();
-        let FrontEnd { program, typed, symbols, diags } = front;
+        let next = match front.typed {
+            None => Step::Done,
+            Some(_) if front.has_errors() => Step::Rest,
+            Some(_) => Step::BackEnd,
+        };
+        let FrontEnd { program, typed, symbols, diags, follow_ups } = front;
         let (residual, error_releases, inferred) = (Vec::new(), Vec::new(), FxHashMap::default());
-        ProgramAnalysis { program, typed, symbols, diags, residual, error_releases, inferred, back_end_pending }
+        ProgramAnalysis { program, typed, symbols, diags, follow_ups, residual, error_releases, inferred, next }
+    }
+
+    /// Takes over `findings`: the inferred capabilities of functions that they leave out stay.
+    fn take_over(&mut self, mut findings: Findings) {
+        self.error_releases = std::mem::take(&mut findings.error_releases);
+        self.inferred.extend(std::mem::take(&mut findings.inferred));
+        self.residual = findings.advice();
     }
 
     /// The file of the root module of the program.
@@ -167,18 +195,29 @@ impl Analysis {
     /// run in the background while the requests are answered from the front end), or `None` if there are none. The
     /// programs count as checked from now on; a [superseded](Analysis::superseded) program is not checked.
     pub fn back_end_job(&mut self) -> Option<BackEndJob> {
+        self.start(Step::BackEnd).map(|programs| BackEndJob { programs })
+    }
+
+    /// Like [`Analysis::back_end_job`], the inputs for finding what holds in the programs with errors despite them.
+    pub fn rest_job(&mut self) -> Option<RestJob> {
+        self.start(Step::Rest).map(|programs| RestJob { programs })
+    }
+
+    /// Copies of the programs whose next step is `step`, which counts as done from now on; `None` if there are none.
+    fn start(&mut self, step: Step) -> Option<Vec<ProgramCopy>> {
         let superseded: Vec<bool> = (0..self.programs.len()).map(|index| self.superseded(index)).collect();
         let mut programs = Vec::new();
-        for (index, p) in self.programs.iter_mut().enumerate().filter(|(_, p)| p.back_end_pending) {
-            p.back_end_pending = false;
+        for (index, p) in self.programs.iter_mut().enumerate().filter(|(_, p)| p.next == step) {
+            p.next = Step::Done;
             if let Some(typed) = &p.typed
                 && !superseded[index]
             {
                 let (program, typed, diags) = (p.program.clone(), typed.clone(), p.diags.clone());
-                programs.push(BackEndInput { index, program, typed, diags });
+                let follow_ups = p.follow_ups.clone();
+                programs.push(ProgramCopy { index, program, typed, diags, follow_ups });
             }
         }
-        (!programs.is_empty()).then_some(BackEndJob { programs })
+        (!programs.is_empty()).then_some(programs)
     }
 
     /// Takes over the diagnostics and remaining runtime operations found by the back end (`results` of a job of
@@ -187,18 +226,32 @@ impl Analysis {
         for result in results.programs {
             let program = &mut self.programs[result.index];
             program.diags = result.diags;
-            program.residual = result.residual;
-            program.error_releases = result.error_releases;
-            if let Some(inferred) = result.inferred {
-                program.inferred = inferred;
+            match result.findings {
+                Some(findings) => {
+                    // (what the older analysis inferred is out of date)
+                    program.inferred.clear();
+                    program.take_over(findings);
+                }
+                None => program.next = Step::Rest,
+            }
+        }
+    }
+
+    /// Adds what `results` of a job of this analysis found despite the errors.
+    pub fn apply_rest(&mut self, results: RestResults) {
+        for (index, rest) in results.programs {
+            let program = &mut self.programs[index];
+            program.diags.extend(rest.diags);
+            if let Some(intact) = rest.intact {
+                program.take_over(intact.findings);
             }
         }
     }
 
     /// Takes over what the back end inferred in `older`, an analysis of older texts, about the functions that are
     /// the same definitions in both (see [`same_def`]): the back end of this analysis runs only once the edits pause,
-    /// and not at all while the program has errors, so the inferred attributes in the editor would vanish on every
-    /// keystroke, and for good while a declared attribute does not hold. What is kept may be out of date for a
+    /// and says nothing about the functions that errors affect, so the inferred attributes in the editor would vanish on
+    /// every keystroke, and for good while a declared attribute does not hold. What is kept may be out of date for a
     /// moment; the back end replaces it.
     pub fn keep_inferred(&mut self, older: &Analysis) {
         for analysis in &mut self.programs {
@@ -246,19 +299,30 @@ impl Snapshot {
     }
 }
 
-/// The back end of one program: a copy of its front end output.
-struct BackEndInput {
+/// A copy of the front end output of a program, with what was reported so far.
+struct ProgramCopy {
     /// the program in the [`Analysis`]
     index: usize,
     program: Program,
     typed: Typed,
-    /// the diagnostics of the front end (warnings)
     diags: Vec<Diag>,
+    /// see [`FrontEnd::follow_ups`]
+    follow_ups: Vec<Diag>,
 }
 
 /// The back end of the programs of an [`Analysis`] that the front end accepted (see [`Analysis::back_end_job`]).
 pub struct BackEndJob {
-    programs: Vec<BackEndInput>,
+    programs: Vec<ProgramCopy>,
+}
+
+/// The search for what holds in the programs of an [`Analysis`] despite their errors (see [`Analysis::rest_job`]).
+pub struct RestJob {
+    programs: Vec<ProgramCopy>,
+}
+
+/// The results of a [`RestJob`], for [`Analysis::apply_rest`]: by the index of the program.
+pub struct RestResults {
+    programs: Vec<(usize, Rest)>,
 }
 
 /// What the back end found in one program.
@@ -266,12 +330,8 @@ struct BackEndResult {
     index: usize,
     /// the errors and warnings of all passes
     diags: Vec<Diag>,
-    /// one note per runtime operation that remains (see [`ProgramAnalysis::residual`])
-    residual: Vec<Diag>,
-    /// the values given up by error-path destructors at error exits
-    error_releases: Vec<ErrorRelease>,
-    /// see [`ProgramAnalysis::inferred`] (`None` if the back end rejected the program)
-    inferred: Option<FxHashMap<DefId, Inferred>>,
+    /// what else it found (`None` if the back end rejected the program)
+    findings: Option<Findings>,
 }
 
 /// The results of a [`BackEndJob`], for [`Analysis::apply`].
@@ -279,38 +339,47 @@ pub struct BackEndResults {
     programs: Vec<BackEndResult>,
 }
 
+impl RestResults {
+    /// Whether nothing was found in any program.
+    pub fn is_empty(&self) -> bool {
+        self.programs.iter().all(|(_, rest)| rest.diags.is_empty() && rest.intact.is_none())
+    }
+}
+
 impl BackEndJob {
     /// Runs the passes after the front end, through hybrid borrow checking, on every program of the job.
     pub fn run(self) -> BackEndResults {
-        let programs = self.programs.into_iter().map(BackEndInput::run).collect();
+        let programs = self.programs.into_iter().map(ProgramCopy::run_back_end).collect();
         BackEndResults { programs }
     }
 }
 
-impl BackEndInput {
-    fn run(self) -> BackEndResult {
-        let BackEndInput { index, mut program, typed, diags } = self;
-        match driver::back_end(&mut program, typed, diags, Options::default()) {
+impl RestJob {
+    /// Finds what holds in every program of the job despite its errors.
+    pub fn run(self) -> RestResults {
+        let rest = |p: ProgramCopy| {
+            let errors = (p.diags.as_slice(), p.follow_ups.as_slice());
+            let rest = despite_errors::check_rest(&p.program, &p.typed, errors, Options::default(), EDITOR_REPORT);
+            (p.index, rest)
+        };
+        RestResults { programs: self.programs.into_iter().map(rest).collect() }
+    }
+}
+
+/// What the editor marks: the arithmetic checks are entries of the report like the others (D-2026-12-17d), and so are
+/// the checks of `assume`, which may panic like any other check.
+const EDITOR_REPORT: report::Contents = report::Contents { explicit: false, assumptions: true, arithmetic: true };
+
+impl ProgramCopy {
+    fn run_back_end(self) -> BackEndResult {
+        let ProgramCopy { index, mut program, typed, diags, .. } = self;
+        let options = Options::default();
+        match driver::back_end(&mut program, typed, diags, options) {
             Ok(BackEnd { typed, mir, hbc, impure, warnings }) => {
-                // the arithmetic checks are entries of the report like the others (D-2026-12-17d), and so are the
-                // checks of `assume`, which may panic like any other check
-                let contents = report::Contents { explicit: false, assumptions: true, arithmetic: true };
-                let report = report::build(&program, &typed, &hbc, &mir.bodies, contents);
-                let mut residual = report::residual_diags(&report);
-                residual.extend(report::checked_operations::slice_notes(&program, &typed, &mir.bodies, &hbc));
-                // the advice on what is not proven to halt (D-2026-12-13b)
-                let assumptions = Options::default().termination_assumptions();
-                let termination = report::termination::editor(&program, &typed, (&mir.bodies, &hbc.stack), assumptions);
-                let (bodies, impure) = (&mir.bodies, &impure);
-                let checked = Checked { program: &program, typed: &typed, bodies, hbc: &hbc, impure };
-                let inferred = capabilities::inferred::infer(&checked, &termination);
-                residual.extend(termination.advice);
-                let error_releases = mir.error_releases;
-                BackEndResult { index, diags: warnings, residual, error_releases, inferred: Some(inferred) }
+                let findings = Findings::of(&program, &typed, (mir, &hbc, &impure), EDITOR_REPORT, options);
+                BackEndResult { index, diags: warnings, findings: Some(findings) }
             }
-            Err(diags) => {
-                BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new(), inferred: None }
-            }
+            Err(diags) => BackEndResult { index, diags, findings: None },
         }
     }
 }

@@ -1,13 +1,13 @@
 Error: the trait `Left` is its own supertrait
-    ╭─[ tests/programs/trait_bounds_errors.oof:22:7 ]
+    ╭─[ tests/programs/trait_bounds_errors.oof:21:7 ]
     │
- 22 │ trait Left: Right {
+ 21 │ trait Left: Right {
     │       ──┬─  ──┬──  
     │         ╰────────── the trait `Left` is its own supertrait
     │               │    
     │               ╰──── `Left` requires `Right` here
     │ 
- 26 │ trait Right: Left {
+ 25 │ trait Right: Left {
     │              ──┬─  
     │                ╰─── `Right` requires `Left` here
     │ 
@@ -17,13 +17,13 @@ Error: the trait `Left` is its own supertrait
 ────╯
 
 Error: `Ticket` implements `Ranked` but not its supertrait `Named`
-    ╭─[ tests/programs/trait_bounds_errors.oof:18:6 ]
+    ╭─[ tests/programs/trait_bounds_errors.oof:17:6 ]
     │
- 12 │ trait Ranked: Named {
+ 11 │ trait Ranked: Named {
     │               ──┬──  
     │                 ╰──── `Ranked` requires `Named` here
     │ 
- 18 │ impl Ranked for Ticket {
+ 17 │ impl Ranked for Ticket {
     │      ───┬──  
     │         ╰──── `Ticket` implements `Ranked` but not its supertrait `Named`
     │ 
@@ -33,13 +33,13 @@ Error: `Ticket` implements `Ranked` but not its supertrait `Named`
 ────╯
 
 Error: the argument `Opaque` of `Labeled` does not implement `Fmt`
-    ╭─[ tests/programs/trait_bounds_errors.oof:36:14 ]
+    ╭─[ tests/programs/trait_bounds_errors.oof:35:14 ]
     │
- 30 │ trait Labeled[T: Fmt] {
+ 29 │ trait Labeled[T: Fmt] {
     │                  ─┬─  
     │                   ╰─── `Labeled` bounds its parameter `T` here
     │ 
- 36 │ impl Labeled[Opaque] for Ticket {
+ 35 │ impl Labeled[Opaque] for Ticket {
     │              ───┬──  
     │                 ╰──── the argument `Opaque` of `Labeled` does not implement `Fmt`
     │ 

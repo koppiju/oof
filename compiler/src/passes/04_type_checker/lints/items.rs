@@ -2,6 +2,8 @@
 //! that no code of their module names outside their own declaration (a recursive call or a field of the struct's own
 //! type does not count, nor does the header of an `impl` block for the type).
 //!
+//! A name in broken code counts as a use.
+//!
 //! Not reported: `main`, `@test`, `@entry_hook` and generator (`@implements`) functions, the library functions the
 //! compiler calls (`LangItems::functions`), functions of `impl` blocks, traits and `extern` blocks, and names starting
 //! with `_`.
@@ -38,7 +40,9 @@ impl Lints<'_> {
             if is_main || called_by_compiler || name.starts_with('_') || self.allowed(def, Lint::UnusedItem) {
                 continue;
             }
-            if !self.is_used(def, item.span, &impl_headers) {
+            let maybe_used = self.damage.covers(module, item.span)
+                || self.damage.names(self.program, module, name, item.span);
+            if !maybe_used && !self.is_used(def, item.span, &impl_headers) {
                 self.diags.push(self.unused_item(module, item, def, what));
             }
         }

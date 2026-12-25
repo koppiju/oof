@@ -1,7 +1,7 @@
 //! The state of the language server, the handling of the messages it understands and the scheduling of the
 //! analysis.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -116,6 +116,14 @@ impl Mailbox {
     }
 }
 
+/// The files whose diagnostics are published.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    All,
+    /// only those whose diagnostics differ from what the editor shows
+    Changed,
+}
+
 /// The language server: the open documents, their last analysis and the diagnostics published for them.
 ///
 /// Every edit counts as a new generation of the texts. The front end of the newest generation runs in the background
@@ -128,8 +136,8 @@ pub struct Server {
     overlay: Overlay,
     /// the open documents, by path
     open: BTreeMap<PathBuf, Url>,
-    /// the files that currently have diagnostics in the editor
-    published: BTreeSet<Url>,
+    /// the diagnostics in the editor, for the files that have some
+    published: BTreeMap<Url, Vec<Diagnostic>>,
     /// the last front end analysis, which answers the requests
     current: Snapshot,
     /// the generation of the texts in `overlay`: counts the changes of the documents
@@ -156,7 +164,7 @@ impl Default for Server {
             state: State::Uninitialized,
             overlay: Overlay::default(),
             open: BTreeMap::new(),
-            published: BTreeSet::new(),
+            published: BTreeMap::new(),
             current: Snapshot::default(),
             edits: 0,
             failed: None,
@@ -398,7 +406,8 @@ impl Server {
 
     /// Starts the next run in the background, unless one is running: the front end of the newest texts if the
     /// analysis is older, otherwise the back end once the diagnostics are due (or publishes the diagnostics if the
-    /// analysis needs no back end).
+    /// analysis needs no back end). Once the errors of a program are published, the run that finds what holds despite
+    /// them follows.
     fn schedule<W: Write>(&mut self, out: &mut Sender<W>, mailbox: &Mailbox) -> io::Result<()> {
         if self.run.is_some() {
             return Ok(());
@@ -408,7 +417,11 @@ impl Server {
             self.run = Some(Run::analyse(self.edits, self.roots(), self.overlay.clone(), notify));
             return Ok(());
         }
-        if self.due.is_none_or(|due| due > Instant::now()) {
+        if self.due.is_some_and(|due| due > Instant::now()) {
+            return Ok(());
+        }
+        if self.due.is_none() {
+            self.start_rest(mailbox);
             return Ok(());
         }
         self.due = None;
@@ -418,9 +431,22 @@ impl Server {
         }
         match self.current.analysis.back_end_job() {
             Some(job) => self.run = Some(Run::check(self.edits, job, mailbox.notifier(self.edits))),
-            None => self.publish_diagnostics(out)?,
+            None => {
+                self.publish_diagnostics(out)?;
+                self.start_rest(mailbox);
+            }
         }
         Ok(())
+    }
+
+    /// Starts the search for what holds in the programs with errors despite them, if it has not run yet. The
+    /// diagnostics of the current analysis are published.
+    fn start_rest(&mut self, mailbox: &Mailbox) {
+        if self.current.generation == self.edits
+            && let Some(job) = self.current.analysis.rest_job()
+        {
+            self.run = Some(Run::check_rest(self.edits, job, mailbox.notifier(self.edits)));
+        }
     }
 
     /// When the main loop has to wake up without an event: when the diagnostics are due while nothing runs.
@@ -442,8 +468,16 @@ impl Server {
                 // the client asked for the hints and lenses before the back end inferred what they show
                 self.refresh_views(out)?;
             }
-            Outcome::Checked(_) => {}
+            Outcome::CheckedRest(results) if newest && !results.is_empty() => {
+                self.current.analysis.apply_rest(results);
+                self.publish(out, Scope::Changed)?;
+                self.refresh_views(out)?;
+            }
+            Outcome::Checked(_) | Outcome::CheckedRest(_) => {}
             Outcome::Failed(Kind::FrontEnd) => self.front_end_failed(out, generation)?,
+            Outcome::Failed(Kind::Rest) => {
+                log_error(out, "the compiler failed on the functions without errors; their advice is missing")?;
+            }
             Outcome::Failed(Kind::BackEnd) => {
                 log_error(out, "the compiler failed on the open documents; the diagnostics are not complete")?;
                 if newest {
@@ -491,10 +525,15 @@ impl Server {
     /// Publishes the diagnostics of every open document and of every other file that has diagnostics now or had some
     /// before (which clears them): the document edited last first, then the other open documents.
     fn publish_diagnostics<W: Write>(&mut self, out: &mut Sender<W>) -> io::Result<()> {
+        self.publish(out, Scope::All)
+    }
+
+    /// Like [`Server::publish_diagnostics`], for the files that `scope` selects.
+    fn publish<W: Write>(&mut self, out: &mut Sender<W>, scope: Scope) -> io::Result<()> {
         let files = self.current.analysis.diagnostics();
         let mut files: FileDiagnostics = files.into_iter().map(|(uri, d)| (self.client_uri(uri), d)).collect();
         let previous = std::mem::take(&mut self.published);
-        for uri in &previous {
+        for uri in previous.keys() {
             files.entry(uri.clone()).or_default();
         }
         let mut files: Vec<(Option<PathBuf>, Url, Vec<Diagnostic>)> =
@@ -502,11 +541,13 @@ impl Server {
         let is_open = |path: &Option<PathBuf>| path.as_ref().is_some_and(|path| self.open.contains_key(path));
         files.sort_by_key(|(path, ..)| (*path != self.last_edited, !is_open(path)));
         for (path, uri, diagnostics) in files {
-            if diagnostics.is_empty() && !previous.contains(&uri) && !is_open(&path) {
-                continue;
-            }
+            let shown = previous.get(&uri);
             if !diagnostics.is_empty() {
-                self.published.insert(uri.clone());
+                self.published.insert(uri.clone(), diagnostics.clone());
+            }
+            let is_unchanged = shown.map_or(&[][..], Vec::as_slice) == diagnostics;
+            if is_unchanged && (scope == Scope::Changed || (diagnostics.is_empty() && !is_open(&path))) {
+                continue;
             }
             let params = PublishDiagnosticsParams { uri, diagnostics, version: None };
             out.notify("textDocument/publishDiagnostics", to_value(params))?;

@@ -2,7 +2,7 @@
 
 use super::def::DefId;
 use crate::datastructures::capabilities::Caps;
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use super::conditions::{ArithOp, CondExpr, ParamNames};
 use super::consts::{ArrayLen, ConstVal};
 
@@ -152,6 +152,40 @@ pub enum TyKind {
     FloatVar(InferVar),
     /// produced after an error has been reported; compatible with everything
     Error,
+}
+
+impl TyKind {
+    /// The types this one is made of.
+    fn components(&self) -> Vec<TyId> {
+        match self {
+            TyKind::Struct { args, .. } | TyKind::Enum { args, .. } | TyKind::Ext { args, .. } => args.clone(),
+            TyKind::EnumSet(set) => set.values.clone(),
+            TyKind::Result { ok, err } => vec![*ok, *err],
+            TyKind::Tuple(elems) => elems.clone(),
+            TyKind::Array { elem: t, .. }
+            | TyKind::Optional(t)
+            | TyKind::Owner { target: t, .. }
+            | TyKind::Buffer(t)
+            | TyKind::Link { target: t, .. }
+            | TyKind::Slice { elem: t, .. }
+            | TyKind::Raw { target: t, .. }
+            | TyKind::Future(t)
+            | TyKind::Sync { inner: t, .. } => vec![*t],
+            TyKind::Fn(f) => f.params.iter().copied().chain([f.ret]).chain(f.error_ty).collect(),
+            TyKind::ConstExpr { lhs, rhs, .. } => vec![*lhs, *rhs],
+            TyKind::Unit
+            | TyKind::Bool
+            | TyKind::Char
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Param { .. }
+            | TyKind::ConstValue(_)
+            | TyKind::Never
+            | TyKind::IntVar(_)
+            | TyKind::FloatVar(_)
+            | TyKind::Error => Vec::new(),
+        }
+    }
 }
 
 /// A function type: its parameters, result and error type.
@@ -310,6 +344,19 @@ impl Types {
     pub fn str_literal(&mut self, common: &Common, len: usize) -> TyId {
         let array = self.array(common.char, len as u64);
         self.intern(TyKind::Link { mutable: false, target: array })
+    }
+
+    /// The types that are the error type or have it among their components (`[]{error}`), which only code with a
+    /// reported error has; the fields of structs and enums are not followed.
+    pub fn with_errors(&self) -> FxHashSet<TyId> {
+        let mut out: FxHashSet<TyId> = FxHashSet::default();
+        // (the components of a type are interned before it)
+        for (kind, id) in self.kinds.iter().zip(0..) {
+            if *kind == TyKind::Error || kind.components().iter().any(|c| out.contains(c)) {
+                out.insert(TyId(id));
+            }
+        }
+        out
     }
 
     /// Number of interned types; type ids are `0..len()`.

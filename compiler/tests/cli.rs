@@ -16,6 +16,30 @@ fn unknown_commands_print_the_usage() {
     }
 }
 
+/// `oofc check` also reports the functions that an error does not affect, after the errors; the exit code stays 1, and
+/// the JSON report, `oofc build` and `oofc run` print the errors only.
+#[test]
+fn check_reports_the_functions_without_errors() {
+    let file = common::target_tmp().join("cli-despite-errors.oof");
+    let src = "u32 first([]u32 xs) { xs[0] }\nu32 broken(u32 n) { ys := new [u8]\n zs := ys\n (ys.len + zs.len) as u32 }\n\
+               u32 calls([]u32 xs) { broken(1) + xs[0] }\nu8 main() { 0 }\n";
+    std::fs::write(&file, src).unwrap();
+    let oofc = |args: &[&str]| {
+        let out = common::command(env!("CARGO_BIN_EXE_oofc")).args(args).arg(&file).output().expect("the compiler runs");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let (code, report, errors) = oofc(&["check", "--report", "--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("error: use of moved value `ys`"), "{errors}");
+    assert!(report.starts_with("first (") && report.contains("B0001") && !report.contains("calls ("), "{report}");
+    assert!(report.ends_with("the report leaves out what the errors affect: `broken`, `calls`\n"), "{report}");
+    for args in [&["check", "--report=json"][..], &["build", "--report"], &["run", "--report"]] {
+        let (code, report, errors) = oofc(args);
+        assert_eq!((code, report.as_str()), (Some(1), ""), "{args:?}: {errors}");
+    }
+}
+
 /// `oofc run --interpret` runs the program in the interpreter with the arguments after `--` and exits with its
 /// status; `oofc run` without `--interpret` builds and runs it natively, with the same behaviour.
 #[test]

@@ -3,7 +3,6 @@
 //@ compile-fail: the argument `Opaque` of `Labeled` does not implement `Fmt`
 // The diagnostics of supertraits and of bounds on trait parameters: an impl without the impl of a supertrait, a cycle
 // of supertraits, and an argument of a generic trait that does not satisfy the bound of its parameter.
-use std.io
 
 trait Named {
     [char] .name()

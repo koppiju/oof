@@ -49,6 +49,11 @@ second (main.oof:3)
          …
 ```
 
+If the program has errors, `oofc check` prints them first and then what it finds in the functions that the errors do not
+affect: warnings, further errors and, with `--report`, their runtime checks. The last line of the report names the functions
+that are missing. The exit code is 1, as for every program with errors. The other forms of the report
+(`--report=json` and so on) and `--report-file` need a program without errors, and so does `oofc build`.
+
 ## `oofc run`
 
 ```text

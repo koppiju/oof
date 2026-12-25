@@ -112,10 +112,30 @@ function does not hide the errors in the others.
 If the compiler knows how to solve a problem, the editor offers it as a quick fix, for example renaming an unused variable to
 `_x`, removing an import, or adding a precondition.
 
+### Functions without errors {#despite-errors}
+
+An error in one function does not hide the warnings, the marks for runtime checks and the inferred attributes of the
+others. The errors appear first, the rest follows a moment later. Only what is certain is shown, so some of it is missing
+until the errors are fixed:
+
+- The function with the error only shows its errors. A function that calls it, directly or through others, shows no marks
+  for runtime checks, because they may depend on what the broken function will do.
+- A name that occurs in broken code counts as used: there is no warning that a function or an import with this name is
+  unused.
+- Checks for links can depend on what the rest of the program does with a `struct`. They are not marked in functions that
+  work with the same types as the broken one. If only the broken function may call a function, its checks for overflow are
+  not marked either. Checks that an index is in bounds are.
+- A `lock` block is not marked for a wait that may not end if the function named as the holder of the lock depends on the
+  broken one.
+- The attributes of functions that access memory through links or owners, or call other functions through pointers, stay as
+  they were before the error.
+- An error outside of the functions, for example in a `struct` or a `use`, can affect every function. Then only errors
+  and warnings are shown.
+
 ## Runtime checks
 
-As soon as the program has no errors, the editor marks every operation for which a runtime check remains, as information and not as
-a problem. The message is the one of the [report](../../language-reference/book/hbc/report.html):
+The editor marks every operation for which a runtime check remains, as information and not as a problem. The message is the
+one of the [report](../../language-reference/book/hbc/report.html):
 
 ```text
 runtime check B0001 in `second`: index into `xs`, and the compiler cannot prove that the index is smaller than the length
@@ -167,7 +187,8 @@ attribute into the code. From then on the compiler makes sure that it stays true
 function, you also see why an attribute does *not* hold: "not `@nopanic`: `a / b`: a division by zero (or an overflow) is
 not excluded (line 2)".
 
-The attributes appear when the program has no errors, and not for generic functions.
+The attributes do not appear for generic functions. While the program has errors, see
+[Functions without errors](#despite-errors).
 
 ### Types that you did not write
 

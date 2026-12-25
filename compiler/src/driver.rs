@@ -20,6 +20,7 @@ use crate::datastructures::layout::{Metadata, MirrorTier};
 use crate::datastructures::native::{NativeLibs, Origin};
 use crate::datastructures::types::sigs::Typed;
 use crate::counterexamples;
+use crate::despite_errors::{Intact, check_rest};
 use crate::passes::c_parts;
 use crate::passes::const_stages;
 use crate::passes::expand::{self, Expanded};
@@ -32,6 +33,7 @@ use crate::passes::llvm;
 use crate::passes::report;
 use crate::passes::resolver::{DiskSources, Overlay, Program, SourceProvider, load_program_with};
 use crate::datastructures::symbols::SymbolTable;
+use crate::passes::type_checker::damage::Damage;
 use crate::passes::type_checker::{check_program_with, collect_symbols, lint_program};
 use crate::utils::diag::pretty::{ColorChoice, Renderer};
 use crate::utils::diag::{Diag, Diags, Severity, plain, unique};
@@ -184,6 +186,8 @@ pub struct FrontEnd {
     pub symbols: SymbolTable,
     /// the diagnostics of the front end (errors and warnings)
     pub diags: Vec<Diag>,
+    /// type errors that are not shown since they may follow from the syntax errors among `diags`
+    pub follow_ups: Vec<Diag>,
 }
 
 impl FrontEnd {
@@ -212,7 +216,7 @@ pub struct BackEnd {
 pub fn check(path: &Path, deps: &Dependencies, sources: &dyn SourceProvider, options: Options) -> Result<Checked, Box<Rejected>> {
     let front = front_end(path, deps, sources, options.library, options.prelude);
     let rejected = front.has_errors();
-    let FrontEnd { mut program, typed, symbols, diags } = front;
+    let FrontEnd { mut program, typed, symbols, diags, .. } = front;
     let Some(typed) = typed.filter(|_| !rejected) else {
         return Err(Box::new(Rejected { program, diags, symbols }));
     };
@@ -288,19 +292,10 @@ fn front_end_once(
     }
     let symbols = timing::time("symbols", || collect_symbols(&program, &typed));
     if !diags.has_errors() {
-        diags.list.extend(timing::time("lints", || lint_program(&program, &typed, &symbols)));
+        diags.list.extend(timing::time("lints", || lint_program(&program, &typed, &symbols, &Damage::default())));
     }
     let diags = program.expansions.relocate_all(diags.list, &program);
-    FrontEnd { program, typed: Some(typed), symbols, diags }
-}
-
-/// Returns from [`back_end`] with the diagnostics if the passes so far reported errors.
-macro_rules! return_on_errors {
-    ($diags:ident) => {
-        if $diags.has_errors() {
-            return Err($diags.list);
-        }
-    };
+    FrontEnd { program, typed: Some(typed), symbols, diags, follow_ups: Vec::new() }
 }
 
 /// Runs the passes after the front end on `program`, type-checked into `typed` without errors: monomorphization,
@@ -324,11 +319,45 @@ pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: 
 /// [`back_end`] before the diagnostics are located.
 fn back_end_passes(
     program: &mut Program,
-    mut typed: Typed,
+    typed: Typed,
     diags: Vec<Diag>,
     options: Options,
 ) -> Result<BackEnd, Vec<Diag>> {
     let mut diags = Diags { list: diags };
+    let (lowered, found) = lower(program, typed, options);
+    diags.list.extend(found);
+    let Some(Lowered { typed, mut mir, impure }) = lowered.filter(|_| !diags.has_errors()) else {
+        return Err(diags.list);
+    };
+    let mut hbc = check_borrows(program, &typed, &mut mir, options);
+    if hbc.diags.iter().any(|d| d.severity == Severity::Error) {
+        // the analyses take every condition as true, also a refuted one: a warning may follow from it
+        hbc.diags.retain(|d| d.severity == Severity::Error);
+    }
+    diags.list.append(&mut hbc.diags);
+    if diags.has_errors() {
+        return Err(diags.list);
+    }
+    diags.list.extend(requirement_violations(program, &typed, &mir, &hbc, options));
+    if diags.has_errors() {
+        return Err(diags.list);
+    }
+    Ok(BackEnd { typed, mir, hbc, impure, warnings: diags.list })
+}
+
+/// A program after MIR construction.
+pub(crate) struct Lowered {
+    /// the program after monomorphization and lambda lifting
+    pub typed: Typed,
+    pub mir: MirOutput,
+    /// the functions with side effects, with why
+    pub impure: Summary<()>,
+}
+
+/// The passes from monomorphization through MIR construction and the purity check, with their diagnostics. They stop
+/// after the first pass that reports errors, so with errors among the diagnostics the program is incomplete, or
+/// missing if its MIR was not built.
+pub(crate) fn lower(program: &mut Program, mut typed: Typed, options: Options) -> (Option<Lowered>, Vec<Diag>) {
     // the tests of the dependencies are theirs: `poof test` runs them in the library's own project
     let dropped = |t: &DefId| !options.tests || package_of(&program.module(program.def(*t).module).name).is_some();
     let (dropped, kept): (Vec<DefId>, Vec<DefId>) = std::mem::take(&mut typed.tests).into_iter().partition(dropped);
@@ -340,14 +369,20 @@ fn back_end_passes(
     let generic_errors = timing::time("generic items", || check_generic_items(program, &typed, options.library));
     let (mut typed, mono_diags) = timing::time("monomorphization", || monomorphization::run(program, typed, options.library));
     timing::note(|| format!("{} functions", typed.bodies.len()));
-    diags.list.extend(mono_diags);
-    return_on_errors!(diags);
+    let mut diags = Diags { list: mono_diags };
+    if diags.has_errors() {
+        return (None, diags.list);
+    }
     diags.list.extend(timing::time("lambda lifting", || mir_build::lift(program, &mut typed)));
-    return_on_errors!(diags);
+    if diags.has_errors() {
+        return (None, diags.list);
+    }
     let mut mir = timing::time("MIR build", || mir_build::build(program, &typed));
     merge_generic_diags(&mut mir.diags, generic_errors);
     diags.list.append(&mut mir.diags);
-    return_on_errors!(diags);
+    if diags.has_errors() {
+        return (Some(Lowered { typed, mir, impure: Summary::default() }), diags.list);
+    }
     // conditions rely on `@pure` (D213), so it is checked in every mode, before hybrid borrow checking
     let mut purity = report::capabilities::purity::check(program, &typed, &mir.bodies);
     if report::capabilities::purity::drop_impure_preconditions(program, &mut typed, &purity.pure) {
@@ -356,8 +391,11 @@ fn back_end_passes(
     }
     diags.list.extend(purity.diags);
     typed.pure_fns = purity.pure;
-    let impure = purity.impure;
-    return_on_errors!(diags);
+    (Some(Lowered { typed, mir, impure: purity.impure }), diags.list)
+}
+
+/// Runs hybrid borrow checking on `mir` as `options` ask for, with the counterexamples of its errors.
+pub(crate) fn check_borrows(program: &Program, typed: &Typed, mir: &mut MirOutput, options: Options) -> HbcOutput {
     let settings = hbc::Settings {
         mode: options.hbc,
         cycle_checks: !options.no_cycle_checks,
@@ -376,27 +414,37 @@ fn back_end_passes(
         solver: options.solver,
         keep_conditions: false,
     };
-    let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
-    timing::time("counterexamples", || counterexamples::show(program, &typed, &mut hbc, settings));
-    diags.list.append(&mut hbc.diags);
-    return_on_errors!(diags);
+    let mut hbc = timing::time("hbc", || hbc::run(program, typed, mir, settings));
+    timing::time("counterexamples", || counterexamples::show(program, typed, &mut hbc, settings));
+    hbc
+}
+
+/// What the checked program must not do but does: a check that static or strict mode forbids, a broken capability, a
+/// recursion without the proof its attributes ask for.
+pub(crate) fn requirement_violations(
+    program: &Program,
+    typed: &Typed,
+    mir: &MirOutput,
+    hbc: &HbcOutput,
+    options: Options,
+) -> Vec<Diag> {
+    let mut diags = Vec::new();
     let whole_program = (options.static_mode, options.static_categories);
-    let requirements = report::static_mode::Requirements::new(program, &typed, whole_program, options.static_library);
+    let requirements = report::static_mode::Requirements::new(program, typed, whole_program, options.static_library);
     // full instrumentation keeps every check on purpose, so static mode and capabilities only constrain the
     // optimized analysis
     if options.hbc == HbcMode::Optimized {
         let _phase = timing::phase("static mode and capabilities");
-        diags.list.extend(report::static_mode::violations(&requirements, &hbc.table, &hbc.precondition_errors));
-        diags.list.extend(report::static_mode::operation_violations(&requirements, &mir.bodies, &hbc));
-        diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc));
+        diags.extend(report::static_mode::violations(&requirements, &hbc.table, &hbc.precondition_errors));
+        diags.extend(report::static_mode::operation_violations(&requirements, &mir.bodies, hbc));
+        diags.extend(report::capabilities::violations(program, typed, &mir.bodies, hbc));
     }
-    diags.list.extend(report::stack::violations(&requirements, program, &hbc.stack));
-    diags.list.extend(timing::time("termination", || {
+    diags.extend(report::stack::violations(&requirements, program, &hbc.stack));
+    diags.extend(timing::time("termination", || {
         let code = (&mir.bodies, &hbc.stack);
-        report::termination::violations(program, &typed, code, options.halts, options.termination_assumptions())
+        report::termination::violations(program, typed, code, options.halts, options.termination_assumptions())
     }));
-    return_on_errors!(diags);
-    Ok(BackEnd { typed, mir, hbc, impure, warnings: diags.list })
+    diags
 }
 
 /// The errors of MIR construction in the generic items of `program` that do not depend on their type arguments,
@@ -422,21 +470,25 @@ fn merge_generic_diags(diags: &mut Vec<Diag>, generic: Vec<Diag>) {
 
 /// The front end of a program whose loading reported errors (`load_errors`: syntax errors, unreadable modules,
 /// conflicting names): what was loaded is type-checked; the diagnostics of the items that loaded without errors are
-/// kept, so that an error in one function does not hide those of the others. Type errors are dropped if an error lies outside
-/// the items (an item lost to a syntax error, a failed `use`), since the missing items could cause follow-up errors
-/// anywhere.
+/// kept, so that an error in one function does not hide those of the others. Type errors are dropped if an error lies outside the items (an item lost to a syntax error, a failed `use`),
+/// since the missing items could cause follow-up errors anywhere.
 fn reject_damaged(program: Program, mut load_errors: Diags, library: LibraryFns) -> FrontEnd {
     if !program.has_root() {
-        return FrontEnd { program, typed: None, symbols: SymbolTable::default(), diags: load_errors.list };
+        return FrontEnd { program, typed: None, symbols: SymbolTable::default(), diags: load_errors.list, follow_ups: Vec::new() };
     }
     let mut type_diags = Diags::default();
     let typed = check_program_with(&program, &mut type_diags, library);
     let symbols = collect_symbols(&program, &typed);
-    if let Some(damaged) = damaged_items(&program, &load_errors.list) {
-        let intact = |d: &Diag| !damaged.iter().any(|(m, span)| *m == d.module && span.lo <= d.span.lo && d.span.lo < span.hi);
-        load_errors.list.extend(type_diags.list.into_iter().filter(intact));
-    }
-    FrontEnd { program, typed: Some(typed), symbols, diags: load_errors.list }
+    let follow_ups = match damaged_items(&program, &load_errors.list) {
+        Some(damaged) => {
+            let intact = |d: &Diag| !damaged.iter().any(|(m, span)| *m == d.module && span.lo <= d.span.lo && d.span.lo < span.hi);
+            let (kept, follow_ups) = type_diags.list.into_iter().partition(intact);
+            load_errors.list.extend::<Vec<Diag>>(kept);
+            follow_ups
+        }
+        None => type_diags.list,
+    };
+    FrontEnd { program, typed: Some(typed), symbols, diags: load_errors.list, follow_ups }
 }
 
 /// The module and span of every top-level item that contains one of the errors among `diags`, or `None` if an error
@@ -482,12 +534,7 @@ fn emit(
     }
     let Checked { program, typed, mir, hbc, .. } = checked;
     let mut report = timing::time("report", || {
-        let contents = report::Contents {
-            explicit: options.report_explicit,
-            assumptions: false,
-            arithmetic: !options.no_arith_report,
-        };
-        let mut report = report::build(program, typed, hbc, &mir.bodies, contents);
+        let mut report = report::build(program, typed, hbc, &mir.bodies, report_contents(options));
         report.error_releases = report::error_releases(program, &mir.error_releases);
         report
     });
@@ -522,6 +569,11 @@ fn emit(
         report.stack = Some(stack);
     }
     Ok(report)
+}
+
+/// What the report lists with `options`.
+fn report_contents(options: Options) -> report::Contents {
+    report::Contents { explicit: options.report_explicit, assumptions: false, arithmetic: !options.no_arith_report }
 }
 
 /// The program of the runtime library (`llvm::runtime_library`): its source checked and generated with the default
@@ -664,6 +716,9 @@ pub struct Job {
     /// whether [`run`] prints the summary line of the report to stderr where it prints no text report (`poof`
     /// prints a summary of its own, D-2026-12-22m)
     pub summary_line: bool,
+    /// whether a program with errors is checked further for what holds in the functions that the errors do not affect
+    /// ([`despite_errors`]): `oofc check`
+    pub despite_errors: bool,
 }
 
 impl Job {
@@ -684,6 +739,7 @@ impl Job {
             deny_warnings: false,
             time_passes: std::env::var_os("OOFC_TIME_PASSES").is_some(),
             summary_line: true,
+            despite_errors: false,
         }
     }
 
@@ -893,6 +949,7 @@ pub(crate) fn parse_build_args(args: &[String], check_only: bool) -> Result<Job,
         }
     }
     job.file = file.ok_or_else(|| USAGE.to_string())?;
+    job.despite_errors = check_only;
     job.out = (!check_only).then(|| out.unwrap_or_else(|| job.file.with_extension("")));
     Ok(job)
 }
@@ -1234,9 +1291,58 @@ pub(crate) fn check_job(job: &Job, options: Options) -> Option<Checked> {
         }
         Err(rejected) => {
             print_diags(&rejected.program, &rejected.diags, job);
+            if job.despite_errors {
+                drop(rejected.program);
+                print_rest(job, options, &rejected.diags);
+            }
             None
         }
     }
+}
+
+/// Prints what holds in the program of `job` despite the errors among the diagnostics `reported` (already printed):
+/// further errors and warnings, and the text report if the job requests it.
+fn print_rest(job: &Job, options: Options, reported: &[Diag]) {
+    let front = front_end(&job.file, &job.deps, &DiskSources, options.library, options.prelude);
+    let FrontEnd { program, typed: Some(typed), follow_ups, .. } = front else { return };
+    let contents = report_contents(options);
+    // (a failure of the compiler here must not hide that the program is rejected as usual)
+    let errors = (reported, follow_ups.as_slice());
+    let rest = quietly(|| timing::time("despite errors", || check_rest(&program, &typed, errors, options, contents)));
+    let Ok(rest) = rest else {
+        eprintln!("note: the compiler failed on the functions without errors; their warnings and advice are missing");
+        return;
+    };
+    print_diags(&program, &rest.diags, job);
+    if job.report == Some(report::Format::Text) && job.report_file.is_none() {
+        let text = match &rest.intact {
+            Some(intact) => intact_report(&program, intact, job),
+            None => "no report: an error outside of the functions may change what holds for each of them\n".to_string(),
+        };
+        if let Err(e) = job.write_report(&text) {
+            eprintln!("{e}");
+        }
+    }
+}
+
+/// The text report of the functions that the errors do not affect, and which ones it leaves out.
+fn intact_report(program: &Program, intact: &Intact, job: &Job) -> String {
+    let report = &intact.findings.report;
+    let entries = match job.style {
+        DiagStyle::Pretty => report::pretty::entries(report, &mut Renderer::new(program, job.report_colors())),
+        DiagStyle::Plain => report::text::entries(report),
+    };
+    let left_out: Vec<String> = intact.left_out.iter().map(|f| format!("`{f}`")).collect();
+    format!("{entries}the report leaves out what the errors affect: {}\n", left_out.join(", "))
+}
+
+/// Runs `f`; if it panics, returns the error without printing it.
+fn quietly<T>(f: impl FnOnce() -> T) -> std::thread::Result<T> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    std::panic::set_hook(hook);
+    result
 }
 
 /// Prints `diags` (each once) to stderr in the style of `job`.

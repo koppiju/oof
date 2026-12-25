@@ -1,7 +1,9 @@
 //! `use` items whose names nothing uses. A name is used if code of the module (outside the `use` items) names what
 //! it imports under the imported name; a glob import is used if code of the module names any item of the imported
 //! module. An import of a module that declares methods of built-in types (`std.str`, D198) is used by a call of one
-//! of them. `pub use` (a re-export) is never reported: other modules may use it.
+//! of them. In a module with broken code, a name in that code counts as a use, and an import that code may use
+//! without naming it (a glob, a trait, a module with methods of built-in types) is not
+//! reported. `pub use` (a re-export) is never reported: other modules may use it.
 
 use std::collections::HashSet;
 
@@ -59,7 +61,8 @@ impl Lints<'_> {
                 let name = alias.as_ref().or(decl.u.module.last()).map(|i| i.name.as_str()).unwrap_or_default();
                 let symbols: HashSet<SymbolId> = self.symbols.of(Entity::Module(decl.target)).into_iter().collect();
                 let methods = self.builtin_methods(decl.target);
-                if !self.names_used(module, &symbols, Some(name), use_spans)
+                if !self.maybe_used(module, decl, name, !methods.is_empty())
+                    && !self.names_used(module, &symbols, Some(name), use_spans)
                     && !self.names_used(module, &methods, None, use_spans)
                 {
                     let msg = format!("the module `{module_name}` is imported as `{name}` but `{name}` is never used");
@@ -69,7 +72,7 @@ impl Lints<'_> {
             UseTree::Glob => {
                 let names = self.program.module(decl.target).names.keys();
                 let symbols: HashSet<SymbolId> = names.flat_map(|n| self.entry_symbols(decl.target, n)).collect();
-                if !self.names_used(module, &symbols, None, use_spans) {
+                if !self.damage.is_in(module) && !self.names_used(module, &symbols, None, use_spans) {
                     let msg = format!("nothing that `use {module_name}::*` imports is used");
                     self.diags.push(self.unused_use(module, decl.item, msg));
                 }
@@ -81,6 +84,7 @@ impl Lints<'_> {
                         let symbols = self.entry_symbols(decl.target, &entries[i].name.name);
                         let methods = self.trait_methods(decl.target, &entries[i].name.name);
                         !symbols.is_empty()
+                            && !self.maybe_used(module, decl, &bound.name, !methods.is_empty())
                             && !self.names_used(module, &symbols, Some(&bound.name), use_spans)
                             && !self.names_used(module, &methods, None, use_spans)
                     })
@@ -99,6 +103,11 @@ impl Lints<'_> {
                 }
             }
         }
+    }
+
+    /// Whether broken code of `module` may use what `decl` imports as `name`, also without naming it if `unnamed`.
+    fn maybe_used(&self, module: ModuleId, decl: &UseDecl, name: &str, unnamed: bool) -> bool {
+        self.damage.is_in(module) && (unnamed || self.damage.names(self.program, module, name, decl.item.span))
     }
 
     /// The symbols of the item `name` of the module `target` (all overloads of a function).

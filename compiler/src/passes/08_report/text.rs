@@ -60,6 +60,11 @@ use crate::datastructures::instrumentation::{Report, ReportEntry, ReportSolverPr
 /// The text form of `report`: the groups (D133) by item — each check with its headline sentence, what it checks,
 /// why it is not proven, hints, and the bookkeeping it needs — followed by the [`summary`].
 pub fn render(report: &Report) -> String {
+    entries(report) + &summary(&report.summary)
+}
+
+/// [`render`] without the summary.
+pub fn entries(report: &Report) -> String {
     let mut s = String::new();
     let groups = groups::groups(report);
     for item in &report.items {
@@ -85,7 +90,6 @@ pub fn render(report: &Report) -> String {
     }
     subsumed(&mut s, &report.subsumed);
     solver_proven(&mut s, &report.solver_proven);
-    s.push_str(&summary(&report.summary));
     s
 }
 

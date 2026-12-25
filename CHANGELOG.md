@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Warnings and advice also show while the program has errors. Before, one broken function hid the warnings, the runtime
+  checks and the inferred attributes of all others. Now the editor and `oofc check --report` show them for every
+  function that the errors do not affect: not for the broken function and its callers, whose checks may change with the
+  repair. The errors still show first. A program with errors is still never built or run.
 - `bounds`, the category of `@strict`, `@static` and their flags, includes the bounds of slices: `xs[lo..hi]` is an error
   if the compiler cannot prove `lo <= hi && hi <= xs.len`. Before, no category included them, not even `all`.
 - Errors of conditions show a counterexample in more cases, on a line of its own directly below the code:

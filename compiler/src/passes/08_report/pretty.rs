@@ -34,6 +34,11 @@ use crate::utils::diag::pretty::Renderer;
 /// The report with an excerpt per group (a check with the bookkeeping it needs, or an entry on its own), rendered by
 /// `renderer` (a renderer of the program the report is about).
 pub fn render(report: &Report, renderer: &mut Renderer) -> String {
+    entries(report, renderer) + &text::summary(&report.summary)
+}
+
+/// [`render`] without the summary.
+pub fn entries(report: &Report, renderer: &mut Renderer) -> String {
     let mut s = String::new();
     for g in groups::groups(report) {
         let (module, span) = g.head.site;
@@ -43,6 +48,5 @@ pub fn render(report: &Report, renderer: &mut Renderer) -> String {
         s.push('\n');
     }
     text::solver_proven(&mut s, &report.solver_proven);
-    s.push_str(&text::summary(&report.summary));
     s
 }

@@ -798,7 +798,7 @@ pub fn category(kind: RtKind) -> &'static str {
 }
 
 /// A check of the report, named by its item and id (`List::push_back`, `L0002`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct CheckRef {
     pub item: String,
     pub check: String,

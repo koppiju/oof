@@ -58,7 +58,7 @@ mod text;
 mod wording;
 
 pub use self::diagnostics::{advice, violations};
-pub use self::editor::{EditorView, editor};
+pub use self::editor::{EditorView, LockWait, editor};
 pub use self::text::text;
 
 /// The report as JSON (`--report=termination-json`; [`json`]).

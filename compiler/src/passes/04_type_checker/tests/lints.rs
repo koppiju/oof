@@ -13,7 +13,7 @@ fn lint(src: &str) -> Vec<Diag> {
     let typed = check_program(&program, &mut diags);
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "unexpected type errors: {errors:#?}\nin:\n{src}");
-    lint_program(&program, &typed, &collect_symbols(&program, &typed))
+    lint_program(&program, &typed, &collect_symbols(&program, &typed), &Default::default())
 }
 
 /// The messages of the lints of `src`, warnings and errors.
@@ -242,6 +242,6 @@ fn trait_imports_are_used_by_method_calls() {
     let program = crate::passes::resolver::load_program_from(&root, &sources, &mut diags);
     let typed = check_program(&program, &mut diags);
     assert!(!diags.has_errors(), "{:#?}", diags.list);
-    let lints = lint_program(&program, &typed, &collect_symbols(&program, &typed));
+    let lints = lint_program(&program, &typed, &collect_symbols(&program, &typed), &Default::default());
     assert!(lints.is_empty(), "{:#?}", lints.iter().map(|d| &d.msg).collect::<Vec<_>>());
 }

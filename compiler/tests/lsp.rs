@@ -1457,6 +1457,39 @@ fn half_written_code_keeps_the_symbols_and_diagnostics_of_intact_functions() {
     client.shutdown();
 }
 
+/// The first two functions are intact: a warning, a runtime check and inferred attributes.
+const INTACT: &str = "u32 first([]u32 xs) { xs[0] }\nu32 unused_inside(u32 n) {\n    k := 3\n    n\n}\n";
+
+/// While a function has an error, of the front end or of a later pass, the others keep their warnings, advice and
+/// inferred attributes; the errors are published before them.
+#[test]
+fn errors_leave_the_advice_and_the_attributes_of_intact_functions() {
+    let main = uri(&workspace("despite_errors").join("main.oof"));
+    let mut client = Client::start();
+    let broken = [
+        ("u32 broken(u32 n) { if n > 3 { } }", "missing return value"),
+        ("usize broken([u32] xs) { ys := xs\n ys.len + xs.len }", "use of moved value"),
+        ("@nopanic\nu32 broken([]u32 ys) { ys[0] }", "this may panic, but `broken` is declared `@nopanic`"),
+    ];
+    for (version, (broken, error)) in broken.iter().enumerate() {
+        let text = format!("{INTACT}{broken}\nu8 main() {{ 0 }}\n");
+        match version {
+            0 => client.open(&main, &text),
+            _ => client.change(&main, version as i32 + 1, &text),
+        }
+        let has = |found: &[Value], message: &str| found.iter().any(|d| d["message"].as_str().unwrap().contains(message));
+        let errors = client.diagnostics(&main);
+        assert!(has(&errors, error) && !has(&errors, "runtime check"), "the errors come first: {errors:#?}");
+        let all = client.diagnostics(&main);
+        for message in [error, "the variable `k` is never used", "runtime check B0001 in `first`"] {
+            assert!(has(&all, message), "{message}: {all:#?}");
+        }
+        let lenses = client.code_lenses(&main);
+        assert!(lens_titles(&lenses, 0).contains(&"inferred: @pure".to_string()), "{lenses:#?}");
+    }
+    client.shutdown();
+}
+
 /// The code actions at the start of the document `uri`.
 fn first_line_actions(client: &mut Client, uri: &str) -> Vec<Value> {
     let range = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } });
@@ -2457,12 +2490,11 @@ fn completion_offers_postfix_calls_that_consume_an_owning_raw_pointer() {
     let ignored = apply_item(POSTFIX_PROGRAM, &ignore);
     assert_eq!(ignored, POSTFIX_PROGRAM.replace(line, "        ignore(buf)\n"));
     // the rewritten programs are valid
-    for (version, text) in [(2, &freed), (3, &ignored)] {
-        client.change(&main, version, text);
-        let errors: Vec<Value> = client.diagnostics(&main).into_iter().filter(|d| d["severity"] == json!(1)).collect();
+    client.shutdown();
+    for text in [&freed, &ignored] {
+        let errors: Vec<Value> = quiet_diagnostics(&main, text).into_iter().filter(|d| d["severity"] == json!(1)).collect();
         assert!(errors.is_empty(), "{text}: {errors:#?}");
     }
-    client.shutdown();
 }
 
 const POSTFIX_FNS_PROGRAM: &str = "struct Pt(u32 x)\nimpl Pt {\n    u32 .get() { this.x }\n    u0 drop(Self self) {}\n}\n\
