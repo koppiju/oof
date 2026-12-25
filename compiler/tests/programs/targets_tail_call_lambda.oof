@@ -1,0 +1,13 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A call that is the body of a lambda: the function pointer it returns reaches the callers, and the call through
+// it is one of the functions that reach it.
+use std.io
+u0 a() { io::println("a") }
+fn u0 () pick() { a }
+u8 main() {
+    get := () => pick()
+    f := get()
+    f()
+    0
+}

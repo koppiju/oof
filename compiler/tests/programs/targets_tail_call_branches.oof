@@ -1,0 +1,16 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// Calls in the tails of the branches of an `if`: the function pointer it returns reaches the callers, and the call
+// through it is one of the functions that reach it.
+use std.io
+u0 a() { io::println("a") }
+u0 b() { io::println("b") }
+u0 c() { io::println("c") }
+fn u0 () first() { a }
+fn u0 () second() { b }
+fn u0 () wrap(u32 n) { if n == 0 { first() } else if n == 1 { second() } else { c } }
+u8 main() {
+    mut u32 i = 0
+    while i < 3 { f := wrap(i); f(); i += 1 }
+    0
+}

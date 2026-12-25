@@ -169,3 +169,30 @@ fn function_types_in_generic_structs_handed_to_foreign_code_stay_unknown() {
     let kept = run(&program("#mut i32"));
     assert_eq!(calls(&kept, "call"), (vec!["same".to_string()], 0));
 }
+
+/// A call in tail position stores the callee's result straight into the caller's result.
+#[test]
+fn the_result_of_a_tail_call_reaches_the_callers_of_its_function() {
+    let o = run(&format!(
+        "{HOOKS}fn u0 (&mut Node) pick(u1 c) {{ if c {{ bump }} else {{ twice }} }}\n\
+         fn u0 (&mut Node) wrap(u1 c) {{ pick(c) }}\n\
+         fn u0 (&mut Node) through(fn (fn u0 (&mut Node)) (u1) chooser) {{ chooser(true) }}\n\
+         u8 main() {{ mut a := Node(1, none)\n f := wrap(true)\n f(&mut a)\n g := through(pick)\n g(&mut a)\n 0 }}"
+    ));
+    assert_eq!(calls(&o, "through"), (vec!["pick".to_string()], 0));
+    let (direct, indirect) = calls(&o, "main");
+    assert_eq!(indirect, 0);
+    assert!(direct.contains(&"bump".to_string()) && direct.contains(&"twice".to_string()), "{direct:?}");
+}
+
+/// The lifted function of a context whose body is one call returns the callee's result in tail position.
+#[test]
+fn the_result_of_a_call_started_as_a_task_reaches_the_join() {
+    let o = run(&format!(
+        "use std.thread\n{HOOKS}fn u0 (&mut Node) pick(u1 c) {{ if c {{ bump }} else {{ twice }} }}\n\
+         u8 main() {{ mut a := Node(1, none)\n fut := thread::spawn pick(true)\n f := fut->join()\n f(&mut a)\n 0 }}"
+    ));
+    let (direct, indirect) = calls(&o, "main");
+    assert_eq!(indirect, 0);
+    assert!(direct.contains(&"bump".to_string()) && direct.contains(&"twice".to_string()), "{direct:?}");
+}

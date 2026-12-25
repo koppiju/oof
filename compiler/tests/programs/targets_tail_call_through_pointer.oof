@@ -1,0 +1,14 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A call through a function pointer in tail position: the function pointer it returns reaches the callers, and the
+// call through it is one of the functions that reach it.
+use std.io
+u0 a() { io::println("a") }
+u0 b() { io::println("b") }
+fn u0 () pick(u1 c) { if c { a } else { b } }
+fn u0 () wrap(fn (fn u0 ()) (u1) chooser, u1 c) { chooser(c) }
+u8 main() {
+    f := wrap(pick, false)
+    f()
+    0
+}

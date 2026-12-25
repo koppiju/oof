@@ -1,0 +1,15 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A call that is the whole body of a task: the function pointer it returns reaches the callers, and the call
+// through it is one of the functions that reach it.
+use std.io
+use std.thread
+u0 a() { io::println("a") }
+u0 b() { io::println("b") }
+fn u0 () pick(u1 c) { if c { a } else { b } }
+u8 main() {
+    fut := thread::spawn pick(true)
+    f := fut->join()
+    f()
+    0
+}

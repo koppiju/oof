@@ -1,0 +1,13 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A call of a generic function in tail position: the function pointer it returns reaches the callers, and the call
+// through it is one of the functions that reach it.
+use std.io
+u0 a() { io::println("a") }
+T same[T](T x) { x }
+T twice[T](T x) { same(x) }
+u8 main() {
+    f := twice(a)
+    f()
+    0
+}

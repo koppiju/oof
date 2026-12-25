@@ -347,9 +347,9 @@ impl<'r> Flow<'r> {
 
     fn call(&mut self, def: DefId, body: &Body, b: usize, callee: &Callee, args: &[Operand], dest: &Place) {
         match callee {
-            Callee::Fn(f) => self.direct(def, body, *f, args, dest),
+            Callee::Fn(f) => self.direct(def, body, *f, args, Some(dest)),
             Callee::Spawn(s) => {
-                self.direct(def, body, s.func, args, &Place::local(RETURN_PLACE));
+                self.direct(def, body, s.func, args, None);
                 // the value of a context reaches its joiner through the future
                 if let Some(key) = self.keys.get(&s.func).map(|k| k.ret).and_then(|r| self.fn_key(r)) {
                     let from = Src::Slot(self.local_of(s.func, RETURN_PLACE));
@@ -377,17 +377,16 @@ impl<'r> Flow<'r> {
     }
 
     /// The constraints of a direct call of `f` (also for each target of a call through a pointer). The caller's
-    /// `dest` receives the callee's result; for a context start `dest` is ignored.
-    fn direct(&mut self, def: DefId, body: &Body, f: DefId, args: &[Operand], dest: &Place) {
+    /// `dest` receives the callee's result (also where it is the caller's own result: a call in tail position);
+    /// a context start has none, its value reaches the joiner through the future.
+    fn direct(&mut self, def: DefId, body: &Body, f: DefId, args: &[Operand], dest: Option<&Place>) {
         for (i, op) in args.iter().enumerate() {
             if self.op_key(body, op).is_some() {
                 let from = self.src(def, body, op);
                 self.flow(from, self.local_of(f, Local(i as u32 + 1)));
             }
         }
-        if dest.whole_local() != Some(RETURN_PLACE)
-            && let Some(to) = self.slot(def, body, dest)
-        {
+        if let Some(to) = dest.and_then(|dest| self.slot(def, body, dest)) {
             let from = Src::Slot(self.local_of(f, RETURN_PLACE));
             self.flow(Some(from), to);
         }
@@ -448,7 +447,7 @@ impl<'r> Flow<'r> {
                     added = true;
                     let body = &bodies[&def];
                     if let TerminatorKind::Call { args, destination, .. } = &body.blocks[b].terminator.kind {
-                        self.direct(def, body, f, args, destination);
+                        self.direct(def, body, f, args, Some(destination));
                     }
                 }
             }

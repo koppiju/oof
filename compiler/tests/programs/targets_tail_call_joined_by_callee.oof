@@ -1,0 +1,15 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A join in tail position, of a task whose body is a call: the function pointer it returns reaches the callers,
+// and the call through it is one of the functions that reach it.
+use std.io
+use std.thread
+u0 a() { io::println("a") }
+fn u0 () pick() { a }
+fn u0 () wait(Future[fn u0 ()] fut) { fut->join() }
+u8 main() {
+    fut := thread::spawn pick()
+    f := wait(fut)
+    f()
+    0
+}
