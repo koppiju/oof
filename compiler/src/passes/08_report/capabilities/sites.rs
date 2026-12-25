@@ -3,7 +3,7 @@
 //! final bodies, after hybrid borrow checking erased what it proved, so a check that the analysis removed or a
 //! `lock` block that it erased or lowered to an atomic access is no site.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use super::super::operation_text;
@@ -18,6 +18,8 @@ use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::hbc::preconditions::Advice;
+use crate::passes::hbc::preconditions::arithmetic::Arithmetic;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::targets::OUTSIDE_TARGET_SET;
 use crate::passes::hbc::types::TypeRel;
@@ -30,6 +32,8 @@ pub(crate) struct Site {
     pub cap: Capability,
     pub span: Span,
     pub what: String,
+    /// for an integer operation that may panic: its position in the body (block, statement), for [`Sites::advice`]
+    pub operation: Option<(usize, usize)>,
 }
 
 /// Finds the sites of bodies.
@@ -40,16 +44,34 @@ pub(super) struct Sites<'a> {
     stack_checks: HashSet<DefId>,
     /// whether destroying a value of a type may use the runtime's work list (cache of [`Sites::uses_work_list`])
     work_list: RefCell<HashMap<TyId, bool>>,
+    /// the bodies of the program, for the search of missing preconditions (D242)
+    bodies: &'a HashMap<DefId, Body>,
+    /// the search, created when the first advice is asked for
+    arithmetic: OnceCell<Arithmetic<'a, 'a>>,
 }
 
 impl<'a> Sites<'a> {
-    pub fn new(rel: &'a TypeRel<'a>, table: &'a InstrTable, stack: &StackPlan) -> Sites<'a> {
+    pub fn new(
+        rel: &'a TypeRel<'a>,
+        table: &'a InstrTable,
+        stack: &StackPlan,
+        bodies: &'a HashMap<DefId, Body>,
+    ) -> Sites<'a> {
         Sites {
             rel,
             entries: table.entries.iter().map(|e| (e.info.id, e)).collect(),
             stack_checks: stack.checks.iter().map(|c| c.func).collect(),
             work_list: RefCell::new(HashMap::new()),
+            bodies,
+            arithmetic: OnceCell::new(),
         }
+    }
+
+    /// For an integer operation that may panic, the precondition after which it cannot, with why it may panic
+    /// without it (D242).
+    pub fn advice(&self, body: &Body, site: &Site) -> Option<Advice> {
+        let (block, statement) = site.operation?;
+        self.arithmetic.get_or_init(|| Arithmetic::new(self.rel, self.bodies)).missing(body, block, statement)
     }
 
     /// The sites of `body`, in the order of its blocks.
@@ -57,17 +79,23 @@ impl<'a> Sites<'a> {
         let implicit = self.implicit_allocations(body.owner);
         // an implicit allocation is one site, however many pushes fill its growable array
         let mut reported = HashSet::new();
-        let mut out = Vec::new();
-        let mut add = |cap, span, what: String| out.push(Site { cap, span, what });
+        let out = RefCell::new(Vec::new());
+        let mut add = |cap, span, what: String| out.borrow_mut().push(Site { cap, span, what, operation: None });
         if self.stack_checks.contains(&body.owner) {
             let what = "checks the stack when it is entered: it is part of a recursion whose depth is not proven bounded";
             add(NoPanic, body.span, what.into());
         }
-        for bb in &body.blocks {
-            for st in &bb.statements {
+        for (b, bb) in body.blocks.iter().enumerate() {
+            for (i, st) in bb.statements.iter().enumerate() {
                 let span = st.origin.span;
                 match &st.kind {
-                    StatementKind::Assign(dest, rv) => self.rvalue(body, dest, rv, span, &mut add),
+                    StatementKind::Assign(dest, rv) => {
+                        let before = out.borrow().len();
+                        self.rvalue(body, dest, rv, span, &mut add);
+                        if let (Rvalue::Binary(..), Some(site)) = (rv, out.borrow_mut().get_mut(before)) {
+                            site.operation = Some((b, i));
+                        }
+                    }
                     StatementKind::Rt(op) if op.test.is_none() => self.rt_op(op.id, &op.kind, span, &mut add),
                     StatementKind::DestroyGroup { check: Some(id), .. } => self.check(*id, span, &mut add),
                     _ => {}
@@ -100,7 +128,7 @@ impl<'a> Sites<'a> {
                 _ => {}
             }
         }
-        out
+        out.into_inner()
     }
 
     /// The allocations the program does not write in the body of `f`: the implicit conversions to growable arrays

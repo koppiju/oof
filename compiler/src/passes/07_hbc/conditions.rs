@@ -95,6 +95,12 @@ pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, B
     }
 }
 
+/// Whether the division (or remainder) of the statement `statement` of the block `block` of `body` cannot fail, by
+/// the facts of the body alone (for the search of missing preconditions, D242).
+pub(crate) fn proves_division(rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
+    proven_divisions(rel, body, State::default()).contains(&(block, statement))
+}
+
 /// The divisions and remainders of the body (block, statement) that cannot fail.
 fn proven_divisions(rel: &TypeRel, body: &Body, entry: State) -> Vec<(usize, usize)> {
     let is_division = |st: &StatementKind| matches!(st, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, ..)));

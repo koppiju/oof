@@ -32,7 +32,8 @@ use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::TyCx;
 use crate::passes::resolver::Program;
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Fix};
+use super::wording::how_to_remove;
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// At most this many sites of the function itself and this many calls are labelled in one error.
@@ -53,11 +54,11 @@ pub fn violations(
     }
     let tcx = TyCx { program, typed };
     let rel = TypeRel::new(&tcx);
-    let finder = Sites::new(&rel, table, stack);
+    let finder = Sites::new(&rel, table, stack, bodies);
     let sites: HashMap<DefId, Vec<Site>> = bodies.iter().map(|(f, b)| (*f, finder.of(b))).collect();
     let mut diags = Vec::new();
     for cap in Capability::ALL {
-        let check = Check { program, rel: &rel, bodies, sites: &sites, cap, summary: Summary::new() };
+        let check = Check { program, rel: &rel, bodies, finder: &finder, sites: &sites, cap, summary: Summary::new() };
         let own = |b: &Body| check.own(b.owner).map(|s| ((), s.span)).collect();
         let summary = call_summaries::summarize(&rel, bodies, &own, &|g| declares(g, cap));
         let check = Check { summary, ..check };
@@ -81,14 +82,18 @@ pub fn sites_text(
 ) -> String {
     let tcx = TyCx { program, typed };
     let rel = TypeRel::new(&tcx);
-    let finder = Sites::new(&rel, table, stack);
+    let finder = Sites::new(&rel, table, stack, bodies);
     let mut lines = Vec::new();
     for f in sorted_defs(bodies) {
         let module = def_module(program, f);
         let name = item_path(program, f);
         for s in finder.of(&bodies[&f]).into_iter().filter(|s| s.cap == cap) {
             let (file, line, col) = short_location(program, module, s.span.lo);
-            lines.push(format!("{file}:{line}:{col}: in `{name}`: {}\n", s.what));
+            let mut text = format!("{file}:{line}:{col}: in `{name}`: {}\n", s.what);
+            if let Some(a) = finder.advice(&bodies[&f], &s) {
+                text += &format!("  Why: {}.\n  {}\n", a.why, how_to_remove(&a.remedy.hint));
+            }
+            lines.push(text);
         }
     }
     format!("{}{} {}\n", lines.concat(), plural_sites(lines.len()), cap.violation())
@@ -104,6 +109,7 @@ struct Check<'c> {
     program: &'c Program,
     rel: &'c TypeRel<'c>,
     bodies: &'c HashMap<DefId, Body>,
+    finder: &'c Sites<'c>,
     sites: &'c HashMap<DefId, Vec<Site>>,
     cap: Capability,
     /// the functions that may break the capability, with why
@@ -132,8 +138,10 @@ impl Check<'_> {
         if let Some(at) = decl.attr(cap) {
             d = d.label(module, at, format!("`{cap}` is declared here"));
         }
+        let mut advice = Vec::new();
         for site in self.own(f).take(MAX_LABELS) {
             d = d.label(module, site.span, site.what.clone());
+            advice.extend(self.finder.advice(&self.bodies[&f], site));
         }
         // each callee that breaks the capability once, with one chain down to a site
         let mut callees = BTreeMap::new();
@@ -150,7 +158,15 @@ impl Check<'_> {
             d = d.label(module, span, format!("`{name}` calls `{callee}` here, which {which}"));
             d = call_summaries::explain(program, &self.summary, (g, &()), &w, d);
         }
-        d.note(note(cap)).hint(hint(cap))
+        d = d.note(note(cap));
+        // the preconditions that remove sites of the function itself (D242) come before the general hint
+        for a in advice {
+            d = d.note(format!("{}.", capitalized(&a.why))).hint(a.remedy.hint.clone());
+            if let Some(i) = a.remedy.insertion {
+                d = d.fix(Fix::replace(i.title, Span::new(i.at, i.at), i.text));
+            }
+        }
+        d.hint(hint(cap))
     }
 
     /// The text of the site of `f` at `span`.
@@ -158,6 +174,12 @@ impl Check<'_> {
         let what = self.own(f).find(|s| s.span == span).map(|s| s.what.clone());
         format!("in `{}`: {}", item_path(self.program, f), what.unwrap_or_else(|| self.cap.violation().into()))
     }
+}
+
+/// The sentence with its first letter in upper case.
+fn capitalized(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// Why the capability matters.

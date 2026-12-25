@@ -983,6 +983,12 @@ pub(crate) fn elide_ordered_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<
     }
 }
 
+/// Whether the order facts prove that the integer operation of the statement `statement` of the block `block` of
+/// `body` cannot overflow (for the search of missing preconditions, D242).
+pub(crate) fn proves_arithmetic(rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
+    Bounds::new(rel, body).proven_arithmetic().contains(&(block, statement))
+}
+
 /// Removes the bounds checks of the slices `p[lo..hi]` whose bounds the analysis proves (they become
 /// `checked: false`; not instrumentation sites: they have no verdicts and are not reported).
 pub(crate) fn elide_slice_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {

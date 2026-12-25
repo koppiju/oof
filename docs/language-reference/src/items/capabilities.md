@@ -99,6 +99,16 @@ main.oof:7:19: in `main`: waits for a task to end (`Future::join`)
 2 sites may wait
 ```
 
+*Preview.* An integer operation that may panic only because a fact about a parameter is missing comes with that
+fact as a precondition (D242, [missing preconditions](../hbc/report.md#missing-preconditions)), in the list and in
+the `@nopanic` error (there also as a quick fix):
+
+```text
+main.oof:1:23: in `f`: a division by zero (or an overflow) is not excluded
+  Why: nothing in `f` excludes 0 for the parameter `d`: `a / d` panics when `d` is 0.
+  How to remove it: add the precondition `d != 0` to the parameter `d` of `f` (`u32 d: d != 0`); the callers then show it where they call `f`. Or, if callers may pass `d == 0`, return an optional (`?u32`): test `d != 0` and return `none` otherwise.
+```
+
 ## The library
 
 liboof declares the capabilities its functions keep, so that code with capabilities can call them: the integer

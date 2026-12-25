@@ -383,7 +383,8 @@ fn site_reports_list_what_breaks_a_capability() {
     assert!(!panics.contains("acquires a lock"), "{panics}");
 }
 
-/// D242: the report names the precondition that proves a bounds check (`--report`, also as a fix in the JSON form).
+/// D242: the report names the precondition that proves a bounds check (`--report`, also as a fix in the JSON form),
+/// and `--report=panics` the one that excludes an overflow or a division by zero.
 #[test]
 fn reports_name_missing_preconditions() {
     let (advice, _) = check_output("missing_preconditions.oof", &["--report"]);
@@ -399,6 +400,17 @@ fn reports_name_missing_preconditions() {
     assert_eq!(fix["title"], "add the precondition `players.len > 0`", "{json:#}");
     assert_eq!(fix["location"], "missing_preconditions.oof:7:30");
     assert_eq!(fix["insert"], ": players.len > 0");
+    let (panics, _) = check_output("missing_preconditions.oof", &["--report=panics"]);
+    for expected in [
+        "  Why: nothing in `share` excludes 0 for the parameter `d`: `a / d` panics when `d` is 0.\n  How to remove it: \
+         add the precondition `d != 0` to the parameter `d` of `share` (`u32 d: d != 0`)",
+        "  Why: nothing in `add` bounds the parameter `b`: `a + b` may overflow `u8` when `b` is larger than 155.\n  \
+         How to remove it: add the precondition `b <= 155` to the parameter `b` of `add` (`u8 b: b <= 155`)",
+        "add the preconditions `a <= 127` and `b <= 127` to the parameters `a` and `b` of `add2`",
+        "add the precondition `b <= a` to the parameter `b` of `sub`",
+    ] {
+        assert!(panics.contains(expected), "{expected}\n---\n{panics}");
+    }
 }
 
 /// `--report=allocs` lists every implicit conversion to a growable array at the converted expression.

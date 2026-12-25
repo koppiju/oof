@@ -425,6 +425,12 @@ start of the function, exactly as it does for a written precondition, and runs t
 suggested precondition removes the check (and the weakest condition of its form is the one suggested). The calls
 must then show the condition; a call that does not is a compile error that names it.
 
+The same advice is given for integer operations that may panic, which `--report=panics` and `@nopanic` errors list
+([capabilities](../items/capabilities.md#reports)): `d != 0` for a divisor (`d > 0` if it is signed), `b <= a` for an
+unsigned `a - b`, `a >= 5` for `a - 5`, and for `+`, `*` and shifts the largest bound under which the operation
+cannot overflow (`b <= 155` for `a + b` of `u8` with `a: a <= 100`; `s <= 31` for `x << s` of `u32`). Where only
+bounds on both operands help, both are named, without a quick fix.
+
 ### Other hints
 
 | What the compiler sees | Advice |
