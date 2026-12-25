@@ -26,6 +26,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   -(2^64 - 1); it computed the distance between the two bounds past the range it computes in, took the wrapped number
   for a fact, and everything followed from it, also "`r` is not 0". A distance or a sum of offsets that does not fit
   is no fact now.
+- Copies of values that store links are counted whatever they are stored in. Some were not: a struct, tuple, enum or
+  array with links in `some(..)`, also when it is converted to `?S` or returned by `swap_remove`; `[x; n]` of a temporary;
+  and arrays of more than 64 elements or values nested more than eight levels deep. The linked object could then be destroyed
+  while the copy existed, and the program read freed memory, in the default mode and with `--hbc=full`. Now the
+  lifetime check stops it.
 - Warnings and advice also show while the program has errors. Before, one broken function hid the warnings, the runtime
   checks and the inferred attributes of all others. Now the editor and `oofc check --report` show them for every
   function that the errors do not affect: not for the broken function and its callers, whose checks may change with the

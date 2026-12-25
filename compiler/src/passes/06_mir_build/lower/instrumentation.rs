@@ -4,13 +4,14 @@
 use super::Builder;
 use super::guards::GuardAccess;
 use crate::datastructures::ir::mir::{
-    AggregateKind, Local, Operand, Place, Projection, RETURN_PLACE, RtKind, RtOp, RtOpKind, Rvalue, StatementKind,
+    AggregateKind, Callee, Local, Operand, Origin, Place, Projection, RETURN_PLACE, RtKind, RtOp, RtOpKind, Rvalue, Statement,
+    StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 
-/// Maximum depth of nested structs and arrays searched for stored links.
+/// Nested structs and arrays are searched this deep for stored links; a value nested deeper is counted as a whole.
 const MAX_LINK_PATH_DEPTH: u32 = 8;
-/// Arrays longer than this are not searched for stored links element by element.
+/// Arrays up to this length are searched for stored links element by element; a longer one is counted as a whole.
 const MAX_LINK_PATH_ELEMS: u64 = 64;
 
 /// `base` extended by the relative projections `rel`.
@@ -21,100 +22,162 @@ fn extend(base: &Place, rel: &[Projection]) -> Place {
 }
 
 impl Builder<'_, '_> {
-    /// Relative paths of the links stored (by value) in a value of type `ty`, or of the enums and inline optionals
-    /// storing links.
+    /// Relative paths of the places whose retains count every link stored (by value) in a value of type `ty`: the
+    /// links themselves where the type names them, and the whole of a part whose links only the retain of the part
+    /// finds (an enum, an inline optional, an array longer than [`MAX_LINK_PATH_ELEMS`], a value nested deeper than
+    /// [`MAX_LINK_PATH_DEPTH`]). The paths are disjoint and cover every link of the value: a link that no path
+    /// reaches would be copied without being counted.
     fn link_paths(&self, ty: TyId) -> Vec<Vec<Projection>> {
         let mut out = Vec::new();
-        self.collect_link_paths(ty, &mut vec![], &mut out, 0);
+        if self.tcx.has_link(ty) {
+            self.collect_link_paths(ty, &mut vec![], &mut out, 0);
+        }
         out
     }
 
+    /// Appends the paths of [`Self::link_paths`] for the part of type `ty` at `prefix`, which stores a link.
     fn collect_link_paths(&self, ty: TyId, prefix: &mut Vec<Projection>, out: &mut Vec<Vec<Projection>>, depth: u32) {
-        if depth > MAX_LINK_PATH_DEPTH {
-            return;
-        }
-        let is_link = |k: &TyKind| matches!(k, TyKind::Link { .. } | TyKind::Slice { .. });
-        let k = self.kind(ty);
-        if is_link(k) || matches!(k, TyKind::Optional(i) if is_link(self.kind(*i))) {
+        let mut parts: Vec<(Projection, TyId)> = match self.kind(ty) {
+            _ if depth > MAX_LINK_PATH_DEPTH => vec![],
+            TyKind::Struct { .. } => {
+                let fields = self.tcx.struct_fields(ty).into_iter().enumerate();
+                fields.map(|(i, f)| (Projection::Field(i as u32), f)).collect()
+            }
+            TyKind::Array { elem, len } if len.value() <= MAX_LINK_PATH_ELEMS => {
+                (0..len.value()).map(|i| (Projection::ConstIndex(i), *elem)).collect()
+            }
+            // a link; or a part that is counted as a whole: the retain of the code generator walks the value and
+            // counts the links it holds (those of the variant held, of every element)
+            _ => vec![],
+        };
+        parts.retain(|(_, t)| self.tcx.has_link(*t));
+        if parts.is_empty() {
             out.push(prefix.clone());
             return;
         }
-        let mut child = |proj: Projection, t: TyId| {
+        for (proj, t) in parts {
             prefix.push(proj);
             self.collect_link_paths(t, prefix, out, depth + 1);
             prefix.pop();
-        };
-        match k {
-            TyKind::Struct { .. } => {
-                for (i, f) in self.tcx.struct_fields(ty).into_iter().enumerate() {
-                    child(Projection::Field(i as u32), f);
-                }
-            }
-            TyKind::Array { elem, len } if len.value() <= MAX_LINK_PATH_ELEMS => {
-                for i in 0..len.value() {
-                    child(Projection::ConstIndex(i), *elem);
-                }
-            }
-            // which links an enum or an inline optional holds is known only at run time: the retain names the
-            // whole value (the code generator retains the links of the variant held)
-            TyKind::Enum { .. } | TyKind::Optional(_) if self.tcx.has_link(ty) => out.push(prefix.clone()),
-            _ => {}
         }
     }
 
-    /// The places that hold a new copy of a link after `dest = rv` (each needs a retain).
-    fn copied_links(&self, dest: &Place, dty: TyId, rv: &Rvalue) -> Vec<Place> {
-        let links_in = |p: &Place, ty: TyId| self.link_paths(ty).iter().map(|r| extend(p, r)).collect::<Vec<_>>();
-        let mut retains = Vec::new();
+    /// The parts of `dest` that hold a copy of a value with links after `dest = rv`: the place that every such
+    /// operand is copied to. The links stored in these parts exist once more than before.
+    fn copied_parts(&self, dest: &Place, rv: &Rvalue) -> Vec<Place> {
+        let copied = |op: &Operand| self.stores_copied_link(op);
         match rv {
-            Rvalue::Use(Operand::Copy(_)) => retains.extend(links_in(dest, dty)),
-            Rvalue::Link { .. } | Rvalue::SliceOf { .. } => retains.push(dest.clone()),
+            // the payload of an optional and the error of a failure are counted through the whole value
+            Rvalue::Use(op) | Rvalue::Some(op) | Rvalue::Cast(op, _) | Rvalue::Failure(op, _) if copied(op) => {
+                vec![dest.clone()]
+            }
+            Rvalue::New(op) if copied(op) => vec![dest.project(Projection::Deref)],
+            Rvalue::Repeat(op, n) if copied(op) && *n <= MAX_LINK_PATH_ELEMS => {
+                (0..*n).map(|k| dest.project(Projection::ConstIndex(k))).collect()
+            }
+            Rvalue::Repeat(op, _) if copied(op) => vec![dest.clone()],
             Rvalue::Aggregate(kind, ops) => {
-                for (i, op) in ops.iter().enumerate() {
-                    if !matches!(op, Operand::Copy(_)) {
-                        continue;
+                let part = |i: usize| match kind {
+                    AggregateKind::Struct(_) => Some(dest.project(Projection::Field(i as u32))),
+                    AggregateKind::Array(_) => Some(dest.project(Projection::ConstIndex(i as u64))),
+                    AggregateKind::Variant(v) => {
+                        let (_, variant, _, _) = self.variant_info(*v)?;
+                        Some(dest.project(Projection::Downcast(variant)).project(Projection::Field(i as u32)))
                     }
-                    let fp = match kind {
-                        AggregateKind::Struct(_) => dest.project(Projection::Field(i as u32)),
-                        AggregateKind::Array(_) => dest.project(Projection::ConstIndex(i as u64)),
-                        AggregateKind::Variant(v) => match self.variant_info(*v) {
-                            Some((_, vi, _, _)) => {
-                                dest.project(Projection::Downcast(vi)).project(Projection::Field(i as u32))
-                            }
-                            None => continue,
-                        },
-                    };
-                    if let Some(fty) = self.tcx.place_ty_id(&self.body.locals, &fp) {
-                        retains.extend(links_in(&fp, fty));
-                    }
-                }
+                };
+                ops.iter().enumerate().filter(|(_, op)| copied(op)).filter_map(|(i, _)| part(i)).collect()
             }
-            Rvalue::Some(Operand::Copy(_)) => {
-                if let TyKind::Optional(inner) = self.kind(dty)
-                    && matches!(self.kind(*inner), TyKind::Link { .. } | TyKind::Slice { .. })
-                {
-                    retains.push(dest.clone());
-                }
+            // a moved operand keeps the count it has (that of one element, see `repeated`); a constant or a value
+            // without links has none
+            Rvalue::Use(_) | Rvalue::Some(_) | Rvalue::Cast(..) | Rvalue::Failure(..) | Rvalue::New(_) | Rvalue::Repeat(..) => {
+                vec![]
             }
-            Rvalue::Repeat(Operand::Copy(_), n) => {
-                if let TyKind::Array { elem, .. } = self.kind(dty) {
-                    let paths = self.link_paths(*elem);
-                    if !paths.is_empty() {
-                        for k in 0..(*n).min(MAX_LINK_PATH_ELEMS) {
-                            let ep = dest.project(Projection::ConstIndex(k));
-                            retains.extend(paths.iter().map(|r| extend(&ep, r)));
-                        }
-                    }
-                }
+            // values that store none of their operands
+            Rvalue::Link { .. }
+            | Rvalue::SliceOf { .. }
+            | Rvalue::RawAddr { .. }
+            | Rvalue::Unary(..)
+            | Rvalue::Binary(..)
+            | Rvalue::UncheckedBinary(..)
+            | Rvalue::Overflows(..)
+            | Rvalue::NewBuffer
+            | Rvalue::Len(_)
+            | Rvalue::IsSome(_)
+            | Rvalue::Discriminant(_)
+            | Rvalue::SizeOf(_) => vec![],
+        }
+    }
+
+    /// The places that hold a new link after `dest = rv`, or a part whose retain counts the new links in it: the
+    /// link that `rv` creates, and the links in every part that `rv` copies ([`Self::copied_parts`]). Each needs a
+    /// retain. This is the one place that decides which copies count: a moved operand keeps the count it has.
+    fn copied_links(&self, dest: &Place, rv: &Rvalue) -> Vec<Place> {
+        if matches!(rv, Rvalue::Link { .. } | Rvalue::SliceOf { .. }) {
+            return vec![dest.clone()];
+        }
+        let mut retains = Vec::new();
+        for part in self.copied_parts(dest, rv) {
+            if let Some(ty) = self.tcx.place_ty_id(&self.body.locals, &part) {
+                retains.extend(self.link_paths(ty).iter().map(|rel| extend(&part, rel)));
             }
-            Rvalue::New(Operand::Copy(_)) => {
-                if let TyKind::Owner { target: t, .. } = self.kind(dty) {
-                    retains.extend(links_in(&dest.project(Projection::Deref), *t));
-                }
-            }
-            _ => {}
         }
         retains
+    }
+
+    /// The first place of the lowered body where a copied link is not counted, if there is one: an assignment that
+    /// is not followed by the retains of [`Self::copied_links`], or a call that receives a copied value that stores
+    /// a link (a parameter releases its links when it ends, so an argument is a counted copy of its own, see
+    /// [`Self::materialize`]). Lowering checks every body: a copy that is not counted lets its target be destroyed
+    /// while it lives.
+    pub(super) fn uncounted_copy(&self) -> Option<Origin> {
+        self.body.blocks.iter().find_map(|block| {
+            let assigned = block.statements.iter().enumerate().find_map(|(i, st)| match &st.kind {
+                StatementKind::Assign(dest, rv)
+                    if self.repeats_moved_link(rv) || !self.retains_follow(dest, rv, &block.statements[i + 1..]) =>
+                {
+                    Some(st.origin)
+                }
+                _ => None,
+            });
+            let passed = match &block.terminator.kind {
+                TerminatorKind::Call { callee: Callee::Fn(_) | Callee::Indirect(_), args, .. }
+                    if args.iter().any(|op| self.stores_copied_link(op)) =>
+                {
+                    Some(block.terminator.origin)
+                }
+                _ => None,
+            };
+            assigned.or(passed)
+        })
+    }
+
+    /// Whether `rv` moves a value that stores a link into more or less than one element: its one count does not fit them.
+    fn repeats_moved_link(&self, rv: &Rvalue) -> bool {
+        let Rvalue::Repeat(Operand::Move(p), count) = rv else { return false };
+        *count != 1 && self.stores_link(p)
+    }
+
+    /// Whether the statements `rest` after `dest = rv` start with the retains of the links that `rv` copies.
+    fn retains_follow(&self, dest: &Place, rv: &Rvalue, rest: &[Statement]) -> bool {
+        let mut retained = rest.iter().filter_map(|st| match &st.kind {
+            StatementKind::Rt(RtOp { kind: RtOpKind::Expose { .. }, .. }) => None,
+            StatementKind::Rt(RtOp { kind: RtOpKind::Retain { link }, .. }) => Some(Some(link)),
+            _ => Some(None),
+        });
+        self.copied_links(dest, rv).iter().all(|p| retained.next() == Some(Some(p)))
+    }
+
+    /// Whether `op` copies a value that stores a link.
+    fn stores_copied_link(&self, op: &Operand) -> bool {
+        match op {
+            Operand::Copy(p) => self.stores_link(p),
+            Operand::Move(_) | Operand::Const(_) => false,
+        }
+    }
+
+    /// Whether the value in `p` stores a link.
+    fn stores_link(&self, p: &Place) -> bool {
+        self.tcx.place_ty_id(&self.body.locals, p).is_some_and(|t| self.tcx.has_link(t))
     }
 
     /// What the link count of the link in `p` (not in a temporary) does: "counts the link stored in `curr`",
@@ -139,7 +202,7 @@ impl Builder<'_, '_> {
             }
         }
         let dty = self.place_ty_id(&dest);
-        let retains = self.copied_links(&dest, dty, &rv);
+        let retains = self.copied_links(&dest, &rv);
         // ownership parents of the stored owners (`o`)
         let moved_from_heap = rv.operands().into_iter().any(|o| match o {
             Operand::Move(src) => self.tcx.ownership_container(&self.body.locals, src).is_some(),

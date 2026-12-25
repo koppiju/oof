@@ -417,6 +417,10 @@ pub(crate) fn lower_body(
     b.initialized_global(&dest);
     b.cleanup(0);
     b.terminate(TerminatorKind::Return);
+    if let Some(origin) = b.uncounted_copy().filter(|_| b.errors.is_empty()) {
+        b.origin = origin;
+        b.internal_error("a copied link is not counted", "every copy of a value that stores a link needs a retain");
+    }
     // the parameters of a context function passed by link are the holders of the context's views
     if let Some(modes) = tcx.typed.contexts.get(&owner) {
         b.lock_bindings.extend(params.iter().zip(modes).filter(|(_, m)| m.holds_view()).map(|(p, _)| *p));

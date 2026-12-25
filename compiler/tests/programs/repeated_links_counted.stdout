@@ -1,0 +1,26 @@
+no elements: 0
+  after: true
+one: false
+  after: true
+two: false
+  after: true
+nested: false
+  after: true
+somes: false
+  after: true
+many: false
+  after: true
+tup: false
+  after: true
+one_ref: false
+  after: true
+dyn: false
+  after: true
+shape: false
+  after: true
+hold: false
+  after: true
+boxed: false
+  after: true
+res: false
+  after: true

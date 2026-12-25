@@ -7,6 +7,16 @@ use crate::datastructures::ir::mir::{AggregateKind, Const, Operand, Place, Proje
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl Builder<'_, '_> {
+    /// The operand of `[elem; count]`. Every element is a copy with link counts of its own, so a value that stores
+    /// links is read, not moved: its holder releases its own count when it ends. Only a single element can take over
+    /// the count of a moved value.
+    fn repeated(&mut self, elem: ExprId, count: u64) -> Operand {
+        match self.operand(elem) {
+            Operand::Move(p) if count != 1 && self.tcx.has_link(self.ty(elem)) => Operand::Copy(p),
+            op => op,
+        }
+    }
+
     /// The rvalue of an expression; expressions with control flow are evaluated into a temporary first.
     pub(super) fn rvalue(&mut self, e: ExprId) -> Rvalue {
         if let Some(c) = self.as_const(e) {
@@ -27,7 +37,7 @@ impl Builder<'_, '_> {
                     let ops = this.operands(xs);
                     Rvalue::Aggregate(AggregateKind::Array(elem), ops)
                 }
-                ExprKind::Repeat { elem, count } => Rvalue::Repeat(this.operand(*elem), count.value()),
+                ExprKind::Repeat { elem, count } => Rvalue::Repeat(this.repeated(*elem, count.value()), count.value()),
                 ExprKind::Unary { op, operand } => Rvalue::Unary(*op, this.operand(*operand)),
                 ExprKind::Link { mutable, place } => {
                     let p = this.place(*place);

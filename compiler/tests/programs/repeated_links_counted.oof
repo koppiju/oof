@@ -1,0 +1,106 @@
+//@ run
+// `[x; n]` makes `n` copies of `x`, each with link counts of its own, however long the array is and whatever stores
+// the links; `x` gives back its own count, whether it is a temporary or a parameter at its last use. While the array
+// lives, `unlinked(node)` is false; when it has ended, true: as many links were counted as are released.
+use std.io
+
+struct Node(u32 v, [char] name)
+@copy
+struct Ref(&Node n, u8 tag)
+@copy
+enum Shape(Dot, Two(Ref a, ?&Node b))
+@copy
+struct Many([Ref; 70] all, ?[?&Node; 3] more)
+Node mk() => Node(1, "a name that is long enough for the heap")
+u0 keep[T](&T _value) {}
+[&Node; 1] one(&Node n) => [&*n; 1]
+[&Node; 2] two(&Node n) => [&*n; 2]
+[[&Node; 2]; 3] nested(&Node n) => [[&*n; 2]; 3]
+[?Ref; 3] somes(&Node n) => [some(Ref(&*n, 1)); 3]
+[?&Node; 65] many(&Node n) => [some(&*n); 65]
+[(&Node, [?Ref; 2]); 2] tup(&Node n) => [(&*n, [some(Ref(&*n, 1)); 2]); 2]
+[Ref; 1] one_ref(&Node n) => [Ref(&*n, 2); 1]
+[?&Node] dyn(&Node n) => new [some(&*n); 9]
+[Shape; 4] shape(&Node n) => [Shape::Two(Ref(&*n, 1), some(&*n)); 4]
+Many hold(&Node n) => Many([Ref(&*n, 1); 70], some([some(&*n); 3]))
+*Many boxed(&Node n) => new Many([Ref(&*n, 1); 70], none)
+?[Ref; 2] res(&Node n) => [Ref(&*n, 1); 2]
+usize no_elements(&Node n) => [Ref(&*n, 1); 0].len
+u8 main() {
+    node := new mk()
+    io::println(f"no elements: {no_elements(&*node)}")
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := one(&*node)
+        io::println(f"one: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := two(&*node)
+        io::println(f"two: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := nested(&*node)
+        io::println(f"nested: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := somes(&*node)
+        io::println(f"somes: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := many(&*node)
+        io::println(f"many: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := tup(&*node)
+        io::println(f"tup: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := one_ref(&*node)
+        io::println(f"one_ref: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := dyn(&*node)
+        io::println(f"dyn: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := shape(&*node)
+        io::println(f"shape: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := hold(&*node)
+        io::println(f"hold: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := boxed(&*node)
+        io::println(f"boxed: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    {
+        k := res(&*node)
+        io::println(f"res: {unlinked(node)}")
+        keep(&k)
+    }
+    io::println(f"  after: {unlinked(node)}")
+    0
+}

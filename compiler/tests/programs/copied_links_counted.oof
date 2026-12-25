@@ -1,0 +1,305 @@
+//@ run
+// Every copy of a value that stores a link counts the link, whatever the copy is stored in. Each function below
+// copies its parameter `r` into its result and then releases `r`, so the result holds the only link to the node:
+// `unlinked(node)` must be false while the result lives, and true again once it is gone.
+use std.io
+
+struct Node(u32 v, [char] name)
+@copy
+struct Ref(&Node n, u8 tag)
+@copy
+struct Pair(Ref a, Ref b)
+@copy
+enum Shape(Dot, One(Ref), Two(Ref a, Ref b))
+@copy
+struct Many([Ref; 70] all)
+@copy
+struct D1(Ref r)
+@copy
+struct D2(D1 r)
+@copy
+struct D3(D2 r)
+@copy
+struct D4(D3 r)
+@copy
+struct D5(D4 r)
+@copy
+struct D6(D5 r)
+@copy
+struct D7(D6 r)
+@copy
+struct D8(D7 r)
+@copy
+struct D9(D8 r)
+@copy
+struct D10(D9 r)
+// a move type that stores a link
+struct Owned(&Node n, [char] label)
+impl Clone for Owned {
+    Self .clone() => Owned(this.n, this.label.clone())
+}
+@copy
+struct Wrapped[T](T item, u8 pad)
+
+?Ref in_some(Ref r) => some(r)
+?Ref converted(Ref r) => r
+?Pair pair_in_some(Pair p) => some(p)
+?Shape shape_in_some(Shape s) => some(s)
+?[Ref; 2] array_in_some([Ref; 2] a) => some(a)
+?(?Ref) some_in_some(?Ref r) => some(r)
+?T generic_some[T](T item) => some(item)
+Wrapped[T] generic_field[T](T item) => Wrapped(item, 0)
+(Ref, u8) in_tuple(Ref r) => (r, 1)
+[Ref; 2] in_array(Ref r) => [r, r]
+[Ref; 70] repeated(Ref r) => [r; 70]
+// The array releases 70 links when it ends, so its 70 copies must have been counted.
+Ref last_of_repeated(Ref r) {
+    all := [r; 70]
+    all[69]
+}
+[Ref; 70] long_array([Ref; 70] a) => a
+Many long_array_field(Many m) => m
+D10 deeply_nested(D10 d) => d
+Shape in_variant(Ref r) => Shape::Two(r, r)
+Ref from_slice([]Ref v) => v[0]
+?Ref from_slice_some([]Ref v) => v[0]
+?Ref from_match(Shape s) => match s {
+    One(r) => some(r),
+    Two(a, _) => a,
+    Dot => none,
+}
+Owned cloned(Owned o) => o.clone()
+Ref from_lambda(Ref r) {
+    fn Ref () get = () => r
+    get()
+}
+[Ref] in_growable(Ref r) => new [r; 3]
+[Ref] collected([]Ref v) => for x in v => x
+u0 into_slot(&mut ?Ref slot, Ref r) { *slot = r }
+
+// What the count says while a copy lives.
+[]char verdict(u1 lost) => if lost { "NOT COUNTED" } else { "counted" }
+
+// Keeps `value` alive up to here.
+u0 keep[T](&T _value) {}
+
+u8 main() {
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := in_some(Ref(&*node, 1))
+            io::println(f"some(r): {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := converted(Ref(&*node, 1))
+            io::println(f"r converted to ?Ref: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := pair_in_some(Pair(Ref(&*node, 1), Ref(&*node, 2)))
+            io::println(f"some(pair): {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := shape_in_some(Shape::One(Ref(&*node, 1)))
+            io::println(f"some(shape): {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := array_in_some([Ref(&*node, 1), Ref(&*node, 2)])
+            io::println(f"some(array): {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := some_in_some(some(Ref(&*node, 1)))
+            io::println(f"some(some(r)): {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := generic_some(Ref(&*node, 1))
+            io::println(f"some(item) of a generic function: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := generic_field(Ref(&*node, 1))
+            io::println(f"field of a generic struct: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := in_tuple(Ref(&*node, 1))
+            io::println(f"tuple: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := in_array(Ref(&*node, 1))
+            io::println(f"array literal: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := repeated(Ref(&*node, 1))
+            io::println(f"[r; 70]: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := last_of_repeated(Ref(&*node, 1))
+            io::println(f"last of [r; 70]: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := long_array([Ref(&*node, 1); 70])
+            io::println(f"array of 70: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := long_array_field(Many([Ref(&*node, 1); 70]))
+            io::println(f"field with an array of 70: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := deeply_nested(D10(D9(D8(D7(D6(D5(D4(D3(D2(D1(Ref(&*node, 1))))))))))))
+            io::println(f"struct nested ten deep: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := in_variant(Ref(&*node, 1))
+            io::println(f"variant: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := from_slice([Ref(&*node, 1)][..])
+            io::println(f"element of a slice: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := from_slice_some([Ref(&*node, 1)][..])
+            io::println(f"element of a slice as ?Ref: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            mut ?Ref slot = none
+            into_slot(&mut slot, Ref(&*node, 1))
+            io::println(f"assigned to a ?Ref: {verdict(unlinked(node))}")
+            keep(&slot)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := from_match(Shape::Two(Ref(&*node, 1), Ref(&*node, 2)))
+            io::println(f"payload bound by a match: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := cloned(Owned(&*node, "label"))
+            io::println(f"clone of a move type: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := from_lambda(Ref(&*node, 1))
+            io::println(f"captured by a lambda: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := in_growable(Ref(&*node, 1))
+            io::println(f"new [r; 3]: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    {
+        node := new Node(1, "a name that is long enough to live on the heap")
+        {
+            kept := collected([Ref(&*node, 1), Ref(&*node, 2)][..])
+            io::println(f"collected from a slice: {verdict(unlinked(node))}")
+            keep(&kept)
+        }
+        if !unlinked(node) { io::println("    counted after the copy is gone") }
+    }
+    0
+}

@@ -1,0 +1,23 @@
+//@ panic: in cut failed: the object is destroyed or relocated while links to it still exist
+// `swap_remove` returns the last element of `live` as an optional: a copy of a struct that stores a link, wrapped in
+// `some`. The copy counts like any other, so destroying the block it links to is caught. (Without the count, `cut`
+// freed the block and the program went on to read it.)
+use std.io
+
+struct Block(usize off, ?*mut Block next, [char] name)
+@copy
+struct Live(&mut Block block, u8 tag)
+
+?Live take(&mut [Live] live) => live.swap_remove(0)
+
+u0 cut(&mut Block first) { first.next = none }
+
+u8 main() {
+    first := new Block(0, new Block(1, none, "the second block, long enough for the heap"), "first")
+    mut live := new [Live]
+    live.push(Live(&mut *first.next?!, 7))
+    kept := take(&mut live)
+    cut(&mut *first)
+    if some(k) = kept { io::println(f"{k.block.off} {k.block.name}") }
+    0
+}

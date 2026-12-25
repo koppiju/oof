@@ -1,0 +1,24 @@
+some(r): counted
+r converted to ?Ref: counted
+some(pair): counted
+some(shape): counted
+some(array): counted
+some(some(r)): counted
+some(item) of a generic function: counted
+field of a generic struct: counted
+tuple: counted
+array literal: counted
+[r; 70]: counted
+last of [r; 70]: counted
+array of 70: counted
+field with an array of 70: counted
+struct nested ten deep: counted
+variant: counted
+element of a slice: counted
+element of a slice as ?Ref: counted
+assigned to a ?Ref: counted
+payload bound by a match: counted
+clone of a move type: counted
+captured by a lambda: counted
+new [r; 3]: counted
+collected from a slice: counted
