@@ -292,7 +292,7 @@ impl Layouts {
     /// `struct { uint32_t err; T val; }`, with the error value next to it (sharing a union with the value) if the
     /// error word does not carry the error (D228).
     fn result_layout(&mut self, cx: &Cx, ok: TyId, err: TyId) -> (Repr, Members) {
-        let carried = cx.typed.types.error_word(err).is_none().then_some(err);
+        let carried = cx.typed.types.carried_error(err);
         let mut parts: Vec<(&str, Layout)> = Vec::new();
         if let Repr::Aggregate(_) | Repr::Scalar(_) = self.repr(cx, ok) {
             parts.push(("val", self.repr(cx, ok).layout()));

@@ -1,0 +1,112 @@
+//@ run
+// A function converts to a function type with more errors also if one of them carries a value, which is stored in
+// another form than the errors of the function: the compiler puts a function in between that converts them.
+use std.io
+
+@copy
+enum First(Start(i64 value))
+@copy
+enum Plain(Bad, Worse)
+@copy
+enum Coded(Code(i64 value), Other)
+@copy
+enum Pair(Two(i64 a, i64 b))
+enum Union = Plain | Coded
+
+i64 plain(i64 n) !Plain { if n > 0 { oof::Bad } else { 42 } }
+i64 coded(i64 n) !Coded { if n > 0 { oof::Code(n) } else { 43 } }
+i64 two(i64 n) !Coded | Pair { if n > 5 { oof::Two(n, n) } else { coded(n)! } }
+i64 inferred(i64 n) ! { if n > 0 { oof Plain::Worse } else { 44 } }
+i64 numbered(i64 n) !Union { if n > 5 { oof::Code(n) } else { plain(n)! } }
+u0 nothing(i64 n) !Plain { if n > 0 { oof::Bad } }
+never stop(i64 _n) !Plain { oof::Worse }
+T same[T](T value) !Plain { if true { oof::Bad } else { value } }
+
+struct Counter(i64 n)
+impl Counter { i64 step(i64 n) !Plain { plain(n)! } }
+
+i64 code(Plain | Coded e) {
+    match e {
+        Plain::Bad => 1,
+        Plain::Worse => 2,
+        Coded::Code(v) => v,
+        Coded::Other => 3,
+    }
+}
+
+i64 show(fn i64 (i64) !Plain | Coded f, i64 n) { f(n) catch e { code(e) } }
+
+i64 show_all(fn i64 (i64) !First | Plain | Coded | Pair f, i64 n) {
+    f(n) catch e {
+        match e {
+            First::Start(v) => v + 100,
+            Plain::Bad => 1,
+            Plain::Worse => 2,
+            Coded::Code(v) => v,
+            Coded::Other => 3,
+            Pair::Two(a, b) => a + b,
+        }
+    }
+}
+
+i64 show_number(fn i64 (i64) !Plain | u32 f, i64 n) {
+    f(n) catch e { match e { Plain::Bad => 1, Plain::Worse => 2, u32 k => k as i64 } }
+}
+
+i64 pick(fn i64 (i64) !Plain | Coded f) { show(f, 1) }
+i64 pick(i64 n) { n + 1 }
+
+struct Entry(fn i64 (i64) !Plain | Coded run)
+enum Job(Run(fn i64 (i64) !Plain | Coded run), Idle)
+
+fn i64 (i64) !Plain | Coded GLOBAL = plain
+[fn i64 (i64) !Plain | Coded; 2] TABLE = [plain, coded]
+
+fn i64 (i64) !Plain | Coded chosen(u1 first) { if first { plain } else { return coded } }
+
+u8 main() {
+    io::println(f"arguments: {show(plain, 0)} {show(plain, 1)} {show(coded, 0)} {show(coded, 7)}")
+    // the members of the larger set have other tags
+    io::println(f"larger sets: {show_all(two, 0)} {show_all(two, 4)} {show_all(two, 6)} {show_all(plain, 1)}")
+    io::println(f"a number: {show_number(plain, 0)} {show_number(plain, 1)}")
+    io::println(f"a union enum: {show(numbered, 1)} {show(numbered, 8)}")
+    io::println(f"inferred errors: {show(inferred, 0)} {show(inferred, 1)}")
+    io::println(f"generic, associated: {show(same[i64], 5)} {show(same, 5)} {show(Counter::step, 1)}")
+    io::println(f"stored: {show(GLOBAL, 1)} {show(TABLE[0], 1)} {show(TABLE[1], 9)}")
+    io::println(f"returned: {show(chosen(true), 1)} {show(chosen(false), 6)}")
+
+    entry := Entry(plain)
+    mut [fn i64 (i64) !Plain | Coded] list = [coded]
+    list.push(plain)
+    mut fn i64 (i64) !Plain | Coded var = coded
+    var = plain
+    (fn i64 (i64) !Plain | Coded, u8) tuple = (plain, 1)
+    job := Job::Run(plain)
+    ran := match job { Job::Run(f) => show(f, 1), Job::Idle => 0 }
+    io::println(f"in values: {show(entry.run, 1)} {show(list[0], 5)} {show(list[1], 1)}")
+    io::println(f"in others: {show(var, 1)} {show(tuple.0, 1)} {ran}")
+
+    fn u0 (i64) !Plain | Coded unit = nothing
+    unit(0) catch { io::println("not reached") }
+    unit(1) catch e { io::println(f"no value: {code(e)}") }
+    fn never (i64) !Plain | Coded ends = stop
+    io::println(f"no return: {ends(0) catch e { code(e) }}")
+
+    // a lambda whose type does not come from the function type
+    io::println(f"lambda: {pick(6)} {pick(plain)} {pick((i64 n) => { if n > 0 { oof Plain::Worse }; 5 })}")
+    limit := 1i64
+    captures := pick((i64 n) => { if n >= limit { oof Plain::Bad }; 5 })
+    f := ((i64 n) => plain(n)!) as fn i64 (i64) !Plain | Coded
+    io::println(f"with a capture, by `as`: {captures} {show(f, 1)}")
+
+    called := (plain as fn i64 (i64) !Plain | Coded)(1) catch e { code(e) }
+    io::println(f"called where it is converted: {called}")
+
+    // a function converted twice is one function
+    fn i64 (i64) !Plain | Coded g = plain
+    fn i64 (i64) !Plain | Coded h = plain
+    fn i64 (i64) !First | Plain | Coded | Pair direct = plain
+    twice := (plain as fn i64 (i64) !Plain | Coded) as fn i64 (i64) !First | Plain | Coded | Pair
+    io::println(f"equal: {g == h} {g == plain} {g == coded} {direct == twice} {show_all(twice, 1)}")
+    0
+}

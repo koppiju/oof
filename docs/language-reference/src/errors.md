@@ -881,6 +881,30 @@ u8 main() {
 }
 ```
 
+The errors may carry values, too. A set with such an error is stored in another form, so the compiler then puts a small
+function in between, which calls the original one and converts its error. This needs the name of a function or a
+lambda. A function pointer, e.g. a parameter, does not say which function to call, so it does not convert to such a type:
+
+```oof,error
+enum MathErr(DivByZero)
+enum ParseErr(BadChar([char] text), Empty)
+
+u32 half(u32 n) !MathErr { n / 2 }
+
+u32 run(fn u32 (u32) !MathErr | ParseErr f) { f(4) catch 0 }
+
+u32 run_other(fn u32 (u32) !MathErr f) {
+    run(f)                  // error: `f` may be any function
+}
+
+u8 main() {
+    run(half) as u8         // fine: `half` is known
+}
+```
+
+Declare the parameter with the larger error type, or pass a lambda that calls it: `run(x => f(x)!)`. If no error of the
+larger set carries a value, function pointers convert like functions.
+
 A function without an error clause does not convert to a fallible function type. Pass a lambda that calls it:
 
 ```oof

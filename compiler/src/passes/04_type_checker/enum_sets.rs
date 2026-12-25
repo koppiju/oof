@@ -143,10 +143,18 @@ impl<'p> Checker<'p> {
     /// enum with one variant per member), not as variant ids (D228).
     pub(in crate::passes::type_checker) fn set_holds_values(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::EnumSet(EnumSetTy { atoms, values, .. }) => {
-                !values.is_empty() || atoms.iter().any(|a| self.is_sum_type(*a))
-            }
+            TyKind::EnumSet(set) => set.holds_values(|a| self.is_sum_type(a)),
             _ => false,
+        }
+    }
+
+    /// The name of a member of the set `ty` whose values are more than a variant: an enum with payloads or a type that
+    /// is no enum. `None` if the set holds no values.
+    pub(super) fn value_member(&mut self, ty: TyId) -> Option<String> {
+        let atom = self.set_atoms(ty).into_iter().find(|a| self.is_sum_type(*a));
+        match atom {
+            Some(a) => Some(self.program.def(a).name.clone()),
+            None => self.set_values(ty).first().copied().map(|v| self.ty_str(v)),
         }
     }
 
@@ -336,6 +344,21 @@ impl<'p> Checker<'p> {
     pub(super) fn error_fits(&mut self, from: TyId, to: TyId) -> bool {
         // a set holding values needs its values wrapped (`Coercion::EnumToSet`, `SetWiden`): converted, not fitting
         self.resolve(from) == self.resolve(to) || (self.set_subset(from, to) && !self.set_holds_values(to))
+    }
+
+    /// Whether the outcomes of two functions that fail with errors of types `a` and `b` store them in the same way
+    /// (`Types::same_error_storage`, before monomorphization): both types are the same or have the same members, or
+    /// neither holds values. Two types whose storage may only turn out to be the same for some type arguments count
+    /// as different.
+    pub(super) fn errors_stored_alike(&mut self, a: TyId, b: TyId) -> bool {
+        let (a, b) = (self.resolve(a), self.resolve(b));
+        if a == b || (!self.holds_error_values(a) && !self.holds_error_values(b)) {
+            return true;
+        }
+        match (self.kind_of(a), self.kind_of(b)) {
+            (TyKind::EnumSet(x), TyKind::EnumSet(y)) => x.atoms == y.atoms && x.values == y.values,
+            _ => false,
+        }
     }
 
     /// Whether an error of type `from` converts to the error type `to` by a built-in conversion: it fits, or it is

@@ -30,7 +30,8 @@ optional one has the type `?fn R (A)`.
 - Without a result type, a function type stands for functions that return nothing: `fn (u32)` is `fn u0 (u32)`. If the
   result is a [tuple](tuples.md), it is written in front of the parameters: `fn (u32, u1) (u32)`.
 - Functions that can fail have their errors in the type: `fn u32 (char) !ParseErr`. A call through the pointer must
-  handle them ([Error handling](../errors.md)).
+  handle them ([Error handling](../errors.md)). A function can also be used where a type with more errors is expected
+  ([Function pointers](../errors.md#function-pointers)).
 - A function marked `unsafe` has the type `unsafe fn R (A)`. It can only be called in an
   [`unsafe` context](../unsafe.md#unsafe-contexts).
 

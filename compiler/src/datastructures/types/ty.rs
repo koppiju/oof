@@ -261,6 +261,13 @@ impl EnumSetTy {
     pub fn union(atoms: Vec<DefId>, values: Vec<TyId>) -> Self {
         EnumSetTy { atoms, nominal: None, values }
     }
+
+    /// Whether a value of the set is held as the value of its member, together with which member it is: some atom is
+    /// an enum with payloads (`is_sum_type`), or there is a member that is no enum. A value of any other set is its
+    /// variant id. The type checker and monomorphization both decide by this.
+    pub fn holds_values(&self, is_sum_type: impl Fn(DefId) -> bool) -> bool {
+        !self.values.is_empty() || self.atoms.iter().any(|a| is_sum_type(*a))
+    }
 }
 
 /// Interns types so that structurally equal types have equal ids.
@@ -367,6 +374,20 @@ impl Types {
             TyKind::Enum { def, .. } => self.find(&TyKind::EnumSet(EnumSetTy::of(vec![*def]))),
             _ => None,
         }
+    }
+
+    /// The type of the value by which the outcome of a failed call carries an error of the concrete type `error`, next
+    /// to its error word; `None` if the word itself is the error ([`Self::error_word`]). The layout of an outcome
+    /// follows from this and the type of its success value alone.
+    pub fn carried_error(&self, error: TyId) -> Option<TyId> {
+        self.error_word(error).is_none().then_some(error)
+    }
+
+    /// Whether errors of the concrete types `a` and `b` are the same bits in the outcome of a failed call: both are
+    /// variant ids, which are numbered for the whole program, or values of one type. Two types that merely have the
+    /// same size are not enough: the tags of two sets with values number different members.
+    pub fn same_error_storage(&self, a: TyId, b: TyId) -> bool {
+        self.carried_error(a) == self.carried_error(b)
     }
 
     /// The type of a string literal of `len` characters: a link to an array of `char`.

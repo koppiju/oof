@@ -4,7 +4,7 @@
 use super::Checker;
 use super::infer::{BindCheck, InferTable, VarKind};
 use super::place::PlaceMut;
-use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
+use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, named_function};
 use super::numeric_notes::{inexact_int_literal_notes, numeric_mismatch_notes};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -379,14 +379,10 @@ impl<'p> Checker<'p> {
             (TyKind::Enum { .. }, TyKind::EnumSet(_)) if self.set_subset(from, to) => {
                 return Some((mk(self, Coercion::EnumToSet, e), RANK_WIDEN));
             }
-            (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_errors_widen(f, g, commit) => {
-                return Some((mk(self, Coercion::SetWiden, e), RANK_WIDEN));
-            }
-            (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_conditions_weaken(f, g, commit) => {
-                return Some((mk(self, Coercion::Precondition, e), RANK_WIDEN));
-            }
-            (TyKind::Fn(f), TyKind::Fn(g)) if self.fn_caps_drop(f, g, commit) => {
-                return Some((mk(self, Coercion::DropCapabilities, e), RANK_WIDEN));
+            (TyKind::Fn(f), TyKind::Fn(g))
+                if self.fn_outcome_fits(e, f, g) && let Some(kind) = self.fn_conversion(f, g, commit) =>
+            {
+                return Some((mk(self, kind, e), RANK_WIDEN));
             }
             (TyKind::Optional(x), TyKind::Optional(y)) => {
                 let (kx, ky) = (self.kind_of(*x), self.kind_of(*y));
@@ -511,6 +507,31 @@ impl<'p> Checker<'p> {
             false => e,
         };
         Some((id, rank.max(RANK_WIDEN)))
+    }
+
+    /// The conversion of functions of type `f` to the function type `g` by their types alone, if there is one: whether
+    /// a certain function value converts also depends on [`Self::fn_outcome_fits`].
+    fn fn_conversion(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> Option<Coercion> {
+        if self.fn_errors_widen(f, g, commit) {
+            Some(Coercion::SetWiden)
+        } else if self.fn_conditions_weaken(f, g, commit) {
+            Some(Coercion::Precondition)
+        } else if self.fn_caps_drop(f, g, commit) {
+            Some(Coercion::DropCapabilities)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a call through a pointer of type `g` can read the outcome of the function value `e` of type `f`: errors
+    /// are stored alike in both types, or `e` names a function or lambda, which monomorphization replaces by an
+    /// adapter that converts the error (`monomorphization::fn_adapters`). A pointer has no place for the function
+    /// an adapter would call, so any other function value does not convert.
+    fn fn_outcome_fits(&mut self, e: ExprId, f: &FnTy, g: &FnTy) -> bool {
+        match (f.error_ty, g.error_ty) {
+            (Some(a), Some(b)) => self.errors_stored_alike(a, b) || named_function(&self.b.exprs, e).is_some(),
+            _ => true,
+        }
     }
 
     /// Whether a pointer to a function of type `f` converts to `g` by its error type alone: the types are equal
@@ -677,6 +698,7 @@ impl<'p> Checker<'p> {
             Some(n) => vec![n.to_string()],
             None => match (self.raw_mismatch_notes(e, &fk, &tk))
                 .or_else(|| self.infallible_fn_notes(e, &fk, &tk))
+                .or_else(|| self.fn_error_storage_notes(e, &fk, &tk))
                 .or_else(|| self.growable_mismatch_notes(from, to))
                 .or_else(|| self.union_mismatch_notes(from, to))
             {
@@ -726,21 +748,57 @@ impl<'p> Checker<'p> {
         let (TyKind::Fn(f @ FnTy { error_ty: None, .. }), TyKind::Fn(FnTy { error_ty: Some(_), .. })) = (from, to) else {
             return None;
         };
-        let written = self.source_text(self.ex(e).span);
-        let is_path = written.chars().all(|c| c.is_alphanumeric() || "_:.".contains(c));
-        let function = if is_path && !written.is_empty() { written.as_str() } else { "f" };
-        let params = match f.params.len() {
-            1 => vec!["x".to_string()],
-            n => (1..=n).map(|i| format!("x{i}")).collect(),
-        };
-        let args = params.join(", ");
-        let head = if params.len() == 1 { args.clone() } else { format!("({args})") };
+        let function = self.written_path(e).unwrap_or_else(|| "f".to_string());
         Some(vec![
             "a fallible function returns its value together with whether it failed, so a caller that expects this cannot \
              call a function without an error clause"
                 .to_string(),
-            format!("hint: pass a lambda that calls the function: `{head} => {function}({args})`"),
+            format!("hint: pass a lambda that calls the function: `{}`", calling_lambda(&function, f.params.len())),
         ])
+    }
+
+    /// Why the function pointer `e` does not convert to a function type with more errors, one of which carries a value,
+    /// and what does (see [`Self::fn_error_storage_reason`]).
+    fn fn_error_storage_notes(&mut self, e: ExprId, from: &TyKind, to: &TyKind) -> Option<Vec<String>> {
+        let why = self.fn_error_storage_reason(e, from, to)?;
+        let (TyKind::Fn(f), target) = (from, self.types.intern(to.clone())) else { return None };
+        let target = self.ty_str(target);
+        let hint = match self.written_path(e) {
+            // (a lambda that calls an `unsafe` function is no `unsafe` function)
+            Some(p) if f.is_unsafe => format!("hint: declare `{p}` with the type `{target}`"),
+            Some(p) => format!(
+                "hint: declare `{p}` with the type `{target}`, or pass a lambda that calls it: `{}!`",
+                calling_lambda(&p, f.params.len())
+            ),
+            None => format!(
+                "hint: let this expression have the type `{target}`, or keep its value in a variable `f` and pass a \
+                 lambda that calls it: `{}!`",
+                calling_lambda("f", f.params.len())
+            ),
+        };
+        Some(vec![why, hint])
+    }
+
+    /// Why the function pointer `e` of the type `from` does not convert to the function type `to`, if only the storage
+    /// of the errors is in the way ([`Self::fn_outcome_fits`]).
+    pub(super) fn fn_error_storage_reason(&mut self, e: ExprId, from: &TyKind, to: &TyKind) -> Option<String> {
+        let (TyKind::Fn(f), TyKind::Fn(g)) = (from, to) else { return None };
+        let (few, many) = (f.error_ty?, g.error_ty?);
+        self.fn_conversion(f, g, false)?;
+        let carrying = self.value_member(many)?;
+        let (few, many) = (self.ty_str(few), self.ty_str(many));
+        let pointer = self.written_path(e).map_or("this pointer".to_string(), |p| format!("`{p}`"));
+        Some(format!(
+            "an error of `{many}` is stored in another form than one of `{few}`, because `{carrying}` can carry a value; \
+             the compiler converts the errors of a function that is named here, but {pointer} may point to any function"
+        ))
+    }
+
+    /// The source text of `e` if it is a path or the path of a field (`f`, `ops::add`, `route.handler`).
+    fn written_path(&self, e: ExprId) -> Option<String> {
+        let written = self.source_text(self.ex(e).span);
+        let is_path = !written.is_empty() && written.chars().all(|c| c.is_alphanumeric() || "_:.".contains(c));
+        is_path.then_some(written)
     }
 
     /// Why the raw pointer `e` of kind `fk` does not convert to the raw pointer kind `tk` and what to write instead,
@@ -921,4 +979,14 @@ impl<'p> Checker<'p> {
             _ => false,
         }
     }
+}
+
+/// The lambda that passes its `params` parameters on to `function`: `x => f(x)`, `(x1, x2) => f(x1, x2)`.
+fn calling_lambda(function: &str, params: usize) -> String {
+    let callee = if function.contains('.') { format!("({function})") } else { function.to_string() };
+    if params == 1 {
+        return format!("x => {callee}(x)");
+    }
+    let args = (1..=params).map(|i| format!("x{i}")).collect::<Vec<_>>().join(", ");
+    format!("({args}) => {callee}({args})")
 }

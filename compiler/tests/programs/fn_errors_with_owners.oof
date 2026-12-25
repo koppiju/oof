@@ -1,0 +1,38 @@
+//@ run
+// The value of an error is moved through the function that converts it: it is destroyed once.
+use std.io
+
+struct Note([char] text)
+impl Note {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"dropped {self.text}") }
+}
+
+@copy
+enum Plain(Bad)
+enum Noted(With(Note note), Without)
+enum Named(Name([char] name))
+
+i64 plain(i64 n) !Plain { if n > 0 { oof::Bad } else { 42 } }
+i64 noted(i64 n) !Noted { if n > 0 { oof::With(Note("a note")) } else { 43 } }
+[i64] list(Note note, i64 n) !Noted { if n > 0 { oof::With(note) } else { [n, 2] } }
+
+i64 show(fn i64 (i64) !Plain | Noted | Named f, i64 n) {
+    f(n) catch e {
+        match e {
+            Plain::Bad => 1,
+            Noted error => match error { Noted::With(note) => note.text.len as i64, Noted::Without => 3 },
+            Named::Name(_) => 4,
+        }
+    }
+}
+
+u8 main() {
+    io::println(f"{show(plain, 0)} {show(plain, 1)} {show(noted, 0)}")
+    io::println(f"{show(noted, 1)}")
+    fn [i64] (Note, i64) !Plain | Noted f = list
+    a := f(Note("given"), 0) catch []
+    b := f(Note("returned"), 1) catch []
+    io::println(f"{a.len} {b.len}")
+    0
+}

@@ -227,7 +227,7 @@ impl<'a> Cx<'a> {
     /// per value type, whatever the error type). With `define`, the definition is emitted right away.
     pub(crate) fn fallible_cty(&mut self, value: TyId, error: TyId, define: bool) -> String {
         // an error carried as its variant id needs no storage of its own: one struct per value type (D228)
-        let carried = self.typed.types.error_word(error).is_none().then_some(error);
+        let carried = self.typed.types.carried_error(error);
         let tag = match carried {
             None => format!("oof_F_{}", value.0),
             Some(e) => format!("oof_R_{}_{}", value.0, e.0),
@@ -258,7 +258,7 @@ impl<'a> Cx<'a> {
     /// any error type but enum sets and enums without payloads); `None` if the word carries it.
     pub(crate) fn carried_error_value(&self, ty: TyId) -> Option<TyId> {
         match self.kind(ty) {
-            TyKind::Result { err, .. } if self.typed.types.error_word(*err).is_none() => Some(*err),
+            TyKind::Result { err, .. } => self.typed.types.carried_error(*err),
             _ => None,
         }
     }

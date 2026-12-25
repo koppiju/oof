@@ -88,6 +88,7 @@ impl Mono<'_> {
             }
             body.exprs[i].kind = kind;
         }
+        self.adapt_functions(body);
         self.expand_clone_repeats(body);
     }
 

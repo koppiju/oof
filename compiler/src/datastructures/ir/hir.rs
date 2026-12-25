@@ -346,8 +346,9 @@ pub enum Coercion {
     /// `none` to a specific optional type, `never` to any type
     Unify,
     /// a value of an enum set type to a superset (`S` → `T` with `S ⊆ T`, D228), or a pointer to a fallible function
-    /// to a pointer type with a superset of its errors (`docs/language-reference/src/items/enums.md#enum-sets`); the
-    /// representation (variant ids) is unchanged
+    /// to a pointer type with a superset of its errors (`docs/language-reference/src/items/enums.md#enum-sets`). The
+    /// representation is unchanged for variant ids; monomorphization re-wraps a value of a set that holds values, and
+    /// replaces a function by its adapter
     SetWiden,
     /// the outcome of a call of a fallible function (`TyKind::Result`) stored as a value of `Result[T, E]` (D228):
     /// `Ok` with the call's value or `Err` with its error
@@ -887,6 +888,20 @@ pub enum Handler {
     /// `call!` in a function that returns a `FromError` type instead of failing (D228): the error is moved into
     /// `binding`, and the function returns `value` (`R::from_error(binding)`, with the error converted)
     ReturnFromError { binding: LocalId, value: ExprId },
+}
+
+/// The function item ([`ExprKind::FnRef`]) or lambda whose value the function value `e` of `exprs` is, if that is
+/// known: `e` itself, or what it converts to another function type. `None` for every other function pointer.
+pub fn named_function(exprs: &[Expr], mut e: ExprId) -> Option<ExprId> {
+    loop {
+        match exprs[e.0 as usize].kind {
+            ExprKind::FnRef { .. } | ExprKind::Lambda { .. } => return Some(e),
+            ExprKind::Coerce {
+                kind: Coercion::SetWiden | Coercion::Precondition | Coercion::DropCapabilities, expr
+            } => e = expr,
+            _ => return None,
+        }
+    }
 }
 
 /// The operations the compiler implements itself (calls of intrinsic functions and built-in operations).

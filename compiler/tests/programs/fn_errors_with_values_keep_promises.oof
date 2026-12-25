@@ -1,0 +1,41 @@
+//@ run
+//@ report: 0 checks
+// What the compiler knows of a function also holds for the one that converts its errors: the preconditions and the
+// capabilities of its type.
+use std.io
+
+@copy
+enum Plain(Bad)
+@copy
+enum Coded(Code(i64 value))
+
+@pure
+i64 quotient(i64 a, i64 b: b > 0) !Plain { if a < 0 { oof::Bad } else { a / b } }
+
+@nopanic
+@noalloc
+@nowait
+i64 quiet(i64 n) !Plain { if n > 0 { oof::Bad } else { 42 } }
+
+unsafe i64 raw(i64 n) !Plain { quiet(n)! }
+
+i64 code(Plain | Coded e) { match e { Plain::Bad => 1, Coded::Code(v) => v } }
+
+i64 divide(fn i64 (i64 a, i64 b: b > 0 && b < 100) !Plain | Coded f, i64 a, i64 b: b > 0 && b < 100) {
+    f(a, b) catch e { code(e) }
+}
+
+@nopanic
+@noalloc
+@nowait
+i64 calm(@nopanic @noalloc @nowait fn i64 (i64) !Plain | Coded f, i64 n) { f(n) catch e { code(e) } }
+
+i64 any(fn i64 (i64) !Plain | Coded f, i64 n) { f(n) catch e { code(e) } }
+
+u8 main() {
+    io::println(f"{divide(quotient, 9, 3)} {divide(quotient, -9, 3)}")
+    io::println(f"{calm(quiet, 0)} {calm(quiet, 1)} {any(quiet, 1)}")
+    unsafe fn i64 (i64) !Plain | Coded f = raw
+    io::println(f"{unsafe f(1) catch e { code(e) }}")
+    0
+}

@@ -1,0 +1,14 @@
+//@ compile-fail: but `g` may point to any function
+// Two pointers are not compared if one would have to be converted by a function in between: they could never be equal.
+@copy
+enum Plain(Bad)
+@copy
+enum Coded(Code(i64 value))
+
+i64 plain(i64 _n) !Plain { oof::Bad }
+
+u8 main() {
+    fn i64 (i64) !Plain | Coded f = plain
+    fn i64 (i64) !Plain g = plain
+    if f == g { 1 } else { 0 }
+}

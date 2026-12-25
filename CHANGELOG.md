@@ -25,6 +25,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   through a link to a variable with futures, or `a[0].pop()` on an array of arrays), `f->join()` made the compiler
   believe that the task started into `f` had ended. It could then remove the locks of blocks that this task still ran,
   which corrupted memory. The locks stay now unless the futures are only moved, as in `for t in ts { t->join() }`.
+- Wrong values in safe code are fixed: a function used with a function type that has more errors (`fn i64 (i64) !E | G f =
+  parse`) returned garbage if one of these errors carries a value, because the two types store errors differently. The
+  compiler now puts a function in between that converts the error. It can do so for the name of a function and for a lambda; a
+  function pointer in a variable does not convert to such a type any more. Declare it with the larger error type, or pass a
+  lambda that calls it: `x => f(x)!`.
 - Wrong values in safe code are fixed: a lambda without a declared type that fails with errors of several types
   (`(n) => { if n > 5 { oof G::Val(n) }; parse(n)! }`) returned garbage if one of the errors carries a value.
 - `f()!` in a lambda converts the error to the error type that the lambda is expected to have, as in a function: also to a set

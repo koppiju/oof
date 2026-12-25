@@ -42,7 +42,7 @@ pub(super) struct Builder {
 }
 
 impl Builder {
-    fn new(owner: DefId, span: Span) -> Builder {
+    pub(super) fn new(owner: DefId, span: Span) -> Builder {
         let body = Body {
             owner,
             params: vec![],
@@ -63,12 +63,28 @@ impl Builder {
         LocalId(self.body.locals.len() as u32 - 1)
     }
 
-    /// A new expression; synthesized expressions get distinct origins (in creation order).
+    /// Declares the next parameter of the function.
+    pub(super) fn param(&mut self, name: &str, ty: TyId, kind: LocalKind) {
+        let local = self.local(name, ty, false, kind);
+        self.body.params.push(local);
+    }
+
+    /// The values of the parameters declared so far: the arguments of a call that passes them on.
+    pub(super) fn params_as_args(&mut self) -> Vec<ExprId> {
+        let params = self.body.params.clone();
+        let args = params.into_iter().map(|l| {
+            let ty = self.body.locals[l.0 as usize].ty;
+            self.expr(ExprKind::Local(l), ty)
+        });
+        args.collect()
+    }
+
     /// The type of the expression `e`.
     pub(super) fn expr_ty(&self, e: ExprId) -> TyId {
         self.body.exprs[e.0 as usize].ty
     }
 
+    /// A new expression; synthesized expressions get distinct origins (in creation order).
     pub(super) fn expr(&mut self, kind: ExprKind, ty: TyId) -> ExprId {
         let origin = NodeId(self.body.exprs.len() as u32 + 1);
         self.body.exprs.push(crate::datastructures::ir::hir::Expr { kind, ty, span: self.span, origin });
@@ -85,7 +101,7 @@ impl Builder {
         self.expr(ExprKind::Block(Block { stmts, tail }), ty)
     }
 
-    fn finish(mut self, value: ExprId) -> Body {
+    pub(super) fn finish(mut self, value: ExprId) -> Body {
         let ty = self.body.exprs[value.0 as usize].ty;
         self.body.value = self.block(vec![], Some(value), ty);
         self.body
@@ -110,11 +126,9 @@ impl Mono<'_> {
         let span = self.program.def(member).span;
         let mut b = Builder::new(inst, span);
         let this_ty = self.typed.types.link(false, self_ty);
-        let this = b.local("this", this_ty, false, LocalKind::This);
-        b.body.params.push(this);
+        b.param("this", this_ty, LocalKind::This);
         for (name, ty) in params {
-            let l = b.local(&name, ty, false, LocalKind::Param);
-            b.body.params.push(l);
+            b.param(&name, ty, LocalKind::Param);
         }
         let lang = self.generic.lang;
         let value = if Some(member) == lang.clone_fn {
@@ -168,23 +182,12 @@ impl Mono<'_> {
         let mut b = Builder::new(inst, self.program.def(f).span);
         if let Some(mutable) = receiver {
             let this_ty = self.typed.types.link(mutable, self_ty);
-            let this = b.local("this", this_ty, false, LocalKind::This);
-            b.body.params.push(this);
+            b.param("this", this_ty, LocalKind::This);
         }
         for (name, ty) in params {
-            let l = b.local(&name, ty, false, LocalKind::Param);
-            b.body.params.push(l);
+            b.param(&name, ty, LocalKind::Param);
         }
-        let args: Vec<ExprId> = b
-            .body
-            .params
-            .clone()
-            .into_iter()
-            .map(|l| {
-                let ty = b.body.locals[l.0 as usize].ty;
-                b.expr(ExprKind::Local(l), ty)
-            })
-            .collect();
+        let args = b.params_as_args();
         let call = b.expr(ExprKind::Call { callee: f, ty_args: vec![], args }, result);
         let value = if result == ret {
             call

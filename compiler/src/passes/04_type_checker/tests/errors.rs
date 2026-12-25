@@ -269,6 +269,34 @@ fn function_pointers_with_error_sets() {
     );
 }
 
+/// A function pointer keeps its errors where they are: it converts to more errors only if both types store them
+/// alike, while the name of a function always converts (`monomorphization::fn_adapters`).
+#[test]
+fn function_pointers_to_errors_with_values() {
+    let program = |rest: &str| with_sets(&format!("@copy enum Text( LINE(u32 n) )\nenum Any = MathErr | Text\n{rest}\nu8 main() {{ 0 }}"));
+    let converts = |from: &str, to: &str| {
+        let convert = format!("u32 run(fn u32 (u32) !{to} f) {{ f(1) catch 0 }}\nu32 pass_on(fn u32 (u32) !{from} f) {{ run(f) }}");
+        program(&convert)
+    };
+    ok(&converts("MathErr", "MathErr | IoErr"));
+    ok(&converts("Any", "MathErr | Text"));
+    for (from, to) in [
+        ("MathErr", "MathErr | Text"),
+        ("Text", "MathErr | Text"),
+        ("MathErr", "Any"),
+        ("MathErr | Text", "MathErr | IoErr | Text"),
+        ("MathErr", "MathErr | u32"),
+    ] {
+        err(&converts(from, to), "is stored in another form");
+    }
+    ok(&program("u32 half(u32 n) !MathErr { n / 2 }\nfn u32 (u32) !MathErr | Text g = half\nfn u32 (u32) !Any h = x => half(x)!"));
+
+    let src = converts("MathErr", "MathErr | Text");
+    let d = error_with(&src, "mismatched types: expected `fn u32 (u32) !MathErr | Text`, found `fn u32 (u32) !MathErr`");
+    let hint = "declare `f` with the type `fn u32 (u32) !MathErr | Text`, or pass a lambda that calls it: `x => f(x)!`";
+    assert_eq!(d.hints(), vec![hint]);
+}
+
 #[test]
 fn error_set_types_display_their_sets() {
     let src = with_sets("u8 main() { x := typeof(IoErr::DENIED)\n 0 }");

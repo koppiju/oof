@@ -1,0 +1,16 @@
+arguments: 42 1 43 7
+larger sets: 43 4 12 1
+a number: 42 1
+a union enum: 1 8
+inferred errors: 44 2
+generic, associated: 1 1 1
+stored: 1 1 9
+returned: 1 6
+in values: 1 5 1
+in others: 1 1 1
+no value: 1
+no return: 2
+lambda: 7 1 2
+with a capture, by `as`: 1 1
+called where it is converted: 1
+equal: true true false true 1

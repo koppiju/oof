@@ -23,13 +23,12 @@ use crate::datastructures::ir::hir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{EnumSig, VariantSig};
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 
 impl Mono<'_> {
-    /// Whether the enum set with the atoms `atoms` and the other members `values` holds values: an atom is an enum
-    /// with payloads, or there is another member (an error union, D249).
-    pub(super) fn set_holds_values(&self, atoms: &[DefId], values: &[TyId]) -> bool {
-        !values.is_empty() || atoms.iter().any(|a| self.typed.enums.get(a).is_some_and(EnumSig::is_sum_type))
+    /// Whether the enum set `set` holds values ([`EnumSetTy::holds_values`]).
+    pub(super) fn set_holds_values(&self, set: &EnumSetTy) -> bool {
+        set.holds_values(|a| self.typed.enums.get(&a).is_some_and(EnumSig::is_sum_type))
     }
 
     /// The wrapper enum of the set of the `atoms` and the other (concrete) members `values` (created on first use):
@@ -160,16 +159,7 @@ impl Mono<'_> {
         let mut arms = Vec::new();
         for (source, target) in from.iter().zip(&to) {
             let field_ty = source.fields[0];
-            let local = LocalId(body.locals.len() as u32);
-            body.locals.push(LocalDecl {
-                name: "<value>".into(),
-                ty: field_ty,
-                mutable: false,
-                kind: LocalKind::Binding,
-                sync: false,
-                cond: None,
-                span,
-            });
+            let local = push_local(body, "<value>", field_ty, LocalKind::Binding, span);
             let binding = push_pat(body, PatKind::Binding { local, mode: BindingMode::Value }, field_ty, span, origin);
             let pat = push_pat(body, PatKind::Variant { def: source.def, fields: vec![binding] }, scrutinee_ty, span, origin);
             let mut value = push_expr(body, ExprKind::Local(local), field_ty, span, origin);
@@ -196,16 +186,7 @@ impl Mono<'_> {
         for (i, member) in self.wrapper_members[&source].clone().into_iter().enumerate() {
             let source_variant = self.typed.enums[&source].variants[i].clone();
             let atom_ty = source_variant.fields[0];
-            let local = LocalId(body.locals.len() as u32);
-            body.locals.push(LocalDecl {
-                name: "<value>".into(),
-                ty: atom_ty,
-                mutable: false,
-                kind: LocalKind::Binding,
-                sync: false,
-                cond: None,
-                span,
-            });
+            let local = push_local(body, "<value>", atom_ty, LocalKind::Binding, span);
             let binding = push_pat(body, PatKind::Binding { local, mode: BindingMode::Value }, atom_ty, span, origin);
             let source_ty = body.exprs[e.0 as usize].ty;
             let pat = push_pat(body, PatKind::Variant { def: source_variant.def, fields: vec![binding] }, source_ty, span, origin);
@@ -237,6 +218,12 @@ impl Mono<'_> {
         }
         ExprKind::Match { scrutinee: e, arms }
     }
+}
+
+/// Adds an immutable local to `body`.
+pub(super) fn push_local(body: &mut Body, name: &str, ty: TyId, kind: LocalKind, span: Span) -> LocalId {
+    body.locals.push(LocalDecl { name: name.into(), ty, mutable: false, kind, sync: false, cond: None, span });
+    LocalId(body.locals.len() as u32 - 1)
 }
 
 /// Adds the pattern `kind` of type `ty` to `body`.
