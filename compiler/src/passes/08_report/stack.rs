@@ -342,6 +342,9 @@ pub fn missing_bound(stack: &StackUse, mode: StaticMode) -> Option<String> {
     ))
 }
 
+/// The stack the main thread usually has: the default limit of Linux and macOS (`ulimit -s`).
+const USUAL_MAIN_STACK: u64 = 8 << 20;
+
 /// The line about the stack printed after a build: the bound of every entry point, or why there is none.
 pub fn summary_line(stack: &StackUse) -> String {
     let unbounded = stack.entries.iter().find_map(|e| e.unbounded.as_ref().map(|why| (&e.entry, why)));
@@ -363,7 +366,11 @@ pub fn summary_line(stack: &StackUse) -> String {
             "stack: not bounded statically, the stack checks keep {reserve} bytes in reserve; up to its first check \
              main needs at most {main} bytes{contexts} ({external})"
         ),
-        _ => format!("stack: proven, main needs at most {main} bytes{contexts} ({external})"),
+        _ => {
+            // (the program does not check the bound of main against the stack the system gives it)
+            let excess = if main > USUAL_MAIN_STACK { ", more than the 8 MiB a main thread usually has" } else { "" };
+            format!("stack: proven, main needs at most {main} bytes{excess}{contexts} ({external})")
+        }
     }
 }
 
@@ -385,6 +392,16 @@ mod tests {
         };
         let line = summary_line(&stack);
         assert!(line.starts_with("stack: proven, main needs at most 500 bytes, a task at most 900 bytes"), "{line}");
+    }
+
+    #[test]
+    fn the_summary_says_when_main_needs_more_than_its_usual_stack() {
+        let line = |bytes| {
+            let entries = vec![entry("main", Some(bytes), false, None)];
+            summary_line(&StackUse { entries, reserve: None, external: 100, budgets: Vec::new() })
+        };
+        assert!(line((8 << 20) + 1).contains("8388609 bytes, more than the 8 MiB a main thread usually has ("));
+        assert!(!line(8 << 20).contains("more than"));
     }
 
     #[test]

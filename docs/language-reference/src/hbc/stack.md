@@ -186,6 +186,7 @@ A destructor can be recursive, too: if it destroys a value whose destruction run
 shows such a check at the destruction.
 
 The bound that is printed for `main` is not compared with the stack that the system gives to the program.
+The line only points out a bound of more than 8 MiB, which is what the main thread usually has.
 
 ## Requiring a proven stack
 
