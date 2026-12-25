@@ -14,7 +14,7 @@ use super::Builder;
 use crate::datastructures::ir::hir::{
     BindingMode, Body, CaptureMode, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatKind,
 };
-use crate::datastructures::ir::mir::{Operand, Place, Rvalue};
+use crate::datastructures::ir::mir::{Const, Operand, Place, Rvalue};
 use crate::datastructures::types::ty::TyId;
 
 /// What a sequence of expressions may write: for each kind of write, the index of the last expression with one.
@@ -58,17 +58,20 @@ impl Builder<'_, '_> {
     }
 
     /// The operands of the comparison `lhs op rhs`: a comparison reads its operands and does not move them (an enum
-    /// without payload can be compared whether or not it is copied). Any other value that is not copied is stored in
-    /// a temporary, so that it is destroyed after the comparison (or reported, if it is linear).
+    /// without payload can be compared whether or not it is copied). A value that is not copied and not in a place is
+    /// stored in a temporary, which keeps it, so that it is destroyed after the comparison (or reported, if it is
+    /// linear). A variant written as an operand only says what to compare with, like a pattern: it is stored in a
+    /// temporary, which has the type of the enum, but no scope destroys it.
     pub(super) fn compared_pair(&mut self, lhs: ExprId, rhs: ExprId) -> [Operand; 2] {
-        let compared = |this: &mut Self, e| {
-            if this.is_place(e) {
-                Operand::Copy(this.place(e))
-            } else if this.tcx.is_copy(this.ty(e)) {
-                this.operand(e)
-            } else {
-                Operand::Copy(this.eval_to_temp(e))
+        let compared = |this: &mut Self, e| match this.as_const(e) {
+            Some(Const::Def(_)) => {
+                let variant = Place::local(this.temp_unscoped(this.ty(e)));
+                this.expr_into(&variant, e);
+                Operand::Copy(variant)
             }
+            None if this.is_place(e) => Operand::Copy(this.place(e)),
+            _ if !this.tcx.is_copy(this.ty(e)) => Operand::Copy(this.eval_to_temp(e)),
+            _ => this.operand(e),
         };
         self.in_order(&[lhs, rhs], compared).try_into().expect("two expressions make two operands")
     }

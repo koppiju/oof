@@ -41,6 +41,10 @@ impl Builder<'_, '_> {
                     };
                     Rvalue::Binary(*op, a, b)
                 }
+                // a variant is cast from a temporary, which has the type of the enum
+                ExprKind::Cast(x) if matches!(this.as_const(*x), Some(Const::Def(_))) => {
+                    Rvalue::Cast(Operand::Copy(this.eval_to_temp(*x)), ty)
+                }
                 // a link converted to a raw pointer ends there: the cast reads it (its holder releases the
                 // contribution when it ends), it does not transfer the contribution to the pointer, which never
                 // releases one

@@ -1,0 +1,24 @@
+//@ run
+// A variant written in a comparison is no value of its own: a linear one is not lost, and no destructor runs for it.
+use std.io
+
+@linear enum Token(Open, Closed)
+impl Token { pub u0 finish(Self self) { match self { Token::Open => {}, Token::Closed => {} } } }
+
+enum Light(On, Off)
+impl Light { @implicit pub u0 drop(Self self) { io::println("drop") } }
+
+enum Error(Bad)
+Light fail() !Error { oof::Bad }
+u1 left_early() !Error { Light::On == fail()! }
+
+u8 main() {
+    token := Token::Open
+    io::println(f"{token == Token::Open} {Token::Closed != token}")
+    token->finish()
+    light := Light::On
+    io::println(f"{light == Light::Off}")
+    io::println(f"{left_early() catch false}")
+    io::println("end")
+    0
+}

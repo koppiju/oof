@@ -1,0 +1,14 @@
+//@ run
+// A variant without payload can be cast to a number and compared where it is written, not only through a variable
+// (docs/language-reference/src/items/enums.md, "Discriminants").
+use std.io
+
+enum Level(Low = 3, High = 7)
+@copy enum Side(Left, Right)
+enum Signed(Minus = -1, Zero)
+
+u8 main() {
+    io::println(f"{Level::Low as u8} {Level::High as u64} {Side::Right as usize} {Signed::Minus as i32}")
+    io::println(f"{Level::Low == Level::High} {Level::High != Level::Low} {Side::Left == Side::Left}")
+    Side::Left as u8
+}
