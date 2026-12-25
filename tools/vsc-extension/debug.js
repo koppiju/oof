@@ -9,6 +9,8 @@ const childProcess = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
+const { findManifest, manifestValue } = require("./project");
+
 /** The names under which the DAP server of lldb is installed, newest first (`lldb-vscode` before LLVM 18). */
 const LLDB_DAP_NAMES = ["lldb-dap", "lldb-dap-21", "lldb-dap-20", "lldb-dap-19", "lldb-dap-18", "lldb-vscode"];
 
@@ -19,36 +21,15 @@ const LLDB_DAP_NAMES = ["lldb-dap", "lldb-dap-21", "lldb-dap-20", "lldb-dap-19",
  * @param {(p: string) => string | undefined} read the text of a file, `undefined` if there is none
  */
 function findProject(file, read) {
-  let dir = path.dirname(path.resolve(file));
-  for (;;) {
-    const manifest = read(path.join(dir, "poof.toml"));
-    if (manifest !== undefined) {
-      const name = packageName(manifest);
-      return name ? { dir, name } : undefined;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) {
-      return undefined;
-    }
-    dir = parent;
-  }
+  const manifest = findManifest(file, read);
+  const name = manifest && packageName(manifest.text);
+  return name ? { dir: manifest.dir, name } : undefined;
 }
 
 /** The `name` of the `[package]` table of a `poof.toml`. */
 function packageName(manifest) {
-  let inPackage = false;
-  for (const line of manifest.split(/\r?\n/)) {
-    const table = line.match(/^\s*\[([^\]]+)\]/);
-    if (table) {
-      inPackage = table[1].trim() === "package";
-      continue;
-    }
-    const name = inPackage && line.match(/^\s*name\s*=\s*"([^"]*)"/);
-    if (name) {
-      return name[1];
-    }
-  }
-  return undefined;
+  const name = manifestValue(manifest, "package", "name")?.match(/^"([^"]*)"/);
+  return name ? name[1] : undefined;
 }
 
 /**
@@ -397,4 +378,5 @@ module.exports = {
   withoutForeignExceptionFilters,
   LldbDapProxy,
   LLDB_DAP_NAMES,
+  readText,
 };

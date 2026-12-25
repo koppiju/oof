@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- *(preview)* In a poof project, editors indent `.oof` files by the `indent` of the table `[fmt]` in `poof.toml` (4 spaces
+  if it is not set), also right after the file is changed. No settings file is written.
 - *(preview)* Setting `oof.inferredAttributes` (default `codelens`), passed to the language server: shows the
   attributes the compiler infers for each function that it does not declare as a code lens above the function
   (`inferred: @pure | @nopanic | … | insert all`), where clicking an attribute writes it on a line of its own above

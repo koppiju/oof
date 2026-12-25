@@ -33,6 +33,8 @@
     "CHANGELOG.md",
     "README.md",
     "extension.js",
+    "indent.js",
+    "project.js",
     "debug.js",
     "lenses.js",
     "language-configuration.json",

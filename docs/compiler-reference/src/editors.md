@@ -49,6 +49,12 @@ How many milliseconds you must stop typing before the program is checked. The de
 
 The programs used for debugging; see the README of the extension.
 
+### Indentation {#indentation}
+
+In a poof project, VS Code indents `.oof` files as [`poof fmt`](../../poof-reference/book/formatting.html#indent) does: by the
+`indent` of the table `[fmt]` in `poof.toml`, or by 4 spaces if it is not set. This takes precedence over the setting
+`editor.tabSize`, and your settings files stay unchanged.
+
 ## Vim and Neovim
 
 The package in `tools/vim-extension` recognizes `.oof` files, colours and indents them. Its `README.md` describes the
