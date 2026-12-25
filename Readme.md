@@ -2,19 +2,19 @@
 
 # <img alt="" src="docs/images/oof.png" height="48" align="center"> The oof Programming Language
 
-[Installation](#installation) | [Getting Started](#getting-started) | [Documentation](#documentation) | [Changelog](CHANGELOG.md)
+[Installation](#installation) | [Getting Started](#getting-started) | [Documentation](#documentation) | [Changelog](https://oof-lang.dev/changelog.html)
 </div>
 
 oof is a modern systems programming language built around the concept of gradual verification. Your program compiles
 and runs without a single proof: whatever the compiler cannot prove becomes a reported runtime check. You then remove
-these checks step by step, as far as you need, up to full verification at compile time.
-
-To try oof before installing it, follow the [Tour d'oof](https://oof-lang.dev/tour.html).
+these checks step by step, as far as you need, up to full verification at compile time. To try oof before
+installing it, follow the [Tour d'oof](https://oof-lang.dev/tour.html).
 
 ## Installation
 
-oof runs on Linux and macOS; Windows will be supported soon. You need clang and the solver z3
-([package names](tools/install/README.md)). Then build oof from source:
+oof runs on Linux and macOS; Windows will be supported soon.
+
+Install clang and the solver z3 ([package names](tools/install/README.md)), then run:
 
 ```sh
 git clone --branch preview https://github.com/koppiju/oof-cc-compiler.git
@@ -22,8 +22,9 @@ cd oof-cc-compiler
 tools/install/install.sh
 ```
 
-This installs the compiler `oofc`, the build tool `poof` and the VS Code extension. To update, run `git pull` and the
-script again.
+This installs the compiler `oofc`, the build tool `poof` and the VS Code extension.
+
+To update, run `git pull` and the script again.
 
 ## Getting Started
 
