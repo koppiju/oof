@@ -1,8 +1,8 @@
 //! What a window knows beyond the invariants and the facts of its function: scalars the path has compared
-//! ([`Nums`](super::super::state::Nums)), and what the path carries over a call ([`Carried`]) — about fields the
+//! ([`Nums`]), and what the path carries over a call ([`Carried`]) — about fields the
 //! call does not write ([`super::super::writes`]) and about the objects that link to an object in a variable.
 
-use super::super::state::Carried;
+use super::super::state::{Carried, Nums};
 use super::*;
 use crate::datastructures::types::def::DefId;
 
@@ -226,18 +226,7 @@ impl<'r> Exec<'_, 'r> {
         if let Some(same) = self.st.nums.equal(m, n) {
             return Ok(V::Bool(same == equal));
         }
-        // the statement is executed again in both cases, with the scalars it has named
-        let mut states = Vec::new();
-        for same in [true, false] {
-            let mut s = self.pre.clone();
-            s.nums = self.st.nums.clone();
-            let named = self.st.fresh_scalars.iter().all(|(slot, n)| s.refine(self.w.inv, *slot, V::Num(*n)));
-            let consistent = if same { s.nums.equate(m, n) } else { s.nums.separate(m, n) };
-            if named && consistent {
-                states.push(s);
-            }
-        }
-        Err(Stop::Fork(states))
+        self.split_scalars(|nums, same| if same { nums.equate(m, n) } else { nums.separate(m, n) })
     }
 
     /// `a < b` (and `<=`, `>`, `>=`) of two scalars: what the path knows, or a case split.
@@ -269,16 +258,21 @@ impl<'r> Exec<'_, 'r> {
         if let Some(below) = self.st.nums.below(p, q) {
             return Ok(V::Bool(below != negated));
         }
-        let mut states = Vec::new();
-        for below in [true, false] {
-            let mut s = self.pre.clone();
-            s.nums = self.st.nums.clone();
-            let named = self.st.fresh_scalars.iter().all(|(slot, n)| s.refine(self.w.inv, *slot, V::Num(*n)));
-            if named && s.nums.order(p, q, below) {
-                states.push(s);
-            }
+        self.split_scalars(|nums, below| nums.order(p, q, below))
+    }
+
+    /// A case split on a yes-or-no question about scalars. The statement is executed again in both cases, with the
+    /// scalars it has named so far; `learn` records an answer and says whether it is consistent with what is known.
+    fn split_scalars<T>(&self, learn: impl Fn(&mut Nums, bool) -> bool) -> Res<T> {
+        let named = &self.st.fresh_scalars;
+        let mut before = self.pre.state(named.iter().filter_map(|(slot, _)| Name::of_slot(*slot)))?.clone();
+        before.nums = self.st.nums.clone();
+        if !named.iter().all(|(slot, n)| before.refine(self.w.inv, *slot, V::Num(*n))) {
+            return Err(Stop::Infeasible);
         }
-        Err(Stop::Fork(states))
+        let mut no = before.clone();
+        let states = [(learn(&mut before.nums, true), before), (learn(&mut no.nums, false), no)];
+        Err(Stop::Fork(states.into_iter().filter_map(|(ok, s)| ok.then_some(s)).collect()))
     }
 
     /// The scalar in the local (named now if it was not).

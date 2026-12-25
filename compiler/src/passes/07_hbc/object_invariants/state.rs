@@ -443,6 +443,11 @@ impl Nums {
         Rc::make_mut(&mut self.0).fresh()
     }
 
+    /// Whether `n` is the number of a scalar.
+    pub(super) fn names(&self, n: u32) -> bool {
+        self.0.names(n)
+    }
+
     /// The scalar with the given value.
     pub(super) fn constant(&mut self, value: u128) -> u32 {
         match self.0.named_constant(value) {
@@ -539,6 +544,10 @@ pub(super) enum Op {
 }
 
 impl Scalars {
+    fn names(&self, n: u32) -> bool {
+        (n as usize) < self.parent.len()
+    }
+
     fn fresh(&mut self) -> u32 {
         self.parent.push(self.parent.len() as u32);
         self.parent.len() as u32 - 1

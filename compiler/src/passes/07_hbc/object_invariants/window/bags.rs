@@ -268,13 +268,14 @@ impl<'r> Exec<'_, 'r> {
             return Ok(V::None);
         }
         let Some(last) = self.st.nums.pred(len) else {
+            let pre = self.pre.state([Name::Scalar(len)])?;
             let mut states = Vec::new();
-            let mut empty = self.pre.clone();
+            let mut empty = pre.clone();
             let zero = empty.nums.constant(0);
             if empty.nums.equate(len, zero) {
                 states.push(empty);
             }
-            let mut full = self.pre.clone();
+            let mut full = pre.clone();
             let before = full.nums.fresh();
             let succ = full.nums.term(Op::Succ, vec![before]);
             if full.nums.equate(succ, len) && full.nums.order(before, len, true) {

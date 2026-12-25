@@ -18,6 +18,7 @@
 
 mod above;
 mod bags;
+mod before;
 mod broken;
 mod carried;
 mod destroy;
@@ -40,6 +41,7 @@ use super::{
     Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, Slots, View, field_count, field_ty, inline_fields,
     inline_struct, is_optional, owner_fields, pointee,
 };
+use before::{Before, Name};
 use index::Part;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
@@ -1032,7 +1034,7 @@ impl Window<'_> {
 struct Exec<'w, 'r> {
     w: &'w Window<'r>,
     /// the state before the statement: case splits start from it
-    pre: &'w State,
+    pre: Before<'w>,
     /// the state after the statement so far (boxed: states are moved around much, and are large)
     st: Box<State>,
     /// the next entry of the scratch list to use
@@ -1051,7 +1053,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     /// The execution of a statement at `at` from the state `pre`.
     fn new(w: &'w Window<'r>, pre: &'w State, at: Option<Span>) -> Exec<'w, 'r> {
         let st = Box::new(pre.clone());
-        Exec { w, pre, st, cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at }
+        Exec { w, pre: Before::new(pre), st, cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at }
     }
 
     fn rel(&self) -> &'r TypeRel<'r> {
