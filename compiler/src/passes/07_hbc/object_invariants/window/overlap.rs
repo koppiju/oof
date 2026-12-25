@@ -50,16 +50,17 @@ impl Exec<'_, '_> {
     /// Whether the object `o` may be the value of type `t`, or lie inside it, where the value is stored in a slot whose
     /// structs the path has not named.
     ///
-    /// Not if the state knows where `o` is: it is new and no pointer the state does not follow leads to it, or it is
-    /// the value of a variable, or a part of an object that does not lie there.
+    /// Not if the state knows where `o` is now: it is the value of a variable, a part of an object that does not lie
+    /// there, or what an owner points to (heap storage of its own). That `o` is new says nothing about its place: what
+    /// it was stored into may have been moved.
     pub(super) fn may_lie_in(&self, o: Sym, t: TyId) -> bool {
         let (rel, obj) = (self.w.rel, &self.st.objs[o]);
         let fits = pointee(rel, t).is_none() && (obj.ty == t || rel.inline_in(obj.ty, t));
-        if !fits || (obj.dead && !obj.vacant) || (obj.kind == Kind::New && !obj.escaped) {
+        if !fits || (obj.dead && !obj.vacant) {
             return false;
         }
         match self.st.holders(o) {
-            (locals, fields) if locals.is_empty() && fields.is_empty() => true,
+            (locals, fields) if locals.is_empty() && fields.is_empty() => !(obj.kind == Kind::New && self.has_owner(o)),
             (locals, fields) => locals.into_iter().any(|l| self.is_cell(l)) || fields.into_iter().any(|(q, _)| self.may_lie_in(q, t)),
         }
     }

@@ -1726,3 +1726,41 @@ u8 main() {
     let free = "the target of Sched.last is owned by its holder or held by no object";
     assert!(proven.iter().any(|c| c == free), "{proven:#?}");
 }
+
+/// `main` creates the nodes `a` and `g` and executes `steps`, which destroy `g`; `held` is the type of a further field of
+/// the nodes, `init` its start value. No struct field holds a link to a node.
+fn variable_link(held: &str, init: &str, steps: &str) -> usize {
+    let src = format!(
+        r#"enum Slot(Empty, Full(*mut Node))
+struct Node(usize slot, u32 id, ?*mut Node next, {held} box)
+u8 main() {{
+    a := new Node(0, 1, none, {init})
+    g := new Node(0, 2, none, {init})
+    {steps}
+    0
+}}
+"#
+    );
+    checks(&run(&src), "main")
+}
+
+/// What a field that is not followed owns is destroyed too, although no struct field links to such objects: a variable
+/// or an array of links in a variable does. That the object is new does not say where its owner went.
+#[test]
+fn a_variable_that_links_into_a_payload_keeps_the_check() {
+    let payload = |steps: &str| variable_link("Slot", "Slot::Empty", steps);
+    let read = "{ _h := g }\n    discard lk.id";
+    assert!(payload(&format!("lk := &*a\n    g.box = Slot::Full(a)\n    {read}")) >= 1);
+    assert!(payload(&format!("lk := &*a\n    w := new Node(0, 3, some(a), Slot::Empty)\n    g.box = Slot::Full(w)\n    {read}")) >= 1);
+    let array = "mut ms := new [&mut Node]\n    ms.push(&mut *a)\n    g.box = Slot::Full(a)\n    { _h := g }\n    discard ms[0].id";
+    assert!(payload(array) >= 1);
+}
+
+/// A field that owns no objects hides no member, and neither does an owner the path has seen.
+#[test]
+fn a_variable_beside_a_destroyed_node_needs_no_check() {
+    let read = "lk := &*a\n    { _h := g }\n    discard lk.id";
+    assert_eq!(variable_link("[char]", "new [char]", read), 0);
+    assert_eq!(variable_link("[u32]", "new [u32]", read), 0);
+    assert_eq!(variable_link("u32", "0", &format!("g.next = some(new Node(0, 3, none, 0))\n    {read}")), 0);
+}

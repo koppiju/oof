@@ -1,0 +1,17 @@
+//@ panic: runtime check L0003 in main failed
+// No struct field links to a node, an array in a variable does. `a` is destroyed with `g`, whose payload holds it: the
+// check stays, and it fails.
+use std.io
+enum Slot(Empty, Full(*mut Node))
+struct Node(usize slot, u32 id, Slot box)
+u8 main() {
+    a := new Node(0, 1, Slot::Empty)
+    g := new Node(0, 2, Slot::Empty)
+    mut ms := new [&mut Node]
+    ms.push(&mut *a)
+    g.box = Slot::Full(a)
+    { _h := g }
+    _f := new Node(0, 77, Slot::Empty)
+    io::println(f"{ms[0].id}")
+    0
+}

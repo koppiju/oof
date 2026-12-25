@@ -1,0 +1,31 @@
+//@ panic: runtime check L0003 in main failed
+// Active units are in an array of links, and one unit carries another in an enum payload. The carrier is dismissed from
+// the array, its cargo is not: the check stays, and it fails.
+use std.io
+enum Cargo(Nothing, Carries(*mut Unit))
+struct Unit(usize slot, u32 id, Cargo cargo)
+u0 enlist(&mut [&mut Unit] active, &mut Unit u) {
+    u.slot = active.len
+    active.push(u)
+}
+u0 dismiss(&mut [&mut Unit] active, &mut Unit u) {
+    k := u.slot
+    last := active.pop() else return
+    if k < active.len {
+        last.slot = k
+        active[k] = last
+    }
+}
+u8 main() {
+    mut active := new [&mut Unit]
+    ship := new Unit(0, 1, Cargo::Nothing)
+    tank := new Unit(0, 2, Cargo::Nothing)
+    enlist(&mut active, &mut *tank)
+    enlist(&mut active, &mut *ship)
+    ship.cargo = Cargo::Carries(tank)
+    dismiss(&mut active, &mut *ship)
+    { _sunk := ship }
+    _new := new Unit(0, 77, Cargo::Nothing)
+    for i in 0..active.len { io::println(f"{active[i].id}") }
+    0
+}

@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Another use after free in safe code is fixed. If a node was destroyed that held an object in an enum payload or another
+  field the analysis does not follow, and only a variable (or an array of links in a variable) linked to that object, the
+  destruction could lose its lifetime check: the compiler asked only whether links in struct fields point there.
 - A use after free in safe code is fixed: passing a link to a function (`take(n)`) made the compiler believe that the
   linked object itself was handed over. It could then prove a rule about links that did not hold, and a child taken out
   of a destroyed structure could keep a link to its parent without a lifetime check.

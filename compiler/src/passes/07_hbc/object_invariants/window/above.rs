@@ -19,7 +19,7 @@
 //! |---|---|---|
 //! | a variable's target survives an open group ([`Exec::apart`], [`Exec::outside`]) | the target is above the roots | the start, and no move since that can have changed it ([`Exec::above_roots`]) |
 //! | any rule, for the members of an open group that the path has not named | they own and are linked as at the start | the start, and nothing the path has changed since may be among them ([`Exec::changed_unseen`]); a link written since is asked for its target ([`Exec::may_be_unnamed_member`]) |
-//! | a closed group ([`Exec::outside_closed`]) | the members are all there is | now: members are what the roots own when they are destroyed |
+//! | a closed group ([`Exec::outside_closed`]) | the members are all there is | now, and only if no field of a member that is not followed may own objects, whatever links to them (`Exec::unlinked`) |
 //! | `Owned`, `OwnedOrFree`, `OwnedIn`, `ElemOwned`: which links may point into the group | the holders above the roots and the members | the start: it is asked about links that were not written since, and they point where they pointed then |
 //! | the same rules, for the value of a link ([`State::owned_by`]) | its holder owns the target | now: a move cuts the facts of the start ([`Exec::cut`]) |
 //! | `Up`: an object with an unwritten link | its owner is the target or below it | now, and the same as at the start (`When::Unwritten`) |
@@ -170,6 +170,11 @@ impl Exec<'_, '_> {
             V::Buf(k) => self.st.bufs[k].now.contains(&o) && !self.is_cell(l),
             _ => false,
         })
+    }
+
+    /// Whether the state knows an owner that points to the object now, in an object or a variable.
+    pub(super) fn has_owner(&self, o: Sym) -> bool {
+        self.in_variable(o) || self.way_up(o).len() > 1
     }
 
     /// Whether a value of type `t` may be the object `o`, or hold or own it.

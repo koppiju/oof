@@ -137,7 +137,8 @@ impl<'r> Exec<'_, 'r> {
         if roots.is_empty() {
             return Ok(Premises { roots: BTreeSet::new(), locals, owners: BTreeSet::new() });
         }
-        // the named objects of the group; it is open if it may have members the path has not named
+        // the named objects of the group; it is open if it may have members the path has not named: if a field that
+        // is not followed may own objects. No rule makes an exception for objects "nothing links to": a variable may.
         let mut members = roots.clone();
         let mut open = false;
         let mut next = 0;
@@ -160,8 +161,8 @@ impl<'r> Exec<'_, 'r> {
                     Some(V::Ptr(c)) if owner => members.push(c),
                     Some(V::Agg(c)) => members.push(c),
                     Some(V::None) => {}
-                    // an index field owns arrays of links, into which no link class points
-                    Some(V::Ix(_)) => {}
+                    // an index owns its arrays, whose elements are links, and maybe the objects it holds
+                    Some(V::Ix(_)) => open |= field_ty(rel, ty, i).is_none_or(|t| self.owns_through_pointers(t)),
                     // the elements of an array of owners
                     Some(V::Buf(k)) => {
                         let buf = &st.bufs[k];
@@ -169,9 +170,8 @@ impl<'r> Exec<'_, 'r> {
                         open |= !buf.all_known || buf.tainted;
                     }
                     Some(_) if owner && st.objs[q].cur.contains_key(&i) => return Err(Gap::default()),
-                    // a field that is not followed: what it owns (an array, a tuple, ..) may be a member that
-                    // a link class of the roots points into
-                    _ => open |= owner || field_ty(rel, ty, i).is_some_and(|t| self.owns_linked(t, &root_types)),
+                    // a field that is not followed (an array, an enum, an owner whose value is not known)
+                    _ => open |= owner || field_ty(rel, ty, i).is_none_or(|t| self.may_own_objects(t)),
                 }
             }
         }
@@ -312,21 +312,17 @@ impl<'r> Exec<'_, 'r> {
         !group.open && !group.members.contains(&o) && !self.may_be_unnamed_part(group, o)
     }
 
-    /// Whether the object may be a struct that is destroyed with a member of the group, in a field no place of which
-    /// the path has named, or in an array ([`Exec::may_lie_in`]).
+    /// Whether the object may be a struct stored inside a member of the closed group, in a field no place of which the
+    /// path has named ([`Exec::may_lie_in`]). (Everything the members own is a member itself.)
     fn may_be_unnamed_part(&self, group: &Group, o: Sym) -> bool {
         let (rel, st) = (self.w.rel, &self.st);
-        let holds = |t: TyId| {
-            let owned = rel.heap_roots_of_value(t);
-            self.may_lie_in(o, t) || (!group.moved && (owned.all || owned.set.iter().any(|r| self.may_lie_in(o, *r))))
-        };
         group.members.iter().any(|&m| {
             let strukt = st.objs[m].ty;
             (0..field_count(rel, strukt)).any(|i| match st.val(m, i) {
                 // (a struct the path has named here is a member of its own, and so is the target of an owner; what is
                 // linked is no part of the member)
                 Some(V::Agg(_) | V::Ptr(_) | V::None | V::Buf(_)) => false,
-                _ => field_ty(rel, strukt, i).is_some_and(holds),
+                _ => field_ty(rel, strukt, i).is_some_and(|t| self.may_lie_in(o, t)),
             })
         })
     }
@@ -599,12 +595,19 @@ impl<'r> Exec<'_, 'r> {
         Ok(())
     }
 
-    /// Whether a value of type `t` owns heap storage of one of the root types that a link class points into.
-    fn owns_linked(&self, t: TyId, root_types: &BTreeSet<TyId>) -> bool {
-        let (rel, links) = (self.w.rel, &self.w.inv.links);
-        let owned = rel.heap_roots_of_value(t);
-        let linked = |r: &TyId| links.wild.set.contains(r) || links.fields.contains_key(r) || self.w.inv.indexes.linking_into(*r).next().is_some();
-        owned.all || links.wild.all || owned.set.iter().any(|r| linked(r) || !root_types.contains(r))
+    /// Whether a value of type `t` may own objects: heap storage that is more than an array of plain values (the text of
+    /// a string is none).
+    fn may_own_objects(&self, t: TyId) -> bool {
+        let rel = self.w.rel;
+        let object = |x: &TyId| matches!(rel.kind(*x), TyKind::Struct { .. } | TyKind::Enum { .. });
+        let in_array = |r: &TyId| matches!(rel.kind(*r), TyKind::Buffer(_)) && rel.inline_types(*r).iter().any(object);
+        self.owns_through_pointers(t) || rel.heap_roots_of_value(t).set.iter().any(in_array)
+    }
+
+    /// Whether a value of type `t` may own storage that is no array.
+    fn owns_through_pointers(&self, t: TyId) -> bool {
+        let owned = self.w.rel.heap_roots_of_value(t);
+        owned.all || owned.set.iter().any(|r| !matches!(self.w.rel.kind(*r), TyKind::Buffer(_)))
     }
 
     /// The `OwnedIn` route of [`Self::bounded`]: the links of `class`, a link field of the holder of the owning index
