@@ -26,6 +26,7 @@ struct Enclosing {
     loops: Vec<LoopCx>,
     error_ty: Option<TyId>,
     lambda_errors: Vec<TyId>,
+    lambda_failures: Vec<(ExprId, TyId)>,
     unsafe_depth: u32,
     context_depth: u32,
     held_locks: Vec<super::inner_locks::HeldBlock>,
@@ -139,6 +140,7 @@ impl<'p> Checker<'p> {
             loops: std::mem::take(&mut self.b.loops),
             error_ty,
             lambda_errors: std::mem::take(&mut self.b.lambda_errors),
+            lambda_failures: std::mem::take(&mut self.b.lambda_failures),
             unsafe_depth: std::mem::replace(&mut self.b.unsafe_depth, 0),
             context_depth: std::mem::replace(&mut self.b.context_depth, 0),
             held_locks: std::mem::take(&mut self.b.held_locks),
@@ -165,11 +167,15 @@ impl<'p> Checker<'p> {
     fn leave_lambda(&mut self, enclosing: Enclosing, value: ExprId) -> (TyId, Option<TyId>) {
         let cx = std::mem::replace(&mut self.b.lambda, enclosing.lambda).expect("inside a lambda");
         let errors = std::mem::replace(&mut self.b.lambda_errors, enclosing.lambda_errors);
+        let failures = std::mem::replace(&mut self.b.lambda_failures, enclosing.lambda_failures);
         let error_ty = match cx.infers_errors {
             // the union of the errors it forwards and raises (D249)
             true => self.error_union_of(&errors),
             false => self.b.error_ty,
         };
+        if let Some(own) = error_ty {
+            self.widen_failures(failures, own);
+        }
         self.b.loops = enclosing.loops;
         self.b.held_locks = enclosing.held_locks;
         self.b.error_ty = enclosing.error_ty;

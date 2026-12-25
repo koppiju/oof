@@ -1,0 +1,77 @@
+//@ run
+// The errors of a lambda are stored like those of a function: if its error set has a member with a value, every error
+// that leaves the lambda is converted to that set. This holds where the function type is expected, and where the
+// lambda finds its error set by itself.
+use std.io
+
+@copy
+enum Plain(Bad, Worse)
+@copy
+enum Coded(Code(i64 value), Other)
+@copy
+enum Pair(Two(i64 a, i64 b))
+
+i64 plain(i64 n) !Plain { if n > 0 { oof::Bad } else { 42 } }
+i64 coded(i64 n) !Coded { if n > 0 { oof::Code(n) } else { 42 } }
+
+i64 show(fn i64 (i64) !Plain | Coded f, i64 n) {
+    f(n) catch e {
+        match e {
+            Plain::Bad => 1,
+            Plain::Worse => 2,
+            Coded::Code(v) => v,
+            Coded::Other => 3,
+        }
+    }
+}
+
+i64 show3(Plain | Coded | Pair e) {
+    match e {
+        Plain::Bad => 1,
+        Plain::Worse => 2,
+        Coded::Code(v) => v,
+        Coded::Other => 3,
+        Pair::Two(a, b) => a + b,
+    }
+}
+
+u8 main() {
+    // the function type is expected
+    io::println(f"{show(n => plain(n)!, 0)} {show(n => plain(n)!, 1)} {show(n => coded(n)!, 7)}")
+    block := show(n => { v := plain(n)!; v + 1 }, 1)
+    returned := show(n => { return coded(n)! }, 8)
+    thrown := show(n => { if n > 5 { oof Coded::Code(n) }; oof Plain::Worse }, 5)
+    io::println(f"{block} {returned} {thrown}")
+    offset := 1i64
+    io::println(f"{show(n => show(m => plain(m + offset)!, n) + plain(n)!, 0)}")
+
+    // the lambda finds its errors by itself
+    mixed := (i64 n) => { if n > 5 { coded(n)! } else { plain(n)! } }
+    a := mixed(0) catch 9
+    b := mixed(1) catch e { show3(e) }
+    c := mixed(7) catch e { show3(e) }
+    io::println(f"{a} {b} {c}")
+    raising := (i64 n) => {
+        if n > 5 { oof Coded::Code(n) }
+        if n > 4 { oof Plain::Worse }
+        plain(n)!
+    }
+    d := raising(1) catch e { show3(e) }
+    e1 := raising(5) catch e { show3(e) }
+    f := raising(6) catch e { show3(e) }
+    io::println(f"{d} {e1} {f}")
+    nested := (i64 n) => {
+        inner := (i64 m) => { if m > 5 { oof Coded::Code(m) }; plain(m)! }
+        if n > 8 { oof Pair::Two(n, n) }
+        inner(n)!
+    }
+    g := nested(1) catch e { show3(e) }
+    h := nested(7) catch e { show3(e) }
+    i := nested(9) catch e { show3(e) }
+    io::println(f"{g} {h} {i}")
+    number := (i64 n) => { if n > 5 { oof 77u32 }; plain(n)! }
+    j := number(1) catch e { match e { Plain::Bad => 1, Plain::Worse => 2, u32 k => k as i64 } }
+    k := number(6) catch e { match e { Plain::Bad => 1, Plain::Worse => 2, u32 k => k as i64 } }
+    io::println(f"{j} {k}")
+    0
+}

@@ -85,6 +85,9 @@ pub(super) struct BodyCx {
     pub context_depth: u32,
     /// the error types that the lambda being checked forwards and raises, if it infers its error type (D228)
     pub lambda_errors: Vec<TyId>,
+    /// the expressions by which a lambda with an inferred error type fails (`oof e`, `f()!`), with the types of their
+    /// errors: they are converted to the union of all errors once it is known (`Checker::widen_failures`)
+    pub lambda_failures: Vec<(ExprId, TyId)>,
     /// the body is probed for the errors of the function's inferred error set (D249, `inferred_errors.rs`): it has no
     /// error type, its errors are collected in `Checker::probed_errors`
     pub infers_errors: bool,

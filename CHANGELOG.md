@@ -25,6 +25,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   through a link to a variable with futures, or `a[0].pop()` on an array of arrays), `f->join()` made the compiler
   believe that the task started into `f` had ended. It could then remove the locks of blocks that this task still ran,
   which corrupted memory. The locks stay now unless the futures are only moved, as in `for t in ts { t->join() }`.
+- Wrong values in safe code are fixed: a lambda without a declared type that fails with errors of several types
+  (`(n) => { if n > 5 { oof G::Val(n) }; parse(n)! }`) returned garbage if one of the errors carries a value.
+- `f()!` in a lambda converts the error to the error type that the lambda is expected to have, as in a function: also to a set
+  in which an error carries a value, and by an `@implicit` constructor.
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links
   `parent` and `window` to the panel that owns it. The compiler could take the paths on which such an item exists for
   impossible, and the lifetime check of its destruction was removed although a link to it was left.

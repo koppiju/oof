@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use super::Checker;
 use super::lints::{Lint, allowed_at};
 use crate::datastructures::ir::ast;
+use crate::datastructures::ir::hir::{ExprId, ExprKind, Handler};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
@@ -106,6 +107,35 @@ impl<'p> Checker<'p> {
             false => self.probed_errors.push(error),
         }
         true
+    }
+
+    /// Notes that the expression `at` leaves the code being checked with an error of type `error`, if that is a
+    /// lambda that infers its error type ([`Self::widen_failures`]). A function that infers its errors is checked
+    /// again with the inferred type instead.
+    pub(super) fn note_inferred_failure(&mut self, at: ExprId, error: TyId) {
+        if self.b.lambda.is_some() && self.infers_error_type() {
+            self.b.lambda_failures.push((at, error));
+        }
+    }
+
+    /// Converts the errors with which a lambda fails (`failures`) to its error type `own`, the union of them: if the
+    /// union holds values, it stores an error in another form than the type of a single failure does.
+    pub(super) fn widen_failures(&mut self, failures: Vec<(ExprId, TyId)>, own: TyId) {
+        for (at, error_ty) in failures {
+            if self.error_fits(error_ty, own) {
+                continue;
+            }
+            let (span, origin) = (self.ex(at).span, self.ex(at).origin);
+            let widened = match self.ex(at).kind.clone() {
+                ExprKind::Throw(error) => ExprKind::Throw(self.coerce(error, own)),
+                ExprKind::Handle { call, ok, handler: Handler::Forward } => {
+                    let handler = self.forward_into(own, error_ty, span, origin);
+                    ExprKind::Handle { call, ok, handler: handler.expect("an error converts to a union with its type") }
+                }
+                _ => unreachable!("a lambda fails by `oof` or by `!`"),
+            };
+            self.b.exprs[at.0 as usize].kind = widened;
+        }
     }
 
     // --------------------------------------------------------------------------------------------

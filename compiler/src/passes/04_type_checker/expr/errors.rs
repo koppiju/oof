@@ -436,7 +436,10 @@ impl<'p> Checker<'p> {
             self.emit(error.hint(hint));
         }
         self.leave_all_loops(span);
-        self.handled(fc, Handler::Forward, span, origin)
+        let error_ty = fc.error_ty;
+        let handled = self.handled(fc, Handler::Forward, span, origin);
+        self.note_inferred_failure(handled, error_ty);
+        handled
     }
 
     /// `call!!`: panics if the fallible call fails (`docs/language-reference/src/errors.md#aborting-on-errors`). Optionals are
@@ -453,7 +456,22 @@ impl<'p> Checker<'p> {
     /// fit without one, or none converts (then `cannot_fail_with` tells why).
     pub(super) fn forward_conversion(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
         let own = self.b.error_ty?;
-        if self.b.context_depth > 0 || self.b.lambda.is_some() || self.error_fits(error_ty, own) {
+        if self.b.context_depth > 0 {
+            return None;
+        }
+        self.forward_into(own, error_ty, span, origin)
+    }
+
+    /// The handler of a call whose error of type `error_ty` is forwarded as one of `own`, the error type of the code
+    /// around it (see [`Self::forward_conversion`]); `None` if the types fit or `error_ty` does not convert.
+    pub(in crate::passes::type_checker) fn forward_into(
+        &mut self,
+        own: TyId,
+        error_ty: TyId,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> Option<Handler> {
+        if self.error_fits(error_ty, own) {
             return None;
         }
         self.b.push_scope();
@@ -598,14 +616,14 @@ impl<'p> Checker<'p> {
         if !abort {
             self.leave_all_loops(span);
         }
-        let kind = match abort {
-            true => {
-                let error_ty = self.ety(error);
-                ExprKind::PanicWithError { error, text: self.abort_text(error_ty, span, origin) }
-            }
-            false => ExprKind::Throw(error),
-        };
-        self.add_expr(kind, never, span, origin)
+        let error_ty = self.ety(error);
+        if abort {
+            let text = self.abort_text(error_ty, span, origin);
+            return self.add_expr(ExprKind::PanicWithError { error, text }, never, span, origin);
+        }
+        let throw = self.add_expr(ExprKind::Throw(error), never, span, origin);
+        self.note_inferred_failure(throw, error_ty);
+        throw
     }
 
     /// The variant of `oof::E`: an unqualified name is looked up in the error type of the function. A throw needs
