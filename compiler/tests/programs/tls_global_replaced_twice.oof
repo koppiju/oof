@@ -1,0 +1,12 @@
+//@ run
+// The generated code of `main` accesses the global, but clang removes every use of it: the global was then an ordinary
+// symbol in the object file, and the program did not link.
+struct Node(i32 v)
+
+@tls mut ?*mut Node slot = none
+
+u8 main() {
+    ?*mut Node first = replace(&mut slot, none)
+    ?*mut Node _second = replace(&mut slot, first)
+    0
+}

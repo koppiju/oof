@@ -142,8 +142,11 @@ impl Module {
         out.push('\n');
         out.push_str(&self.string_defs);
         for (name, thread_local) in &self.data {
-            let tls = if *thread_local { "thread_local " } else { "" };
-            let _ = writeln!(out, "{} = external hidden {tls}global [0 x i8]", global(name));
+            // A thread-local variable is not declared hidden (its definition is): LLVM would name it in the object
+            // file even if no use of it is left after the optimizations, but then as an ordinary symbol, which the
+            // linker rejects. `dso_local` gives the same access code.
+            let kind = if *thread_local { "dso_local thread_local" } else { "hidden" };
+            let _ = writeln!(out, "{} = external {kind} global [0 x i8]", global(name));
         }
         out.push('\n');
         out.push_str(INTRINSICS);
@@ -212,6 +215,16 @@ mod tests {
         assert!(parts[0].contains("define hidden void @f()") && parts[0].contains("declare hidden void @h()"), "{}", parts[0]);
         assert!(parts[1].contains("define hidden void @h()") && parts[1].contains("declare hidden void @g()"), "{}", parts[1]);
         assert!(!parts[1].contains("declare hidden void @h()"), "{}", parts[1]);
+    }
+
+    #[test]
+    fn thread_locals_are_not_declared_hidden() {
+        let mut module = Module::default();
+        module.data("oof_g_1", true);
+        module.data("oof_g_2", false);
+        let text = module.text();
+        assert!(text.contains("@oof_g_1 = external dso_local thread_local global [0 x i8]"), "{text}");
+        assert!(text.contains("@oof_g_2 = external hidden global [0 x i8]"), "{text}");
     }
 
     #[test]
