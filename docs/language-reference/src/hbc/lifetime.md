@@ -321,9 +321,10 @@ u8 main() {
 
 A link that the block itself takes, and that is still used when the array grows, is checked as everywhere else.
 
-The rule does not apply to storage that owns further `sync` objects, to an object that is locked through its owner
-(`lock *p as mut x`), and to storage into which the program moves values that the compiler could not prove free of
-links. Checks may remain there.
+The rule does not apply to storage that can hold links itself (such as `sync [&sync Job] jobs`, or a type with a
+function pointer in it), as such a link stays there after the block. It does not apply either to storage that owns further
+`sync` objects, to an object that is locked through its owner (`lock *p as mut x`), and to storage into which the program
+moves values that the compiler could not prove free of links. Checks may remain there.
 
 ### Thread-local globals
 

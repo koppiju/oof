@@ -885,6 +885,12 @@ impl<'a> TypeRel<'a> {
         })
     }
 
+    /// Whether a link can be stored in a value of the type, inline or in the heap storage it owns, or it is not known
+    /// what can: besides the links it carries ([`Self::carries_links`]), function pointers and futures count as unknown.
+    pub fn may_store_links(&self, t: TyId) -> bool {
+        self.carries_links(t) || self.tcx.reaches(t, true, &|k| matches!(k, TyKind::Fn(_) | TyKind::Future(_)))
+    }
+
     /// Whether a value of the type stores links in heap storage it owns (in objects behind owners, or in the
     /// elements of growable arrays).
     pub fn links_in_heap(&self, t: TyId) -> bool {

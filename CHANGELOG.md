@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A use after free in safe code is fixed: a link stored in a `sync` variable inside of a `lock` block (`lock links as mut v
+  { v.push(&*job) }`) was treated as gone when the block ended. The object it points to could then be destroyed without
+  a lifetime check. The destruction is checked now, and panics if the link still exists.
 - A data race and a use after free in safe code are fixed: the object owned by a `sync` variable could be used without the
   lock. `&*s`, `&mut *s` and `&*s.field` gave a link to it outside of any `lock` block, `lock *s as mut v` took no lock,
   and an index or an argument inside of a `lock` target or a link could read a `sync` variable. All of this is an error

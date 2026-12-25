@@ -306,3 +306,28 @@ fn storage_that_may_be_destroyed_in_its_block_is_no_region() {
     );
     assert!(!o.all_proven("add", RtKind::RelocationCheck));
 }
+
+/// The locked storage outlives the block, and so do the links stored in it: the object they point to keeps its lifetime
+/// check, however deep in the storage the link lies.
+#[test]
+fn links_stored_in_locked_storage_outlive_the_block() {
+    let decls = "struct K(i64 v)\nstruct A([&sync K] ls)\nstruct B(*mut A a)\nstruct N(&sync K l, ?*mut N next)\n\
+                 enum E(L([&sync K] l), M)\nu0 put(&mut [&sync K] xs, &sync K l) { xs.push(l) }\n";
+    let stores = [
+        ("sync [&sync K] g = new [&sync K]", "v.push(&*z)"),
+        ("sync [&sync K] g = new [&sync K]", "v = new [&*z]"),
+        ("sync [&sync K] g = new [&sync K]", "discard replace(&mut v, new [&*z])"),
+        ("sync [&sync K] g = new [&sync K]", "put(&mut v, &*z)"),
+        ("sync A g = A(new [&sync K])", "v.ls.push(&*z)"),
+        ("sync B g = B(new A(new [&sync K]))", "v.a.ls.push(&*z)"),
+        ("sync ?*mut N g = none", "v = some(new N(&*z, none))"),
+        ("sync E g = E::M", "v = E::L([&*z])"),
+        ("sync [[&sync K]] g = new [[&sync K]]", "v.push(new [&*z])"),
+    ];
+    for (global, store) in stores {
+        let main = format!("u8 main() {{ *mut sync K z = new K(3)\n lock g as mut v {{ {store} }}\n 0 }}");
+        let o = run(&format!("{decls}{global}\n{main}"));
+        assert!(o.errors().is_empty(), "{store}: {:?}", o.errors());
+        assert!(!o.all_proven("main", RtKind::LifetimeCheck), "{store}");
+    }
+}
