@@ -93,7 +93,7 @@ error: `class` is gone: write `struct` (a move type whose values are destroyed i
 4. Fields are private unless marked `pub`. See [Visibility](visibility.md).
 5. Every field type of a copy struct must be a copy type: a primitive type, a link (`&T`, `&mut T`, `[]T`), a raw
    pointer, a function type, a copy struct, a copy enum (see [Enums](enums.md)), or an array or optional
-   of copy types. Owners (`*T`, `[T]`), move types, futures and `smu` values are not allowed:
+   of copy types. Owners (`*T`, `[T]`), move types, futures and `sync` values are not allowed:
 
    ```oof
    @copy
@@ -259,7 +259,7 @@ metadata of the memory-safety checks ([Runtime checks](../hbc/runtime-checks.md#
 | array `[T; N]` | `struct { T a[N]; }` |
 | another struct | that struct, inline |
 | other optionals `?T` | `struct { bool some; T val; }` |
-| `smu T` | `T` |
+| `sync T` | `T` |
 
 A heap object is an allocation of exactly the size of its type, and the address an owner or link holds is the
 address of the object's first field. (With `--metadata=header`, and in the released versions, a counted link is two

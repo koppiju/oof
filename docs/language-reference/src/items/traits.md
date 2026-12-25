@@ -119,7 +119,7 @@ io::println(Point::TWICE)      // 200
 ```
 
 Writing `Point::LIMIT()` is an error (a constant is not a function), and so is a constant in a trait or an
-`extern` block, or one declared `mut` or `smu`.
+`extern` block, or one declared `mut` or `sync`.
 
 ### Special members
 

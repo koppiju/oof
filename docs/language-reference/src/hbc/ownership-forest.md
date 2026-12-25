@@ -63,7 +63,7 @@ The compiler proves the rule where it can. It always succeeds when
 
   - owners installed into X (or, through a link, anywhere) must themselves have been taken from below `b`;
   - no function is called and no user destructor runs (they could install anything);
-  - X does not own shared-mutable storage (`smu`) that could own Y's storage: another thread could install
+  - X does not own shared-mutable storage (`sync`) that could own Y's storage: another thread could install
     below X at any time, also while this thread holds a lock;
   - `b` is not reassigned, and neither `b` nor the local holding X is linked itself;
   - a link made from a place below `b` (`r` above) stops counting as "below `b`" as soon as an owner is moved out
@@ -176,7 +176,7 @@ of them. It reads only the owners stored in these objects.
 - It is cheap where the parent walk is expensive (a short chain appended to a long list: the walk visits the list,
   the descent the chain) and expensive where the parent walk is cheap (a large tree installed into a shallow
   place).
-- Shared-mutable storage (`smu`) is never read by a descent, because another thread may change it under its lock.
+- Shared-mutable storage (`sync`) is never read by a descent, because another thread may change it under its lock.
   A check that would have to look for the destination below shared-mutable storage owned by X keeps the parent walk,
   and the objects it may visit keep their ownership parent and its bookkeeping.
 - The test of [`owns`](assume.md) is not affected: it compares the objects X owns with the root of the destination

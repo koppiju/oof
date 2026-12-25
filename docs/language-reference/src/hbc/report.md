@@ -366,7 +366,7 @@ besides the numbers of functions and of instrumented, eliminated and disabled op
 included in `checks`), and the report of `oofc build` has a field `stack` with the [stack bounds](stack.md#bounds):
 `entries` (one per entry point, `main` first, each with `entry`, `bytes`, `checked` and `unbounded`, the reason
 where there is no bound), `reserve` and `external` (the allowance per call of a C function). It is missing where the
-C compiler reports no frame sizes. *Preview (D186):* the field `locks` lists every `lock` block on `smu` storage with
+C compiler reports no frame sizes. *Preview (D186):* the field `locks` lists every `lock` block on `sync` storage with
 what it costs at run time ([locks that cost nothing](../concurrency.md#locks-that-cost-nothing)): `item`,
 `location`, `lowering` (`"none"`: nothing is acquired, `"atomic"`, or `"lock"`) and `targets`, each with `target`
 and `lowering`. The text report only counts the blocks, with `--report=all`; the JSON `summary`

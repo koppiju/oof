@@ -1,7 +1,7 @@
 # Global variables
 
 ```text
-global_decl = [ "mut" | "smu" ] type identifier ( "=" | ":=" ) expr terminator ;
+global_decl = [ "mut" | "sync" ] type identifier ( "=" | ":=" ) expr terminator ;
 ```
 
 A global variable is declared at module level like a local variable with an explicit type, without a keyword
@@ -29,12 +29,12 @@ mut u64 request_count = 0
    computes it; otherwise it runs when the program (for `@tls`: the thread) starts (see
    [Run-time initializers](#run-time-initializers); *since 0.0.6*, before that only constant expressions were
    allowed).
-4. A global variable is immutable unless declared `mut` or `smu`. **Every mutable global variable must be either
-   `@tls` (thread-local) or `smu`** (shared-mutable, accessed in `lock` blocks; see [Concurrency](../concurrency.md)):
+4. A global variable is immutable unless declared `mut` or `sync`. **Every mutable global variable must be either
+   `@tls` (thread-local) or `sync`** (shared-mutable, accessed in `lock` blocks; see [Concurrency](../concurrency.md)):
 
    ```oof
-   mut u32 counter = 0         // error: a mutable global variable must be `@tls` or `smu`
-   smu u32 hits = 0            // ok: lock hits as mut h { h += 1 }
+   mut u32 counter = 0         // error: a mutable global variable must be `@tls` or `sync`
+   sync u32 hits = 0           // ok: lock hits as mut h { h += 1 }
    ```
 5. A global variable is never moved-out or uninitialized. Moving out of a global is a compile error. A global of an
    optional type can be emptied by assigning `none` or with `replace`.
@@ -110,7 +110,7 @@ u32 E = compute()   // ok since 0.0.6: a run-time initializer
 
 ## Run-time initializers
 
-*Since 0.0.6* (D103; first for `smu` globals, then for all globals). The initializer of a global may be any
+*Since 0.0.6* (D103; first for `sync` globals, then for all globals). The initializer of a global may be any
 expression of its type: it may call functions, allocate with `new`, build growable arrays and be a lambda. An
 initializer that is not a constant expression, or that reads a global with such an initializer, runs at run time,
 on the thread whose instance it initializes — before `main` on the main thread for the globals shared by all
@@ -120,7 +120,7 @@ initializer calls are joined in them, as always):
 ```oof
 [u32] PRIMES = sieve(1_000)            // immutable, computed once before `main`
 u32 COUNT = PRIMES.len as u32          // reads a global with a run-time initializer: run-time too
-smu [Task] tasks = load_tasks()        // calls a function, allocates
+sync [Task] tasks = load_tasks()       // calls a function, allocates
 @tls mut [u8] scratch = new [u8]       // one buffer per thread, allocated when the thread starts
 fn u32 (u32) SCALE = (u32 x) => x * 2  // a lambda
 ```
@@ -129,7 +129,7 @@ fn u32 (u32) SCALE = (u32 x) => x * 2  // a lambda
 
 The initializers run in this order:
 
-1. the globals shared by all threads (immutable and `smu` globals), before `main`, on the main thread:
+1. the globals shared by all threads (immutable and `sync` globals), before `main`, on the main thread:
    1. the constant initializers, each after the globals it reads (they read only immutable globals);
    2. the run-time initializers, module by module — a module after the modules it uses (in the order of its `use`
       items) — and in declaration order within a module;
@@ -200,7 +200,7 @@ emptiness of [arrays of linear elements](../ownership/lifecycle.md#arrays-of-lin
 ```oof
 @linear
 struct Conn(i32 id)
-smu [Conn] pool = new [Conn]
+sync [Conn] pool = new [Conn]
 @tls mut ?Conn current = none
 
 u8 main() {
@@ -223,7 +223,7 @@ hint: consume its contents before the end of `main`: `if some(x) = replace(&mut 
       at run time with `assume current == none`
 ```
 
-A linear global of any other type (`smu Conn conn = ..`) is still an error: a value is never moved out of a global,
+A linear global of any other type (`sync Conn conn = ..`) is still an error: a value is never moved out of a global,
 so it could never be consumed; declare it `?Conn`.
 
 *Implementation note.* A `@tls` global is thread-local storage of the SAL port (`_Thread_local` on POSIX; a port

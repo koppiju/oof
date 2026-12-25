@@ -18,7 +18,7 @@ keyword        = "as" | "assume" | "break" | "catch" | "class" | "context" | "co
                | "in" | "lock" | "loop" | "match" | "mut" | "new" | "none" | "oof"
                | "override" | "pub" | "return" | "Self" | "sizeof" | "some" | "static" | "struct"
                | "this" | "trait" | "true" | "typeof" | "unsafe" | "use" | "while" ;
-               // contextual: "smu", "own" (after "#"), "spawn" (after "thread::" or "." before a block or a call);
+               // contextual: "sync", "own" (after "#"), "spawn" (after "thread::" or "." before a block or a call);
                // "context" is reserved: `context { .. }` is an error with the fix `thread::spawn { .. }` (D232)
                // "class" is reserved: it is no longer part of the language (0.0.5)
 
@@ -117,8 +117,8 @@ generic_params  = "[" generic_param { "," generic_param } [ "," ] "]" ;
 generic_param   = identifier [ ":" path { "+" path } ] ;
 
 // globals                                                    (Global variables)
-global_decl     = [ "mut" | "smu" ] type identifier [ condition ] "=" const_expr terminator   // since 0.0.2
-                | [ "mut" | "smu" ] type identifier ":=" const_expr terminator ;          // since 0.0.9
+global_decl     = [ "mut" | "sync" ] type identifier [ condition ] "=" const_expr terminator  // since 0.0.2
+                | [ "mut" | "sync" ] type identifier ":=" const_expr terminator ;         // since 0.0.9
 const_expr      = expression ;                                        // restricted, see Constant expressions
 
 // traits and impls                                           (Traits and implementations)
@@ -151,7 +151,7 @@ declaration     = [ modifier ] type identifier [ condition ] [ "=" expression ] 
                 | [ modifier ] type identifier ":=" expression        // explicit type, = `T x = e` (since 0.0.9)
                 | [ modifier ] identifier ":=" expression             // shorthand, inferred type
                 | [ modifier ] identifier condition "=" expression ;  // inferred type, condition (since 0.0.7)
-modifier        = "mut" | "smu" ;
+modifier        = "mut" | "sync" ;                // "sync": D244, formerly "smu"
 unpacking       = unpack_target "," unpack_target { "," unpack_target } ":=" expression ;
 unpack_target   = [ modifier ] identifier | "_" | ".." ;
 ```
@@ -294,7 +294,7 @@ unary_type      = path [ type_args ]                       // named type, incl. 
                 | [ "unsafe" ] "fn" [ type ] "(" [ fn_type_param { "," fn_type_param } [ "," ] ] ")" [ error_clause ]
                                                            // function pointer
                 | "(" type "," type { "," type } [ "," ] ")"   // tuple (since 0.0.7); "(" type ")" is the type
-                | "smu" unary_type ;                       // shared-mutable storage (Concurrency)
+                | "sync" unary_type ;                      // shared storage (Concurrency, D244): &sync T, &mut sync T
                                                            // the type after `as` is a unary type
 fn_type_param   = type [ identifier [ condition ] ] ;           // named, with a precondition (since 0.0.7)
 type_args       = "[" type { "," type } [ "," ] "]" ;

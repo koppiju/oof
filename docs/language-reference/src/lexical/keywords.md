@@ -31,14 +31,16 @@ now a `struct`, see [Structs](../items/structs.md)); both stay reserved so that 
 [Error handling](../errors.md)), and `errset` is an ordinary identifier. A declaration in the old form `errset E (
 .. )` is still a compile error whose fix rewrites it ([Former error sets](../appendix/errsets.md)).
 
-`smu`, `own` and `spawn` are *contextual* keywords (`own` only directly after `#`: `#own T`, *since 0.0.7*; `spawn`
+`sync`, `own` and `spawn` are *contextual* keywords (`own` only directly after `#`: `#own T`, *since 0.0.7*; `spawn`
 only after `thread::` or `.` when a block or a call follows on the same line, D232). `context` is reserved: the
 `context { .. }` blocks of earlier versions are an error with the fix `thread::spawn { .. }`.
 `copy` and `linear` were modifiers before `struct` / `enum` until 0.0.7; the kind of a type is now an attribute
 (`@copy struct Point(i32 x, i32 y)`, `@linear struct File(i32 fd)`), and both are ordinary identifiers. `empty` and
-`all` denoted built-in error sets until 0.0.9-preview and are ordinary identifiers now (`List::empty()`). `smu` is a modifier in declarations
-(`smu x := 0`) and a qualifier in types (`&smu T`, `*smu T`, see [Concurrency](../concurrency.md)), and an ordinary
-identifier elsewhere.
+`all` denoted built-in error sets until 0.0.9-preview and are ordinary identifiers now (`List::empty()`). `sync` is a
+modifier in declarations (`sync x := 0`) and a qualifier in types (`&sync T`, `&mut sync T`, `*mut sync T`, see
+[Concurrency](../concurrency.md#shared-variables)), and an ordinary identifier elsewhere (`file.sync()`). It
+replaced the modifier `smu` (D244), which stays reserved through 0.1.x: `smu` in these positions is an error whose fix
+writes `sync` (`&smu T` becomes `&mut sync T`).
 
 The names of the primitive types (`u0`, `u1`, `char`, `u8` … `u64`, `usize`, `i8` … `i64`, `isize`, `f32`, `f64`)
 are not keywords but predeclared type names; they cannot be redeclared.

@@ -80,7 +80,7 @@ Which names a condition may use depends on where it is written:
 
 | Condition of | may read |
 |---|---|
-| a parameter of a function or method | all parameters (earlier and later ones), `this`, globals that are not `smu` |
+| a parameter of a function or method | all parameters (earlier and later ones), `this`, globals that are not `sync` |
 | a parameter of a function type | the type's named parameters and literals (a type cannot depend on a variable) |
 | a variable (local or global) | the variable itself (not through links), literals, immutable globals |
 
@@ -143,7 +143,7 @@ there, which are never stronger than the trait's.
 
 ## Conditions on variables
 
-A variable declared `T x: cond = init` (also `mut x: cond = init`, `smu T x: cond = init` and globals) has an
+A variable declared `T x: cond = init` (also `mut x: cond = init`, `sync T x: cond = init` and globals) has an
 invariant: every initialization and every assignment, also to a part of the variable (`r.hi = r.hi + 2`), must
 establish the condition, and every read of the variable may use it as a fact — also after calls, for globals: every
 write anywhere established it. A write that breaks the condition is an error (*the condition `y > 3` of `y` never
@@ -155,7 +155,7 @@ For the condition to be checked on every write, **every write must be visible**:
 - a mutable link to (a part of) the variable is an error: `&mut x`, a `mut.` method called on it, a mutable slice of
   it, `with`. Copy the value into a variable without a condition, change that one and assign it back — the
   assignment checks the condition;
-- a `lock` of the whole variable is allowed: every write through its binding is checked (for `smu` variables this is
+- a `lock` of the whole variable is allowed: every write through its binding is checked (for `sync` variables this is
   the only way to write them). A mutable link to the binding's target is an error as well;
 - a `context` that writes a captured variable writes it through a link that carries the condition: its writes are
   checked inside the task.

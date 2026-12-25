@@ -71,8 +71,8 @@ the whole arm: on the storage root of the matched value, shared through a `&` li
 link (*since 0.0.6*). Its bindings denote the parts in place, like the binding of a `lock` block; see
 [Bindings](../expr/match.md#bindings). The rules below apply to it in the same way.
 
-The same construct protects [shared-mutable](../concurrency.md) (`smu`) variables across threads. On ordinary
-storage, which only one thread can access at a time, it makes exclusivity explicit and checkable; on `smu` storage it
+The same construct protects [shared-mutable](../concurrency.md) (`sync`) variables across threads. On ordinary
+storage, which only one thread can access at a time, it makes exclusivity explicit and checkable; on `sync` storage it
 acquires a reader-writer lock.
 
 While a **held view** is active:

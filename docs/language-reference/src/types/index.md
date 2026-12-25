@@ -15,7 +15,7 @@ type           = path [ type_args ]                 // named type (incl. primiti
                | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
                                                     // function pointer
                | "(" type "," type { "," type } [ "," ] ")"   // tuple (since 0.0.7); `(T)` is `T`
-               | "smu" type ;                       // shared-mutable storage, see Concurrency
+               | "sync" type ;                      // shared storage, see Concurrency
 type_args      = "[" type { "," type } [ "," ] "]" ;
 primitive_type = "u0" | "u1" | "char" | "u8" | "u16" | "u32" | "u64" | "usize"
                | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64" | "never" ;
