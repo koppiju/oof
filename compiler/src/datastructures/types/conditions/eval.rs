@@ -3,7 +3,7 @@
 //! tests of whole values (no fields, no lengths, no calls) and of integer, `u1` and `char` literals, with the
 //! arithmetic of preconditions. A value is an `i128`: an integer as it is, `u1` as 0 or 1, a `char` as its code.
 
-use super::{CmpOp, CondExpr, Term, TermBase};
+use super::{CondExpr, Term, TermBase};
 
 /// The value of a place of a condition: `None` if it is not known.
 pub type Values<'a> = dyn Fn(&TermBase) -> Option<i128> + 'a;
@@ -30,7 +30,7 @@ impl CondExpr {
             CondExpr::Not(c) => !c.eval(values)?,
             CondExpr::And(a, b) => a.eval(values)? && b.eval(values)?,
             CondExpr::Or(a, b) => a.eval(values)? || b.eval(values)?,
-            CondExpr::Cmp(op, a, b) => compare(*op, value(a, values)?, value(b, values)?),
+            CondExpr::Cmp(op, a, b) => op.compare(value(a, values)?, value(b, values)?),
             CondExpr::Test(t) => value(t, values)? != 0,
         })
     }
@@ -57,21 +57,10 @@ fn value(t: &Term, values: &Values) -> Option<i128> {
     }
 }
 
-fn compare(op: CmpOp, a: i128, b: i128) -> bool {
-    match op {
-        CmpOp::Eq => a == b,
-        CmpOp::Ne => a != b,
-        CmpOp::Lt => a < b,
-        CmpOp::Le => a <= b,
-        CmpOp::Gt => a > b,
-        CmpOp::Ge => a >= b,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::datastructures::types::conditions::ArithOp;
+    use crate::datastructures::types::conditions::{ArithOp, CmpOp};
     use crate::datastructures::types::ty::TyId;
 
     fn arg(i: u32) -> Term {

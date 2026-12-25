@@ -159,6 +159,8 @@ pub struct HbcOutput {
     pub table: InstrTable,
     /// refuted checks (compile errors)
     pub diags: Vec<Diag>,
+    /// the condition errors among them that inputs could show better
+    pub(crate) open_conditions: Vec<conditions::OpenCondition>,
     /// the header layouts of the heap root types (all full in full mode)
     pub headers: RootHeaders,
     /// the lowering of the ownership checks (the same in both modes)
@@ -221,6 +223,9 @@ pub struct Settings {
     pub unread_counts: bool,
     /// the solver tier of the conditions (D216; `--solver`, `--solver-rlimit`)
     pub solver: SolverSettings,
+    /// whether the obligations of conditions stay in the MIR, undecided, for a run that evaluates them
+    /// (`crate::counterexamples`)
+    pub keep_conditions: bool,
 }
 
 impl Default for Settings {
@@ -241,6 +246,7 @@ impl Default for Settings {
             empty_slots: true,
             unread_counts: true,
             solver: SolverSettings::default(),
+            keep_conditions: false,
         }
     }
 }
@@ -267,6 +273,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let obligations = timing::phase("static obligations");
     // first: the operations that always fail are errors, and the analyses below go on past them (see there)
     let mut diags = timing::time("always failing operations", || ranges::report_always_failing(&rel, &mut mir.bodies));
+    let always_failing = !diags.is_empty();
     let (unreachable, reached) = timing::time("unreachable", || unreachables::classify(&rel, &mir.bodies));
     diags.extend(reached);
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
@@ -287,7 +294,12 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     // the isolation checks of the values that move into `sync` storage are sites of every mode
     diags.append(&mut sync_moves.diags);
     sync_moves.insert(mir);
-    let mut conditions = timing::time("conditions", || conditions::check(&rel, program, &mir.bodies, settings.solver));
+    let mut conditions = match settings.keep_conditions {
+        true => conditions::Checked::default(),
+        false => timing::time("conditions", || conditions::check(&rel, program, &mir.bodies, settings.solver)),
+    };
+    // (after an operation that always fails the analyses go on with bodies that do not say so)
+    let open_conditions = conditions.take_open(diags.len(), !always_failing);
     diags.extend(conditions.diags);
     if settings.mode == HbcMode::Optimized {
         // (the full mode keeps every check)
@@ -297,7 +309,9 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     }
     verdicts.extend(precondition_checks::residual(&conditions.unproven_preconditions));
     emptiness::remove_obligations(&mut mir.bodies);
-    conditions::remove_obligations(&mut mir.bodies);
+    if !settings.keep_conditions {
+        conditions::remove_obligations(&mut mir.bodies);
+    }
     drop(obligations);
     let mut root_headers = RootHeaders::default();
     let mut locks = concurrency::locks::Lowered::default();
@@ -411,6 +425,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             lock_blocks: locks.blocks,
         },
         diags,
+        open_conditions,
         solver_proofs: conditions.solver_proofs,
         unproven_claims: conditions.unproven_claims,
         precondition_errors: conditions.unproven_preconditions.into_iter().map(|(id, u)| (id, u.error)).collect(),

@@ -10,11 +10,15 @@
 //!   [`unproven_precondition`]): the error is the one static mode reports in its place.
 
 use super::entail::Truth;
-use super::{Failed, UnprovenPrecondition};
+use super::{Failed, OpenCondition, UnprovenPrecondition};
 use crate::datastructures::instrumentation::{Insertion, Reason, ReasonKind, Remedy, StaticMode};
-use crate::datastructures::ir::mir::{CondObligation, InvariantSite, ObligationReason};
+use crate::datastructures::ir::mir::{
+    Body, CondObligation, InvariantSite, ObligationReason, Place, TerminatorKind,
+};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::conditions::{CondExpr, Term};
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::passes::hbc::dataflow::loop_heads;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Edit, Fix};
@@ -43,29 +47,113 @@ pub(super) struct Example {
     pub determined: Vec<(String, String)>,
     /// the function has preconditions, which admit the inputs
     pub preconditions: bool,
+    /// the same inputs with their values
+    pub chosen: Vec<(String, i128)>,
+    /// no path from the start of the function returns without passing the obligation
+    pub reached: bool,
 }
 
 impl Example {
     /// The name of the result among [`Example::determined`].
     pub const RESULT: &'static str = "<result>";
 
-    /// The note that shows the example: `for a = 11, b = 11 (allowed by the preconditions) the result is 22`, `it
-    /// fails for x = 0`.
-    fn note(&self) -> Option<String> {
-        let list = |values: &[&(String, String)]| values.iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>().join(", ");
-        let inputs: Vec<&(String, String)> = self.inputs.iter().collect();
-        let allowed = if self.preconditions && !inputs.is_empty() { " (allowed by the preconditions)" } else { "" };
-        let result = self.determined.iter().find(|(n, _)| n == Self::RESULT).map(|(_, v)| v);
-        let others: Vec<&(String, String)> = self.determined.iter().filter(|(n, _)| n != Self::RESULT).collect();
-        match result {
-            Some(r) if inputs.is_empty() => Some(format!("the result is {r} here")),
-            Some(r) => Some(format!("for {}{allowed} the result is {r}", list(&inputs))),
-            None => {
-                let all: Vec<&(String, String)> = inputs.iter().chain(&others).copied().collect();
-                (!all.is_empty()).then(|| format!("it fails for {}{allowed}", list(&all)))
-            }
+    /// The counterexample of the condition `text` of `function`, whose values the solver knows only in part.
+    fn words(&self, text: &str, function: &str) -> Counterexample {
+        let result = self.determined.iter().find(|(n, _)| n == Self::RESULT);
+        Counterexample {
+            inputs: self.inputs.clone(),
+            result: result.map(|(_, v)| (function.to_string(), v.clone())),
+            text: text.to_string(),
+            with_values: None,
         }
     }
+
+    /// The note that shows the example of a precondition check: `it fails for x = 0 (allowed by the preconditions)`.
+    fn note(&self) -> Option<String> {
+        let values = self.inputs.iter().chain(&self.determined).map(|(n, v)| format!("{n} = {v}"));
+        let allowed = if self.preconditions && !self.inputs.is_empty() { " (allowed by the preconditions)" } else { "" };
+        let values: Vec<String> = values.collect();
+        (!values.is_empty()).then(|| format!("it fails for {}{allowed}", values.join(", ")))
+    }
+}
+
+/// Inputs for which a condition fails, as the counterexample of its error says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Counterexample {
+    /// the parameters with their values
+    pub inputs: Vec<(String, String)>,
+    /// for a postcondition, the function and its result
+    pub result: Option<(String, String)>,
+    /// the condition, and with the values it had
+    pub text: String,
+    pub with_values: Option<String>,
+}
+
+impl Counterexample {
+    /// `for `price = 401`, `count = 10` the result is 4010, and `4010 <= 4000` is false`.
+    pub(crate) fn words(&self) -> String {
+        let inputs: Vec<String> = self.inputs.iter().map(|(n, v)| format!("`{n} = {v}`")).collect();
+        let inputs = if inputs.is_empty() { String::new() } else { format!("for {} ", inputs.join(", ")) };
+        let result = self.result.as_ref().map(|(function, r)| match inputs.is_empty() {
+            true => format!("`{function}` returns {r}"),
+            false => format!("the result is {r}"),
+        });
+        let text = &self.text;
+        let outcome = match (result, &self.with_values) {
+            (Some(result), Some(values)) => format!("{result}, and `{values}` is false"),
+            (Some(result), None) => format!("{result}, but the postcondition requires `{text}`"),
+            (None, Some(values)) if values != text => format!("the condition `{text}` is `{values}`, which is false"),
+            (None, _) => format!("the condition `{text}` is false"),
+        };
+        format!("{inputs}{outcome}")
+    }
+}
+
+/// The error of the obligation `failed` of the body `body`: as it is shown without a run of the function, and the
+/// condition for the search of inputs that a run confirms (`crate::counterexamples`; [`OpenCondition::diag`] is not
+/// set yet). `destructors`: the body runs user destructors.
+pub(super) fn condition_error(
+    rel: &TypeRel,
+    program: &Program,
+    body: &Body,
+    failed: &Failed,
+    destructors: bool,
+) -> (Diag, Option<OpenCondition>) {
+    let owner = body.owner;
+    let unproven = diagnostic(rel, program, owner, failed, destructors, None);
+    // what the destructors at the end change is not seen where the condition is evaluated
+    let returned = matches!(failed.o.reason, ObligationReason::Return { .. });
+    if destructors && returned && !reads_only_locals(&failed.o.cond) {
+        return (unproven, None);
+    }
+    let sig = rel.tcx.typed.fns.get(&owner);
+    let inputs = failed.example.as_ref().map_or(sig.is_some_and(|s| !s.params.is_empty()), |e| !e.inputs.is_empty());
+    let refuted = diagnostic(rel, program, owner, failed, destructors, Some(inputs));
+    let known = failed.example.as_ref().filter(|e| e.reached && failed.truth != Truth::Fails && is_straight(body));
+    let shown = match known {
+        Some(e) => refuted.clone().counterexample(&e.words(&failed.o.text, &owner_name(program, owner)).words()),
+        None => unproven.clone(),
+    };
+    let candidate = failed.example.as_ref().map(|e| e.chosen.clone());
+    let (span, text) = (failed.span, failed.o.text.clone());
+    (shown, Some(OpenCondition { owner, span, text, candidate, diag: 0, refuted, unproven }))
+}
+
+/// Whether the condition `c` reads only whole variables and the result, which no other code can reach.
+fn reads_only_locals(c: &CondExpr<Place>) -> bool {
+    let mut only_locals = true;
+    c.map_terms::<()>(&mut |base, path, ty| {
+        only_locals &= base.global.is_none() && base.projection.is_empty() && path.is_empty();
+        Term::Place { base: (), path: Vec::new(), ty }
+    });
+    only_locals
+}
+
+/// Whether nothing in `body` runs again or calls a function: what its facts say about its end is what a run does,
+/// unless an operation before it panics.
+fn is_straight(body: &Body) -> bool {
+    let calls = body.blocks.iter().any(|bb| matches!(bb.terminator.kind, TerminatorKind::Call { .. }));
+    !calls && !loop_heads(body).contains(&true)
 }
 
 /// The precondition check of the unknown obligation `failed` of a call in the body of `owner` (`destructors`: the
@@ -94,18 +182,32 @@ pub(super) fn unproven_precondition(
         owner_name(program, owner),
         owner_name(program, owner),
     );
+    let inputs = failed.example.as_ref().map(|e| !e.inputs.is_empty());
+    let error = diagnostic(rel, program, owner, failed, destructors, inputs);
+    let error = match failed.example.as_ref().and_then(Example::note) {
+        Some(note) => error.note(note),
+        None => error,
+    };
     let reason = Reason::new(ReasonKind::UnprovenPrecondition, detail).remedy(Some(Remedy { hint, insertion }));
-    UnprovenPrecondition { reason, error: diagnostic(rel, program, owner, failed, destructors).note(CHECKED_OTHERWISE) }
+    UnprovenPrecondition { reason, error: error.note(CHECKED_OTHERWISE) }
 }
 
-/// The error of the obligation `failed` of the body of `owner`; `destructors`: the body runs user destructors.
-pub(super) fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, failed: &Failed, destructors: bool) -> Diag {
-    let Failed { span, o, truth, example } = failed;
+/// The error of the obligation `failed` of the body of `owner`; `destructors`: the body runs user destructors;
+/// `refuted`: a counterexample is shown with it, which has inputs if `Some(true)`.
+fn diagnostic(
+    rel: &TypeRel,
+    program: &Program,
+    owner: DefId,
+    failed: &Failed,
+    destructors: bool,
+    refuted: Option<bool>,
+) -> Diag {
+    let Failed { span, o, truth, .. } = failed;
     let (span, truth) = (*span, *truth);
     let module = def_module(program, owner);
     let source = &program.module(module).source;
     let (subject, declared, declared_label) = subject(o);
-    let verdict = match (truth, example) {
+    let verdict = match (truth, refuted) {
         (Truth::Fails, _) => "never holds",
         (_, Some(_)) => "does not hold",
         _ => "is not known to hold",
@@ -126,20 +228,17 @@ pub(super) fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, failed:
     if declared.is_none() && matches!(o.reason, ObligationReason::Call { .. }) {
         d = d.note("the condition is part of the type of the function pointer");
     }
-    if truth == Truth::Fails {
+    if truth == Truth::Fails && refuted.is_none() {
         d = d.note(match site.is_some() {
             true => "the facts the compiler knows there contradict the condition: it fails whenever that code runs",
             false => "the facts the compiler knows at this point contradict the condition: it fails whenever this code runs",
         });
     }
-    if let Some(note) = example.as_ref().and_then(Example::note) {
-        d = d.note(note);
-    }
     if o.cond.any_comparand(&|t| rel.is_float_term(t)) {
         d = d.note(FLOAT_NOTE);
     }
-    if truth == Truth::Fails || example.is_some() {
-        return d.hint(refuted_hint(&o.reason, owner_name(program, owner), example.as_ref()));
+    if truth == Truth::Fails || refuted.is_some() {
+        return d.hint(refuted_hint(&o.reason, owner_name(program, owner), refuted == Some(true)));
     }
     let d = d.note(HOW_PROVEN);
     let d = match o.cond.has_arithmetic() {
@@ -190,8 +289,8 @@ fn invariant_label(site: InvariantSite) -> &'static str {
 }
 
 /// The hint of a refuted condition: change the code or the condition (`assume` would only fail at run time).
-fn refuted_hint(reason: &ObligationReason, owner: String, example: Option<&Example>) -> String {
-    let inputs = example.is_some_and(|e| !e.inputs.is_empty());
+/// `inputs`: it depends on the inputs of the function whether the condition fails.
+fn refuted_hint(reason: &ObligationReason, owner: String, inputs: bool) -> String {
     match reason {
         ObligationReason::Call { .. } if inputs => {
             format!("pass values that satisfy the condition, or add it to the preconditions of `{owner}`")

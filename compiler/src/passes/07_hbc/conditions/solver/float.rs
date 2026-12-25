@@ -92,7 +92,7 @@ pub(super) fn arith(op: ArithOp, a: &str, b: &str) -> Option<String> {
 /// The bits of the special values of the format with `width` bits that counterexamples try first, in order: those
 /// where float arithmetic differs from that of numbers (the smallest subnormal and the largest value, which underflow
 /// and overflow; infinities and NaN, which pass through) between ordinary ones. `None` for another width.
-pub(super) fn special_values(width: u32) -> Option<Vec<i128>> {
+pub(crate) fn special_values(width: u32) -> Option<Vec<i128>> {
     Some(match width {
         32 => [1.0, 2.0, f32::from_bits(1), f32::MAX, -1.0, 0.5, f32::INFINITY, f32::NAN, f32::NEG_INFINITY, 0.0, -0.0]
             .map(|x| i128::from(x.to_bits()))
@@ -106,7 +106,7 @@ pub(super) fn special_values(width: u32) -> Option<Vec<i128>> {
 
 /// The combinations of one index below `lens[i]` per position `i`, by the sum of their indices and then
 /// lexicographically: the first values of every list are combined before the later ones.
-pub(super) fn combinations(lens: &[usize]) -> impl Iterator<Item = Vec<usize>> + '_ {
+pub(crate) fn combinations(lens: &[usize]) -> impl Iterator<Item = Vec<usize>> + '_ {
     let most = lens.iter().map(|l| l.saturating_sub(1)).sum::<usize>();
     (0..=most).flat_map(move |sum| with_sum(lens, sum))
 }

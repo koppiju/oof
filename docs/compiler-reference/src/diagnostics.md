@@ -192,7 +192,7 @@ found values with which the call fails, the message is `… does not hold here`,
 ### `the postcondition … does not hold`
 
 A function promises something about its result that is not true, or that the compiler cannot prove (`is not known to hold`). If
-possible, a note shows an example:
+possible, a [counterexample](../../language-reference/book/conditions.html#the-solver) shows inputs for which it is wrong:
 
 ```oof,error
 u32 add(u32 a: a < 50, u32 b: b < 50) ensure add > 22 => a + b // error
@@ -204,7 +204,7 @@ u8 main() => add(1, 2) as u8
 $ oofc check main.oof --diagnostics=plain
 main.oof:1:46: error: the postcondition `add > 22` of `add` does not hold
 main.oof:1:58: note: returns `a + b` here
-  note: for a = 0, b = 0 (allowed by the preconditions) the result is 0
+  note: counterexample: for `a = 0`, `b = 0` the result is 0, and `0 > 22` is false
   note: hint: weaken the postcondition, or strengthen the preconditions so that every input they admit gives a result that satisfies it
 ```
 

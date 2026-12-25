@@ -150,10 +150,10 @@ fn boundary_values(lo: i128, hi: i128) -> Vec<i128> {
 }
 
 /// A deterministic sequence of values (SplitMix64): the same seed gives the same inputs on every build.
-struct Sampler(u64);
+pub(crate) struct Sampler(u64);
 
 impl Sampler {
-    fn new(seed: u64) -> Sampler {
+    pub(crate) fn new(seed: u64) -> Sampler {
         Sampler(seed)
     }
 
@@ -168,7 +168,7 @@ impl Sampler {
     /// A value of `lo..=hi` (not empty) whose distance from one of the bounds has a bit length chosen uniformly:
     /// small and large magnitudes are drawn equally often, so that the values where an operation starts to overflow
     /// (at a power of two, often) are near some draw.
-    fn within(&mut self, lo: i128, hi: i128) -> i128 {
+    pub(crate) fn within(&mut self, lo: i128, hi: i128) -> i128 {
         let width = (hi - lo) as u128;
         let bits = 128 - width.leading_zeros();
         let length = (self.next() % (u64::from(bits) + 1)) as u32;

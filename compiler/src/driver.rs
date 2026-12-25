@@ -19,6 +19,7 @@ use crate::datastructures::instrumentation::{
 use crate::datastructures::layout::{Metadata, MirrorTier};
 use crate::datastructures::native::{NativeLibs, Origin};
 use crate::datastructures::types::sigs::Typed;
+use crate::counterexamples;
 use crate::passes::c_parts;
 use crate::passes::const_stages;
 use crate::passes::expand::{self, Expanded};
@@ -373,8 +374,10 @@ fn back_end_passes(
         empty_slots: !options.no_empty_slots,
         unread_counts: !options.no_unread_counts,
         solver: options.solver,
+        keep_conditions: false,
     };
     let mut hbc = timing::time("hbc", || hbc::run(program, &typed, &mut mir, settings));
+    timing::time("counterexamples", || counterexamples::show(program, &typed, &mut hbc, settings));
     diags.list.append(&mut hbc.diags);
     return_on_errors!(diags);
     let whole_program = (options.static_mode, options.static_categories);

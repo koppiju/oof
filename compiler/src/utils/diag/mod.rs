@@ -163,6 +163,15 @@ impl Diag {
         })
     }
 
+    /// The start of the note with the counterexample of a condition ([`Diag::counterexample`]).
+    pub const COUNTEREXAMPLE: &'static str = "counterexample: ";
+
+    /// Adds the counterexample that shows the error, as the first note: inputs of the function and what they lead to.
+    pub fn counterexample(mut self, words: &str) -> Diag {
+        self.notes.insert(0, format!("{}{words}", Diag::COUNTEREXAMPLE));
+        self
+    }
+
     /// Adds a hint that a mechanical fix performs, with the fix.
     pub fn fix(self, fix: Fix) -> Diag {
         let mut d = self.hint(&fix.title);

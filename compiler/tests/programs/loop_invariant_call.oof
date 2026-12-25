@@ -1,4 +1,4 @@
-//@ compile-fail: the loop invariant `g.level > 0` is not known to hold at the end of an iteration
+//@ compile-fail: the loop invariant `g.level > 0` does not hold at the end of an iteration
 // a call that may write through its `&mut` argument ends what was known about it
 struct Gauge(u32 level)
 

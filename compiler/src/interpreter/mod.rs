@@ -36,13 +36,18 @@ mod roots;
 mod values;
 mod views;
 
+pub use self::eval::Broken;
 pub use self::host::{Captured, Console, Host, Sandbox, Stream};
 pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop, WRONG_PROOF_STATUS};
 
 use crate::datastructures::ir::mir::RETURN_PLACE;
+use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::def::DefId;
 use crate::driver::Checked;
 use crate::passes::c_parts::{Cx, Diagnostics};
+use crate::passes::hbc::HbcOutput;
+use crate::passes::mir_build::MirOutput;
+use crate::passes::resolver::Program;
 
 /// What a run is given besides the program.
 #[derive(Debug, Clone, Default)]
@@ -113,6 +118,15 @@ impl CallOutcome {
     }
 }
 
+/// An argument of a call of a [`Caller`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Argument {
+    /// an integer, `u1` (0 or 1), `char` (its code) or float (its bits)
+    Scalar(i128),
+    /// a shared slice of such values
+    Slice(Vec<i128>),
+}
+
 /// Calls one function of a checked program, again and again, in one machine whose globals are initialized once
 /// ([`with_caller`]). Meant for functions whose calls do not see each other (`oofc check-fn` calls pure functions
 /// unless asked otherwise).
@@ -125,16 +139,32 @@ impl Caller<'_, '_> {
     /// Calls the function with the scalar arguments `input` (integers, `u1`, `char`), from an empty call stack and
     /// with the step limit of the configuration.
     pub fn call(&mut self, input: &[i128]) -> CallOutcome {
+        self.call_with(&input.iter().map(|v| Argument::Scalar(*v)).collect::<Vec<_>>())
+    }
+
+    /// [`Caller::call`] with arguments that need not be scalars.
+    pub fn call_with(&mut self, input: &[Argument]) -> CallOutcome {
         let result = self.machine.call_function(self.f, input);
         let frames = if result.is_err() { self.machine.stop_frames() } else { Vec::new() };
         CallOutcome { result, frames, steps: self.machine.steps() }
+    }
+
+    /// Evaluates the conditions in the body of the function (`StatementKind::CondObligation`) in the calls that
+    /// follow, if the MIR still has them ([`Settings::keep_conditions`](crate::passes::hbc::Settings::keep_conditions)).
+    pub fn watch_conditions(&mut self) {
+        self.machine.watch(self.f);
+    }
+
+    /// The conditions that were false in the last call, each with the values of the first time.
+    pub fn take_broken(&mut self) -> Vec<Broken> {
+        self.machine.take_broken()
     }
 }
 
 /// Runs `go` with a [`Caller`] of the function `f` of the checked program, after initializing the globals; `Err` if
 /// their initialization stops. The output of the calls goes to `host`.
-pub fn with_caller<R>(
-    checked: &Checked,
+pub fn with_caller<'a, R>(
+    checked: impl Into<Parts<'a>>,
     config: &Config,
     host: &mut dyn Host,
     f: DefId,
@@ -146,14 +176,29 @@ pub fn with_caller<R>(
     })
 }
 
+/// What a machine needs of a checked program.
+#[derive(Clone, Copy)]
+pub struct Parts<'a> {
+    pub program: &'a Program,
+    pub typed: &'a Typed,
+    pub mir: &'a MirOutput,
+    pub hbc: &'a HbcOutput,
+}
+
+impl<'a> From<&'a Checked> for Parts<'a> {
+    fn from(Checked { program, typed, mir, hbc, .. }: &'a Checked) -> Parts<'a> {
+        Parts { program, typed, mir, hbc }
+    }
+}
+
 /// Runs `go` on a machine for the checked program `checked`.
-fn with_machine<R>(
-    checked: &Checked,
+fn with_machine<'a, R>(
+    checked: impl Into<Parts<'a>>,
     config: &Config,
     host: &mut dyn Host,
     go: impl FnOnce(&mut eval::Machine) -> R,
 ) -> R {
-    let Checked { program, typed, mir, hbc, .. } = checked;
+    let Parts { program, typed, mir, hbc } = checked.into();
     let diagnostics = Diagnostics { stack: &hbc.stack, error_traces: false };
     let plans = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
     let cx = Cx::prepared(program, typed, &mir.bodies, plans, diagnostics);

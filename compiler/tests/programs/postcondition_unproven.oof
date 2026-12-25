@@ -1,4 +1,4 @@
-//@ compile-fail: for x = 0 the result is 0
+//@ compile-fail: counterexample: for `x = 0` the result is 0
 // `x / 2 < x` fails for 0: nothing shows that `x` is positive, and the error shows that input
 u32 half(u32 x) ensure half < x { x / 2 }
 

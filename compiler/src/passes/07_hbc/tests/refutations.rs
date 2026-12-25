@@ -36,7 +36,7 @@ fn a_refuted_postcondition_shows_the_input() {
     assert_eq!(d.span.lo, ADD.find("add > 22").unwrap());
     let label = d.labels.iter().find(|l| l.span.lo == ADD.find("a + b").unwrap()).expect("the return is a label");
     assert_eq!(label.msg, "returns `a + b` here");
-    assert!(d.notes.contains(&"for a = 11, b = 11 (allowed by the preconditions) the result is 22".to_string()), "{:#?}", d.notes);
+    assert!(d.notes.contains(&"counterexample: for `a = 11`, `b = 11` the result is 22, but the postcondition requires `add > 22`".to_string()), "{:#?}", d.notes);
     let hints = hints(&d);
     assert!(hints.iter().all(|h| !h.contains("assume")), "{hints:#?}");
     assert!(hints.iter().any(|h| h.contains("weaken the postcondition") && h.contains("strengthen the preconditions")), "{hints:#?}");
@@ -72,7 +72,7 @@ fn refuted_preconditions_and_field_conditions_show_the_input() {
     let src = "struct P(u32 v: v > 3)\nP f(u32 x: x < 10) { P(x) }\nu8 main() { 0 }";
     let d = error(&run_solver(src, true), "the condition `v > 3`");
     assert!(d.msg.ends_with("does not hold here"), "{}", d.msg);
-    assert!(d.notes.iter().any(|n| n.starts_with("it fails for x = ") && n.ends_with("(allowed by the preconditions)")), "{:#?}", d.notes);
+    assert!(d.notes.iter().any(|n| n.starts_with("counterexample: for `x = ") && n.ends_with("the condition `v > 3` is false")), "{:#?}", d.notes);
 }
 
 /// A model of the facts is shown only if it is a real counterexample: here the value of `x` depends on what
@@ -102,7 +102,7 @@ const DIV: &str = "f32 div(f32 a: a != 0, f32 b: b != 0) ensure div != 0 {\n    
 fn a_float_postcondition_shows_the_rounding_input() {
     let d = error(&run_solver(DIV, true), "postcondition");
     assert_eq!(d.msg, "the postcondition `div != 0` of `div` does not hold");
-    let example = "for a = 1e-45, b = 2.0 (allowed by the preconditions) the result is 0.0";
+    let example = "counterexample: for `a = 1e-45`, `b = 2.0` the result is 0.0, but the postcondition requires `div != 0`";
     assert!(d.notes.contains(&example.to_string()), "{:#?}", d.notes);
     assert!(d.notes.iter().any(|n| n.starts_with("float arithmetic rounds: a tiny result becomes 0")), "{:#?}", d.notes);
     assert!(hints(&d).iter().any(|h| h.contains("strengthen the preconditions")), "{:#?}", d.notes);
@@ -131,7 +131,7 @@ fn float_statements_and_calls_show_the_overflowing_input() {
     let src = "pub u0 h(f64 a: a > 1, f64 b: b > 1) {\n    c := a * b\n    ensure c < 1e300\n}\nu8 main() { 0 }";
     let d = error(&run_solver(src, true), "ensure");
     assert_eq!(d.msg, "the condition `c < 1e300` of `ensure` does not hold here");
-    let example = "it fails for a = 2.0, b = 1.7976931348623157e308, c = inf (allowed by the preconditions)";
+    let example = "counterexample: for `a = 2.0`, `b = 1.7976931348623157e308` the condition `c < 1e300` is false";
     assert!(d.notes.contains(&example.to_string()), "{:#?}", d.notes);
     let src = "f32 half(f32 x: x != 0) { x }\npub f32 g(f32 y: y > 0) {\n    half(y / 2.0)\n}\nu8 main() { 0 }";
     let d = error(&run_solver(src, true), "precondition");

@@ -1,7 +1,7 @@
 //! The human-readable form of diagnostics, printed by `oofc build` and `oofc check`: an [`ariadne`] report per
 //! diagnostic with the severity and message as header, the file, line and column of the primary location, and source
 //! excerpts with the labelled locations underlined. Notes follow the excerpt; notes starting with `hint: ` are shown
-//! as help. Diagnostics point into the modules of a program or into a [`SingleFile`] (such as `poof.toml`).
+//! as help; a counterexample ([`Diag::counterexample`]) has a line of its own directly after the code. Diagnostics point into the modules of a program or into a [`SingleFile`] (such as `poof.toml`).
 //!
 //! ```text
 //! Error: mismatched types: expected `u32`, found `u1`
@@ -18,7 +18,7 @@ use std::collections::hash_map::Entry;
 use std::io::IsTerminal;
 use std::ops::Range;
 
-use ariadne::{Cache, Color, Config, IndexType, Label as AriadneLabel, Report, ReportKind, Source};
+use ariadne::{Cache, Color, Fmt, Config, IndexType, Label as AriadneLabel, Report, ReportKind, Source};
 
 use super::{Diag, Label, Severity};
 use crate::datastructures::span::Span;
@@ -117,36 +117,62 @@ type Site = (SourceKey, Range<usize>);
 pub struct Renderer<'p> {
     sources: Sources<'p>,
     config: Config,
+    color: bool,
 }
 
 impl<'p> Renderer<'p> {
     /// A renderer for the diagnostics about `files` (usually a [`Program`]), with ANSI colours if `color`.
     pub fn new(files: &'p dyn SourceFiles, color: bool) -> Renderer<'p> {
         let config = Config::default().with_color(color).with_index_type(IndexType::Byte);
-        Renderer { sources: Sources { files, loaded: HashMap::new() }, config }
+        Renderer { sources: Sources { files, loaded: HashMap::new() }, config, color }
     }
 
     /// The report of `d`, ending with a newline.
     pub fn render(&mut self, d: &Diag) -> String {
+        let is_example = |n: &&str| n.starts_with(Diag::COUNTEREXAMPLE);
+        let (examples, notes): (Vec<&str>, Vec<&str>) = d.shown_notes().partition(is_example);
+        let written = match (examples.as_slice(), notes.is_empty()) {
+            ([example], false) => self.write(d, &notes).zip(self.write(d, &[])).map(|(full, code)| {
+                let words = example.trim_start_matches(Diag::COUNTEREXAMPLE);
+                with_counterexample(&full, &code, words, self.color)
+            }),
+            _ => self.write(d, &[examples, notes].concat()),
+        };
+        // writing into a buffer only fails for a source that cannot be fetched, which every module of the program
+        // can; the plain form is the fallback all the same
+        written.unwrap_or_else(|| format!("{}\n", self.sources.files.plain(d)))
+    }
+
+    /// The report of `d` with the helps and notes `notes`.
+    fn write(&mut self, d: &Diag, notes: &[&str]) -> Option<String> {
         let primary = SourceKey { module: d.module, after_primary: false };
         let mut report = Report::build(kind(d.severity), (primary, range(d.span)))
             .with_config(self.config)
             .with_message(&d.msg)
             .with_labels(labels(d));
-        for n in d.shown_notes() {
+        for n in notes {
             match n.strip_prefix("hint: ") {
                 Some(hint) => report.add_help(hint),
                 None => report.add_note(n),
             }
         }
         let mut out = Vec::new();
-        // writing into a buffer only fails for a source that cannot be fetched, which every module of the program
-        // can; the plain form is the fallback all the same
-        match report.finish().write(&mut self.sources, &mut out) {
-            Ok(()) => String::from_utf8_lossy(&out).into_owned(),
-            Err(_) => format!("{}\n", self.sources.files.plain(d)),
-        }
+        report.finish().write(&mut self.sources, &mut out).ok()?;
+        Some(String::from_utf8_lossy(&out).into_owned())
     }
+}
+
+/// The report `full` with the counterexample `words` on a line of its own directly after the code, before the helps and
+/// the notes (ariadne writes words of its own before each of those). `code`: the same report without helps and notes.
+fn with_counterexample(full: &str, code: &str, words: &str, color: bool) -> String {
+    let mut lines: Vec<&str> = full.lines().collect();
+    // (the last line of `code` closes the frame; the next part of `full` starts with an empty line of the frame)
+    let at = code.lines().count().saturating_sub(1);
+    let Some(empty) = lines.get(at).copied() else { return full.to_string() };
+    let label = if color { "Counterexample".fg(Color::Red).to_string() } else { "Counterexample".to_string() };
+    let line = format!("{} {label}: {words}", empty.trim_end());
+    lines.splice(at..at, [empty, line.as_str()]);
+    lines.join("\n") + "\n"
 }
 
 /// The ariadne labels of `d`: the primary location in the colour of the severity, labelled with the message unless
@@ -245,6 +271,18 @@ mod tests {
     fn span_of(text: &str) -> Span {
         let lo = SOURCE.find(text).expect("text in the source");
         Span::new(lo, lo + text.len())
+    }
+
+    /// The counterexample has its own line between the code and the helps.
+    #[test]
+    fn a_counterexample_follows_the_code() {
+        let program = program();
+        let d = Diag::error(program.root, span_of("x = 2"), "wrong").hint("change it").note("why").counterexample("for `x = 1` it fails");
+        let colored = Renderer::new(&program, true).render(&d);
+        let of = |text: &str| colored.find(text).unwrap_or_else(|| panic!("{text}: {colored}"));
+        assert!(of(" wrong\n") < of("Counterexample") && of("Counterexample") < of("Help"), "{colored}");
+        let out = Renderer::new(&program, false).render(&d);
+        assert!(out.contains("\n   │ \n   │ Counterexample: for `x = 1` it fails\n   │ \n   │ Help: change it\n"), "{out}");
     }
 
     #[test]

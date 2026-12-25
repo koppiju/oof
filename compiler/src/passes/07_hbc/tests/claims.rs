@@ -36,8 +36,8 @@ fn ensure_is_proven_and_then_a_fact() {
     proven(&program("u32 f(u32 n: n < 10) { m := n + 1\n ensure m > 0 && m <= 10\n pos(m) }"));
     rejected(&program("u32 f(u32 n) { ensure n > 0\n n }"), "the condition `n > 0` of `ensure` does not hold here");
     rejected(&program("u32 f() { n := 0u32\n ensure n > 0\n n }"), "the condition `n > 0` of `ensure` never holds here");
-    // a failed `ensure` is no fact: the call after it is checked on its own
-    rejected(&program("u32 f(u32 n) { ensure n > 5\n pos(n) }"), "of `ensure` does not hold");
+    // (the function calls another one, so only a run shows whether the condition fails)
+    rejected(&program("u32 f(u32 n) { ensure n > 5\n pos(n) }"), "the condition `n > 5` of `ensure` is not known to hold here");
 }
 
 /// The invariant must hold when the loop starts.
@@ -48,7 +48,7 @@ fn invariants_hold_on_entry() {
         &program("u32 f(u32 n) { mut d := 0u32\n while d < n ensure d > 0 { d += 1 }\n d }"),
         "the loop invariant `d > 0` never holds when the loop starts",
     );
-    rejected(&program("u32 f(u32 n, u32 d) { for i in 0..n ensure d > 0 { }\n d }"), "does not hold when the loop starts");
+    rejected(&program("u32 f(u32 n, u32 d) { for i in 0..n ensure d > 0 { }\n d }"), "the loop invariant `d > 0` is not known to hold when the loop starts");
 }
 
 /// Every path into the next iteration keeps the invariant: the end of the body and every `continue`.

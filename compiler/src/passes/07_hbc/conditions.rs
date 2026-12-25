@@ -75,6 +75,8 @@ mod fields;
 mod solver;
 mod terms;
 
+pub(crate) use self::diagnostics::Counterexample;
+pub(crate) use self::solver::{combinations, special_values};
 pub(crate) use self::checks::{CheckSearch, ProvenChecks, elide_checks, proves_division, search_checks};
 
 use std::cell::{OnceCell, RefCell};
@@ -105,10 +107,44 @@ use crate::utils::fx_hash::FxHashMap;
 #[derive(Default)]
 pub(crate) struct Checked {
     pub diags: Vec<Diag>,
+    /// the conditions of the errors in `diags` whose function may be run to find inputs that break them
+    pub open: Vec<OpenCondition>,
     pub solver_proofs: Vec<SolverProof>,
     pub unproven_claims: Vec<UnprovenClaim>,
     pub proven_assumptions: HashSet<InstrId>,
     pub unproven_preconditions: FxHashMap<InstrId, UnprovenPrecondition>,
+}
+
+impl Checked {
+    /// The conditions whose errors may get a counterexample, with their errors placed at `start` of a list.
+    /// `reliable`: the bodies are the program's, so what the solver found without a run may be shown.
+    pub(crate) fn take_open(&mut self, start: usize, reliable: bool) -> Vec<OpenCondition> {
+        let mut open = std::mem::take(&mut self.open);
+        for o in &mut open {
+            if !reliable {
+                self.diags[o.diag] = o.unproven.clone();
+            }
+            o.diag += start;
+        }
+        if reliable { open } else { Vec::new() }
+    }
+}
+
+/// A condition that is not proven and an error. Whether it is false for some inputs of its function, a run of the
+/// function shows (`crate::counterexamples`), which decides between the two forms of the error.
+#[derive(Debug, Clone)]
+pub(crate) struct OpenCondition {
+    pub owner: DefId,
+    /// the obligation: where the condition must hold, and its text there
+    pub span: Span,
+    pub text: String,
+    /// inputs (by parameter name) for which the solver found it false, if any
+    pub candidate: Option<Vec<(String, i128)>>,
+    /// the place of its error in the list of the errors
+    pub diag: usize,
+    /// the error if a counterexample is shown with it, and if there is none
+    pub refuted: Diag,
+    pub unproven: Diag,
 }
 
 /// A precondition at a call that the analysis does not prove (and does not refute): its check stays (D-2026-12-22l).
@@ -155,7 +191,11 @@ pub(crate) fn check(
             let unproven = diagnostics::unproven_precondition(rel, program, d, &f, destructors);
             checked.unproven_preconditions.insert(site, unproven);
         }
-        checked.diags.extend(decided.failed.iter().map(|f| diagnostics::diagnostic(rel, program, d, f, destructors)));
+        for f in &decided.failed {
+            let (error, open) = diagnostics::condition_error(rel, program, body, f, destructors);
+            checked.open.extend(open.map(|o| OpenCondition { diag: checked.diags.len(), ..o }));
+            checked.diags.push(error);
+        }
         let proof = |(span, o): (Span, &CondObligation)| SolverProof { item: d, span, subject: diagnostics::subject(o).0, kind: SolverProofKind::Condition };
         checked.solver_proofs.extend(decided.by_solver.into_iter().map(proof));
     }
@@ -222,7 +262,6 @@ struct Failed<'b> {
     example: Option<diagnostics::Example>,
 }
 
-
 /// Decides the obligations of the body of `cx`; those that the facts leave unknown go to the solver if `solver`
 /// is given.
 fn decide_body<'b>(cx: &Facts<'b>, entry: State, solver: Option<SolverSettings>) -> Decided<'b> {
@@ -245,7 +284,7 @@ fn decide_body<'b>(cx: &Facts<'b>, entry: State, solver: Option<SolverSettings>)
                         // (an assumed condition is checked at run time, never an error: it needs no inputs)
                         let assumed = matches!(o.reason, ObligationReason::Assumed { .. });
                         let example = match (truth, solver) {
-                            (Truth::Unknown, Some(settings)) if !assumed => examples::example(cx, &s, o, b, settings),
+                            (_, Some(settings)) if !assumed => examples::example(cx, &s, o, b, settings),
                             _ => None,
                         };
                         decided.failed.push(Failed { span: st.origin.span, o, truth, example });

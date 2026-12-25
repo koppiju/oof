@@ -35,6 +35,8 @@ mod float;
 mod smt;
 mod translate;
 
+pub(crate) use self::float::{combinations, special_values};
+
 use std::sync::{LazyLock, Mutex};
 
 use super::entail::Truth;

@@ -80,14 +80,14 @@ pub(crate) struct FastBody {
 pub(crate) type CallArgs = Box<[(Src, ScalarTy)]>;
 
 /// Decodes `body` for the fast path (`offsets`: of its locals in the frame); `rootless`: no local of the body is
-/// stored as a root (then `StorageLive` has no effect).
+/// stored as a root (then `StorageLive` has no effect); `watched`: its obligations are evaluated.
 pub(crate) fn decode_body(
     (layouts, common): (&mut TypeLayouts, &Common),
     body: &Body,
     offsets: &[Option<u64>],
-    rootless: bool,
+    (rootless, watched): (bool, bool),
 ) -> FastBody {
-    let mut d = Decoder { layouts, common, body, offsets };
+    let mut d = Decoder { layouts, common, body, offsets, watched };
     let statements = body.blocks.iter().map(|bb| bb.statements.iter().map(|st| d.statement(&st.kind, rootless)).collect()).collect();
     let call_args = body.blocks.iter().map(|bb| d.call_args(&bb.terminator.kind)).collect();
     let slots: Vec<Option<Slot>> = (0..body.locals.len()).map(|l| d.slot(&Place::local(Local(l as u32)))).collect();
@@ -100,14 +100,16 @@ struct Decoder<'l, 'a, 'b> {
     common: &'b Common,
     body: &'b Body,
     offsets: &'b [Option<u64>],
+    watched: bool,
 }
 
 impl Decoder<'_, '_, '_> {
     /// The fast operation of a statement. A statement has no effect when interpreted if it ends or starts the
     /// storage of a local (a local's storage is the frame's for the whole call) or is an obligation (hybrid borrow
-    /// checking has discharged it).
+    /// checking has discharged it, unless the run watches it).
     fn statement(&mut self, kind: &StatementKind, rootless: bool) -> Fast {
         match kind {
+            StatementKind::CondObligation(_) if self.watched => Fast::Slow,
             StatementKind::StorageDead(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)

@@ -16,6 +16,7 @@
 //! read) the condition is a fact.
 
 mod eval;
+mod values;
 
 use std::hash::{Hash, Hasher};
 
@@ -25,6 +26,7 @@ use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::span::Span;
 
 pub use self::eval::Values;
+pub use self::values::{PlaceValues, literal};
 
 /// A condition as the compiler reasons about it. The places of its terms start at a `B`: a [`TermBase`] in
 /// signatures and types, a MIR place once it is instantiated at a call or write.

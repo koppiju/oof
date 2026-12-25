@@ -346,7 +346,7 @@ u8 add(u8 a: a > 10 && a < 20, u8 b: b > 10 && b < 20) ensure add > 22 {
 
 ```text
 error: the postcondition `add > 22` of `add` does not hold
-note: for a = 11, b = 11 (allowed by the preconditions) the result is 22
+note: counterexample: for `a = 11`, `b = 11` the result is 22, and `22 > 22` is false
 ```
 
 ## Loop invariants and `ensure`
@@ -612,8 +612,9 @@ u8 middle([u8; 8] a, Window w) { a[w.lo + (w.hi - w.lo) / 2] }   // no check
 u8 behind([u8; 8] a, Window w) { a[w.hi - w.lo] }           // checked: 8 is possible
 ```
 
-**Counterexamples.** If a condition is not always true, the solver looks for inputs that break it. If it finds some, a
-note at the end of the error shows them:
+**Counterexamples.** If a condition is not proven, the compiler looks for inputs that break it: the solver proposes some,
+and the compiler runs the function with them and with other likely values. If a run breaks the condition, the error shows
+its inputs directly below the code (as a note with `--diagnostics=plain`):
 
 ```oof,error
 u32 square(u32 x: x <= 10) ensure square < 100 {     // error: 10 * 10 is not below 100
@@ -623,16 +624,17 @@ u32 square(u32 x: x <= 10) ensure square < 100 {     // error: 10 * 10 is not be
 
 ```text
 error: the postcondition `square < 100` of `square` does not hold
-note: for x = 10 (allowed by the preconditions) the result is 100
+note: counterexample: for `x = 10` the result is 100, and `100 < 100` is false
 ```
 
-For a precondition, the counterexample is in the report instead. Often there is none, although the condition can fail:
+The preconditions allow the inputs of every counterexample. For a precondition at a call, the example is in the report
+instead.
 
-- in functions with branches or an early `return`,
-- after a `for` loop,
-- if the condition reads elements of slices,
-- if the result comes from a function such as `requested.min(8)`,
-- if the error says that the condition "never holds": it then fails for all inputs that reach the code.
+If the error has no counterexample, the condition may still be false for some input:
+
+- The compiler tries at most a few thousand inputs, and each run may take only a limited number of steps.
+- It runs only functions without side effects whose parameters are numbers, `u1`, `char` or slices of them. For other
+  functions, it shows the inputs of the solver, and only if the function has no loops and no calls.
 
 **Floating point numbers.** Conditions may compare them, but the solver proves nothing from calculations with them. It
 still looks for counterexamples, with the exact rules of IEEE 754, where rounding and very small numbers cause surprises:

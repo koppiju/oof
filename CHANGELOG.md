@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Errors of conditions show a counterexample in more cases, on a line of its own directly below the code:
+  "Counterexample: for `price = 401`, `count = 10` the result is 4010, and `4010 <= 4000` is false". The compiler runs
+  the function with the inputs that the solver proposes and with other likely ones, so there are counterexamples now
+  for branches, early returns, loops, slices (`a = [0]`) and calls such as `n.min(8)`, and every one is confirmed by a
+  run. A condition that "never holds" shows the value too ("`small` returns 3, and `3 < 3` is false"). Programs without
+  errors do not compile slower: the search starts only when a condition is not proven.
 - The advice for an integer operation that may overflow (`@nopanic`, `@static`, `@strict`, `--report=panics`) says
   where its limit comes from: "4294967295 is the largest `n` for which `n * n` fits in `usize` (64 bits); any smaller
   limit works too". If the operation is part of a condition, the first help is the test in front of it

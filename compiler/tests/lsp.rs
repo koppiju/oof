@@ -752,6 +752,7 @@ fn postcondition_errors_underline_the_postcondition() {
     let error = diagnostics.iter().find(|d| d["severity"] == json!(1)).expect("the postcondition error");
     assert_eq!(error["range"], range_of(text, "add > 22", 0), "{error}");
     assert!(error["message"].as_str().unwrap().starts_with("the postcondition `add > 22` of `add` does not hold"), "{error}");
+    assert!(error["message"].as_str().unwrap().contains("counterexample: for `a = 11`, `b = 11` the result is 22"), "{error}");
     let related = &error["relatedInformation"][0];
     assert_eq!(related["location"]["range"], range_of(text, "a + b", 0), "{error}");
     assert_eq!(related["message"], json!("returns `a + b` here"));

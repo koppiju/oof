@@ -1,4 +1,4 @@
-//@ compile-fail: the loop invariant `parts > 0` is not known to hold at the end of an iteration
+//@ compile-fail: the loop invariant `parts > 0` does not hold at the end of an iteration
 // an iteration must restore the invariant: `parts = x` may store 0
 u32 per(u32 total, u32 parts: parts > 0) { total / parts }
 

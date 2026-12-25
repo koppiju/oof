@@ -14,7 +14,8 @@
 //! (destruction), `intrinsics` (printing, growable arrays, `replace`, `swap`), `format` (the runtime's formatting of
 //! numbers), `cix` (the `cix` intrinsics), `checks` (runtime operations and check failures), `links` (link counts and
 //! roots), `parts` (the parts of values), `scheduler` (tasks and their turns), `tasks` (starting and joining tasks),
-//! `locks` (`lock` blocks), `isolation` (the isolation check), `traces` (error traces), `stack` (the stack checks).
+//! `locks` (`lock` blocks), `isolation` (the isolation check), `traces` (error traces), `stack` (the stack checks),
+//! `watch` (the conditions of a function, evaluated while it runs).
 
 mod arith;
 mod calls;
@@ -37,6 +38,7 @@ mod scheduler;
 mod stack;
 mod tasks;
 mod traces;
+mod watch;
 
 use std::rc::Rc;
 
@@ -56,6 +58,7 @@ use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items;
 
 pub(crate) use self::places::{PlaceRef, PlaceTy};
+pub use self::watch::Broken;
 
 /// Where the locals of a body lie in its frame.
 #[derive(Debug)]
@@ -178,6 +181,8 @@ pub struct Machine<'a> {
     at_terminator: bool,
     /// the test of the claims of static proofs, if the run does it (`--assert-proofs`)
     pub(crate) proofs: Option<Box<proofs::Proofs>>,
+    /// the function whose conditions the run evaluates, if any
+    watch: Option<Box<watch::Watch>>,
 }
 
 impl<'a> Machine<'a> {
@@ -227,6 +232,7 @@ impl<'a> Machine<'a> {
             span: Span::default(),
             at_terminator: false,
             proofs: config.proofs.clone().map(|claims| Box::new(proofs::Proofs::new(claims))),
+            watch: None,
         }
     }
 
@@ -272,7 +278,8 @@ impl<'a> Machine<'a> {
             .collect();
         roots.sort_by_key(|(l, ..)| *l);
         let module = items::def_module(self.program, body.owner);
-        let fast = fast::decode_body((&mut self.layouts, &self.typed.common), body, &offsets, roots.is_empty());
+        let watched = self.is_watched(body.owner);
+        let fast = fast::decode_body((&mut self.layouts, &self.typed.common), body, &offsets, (roots.is_empty(), watched));
         let layout = Rc::new(FrameLayout { offsets, roots, size: size.next_multiple_of(FRAME_ALIGN), module, fast });
         self.frame_layouts.insert(body.owner, layout.clone());
         layout
@@ -391,6 +398,10 @@ impl<'a> Machine<'a> {
             }
             StatementKind::StorageLive(l) => {
                 self.storage_live(*l);
+                Ok(())
+            }
+            StatementKind::CondObligation(o) => {
+                self.watch_obligation(o, span);
                 Ok(())
             }
             _ => unreachable!("`step` passes over statements without effect"),
