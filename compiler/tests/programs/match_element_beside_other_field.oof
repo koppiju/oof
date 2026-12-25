@@ -1,0 +1,23 @@
+//@ run
+// An arm that matches an element of an array holds the elements, not the struct with the array: its other fields can be
+// used, also if the element is matched without `&`.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] name))
+struct Stream([Token] tokens, usize pointer)
+enum ParseError(Unexpected)
+
+[char] identifier(&mut Stream stream: stream.pointer < stream.tokens.len) !ParseError {
+    if Token::Identifier(name) = stream.tokens[stream.pointer] {
+        stream.pointer += 1
+        name.clone()
+    } else { oof::Unexpected }
+}
+
+u8 main() {
+    mut stream := Stream([Token::Identifier("ab".clone()), Token::Number(3)], 0)
+    if stream.pointer < stream.tokens.len { io::println(identifier(&mut stream)!!) }
+    if stream.pointer < stream.tokens.len { io::println(f"-{identifier(&mut stream) catch new [char]}-") }
+    io::println(f"{stream.pointer}")
+    0
+}

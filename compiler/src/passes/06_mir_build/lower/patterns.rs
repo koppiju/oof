@@ -201,9 +201,12 @@ impl Builder<'_, '_> {
         let mut roots: Vec<(Place, bool, Vec<LocalId>)> = Vec::new();
         for b in binds {
             let BindingMode::Link { mutable, in_place: true } = b.mode else { continue };
-            // the storage root lies behind the last link the place crosses
-            let last_deref = b.place.projection.iter().rposition(|p| matches!(p, Projection::Deref)).map_or(0, |i| i + 1);
-            let root = Place { projection: b.place.projection[..last_deref].to_vec(), ..b.place.clone() };
+            // the storage root lies behind the last link the place crosses, also if it is crossed implicitly (the
+            // type checker reaches an element of an array through a link to it, so a root has a type of its own)
+            let explicit = self.tcx.explicit_derefs(&self.body.locals, &b.place);
+            let last_deref = explicit.projection.iter().rposition(|p| matches!(p, Projection::Deref)).map_or(0, |i| i + 1);
+            let root = Place { projection: explicit.projection[..last_deref].to_vec(), ..explicit };
+            debug_assert!(matches!(self.place_ty(&root), PTy::Ty(_)), "a view on elements of an array");
             match roots.iter_mut().find(|(r, _, _)| *r == root) {
                 Some((_, m, locals)) => {
                     *m |= mutable;

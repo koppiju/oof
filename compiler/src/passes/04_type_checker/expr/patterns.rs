@@ -3,7 +3,7 @@
 use super::Expect;
 use super::string_patterns::string_alternatives;
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{self, BindingMode, ExprId, ExprKind, LocalKind, PatId, PatKind};
+use crate::datastructures::ir::hir::{self, BindingMode, Coercion, ExprId, ExprKind, LocalKind, PatId, PatKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::VariantSig;
@@ -100,6 +100,62 @@ impl<'p> Checker<'p> {
         let binds_links = through_link && !optional;
         let cx = PatCtx { binds_links, mutable, immovable, frozen, frozen_owners, in_payload: false, in_tuple: false, place };
         (s, cx, t)
+    }
+
+    /// The scrutinee `s` as the arms with the patterns `pats` hold it: if one of them binds a part in place and `s`
+    /// lies behind a link, it is reached through a temporary link of the arm's own, so that `match a.items[i]` is
+    /// `match &mut a.items[i]` (`&` if no binding writes). The arm then holds its view on the storage the matched value
+    /// lies in (the elements of `a.items`, not `a`), and on the same storage until it ends, whatever happens to `a`
+    /// or `i` meanwhile.
+    pub(super) fn linked_scrutinee(&mut self, s: ExprId, pats: &[PatId]) -> ExprId {
+        let modes: Vec<bool> = pats.iter().flat_map(|p| self.in_place_modes(*p)).collect();
+        if modes.is_empty() || !self.reached_again(s) {
+            return s;
+        }
+        let ty = self.ety(s);
+        let (place, target) = match self.kind_of(ty) {
+            TyKind::Link { target, .. } => (self.deref_expr(s, target), target),
+            _ => (s, ty),
+        };
+        let mutable = modes.contains(&true);
+        let link_ty = self.types.link(mutable, target);
+        let link = self.add_derived_expr(ExprKind::Link { mutable, place }, link_ty, s);
+        self.deref_expr(link, target)
+    }
+
+    /// Whether each in-place binding of the pattern `p` writes.
+    fn in_place_modes(&self, p: PatId) -> Vec<bool> {
+        match &self.b.pat(p).kind {
+            PatKind::Binding { mode: BindingMode::Link { mutable, in_place: true }, .. } => vec![*mutable],
+            PatKind::Some(sub) => self.in_place_modes(*sub),
+            PatKind::Variant { fields: subs, .. } | PatKind::Tuple(subs) | PatKind::Or(subs) => {
+                subs.iter().flat_map(|sub| self.in_place_modes(*sub)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether evaluating the place `s` again may lead to other storage, or `s` lies in other storage than the
+    /// target of its last link: it is reached through an element of an array or slice, an owner, or a link that can be
+    /// changed. A link in a temporary or in an immutable variable stays what it is.
+    fn reached_again(&mut self, s: ExprId) -> bool {
+        let ty = self.ety(s);
+        let holds_link = matches!(self.kind_of(ty), TyKind::Link { .. });
+        match self.ex(s).kind.clone() {
+            ExprKind::Local(l) => holds_link && self.b.locals[l.0 as usize].mutable,
+            ExprKind::Static(_) => holds_link,
+            ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => holds_link || self.reached_again(base),
+            ExprKind::Coerce { kind: Coercion::Reinterpret, expr } => self.reached_again(expr),
+            ExprKind::Deref(base) => {
+                let base_ty = self.ety(base);
+                !matches!(self.kind_of(base_ty), TyKind::Link { .. }) || self.reached_again(base)
+            }
+            ExprKind::Index { base, .. } => {
+                let base_ty = self.ety(base);
+                !matches!(self.kind_of(base_ty), TyKind::Array { .. }) || self.reached_again(base)
+            }
+            _ => false,
+        }
     }
 
     /// Checks pattern `p` against a scrutinee of type `ty`; the names bound so far in the whole pattern are
@@ -675,6 +731,8 @@ impl<'p> Checker<'p> {
             self.b.pop_scope();
             out.push(hir::Arm { pat, guard, body });
         }
+        let pats: Vec<PatId> = out.iter().map(|a| a.pat).collect();
+        let s = self.linked_scrutinee(s, &pats);
         // a scrutinee that was reported already has no values to cover
         if !matches!(self.kind_of(ty), TyKind::Error) {
             self.check_arms_coverage(&out, arms, ty, scrutinee.span);

@@ -1,0 +1,20 @@
+//@ panic: access conflicts with a held view
+// An element of an array is matched without `&`. The arm holds its view on the elements, as with `&mut`, so a write
+// through another link to the element is found.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] name))
+struct Stream([Token] tokens, usize pointer)
+
+u0 change(&mut Stream stream, &mut Token element) {
+    if Token::Identifier(name) = stream.tokens[stream.pointer] {
+        *element = Token::Number(7)
+        io::println(f"{name.len}")
+    }
+}
+
+u8 main() {
+    mut stream := Stream([Token::Identifier("abc".clone()), Token::Number(3)], 0)
+    change(&mut stream, &mut stream.tokens[0])
+    0
+}

@@ -44,7 +44,7 @@ impl<'p> Checker<'p> {
                 };
                 let p = self.check_pat(pat, ty, &cx, &mut bound);
                 self.reject_string_patterns_in_conditions();
-                Cond::Pattern { pat: p, expr: s }
+                Cond::Pattern { pat: p, expr: self.linked_scrutinee(s, &[p]) }
             }
         }
     }

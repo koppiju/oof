@@ -1,0 +1,31 @@
+//@ run
+// The link or the index that led to the matched value is changed inside of the arm: the arm still ends its view on the
+// value it matched, and both values can be written afterwards.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] name))
+
+u8 main() {
+    mut first := Token::Identifier("ab".clone())
+    mut second := Token::Identifier("xyz".clone())
+    mut link := &mut first
+    if Token::Identifier(name) = link {
+        link = &mut second
+        name.push('c')
+    }
+    if Token::Identifier(name) = &first { io::println(name[..]) }
+    first = Token::Number(1)
+    second = Token::Number(2)
+
+    mut lines := [[Token::Identifier("ab".clone())], [Token::Identifier("xyz".clone())]]
+    text := &mut lines
+    mut i := 0usize
+    if Token::Identifier(name) = text[i][0] {
+        i = 1
+        name.push('d')
+    }
+    if Token::Identifier(name) = &text[0][0] { io::println(f"{name} {i}") }
+    text[0][0] = Token::Number(1)
+    text[1][0] = Token::Number(2)
+    0
+}
