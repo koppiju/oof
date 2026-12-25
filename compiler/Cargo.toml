@@ -28,6 +28,13 @@ pkg-config = "=0.3.32"
 # limit may differ between the two)
 bundled-z3 = ["z3/vendored"]
 
+# The released compiler keeps the overflow checks of its arithmetic: an analysis that computes past the range of its
+# numbers stops with an internal error instead of proving something with a wrapped one. Arithmetic that is meant to
+# wrap says so (`wrapping_*`). Cost: 0.4 % to 1.7 % of the instructions of `oofc check`, measured on generated programs
+# of 340 to 14 000 lines (benches/scaling).
+[profile.release]
+overflow-checks = true
+
 # The compiler is the root package; `fuzz/` holds the soundness fuzzer for hybrid borrow checking and `../tools/poof`
 # the build tool `poof`. Plain `cargo test` and `cargo build` in this directory only touch the root package
 # (`--workspace` builds and tests all of them).

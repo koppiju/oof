@@ -7,6 +7,7 @@ pub mod format_spec;
 pub mod formatter;
 pub mod fx_hash;
 pub mod graph;
+pub mod internal_errors;
 pub mod items;
 pub mod memo;
 pub mod parallel;

@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- The released compiler checks its own arithmetic: a computation of an analysis that leaves its range stops the
+  compiler with an internal error instead of going on with a wrong number, which could count as a proof. A panic of
+  the compiler ends with the request to report it with the program.
 - A constant length that does not fit `usize` is an error ("the length 18446744073709551619 is too large"); before,
   `[7u8; 18446744073709551615 + 4]` was an array of 3 elements. A shift in a constant expression that loses bits
   (`3 << 127`) is an error like any other overflow; before, the bits were dropped.
