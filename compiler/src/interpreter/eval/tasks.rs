@@ -103,7 +103,7 @@ impl<'a> Machine<'a> {
         self.tasks[t].joiner = None;
         let d = self.place(destination)?;
         if let Some(ty) = d.sized().filter(|ty| !self.layouts.is_zst(*ty)) {
-            self.write(d.addr, ty, &result)?;
+            self.write_to_place(destination, d.addr, ty, result)?;
         }
         Ok(true)
     }

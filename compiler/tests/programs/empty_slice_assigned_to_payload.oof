@@ -1,0 +1,73 @@
+//@ run
+// Storing a slice without storage into the payload of an optional leaves the optional `some`, however the payload is
+// reached: assigned by name, through a pattern binding or a link to it, by a call, `swap`, `replace` or a join.
+use std.io
+use std.thread
+
+@copy
+struct Inner(?[]u8 bytes)
+struct Parser(?[]char rest)
+
+[]char show(?[]u8 b) => if b == none { "none" } else { "some" }
+[]u8 same([]u8 s) => s
+u0 clear(&mut []u8 s) { *s = [] }
+u0 set[T](&mut T at, T value) { *at = value }
+[]u8 nothing() => []
+
+u8 main() {
+    data := [1u8, 2, 3]
+    [u8] store = new [u8]
+    []u8 empty = store[..]
+
+    mut ?[]u8 a = some(data[..])
+    a?! = empty
+    io::println(f"variable: {show(a)}")
+    a = data[..]
+    a?! = store[..]
+    io::println(f"slice: {show(a)}")
+    a = data[..]
+    a?! = []
+    io::println(f"empty list: {show(a)}")
+    a = data[..]
+    a?! = same(empty)
+    io::println(f"result of a call: {show(a)}")
+    a = data[..]
+    task := thread::spawn nothing()
+    a?! = task->join()
+    io::println(f"result of a task: {show(a)}")
+
+    a = data[..]
+    if some(mut x) = &mut a { x = empty }
+    io::println(f"binding: {show(a)}")
+    a = data[..]
+    if some(mut x) = &mut a { clear(&mut x) }
+    io::println(f"link: {show(a)}")
+    a = data[..]
+    if some(mut x) = &mut a { set(&mut x, empty) }
+    io::println(f"generic link: {show(a)}")
+    a = data[..]
+    mut []u8 other = empty
+    if some(mut x) = &mut a { swap(&mut x, &mut other) }
+    io::println(f"swap: {show(a)} {other.len}")
+    a = data[..]
+    if some(mut x) = &mut a { io::println(f"replaced: {replace(&mut x, empty).len}") }
+    io::println(f"replace: {show(a)}")
+
+    mut inner := Inner(some(data[..]))
+    inner.bytes?! = empty
+    io::println(f"field: {show(inner.bytes)}")
+    mut list := new [some(data[..])]
+    list[0]?! = empty
+    io::println(f"element: {show(list[0])}")
+    mut ?(?[]u8) nested = some(some(data[..]))
+    nested?!?! = empty
+    io::println(f"nested: {if some(x) = nested { show(x) } else { "outer none" }}")
+
+    [char] text = ""
+    mut p := Parser(some("abc"))
+    p.rest?! = text[..]
+    io::println(f"parser: {p.rest != none} {(p.rest?!).len}")
+    a = none
+    io::println(f"none stays none: {show(a)}")
+    0
+}

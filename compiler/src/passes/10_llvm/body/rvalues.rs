@@ -74,7 +74,7 @@ impl Ll<'_, '_> {
             Rvalue::Failure(error, exit) => return self.failure(f, &dst, dty, error, *exit, origin),
             Rvalue::Discriminant(p) => Op::Scalar(self.discriminant(f, dty, p)?),
         };
-        self.write(f, &dst, dty, &v);
+        self.write_to_place(f, place, &dst, dty, &v);
         Ok(())
     }
 

@@ -86,7 +86,7 @@ impl<'a> Machine<'a> {
             Rvalue::Failure(error, exit) => return self.failure(d.addr, dty, error, *exit),
             Rvalue::Discriminant(p) => self.discriminant(dty, p)?,
         };
-        self.write(d.addr, dty, &v)
+        self.write_to_place(place, d.addr, dty, v)
     }
 
     /// The scalar `v` of type `from` converted to the scalar type of `to` as C converts it on assignment (other

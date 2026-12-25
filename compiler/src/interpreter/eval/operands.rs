@@ -2,7 +2,7 @@
 //! literals and functions.
 
 use super::{Machine, OrFault, PlaceTy};
-use crate::datastructures::ir::mir::{Const, Operand};
+use crate::datastructures::ir::mir::{Const, Operand, Place};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::layout::Member;
@@ -35,6 +35,31 @@ impl<'a> Machine<'a> {
             }
             Val::Bytes(b) => self.mem.write(addr, b).or_fault(self),
         }
+    }
+
+    /// Stores `v` of type `ty` into the place `place` of the program, whose address is `at`.
+    pub(crate) fn write_to_place(&mut self, place: &Place, at: Addr, ty: TyId, v: Val) -> Run<()> {
+        if place.may_be_payload() { self.write_payload(at, ty, v) } else { self.write(at, ty, &v) }
+    }
+
+    /// Stores `v` of type `ty` at `addr`, which may be the payload of an optional.
+    pub(crate) fn write_payload(&mut self, addr: Addr, ty: TyId, v: Val) -> Run<()> {
+        let v = self.kept_some(ty, v)?;
+        self.write(addr, ty, &v)
+    }
+
+    /// The value `v` of type `ty` as the payload of an optional: a slice without storage gets the address of the
+    /// static empty buffer, since a null pointer would read as `none`.
+    fn kept_some(&mut self, ty: TyId, v: Val) -> Run<Val> {
+        let Val::Bytes(mut b) = v else { return Ok(v) };
+        if matches!(self.layouts.kind(ty), TyKind::Slice { .. }) {
+            let at = self.layouts.member(ty, Member::Ptr);
+            if get_u64(&b, at) == 0 {
+                let buffer = self.empty_buffer()?;
+                put_u64(&mut b, at, buffer.0);
+            }
+        }
+        Ok(Val::Bytes(b))
     }
 
     /// The value of an operand and its type, if known; `expected` is the type of the destination if known (for
@@ -237,7 +262,7 @@ impl<'a> Machine<'a> {
         };
         let inner = *inner;
         Ok(match self.layouts.opt_repr(inner) {
-            OptRepr::Ptr | OptRepr::Fat => v,
+            OptRepr::Ptr | OptRepr::Fat => self.kept_some(inner, v)?,
             OptRepr::Tagged => {
                 let mut bytes = vec![0u8; self.layouts.size(opt) as usize];
                 bytes[self.layouts.member(opt, Member::Some) as usize] = 1;

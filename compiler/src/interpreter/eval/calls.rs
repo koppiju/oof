@@ -190,7 +190,7 @@ impl<'a> Machine<'a> {
     pub(crate) fn store_result(&mut self, destination: &Place, v: Val) -> Run<()> {
         let d = self.place(destination)?;
         match d.sized() {
-            Some(ty) if !self.layouts.is_zst(ty) => self.write(d.addr, ty, &v),
+            Some(ty) if !self.layouts.is_zst(ty) => self.write_to_place(destination, d.addr, ty, v),
             _ => Ok(()),
         }
     }

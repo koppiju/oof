@@ -1,0 +1,43 @@
+//@ run
+// `some(s)` of a slice without elements is `some`, also when the slice has no storage: the empty list, a view of a
+// growable array that never allocated. (`none` of `?[]T` is stored as a null pointer.)
+use std.io
+
+struct Holder([]u8 bytes, ?[]u8 maybe)
+struct Row([u32] cells)
+
+[]char show(?[]char text) => if some(_) = text { "some" } else { "none" }
+[]char show_u8(?[]u8 b) => if b == none { "none" } else { "some" }
+?[]u8 pass(?[]u8 b) => b
+?[]u8 first_half([]u8 b) => some(b[..b.len / 2])
+
+u8 main() {
+    [char] empty = ""
+    []char view = empty
+    io::println(f"empty growable: {show(some(view))}")
+    io::println(f"converted: {show(view)}")
+    io::println(f"empty list: {show_u8(some([]))}")
+    [u8] bytes = new [u8]
+    io::println(f"range: {show_u8(some(bytes[0..0]))} {show_u8(bytes[..])}")
+    h := Holder(bytes[..], bytes[..])
+    io::println(f"field: {show_u8(h.maybe)} {show_u8(some(h.bytes))} {show_u8(pass(h.maybe))}")
+    io::println(f"result: {show_u8(first_half(bytes))} {show_u8(first_half([1, 2]))}")
+    rows := [Row(new [u32]), Row(new [7u32])]
+    mut usize found = 0
+    for r in &rows {
+        ?[]u32 cells = r.cells[..]
+        if some(c) = cells { found += 1 + c.len }
+    }
+    io::println(f"rows: {found}")
+    ?(?[]u8) nested = some(some(bytes[..]))
+    io::println(f"nested: {nested != none} {if some(inner) = nested { inner != none } else { false }}")
+    kept := for r in &rows => if r.cells.len < 5 => r.cells[..]
+    io::println(f"collected: {kept.len}")
+    ?[]u8 nothing = none
+    io::println(f"none stays none: {show_u8(nothing)} {show_u8(pass(none))}")
+    [?[]u8] list = [some(bytes[..]), none, some([])]
+    mut usize somes = 0
+    for x in &list { if *x != none { somes += 1 } }
+    io::println(f"in an array: {somes}")
+    0
+}

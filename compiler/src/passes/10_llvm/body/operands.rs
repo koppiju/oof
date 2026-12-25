@@ -1,7 +1,7 @@
 //! Operands, constants and optional values.
 
 use super::{FnLl, PlaceTy, Root};
-use crate::datastructures::ir::mir::{Const, Operand};
+use crate::datastructures::ir::mir::{Const, Operand, Place};
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -98,6 +98,20 @@ impl Ll<'_, '_> {
                 f.b.memcpy(dst, src, size);
             }
         }
+    }
+
+    /// Stores `v` of type `ty` into the place `place` of the program, whose address is `at`.
+    pub(crate) fn write_to_place(&mut self, f: &mut FnLl, place: &Place, at: &Value, ty: TyId, v: &Op) {
+        self.write(f, at, ty, v);
+        if place.may_be_payload() {
+            self.payload_written(f, at, ty);
+        }
+    }
+
+    /// Stores `v` of type `ty` at `dst`, which may be the payload of an optional.
+    pub(crate) fn write_payload(&mut self, f: &mut FnLl, dst: &Value, ty: TyId, v: &Op) {
+        self.write(f, dst, ty, v);
+        self.payload_written(f, dst, ty);
     }
 
     /// Fresh stack storage for a value of type `ty`.
@@ -264,7 +278,7 @@ impl Ll<'_, '_> {
     pub(crate) fn store_some(&mut self, f: &mut FnLl, opt: TyId, dst: &Value, v: &Op) -> Gen<()> {
         let TyKind::Optional(inner) = self.cx.kind(opt).clone() else { return Err("`some` of a value that is not optional".into()) };
         match self.cx.opt_repr(inner) {
-            OptRepr::Ptr | OptRepr::Fat => self.write(f, dst, inner, v),
+            OptRepr::Ptr | OptRepr::Fat => self.write_payload(f, dst, inner, v),
             OptRepr::Tagged => {
                 self.store_member(f, dst, opt, "some", &Value::bool(true));
                 if self.repr(inner) != Repr::Zst {
@@ -274,6 +288,22 @@ impl Ll<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// After a value of type `ty` was stored at `dst`, which may be the payload of an optional: a slice that points
+    /// nowhere gets the address of the runtime's static empty buffer. A slice without elements may have a null pointer
+    /// (the empty list `[]`, a view of a growable array that never allocated, a slice from C), and a null pointer is
+    /// how `none` of `?[]T` is stored: without this, the optional would read as `none`. The buffer has no header and
+    /// the slice no elements, so nothing is counted against it or read or written through it.
+    pub(crate) fn payload_written(&mut self, f: &mut FnLl, dst: &Value, ty: TyId) {
+        if !matches!(self.cx.kind(ty), TyKind::Slice { .. }) {
+            return;
+        }
+        let p = self.load_member(f, dst, ty, "ptr", Scalar::Ptr);
+        let buffer = Value::ptr(self.module.data(EMPTY_BUFFER, false));
+        let missing = f.b.value(Scalar::I1, format!("icmp eq ptr {}, null", p.text));
+        let ptr = f.b.value(Scalar::Ptr, format!("select i1 {}, ptr {}, ptr {}", missing.text, buffer.text, p.text));
+        self.store_member(f, dst, ty, "ptr", &ptr);
     }
 
     /// Whether the optional value of type `opt` at `addr` holds `some` (an `i1`).

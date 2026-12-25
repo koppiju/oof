@@ -291,7 +291,7 @@ impl<'a> Machine<'a> {
         let at = self.link_target(lty, &lv);
         let old = self.read(target, at)?;
         self.store_result(dest, old)?;
-        self.write(at, target, &new)
+        self.write_payload(at, target, new)
     }
 
     /// `swap(&mut a, &mut b)`: exchanges the targets of the links.
@@ -305,7 +305,7 @@ impl<'a> Machine<'a> {
         let vb = self.operand(b, Some(aty))?;
         let (pa, pb) = (self.link_target(aty, &va), self.link_target(aty, &vb));
         let (x, y) = (self.read(target, pa)?, self.read(target, pb)?);
-        self.write(pa, target, &y)?;
-        self.write(pb, target, &x)
+        self.write_payload(pa, target, y)?;
+        self.write_payload(pb, target, x)
     }
 }

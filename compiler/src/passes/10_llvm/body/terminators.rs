@@ -175,18 +175,15 @@ impl Ll<'_, '_> {
             return Ok(());
         }
         let Some(dty) = d.sized() else { return Ok(()) };
-        match (returned, result) {
+        let result = match (returned, result) {
             (Some(v), _) => {
                 let to = self.repr(dty).scalar().unwrap_or(v.ty);
-                let v = convert(&mut f.b, &v, false, to);
-                f.b.store(&v, &d.addr);
+                Op::Scalar(convert(&mut f.b, &v, false, to))
             }
-            (None, Some(tmp)) => {
-                let size = self.layouts.layout(self.cx, dty).size;
-                f.b.memcpy(&d.addr, &tmp, size);
-            }
-            (None, None) => {}
-        }
+            (None, Some(tmp)) => Op::Address(tmp),
+            (None, None) => Op::Zst,
+        };
+        self.write_to_place(f, dest, &d.addr, dty, &result);
         Ok(())
     }
 

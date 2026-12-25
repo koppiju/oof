@@ -386,6 +386,13 @@ impl Place {
         Place { local: self.local, projection, global: self.global }
     }
 
+    /// Whether the place may be the storage of the payload of an optional: it is named as the payload, or it is the
+    /// target of a pointer, which can point to one (`if some(mut x) = &mut opt { f(&mut x) }`). A value stored there
+    /// must keep the optional `some`.
+    pub fn may_be_payload(&self) -> bool {
+        matches!(self.projection.last(), Some(Projection::Payload | Projection::Deref))
+    }
+
     /// The place extended by the projections `ps`.
     pub fn project_all(&self, ps: &[Projection]) -> Place {
         let mut projection = self.projection.clone();

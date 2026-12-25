@@ -44,6 +44,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   -(2^64 - 1); it computed the distance between the two bounds past the range it computes in, took the wrapped number
   for a fact, and everything followed from it, also "`r` is not 0". A distance or a sum of offsets that does not fit
   is no fact now.
+- An optional slice that holds an empty slice is `some`, also if the slice has no storage (`[]`, a view of a growable
+  array that never allocated). It read as `none`, both after `some(s)` and after a store into the payload (`o?! = s`,
+  through a binding or link to the payload, `swap`, `replace`, the result of a call or a join).
 - Copies of values that store links are counted whatever they are stored in. Some were not: a struct, tuple, enum or
   array with links in `some(..)`, also when it is converted to `?S` or returned by `swap_remove`; `[x; n]` of a temporary;
   and arrays of more than 64 elements or values nested more than eight levels deep. The linked object could then be destroyed

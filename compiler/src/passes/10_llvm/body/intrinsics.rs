@@ -92,7 +92,7 @@ impl Ll<'_, '_> {
     fn store_result(&mut self, f: &mut FnLl, dest: &Place, v: Op) -> Gen<()> {
         let d = self.place(f, dest)?;
         if let Some(ty) = d.sized() {
-            self.write(f, &d.addr, ty, &v);
+            self.write_to_place(f, dest, &d.addr, ty, &v);
         }
         Ok(())
     }
@@ -380,9 +380,9 @@ impl Ll<'_, '_> {
         let d = self.place(f, dest)?;
         if let Some(dty) = d.sized().filter(|t| !self.cx.is_zst(*t)) {
             let old = self.read(f, dty, &p);
-            self.write(f, &d.addr, dty, &old);
+            self.write_to_place(f, dest, &d.addr, dty, &old);
         }
-        self.write(f, &p, target, &new);
+        self.write_payload(f, &p, target, &new);
         Ok(())
     }
 
@@ -401,8 +401,8 @@ impl Ll<'_, '_> {
         let saved = self.spill_copy(f, target, old);
         let other = self.read(f, target, &pb);
         let other = self.spill_copy(f, target, other);
-        self.write(f, &pa, target, &other);
-        self.write(f, &pb, target, &saved);
+        self.write_payload(f, &pa, target, &other);
+        self.write_payload(f, &pb, target, &saved);
         Ok(())
     }
 
