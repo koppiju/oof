@@ -129,6 +129,12 @@ buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
   counts as uninitialized again, and the program must not read it before it is written. Moving out is how an
   initialized old value is destroyed: `old` destroys it at the end of its scope.
 
+Links stored through a raw pointer are counted like all others, and what is not destroyed keeps its counts: writing a
+value that holds links to `*p` counts them, and neither overwriting the value nor `heap::dealloc` gives the counts back.
+Move the value out first; otherwise the linked objects count as linked for good, and the lifetime check stops the
+program when it destroys one. A `@copy` value cannot be moved out, `old := *p` only copies it, so keep links in raw
+memory in a type that is moved.
+
 ```oof
 use std.io
 use sal.heap
