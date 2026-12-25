@@ -1,0 +1,15 @@
+//@ compile-fail: overwriting `h.back?!.kid` destroys the `A` it holds, but `h` may still link into it and is used afterwards
+// The overwritten place is reached through the link `h` and then through a link stored in its target, which leads
+// back to the object owning that target: the destroyed value is the object `h` points into.
+use std.io
+struct A(i64 v, ?&mut B back)
+struct B(?*mut A kid)
+u8 main() {
+    mut b := B(some(new A(41, none)))
+    b.kid?!.back = some(&mut b)
+    h := &mut *b.kid?!
+    h.back?!.kid = none
+    _g := new A(77, none)
+    io::println(f"{h.v}")
+    0
+}

@@ -1,0 +1,18 @@
+//@ compile-fail: overwriting `h.back?!.kid` destroys the `A` it holds, but `h` may still link into it and is used afterwards
+// As overwrite_through_stored_back_link.oof, with the overwrite inside a loop.
+use std.io
+struct A(i64 v, ?&mut B back)
+struct B(?*mut A kid)
+u8 main() {
+    mut b := B(some(new A(41, none)))
+    b.kid?!.back = some(&mut b)
+    h := &mut *b.kid?!
+    mut i64 i = 0
+    while i < 1 {
+        h.back?!.kid = none
+        i += 1
+    }
+    _g := new A(77, none)
+    io::println(f"{h.v}")
+    0
+}

@@ -808,10 +808,15 @@ impl<'r> LinkFlow<'r> {
         self.holder(p.local) && p.projection[..k].iter().all(|x| matches!(x, Projection::Payload))
     }
 
-    /// The holder a place is reached through, if it leaves its local through the link in it.
+    /// The holder a place is reached through, if it leaves its local through the link in it and goes on through
+    /// owners and growable arrays only: the place then lies in the root the link points into, or in one that root
+    /// owns. (A link stored on the way may lead anywhere, also back to storage that owns the root.)
     pub fn via_holder(&self, p: &Place) -> Option<Local> {
-        match self.rel.first_crossing(&self.body.locals, p) {
-            (k, Crossing::Link(_)) if p.global.is_none() && self.through_holder(p, k) => Some(p.local),
+        let crossings = self.rel.crossings(&self.body.locals, p);
+        match crossings.split_first() {
+            Some(((k, Crossing::Link(_)), rest)) if p.global.is_none() && self.through_holder(p, *k) => {
+                owned_only(rest).then_some(p.local)
+            }
             _ => None,
         }
     }

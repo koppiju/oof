@@ -1,0 +1,15 @@
+//@ compile-fail: overwriting `h.backs[..].kid` destroys the `A` it holds, but `h` may still link into it and is used afterwards
+// The object `h` points into stores a slice of the array that owns it: an element reached through that slice is no
+// part of the object.
+use std.io
+struct A(i64 v, []mut B backs)
+struct B(?*mut A kid)
+u8 main() {
+    mut [B; 1] bs = [B(none)]
+    bs[0].kid = some(new A(41, bs[..]))
+    h := &mut *bs[0].kid?!
+    h.backs[0].kid = none
+    _g := new A(77, bs[0..0])
+    io::println(f"{h.v}")
+    0
+}

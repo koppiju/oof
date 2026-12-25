@@ -289,9 +289,9 @@ impl LinkFlow<'_> {
     }
 
     /// The holder `h` if `previous` moved the value of the only member of a destruction group out of a place reached
-    /// through `h` (the old value of an overwritten place, `t = move (*h).f; destroy t`). The link in `h` points
-    /// into the root containing that place or into one that owns it, so not into storage the moved value owns
-    /// (ownership is acyclic): `h` cannot make the check of the value fail.
+    /// through `h` by owners only (the old value of an overwritten place, `t = move (*h).f; destroy t`). The link in
+    /// `h` points into the root containing that place or into one that owns it, so not into storage the moved value
+    /// owns (ownership is acyclic): `h` cannot make the check of the value fail.
     fn moved_out_through(&self, previous: &StatementKind, places: &[Place]) -> Option<Local> {
         let [member] = places else { return None };
         match previous {
@@ -304,8 +304,9 @@ impl LinkFlow<'_> {
         }
     }
 
-    /// The check of the element buffer of the growable array at `buffer`. The holder the array is reached through
-    /// points at the array's handle, which never lies in the array's own element buffer (ownership is acyclic).
+    /// The check of the element buffer of the growable array at `buffer`. The holder the array is reached through (by
+    /// owners only, [`LinkFlow::via_holder`]) points at the array's handle or at storage owning it, which never lies
+    /// in the array's own element buffer (ownership is acyclic).
     fn relocation_check(&self, s: &Pts, check: InstrId, buffer: &Place, point: &RegionPoint, ev: Sink) {
         let through = self.via_holder(buffer).map(|h| (h, point.at));
         self.region_check(s, check, self.place_reach(s, buffer), through, ev)

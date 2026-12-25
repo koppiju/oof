@@ -84,9 +84,7 @@ impl<'f, 'r> Derived<'f, 'r> {
     /// The holder a link to `place` is derived from: the place is reached through the link in it, and from there
     /// through owners and growable arrays only.
     fn base(&self, place: &Place) -> Option<Local> {
-        let h = self.flow.via_holder(place)?;
-        let crossings = self.flow.rel.crossings(&self.flow.body.locals, place);
-        super::link_flow::owned_only(&crossings[1..]).then_some(h)
+        self.flow.via_holder(place)
     }
 
     /// Whether the place is reached through an owner, a growable array or a link.

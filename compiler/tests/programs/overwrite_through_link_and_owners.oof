@@ -1,0 +1,16 @@
+//@ run
+//@ report: 1 check (1 bounds), 0 bookkeeping operations
+// Places reached through the link `h` and then through owners and growable arrays only lie below the target of `h`:
+// overwriting them and growing arrays there cannot destroy or move what `h` points to.
+use std.io
+struct A(i64 v, ?*mut A kid, [i64] xs)
+u8 main() {
+    b := new A(1, some(new A(2, some(new A(3, none, new [i64])), new [i64])), new [i64])
+    h := &mut *b.kid?!
+    h.kid = none
+    h.xs.push(4)
+    h.kid = some(new A(5, none, new [i64]))
+    h.kid?!.xs.push(6)
+    io::println(f"{h.v} {h.xs[0]} {h.kid?!.v}")
+    0
+}

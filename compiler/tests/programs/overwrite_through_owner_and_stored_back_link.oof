@@ -1,0 +1,14 @@
+//@ compile-fail: overwriting `h.next?!.back?!.kid` destroys the `A` it holds, but `h` may still link into it and is used afterwards
+// As overwrite_through_stored_back_link.oof, with the stored link found one owner below the target of `h`.
+use std.io
+struct A(i64 v, ?&mut B back, ?*mut A next)
+struct B(?*mut A kid)
+u8 main() {
+    mut b := B(some(new A(41, none, some(new A(42, none, none)))))
+    b.kid?!.next?!.back = some(&mut b)
+    h := &mut *b.kid?!
+    h.next?!.back?!.kid = none
+    _g := new A(77, none, none)
+    io::println(f"{h.v}")
+    0
+}

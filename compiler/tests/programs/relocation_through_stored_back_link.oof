@@ -1,0 +1,19 @@
+//@ panic: runtime check R0002 in main failed: the object is destroyed or relocated while links to it still exist
+// The growable array is reached through the link `h` and a link stored in the element `h` points to, which leads
+// back to the array's owner: `h` links into the very elements the `push` relocates.
+use std.io
+struct A(i64 v, ?&mut B back)
+struct B([A] items)
+u8 main() {
+    mut b := B(new [A])
+    b.items.push(A(41, none))
+    b.items[0].back = some(&mut b)
+    h := &mut b.items[0]
+    mut i64 i = 0
+    while i < 100 {
+        h.back?!.items.push(A(i, none))
+        i += 1
+    }
+    io::println(f"{h.v}")
+    0
+}
