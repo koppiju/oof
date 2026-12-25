@@ -1,268 +1,328 @@
 # Control flow
 
-## Conditions
+This page describes how a program decides and repeats: `if`, the three loops, and the ways to leave them. In oof these
+are expressions, so most of them can also give a value:
+
+```oof
+use std.io
+
+u8 main() {
+    n := 7
+    kind := if n % 2 == 0 { "even" } else { "odd" }       // `if` has a value
+    io::println(f"{n} is {kind}")
+
+    squares := for i in 1..=3 { i * i }            // a `for` loop can collect values
+    mut sum := 0
+    for s in squares { sum += s }
+    io::println(f"{sum}")
+    0
+}
+```
 
 ```text
+7 is odd
+14
+```
+
+## Conditions
+
+```ebnf
 if_expr   = "if" condition body { "else" "if" condition body } [ "else" ( body | expression ) ] ;
 body      = block | "=>" expression ;
 condition = expression
           | pattern "=" expression ;
 ```
 
-A condition is either an expression of type `u1` (no implicit conversion to `u1` exists) or a *pattern
-condition* `p = e`. Because an assignment has type `u0` and can never be a condition, an `=` at the top level of a
-condition always introduces a pattern condition.
+The condition of an `if` is an expression of type `u1`; numbers and links do not convert to it. The conditions are
+tested in order, and the block of the first one that is true runs. If none is, the `else` branch runs, if there is one.
+Each block is a scope of its own.
 
-The condition is evaluated; if it holds, the following block is executed, otherwise the next `else if` condition is
-tried, and finally the `else` branch, if any. Each block is its own scope.
-
-The branches after the conditions are always blocks. The last branch, after `else`, may also be an expression
-without braces (*since 0.0.9-preview*, D-2026-12-13d): `else return x`, `else break`, `else oof::Missing`,
-`else 0`. The expression extends as far as an expression does, `if c { 1 } else 2 + 3` takes `2 + 3`, and ends with
-the statement, at a line break or `;` (like the value after [`catch`](../errors.md#catch)). An `else` directly after
-the block of an `if` always belongs to the `if`, so `if c { a } else o else v` has the branch `o else v`.
+The last branch may be an expression without braces, which ends with the line: `else return 0`, `else break`,
+`else 0`.
 
 ```oof
-if n >= 0 { } else oof::Negative
-u32 v = if n < 100 { n as u32 } else return 0
-for x in xs {
-    if x % 2 == 0 { found = x } else continue
+@copy
+enum RangeErr(Negative)
+
+u32 small_or_zero(i32 n) !RangeErr {
+    if n >= 0 { } else oof::Negative
+    u32 v = if n < 100 { n as u32 } else return 0
+    v
 }
+```
+
+### Pattern conditions
+
+A condition can also ask whether a value matches a [pattern](match.md). It is written `pattern = value`, and the names
+in the pattern are variables of the block:
+
+```oof
+use std.io
+
+@copy
+enum Shape(Circle(f32 radius), Square(f32 side))
+
+u0 describe(?u32 id, Shape s) {
+    if some(n) = id { io::println(f"number {n}") } else { io::println("no number") }
+    if Shape::Circle(r) = s { io::println(f"a circle of radius {r}") }
+}
+
+u8 main() {
+    describe(some(3), Shape::Square(1.0))
+    describe(none, Shape::Circle(2.0))
+    0
+}
+```
+
+```text
+number 3
+no number
+a circle of radius 2
+```
+
+An assignment has no value in oof, so `=` in a condition always means a pattern.
+
+If the value is a call that can fail, the patterns `Ok(..)` and `Err(..)` match its
+[result](../types/results.md#matching-a-call). For any other pattern, the error must be handled first:
+
+```oof
+use std.io
+
+@copy
+enum ParseErr(NoDigit)
+
+u8 digit(char c) !ParseErr {
+    if c < '0' || c > '9' { oof::NoDigit }
+    c as u8 - '0' as u8
+}
+
+?u8 half(char c) !ParseErr {
+    d := digit(c)!
+    if d % 2 == 0 { d / 2 }
+}
+
+u32 show(char c) !ParseErr {
+    if Err(e) = digit(c) { io::println(f"not a digit: {e}") }
+    // `!` handles the error
+    if some(h) = half(c)! { io::println(f"half of it is {h}") }
+    1
+}
+
+u8 main() {
+    discard show('8') catch 0
+    discard show('x') catch 0
+    0
+}
+```
+
+```text
+half of it is 4
+not a digit: NoDigit
 ```
 
 ### Bodies with one expression
 
-*Since 0.0.22, preview* (D-2026-12-22c). Wherever a block follows — a branch of `if`, the body of a loop or of a
-[function](../items/functions.md#bodies-with-one-expression) — `=> e` may stand for the block `{ e }`. It is exactly
-that block (its own scope included); the compiler makes no other difference:
+Instead of a block with a single expression, `=> e` may be written. It means the same as `{ e }`, for the branches of
+`if`, the bodies of loops and of [functions](../items/functions.md#bodies-with-one-expression):
 
 ```oof
-u32 sign(i32 x) => if x > 0 => 1 else if x < 0 => 2 else => 0
-while i < n => i += 1
-for k in 0..4 => sum += k
-while j < 5 ensure j <= 5 => j += 1
-```
+use std.io
 
-The expression extends as far as an expression does and ends with the statement, at a line break or `;`, like the
-branch after `else`. Two rules settle what follows it:
+i32 sign(i32 x) => if x > 0 => 1 else if x < 0 => -1 else => 0
 
-- The branch after `else` is written `else => e`, which reads like the other branches; `else e` without the arrow
-  stays valid (see above), and both are the same. In the branch `if c => a` an `else` ends `a` and belongs to the
-  `if`, so it is never the operator `a else b` there (write `if c => (a else b)`); a dangling `else` belongs to the
-  innermost `if`: `if a => if b => x else => y else => z` is `if a { if b { x } else { y } } else { z }`. In the
-  bodies of loops and functions `else` is the operator as usual.
-- The `=>` after the condition ends it, so `if (a || b) => 1` has a parenthesized condition, not a lambda; a lambda
-  in the body is one (`if c => (x) => x + 1 else => f`). In a `match` arm, `x => if c => a else => b` is an arm whose
-  value is the `if`.
-
-A pattern condition holds if the value of `e` matches the refutable pattern `p`
-(see [Pattern matching](match.md)). The bindings of `p` are in scope only in the block that follows. `e` is a place
-task: it is inspected in place, and payloads are transferred only into the bindings, as for `match`.
-
-```oof
-if some(x) = cache.lookup(key) {
-    use_value(x)
-} else if n > 10 {
-    log("miss")
+u8 main() {
+    mut sum := 0
+    for k in 0..4 => sum += k
+    while sum < 10 => sum += 1
+    io::println(f"{sign(-5)} {sum}")
+    0
 }
-
-if Shape::Circle(r) = s { area = 3.14 * r * r }
 ```
 
-If `e` is a call of a [fallible function](../errors.md) and `p` is an `Ok(..)` or `Err(..)` pattern (bare or written
-`Result::Ok(..)`), the call is not handled but taken as its [`Result[T, E]` value](../types/results.md#matching-a-call),
-as if it were stored in a variable first. Any other pattern matches the value of the call, so the call must be
-handled (*since 0.0.9-preview*, D228):
-
-```oof
-if Err(e) = parse(text) { io::println(f"not a number: {e}") }
-if some(x) = lookup(key)! { use_value(x) }     // `?T lookup(..) !E`: the optional is matched after `!`
+```text
+-1 10
 ```
+
+The expression ends with the line or at a `;`. Two rules avoid misunderstandings:
+
+- In `if c => a`, a following `else` belongs to the `if`. To use the operator `else` of
+  [optionals](operators.md#else) there, write parentheses: `if c => (a else b)`. If several `if` are open, the `else`
+  belongs to the innermost.
+- The `=>` ends the condition. So `if (a || b) => 1` has a condition in parentheses and is not a
+  [lambda](lambdas.md).
 
 ### `if` as an expression
 
-An `if` with an `else` branch has a value: the value of the executed block. If the task expects a type `T`
-(declaration with explicit type, argument, return value), each non-diverging branch must be implicitly convertible
-to `T`. Otherwise the type of the `if` is that of the first non-diverging branch to which all other branches convert
-(see [Unifying branches](../types/conversions.md#unifying-branches)). The `if` is diverging if all branches are
-diverging.
+An `if` with `else` has the value of the branch that runs. All branches must have types that convert to one type:
+the expected one, if the context names it, and otherwise the type of the first branch that all others convert to (see
+[Unifying branches](../types/conversions.md#unifying-branches)). Branches that leave, such as `return 0`, do not count.
 
-An `if` without `else` whose block has type `u0` or is diverging has type `u0`. *Since 0.0.2*, an `if` without
-`else` whose block has a value of another type `T` has the [optional](../types/optionals.md) type `?T`: its value is
-`some` of the block's value if a condition holds, and `none` otherwise (in 0.0.1 this was an error). If the task
-expects `?T`, the block is converted to `T`.
+An `if` *without* `else` gives an [optional](../types/optionals.md): `some` of the block's value, or `none` if the
+condition is false. If its block has no value, neither has the `if`.
 
-```oof
-u32 max = if a > b { a } else b
-u32 v   = if c { 1 } else return 0
-?u32 w  = if c { 1 }                       // some(1) or none
-x := if n == 1 { 'a' } else if n == 2 { 'b' }   // ?char
-u32 y   = if c { 1 }           // error: mismatched types: expected `u32`, found `?u32`
+```oof,error
+u32 classify(u32 a, u32 b, u1 c) {
+    u32 larger = if a > b { a } else b
+    u32 v = if c { 1 } else return 0
+    ?u32 w = if c { 1 }                            // `some(1)` or `none`
+    u32 y = if c { 1 }                             // error: the value is optional
+    larger +| v +| (w else 0) +| y
+}
+```
+
+```text
+error: mismatched types: expected `u32`, found `?{integer}`
 ```
 
 ## Loops
 
-```text
+```ebnf
 loop_expr  = "loop" [ ensure_clause ] [ decreases_clause ] body ;
 while_expr = "while" condition [ ensure_clause ] [ decreases_clause ] body ;
 for_expr   = "for" [ "mut" | "&" [ "mut" ] ] [ type ] identifier "in" expression [ ensure_clause ] body ;
-body       = block | "=>" expression ;          // `=> e` is `{ e }`, since 0.0.22, preview
+body       = block | "=>" expression ;
 ```
 
-Loops have no labels (see [Keywords](../lexical/keywords.md#no-labels)).
+Each iteration runs the body in a new scope: the variables of the body are destroyed at the end of every iteration.
 
-*Since 0.2.5, preview* (D215): `ensure inv` between the head of a loop and its body declares a **loop invariant**,
-a [condition](../conditions.md#loop-invariants-and-ensure) the compiler proves when the loop starts and on every path
-into the next iteration, and then knows at the start of every iteration and after the loop:
+After the head, a loop may state two things that the compiler proves:
 
-```oof
-mut seen := 0u32
-for i in 0..n ensure seen <= i {           // `i`: the value of the iteration about to start
-    if i % 2 == 1 { continue }
-    seen += 1
-}
-```
-
-*Since 0.2.8, preview*: `decreases e` after the head of a `while` or `loop` (and its invariant) declares a
-[measure](../items/capabilities.md#measures-decreases): an unsigned integer that every iteration makes smaller, which
-proves that the loop ends (`while lo < hi decreases hi - lo { .. }`).
-
-The body of each loop is a block (also written [`=> e`](#bodies-with-one-expression)); each iteration executes it in a fresh scope, whose variables are destroyed at
-the end of the iteration.
+- `ensure c`: a [loop invariant](../conditions.md#loop-invariants-and-ensure), a condition that is true at the start of
+  every iteration.
+- `decreases e` (for `while` and `loop`): a [measure](../items/capabilities.md#measures-decreases), a number that gets
+  smaller in every iteration, which proves that the loop ends.
 
 ### `loop`
 
-`loop { body }` executes its body repeatedly until it is left by `break`, `return`, a thrown error or a panic.
-
-The value of a `loop` is the value of the `break` that ends it. All `break` expressions targeting the loop must
-have operands of the same type (`break` without an operand has the operand `u0`). A `loop` that is not the target
-of any `break` is diverging.
+`loop { .. }` repeats its body until it is left by `break`, `return`, an error or a panic. `break e` ends it with the
+value `e`:
 
 ```oof
-u32 first_even = loop {
-    u32 x = next()
-    if x % 2 == 0 { break x }
+use std.io
+
+u8 main() {
+    mut n := 100u32
+    first := loop {
+        if n % 7 == 0 { break n }
+        n += 1
+    }
+    io::println(f"{first}")
+    0
 }
 ```
+
+```text
+105
+```
+
+All `break`s of a loop must have values of the same type, or none. A `loop` without a `break` never ends normally.
 
 ### `while`
 
-`while c { body }` evaluates the condition before each iteration and executes the body if it holds; otherwise the
-loop ends. The condition may be a pattern condition, whose bindings are in scope in the body:
+`while c { .. }` tests the condition before every iteration and ends when it is false. The condition may be a
+[pattern condition](#pattern-conditions); then the loop runs as long as the pattern matches:
 
 ```oof
-while some(n) = stack.pop() {
-    process(n)
-}
+use std.io
 
-while Ok(t) = next_token(&mut ts) {            // reads tokens up to the first error
-    process(t)
+u8 main() {
+    mut [u32] stack = [1, 2, 3]
+    while some(n) = stack.pop() {       // `pop` gives `none` when the array is empty
+        io::println(f"{n}")
+    }
+    0
 }
 ```
 
-A `while` loop has type `u0`. `break` inside it must not have an operand.
+```text
+3
+2
+1
+```
+
+A `while` loop has no value.
 
 ### `for`
 
-`for x in e { body }` executes the body once for each element produced by the *iterand* `e`. `e` is evaluated
-once, before the first iteration. The loop variable `x` is a new variable in the scope of each iteration. Its
-*binder* says how it gets each element (*since 0.0.6*, D94):
-
-| Binder | The loop variable | Iterands |
-|---|---|---|
-| `for x`, `for mut x` | holds the element: a copy of a copy element; a move element is moved out of the consumed container | ranges, owning containers; slices and links with copy elements |
-| `for &x` | links to the element (`&T`) | arrays, growable arrays, slices, links to them |
-| `for &mut x` | links mutably to the element (`&mut T`); the container must be a mutable place (a slice `[]mut T`, a link `&mut`) | arrays, growable arrays, slices, links to them |
-
-`for mut x` makes the variable mutable (changing it does not change the container). *Since 0.0.9*, the variable may
-be a list of unpacking targets in parentheses when the elements are [tuples](../types/tuples.md): `for (k, v) in e`
-unpacks each element (`k, v := element`), `for &(k, v) in e` and `for &mut (k, v) in e` bind links to the elements
-of each element; the targets carry their own `mut`. `&` is a binder only if the
-name and `in` follow it (`for &x in a`); otherwise it starts the type of the variable: an optional type annotation
-`for T x in e` must equal the type of the variable, and an annotation with a link to the element type links like the
-binder, `for &mut Node n in nodes` is `for &mut n in nodes`. A `for` loop whose body has type `u0` (or is diverging)
-has type `u0`; a `for` loop whose body has a value collects the values (see [Collecting loops](#collecting-loops)).
-`break` inside a `for` loop must not have an operand.
-
-The iterand must be one of the following:
-
-| Iterand `e` | `for x in e` | `for &x in e` / `for &mut x in e` |
-|---|---|---|
-| `a..b`, `a..=b` | each value of the range (the integer type or `char` of the bounds), in increasing order | error |
-| a `Range[T]` value (*since 0.0.16*), `T` an integer type or `char` | each value from `r.lo` to `r.hi` (included if `r.inclusive`), in increasing order: the same counting loop | error |
-| *owning container*: array `[T; N]`, growable array `[T]`, or an owner `*[T; N]` / `*[T]` of one (value or place) | copy `T`: a copy of each element, a place stays usable; move `T`: *consuming*, each element is moved into `x` | links to each element |
-| slice `[]T`, `[]mut T`, or a link to an array or growable array (`&[T]`, `&mut [T; N]`, ..) | copy `T`: a copy of each element; move `T`: error (hint: `for &x in e`) | links to each element; `&mut` needs `[]mut T` / `&mut` |
-| `&a`, `&mut a` written as the iterand | links to each element (`&T`, `&mut T`): `for x in &a` is `for &x in a` | error: the iterand already links |
-| any other type: an iterator or a container implementing the [iterator traits](#iterators) | the values of the iterator: `c` consumed, `&c` / `&mut c` linked | as `for x in &c` / `for x in &mut c` |
-
-Elements of arrays and slices are visited in increasing index order. The bounds of a range and the length of a slice are determined once,
-when the iterand is evaluated; so is the length of a container whose elements are copied, and each access checks the
-current length (bounds check `B`, proven when the container does not change in the body).
-
-**Consuming loops.** Iterating with `for x` over an owning container of move elements *consumes* it: the container
-is moved into the loop (so it need not be `mut`, and a place is moved-out afterwards), each element is moved into
-`x`, and the container is destroyed after the loop. A consumed growable array is empty when it is destroyed, which
-the compiler knows statically (see [arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements)). If the loop is left early by
-`break`, `return` or a thrown or forwarded error, the loop variable is destroyed first and then the elements that
-have not been visited yet, in increasing index order. For a linear element type (see
-[Destructors](../ownership/lifecycle.md#destructors)), that is a compile error: the loop must reach every element,
-or the elements are taken one by one with `while some(x) = a.pop() { .. }`, which leaves the rest in `a`. As with
-every variable, the loop variable is destroyed at the end of its iteration unless it was moved away; where its type
-is linear, every path through the body must move or consume it.
-
-**Copying loops.** With copy elements, `for x in a` copies each element and leaves the container usable: iterating
-twice over `[u32] v` with `for x in v` is fine.
-
-**Linking loops.** Iterating with `for &x` or `for &mut x` (or over `&a` / `&mut a`) creates a link to each element
-that exists for its iteration. Like every link, it prevents the container from being destroyed or relocated in the
-meantime: growing a growable array inside a loop over it is rejected statically or panics at run time
-(see [Address stability](../hbc/address-stability.md)). It does not prevent accesses to the container through other
-names; each access through `x` is an ordinary access (see [Links and views](../hbc/links-views.md)).
+`for x in e { .. }` runs its body once for every element of `e`: the numbers of a [range](operators.md#ranges), the
+elements of an array or slice, the entries of a map.
 
 ```oof
-[u32; 4] a = [1, 2, 3, 4]
-for i in 0..a.len { total += a[i] }
-for x in a { total += x }             // copies; `a` stays usable
-for &x in a { total += *x }           // links
+use std.io
 
-mut [*Node] nodes = collect()
-for &mut n in nodes { n.value = 0 }   // also: for &mut *Node n in nodes, for n in &mut nodes
-workers := for i in 0..4 { thread::spawn { work(i) } }
-for w in workers { total += w->join() }   // consumes `workers`, which need not be `mut`
+struct Node(u32 value)
+
+u8 main() {
+    mut total := 0u32
+    for i in 0..4u32 { total += i }               // 0, 1, 2, 3
+    [u32; 3] numbers = [1, 2, 3]
+    for x in numbers { total += x }               // copies of the elements
+    for &x in numbers { total += *x }             // links to the elements
+
+    mut nodes := new [Node(1), Node(2)]
+    for &mut n in nodes { n.value = 10 }          // links that may write
+    for n in nodes { total += n.value }           // takes the nodes out of the array
+    io::println(f"{total}")
+    0
+}
+```
+
+```text
+38
+```
+
+What stands before the variable decides how it gets an element:
+
+| Written | The variable | Works for |
+|---|---|---|
+| `for x`, `for mut x` | is the element: a copy of it, or, for a move type, the element itself, taken out of the array | ranges, arrays; slices and links only with elements of a copy type |
+| `for &x` | is a link to the element | arrays, slices and links to them |
+| `for &mut x` | is a mutable link to the element | the same, if they may be changed |
+
+`for x in &a` means the same as `for &x in a`, and `for x in &mut a` the same as `for &mut x in a`. A type may stand
+before the name: `for u32 x in numbers`. Elements that are [tuples](../types/tuples.md) can be taken apart:
+`for (name, age) in people`.
+
+The expression after `in` is evaluated once, before the first iteration. A range includes its end only if it is
+written `a..=b`.
+
+**Loops that consume.** If the elements have a [move type](../types/index.md#copy-types-and-move-types), `for x in a`
+uses up the array: every element moves into the variable, and `a` cannot be used afterwards. If such a loop is left
+early, the remaining elements are destroyed. For elements of a [linear type](../ownership/lifecycle.md#destructors),
+leaving early is therefore an error; take the elements out with `while some(x) = a.pop() { .. }` instead.
+
+**Loops that link.** While a loop holds links to the elements, the array cannot be destroyed or grow. Growing it in
+the body is a compile error or a panic (see [Address stability](../hbc/address-stability.md)):
+
+```oof,error
+u8 main() {
+    mut [u32] a = [1, 2, 3]
+    for &x in a {
+        a.push(*x)         // error: `x` links into the array, which may have to move
+        discard *x
+    }
+    0
+}
 ```
 
 ### Iterators
 
-*Since 0.0.9-preview (D225).* A `for` loop over a value of any other type uses the iterator traits of the prelude,
-which a type of your own can implement:
+A `for` loop works for every type that implements one of four [traits](../items/traits.md). They are known in every
+module:
 
-```oof
-pub trait Iterator[T] { ?T mut.next() }                    // the next value, `none` at the end
-pub trait Iterable[T] { Iterator[T] .iter() }              // links to the elements: `for x in &c`
-pub trait IterableMut[T] { Iterator[T] mut.iter_mut() }    // mutable links: `for x in &mut c`
-pub trait IntoIterator[T] { Iterator[T] into_iter(Self c) } // consumes: `for x in c`
+```oof,item
+pub trait Iterator[T] { ?T mut.next() }          // the next value, `none` at the end
+pub trait Iterable[T] { Iterator[T] .iter() }               // for `for x in &c`
+pub trait IterableMut[T] { Iterator[T] mut.iter_mut() }     // for `for x in &mut c`
+// for `for x in c`, consumes `c`
+pub trait IntoIterator[T] { Iterator[T] into_iter(Self c) }
 ```
 
-They are [generic traits](../items/traits.md#generic-traits) whose argument `T` is the type of the loop variable;
-`Iterator[T] .iter()` returns some type implementing `Iterator[T]` that each impl chooses. After the built-in forms
-above (ranges, arrays, growable arrays, slices, which keep their direct code and their analyses), the iterand is
-resolved in this order:
-
-| Iterand | The loop | Loop variable |
-|---|---|---|
-| `&c`, or `c` with the binder `&x` | over `c.iter()` (`Iterable[T]`) | `T`, usually links |
-| `&mut c`, or `c` with the binder `&mut x`; `c` a mutable place | over `c.iter_mut()` (`IterableMut[T]`) | `T`, usually mutable links |
-| `&mut it` of an `Iterator[T]` | over `it` in place: the iterator stays usable after the loop | `T` |
-| a link `l` to a container | as `&*l` (`&mut *l` with the binder `&mut x`) | as above |
-| `it` of an `Iterator[T]` (value or place) | over `it`, which is moved into the loop | `T` |
-| `c` of an `IntoIterator[T]` | over `C::into_iter(c)`: `c` is consumed | `T`, owned |
-
-An owner `*C` is iterated like `C`. A container that implements `Iterable` but not `IntoIterator` cannot be
-consumed: `for x in c` is an error with the fix `for x in &c`. The loop keeps the iterator in a hidden variable
-and calls `next` until it returns `none`; leaving the loop early destroys the iterator (with the elements an owning
-iterator has not handed out). Unpacking and [collecting](#collecting-loops) work as for the built-in forms:
+An `Iterator` produces the values one after another. The loop calls `next` until it gets `none`:
 
 ```oof
+use std.io
+
 struct Countdown(u32 n)
 
 impl Iterator[u32] for Countdown {
@@ -273,129 +333,123 @@ impl Iterator[u32] for Countdown {
     }
 }
 
-for i in Countdown(3) { io::print(f"{i} ") }     // 3 2 1
-Map[[char], u32] ages = [("ada", 36), ("alan", 41)]
-for (name, age) in &ages { io::println(f"{name}: {age}") }   // (&[char], &u32)
-for (_, age) in &mut ages { *age += 1 }                       // (&[char], &mut u32)
-Set names = for (name, _) in &ages { name.copy() }           // collects into a `Set[[char]]`
+u8 main() {
+    for i in Countdown(3) { io::print(f"{i} ") }
+    io::println("")
+    0
+}
 ```
 
-The collections of [`std.collections`](../stdlib/index.md) implement the traits: a `Map[K, V]` yields its entries
-`(&K, &V)` / `(&K, &mut V)` / `(K, V)`, a `Set[T]` its elements `&T` / `T`, a `Deque[T]` its elements from front to
-back (`&T`, `&mut T`, `T`) and a `Heap[T]` its elements by link in no particular order, or consumed, largest first.
+```text
+3 2 1 
+```
 
-**Iterators and memory safety.** An iterator over links into a container holds a link to the container (`MapIter`
-holds `&Map[K, V]`), and the values it returns link into the container's storage. For hybrid borrow checking these
-are ordinary links: a loop that only reads needs no runtime check, and a body that changes the container (an
-`insert` that may relocate the entries, a `clear`) while a link from the iterator is still used gets the same
-relocation or lifetime check as an index loop that keeps a link from `get` (reported, and an error in
-[static mode](../hbc/static-mode.md)), or a compile error where the check would always fail.
+The other three traits belong to containers, which create an iterator for the loop:
+
+| Loop | Uses | The variable is usually |
+|---|---|---|
+| `for x in &c`, `for &x in c` | `c.iter()` | a link to an element |
+| `for x in &mut c`, `for &mut x in c` | `c.iter_mut()` | a mutable link to an element |
+| `for x in c` | `into_iter(c)`; `c` is used up | an element |
+| `for x in it` for an iterator `it` | `it`, which is used up | what `next` gives |
+| `for x in &mut it` for an iterator `it` | `it`, which can be used further after the loop | what `next` gives |
+
+The collections of [`std.collections`](../../../stdlib-reference/book/collections.html) implement them:
+
+```oof
+use std.io
+use std.collections::{ Map }
+
+u8 main() {
+    mut Map[[char], u32] ages = [("ada", 36), ("alan", 41)]
+    for (_, age) in &mut ages { *age += 1 }
+    for (name, age) in &ages { io::println(f"{name}: {age}") }
+    0
+}
+```
+
+```text
+ada: 37
+alan: 42
+```
+
+The links that such an iterator gives out are ordinary links. If the body changes the container while they are in use,
+the usual rules apply (see [Lifetime protection](../hbc/lifetime.md)).
 
 ### Collecting loops
 
-*Since 0.0.2.* A `for` loop whose body has a value of a type `T` other than `u0` (and is not diverging) is an
-expression: it evaluates to the collection of the values of its iterations, in iteration order. (In 0.0.1 such a
-body was an error, so no loop changed its meaning.) `while` and `loop` never collect; a `loop` has the value of its
-`break`. All binders collect alike: `for &p in people { p.name }` links, `for w in workers { w->join() }`
-consumes (*since 0.0.6*).
+If the body of a `for` loop has a value, the loop collects these values:
 
 ```oof
-squares := for i in 0..5 { i * i }                 // [i32; 5]: [0, 1, 4, 9, 16]
-evens   := for i in 0..10 { if i % 2 == 0 { i } }  // [i32]: [0, 2, 4, 6, 8]
-names   := for &p in people { p.name }             // [[]char] for a growable array `people`
+use std.io
+
+u8 main() {
+    squares := for i in 0..5 { i * i }                     // [i32; 5]
+    // [i32]: only the values that exist
+    evens := for i in 0..10 { if i % 2 == 0 { i } }
+    io::println(f"{squares.len} {squares[4]}, {evens.len} {evens[4]}")
+    0
+}
 ```
 
-**Array or growable array.** The loop yields an array `[T; N]` if it runs a number of times `N > 0` that is known at
-compile time and it cannot skip an element; otherwise it yields a growable array `[T]`. The number of iterations is
-known if the iterand is a range whose bounds are integer [constant expressions](../items/globals.md#constant-expressions) (literals,
-constant globals and operators on them; a bound that names a local variable is never constant), or an array
-`[U; N]` (by value or by link). A loop can skip elements if it is the target of a `continue` or `break`, or if its
-values are filtered (below).
+```text
+5 16, 5 8
+```
 
-If the task expects a type (a declaration with explicit type, an argument, a return value), the expected type
-decides: `[T]` makes the loop collect into a growable array even if the count is known; `[T; N]` requires a known
-count equal to `N` (a compile error otherwise). The values are converted to the expected element type.
+**Leaving out elements.** An `if` without `else` gives an optional. The loop then keeps only the values that exist.
+`continue` leaves out an element as well, and `break` ends the collection with the elements so far. If the context
+expects optional elements, the `none`s are kept.
+
+**Array or growable array.** The loop gives an array `[T; N]` if the compiler knows how often it runs, no element can be
+left out, and the values are plain data: numbers, or copy types without links. In all other cases it gives a growable
+array `[T]`. The number of iterations is known for a range between constants and for an array `[U; N]`.
+
+If the context names a type, that type counts:
+
+```oof,error
+u8 main() {
+    [u32] a = for i in 0..3 { i }    // a growable array, although the count is known
+    [?u32] b = for i in 0..4 { if i != 2 { i } }   // some(0), some(1), none, some(3)
+    [u32; 4] c = for i in 0..3 { i }           // error: this loop runs 3 times
+    (a.len + b.len + c.len) as u8
+}
+```
+
+**Other collections.** The loop can fill any collection that can be created from an array (by an
+[implicit constructor](../types/conversions.md#implicit-constructors)). The types of the elements can be left out:
 
 ```oof
-[u32] v = for i in 0..3 { i }              // growable array, although the count is known
-[u32; 4] a = for i in 0..3 { i }           // error: this loop runs 3 times
-[u32; 3] b = for i in 0..n { i }           // error: the count is not known at compile time
+use std.io
+use std.collections::{ Map, Set }
+
+u8 main() {
+    Map names = for i in 0..10usize { (i, f"#{i}") }       // Map[usize, [char]]
+    Set doubles = for i in 0..4 { if i > 1 { i * 2 } }     // Set[i32]
+    io::println(f"{names.len()} {doubles.len()}")
+    0
+}
 ```
 
-**Array elements.** A loop collects into an array only *plain copy* values: copy types that hold no links or slices
-(numbers, `u1`, `char`, structs and enums of such values, arrays of them). The array is built in place, without
-any runtime check. Values of move types (structs and enums without `@copy`, owners, growable arrays) and values holding links are collected
-into a growable array; expecting an array of them is a compile error. Collecting into a growable array moves each
-value into it, like [`push`](../types/arrays.md#growable-arrays).
-
-**Filtering.** If the body has an optional type `?T` and the expected element type (if any) is not optional, the
-loop stores only the payloads of the `some` values and yields a growable array `[T]`. An `if` without `else` (type
-`?T`) therefore keeps the values for which its condition holds. If optional elements are expected, the `none`s are
-kept as elements:
-
-```oof
-[?u32] marks = for i in 0..4 { if i != 2 { i } }   // [some(0), some(1), none, some(3)]
+```text
+10 2
 ```
 
-**`continue` and `break`.** `continue` skips the element of the current iteration; `break` ends the loop and the
-collection with the elements collected so far. `break` with an operand is not allowed in a `for` loop. If the loop
-is left by `return` or a thrown error, the elements collected so far are destroyed.
+**Nested loops** give nested arrays: `for i in 0..3 { for j in 0..2 { i * j } }` has the type `[[i32; 2]; 3]`.
 
-**Into other collections.** Where a type with an [implicit constructor](../types/conversions.md#implicit-constructors)
-taking a growable array `[E]` is expected, the loop collects into that `[E]` and is passed to the constructor:
-`Set[u32] s = for x in xs { x * x }`, `Map[usize, [char]] m = for i in 0..10 { (i, f"{i}") }` (*since 0.0.14*).
-A local declaration may leave out the type arguments (`Set s = for ..`, `Map m = for ..`); they are then taken from
-the type of the collected values (the payload type for a filtering body), matched against `E`: f-strings and text
-literals are taken as owned text `[char]`, an untyped number gets its type by the usual defaulting (`i32`), and a
-text literal inside an element (`(i, "x")`) needs the type arguments, since only they turn it into owned text:
-
-```oof
-Map m = for i in 0..10usize { (i, f"#{i}") }   // Map[usize, [char]]
-Set s = for x in xs { if x > 1 { x * 2 } }     // Set[u32] for `[u32] xs`
-Set d = for i in 0..4 { i }                    // Set[i32]
-Map[usize, [char]] t = for i in 0..3usize { (i, "x") }
-```
-
-Values that do not have the form of `E` (`Map m = for i in xs { i }`) or a body without a value are an error naming
-the element type and the constructor.
-
-Nested collecting loops build nested collections: `for i in 0..3 { for j in 0..2 { i * j } }` has type
-`[[i32; 2]; 3]`. They are never flattened: an inner loop is a value like any other, so `for i in 0..3 => for j in
-0..i => j` is `[[], [0], [0, 1]]` of type `[[i32]]` (the inner counts are not known, so both levels are growable
-arrays); a flat result is collected by pushing into one growable array. A collecting loop whose value is not used
-is an error (an unused value); end the body with a statement of type `u0` to use the loop as a statement.
-
-**With `=>` bodies** (*since 0.0.22, preview*, D-2026-12-22c). The [one-expression body](#bodies-with-one-expression)
-`=> e` collects like `{ e }`, and the branch `if c => v` without `else` filters as above:
-
-```oof
-ls := for i in 0..10 => if i % 2 == 0 => i     // [i32]: [0, 2, 4, 6, 8]
-sq := for i in 0..5 => i * i                   // [i32; 5]
-```
-
-A loop that initializes a variable but has no value is an error at the loop that labels its body: *this `for` loop
-has no value for `x`* (a `for` whose body has type `u0` or always leaves the iteration collects nothing), *this
-`while` loop has no value* (only `for` collects) and *this `loop` has no value* (it has the value of a `break e`).
+A collected value must be used. If a loop should only do something, end its body with a statement that has no value.
+`while` loops never collect.
 
 ## `break` and `continue`
 
-```text
+```ebnf
 break    = "break" [ expression ] ;
 continue = "continue" ;
 ```
 
-- `break` ends the innermost enclosing loop. An operand is allowed only if the
-  target is a `loop`; it becomes the value of the loop. In a [collecting](#collecting-loops) `for` loop, `break`
-  ends the collection.
-- `continue` ends the current iteration of the innermost enclosing loop and continues with the next iteration (for
-  `while`: by evaluating the condition again). In a collecting `for` loop, the iteration contributes no element.
-- Both are diverging expressions. Using them outside a loop or across a lambda boundary is a compile error.
-- Leaving scopes by `break` or `continue` destroys the live variables of all scopes that are left, innermost first.
-- A `continue` starts the next iteration, so it must establish the loop's invariant, if the loop has one; after a
-  `break`, only what holds at the `break` is known, not the invariant.
+`break` ends the innermost loop; `break e` is possible only in a `loop`. `continue` goes on with the next iteration.
+Both destroy the variables of the scopes that they leave.
 
-`break` and `continue` always apply to the innermost loop; to leave nested loops at once, put them into a function
-and use `return`:
+oof has no names for loops. To leave several loops at once, put them into a function and use `return`:
 
 ```oof
 ?usize row_of([][u32; 4] grid, u32 target) {
@@ -410,65 +464,59 @@ and use `return`:
 
 ## `return`
 
-```text
+```ebnf
 return = "return" [ expression ] ;
 ```
 
-`return e` evaluates `e`, transfers its value to the caller and ends the function. `e` must have the function's
-return type or be implicitly convertible to it. `return` without operand is allowed only in functions returning
-`u0`. All live local variables of the function are destroyed after `e` has been evaluated, in reverse declaration
-order from the innermost scope outwards. `return` is diverging.
+`return e` ends the function with the value `e`, which must convert to the function's return type. `return` alone is
+for functions that return `u0`. The local variables are destroyed after `e` has been evaluated, in the reverse order
+of their declaration.
 
-A function body whose final expression is `e` returns `e` without an explicit `return`
-(see [Blocks](blocks.md#blocks)).
+A `return` at the end of a function is not needed: the last expression of the body is its value (see
+[Blocks](blocks.md#blocks)).
 
 ## `unreachable`
 
-*Since 0.0.12, preview.*
-
-```text
+```ebnf
 unreachable = "unreachable" [ "(" string-literal ")" ] ;
 ```
 
-`unreachable` states that a point of the program is never reached. It has the type `never`, so it fits wherever a
-diverging expression does: as a match arm, as an `else` branch, as the tail of a block of any type.
+Sometimes you know that a place in the program is never reached, but the language demands code there. `unreachable`
+says so, and the compiler tries to prove it:
 
-```oof
-i32 op_of(char c) {
+```oof,static
+i32 step_of(char c) {
     if c == '+' || c == '-' {
-        return match c { '+' => 1, '-' => 2, _ => unreachable("only + and - can occur here") }
+        return match c { '+' => 1, '-' => -1, _ => unreachable("only + and -") }
     }
     0
 }
 ```
 
-The compiler tries to **prove** the claim with the analysis that removes overflow checks: the intervals of the integer,
-character and boolean variables of the function, refined by every `if`, `match` and `while` on them, and a search of
-the paths into the point that keeps what the tests on each path say (above, the `_` arm needs a `c` that is `'+'` or
-`'-'` and neither of them). A proven `unreachable` generates no code and is not reported. Examples the compiler
-proves: `if x < 10 { if x >= 10 { unreachable } }`, the arm `_` of `match x { 0..5 => .., _ => unreachable }` after
-`if x >= 5 { return .. }`, and the `else` of `if x == 0` after returns for `x > 0` and `x < 0`. It compares variables
-with constants; facts about fields, array elements, the results of calls and relations between two variables are not
-used.
+`unreachable` fits wherever a value of any type is expected. The reason is optional and must be a literal text.
 
-Otherwise the `unreachable` is a **runtime check** with the code `N` ([Runtime checks](../hbc/runtime-checks.md)): if
-the point is reached, the program panics with `reached unreachable code: <reason>` and the location. Like every check
-it is listed in the instrumentation report and shown by the language server with the advice how to make it provable,
-it is a panic site for [`@nopanic`](../items/capabilities.md), and [strict and static mode](../hbc/static-mode.md)
-reject it. To make the claim provable, test the variable earlier with an `if` or a `match` on constants in the same
-function, narrow its type (an enum with only the possible cases, an optional instead of a sentinel value), or
-restructure the code so that the impossible case has no branch.
+- **If the compiler can prove it**, there is no code and no check. It uses what the tests before say about integer,
+  `char` and `u1` variables when they are compared with constants. It does not use fields, elements of arrays or
+  relations between two variables.
+- **Otherwise it is a runtime check** (`N` in the [instrumentation report](../hbc/report.md)): if the program gets
+  there, it panics with `reached unreachable code: <reason>`. [Static mode](../hbc/static-mode.md) and
+  [`@nopanic`](../items/capabilities.md) reject it. To help the compiler, test the variable earlier in the function,
+  or choose a type that has only the possible values.
+- **If it is certainly reached** whenever the function runs, it is a compile error.
 
-An `unreachable` that the compiler shows to be reached whenever its function runs (the code before it can take only
-the path to it) is a compile error. If a call lies on that path it is a warning instead: the callee may not return
-(`process::exit`). A function that never returns should declare the return type `never`; then the code after its
-calls is known not to run. Code after an `unreachable` gets the warning about unreachable code.
+```oof,panic
+u8 half(u8 n) {
+    // checked: the caller could pass an odd number
+    if n % 2 == 1 { unreachable("n is even") }
+    n / 2
+}
 
-The reason is a string literal, not an f-string: the report and the editor show it without running the program, and
-a proven `unreachable` keeps no code to compute it. For a panic whose message is computed, or for a point that *can*
-be reached (code that is not written yet), panic explicitly with `oof "..."!!` ([Errors](../errors.md)):
-`unreachable` is the provable assertion, `oof "..."!!` the general panic.
+u8 main() { half(3) }
+```
 
-`unreachable` is a keyword. The optimizer hint `cix.hint::unreachable()` is a different thing: an unsafe function
-whose call the compiler trusts never to be reached, without a check (reaching it is undefined behaviour). It is always
-called through its module (`hint::unreachable()`), which keeps the two apart.
+```text
+panic: runtime check N0001 in half failed: reached unreachable code: n is even
+```
+
+For a place that *can* be reached, panic with a message instead: `oof "not done yet"!!` (see
+[Aborting on errors](../errors.md#aborting-on-errors)). A function that never returns has the return type `never`.
