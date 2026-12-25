@@ -1,0 +1,160 @@
+//@ run
+// The `lru` benchmark of the research repository (benchmarks/lru.oof) with small sizes, so that the claims the
+// analysis proves on the benchmark's code are tested with `--assert-proofs` (with the full sizes that takes minutes).
+// lru: an LRU cache without an arena. Entries are owned by hash buckets (a buffer of buffers of owners,
+// `[[*mut Entry]]`) and threaded on a recency list made only of links (`newer` / `older`, plus `newest` /
+// `oldest` in the cache). Eviction unlinks the oldest entry from the recency list, then destroys it by
+// swap-removing it from its bucket.
+// Exercises: L checks when an evicted entry is destroyed (its links must have been cleared: a classic dynamic
+// lifetime check that no simple static analysis can discharge), l bookkeeping for every recency-list update,
+// R checks on bucket pushes / pops (relocation of buffers of owners), O checks when owners are moved into
+// bucket slots, B checks on bucket / slot indices, I checks (and i bookkeeping) for the payload field that is
+// moved out through a link and replaced on update.
+use std.io
+
+i64 CAPACITY = 12      // size parameter: cache capacity
+i64 BUCKETS = 4
+i64 KEYS = 40
+i64 HOT = 10
+i64 OPS = 2000
+i64 MOD = 1000000007
+
+// the payload is a separate heap object; updating an entry replaces it by moving the old payload out of the
+// entry *through a link* (take-and-replace), so later reads of `val` through links need an I check
+@copy
+struct Value(
+    i64 v,
+    i64 updates,
+)
+
+struct Entry(
+    i64 key,
+    *mut Value val,
+    ?&mut Entry newer,
+    ?&mut Entry older,
+)
+
+struct Cache(
+    [[*mut Entry]] buckets,
+    ?&mut Entry newest,
+    ?&mut Entry oldest,
+    i64 size,
+    i64 capacity,
+)
+
+@copy
+struct Rng(u64 state)
+
+impl Rng {
+    u64 mut.next() {
+        this.state = (this.state * 1103515245 + 12345) % 2147483648
+        this.state >> 4
+    }
+}
+
+impl Cache {
+    Cache create(i64 capacity, i64 nbuckets) {
+        mut b := new [[*mut Entry]]
+        for _ in 0..nbuckets { b.push(new [*mut Entry]) }
+        Cache(b, none, none, 0, capacity)
+    }
+
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key {
+                return some(&mut *this.buckets[b][i])
+            }
+        }
+        none
+    }
+
+    // unlinks e from the recency list
+    u0 mut.unlink(&mut Entry e) {
+        if some(o) = e.older { o.newer = e.newer } else { this.oldest = e.newer }
+        if some(n) = e.newer { n.older = e.older } else { this.newest = e.older }
+        e.newer = none
+        e.older = none
+    }
+
+    // links e in as the newest entry
+    u0 mut.link_front(&mut Entry e) {
+        e.older = this.newest
+        e.newer = none
+        if some(n) = this.newest { n.newer = some(e) } else { this.oldest = some(e) }
+        this.newest = some(e)
+    }
+
+    u0 mut.evict() {
+        mut i64 key = 0
+        {
+            &mut Entry e = this.oldest?!
+            key = e.key
+            this.unlink(e)
+        }
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len {
+            this.buckets[b][i] = last          // destroys the evicted entry
+        }                                      // else: `last` is the evicted entry, destroyed here
+        this.size -= 1
+    }
+
+    ?i64 mut.get(i64 key) {
+        if some(e) = this.find(key) {
+            this.unlink(e)
+            this.link_front(e)
+            return some(e.val.v)
+        }
+        none
+    }
+
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.find(key) {
+            old := replace(&mut e.val, new Value(value, 0))   // exchanged through the link `e`
+            e.val.updates = old.updates + 1
+            this.unlink(e)
+            this.link_front(e)
+            return
+        }
+        if this.size == this.capacity { this.evict() }
+        entry := new Entry(key, new Value(value, 0), none, none)
+        this.link_front(&mut *entry)
+        b := this.bucket_of(key)
+        this.buckets[b].push(entry)
+        this.size += 1
+    }
+}
+
+u8 main() {
+    mut rng := Rng(4242)
+    mut cache := Cache::create(CAPACITY, BUCKETS)
+    mut i64 hits = 0
+    mut i64 misses = 0
+    mut i64 sum = 0
+    for op in 0..OPS {
+        r := rng.next() % 1000
+        key := if r < 800 { (rng.next() % HOT as u64) as i64 } else { (rng.next() % KEYS as u64) as i64 }
+        if some(v) = cache.get(key) {
+            hits += 1
+            sum = (sum + v) % MOD
+        } else {
+            misses += 1
+            cache.put(key, (key * 7 + op % 13) % MOD)
+        }
+        if op % 5 == 0 { cache.put(key, (key * 11 + op % 17) % MOD) }   // update (key is cached now)
+    }
+    // walk the recency list from newest to oldest
+    mut i64 h = 0
+    mut ?&Entry cur = cache.newest
+    while some(e) = cur {
+        h = (h * 31 + e.key + e.val.updates) % MOD
+        cur = e.older
+    }
+    io::println(f"lru {hits} {misses} {sum} {cache.size} {h}")
+    0
+}

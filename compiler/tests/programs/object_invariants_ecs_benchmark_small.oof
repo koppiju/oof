@@ -1,0 +1,135 @@
+//@ run
+// The `ecs` benchmark of the research repository (benchmarks/ecs.oof) with small sizes, so that the claims the
+// analysis proves on the benchmark's code are tested with `--assert-proofs` (with the full sizes that takes minutes).
+// ecs: a small entity-component system. Entities own optional components (`?*mut Physics`, `?*mut Health`); systems
+// keep query caches that are buffers of links to components (`[&mut Physics]`, `[&mut Health]`), and
+// components remember their slot in the cache for O(1) swap-removal. A health component links to the physics
+// component of the same entity (cross-component stored link). Every tick: movement system, damage system,
+// despawn of dead entities (unregister from the caches, then swap-remove and destroy), spawn of new ones.
+// Exercises: L checks when despawned entities (and their components) are destroyed while caches may still
+// link to them; l bookkeeping for cache entries and the body link; R checks on cache / entity buffer pushes
+// and pops; O checks when components are installed; B checks on slots and entity indices.
+use std.io
+
+i64 INITIAL = 12        // size parameter: initial entities
+i64 TICKS = 80
+i64 SPAWN = 3             // entities spawned per tick
+i64 W = 30
+i64 MOD = 1000000007
+
+@copy
+struct Physics(i64 x, i64 y, i64 vx, i64 vy, usize slot)
+@copy
+struct Health(i64 hp, i64 regen, usize slot, ?&Physics body)
+struct Entity(i64 id, ?*mut Physics phys, ?*mut Health health)
+
+@copy
+struct Rng(u64 state)
+
+impl Rng {
+    u64 mut.next() {
+        this.state = (this.state * 1103515245 + 12345) % 2147483648
+        this.state >> 4
+    }
+}
+
+u0 spawn(&mut [*mut Entity] ents, &mut [&mut Physics] movers, &mut [&mut Health] living, &mut Rng rng, i64 id) {
+    e := new Entity(id, none, none)
+    p := new Physics((rng.next() % W as u64) as i64, (rng.next() % W as u64) as i64,
+                         (rng.next() % 21) as i64 - 10, (rng.next() % 21) as i64 - 10, movers.len)
+    h := new Health(50 + (rng.next() % 100) as i64, (rng.next() % 3) as i64, living.len, none)
+    h.body = some(&*p)
+    movers.push(&mut *p)
+    living.push(&mut *h)
+    e.phys = some(p)
+    e.health = some(h)
+    ents.push(e)
+}
+
+u0 move_system(&mut [&mut Physics] movers) {
+    for k in 0..movers.len {
+        p := movers[k]
+        p.x += p.vx
+        p.y += p.vy
+        if p.x < 0 || p.x >= W { p.vx = -p.vx; p.x += 2 * p.vx }
+        if p.y < 0 || p.y >= W { p.vy = -p.vy; p.y += 2 * p.vy }
+    }
+}
+
+u0 damage_system(&mut [&mut Health] living, i64 tick) {
+    for k in 0..living.len {
+        h := living[k]
+        mut i64 dmg = 1
+        if some(b) = &h.body {
+            if b.x < W / 4 { dmg = 3 }
+            if (b.y + tick) % 7 == 0 { dmg += 2 }
+        }
+        h.hp = h.hp - dmg + h.regen
+    }
+}
+
+// removes the components of entity `i` from the system caches
+u0 unregister(&mut [*mut Entity] ents, &mut [&mut Physics] movers, &mut [&mut Health] living, usize i) {
+    &mut Entity e = &mut *ents[i]
+    if some(p) = &e.phys {
+        slot := p.slot
+        last := movers.pop()?!
+        if slot < movers.len {
+            movers[slot] = last
+            last.slot = slot
+        }
+    }
+    if some(h) = &mut e.health {
+        slot := h.slot
+        h.body = none
+        last := living.pop()?!
+        if slot < living.len {
+            living[slot] = last
+            last.slot = slot
+        }
+    }
+}
+
+u1 is_dead(&Entity e) {
+    if some(h) = &e.health { h.hp <= 0 } else { true }
+}
+
+u8 main() {
+    mut rng := Rng(31337)
+    mut ents := new [*mut Entity]
+    mut movers := new [&mut Physics]
+    mut living := new [&mut Health]
+    mut i64 next_id = 0
+    for _ in 0..INITIAL {
+        spawn(&mut ents, &mut movers, &mut living, &mut rng, next_id)
+        next_id += 1
+    }
+    mut i64 died = 0
+    mut i64 check = 0
+    for tick in 0..TICKS {
+        move_system(&mut movers)
+        damage_system(&mut living, tick)
+        mut i := 0usize
+        while i < ents.len {
+            if is_dead(&*ents[i]) {
+                check = (check * 13 + ents[i].id) % MOD
+                unregister(&mut ents, &mut movers, &mut living, i)
+                last := ents.pop()?!
+                if i < ents.len { ents[i] = last }     // destroys the dead entity
+                died += 1
+            } else {
+                i += 1
+            }
+        }
+        for _ in 0..SPAWN {
+            spawn(&mut ents, &mut movers, &mut living, &mut rng, next_id)
+            next_id += 1
+        }
+    }
+    mut i64 pos = 0
+    for k in 0..movers.len {
+        pos = (pos * 7 + movers[k].x * 3 + movers[k].y) % MOD
+    }
+    io::println(f"ecs {ents.len} {died} {check} {pos}")
+    0
+}
