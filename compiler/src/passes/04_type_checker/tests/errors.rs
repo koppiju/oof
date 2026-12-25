@@ -265,7 +265,7 @@ fn function_pointers_with_error_sets() {
     );
     err(
         &with_sets("u32 plain(u32 a, u32 b) { a }\nu8 main() { fn u32 (u32, u32) !MathErr op = plain\n 0 }"),
-        "cannot be used as a fallible function pointer yet",
+        "pass a lambda that calls the function: `(x1, x2) => plain(x1, x2)`",
     );
 }
 

@@ -1,0 +1,10 @@
+//@ compile-fail: pass a lambda that calls the function: `x => next(x)`
+// A function without an error clause is no fallible function; the error shows the lambda that is one
+// (docs/language-reference/src/errors.md, "Fallible function types").
+enum ParseErr(Empty)
+
+u32 next(u32 x) { x + 1 }
+
+u32 apply(fn u32 (u32) !ParseErr f, u32 x) { f(x) catch 0 }
+
+u8 main() { apply(next, 1) as u8 }

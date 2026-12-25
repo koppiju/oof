@@ -877,8 +877,19 @@ u8 main() {
 }
 ```
 
-A function without an error clause does not convert to a fallible function type; wrap it in a function or lambda that
-has one.
+A function without an error clause does not convert to a fallible function type. Pass a lambda that calls it:
+
+```oof
+enum ParseErr(Empty)
+
+u32 next(u32 x) { x + 1 }
+
+u32 apply(fn u32 (u32) !ParseErr f, u32 x) { f(x) catch 0 }
+
+u8 main() {
+    apply(x => next(x), 4) as u8 - 5        // `apply(next, 4)` is an error
+}
+```
 
 ## Errors and traits
 

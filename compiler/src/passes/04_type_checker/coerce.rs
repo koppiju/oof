@@ -512,7 +512,7 @@ impl<'p> Checker<'p> {
 
     /// Whether a pointer to a function of type `f` converts to `g` by its error type alone: the types are equal
     /// except that `g` has a superset of the errors of `f` (`docs/language-reference/src/errors.md#function-pointers`). An
-    /// infallible function does not convert to a fallible pointer type yet (the representations differ).
+    /// infallible function does not convert to a fallible pointer type (the representations differ).
     fn fn_errors_widen(&mut self, f: &FnTy, g: &FnTy, commit: bool) -> bool {
         let (Some(a), Some(b)) = (f.error_ty, g.error_ty) else { return false };
         let same_sig = FnTy { error_ty: g.error_ty, ..f.clone() };
@@ -651,9 +651,6 @@ impl<'p> Checker<'p> {
                 "a function converts to a function type with capabilities (`@nowait fn ..`) only if it declares them \
                  (`@nowait u0 f()`), since a call through the pointer relies on them",
             ),
-            (TyKind::Fn(FnTy { error_ty: None, .. }), TyKind::Fn(FnTy { error_ty: Some(_), .. })) => {
-                Some("a function without an error clause cannot be used as a fallible function pointer yet")
-            }
             _ if fs != ts && fs.replace("*mut ", "*") == ts.replace("*mut ", "*") => {
                 Some("only an owner value converts from `*mut T` to `*T` (and `?*mut T` to `?*T`); inside other types \
                       (`&mut *mut T`, `[*mut T]`, `Box[*mut T]`) the owner types must match, since a read-only owner \
@@ -676,6 +673,7 @@ impl<'p> Checker<'p> {
         let notes = match note {
             Some(n) => vec![n.to_string()],
             None => match (self.raw_mismatch_notes(e, &fk, &tk))
+                .or_else(|| self.infallible_fn_notes(e, &fk, &tk))
                 .or_else(|| self.growable_mismatch_notes(from, to))
                 .or_else(|| self.union_mismatch_notes(from, to))
             {
@@ -717,6 +715,29 @@ impl<'p> Checker<'p> {
             });
         }
         self.diags.push(d);
+    }
+
+    /// Why the function `e` without an error clause does not convert to a fallible function type, and the lambda that
+    /// does.
+    fn infallible_fn_notes(&self, e: ExprId, from: &TyKind, to: &TyKind) -> Option<Vec<String>> {
+        let (TyKind::Fn(f @ FnTy { error_ty: None, .. }), TyKind::Fn(FnTy { error_ty: Some(_), .. })) = (from, to) else {
+            return None;
+        };
+        let written = self.source_text(self.ex(e).span);
+        let is_path = written.chars().all(|c| c.is_alphanumeric() || "_:.".contains(c));
+        let function = if is_path && !written.is_empty() { written.as_str() } else { "f" };
+        let params = match f.params.len() {
+            1 => vec!["x".to_string()],
+            n => (1..=n).map(|i| format!("x{i}")).collect(),
+        };
+        let args = params.join(", ");
+        let head = if params.len() == 1 { args.clone() } else { format!("({args})") };
+        Some(vec![
+            "a fallible function returns its value together with whether it failed, so a caller that expects this cannot \
+             call a function without an error clause"
+                .to_string(),
+            format!("hint: pass a lambda that calls the function: `{head} => {function}({args})`"),
+        ])
     }
 
     /// Why the raw pointer `e` of kind `fk` does not convert to the raw pointer kind `tk` and what to write instead,

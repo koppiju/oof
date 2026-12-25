@@ -9,8 +9,6 @@ order says nothing about when a feature comes, and details may still change.
   become an error. The compiler accepts it today ([Visibility](items/visibility.md)).
 - **Methods as values.** A function can be stored in a variable, a method cannot yet; wrap it in a
   [lambda](expr/lambdas.md) ([Function types](types/functions.md)).
-- **Conversion to fallible function types.** A function that cannot fail does not convert to a function type with an
-  error clause; wrap it in a lambda ([Error handling](errors.md#function-pointers)).
 - **Type parameters on trait functions**, as in `trait T { U conv[U](U x) }`, and **generic traits as bounds**, as in
   `[I: Iterator[u32]]` ([Traits and implementations](items/traits.md)).
 - **More for enum sets**: `impl` blocks and attributes for union enums, and generic or linear enums as members
