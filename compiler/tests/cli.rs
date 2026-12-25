@@ -476,6 +476,25 @@ fn no_cycle_checks_removes_and_reports_the_ownership_checks() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), std::fs::read_to_string("tests/programs/header_layout_parent.stdout").unwrap());
 }
 
+/// `--no-cycle-checks` removes checks, not questions: `owns(p, q)` still has the right answer in both modes.
+#[test]
+fn owns_is_answered_without_cycle_checks() {
+    let dir = common::target_tmp().join("owns_without_cycle_checks");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = "tests/programs/memory_predicates.oof";
+    for mode in ["--hbc=optimized", "--hbc=full"] {
+        let exe = dir.join("memory_predicates");
+        let built = common::command(env!("CARGO_BIN_EXE_oofc"))
+            .args(["build", program, "--no-cycle-checks", mode, "-o"])
+            .arg(&exe)
+            .output()
+            .expect("failed to run the compiler");
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let run = common::command(&exe).output().expect("failed to run the program");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), std::fs::read_to_string("tests/programs/memory_predicates.stdout").unwrap());
+    }
+}
+
 /// The executed ownership checks, their walk steps and the ownership bookkeeping of `ownership_labels.oof` built
 /// with `--ownership-repr=<repr>`, counted by the measurement hooks of the runtime (`OOFRT_OWNERSHIP_CHECK`,
 /// `_STEP`, `_UPDATE`) in a header that is force-included.

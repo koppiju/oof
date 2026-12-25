@@ -451,9 +451,17 @@ pub fn ownership_plan(
 }
 
 /// The ownership (cycle) checks of `mir`: the ones `--no-cycle-checks` removes. (The ownership analysis never
-/// refutes a check, so none of them is a compile error that would have to be kept.)
+/// refutes a check, so none of them is a compile error that would have to be kept.) A test of `owns(p, q)` checks
+/// nothing and stays: the program reads its answer.
 fn cycle_checks(mir: &MirOutput) -> HashSet<InstrId> {
-    mir.instrs.iter().map(|i| i.id).filter(|id| id.kind == RtKind::OwnershipCheck).collect()
+    let statements = mir.bodies.values().flat_map(|body| &body.blocks).flat_map(|block| &block.statements);
+    let tests: HashSet<InstrId> = statements
+        .filter_map(|st| match &st.kind {
+            StatementKind::Rt(op) if op.test.is_some() => Some(op.id),
+            _ => None,
+        })
+        .collect();
+    mir.instrs.iter().map(|i| i.id).filter(|id| id.kind == RtKind::OwnershipCheck && !tests.contains(id)).collect()
 }
 
 /// The operations of `mir` that record the target of a link converted to a raw pointer (`RtOpKind::Expose`).
