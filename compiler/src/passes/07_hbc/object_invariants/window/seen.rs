@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use super::super::state::{Buf, Carried, Ix, Nums, Pending, Rare, Shared, Slot, State, Sym, V};
+use super::super::state::{Bag, Buf, Carried, Ix, Nums, Pending, Rare, Shared, Slot, State, Sym, V};
 use super::super::{Candidate, Fact, FieldIs, IxFact, Rel, View};
 use crate::datastructures::ir::mir::Local;
 use crate::datastructures::types::ty::TyId;
@@ -38,13 +38,14 @@ struct Blank {
 
 /// The rest of what a state without objects knows, compared but not hashed: what the path knows of its scalars (a
 /// length the path knew to be zero would make what follows the loop that fills the array unreachable), the arrays of
-/// owners and the indexes it follows, the candidates it broke for objects it cannot name, the slots and cells it
+/// owners, the bags of links and the indexes it follows, the candidates it broke for objects it cannot name, the slots and cells it
 /// lost track of, the values it stored into arrays it does not know, the structs an object of which may have left
 /// its holder unseen, and where it stands in its window.
 #[derive(PartialEq)]
 struct Known {
     nums: Nums,
     bufs: Shared<Vec<Shared<Buf>>>,
+    bags: Shared<Vec<Shared<Bag>>>,
     ixs: Shared<Vec<Shared<Ix>>>,
     violated: Shared<Vec<Candidate>>,
     lost: Shared<BTreeSet<Slot>>,
@@ -70,6 +71,7 @@ fn parts(st: &State) -> (Blank, Known) {
         viewed,
         holding,
         bufs,
+        bags,
         synced_at,
         nums,
         // (the scalars of the statement being executed: none between statements)
@@ -126,6 +128,7 @@ fn parts(st: &State) -> (Blank, Known) {
     let known = Known {
         nums: nums.clone(),
         bufs: bufs.clone(),
+        bags: bags.clone(),
         ixs: ixs.clone(),
         violated: violated.clone(),
         lost: lost.clone(),

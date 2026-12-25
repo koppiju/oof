@@ -1,0 +1,19 @@
+//@ panic: runtime check L0002 in main failed
+// as e01, but the entity is destroyed in the window that pushed the link (no call between), and the
+// Physics lies two structs deep.
+// Expected: the destruction of the entity keeps its lifetime check and fails (as with --hbc=full).
+use std.io
+
+struct Physics(i64 x, i64 vx, usize slot)
+struct Body(Physics phys, i64 mass)
+struct Entity(i64 id, Body body)
+
+u8 main() {
+    mut movers := new [&mut Physics]
+    {
+        e := new Entity(1, Body(Physics(7, 1, 0), 3))
+        movers.push(&mut e.body.phys)
+    }
+    io::println(f"ecs {movers.len} {movers[0].x}")
+    0
+}

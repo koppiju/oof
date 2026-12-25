@@ -199,12 +199,12 @@ impl<'r> Exec<'_, 'r> {
     }
 
     /// Whether a read of the slot (of type `t`) names the scalar in it: an integer field of an object, or an integer
-    /// variable once the path has named an object (states without objects are told apart by the values of their
-    /// locals only).
+    /// variable once the path has named an object or an array whose positions it reads (states without objects are
+    /// told apart by the values of their locals only).
     pub(super) fn names_scalar(&self, slot: Slot, t: TyId) -> bool {
         matches!(self.rel().kind(t), TyKind::Int(_) | TyKind::Char)
             && !self.st.rare.lost.contains(&slot)
-            && (matches!(slot, Slot::Field(..)) || !self.st.objs.is_empty())
+            && (matches!(slot, Slot::Field(..)) || !self.st.objs.is_empty() || !self.st.bufs.is_empty() || !self.st.bags.is_empty())
     }
 
     /// Names the scalar in the slot.

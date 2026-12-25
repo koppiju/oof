@@ -83,6 +83,10 @@ fn invariant(c: &Candidate) -> Option<Invariant> {
         Candidate::OwnedOrFree(f) => Invariant::OwnedOrFree(field(f)),
         Candidate::ElemOwned(f) => Invariant::ElemOwned(field(f)),
         Candidate::ElemDistinct { index, key } => Invariant::ElemDistinct { index: field(index), key },
+        Candidate::BackIndex { bag, pos } => Invariant::BackIndex { bag, pos: field(pos) },
+        Candidate::Beside { link, holder, target } => {
+            Invariant::Beside { link: field(link), holder: field(holder), target: field(target) }
+        }
         Candidate::ArrDistinct { array, key } => Invariant::ArrDistinct { array: field(array), key },
         Candidate::ElemIn { index, array, into } => {
             Invariant::ElemIn { index: field(index), array: field(array), into: field(into) }

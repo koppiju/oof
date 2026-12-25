@@ -1,0 +1,105 @@
+//@ panic: runtime check L0003 in main failed
+// body set through the living cache to another entity's physics (in a callee with both bags)
+use std.io
+
+struct Physics(i64 x, i64 vx, usize slot)
+struct Health(i64 hp, usize slot, ?&Physics body)
+struct Entity(i64 id, ?*mut Physics phys, ?*mut Health health)
+
+u0 spawn(&mut [*mut Entity] ents, &mut [&mut Physics] movers, &mut [&mut Health] living, i64 id) {
+    e := new Entity(id, none, none)
+    p := new Physics(id * 7 % 100, id % 5 - 2, movers.len)
+    h := new Health(3 + id % 4, living.len, none)
+    h.body = some(&*p)
+    movers.push(&mut *p)
+    living.push(&mut *h)
+    e.phys = some(p)
+    e.health = some(h)
+    ents.push(e)
+}
+
+u0 move_all(&mut [&mut Physics] movers) {
+    for k in 0..movers.len {
+        p := movers[k]
+        p.x += p.vx
+    }
+}
+
+u0 damage_all(&mut [&mut Health] living) {
+    for k in 0..living.len {
+        h := living[k]
+        mut i64 dmg = 1
+        if some(b) = &h.body {
+            if b.x < 20 { dmg = 2 }
+        }
+        h.hp = h.hp - dmg
+    }
+}
+
+u0 unregister(&mut [*mut Entity] ents, &mut [&mut Physics] movers, &mut [&mut Health] living, usize i) {
+    &mut Entity e = &mut *ents[i]
+    if some(p) = &e.phys {
+        slot := p.slot
+        last := movers.pop()?!
+        if slot < movers.len {
+            movers[slot] = last
+            last.slot = slot
+        }
+    }
+    if some(h) = &mut e.health {
+        slot := h.slot
+        h.body = none
+        last := living.pop()?!
+        if slot < living.len {
+            living[slot] = last
+            last.slot = slot
+        }
+    }
+}
+
+u0 cross(&mut [&mut Physics] movers, &mut [&mut Health] living) {
+    if living.len >= 2 && movers.len >= 2 {
+        h := living[0]
+        h.body = some(&*movers[1])
+    }
+}
+
+u1 is_dead(&Entity e) {
+    if some(h) = &e.health { h.hp <= 0 } else { true }
+}
+
+u8 main() {
+    mut ents := new [*mut Entity]
+    mut movers := new [&mut Physics]
+    mut living := new [&mut Health]
+    mut i64 next_id = 0
+    for _ in 0..12 {
+        spawn(&mut ents, &mut movers, &mut living, next_id)
+        next_id += 1
+    }
+    mut i64 died = 0
+    for _ in 0..6 {
+        move_all(&mut movers)
+        cross(&mut movers, &mut living)
+        damage_all(&mut living)
+        mut i := 0usize
+        while i < ents.len {
+            if is_dead(&*ents[i]) {
+                unregister(&mut ents, &mut movers, &mut living, i)
+                last := ents.pop()?!
+                if i < ents.len { ents[i] = last }
+                died += 1
+            } else {
+                i += 1
+            }
+        }
+        for _ in 0..2 {
+            spawn(&mut ents, &mut movers, &mut living, next_id)
+            next_id += 1
+        }
+    }
+    mut i64 pos = 0
+    for k in 0..movers.len { pos = pos * 3 + movers[k].x }
+    io::println(f"ecs {ents.len} {died} {movers.len} {living.len} {pos}")
+    0
+}

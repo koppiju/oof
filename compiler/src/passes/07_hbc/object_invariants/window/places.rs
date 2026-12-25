@@ -1,6 +1,7 @@
 //! Places of the symbolic state: where a MIR place lies, the case splits that name what is found there, and the
 //! cut of ownership facts at a write to an owner field.
 
+use super::super::state::Op;
 use super::*;
 use crate::datastructures::ir::hir::Intrinsic;
 
@@ -327,7 +328,7 @@ impl<'r> Exec<'_, 'r> {
                 _ if self.st.rare.lost.contains(&s) => self.found(ty),
                 _ => self.split_value(s, ty),
             },
-            Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) => self.found(ty),
+            Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) | Loc::Bag(..) => self.found(ty),
         }
     }
 
@@ -380,6 +381,10 @@ impl<'r> Exec<'_, 'r> {
             },
             Loc::Obj(_) => return Err(Stop::GiveUp("a pointer is expected")),
             Loc::Ix(..) => Loc::Unmodeled,
+            Loc::Bag(k, pos) => match self.bag_read(k, pos)? {
+                Some(e) => Loc::Obj(e),
+                None => Loc::Obj(self.found(target)?),
+            },
             Loc::Elem(k, pos) => match self.elem(k, pos, false, false)? {
                 Some(e) => Loc::Obj(e),
                 None => return Err(Stop::Infeasible),
@@ -460,6 +465,14 @@ impl<'r> Exec<'_, 'r> {
                             Loc::Ix(x, Part::Elem(b, self.position(p)))
                         }
                         Loc::Elem(k, _) => Loc::Elem(k, None),
+                        // an element of a bag
+                        Loc::Slot(s) if matches!(ty, PTy::Ty(t) if self.w.inv.indexes.bags.of_type(t).is_some()) => {
+                            let PTy::Ty(t) = ty else { unreachable!() };
+                            match self.bag_at(s, t)? {
+                                Some(k) => Loc::Bag(k, self.position(p)),
+                                None => Loc::Unmodeled,
+                            }
+                        }
                         // (an element of a slice of the array: its position in the array is not known)
                         Loc::Slot(s) => match self.st.get(s) {
                             Some(V::Elem(k)) => Loc::Elem(k, None),
@@ -654,6 +667,52 @@ impl<'r> Exec<'_, 'r> {
         Ok(Some(e))
     }
 
+    /// Pops the last element of the array `k` (`none` if it is empty). While the path knows the length and every
+    /// element (the array is not tainted), it learns the length after, and the elements read at the other
+    /// positions stay where they are: the last position is `len - 1`, and a position read before was below `len`
+    /// (its bounds check said so).
+    fn pop_last(&mut self, k: usize) -> Res<V> {
+        let buf = &self.st.bufs[k];
+        let Some(len) = buf.len.filter(|_| !buf.reads.is_empty() && !buf.tainted) else {
+            return Ok(self.elem(k, None, true, true)?.map_or(V::None, V::Ptr));
+        };
+        if self.st.nums.is(len, 0) {
+            return Ok(V::None);
+        }
+        let Some(last) = self.st.nums.pred(len) else {
+            // a case split: the array is empty, or its length is the successor of a scalar
+            let mut empty = self.pre.clone();
+            let zero = empty.nums.constant(0);
+            let mut full = self.pre.clone();
+            let before = full.nums.fresh();
+            let succ = full.nums.term(Op::Succ, vec![before]);
+            let states = [(empty.nums.equate(len, zero), empty), (full.nums.equate(succ, len) && full.nums.order(before, len, true), full)];
+            return Err(Stop::Fork(states.into_iter().filter_map(|(ok, s)| ok.then_some(s)).collect()));
+        };
+        let reads = self.st.bufs[k].reads.clone();
+        // (a case split on whether a position read before is the last one)
+        if let Some((q, _)) = reads.iter().find(|(q, _)| self.st.nums.equal(*q, last).is_none()) {
+            let (mut same, mut below) = (self.pre.clone(), self.pre.clone());
+            let states = [(same.nums.equate(*q, last), same), (below.nums.order(*q, last, true) && below.nums.separate(*q, last), below)];
+            return Err(Stop::Fork(states.into_iter().filter_map(|(ok, s)| ok.then_some(s)).collect()));
+        }
+        let at_last = reads.iter().find(|(q, _)| self.st.nums.equal(*q, last) == Some(true)).map(|(_, e)| *e);
+        let e = match at_last {
+            Some(e) => {
+                self.st.moved(e);
+                e
+            }
+            None => match self.elem(k, None, true, false)? {
+                Some(e) if !reads.iter().any(|(_, r)| *r == e) => e,
+                _ => return Err(Stop::Infeasible),
+            },
+        };
+        let buf = &mut self.st.bufs[k];
+        buf.reads = reads.into_iter().filter(|(_, r)| *r != e).collect();
+        buf.len = Some(last);
+        Ok(V::Ptr(e))
+    }
+
     /// Stores `v` as an element of the array `k`: at its end (`append`), or at a position the path does not know.
     /// (An object is never an element of its own array: the ownership check of the store fails, or is proven not
     /// to.) What is stored is recorded with the keys no element had then ([`State::bufs`], `fresh`).
@@ -678,8 +737,11 @@ impl<'r> Exec<'_, 'r> {
                     self.st.bufs[k].reordered();
                 }
             }
+            // (an element the path cannot name: neither its identity nor the length are known from here on)
             _ => {
-                self.st.bufs[k].tainted = true;
+                let buf = &mut self.st.bufs[k];
+                buf.tainted = true;
+                buf.len = None;
                 self.escape(v);
             }
         }
@@ -729,7 +791,7 @@ impl<'r> Exec<'_, 'r> {
             return self.store(destination, V::Unknown);
         }
         let v = match buf {
-            Some(k) => self.elem(k, None, true, true)?.map_or(V::None, V::Ptr),
+            Some(k) => self.pop_last(k)?,
             None if blind => {
                 let named = self.st.may_be(elem, false);
                 match self.pick(named, Some((elem, Kind::Any)), true)? {

@@ -16,6 +16,7 @@
 //! and the views of loop heads, [`broken`] the check at the end of a window, [`feasible`] the pruning of impossible
 //! states, [`destroy`] the destruction checks.
 
+mod bags;
 mod broken;
 mod carried;
 mod destroy;
@@ -102,6 +103,8 @@ enum Loc {
     Elem(usize, Option<u32>),
     /// a part of an index field ([`State::ixs`])
     Ix(usize, Part),
+    /// the element of a bag ([`State::bags`]) at a position (a scalar)
+    Bag(usize, u32),
     Unmodeled,
 }
 
@@ -214,7 +217,7 @@ fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
     // (a body that may hold an object with a `Detached` candidate in a variable has to show its link `none` at
     // its sync points)
     let passes = !c.detached.is_empty() && body.locals.iter().any(|l| !c.detached_free(rel, l.ty).is_empty());
-    passes || c.touches_elements(body) || c.touches_keyed(body) || c.swaps_slots(rel, body) || body.blocks.iter().any(|bb| {
+    passes || c.touches_elements(body) || c.touches_keyed(body) || c.touches_bags(rel, body) || c.swaps_slots(rel, body) || body.blocks.iter().any(|bb| {
         bb.statements.iter().any(|st| c.disturbs(rel, body, &st.kind))
             || matches!(&bb.terminator.kind, TerminatorKind::Call { destination, args, .. }
                 if c.call_disturbs(rel, body, destination, args))
@@ -224,7 +227,8 @@ fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
 /// The outcome for a body that is not followed: every candidate it may break fails, and every fact it had to
 /// establish.
 pub(super) fn given_up(rel: &TypeRel, body: &Body, inv: &Candidates, why: &str) -> Outcome {
-    let broken = inv.set.iter().filter(|c| disturbs(rel, body, &Candidates::new(rel, [**c].into_iter().collect(), &inv.holder_fields)));
+    let alone = |c: &Candidate| Candidates { indexes: inv.indexes.clone(), ..Candidates::new(rel, [*c].into_iter().collect(), &inv.holder_fields) };
+    let broken = inv.set.iter().filter(|c| disturbs(rel, body, &alone(c)));
     let failed = broken.map(|c| (*c, format!("{why} in {}", rel.tcx.program.def(body.owner).name))).collect();
     Outcome { failed, failed_facts: inv.contracts.established_by(body), given_up: true, ..Outcome::default() }
 }
@@ -684,6 +688,14 @@ impl Window<'_> {
             }
             TerminatorKind::Call { callee, args, destination, target, .. } => {
                 let span = Some(self.body.blocks[b].terminator.origin.span);
+                // a push or a pop on a bag is a statement of the window
+                if let Callee::Intrinsic { kind, .. } = callee
+                    && self.bag_op(*kind, args)
+                {
+                    let mut exec = Exec::new(self, st, span);
+                    exec.bag_intrinsic(*kind, args, destination)?;
+                    return Ok(vec![(target.0 as usize, *exec.done().0)]);
+                }
                 // an operation on an index, and a call of a stable function, are statements of the window
                 if let Some(next) = self.index_call(st, callee, args, destination, span)? {
                     return Ok(vec![(target.0 as usize, next)]);
@@ -806,10 +818,17 @@ impl Window<'_> {
                     if let Some(copy) = self.calls.get(&b) {
                         return Ok(vec![(*copy, st.clone())]);
                     }
-                    // (a link to a variable that is passed to the call may be kept anywhere)
+                    // (a link to a variable that is passed to the call may be kept anywhere — but a link to a bag
+                    // only in a variable of the callee: it is given up when the call returns, [`super::bags`])
                     let mut st = st.clone();
                     for a in args {
                         let (Operand::Copy(p) | Operand::Move(p)) = a else { continue };
+                        if self.passes_bag(p) {
+                            if matches!(a, Operand::Move(_)) {
+                                st.holding.remove(&p.local);
+                            }
+                            continue;
+                        }
                         let passed = match st.locals.get(&p.local) {
                             Some(V::At(Slot::Local(l))) => Some(*l),
                             Some(_) => None,
@@ -1172,6 +1191,10 @@ impl<'w, 'r> Exec<'w, 'r> {
                 self.vacate(o)?;
                 V::Agg(o)
             }
+            (Loc::Bag(k, pos), _) => {
+                let e = if moved { self.bag_take(k, pos)? } else { self.bag_read(k, pos)? };
+                e.map_or(V::Unknown, V::Ptr)
+            }
             (Loc::Elem(k, pos), _) => match self.elem(k, pos, moved, false)? {
                 Some(e) => V::Ptr(e),
                 None => V::Unknown,
@@ -1292,6 +1315,9 @@ impl<'w, 'r> Exec<'w, 'r> {
             }
             Rvalue::NewBuffer => {
                 let ty = rel.place_ty(&self.w.body.locals, dest).map(PTy::Ty);
+                if let Some(v) = rel.place_ty(&self.w.body.locals, dest).and_then(|t| self.new_bag(t)) {
+                    return Ok(v);
+                }
                 match ty.and_then(|t| self.tracked_array(t)) {
                     Some(ty) => {
                         V::Buf(self.st.add_buf(Buf::new(ty, None, true)))
@@ -1321,6 +1347,13 @@ impl<'w, 'r> Exec<'w, 'r> {
                         _ => V::Unknown,
                     },
                     _ => V::Unknown,
+                }
+            }
+            // the length of a bag
+            Rvalue::Len(place) if rel.place_ty(&self.w.body.locals, place).is_some_and(|t| self.w.inv.indexes.bags.of_type(t).is_some()) => {
+                match self.bag_in(place)? {
+                    Some(k) => V::Num(self.bag_len(k)),
+                    None => V::Unknown,
                 }
             }
             // the length of an array of owners
@@ -1482,6 +1515,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 self.st.set(s, v);
             }
             Loc::Elem(k, _) => self.push(k, v, false)?,
+            Loc::Bag(k, pos) => self.bag_store(k, pos, v)?,
             // a bucket (a flat index) is replaced only by an empty array ([`super::index`])
             Loc::Ix(x, Part::Bucket(b)) => self.ix_empty(x, b),
             Loc::Ix(x, _) => self.st.ixs[x].tainted = true,

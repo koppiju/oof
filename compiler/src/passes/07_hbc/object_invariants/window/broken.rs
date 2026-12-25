@@ -239,6 +239,8 @@ impl Window<'_> {
             Candidate::OwnedOrFree(f) => self.broken_free(st, f),
             Candidate::ElemOwned(_) | Candidate::ElemPlaced { .. } | Candidate::ElemDistinct { .. } => self.broken_index(st, c),
             Candidate::ArrDistinct { .. } | Candidate::ElemIn { .. } | Candidate::ElemMirror { .. } => self.broken_keyed(st, c),
+            Candidate::BackIndex { bag, pos } => self.broken_back_index(st, bag, pos),
+            Candidate::Beside { link, holder, target } => self.broken_beside(st, link, holder, target),
             Candidate::Owned(f) => {
                 let owner = |ty: TyId, i: u32| self.owner(ty, i);
                 let ok = |x: Sym| match st.val(x, f.field) {
@@ -304,6 +306,56 @@ impl Window<'_> {
                 if !ok {
                     return Some("a field that holds objects is written with a value that is not followed");
                 }
+            }
+        }
+        None
+    }
+
+    /// Why the `Beside` invariant may not hold of the named objects of `st`, if so: every object of the link's
+    /// struct whose link is not `none` must be held in the `holder` field of an object that owns the link's target
+    /// in its `target` field. Objects the state does not name hold what they held at the start, and so do the
+    /// fields of named objects that were not written.
+    pub(super) fn broken_beside(&self, st: &State, link: FieldRef, holder: FieldRef, target: FieldRef) -> Option<&'static str> {
+        let (f, o, g) = (link.field, holder.field, target.field);
+        // (an object that left its holder without the state knowing which one it is)
+        if st.rare.unseen_free.contains(&link.strukt) || st.rare.blind.iter().any(|(t, _)| *t == link.strukt) {
+            return Some("an object may have left its holder unseen");
+        }
+        let live = |ty: TyId| (0..st.objs.len()).filter(move |&x| st.objs[x].ty == ty && !st.objs[x].dead);
+        let written = |x: Sym, i: u32| st.objs[x].kind == Kind::New || st.objs[x].cur.contains_key(&i);
+        // the holder of `h` now, in the holder field
+        let holder_of = |h: Sym| live(holder.strukt).find(|e| st.val(*e, o) == Some(V::Ptr(h)));
+        for h in live(link.strukt) {
+            let ok = match st.val(h, f) {
+                Some(V::None) => true,
+                Some(V::Ptr(p)) if written(h, f) => holder_of(h).is_some_and(|e| st.val(e, g) == Some(V::Ptr(p))),
+                _ if written(h, f) => false,
+                // an unwritten link: nothing held `h` at the start if a variable did, so its link was `none` then.
+                // Else, if no owner of `h` was moved, what held it then holds it still (a holder field written with
+                // a link to it names it), and that holder's fields are unwritten if the state names it
+                _ => {
+                    let obj = &st.objs[h];
+                    let unchanged = |e: &Sym| st.is_unwritten(Slot::Field(*e, o)) && st.is_unwritten(Slot::Field(*e, g));
+                    (obj.rooted || obj.home.is_some()) || (!obj.moved && live(holder.strukt).filter(|e| st.val(*e, o) == Some(V::Ptr(h))).all(|e| unchanged(&e)))
+                }
+            };
+            if !ok {
+                return Some("a link may not point to the object of the same holder");
+            }
+        }
+        // a holder whose holder field or target field was written: the object it holds has a fitting link
+        for e in live(holder.strukt).filter(|e| written(*e, o) || written(*e, g)) {
+            let ok = match st.val(e, o) {
+                Some(V::None) => true,
+                Some(V::Ptr(h)) => match st.val(h, f) {
+                    Some(V::None) => true,
+                    Some(V::Ptr(p)) => st.val(e, g) == Some(V::Ptr(p)),
+                    _ => false,
+                },
+                _ => false,
+            };
+            if !ok {
+                return Some("the holder's objects are changed while a link may point to the old one");
             }
         }
         None

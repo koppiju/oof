@@ -83,6 +83,8 @@ pub(crate) struct Indexes {
     /// the index fields (by position) a call of each function may store a link into, by itself and through the
     /// functions it reaches; `None`: any
     growing: FxHashMap<DefId, Option<BTreeSet<usize>>>,
+    /// the growable arrays of links in variables whose elements may store their positions ([`super::bags`])
+    pub bags: super::bags::Bags,
 }
 
 impl Indexes {
@@ -159,7 +161,7 @@ impl Indexes {
                 }
             }
         }
-        let mut out = Indexes { fields: kept, arrays, stable: BTreeSet::new(), swap_remove, buffers: BTreeSet::new(), growing: FxHashMap::default() };
+        let mut out = Indexes { fields: kept, arrays, stable: BTreeSet::new(), swap_remove, buffers: BTreeSet::new(), growing: FxHashMap::default(), bags: Default::default() };
         for f in &out.fields {
             let ty = field_ty(rel, f.field.strukt, f.field.field).expect("an index field has a type");
             out.buffers.insert(ty);
@@ -175,6 +177,7 @@ impl Indexes {
             out.fields[k].placements = out.placements(rel, bodies, k);
         }
         out.growing = out.growing(rel, bodies);
+        out.bags = super::bags::Bags::of(rel, bodies, &out.buffers, entries);
         out
     }
 

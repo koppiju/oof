@@ -170,12 +170,14 @@ pub(super) enum V {
     /// a link to a bucket of a nested index, or a read-only slice of a bucket (of a flat index: of its array): it
     /// points into the array, which moves with the holder's value
     Bucket(usize, Bkt),
+    /// a bag (index into [`State::bags`]): a growable array of links in a variable ([`super::bags`])
+    Bag(usize),
 }
 
 impl V {
     /// Whether the value is known not to be `none`.
     pub(super) fn is_some(self) -> bool {
-        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..) | V::SomeNum(_))
+        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..) | V::SomeNum(_) | V::Bag(_))
     }
 }
 
@@ -371,6 +373,42 @@ impl Buf {
     pub(super) fn permuted(&mut self) {
         self.reads.clear();
         self.scanned.clear();
+    }
+}
+
+/// A bag ([`super::bags`]) as far as the path knows it. Its positions below `kept` that `stored` does not name hold
+/// the elements it had at the start of the window, which then stored their positions (if the `BackIndex` invariant
+/// of the bag type holds); every other position below `len` is named in `stored`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Bag {
+    /// the bag type
+    pub ty: TyId,
+    /// the struct the links point to
+    pub target: TyId,
+    /// the array existed at the start of the window (a new one had no elements)
+    pub from_start: bool,
+    /// the number of elements now (a scalar of [`Nums`])
+    pub len: u32,
+    /// the positions below this scalar that `stored` does not name hold the elements of the start, unchanged
+    pub kept: u32,
+    /// `(position, element)`: the positions written in this window, all below `len`; `None` for one whose element
+    /// was moved out to be replaced
+    pub stored: Vec<(u32, Option<Sym>)>,
+    /// `(position, object)`: the elements of the start read at positions below `kept`
+    pub reads: Vec<(u32, Sym)>,
+    /// the objects that were elements at the start and were taken out of it (popped, or moved out of a position)
+    pub removed: Vec<Sym>,
+    /// the bag was destroyed
+    pub dead: bool,
+    /// an operation the state does not follow precisely: nothing is known of the elements
+    pub tainted: bool,
+}
+
+impl Bag {
+    /// A bag of links to `target` objects with `len` elements: those of the start of the window (`from_start`), or
+    /// none (a new bag, `len` is zero).
+    pub(super) fn new(ty: TyId, target: TyId, from_start: bool, len: u32) -> Bag {
+        Bag { ty, target, from_start, len, kept: len, stored: Vec::new(), reads: Vec::new(), removed: Vec::new(), dead: false, tainted: false }
     }
 }
 
@@ -748,6 +786,8 @@ pub(super) struct State {
     pub fresh_scalars: Vec<(Slot, u32)>,
     /// the index fields of named objects the path follows ([`V::Ix`])
     pub ixs: Shared<Vec<Shared<Ix>>>,
+    /// the bags the path has named ([`V::Bag`])
+    pub bags: Shared<Vec<Shared<Bag>>>,
     /// the start part of a state that was found feasible, for states that copied it (most statements leave the
     /// start part as it is: [`StartPart`])
     pub feasible_start: Option<Rc<StartPart>>,

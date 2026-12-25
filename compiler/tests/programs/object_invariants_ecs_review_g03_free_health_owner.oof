@@ -1,0 +1,38 @@
+//@ panic: runtime check L0002 in reap2 failed
+// a free Health object (in an owner variable) links to an entity's physics part; passed to the callee that destroys the entity.
+// Expected: the destruction of the entity keeps its lifetime check and fails (as with --hbc=full).
+use std.io
+
+struct Physics(i64 x, i64 vx, usize slot)
+struct Health(i64 hp, usize slot, ?&Physics body)
+struct Entity(i64 id, ?*mut Physics phys, ?*mut Health health)
+
+u0 spawn(&mut [*mut Entity] ents, i64 id) {
+    e := new Entity(id, none, none)
+    p := new Physics(id * 7 % 100, id % 5 - 2, 0)
+    h := new Health(3 + id % 4, 0, none)
+    h.body = some(&*p)
+    e.phys = some(p)
+    e.health = some(h)
+    ents.push(e)
+}
+
+i64 reap2(&mut [*mut Entity] ents, *mut Health hv) {
+    mut i64 x = 0
+    discard ents.pop()
+    if some(b) = &hv.body { x = b.x }
+    x
+}
+i64 reap(&mut [*mut Entity] ents) {
+    hv := new Health(0, 0, none)
+    if ents.len > 0 { if some(p) = &ents[ents.len - 1].phys { hv.body = some(&*p) } }
+    reap2(ents, hv)
+}
+
+u8 main() {
+    mut ents := new [*mut Entity]
+    for id in 1..4 { spawn(&mut ents, id) }
+    x := reap(&mut ents)
+    io::println(f"ecs {ents.len} {x}")
+    0
+}

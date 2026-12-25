@@ -44,6 +44,12 @@ impl<'a> Machine<'a> {
                 format!("`the links in {} of an element of {} point to elements of {}`", f(index), f(array), f(into))
             }
             Invariant::ElemMirror { fwd, back } => format!("`{} and {} mirror each other`", f(fwd), f(back)),
+            Invariant::BackIndex { bag, pos } => {
+                format!("`every element of an array {} links to an object whose {} is its position`", self.layouts.ty_text(*bag), f(pos))
+            }
+            Invariant::Beside { link, holder, target } => {
+                format!("`{} of the object in {} is none or the object in {} of the same holder`", f(link), f(holder), f(target))
+            }
         }
     }
 
@@ -201,7 +207,51 @@ impl<'a> Machine<'a> {
                 off.sort();
                 off.first().map(|((x, y), n)| format!("{x:?} links to {y:?} {n} times more often than back"))
             }
+            Invariant::BackIndex { bag, pos } => self.back_index_violation(*bag, *pos),
+            Invariant::Beside { link, holder, target } => {
+                for &h in heap.of(link.strukt) {
+                    let Some(Some(p)) = self.field_pointer(h, *link) else { continue };
+                    // (an object a struct value in a variable may hold is not followed: [`Heap::in_frames`])
+                    let Some(&e) = heap.holder.get(&h) else {
+                        if heap.in_frames.contains(&h) {
+                            continue;
+                        }
+                        return Some(format!("{h:?} links to {p:?}, but no object holds it"));
+                    };
+                    let fits = heap.objects.get(&e) == Some(&holder.strukt)
+                        && self.field_pointer(e, *holder) == Some(Some(h))
+                        && self.field_pointer(e, *target) == Some(Some(p));
+                    if !fits {
+                        return Some(format!("{h:?}, held by {e:?}, links to {p:?}, which is not the object {e:?} holds beside it"));
+                    }
+                }
+                None
+            }
         }
+    }
+
+    /// The violation of a `BackIndex` invariant: of the bags in the variables of the running task's frames (a bag
+    /// lives in variables only), an element that does not store its position, or an object in two bags.
+    fn back_index_violation(&mut self, bag: TyId, pos: Field) -> Option<String> {
+        let TyKind::Buffer(elem) = *self.layouts.kind(bag) else { return None };
+        let mut seen: FxHashMap<Addr, Addr> = FxHashMap::default();
+        for at in self.frame_locals_of(bag) {
+            for (k, e) in self.buffer_elements(at, bag, elem).into_iter().enumerate() {
+                let Some(Some(o)) = self.pointer_at(e, elem) else { continue };
+                match self.field_scalar(o, pos) {
+                    Some(v) if v != k as u64 => {
+                        return Some(format!("the element {k} of the bag at {at:?} links to {o:?}, whose position is {v}"));
+                    }
+                    _ => {}
+                }
+                if let Some(other) = seen.insert(o, at)
+                    && other != at
+                {
+                    return Some(format!("{o:?} is an element of the bags at {other:?} and {at:?}"));
+                }
+            }
+        }
+        None
     }
 
     /// The violation of `Owned` (or, `free`, of `OwnedOrFree`) of the link field `x`: a target that is not below

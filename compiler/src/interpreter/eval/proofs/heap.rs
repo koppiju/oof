@@ -111,6 +111,17 @@ impl Machine<'_> {
         heap.in_frames.extend(scratch.holder.keys().copied());
     }
 
+    /// The addresses of the locals of type `ty` in the running task's frames.
+    pub(crate) fn frame_locals_of(&self, ty: TyId) -> Vec<Addr> {
+        let mut out = Vec::new();
+        for f in &self.frames {
+            let base = Addr::new(self.mem.stack(), f.base);
+            let locals = f.body.locals.iter().zip(&f.layout.offsets);
+            out.extend(locals.filter(|(l, o)| l.ty == ty && o.is_some()).filter_map(|(_, o)| Some(base.offset_by((*o)?))));
+        }
+        out
+    }
+
     /// The locals of the `i`th frame that hold struct values that may hold objects, with their offsets in the frame
     /// and their types (computed once per function).
     fn struct_locals(&mut self, i: usize) -> std::rc::Rc<[(u64, TyId)]> {

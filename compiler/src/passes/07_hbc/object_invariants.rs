@@ -147,6 +147,7 @@
 mod assertions;
 mod callers;
 mod exits;
+mod bags;
 mod index;
 mod lower;
 mod scan;
@@ -237,6 +238,16 @@ pub(crate) enum Candidate {
     /// `fwd` exactly as often as `y` links to `x` in `back` (out-edges and back edges of a graph). So the only `fwd`
     /// links to `y` are those of the objects in `y.back`, and an object with an empty `back` has no `fwd` link to it
     ElemMirror { fwd: FieldRef, back: FieldRef },
+    /// every element of every bag of the type `bag` ([`bags`]) links to an object whose `usize` field `pos` holds
+    /// the element's position (`a[k].pos == k`), and no object is an element of two bags. So an object is an
+    /// element of a bag at most once, at the position it stores: taking out the element at `o.pos` (a swap-remove)
+    /// takes `o` out of the bag
+    BackIndex { bag: TyId, pos: FieldRef },
+    /// a link in the optional field `link` of an object `h` is `none`, or `h` is held in the owner field `holder` of
+    /// an object `e` and the link points to the object `e` owns in its owner field `target`: the health component
+    /// of an entity links to the physics component of the same entity. Ownership is a tree, so the only link of
+    /// this field into an object is that of its sibling
+    Beside { link: FieldRef, holder: FieldRef, target: FieldRef },
 }
 
 /// The field numbers in a set of fields ([`Candidate::MirrorAny`]).
@@ -254,7 +265,8 @@ impl Candidate {
             | Candidate::Owned(back)
             | Candidate::Up(back)
             | Candidate::Detached(back)
-            | Candidate::OwnedOrFree(back) => back == class,
+            | Candidate::OwnedOrFree(back)
+            | Candidate::Beside { link: back, .. } => back == class,
             _ => false,
         }
     }
@@ -269,6 +281,8 @@ impl Candidate {
             Candidate::Unique(f) | Candidate::Owned(f) => Some([f.strukt, f.strukt]),
             Candidate::Mirror { back, forward } => Some([back.strukt, forward.strukt]),
             Candidate::MirrorAny { back, forward, .. } => Some([back.strukt, forward]),
+            // (an object that leaves its holder unseen is judged at the end of the window, whatever it names)
+            Candidate::Beside { .. } => None,
             Candidate::Up(_)
             | Candidate::Detached(_)
             | Candidate::OwnedOrFree(_)
@@ -277,7 +291,8 @@ impl Candidate {
             | Candidate::ElemDistinct { .. }
             | Candidate::ArrDistinct { .. }
             | Candidate::ElemIn { .. }
-            | Candidate::ElemMirror { .. } => None,
+            | Candidate::ElemMirror { .. }
+            | Candidate::BackIndex { .. } => None,
         }
     }
 
@@ -322,6 +337,8 @@ impl Candidate {
             Candidate::ArrDistinct { array, .. } => vec![array],
             Candidate::ElemIn { index, array, into } => vec![index, array, into],
             Candidate::ElemMirror { fwd, back } => vec![fwd, back],
+            Candidate::BackIndex { pos, .. } => vec![pos],
+            Candidate::Beside { link, holder, target } => vec![link, holder, target],
         }
     }
 
@@ -340,7 +357,9 @@ impl Candidate {
             | Candidate::ElemDistinct { index: f, .. }
             | Candidate::ArrDistinct { array: f, .. }
             | Candidate::ElemIn { array: f, .. }
-            | Candidate::ElemMirror { fwd: f, .. } => f.strukt,
+            | Candidate::ElemMirror { fwd: f, .. }
+            | Candidate::BackIndex { pos: f, .. }
+            | Candidate::Beside { link: f, .. } => f.strukt,
             Candidate::Mirror { back, .. } | Candidate::MirrorAny { back, .. } => back.strukt,
         }
     }
@@ -999,7 +1018,8 @@ impl LinkClasses {
             _ => t,
         };
         for parent in scan::types(rel, bodies) {
-            if indexes.buffers.contains(&parent) {
+            // (the links in bags are held by variables: [`bags`])
+            if indexes.buffers.contains(&parent) || indexes.bags.of_type(parent).is_some() {
                 continue;
             }
             let is_struct = matches!(rel.kind(parent), TyKind::Struct { .. });
@@ -1577,7 +1597,8 @@ impl Candidates {
         if self.destructions.is_empty() {
             return Vec::new();
         }
-        let calling = callers::Callers::new(rel, bodies, &self.indexes.buffers);
+        let held_links: BTreeSet<TyId> = self.indexes.buffers.iter().copied().chain(self.indexes.bags.array_types()).collect();
+        let calling = callers::Callers::new(rel, bodies, &held_links);
         let mut unbound: FxHashMap<DefId, TySet> = FxHashMap::default();
         let mut callers: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
         let mut holds = |id: &InstrId, p: &window::Premises| {
@@ -1698,6 +1719,14 @@ impl Candidates {
                     callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap, .. }, ..
                 })
         })
+    }
+
+    /// Whether the body holds a bag or a link to one ([`bags`]) of a type with a `BackIndex` candidate: it may
+    /// change the bag's elements.
+    fn touches_bags(&self, rel: &TypeRel, body: &Body) -> bool {
+        let indexed = |t: TyId| self.set.iter().any(|c| matches!(c, Candidate::BackIndex { bag, .. } if *bag == t));
+        let bags = &self.indexes.bags;
+        body.locals.iter().any(|l| bags.of_type(l.ty).or_else(|| bags.of_link(rel, l.ty)).is_some_and(|b| indexed(b.ty)))
     }
 
     fn contains(&self, c: &Candidate) -> bool {
@@ -1909,6 +1938,7 @@ fn candidates(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<Candid
             }
         }
     }
+    out.extend(beside_candidates(rel, &holders, &elsewhere));
     for strukt in scan::structs(rel, bodies) {
         let fields: Vec<(u32, TyId)> =
             (0..field_count(rel, strukt)).filter_map(|i| Some((i, field_ty(rel, strukt, i)?))).collect();
@@ -1964,6 +1994,30 @@ fn candidates(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<Candid
                 && above.iter().chain([&target]).all(by_fields)
             {
                 out.insert(Candidate::OwnedOrFree(holder));
+            }
+        }
+    }
+    out
+}
+
+/// The `Beside` candidates: a link field of a struct `H` to a struct `P`, where `H` is held in one owner field of a
+/// struct `E` only and `P` in another owner field of `E` only (and nowhere the check does not follow).
+fn beside_candidates(rel: &TypeRel, holders: &Holders, elsewhere: &TySet) -> Vec<Candidate> {
+    let only = |s: TyId| match holders.get(&s).map(Vec::as_slice) {
+        Some([f]) if !elsewhere.all && !elsewhere.set.contains(&s) && is_owner(rel, field_ty(rel, f.strukt, f.field)) => Some(*f),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for &h in holders.keys() {
+        let Some(holder) = only(h) else { continue };
+        for f in 0..field_count(rel, h) {
+            let Some(t) = field_ty(rel, h, f).filter(|t| is_optional(rel, *t) && !is_owner(rel, Some(*t))) else { continue };
+            let Some(p) = pointee(rel, t) else { continue };
+            match only(p) {
+                Some(target) if p != h && target.strukt == holder.strukt && target.field != holder.field => {
+                    out.push(Candidate::Beside { link: FieldRef { strukt: h, field: f }, holder, target });
+                }
+                _ => {}
             }
         }
     }
@@ -2353,6 +2407,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
         let holders = std::sync::Arc::new(holder_fields(rel, bodies));
         let indexes = std::sync::Arc::new(index::Indexes::of(rel, bodies, entries(rel, bodies).as_ref()));
         live.extend(indexes.candidates(rel, bodies));
+        live.extend(indexes.bags.candidates());
         let poisoned = scan::poisoned(rel, bodies, &Candidates::new(rel, live.clone(), &holders));
         drop_failed(rel, trace, &mut live, &mut dropped, poisoned, &FxHashMap::default(), 0);
         // Functions that cannot run take no part in the fixpoint: no sync point of theirs occurs in an execution, so
@@ -2941,6 +2996,12 @@ fn describe(rel: &TypeRel, c: &Candidate) -> String {
             format!("every link in {} of an element of {} points to an element of {} of the same object", field(index), field(array), field(into))
         }
         Candidate::ElemMirror { fwd, back } => format!("{} and {} mirror each other", field(fwd), field(back)),
+        Candidate::BackIndex { bag, pos } => {
+            format!("every element of an array {} links to an object whose {} is its position", rel.name(bag), field(pos))
+        }
+        Candidate::Beside { link, holder, target } => {
+            format!("{} of the object in {} is none or the object in {} of the same holder", field(link), field(holder), field(target))
+        }
     }
 }
 

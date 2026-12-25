@@ -1,0 +1,27 @@
+//@ panic: runtime check L0003 in main failed
+// as e01, with the bag named in the destroying window (one link popped, two entities destroyed).
+// Expected: the second destruction keeps its lifetime check and fails (as with --hbc=full).
+use std.io
+
+struct Physics(i64 x, i64 vx, usize slot)
+struct Entity(i64 id, Physics phys)
+
+u0 nop() { }
+
+u8 main() {
+    mut ents := new [*mut Entity]
+    mut movers := new [&mut Physics]
+    for id in 0..3 {
+        e := new Entity(id, Physics(id * 7, 1, movers.len))
+        movers.push(&mut e.phys)
+        ents.push(e)
+    }
+    nop()
+    discard movers.pop()
+    discard ents.pop()
+    discard ents.pop()
+    mut i64 pos = 0
+    for k in 0..movers.len { pos = pos * 3 + movers[k].x }
+    io::println(f"ecs {ents.len} {movers.len} {pos}")
+    0
+}

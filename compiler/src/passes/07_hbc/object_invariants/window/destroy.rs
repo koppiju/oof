@@ -31,10 +31,11 @@ impl<'r> Exec<'_, 'r> {
             Loc::Slot(s) => match self.st.get(s) {
                 Some(V::Ptr(o)) if owner => self.kill(o),
                 Some(V::Agg(o)) => self.kill(o),
+                Some(V::Bag(k)) => self.st.bags[k].dead = true,
                 _ => {}
             },
             Loc::Obj(o) => self.kill(o),
-            Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) => {}
+            Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) | Loc::Bag(..) => {}
         }
     }
 
@@ -179,7 +180,7 @@ impl<'r> Exec<'_, 'r> {
         for l in st.holding.iter() {
             let ty = self.w.body.locals[l.0 as usize].ty;
             // (an array of index links in a variable — a bag — holds links too)
-            if !rel.is_linkish(ty) && !inv.indexes.buffers.contains(&ty) {
+            if !rel.is_linkish(ty) && !inv.indexes.buffers.contains(&ty) && inv.indexes.bags.of_type(ty).is_none() {
                 continue;
             }
             let apart = match st.locals.get(&l) {
@@ -188,6 +189,25 @@ impl<'r> Exec<'_, 'r> {
                     return Err(Gap::link(self.w.body.locals[l.0 as usize].name.as_ref().map(|n| format!("`{n}`"))));
                 }
                 Some(V::Ptr(p)) => !group.open || st.objs[*p].kind == Kind::New || self.above_roots(&group).contains(p),
+                // a bag: no destroyed object is an element. The group is closed (every object it destroys is a
+                // named member), every member of the target's struct is shown to be no element, and no member may
+                // store an object of that struct inside it
+                Some(V::Bag(k)) => {
+                    let target = st.bags[*k].target;
+                    let apart = |m: &Sym| match st.objs[*m].ty {
+                        t if t == target => self.bag_excludes(*k, *m),
+                        t => !rel.inline_in(target, t),
+                    };
+                    !group.open && group.members.iter().all(apart)
+                }
+                // a bag of the start the path has not named: it holds objects of the start only
+                None if !group.open => match inv.indexes.bags.of_type(ty) {
+                    Some(bag) => group.members.iter().all(|m| match st.objs[*m].ty {
+                        t if t == bag.target => st.objs[*m].kind == Kind::New,
+                        t => !rel.inline_in(bag.target, t),
+                    }),
+                    None => false,
+                },
                 // a link to a field of an object
                 Some(V::At(Slot::Field(q, _))) if group.members.contains(q) => return Err(Gap::default()),
                 Some(V::At(Slot::Field(q, _))) => {
@@ -474,7 +494,61 @@ impl<'r> Exec<'_, 'r> {
             let detached = holds(&Candidate::Detached(class));
             return self.bounded_up(class, group, detached).map(|()| (!detached).then_some(class.strukt));
         }
+        let beside = inv.set.iter().chain(&assumed).find_map(|c| match *c {
+            Candidate::Beside { link, holder, target } if link == class => Some((holder, target)),
+            _ => None,
+        });
+        if let Some((holder, target)) = beside
+            && !group.moved
+        {
+            return self.bounded_beside(class, r, holder, target, group).map(|()| None);
+        }
         Err(None)
+    }
+
+    /// The `Beside` route of [`Self::bounded`]: a link of the class into a member `p` (of struct `r`) was, at the
+    /// start of the window, the link of the object held in the `holder` field of the one object that owned `p` in
+    /// its `target` field then — no other object's. The links written since are named, and those outside the
+    /// group point to no member ([`Self::bounded`] checks them first). So it is enough that the object that held
+    /// the linking object then is a member, or that its link points to no member now — for every member of
+    /// struct `r`: the group must be closed (no destroyed object the path does not name), and no member of
+    /// another struct may store an `r` inside it.
+    fn bounded_beside(&self, class: FieldRef, r: TyId, holder: FieldRef, target: FieldRef, group: &Group) -> Result<(), Option<String>> {
+        let st = &self.st;
+        // (an open group destroys objects the path does not name, and a member of another struct may store a
+        // target inside it: either may be linked from anywhere)
+        if group.open || group.members.iter().any(|m| st.objs[*m].ty != r && self.w.rel.inline_in(r, st.objs[*m].ty)) {
+            return Err(None);
+        }
+        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
+        for &p in group.members.iter().filter(|p| st.objs[**p].ty == r) {
+            let obj = &st.objs[p];
+            // (nothing linked to a new object at the start; an object in a variable then had no holder)
+            if obj.kind == Kind::New || ((obj.rooted || obj.home.is_some()) && obj.kind == Kind::Old) {
+                continue;
+            }
+            let Some(e) = st.parent(&owner, p, When::Start).filter(|e| st.started_with(*e, target, p)) else { return Err(None) };
+            let sibling_apart = |h: Sym| match st.val(h, class.field) {
+                Some(V::None) => true,
+                Some(V::Ptr(q)) => !group.members.contains(&q),
+                _ => {
+                    self.want(Slot::Field(h, class.field));
+                    false
+                }
+            };
+            let ok = match st.objs[e].init.get(&holder.field) {
+                Some(V::None) => true,
+                Some(V::Ptr(h)) => group.members.contains(h) || sibling_apart(*h),
+                _ => {
+                    self.want(Slot::Field(e, holder.field));
+                    false
+                }
+            };
+            if !ok {
+                return Err(None);
+            }
+        }
+        Ok(())
     }
 
     /// Whether a value of type `t` owns heap storage of one of the root types that a link class points into.

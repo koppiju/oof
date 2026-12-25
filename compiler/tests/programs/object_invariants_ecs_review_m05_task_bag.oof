@@ -1,0 +1,70 @@
+//@ panic: runtime check T0001 in main failed
+// a task swaps the last two elements of the bag without their slots.
+// Expected: the destruction of an entity keeps its lifetime check and fails (as with --hbc=full).
+use std.io
+use std.thread
+
+struct Physics(i64 x, i64 vx, usize slot)
+struct Entity(i64 id, ?*mut Physics phys)
+
+u0 spawn(&mut [*mut Entity] ents, &mut [&mut Physics] movers, i64 id) {
+    e := new Entity(id, none)
+    p := new Physics(id * 7 % 100, id % 5 - 2, movers.len)
+    movers.push(&mut *p)
+    e.phys = some(p)
+    ents.push(e)
+}
+
+
+
+u0 move_all(&mut [&mut Physics] movers) {
+    for k in 0..movers.len {
+        p := movers[k]
+        p.x += p.vx
+    }
+}
+
+u0 unregister(&mut [*mut Entity] ents, &mut [&mut Physics] movers, usize i) {
+    &mut Entity e = &mut *ents[i]
+    if some(p) = &e.phys {
+        slot := p.slot
+        last := movers.pop()?!
+        if slot < movers.len {
+            movers[slot] = last
+            last.slot = slot
+        }
+    }
+}
+
+u8 main() {
+    mut ents := new [*mut Entity]
+    mut movers := new [&mut Physics]
+    for id in 0..4 { spawn(&mut ents, &mut movers, id) }
+    use_me := thread::spawn {
+        if movers.len >= 2 {
+            a := movers.pop()?!
+            b := movers.pop()?!
+            movers.push(a)
+            movers.push(b)
+        }
+        1
+    }
+    discard Future::join(use_me)
+    mut i64 died = 0
+    mut i := 0usize
+    while i < ents.len {
+        if ents[i].id % 2 == 0 {
+            unregister(&mut ents, &mut movers, i)
+            last := ents.pop()?!
+            if i < ents.len { ents[i] = last }
+            died += 1
+        } else {
+            i += 1
+        }
+    }
+    move_all(&mut movers)
+    mut i64 pos = 0
+    for k in 0..movers.len { pos = pos * 3 + movers[k].x }
+    io::println(f"ecs {ents.len} {died} {movers.len} {pos}")
+    0
+}

@@ -1,0 +1,26 @@
+//@ panic: runtime check L0002 in main failed
+// as e01, but the Physics lies inline in a Body object that the entity owns.
+// Expected: the destruction of the entity keeps its lifetime check and fails (as with --hbc=full).
+use std.io
+
+struct Physics(i64 x, i64 vx, usize slot)
+struct Body(i64 mass, Physics phys)
+struct Entity(i64 id, *mut Body body)
+
+u0 nop() { }
+
+u8 main() {
+    mut ents := new [*mut Entity]
+    mut movers := new [&mut Physics]
+    for id in 0..3 {
+        e := new Entity(id, new Body(1, Physics(id * 7, 1, movers.len)))
+        movers.push(&mut e.body.phys)
+        ents.push(e)
+    }
+    nop()
+    discard ents.pop()
+    mut i64 pos = 0
+    for k in 0..movers.len { pos = pos * 3 + movers[k].x }
+    io::println(f"ecs {ents.len} {movers.len} {pos}")
+    0
+}

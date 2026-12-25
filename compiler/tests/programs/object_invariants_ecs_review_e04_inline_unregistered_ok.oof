@@ -1,0 +1,26 @@
+//@ run
+// the link is taken out of the bag before the entity is destroyed.
+// Expected: runs, prints "ecs 2 2 7".
+use std.io
+
+struct Physics(i64 x, i64 vx, usize slot)
+struct Entity(i64 id, Physics phys)
+
+u0 nop() { }
+
+u8 main() {
+    mut ents := new [*mut Entity]
+    mut movers := new [&mut Physics]
+    for id in 0..3 {
+        e := new Entity(id, Physics(id * 7, 1, movers.len))
+        movers.push(&mut e.phys)
+        ents.push(e)
+    }
+    nop()
+    discard movers.pop()
+    discard ents.pop()
+    mut i64 pos = 0
+    for k in 0..movers.len { pos = pos * 3 + movers[k].x }
+    io::println(f"ecs {ents.len} {movers.len} {pos}")
+    0
+}

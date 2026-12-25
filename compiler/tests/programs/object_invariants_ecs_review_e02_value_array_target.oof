@@ -1,0 +1,23 @@
+//@ panic: runtime check R0003 in main failed
+// the bag links to Physics values stored in a growable array of structs; the array is popped (and
+// pushed: relocated) while the bag links into it.
+// Expected: the pop / relocation keeps its check and fails (as with --hbc=full).
+use std.io
+
+struct Physics(i64 x, i64 vx, usize slot)
+
+u0 nop() { }
+
+u8 main() {
+    mut store := new [Physics]
+    mut movers := new [&mut Physics]
+    for id in 0..3 { store.push(Physics(id * 7, 1, id as usize)) }
+    for k in 0..store.len { movers.push(&mut store[k]) }
+    nop()
+    discard store.pop()
+    for id in 0..100 { store.push(Physics(id, 1, 0)) }
+    mut i64 pos = 0
+    for k in 0..movers.len { pos = pos * 3 + movers[k].x }
+    io::println(f"ecs {store.len} {movers.len} {pos}")
+    0
+}

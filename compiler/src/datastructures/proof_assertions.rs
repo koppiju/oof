@@ -65,6 +65,12 @@ pub enum Invariant {
     ElemIn { index: Field, array: Field, into: Field },
     /// `x` links to `y` in the flat index field `fwd` as often as `y` links to `x` in `back`
     ElemMirror { fwd: Field, back: Field },
+    /// every element `k` of every bag of the type `bag` (a growable array of links that lives in variables) links
+    /// to an object whose `usize` field `pos` holds `k`, and no object is an element of two bags
+    BackIndex { bag: TyId, pos: Field },
+    /// an object whose `link` is set is held in the `holder` field of an object that owns the link's target in its
+    /// `target` field
+    Beside { link: Field, holder: Field, target: Field },
 }
 
 /// A fact about a function's parameters when it is entered.
@@ -137,6 +143,11 @@ impl ProofAssertions {
                 Invariant::ElemDistinct { index: f, .. } | Invariant::ArrDistinct { array: f, .. } => vec![*f],
                 Invariant::ElemIn { index, array, into } => vec![*index, *array, *into],
                 Invariant::ElemMirror { fwd, back } => vec![*fwd, *back],
+                Invariant::BackIndex { bag, pos } => {
+                    out.insert(*bag);
+                    vec![*pos]
+                }
+                Invariant::Beside { link, holder, target } => vec![*link, *holder, *target],
             };
             out.extend(fields.iter().map(|f| f.strukt));
         }
