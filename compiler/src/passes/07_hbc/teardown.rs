@@ -68,7 +68,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
                     Some((h, at.map(|at| (src, at))))
                 });
                 match dangling.next() {
-                    Some((h, found)) => link_error(program, g, h, found, &destructors),
+                    Some((h, found)) => link_error(program, &order, g, h, found, &destructors),
                     None => continue,
                 }
             }
@@ -111,6 +111,20 @@ impl<'r> Order<'r> {
     /// Whether `g` is a `@tls` global.
     fn tls(&self, g: DefId) -> bool {
         self.rel.tcx.typed.tls_statics.contains(&g)
+    }
+
+    /// The change that lets `g` be destroyed before `h`, which is destroyed before it now, for the diagnostics.
+    fn destroy_first(&self, program: &Program, g: DefId, h: DefId) -> String {
+        let runs = |d: &DefId| self.rel.tcx.typed.runtime_inits.contains(d);
+        let (g_name, h_name) = (&program.def(g).name, &program.def(h).name);
+        match !runs(&g) && runs(&h) {
+            // the globals with constant values are initialized before all others, wherever they are declared
+            true => format!(
+                "declare `{g_name}` after `{h_name}` and compute its value in a function (`{g_name} = initial()`): a \
+                 global with a constant value is initialized before those whose initializers run"
+            ),
+            false => format!("declare `{h_name}` before `{g_name}`"),
+        }
     }
 
     /// When `g` is destroyed, for the diagnostics.
@@ -276,8 +290,10 @@ fn use_error(program: &Program, order: &Order, g: DefId, h: DefId, at: Use, dest
             hd.name, gd.name
         )),
         false => d.hint(format!(
-            "declare `{}` before `{}`, or do not use it in the destructors of `{}`'s value",
-            hd.name, gd.name, gd.name
+            "{}, or do not use `{}` in the destructors of `{}`'s value",
+            order.destroy_first(program, g, h),
+            hd.name,
+            gd.name
         )),
     }
 }
@@ -286,6 +302,7 @@ fn use_error(program: &Program, order: &Order, g: DefId, h: DefId, at: Use, dest
 /// `g`'s value or (`found`) in a global it uses, with the first use.
 fn link_error(
     program: &Program,
+    order: &Order,
     g: DefId,
     h: DefId,
     found: Option<(DefId, Use)>,
@@ -317,7 +334,7 @@ fn link_error(
             hd.name, hd.name
         ))
         .note(TEARDOWN_ORDER)
-        .hint(format!("declare `{}` before `{}`, so that it is destroyed after it", hd.name, gd.name))
+        .hint(format!("{}, so that `{}` is destroyed first", order.destroy_first(program, g, h), gd.name))
 }
 
 const TEARDOWN_ORDER: &str = "the globals are destroyed in the reverse order of their initialization: the `@tls` \

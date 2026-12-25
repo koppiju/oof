@@ -1,0 +1,20 @@
+//@ compile-fail: the destruction of `slot` runs code that may follow a link into `numbers`, which is destroyed before it
+//@ compile-fail: declare `slot` after `numbers` and compute its value in a function (`slot = initial()`)
+// A global with a constant value is initialized before the ones whose initializers run, wherever it is declared, and
+// destroyed after them: the order of the declarations does not help here, so the hint names another way.
+use std.io
+
+struct Watch(i32 id, ?&i32 value)
+
+impl Watch {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+@tls mut [i32] numbers = new [i32]
+@tls mut ?*mut Watch slot = none
+
+u8 main() {
+    numbers.push(1)
+    slot = some(new Watch(1, some(&numbers[0])))
+    0
+}
