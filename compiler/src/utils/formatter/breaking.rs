@@ -35,7 +35,8 @@ pub fn break_long_lines(doc: &mut Doc, config: &Config) -> bool {
 /// widest of them on a tie).
 fn groups_to_break(doc: &Doc, printed: &Printed, line_length: usize) -> Vec<usize> {
     let mut best: Vec<Option<(usize, usize, usize)>> = vec![None; printed.widths.len()];
-    for open in 0..doc.toks.len() {
+    // without the end-of-file token, whose line does not exist in an empty module
+    for open in 0..doc.eof() {
         let line = printed.tok_lines[open];
         if printed.widths[line] <= line_length || !breakable(doc, open) {
             continue;

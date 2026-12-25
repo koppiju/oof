@@ -113,6 +113,15 @@ fn refuses_syntax_errors() {
     assert!(matches!(format("u8 main() { \"open }\n", &Config::default()), Err(FormatError::Syntax { .. })));
 }
 
+/// Files without any code, as an editor saves them right after they are created.
+#[test]
+fn modules_without_code() {
+    let every_rule = Config { rules: rules::RULES.iter().map(RuleConfig::new).collect(), ..Config::default() };
+    for (src, expected) in [("", ""), ("\n \n", ""), ("// later\n\n\n", "// later\n"), ("//! a\n\n// b", "//! a\n\n// b\n")] {
+        assert_eq!(fmt_with(src, &every_rule), expected, "{src:?}");
+    }
+}
+
 /// The `.oof` files below `dir`, recursively.
 fn oof_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
