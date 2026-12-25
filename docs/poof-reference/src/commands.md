@@ -1,0 +1,41 @@
+# Commands
+
+```text
+poof new <path>       create a project in the new directory <path>, named after it
+poof init [<name>]    create a project in the current directory (named after it by default)
+poof build            compile the project into target/<mode>/<name>
+poof run [-- <args>]  build the project and run it with <args>
+poof check            check the project without producing an executable
+poof test             build the project with its tests into target/<mode>/<name>-test and run each test
+poof report           check the project and print its instrumentation report
+poof clean            remove target/ (with --mode: only target/<mode>/)
+poof help             print the usage
+```
+
+All commands except `new`, `init` and `help` work on the project of the nearest `poof.toml`: in the current
+directory or a parent directory. They take these options:
+
+| Option | Effect |
+|---|---|
+| `--mode <mode>`, `--mode=<mode>` | use the settings of the [mode](modes.md) `<mode>` (default `dev`); the output goes to `target/<mode>/` |
+| `--release` | short for `--mode release` |
+| the [options of `oofc`](../../compiler-reference/book/options.html) except `-o` | override the settings of `poof.toml` (not for `clean`) |
+
+- `poof new <path>` refuses a path that exists; `poof init` refuses a directory that already has a `poof.toml` and
+  keeps an existing `main.oof` and `.gitignore`. The package name must consist of letters, digits, `_` and `-` and
+  start with a letter or `_`.
+- `poof build` writes the executable `target/<mode>/<name>` (and the generated C code next to it, in
+  `<name>.c.d/`). `check` and `report` write no files.
+- `poof run` builds and then runs the executable with the arguments after `--`; it exits with the program's exit
+  code (128 plus the signal number if the program was killed by a signal).
+- `poof test` (*since 0.0.9*) builds the project with its `@test` functions into
+  `target/<mode>/<name>-test` and runs each test in a process of its own, like
+  [`oofc test`](../../compiler-reference/book/commands.html#oofc-test); it exits with 1 if a test fails.
+- `poof report` prints the report as text unless the settings or the command line ask for JSON
+  (`report = "json"`, `--report=json`).
+
+## Exit codes
+
+The exit codes are those of `oofc` ([exit codes](../../compiler-reference/book/commands.html#exit-codes)): 0 on
+success, 1 for errors in `poof.toml` or in the program, 2 for wrong usage. `poof run` exits with the exit code of the
+program.
