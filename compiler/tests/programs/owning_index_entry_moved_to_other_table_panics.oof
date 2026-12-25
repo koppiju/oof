@@ -1,0 +1,50 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (owning index): an entry that links to its table moves to another table; the old table is destroyed.
+use std.io
+struct Entry(i64 key, ?&mut Table home)
+struct Table([[*mut Entry]] buckets, i64 tag)
+impl Table {
+    Table create(i64 tag) {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Table(b, tag)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, some(this)))
+    }
+    u0 mut.adopt(&mut Table other, i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        c := other.bucket_of(key)
+        if some(e) = other.buckets[c].pop() {
+            if e.key == key { this.buckets[b].push(e) }
+        }
+    }
+    i64 mut.home_tag(i64 key) {
+        if some(e) = this.find(key) {
+            if some(h) = e.home { return h.tag }
+        }
+        -1
+    }
+}
+u8 main() {
+    mut t := Table::create(1)
+    {
+        mut u := Table::create(2)
+        u.add(5)
+        t.adopt(&mut u, 5)
+        io::println(f"{t.home_tag(5)}")
+    }
+    io::println(f"{t.home_tag(5)}")
+    0
+}

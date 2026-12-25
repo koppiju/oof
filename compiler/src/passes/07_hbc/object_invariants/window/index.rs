@@ -26,6 +26,15 @@ pub(super) enum Part {
     Elem(Bkt, u32),
 }
 
+
+/// A write to an index, as [`Exec::note_ix_write`] judges what it does to the facts that a key is absent.
+#[derive(Clone, Copy)]
+enum IxWrite {
+    /// a link is stored into the bucket, to the object if it is followed
+    Stores(Bkt, Option<Sym>),
+    /// elements leave the index
+    Removes,
+}
 impl Window<'_> {
     /// The index field `k` ([`super::super::index::Indexes::fields`]).
     pub(super) fn index_field(&self, k: usize) -> &super::super::index::IndexField {
@@ -396,17 +405,53 @@ impl<'r> Exec<'_, 'r> {
 
     /// Stores the link `v` into bucket `b`, recording whether it keeps the element invariants.
     pub(super) fn ix_push(&mut self, x: usize, b: Bkt, v: V) -> Res<()> {
-        self.note_ix_write(x);
+        self.ix_store(x, b, v);
+        self.touch(x, b, false);
+        Ok(())
+    }
+
+    /// Whether index `x` owns its elements ([`super::super::index::IndexField::owning`]).
+    pub(super) fn owning_ix(&self, x: usize) -> bool {
+        self.w.index_field(self.st.ixs[x].field).owning
+    }
+
+    /// The owner at position `pos` of bucket `b` of an owning index is moved out, to be destroyed and replaced at
+    /// once (the only such move, [`super::super::index`]): the object, which the bucket no longer holds. The other
+    /// positions and the length stay.
+    pub(super) fn ix_take_in_place(&mut self, x: usize, b: Bkt, pos: u32) -> Res<Sym> {
+        let o = self.take_elem(x, b, pos, false)?;
+        self.st.moved(o);
+        Ok(o)
+    }
+
+    /// The owner `v` is moved into position `pos` of bucket `b` of an owning index (the second half of a
+    /// replacement): stored as by a push, at that position.
+    pub(super) fn ix_put_in_place(&mut self, x: usize, b: Bkt, pos: u32, v: V) -> Res<()> {
+        if let Some(o) = self.ix_store(x, b, v) {
+            let st = &self.st;
+            let kept = st.ixs[x].reads.iter().copied().filter(|(y, p, _)| !(Window::same_bucket(st, *y, b) == Some(true) && st.nums.equal(*p, pos) == Some(true)));
+            let mut reads: Vec<(Bkt, u32, Sym)> = kept.collect();
+            reads.push((b, pos, o));
+            self.st.ixs[x].reads = reads;
+        }
+        Ok(())
+    }
+
+    /// Records the link (or owner) `v` as stored into bucket `b`, with whether it keeps the element invariants: the
+    /// object, or `None` if the value is not followed (the index is tainted then).
+    fn ix_store(&mut self, x: usize, b: Bkt, v: V) -> Option<Sym> {
         let V::Ptr(o) = v else {
+            self.note_ix_write(x, IxWrite::Stores(b, None));
             self.st.ixs[x].tainted = true;
             self.escape(v);
-            return Ok(());
+            return None;
         };
         let (holder, k) = (self.st.ixs[x].holder, self.st.ixs[x].field);
         let f = self.w.inv.indexes.fields[k].clone();
         if self.st.objs[o].ty != f.target {
+            self.note_ix_write(x, IxWrite::Stores(b, None));
             self.st.ixs[x].tainted = true;
-            return Ok(());
+            return None;
         }
         let mut placed = Vec::new();
         if let Some(b) = b {
@@ -421,6 +466,7 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
+        // (whether the key was absent is judged before the store, which [`Self::note_ix_write`] records)
         let mut fresh = Vec::new();
         for key in f.keys.iter().copied() {
             let n = self.key_num(o, key);
@@ -428,21 +474,9 @@ impl<'r> Exec<'_, 'r> {
                 fresh.push(key);
             }
         }
-        // what was absent stays absent where the stored key is known to differ
-        let st = &self.st;
-        let kept: Vec<(u32, u32, Bkt)> = st.ixs[x]
-            .absent
-            .iter()
-            .copied()
-            .filter(|(g, n, y)| {
-                let other_bucket = y.is_some() && Window::same_bucket(st, *y, b) == Some(false);
-                other_bucket || Window::key_differs(st, o, *g, *n)
-            })
-            .collect();
-        self.st.ixs[x].absent = kept;
+        self.note_ix_write(x, IxWrite::Stores(b, Some(o)));
         self.st.ixs[x].added.push(IxAdd { bucket: b, obj: o, placed, fresh });
-        self.touch(x, b, false);
-        Ok(())
+        Some(o)
     }
 
     /// `swap_remove(&mut bucket, pos)`: the element at the position is taken out (and returned), or the position is
@@ -457,7 +491,7 @@ impl<'r> Exec<'_, 'r> {
         if !inside {
             return Ok(V::None);
         }
-        let o = self.take_elem(x, b, pos)?;
+        let o = self.take_elem(x, b, pos, true)?;
         Ok(V::Ptr(o))
     }
 
@@ -475,17 +509,55 @@ impl<'r> Exec<'_, 'r> {
         if !self.st.nums.separate(len, zero) || !self.st.nums.equate(after, len) {
             return Err(Stop::Infeasible);
         }
-        let o = self.take_elem(x, b, last)?;
+        // (an owning index keeps the elements it read at other positions: a case split on which of them, if any, is
+        // the last one; reads in buckets that may or may not be this one are forgotten)
+        let shifts = !self.owning_ix(x);
+        if !shifts {
+            self.which_is_last(x, b, last)?;
+        }
+        let o = self.take_elem(x, b, last, shifts)?;
+        if !shifts {
+            self.st.moved(o);
+            self.touch(x, b, false);
+        }
         // (the bucket is one shorter)
         self.st.ixs[x].lens.push((b, last));
         Ok(V::Ptr(o))
     }
 
+    /// Before a `pop` from bucket `b` of an owning index whose last position is `last`: the elements read at
+    /// positions that may be `last` are told apart by a case split (one of them is at `last`, or none is), and the
+    /// reads in buckets that may be `b` or not are forgotten.
+    fn which_is_last(&mut self, x: usize, b: Bkt, last: u32) -> Res<()> {
+        let st = &self.st;
+        let kept: Vec<(Bkt, u32, Sym)> = st.ixs[x].reads.iter().copied().filter(|(y, ..)| Window::same_bucket(st, *y, b).is_some()).collect();
+        self.st.ixs[x].reads = kept;
+        let st = &self.st;
+        let open: Vec<(u32, Sym)> = st.ixs[x]
+            .reads
+            .iter()
+            .filter(|(y, p, _)| Window::same_bucket(st, *y, b) == Some(true) && st.nums.equal(*p, last).is_none())
+            .map(|(_, p, e)| (*p, *e))
+            .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        let at_last = self.pick(open.iter().map(|(_, e)| *e).collect(), None, true)?;
+        for (p, e) in open {
+            let fits = if Some(e) == at_last { self.st.nums.equate(p, last) } else { self.st.nums.separate(p, last) };
+            if !fits {
+                return Err(Stop::Infeasible);
+            }
+        }
+        Ok(())
+    }
+
     /// Takes the element at position `pos` (inside the bucket) out of bucket `b`: the object it links to. With
     /// `ElemDistinct`, it was the only element of its bucket with its key — if every link stored into the bucket in
-    /// this window had a key the bucket did not have.
-    fn take_elem(&mut self, x: usize, b: Bkt, pos: u32) -> Res<Sym> {
-        self.note_ix_write(x);
+    /// this window had a key the bucket did not have. `shifts`: the elements behind it move (`swap_remove`), so what
+    /// the path read of the bucket is forgotten; else only the read of the element taken is.
+    fn take_elem(&mut self, x: usize, b: Bkt, pos: u32, shifts: bool) -> Res<Sym> {
+        self.note_ix_write(x, IxWrite::Removes);
         let o = self.read_elem(x, b, pos)?;
         let k = self.st.ixs[x].field;
         let f = self.w.inv.indexes.fields[k].clone();
@@ -498,13 +570,17 @@ impl<'r> Exec<'_, 'r> {
             }
         }
         self.st.ixs[x].removed.push((b, o));
-        self.touch(x, b, true);
+        if shifts {
+            self.touch(x, b, true);
+        } else {
+            self.st.ixs[x].reads.retain(|(.., e)| *e != o);
+        }
         Ok(o)
     }
 
     /// Bucket `b` (of a flat index: the array) is replaced by an empty array.
     pub(super) fn ix_empty(&mut self, x: usize, b: Bkt) {
-        self.note_ix_write(x);
+        self.note_ix_write(x, IxWrite::Removes);
         self.touch(x, b, true);
         let zero = self.st.nums.constant(0);
         let ix = &mut self.st.ixs[x];
@@ -518,10 +594,25 @@ impl<'r> Exec<'_, 'r> {
         ix.lens.push((b, zero));
     }
 
-    /// Records the statement as a write to the index field.
-    fn note_ix_write(&mut self, x: usize) {
+    /// Records the statement as a write to the index field, and what it does to the facts that a key is absent
+    /// from a bucket (`Ix::absent`, and the searches of `Ix::scanned`, which say it of the positions below their
+    /// counter). Every write forgets them for the buckets it may write, unless its kind says why they stay:
+    /// - an element that leaves the index (taken, popped, the bucket emptied) brings no key in;
+    /// - a stored link keeps a fact whose key the stored object is known not to have.
+    fn note_ix_write(&mut self, x: usize, write: IxWrite) {
         let f = self.w.inv.indexes.fields[self.st.ixs[x].field].field;
         self.note_write(f.strukt, f.field);
+        let IxWrite::Stores(b, stored) = write else { return };
+        let st = &self.st;
+        let kept = |y: Bkt, g: u32, n: u32| {
+            let other_bucket = y.is_some() && Window::same_bucket(st, y, b) == Some(false);
+            other_bucket || stored.is_some_and(|o| Window::key_differs(st, o, g, n))
+        };
+        let absent: Vec<_> = st.ixs[x].absent.iter().copied().filter(|&(g, n, y)| kept(y, g, n)).collect();
+        let scanned: Vec<_> = st.ixs[x].scanned.iter().copied().filter(|&(y, _, g, n)| kept(y, g, n)).collect();
+        let ix = &mut self.st.ixs[x];
+        ix.absent = absent;
+        ix.scanned = scanned;
     }
 
     /// The index and the part a value of a local reaches, if it is a link or slice of a bucket.

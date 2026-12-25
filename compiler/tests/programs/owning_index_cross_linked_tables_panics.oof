@@ -1,0 +1,55 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (owning index): entries of two tables link to each other; destroying one table leaves links from the other.
+use std.io
+struct Entry(i64 key, ?&mut Entry newer, ?&mut Entry older)
+struct Table([[*mut Entry]] buckets)
+impl Table {
+    Table create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Table(b)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, none, none))
+    }
+    u0 mut.chain_to(&mut Table other, i64 from, i64 to) {
+        if some(a) = this.find(from) {
+            if some(z) = other.find(to) {
+                if none = a.newer {
+                    if none = z.older {
+                        a.newer = some(z)
+                        z.older = some(a)
+                    }
+                }
+            }
+        }
+    }
+    i64 mut.peek(i64 key) {
+        if some(a) = this.find(key) {
+            if some(n) = a.newer { return n.key }
+        }
+        -1
+    }
+}
+u8 main() {
+    mut t := Table::create()
+    t.add(1)
+    {
+        mut u := Table::create()
+        u.add(2)
+        t.chain_to(&mut u, 1, 2)
+        io::println(f"{t.peek(1)}")
+    }
+    io::println(f"{t.peek(1)}")
+    0
+}

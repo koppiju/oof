@@ -35,9 +35,10 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::PTy;
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
-/// A field of a struct whose value is a growable array of links to objects of a struct (or of such arrays).
+/// A field of a struct whose value is a growable array of links to objects of a struct (or of such arrays), or an
+/// array of arrays of owners of them (an *owning* index).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IndexField {
     pub field: FieldRef,
@@ -45,6 +46,9 @@ pub(crate) struct IndexField {
     pub target: TyId,
     /// the array holds arrays of links (buckets), not links
     pub nested: bool,
+    /// the elements are owners, not links (`[[*mut T]] buckets`, always nested): the holder owns every target, and
+    /// an element is only moved out by `pop` or to be destroyed and replaced at once ([`Check::replacements`])
+    pub owning: bool,
     /// the integer fields of the target that no statement writes once an object is built: its keys
     pub keys: Vec<u32>,
     /// the stable functions that compute a bucket from an object of the holder's struct and a key, with the
@@ -80,8 +84,8 @@ pub(crate) struct Indexes {
     pub swap_remove: BTreeSet<DefId>,
     /// the array types of index storage (their link elements are bounded by the index candidates)
     pub buffers: BTreeSet<TyId>,
-    /// the index fields (by position) a call of each function may store a link into, by itself and through the
-    /// functions it reaches; `None`: any
+    /// the index fields (by position) a call of each function may store a link into (by a push, or in place of an
+    /// element or a bucket), by itself and through the functions it reaches; `None`: any
     growing: FxHashMap<DefId, Option<BTreeSet<usize>>>,
     /// the growable arrays of links in variables whose elements may store their positions ([`super::bags`])
     pub bags: super::bags::Bags,
@@ -125,7 +129,7 @@ impl Indexes {
 
     /// The index fields whose links point to objects of the struct.
     pub(crate) fn linking_into(&self, target: TyId) -> impl Iterator<Item = usize> + '_ {
-        (0..self.fields.len()).filter(move |k| self.fields[*k].target == target)
+        (0..self.fields.len()).filter(move |k| self.fields[*k].target == target && !self.fields[*k].owning)
     }
 
     /// Finds the index fields of the program that the window check can follow (see the module documentation).
@@ -135,9 +139,10 @@ impl Indexes {
         for strukt in super::scan::structs(rel, bodies) {
             for i in 0..field_count(rel, strukt) {
                 let Some(ty) = field_ty(rel, strukt, i) else { continue };
-                if let Some((target, nested)) = index_shape(rel, ty) {
+                let shape = index_shape(rel, ty).map(|(target, nested)| (target, nested, false));
+                if let Some((target, nested, owning)) = shape.or_else(|| owning_shape(rel, ty).map(|t| (t, true, true))) {
                     let field = FieldRef { strukt, field: i };
-                    fields.push(IndexField { field, target, nested, keys: Vec::new(), placements: Vec::new(), outer_fixed: nested });
+                    fields.push(IndexField { field, target, nested, owning, keys: Vec::new(), placements: Vec::new(), outer_fixed: nested });
                 }
             }
         }
@@ -162,7 +167,7 @@ impl Indexes {
             }
         }
         let mut out = Indexes { fields: kept, arrays, stable: BTreeSet::new(), swap_remove, buffers: BTreeSet::new(), growing: FxHashMap::default(), bags: Default::default() };
-        for f in &out.fields {
+        for f in out.fields.iter().filter(|f| !f.owning) {
             let ty = field_ty(rel, f.field.strukt, f.field.field).expect("an index field has a type");
             out.buffers.insert(ty);
             if let TyKind::Buffer(inner) = rel.kind(ty)
@@ -186,7 +191,7 @@ impl Indexes {
         self.growing.get(&f).is_none_or(|g| g.as_ref().is_none_or(|g| g.contains(&k)))
     }
 
-    /// [`Indexes::growing`]: the pushes of each body, closed over the calls (an unknown callee may push anywhere).
+    /// [`Indexes::growing`]: the stores of each body, closed over the calls (an unknown callee may store anywhere).
     fn growing(&self, rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashMap<DefId, Option<BTreeSet<usize>>> {
         let own = |body: &Body| -> BTreeSet<usize> {
             let pushes = body.blocks.iter().filter_map(|bb| match &bb.terminator.kind {
@@ -206,6 +211,11 @@ impl Indexes {
                     _ => None,
                 });
                 for dest in dests {
+                    // (a link stored in place of an element, or a bucket replaced. This rests on reading the window
+                    // check only: no test shows a fact carried across a call that replaces an element in place)
+                    if let Some((k, Reach::Element | Reach::Bucket | Reach::Whole)) = reach(rel, &self.fields, body, dest) {
+                        whole.insert(k);
+                    }
                     let ty = match written(rel, &body.locals, dest) {
                         Written::Target(t) | Written::Element(t) => t,
                         Written::Field(f) => field_ty(rel, f.strukt, f.field),
@@ -260,7 +270,8 @@ impl Indexes {
     pub(crate) fn candidates(&self, rel: &TypeRel, _bodies: &FxHashMap<DefId, Body>) -> Vec<super::Candidate> {
         let mut out = Vec::new();
         for f in &self.fields {
-            if super::owns_by_fields(rel, f.field.strukt, f.target) {
+            // (the elements of an owning index are owners of the holder: owned by construction)
+            if !f.owning && super::owns_by_fields(rel, f.field.strukt, f.target) {
                 out.push(super::Candidate::ElemOwned(f.field));
             }
             for &key in &f.keys {
@@ -673,6 +684,17 @@ pub(super) fn index_shape(rel: &TypeRel, ty: TyId) -> Option<(TyId, bool)> {
         TyKind::Buffer(inner) => link_target(*inner).map(|t| (t, true)),
         _ => link_target(*elem).map(|t| (t, false)),
     }
+}
+
+/// `Some(T)` if the type is `[[*mut T]]` with a struct `T`: the storage of an owning index ([`IndexField::owning`]).
+pub(super) fn owning_shape(rel: &TypeRel, ty: TyId) -> Option<TyId> {
+    let TyKind::Buffer(elem) = rel.kind(ty) else { return None };
+    super::owner_array(rel, *elem).map(|(_, target)| target)
+}
+
+/// The struct an index field of type `ty` links to or owns.
+pub(super) fn indexed_struct(rel: &TypeRel, ty: TyId) -> Option<TyId> {
+    index_shape(rel, ty).map(|(t, _)| t).or_else(|| owning_shape(rel, ty))
 }
 
 /// The instances of `std.prelude::buffer_swap_remove` among the bodies.
@@ -1113,6 +1135,12 @@ impl Check<'_, '_> {
         if !ok || special.iter().any(|l| !kinds.contains_key(l)) {
             return self.reject("a variable holds index storage of an unknown kind", Some(body));
         }
+        // (the buckets of an owning index are not lent, sliced or moved out: their owners stay where they are
+        // followed)
+        if self.owning() && kinds.values().any(|k| !matches!(k, LocalKind::Empty)) {
+            return self.reject("a variable holds a link to, a slice of or a bucket of an owning index", Some(body));
+        }
+        let replacing = self.replacements(body);
         // (a local that is moved into an empty one is empty too)
         let moved_in = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
             StatementKind::Assign(dest, Rvalue::Use(Operand::Move(p))) => Some((dest.whole_local()?, p.whole_local()?)),
@@ -1122,9 +1150,10 @@ impl Check<'_, '_> {
             return self.reject("an array with links is moved into an empty one", Some(body));
         }
         // every use of a special local and of a place that reaches an index field
-        for bb in &body.blocks {
-            for st in &bb.statements {
+        for (b, bb) in body.blocks.iter().enumerate() {
+            for (i, st) in bb.statements.iter().enumerate() {
                 match &st.kind {
+                    StatementKind::Assign(..) if replacing.contains(&(b, i)) => {}
                     StatementKind::Assign(dest, rv) => {
                         if !self.assignment(body, &kinds, dest, rv) {
                             return self.reject(&format!("an assignment to {dest:?} that is no recognised form: {rv:?}"), Some(body));
@@ -1156,6 +1185,47 @@ impl Check<'_, '_> {
             }
         }
         let _ = rel;
+    }
+
+    /// Whether the index fields of this target own their elements ([`IndexField::owning`]).
+    fn owning(&self) -> bool {
+        self.fields.iter().any(|f| f.owning)
+    }
+
+    /// The statements (block, position) of the replacements of elements of an owning index: the element is moved
+    /// into a variable that is destroyed by the next statement, and the same place is assigned a moved variable
+    /// later in the block, with only storage markers and runtime checks between (`_e = move h.f[b][i]; DestroyGroup([_e]);
+    /// StorageDead(_e); h.f[b][i] = move _n`): the two assignments. (The positions are locals, which nothing
+    /// between assigns.)
+    fn replacements(&self, body: &Body) -> FxHashSet<(usize, usize)> {
+        let mut out = FxHashSet::default();
+        if !self.owning() {
+            return out;
+        }
+        for (b, bb) in body.blocks.iter().enumerate() {
+            let sts = &bb.statements;
+            for i in 0..sts.len() {
+                let StatementKind::Assign(dest, Rvalue::Use(Operand::Move(elem))) = &sts[i].kind else { continue };
+                let Some(l) = dest.whole_local() else { continue };
+                if self.reach(body, elem).map(|(_, r)| r) != Some(Reach::Element) {
+                    continue;
+                }
+                let destroyed = matches!(sts.get(i + 1).map(|s| &s.kind),
+                    Some(StatementKind::DestroyGroup { places, partial, .. }) if partial.is_empty() && places.len() == 1 && places[0].whole_local() == Some(l));
+                if !destroyed {
+                    continue;
+                }
+                let markers = |k: &StatementKind| {
+                    matches!(k, StatementKind::StorageDead(_) | StatementKind::StorageLive(_) | StatementKind::Nop | StatementKind::Rt(_))
+                };
+                let Some(j) = (i + 2..sts.len()).find(|j| !markers(&sts[*j].kind)) else { continue };
+                if matches!(&sts[j].kind, StatementKind::Assign(d, Rvalue::Use(Operand::Move(q))) if d == elem && q.whole_local().is_some()) {
+                    out.insert((b, i));
+                    out.insert((b, j));
+                }
+            }
+        }
+        out
     }
 
     /// Whether an operand that is read (not as part of a recognised form) is allowed: a copy of an element, a place
@@ -1196,8 +1266,7 @@ impl Check<'_, '_> {
             None | Some((_, Reach::Through)) => {}
             // a bucket (or a flat index) replaced by an empty array; a nested index replaced only at construction
             Some((k, Reach::Bucket)) => {
-                let _ = k;
-                return matches!(rv, Rvalue::Use(Operand::Move(p)) if p.whole_local().is_some_and(|l| kinds.get(&l) == Some(&LocalKind::Empty)));
+                return !self.fields[k].owning && matches!(rv, Rvalue::Use(Operand::Move(p)) if p.whole_local().is_some_and(|l| kinds.get(&l) == Some(&LocalKind::Empty)));
             }
             Some((_, Reach::Whole | Reach::Element | Reach::Other)) => return false,
         }

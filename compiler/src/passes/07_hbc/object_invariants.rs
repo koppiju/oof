@@ -2166,6 +2166,8 @@ fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
 /// ownership checks to judge. `OOFC_TRACE_INVARIANTS` prints the candidates that are dropped, with the reason, and
 /// those that are proven.
 pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownership: FxHashSet<InstrId>) -> Invariants {
+    #[cfg(test)]
+    LAST_PROVEN.with(|last| last.borrow_mut().clear());
     let ownership = std::sync::Arc::new(ownership);
     // (the inference sees a `replace` on a slot as the moves it is, the bodies are unchanged behind it: [`lower`])
     let lowered = timing::time("lower", || lower::Lowered::of(rel, bodies));
@@ -2213,7 +2215,22 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownershi
     if trace {
         eprintln!("object invariants: {} rounds, {:?}", solved.rounds, started.elapsed());
     }
+    #[cfg(test)]
+    LAST_PROVEN.with(|last| *last.borrow_mut() = solved.proven.set.iter().map(|c| describe(rel, c)).collect());
     solved.proven
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The invariants the last inference of this thread proved, described: what the tests of single invariants look
+    /// at ([`last_proven`]).
+    static LAST_PROVEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The invariants the last inference of this thread proved ([`describe`]).
+#[cfg(test)]
+pub(crate) fn last_proven() -> Vec<String> {
+    LAST_PROVEN.with(|last| last.borrow().clone())
 }
 
 /// The destruction checks the invariants of the solution prove ([`Candidates::destructions`]), and the ownership
@@ -2231,6 +2248,9 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
         }
     }
     proven.links = LinkClasses::of(rel, bodies, &proven.indexes);
+    if trace {
+        report_vacuous(rel, bodies, &solved.executed, &solved.exploded, proven);
+    }
     let windowless = proven.windowless.clone();
     let mut copied: FxHashMap<InstrId, Vec<(DefId, window::Premises)>> = FxHashMap::default();
     // (only a destruction check that is executed has an entry in the outcome)
@@ -2947,6 +2967,26 @@ fn slot_fields(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashMap<TyId
     out
 }
 
+/// For the trace: the bodies with a return that no path of their window reaches under the invariants proven
+/// ([`window::Outcome::vacuous`]). What such a window shows is vacuous, so a hit is a bug in the window check (or a
+/// function that cannot return), never a proof. Functions without a window of their own are left out.
+fn report_vacuous(
+    rel: &TypeRel,
+    bodies: &FxHashMap<DefId, Body>,
+    executed: &FxHashMap<DefId, through::Through>,
+    exploded: &BTreeSet<DefId>,
+    proven: &Candidates,
+) {
+    // (a function without a window of its own is checked in the copies its callers execute)
+    for d in super::sorted_defs(bodies).iter().filter(|d| !exploded.contains(d) && !proven.windowless.contains(d)) {
+        if let Some(through) = executed.get(d)
+            && window::check(rel, through, proven).vacuous
+        {
+            eprintln!("vacuous window: no path of {} reaches a return", rel.tcx.program.def(*d).name);
+        }
+    }
+}
+
 /// What `OOFC_TRACE_INVARIANTS` asks to be printed to stderr: `1` the candidates and facts that are dropped (with
 /// the reason) and proven, `2` also the state where a candidate fails, `3` the state where a move-out check is not
 /// proven, `4` the state where a fact about a field fails at a loop head, `5` the statements executed per body.
@@ -3007,7 +3047,7 @@ fn describe(rel: &TypeRel, c: &Candidate) -> String {
 
 /// The name of the key field `key` of the objects the index field links to.
 fn key_name(rel: &TypeRel, index: FieldRef, key: u32) -> String {
-    let target = field_ty(rel, index.strukt, index.field).and_then(|t| index::index_shape(rel, t)).map(|(t, _)| t);
+    let target = field_ty(rel, index.strukt, index.field).and_then(|t| index::indexed_struct(rel, t));
     target.map_or_else(|| key.to_string(), |t| format!("{}.{}", rel.name(t), field_name(rel, FieldRef { strukt: t, field: key })))
 }
 

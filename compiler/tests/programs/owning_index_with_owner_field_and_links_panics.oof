@@ -1,0 +1,41 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (owning index): an owning index next to an owner field and a link index to the same entries.
+use std.io
+struct Entry(i64 key, i64 value)
+struct Store([[*mut Entry]] buckets, ?*mut Entry spare, [&mut Entry] recent)
+impl Store {
+    Self create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Store(b, none, new [&mut Entry])
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    u0 mut.stage(i64 key) {
+        if none = this.spare {
+            this.spare = some(new Entry(key, key * 10))
+            if some(s) = this.spare { this.recent.push(&mut *s) }
+        }
+    }
+    u0 mut.commit() {
+        if some(s) = this.spare {
+            b := this.bucket_of(s.key)
+            this.buckets[b].push(s)
+        }
+    }
+    u0 mut.drop_last(i64 key) {
+        b := this.bucket_of(key)
+        if some(e) = this.buckets[b].pop() { e.value = 0 }
+    }
+    i64 .latest() {
+        if this.recent.len > 0 { return this.recent[this.recent.len - 1].value }
+        -1
+    }
+}
+u8 main() {
+    mut s := Store::create()
+    s.stage(17)
+    s.commit()
+    s.drop_last(17)
+    io::println(f"{s.latest()}")
+    0
+}

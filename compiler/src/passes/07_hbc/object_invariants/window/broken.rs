@@ -58,6 +58,9 @@ impl Window<'_> {
             }
             // an object has one owner (an optional owner field that was moved out of holds `none`)
             Candidate::Unique(f) if self.inv.types.optional_owner(self.rel, f.strukt, f.field) => None,
+            // a mirror with this back field holds of the same state (or is dropped, and this check repeated with
+            // it gone): every object whose field points to `p` is what `p`'s forward field points to, one object
+            Candidate::Unique(f) if self.inv.set.iter().any(|c| matches!(c, Candidate::Mirror { back, .. } if *back == f)) => None,
             Candidate::Unique(f) => {
                 for x in live(f.strukt).filter(|x| written(*x, f.field)) {
                     let ok = match st.val(x, f.field) {

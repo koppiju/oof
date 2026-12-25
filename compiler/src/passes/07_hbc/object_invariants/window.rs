@@ -128,6 +128,9 @@ pub(super) struct Outcome {
     pub exploded: bool,
     /// the body was given up, for whatever reason
     pub given_up: bool,
+    /// the body has a return, but no path reached one: its start is infeasible under the candidates, and what the
+    /// window shows of them is vacuous (the trace reports it, [`super::report_vacuous`])
+    pub vacuous: bool,
     /// what every path has shown about the destruction checks in copies of callees that have no window of their
     /// own ([`Through::copied_from`])
     pub copied: Vec<(InstrId, Proof)>,
@@ -267,9 +270,10 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         links: std::cell::OnceCell::new(),
         joins: if through.in_pieces() { through.joins(rel) } else { Vec::new() },
     };
-    if let Err(why) = window.run() {
-        return Outcome { exploded: why == TOO_MANY_PATHS, ..given_up(rel, body, inv, why) };
-    }
+    let vacuous = match window.run() {
+        Ok(vacuous) => vacuous,
+        Err(why) => return Outcome { exploded: why == TOO_MANY_PATHS, ..given_up(rel, body, inv, why) },
+    };
     let viewed = Viewed {
         facts: window.viewed_facts.into_iter().collect(),
         views: window.viewed_views.into_iter().collect(),
@@ -285,6 +289,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         copied: window.copied.into_iter().collect(),
         windowless,
         rescuable,
+        vacuous,
         ..Outcome::default()
     };
     for (id, proof) in window.proofs {
@@ -347,8 +352,8 @@ struct HeadFacts {
 }
 
 impl Window<'_> {
-    /// Executes all paths. `Err` if the body is given up.
-    fn run(&mut self) -> Result<(), &'static str> {
+    /// Executes all paths: whether the run is vacuous ([`Outcome::vacuous`]). `Err` if the body is given up.
+    fn run(&mut self) -> Result<bool, &'static str> {
         let body = self.body;
         let (heads, quiet) = (self.heads, self.quiet);
         // the states without objects that have entered each block
@@ -362,6 +367,8 @@ impl Window<'_> {
         // again after a case split)
         let mut work: Vec<(usize, usize, bool, Box<State>)> = vec![(0, 0, true, Box::new(entry))];
         let mut steps = 0;
+        // (the paths that reached a return)
+        let mut returned = 0;
         while let Some((b, i, arrives, mut st)) = work.pop() {
             steps += 1;
             let max_steps = match (self.calls.is_empty(), self.loop_copies) {
@@ -529,7 +536,9 @@ impl Window<'_> {
             } else {
                 // (a call that ends the window starts the next one without the mark)
                 st.owner_stored |= self.call_stores_owner(&bb.terminator.kind);
+                let returns = matches!(bb.terminator.kind, TerminatorKind::Return);
                 self.terminator(b, &st).map(|next| {
+                    returned += usize::from(returns);
                     work.extend(next.into_iter().map(|(t, mut s)| {
                         s.came_from = Some(b);
                         s.started = true;
@@ -547,7 +556,8 @@ impl Window<'_> {
         if super::trace() == Some(5) {
             eprintln!("{}: {steps} steps", self.rel.tcx.program.def(body.owner).name);
         }
-        Ok(())
+        let has_return = body.blocks.iter().any(|bb| matches!(bb.terminator.kind, TerminatorKind::Return));
+        Ok(returned == 0 && has_return && self.joins.is_empty())
     }
 
     /// The state in which a path goes on behind the entry of a quiet loop (with head `blocks[..]`'s blocks): what
@@ -1176,6 +1186,8 @@ impl<'w, 'r> Exec<'w, 'r> {
         let v = match (loc, ty) {
             // an element of an index is a link; a bucket is moved out only to be destroyed ([`super::index`])
             (Loc::Ix(x, Part::Elem(b, pos)), _) if !moved => V::Ptr(self.read_elem(x, b, pos)?),
+            // (an owner moved out of an owning index, to be destroyed and replaced at once)
+            (Loc::Ix(x, Part::Elem(b, pos)), _) if self.owning_ix(x) => V::Ptr(self.ix_take_in_place(x, b, pos)?),
             (Loc::Ix(x, Part::Bucket(b)), _) if moved => {
                 self.ix_empty(x, b);
                 V::Unknown
@@ -1518,6 +1530,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             Loc::Bag(k, pos) => self.bag_store(k, pos, v)?,
             // a bucket (a flat index) is replaced only by an empty array ([`super::index`])
             Loc::Ix(x, Part::Bucket(b)) => self.ix_empty(x, b),
+            Loc::Ix(x, Part::Elem(b, pos)) if self.owning_ix(x) => self.ix_put_in_place(x, b, pos, v)?,
             Loc::Ix(x, _) => self.st.ixs[x].tainted = true,
             Loc::Obj(o) => self.fill(o, v)?,
             Loc::Unmodeled => {

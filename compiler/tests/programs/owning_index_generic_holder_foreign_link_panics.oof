@@ -1,0 +1,48 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (owning index): a generic holder with two type arguments; one instance gets a link from outside its index.
+use std.io
+struct Entry[T](i64 key, T value, ?&mut Entry[T] next)
+struct Table[T]([[*mut Entry[T]]] buckets, ?&mut Entry[T] first)
+impl Table[T] {
+    Self create() {
+        mut b := new [[*mut Entry[T]]]
+        for _ in 0..8 { b.push(new [*mut Entry[T]]) }
+        Table[T](b, none)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry[T] mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key, T value) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry[T](key, value, none))
+    }
+    u0 mut.mark(i64 key) { this.first = this.find(key) }
+    u0 mut.mark_in(&mut Table[T] other, i64 key) { this.first = other.find(key) }
+    i64 .first_key() {
+        if some(f) = this.first { return f.key }
+        -1
+    }
+}
+u8 main() {
+    mut t := Table[i64]::create()
+    mut u := Table[u8]::create()
+    mut w := Table[u8]::create()
+    for i in 0..8 { t.add(i, i)
+        u.add(i, 1)
+        w.add(i, 2) }
+    t.mark(3)
+    u.mark(4)
+    {
+        mut v := Table[u8]::create()
+        v.add(5, 3)
+        u.mark_in(&mut v, 5)
+    }
+    io::println(f"{t.first_key()} {u.first_key()}")
+    0
+}

@@ -1,0 +1,47 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (owning index): an entry popped from the owning index is still linked from a flat index of links.
+use std.io
+struct Entry(i64 key, i64 value)
+struct Store([[*mut Entry]] buckets, [&mut Entry] recent)
+impl Store {
+    Self create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Store(b, new [&mut Entry])
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.find(key) {
+            e.value = value
+            return
+        }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, value))
+    }
+    u0 mut.touch(i64 key) {
+        if some(e) = this.find(key) { this.recent.push(e) }
+    }
+    u0 mut.drop_last(i64 key) {
+        b := this.bucket_of(key)
+        if some(e) = this.buckets[b].pop() { e.value = 0 }
+    }
+    i64 .latest() {
+        if this.recent.len > 0 { return this.recent[this.recent.len - 1].value }
+        -1
+    }
+}
+u8 main() {
+    mut s := Store::create()
+    for i in 0..20 { s.put(i, i * 10) }
+    s.touch(17)
+    s.drop_last(17)
+    io::println(f"{s.latest()}")
+    0
+}

@@ -1,0 +1,46 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (owning index): the holder is replaced by a new table that keeps the old one's link into its entries.
+use std.io
+struct Entry(i64 key, ?&mut Entry next)
+struct Table([[*mut Entry]] buckets, ?&mut Entry first)
+impl Table {
+    Table create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Table(b, none)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, none))
+    }
+    u0 mut.mark(i64 key) { this.first = this.find(key) }
+    Table mut.split() {
+        old := replace(this, Table::create())
+        this.first = old.first
+        old
+    }
+    i64 .first_key() {
+        if some(f) = this.first { return f.key }
+        -1
+    }
+}
+u8 main() {
+    mut t := Table::create()
+    for i in 0..20 { t.add(i) }
+    t.mark(5)
+    {
+        old := t.split()
+        io::println(f"{t.first_key()} {old.first_key()}")
+    }
+    io::println(f"{t.first_key()}")
+    0
+}

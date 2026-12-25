@@ -1,0 +1,45 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (owning index): the destructor of an entry replaced in place stores a link to it into its table.
+use std.io
+struct Entry(i64 key, ?&mut Table home)
+struct Table([[*mut Entry]] buckets, ?&mut Entry first)
+impl Entry {
+    @implicit pub u0 drop(Self self) {
+        if some(h) = self.home { h.first = h.find(self.key) }
+    }
+}
+impl Table {
+    Table create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Table(b, none)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, some(this)))
+    }
+    u0 mut.renew(i64 key) {
+        b := this.bucket_of(key)
+        if this.buckets[b].len > 0 { this.buckets[b][0] = new Entry(key + 8, none) }
+    }
+    i64 .first_key() {
+        if some(f) = this.first { return f.key }
+        -1
+    }
+}
+u8 main() {
+    mut t := Table::create()
+    for i in 0..8 { t.add(i) }
+    t.renew(3)
+    io::println(f"{t.first_key()}")
+    0
+}

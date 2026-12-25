@@ -1,0 +1,51 @@
+//@ panic: index 4 out of range for length 4
+// NEGATIVE (owning index): an index computed before a pop is used after it.
+use std.io
+struct Entry(i64 key, i64 value)
+struct Store([[*mut Entry]] buckets)
+impl Store {
+    Self create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Store(b)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.find(key) {
+            e.value = value
+            return
+        }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, value))
+    }
+    i64 mut.shrink(i64 key) {
+        b := this.bucket_of(key)
+        mut i64 s = 0
+        for i in 0..this.buckets[b].len {
+            if i % 2 == 0 { _ := this.buckets[b].pop() }
+            s += this.buckets[b][i].key
+        }
+        s
+    }
+    i64 mut.stale(i64 key) {
+        b := this.bucket_of(key)
+        n := this.buckets[b].len
+        if n == 0 { return 0 }
+        _ := this.buckets[b].pop()
+        this.buckets[b][n - 1].key
+    }
+}
+u8 main() {
+    mut s := Store::create()
+    for i in 0..40 { s.put(i, i * 10) }
+    io::println(f"{s.stale(3)}")
+    io::println(f"{s.shrink(4)}")
+    0
+}

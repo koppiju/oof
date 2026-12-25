@@ -1,0 +1,68 @@
+//@ panic: failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (owning index): the caller holds a link to the entry that a callee pops.
+use std.io
+struct Entry(i64 key, ?&mut Entry newer, ?&mut Entry older)
+struct Table([[*mut Entry]] buckets)
+impl Table {
+    Table create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..8 { b.push(new [*mut Entry]) }
+        Table(b)
+    }
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.add(i64 key) {
+        if some(_) = this.find(key) { return }
+        b := this.bucket_of(key)
+        this.buckets[b].push(new Entry(key, none, none))
+    }
+    u0 mut.chain(i64 from, i64 to) {
+        if some(a) = this.find(from) {
+            if some(z) = this.find(to) {
+                if none = a.newer {
+                    if none = z.older {
+                        a.newer = some(z)
+                        z.older = some(a)
+                    }
+                }
+            }
+        }
+    }
+    u0 mut.unlink(&mut Entry e) {
+        if some(n) = e.newer { n.older = none }
+        if some(o) = e.older { o.newer = none }
+        e.newer = none
+        e.older = none
+    }
+    u0 mut.remove(i64 key) {
+        b := this.bucket_of(key)
+        if some(e) = this.buckets[b].pop() {
+            if some(n) = e.newer { n.older = none }
+            if some(o) = e.older { o.newer = none }
+            e.newer = none
+            e.older = none
+        }
+    }
+    i64 mut.peek(i64 key) {
+        if some(a) = this.find(key) {
+            if some(n) = a.newer { return n.key }
+        }
+        -1
+    }
+}
+u8 main() {
+    mut t := Table::create()
+    for i in 0..20 { t.add(i) }
+    for i in 0..19 { t.chain(i, i + 1) }
+    x := t.find(19)?!
+    t.remove(3)
+    io::println(f"{x.key}")
+    io::println(f"{t.peek(2)} {t.peek(10)} {t.peek(18)}")
+    0
+}

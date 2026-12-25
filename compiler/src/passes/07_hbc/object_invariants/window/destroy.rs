@@ -684,6 +684,15 @@ impl<'r> Exec<'_, 'r> {
                         self.kill(q);
                     }
                 }
+                // (the elements of an owning index that the path knows of)
+                Some(V::Ix(x)) if self.owning_ix(x) => {
+                    let ix = &self.st.ixs[x];
+                    let named = ix.reads.iter().map(|(.., e)| *e).chain(ix.added.iter().map(|a| a.obj)).chain(ix.held_at_start.iter().copied());
+                    let members: BTreeSet<Sym> = named.filter(|e| ix.links_to(*e)).collect();
+                    for q in members {
+                        self.kill(q);
+                    }
+                }
                 _ => {}
             }
         }

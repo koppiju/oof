@@ -28,6 +28,7 @@ mod measures;
 mod mirrors;
 mod object_invariants;
 mod own_views;
+mod owning_index;
 mod ownership;
 mod pins;
 mod postconditions;
