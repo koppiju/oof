@@ -1,8 +1,9 @@
 "use strict";
 
 // Generates the colour themes "oof Light" and "oof Dark" (themes/*.json) from the palettes below: `node
-// scripts/build-themes.js`. The colours of the first two groups are those of the website (its variables `--oof-*`); the
-// others extend them to what the editor tells apart in addition, and the colours of the window are mixed from them.
+// scripts/build-themes.js`. The first two groups are the colours of the website (its variables `--oof-*`), except that
+// strings have the colour of numbers there, and numbers a green like that of VS Code's "Dark Modern"; the others extend
+// them to what the editor tells apart in addition, and the colours of the window are mixed from them.
 // `npm test` checks that the committed themes are the generated ones and that their text is readable.
 
 const fs = require("fs");
@@ -13,17 +14,17 @@ const PALETTES = {
     type: "light",
     bg: "#FCFBFF", surface: "#F3F0FF", border: "#E4DDFB", text: "#2D2645", muted: "#686180",
     primary: "#7C5FE0", onPrimary: "#FFFFFF", accent: "#2F9C92", link: "#6E52D1",
-    keyword: "#6747D2", typeName: "#1F7A72", string: "#43701F", number: "#AD3F68", comment: "#857D9E", func: "#3A5EC4",
-    modifier: "#4338B8", visibility: "#0B7296", attribute: "#8F6100",
-    magenta: "#A02BA8", error: "#C22F4D", warning: "#9A5B00",
+    keyword: "#6747D2", typeName: "#1F7A72", string: "#AD3F68", number: "#4C6E3C", comment: "#857D9E", func: "#3A5EC4",
+    modifier: "#4338B8", visibility: "#686180", variant: "#0B7296", attribute: "#8F6100",
+    green: "#43701F", magenta: "#A02BA8", error: "#C22F4D", warning: "#9A5B00",
   },
   "oof Dark": {
     type: "dark",
     bg: "#1A1726", surface: "#232035", border: "#363150", text: "#EEEAFB", muted: "#ADA6C8",
     primary: "#C4B5FD", onPrimary: "#1A1726", accent: "#7DD3C8", link: "#D6CCFE",
-    keyword: "#C4B5FD", typeName: "#7DD3C8", string: "#BEE3A0", number: "#F5B3CB", comment: "#6F6890", func: "#A5C8FF",
-    modifier: "#8C9BFF", visibility: "#5CCBF0", attribute: "#F2C879",
-    magenta: "#F09CF0", error: "#FF8A9E", warning: "#F0B860",
+    keyword: "#C4B5FD", typeName: "#7DD3C8", string: "#F5B3CB", number: "#B5CEA8", comment: "#6F6890", func: "#A5C8FF",
+    modifier: "#8C9BFF", visibility: "#ADA6C8", variant: "#5CCBF0", attribute: "#F2C879",
+    green: "#BEE3A0", magenta: "#F09CF0", error: "#FF8A9E", warning: "#F0B860",
   },
 };
 
@@ -114,10 +115,10 @@ function windowColors(p) {
     "peekViewResult.background": surface, "peekViewTitle.background": surface,
     "editorError.foreground": p.error, "editorWarning.foreground": p.warning, "editorInfo.foreground": p.func,
     "editorHint.foreground": accent, "editorUnnecessaryCode.opacity": "#000000A0",
-    "editorGutter.addedBackground": p.string, "editorGutter.modifiedBackground": p.func,
+    "editorGutter.addedBackground": p.green, "editorGutter.modifiedBackground": p.func,
     "editorGutter.deletedBackground": p.error, "editorOverviewRuler.border": border,
-    "diffEditor.insertedTextBackground": fade(p.string, 20), "diffEditor.removedTextBackground": fade(p.error, 20),
-    "gitDecoration.addedResourceForeground": p.string, "gitDecoration.untrackedResourceForeground": p.string,
+    "diffEditor.insertedTextBackground": fade(p.green, 20), "diffEditor.removedTextBackground": fade(p.error, 20),
+    "gitDecoration.addedResourceForeground": p.green, "gitDecoration.untrackedResourceForeground": p.green,
     "gitDecoration.modifiedResourceForeground": p.func, "gitDecoration.deletedResourceForeground": p.error,
     "gitDecoration.conflictingResourceForeground": p.magenta, "gitDecoration.ignoredResourceForeground": p.comment,
     "debugIcon.breakpointForeground": p.error, "editor.stackFrameHighlightBackground": fade(p.attribute, 25),
@@ -125,7 +126,7 @@ function windowColors(p) {
     "terminal.background": bg, "terminal.foreground": text, "terminalCursor.foreground": primary,
   };
   const ansi = {
-    Black: p.type === "dark" ? border : text, Red: p.error, Green: p.string, Yellow: p.attribute, Blue: p.func,
+    Black: p.type === "dark" ? border : text, Red: p.error, Green: p.green, Yellow: p.attribute, Blue: p.func,
     Magenta: p.magenta, Cyan: p.typeName, White: p.type === "dark" ? text : muted,
   };
   for (const [name, color] of Object.entries(ansi)) {
@@ -142,15 +143,17 @@ function tokenColors(p) {
     rule(p.text, ["source", "variable", "punctuation", "keyword.operator", "meta.embedded"]),
     rule(p.comment, ["comment", "punctuation.definition.comment"], "italic"),
     rule(p.string, ["string", "punctuation.definition.string"]),
-    rule(p.number, ["constant.numeric", "constant.language", "constant.character.escape", "constant.other.placeholder"]),
+    rule(p.number, ["constant.numeric", "constant.character.escape", "constant.other.placeholder"]),
     rule(p.keyword, ["keyword", "keyword.control", "keyword.operator.new", "keyword.operator.expression", "variable.language"]),
-    rule(p.modifier, ["storage.type", "storage.modifier"]),
+    rule(p.modifier, ["storage.type", "storage.modifier", "constant.language"]),
     rule(p.typeName, [
       "entity.name.type", "entity.name.class", "entity.other.inherited-class", "entity.name.namespace", "support.type",
       "support.class", "entity.name.tag",
     ]),
     rule(p.func, ["entity.name.function", "support.function", "meta.function-call.generic"]),
-    rule(p.visibility, ["variable.other.enummember", "variable.other.constant", "support.constant"]),
+    rule(p.variant, ["variable.other.enummember", "variable.other.constant", "support.constant"]),
+    // the grammar gives `pub` the scope of variants as well, for themes without a colour for it
+    rule(p.visibility, ["storage.modifier.pub variable.other.enummember", "storage.modifier.override"]),
     rule(p.attribute, ["entity.other.attribute-name", "meta.decorator", "entity.name.function.decorator"]),
     rule(p.error, ["invalid"]),
     rule(p.primary, ["markup.heading", "markup.heading entity.name"], "bold"),
@@ -168,9 +171,10 @@ function semanticTokenColors(p) {
   return {
     namespace: p.typeName, type: p.typeName, struct: p.typeName, class: p.typeName, enum: p.typeName,
     interface: p.typeName, typeParameter: p.typeName, function: p.func, method: p.func, macro: p.func,
-    property: p.text, parameter: p.text, variable: p.text, enumMember: p.visibility, keyword: p.keyword,
+    property: p.text, parameter: p.text, variable: p.text, enumMember: p.variant, keyword: p.keyword,
     declarationKeyword: p.modifier, modifierKeyword: p.modifier, visibilityModifier: p.visibility,
-    constantKeyword: p.number, attribute: p.attribute, decorator: p.attribute,
+    overrideModifier: p.visibility,
+    constantKeyword: p.modifier, attribute: p.attribute, decorator: p.attribute,
     string: p.string, number: p.number, comment: p.comment,
   };
 }

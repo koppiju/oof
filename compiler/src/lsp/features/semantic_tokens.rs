@@ -47,15 +47,17 @@ enum TokenType {
     Attribute,
     /// `struct`, `enum`, `trait`, `impl`, `extern`, `fn`
     DeclarationKeyword,
-    /// `mut`, `override`, `unsafe`
+    /// `mut`, `as`, `own`
     ModifierKeyword,
     /// `pub`
     VisibilityModifier,
+    /// `override`
+    OverrideModifier,
     /// `true`, `false`, `none`, `some`
     ConstantKeyword,
 }
 
-const TOKEN_TYPES: [SemanticTokenType; 18] = [
+const TOKEN_TYPES: [SemanticTokenType; 19] = [
     SemanticTokenType::NAMESPACE,
     SemanticTokenType::TYPE,
     SemanticTokenType::STRUCT,
@@ -74,6 +76,7 @@ const TOKEN_TYPES: [SemanticTokenType; 18] = [
     SemanticTokenType::new("declarationKeyword"),
     SemanticTokenType::new("modifierKeyword"),
     SemanticTokenType::new("visibilityModifier"),
+    SemanticTokenType::new("overrideModifier"),
     SemanticTokenType::new("constantKeyword"),
 ];
 
@@ -281,7 +284,8 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
             TokenType::Keyword
         }
         K::Struct | K::Enum | K::Trait | K::Impl | K::Extern | K::Fn => TokenType::DeclarationKeyword,
-        K::Mut | K::Override | K::As => TokenType::ModifierKeyword,
+        K::Mut | K::As => TokenType::ModifierKeyword,
+        K::Override => TokenType::OverrideModifier,
         K::Pub => TokenType::VisibilityModifier,
         K::True | K::False | K::None | K::Some => TokenType::ConstantKeyword,
         K::New | K::Typeof | K::Sizeof | K::This | K::SelfType | K::Class | K::Static => {

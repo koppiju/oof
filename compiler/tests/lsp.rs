@@ -1597,6 +1597,19 @@ fn semantic_tokens(client: &mut Client, uri: &str, text: &str) -> Vec<(String, S
     out
 }
 
+/// `override` has a token type of its own, so that a theme can colour it like `pub`.
+#[test]
+fn semantic_tokens_of_override() {
+    let main = uri(&workspace("semantic_tokens_override").join("main.oof"));
+    let text = "trait Shape {\n    u8 .sides(&Self this) { 0 }\n}\nstruct Line(u8 n)\nimpl Shape for Line {\n    \
+                override u8 .sides(&Self this) { this.n }\n}\nu8 main() { Line(0).sides() }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let types: Vec<&str> = tokens.iter().filter(|(t, ..)| t == "override").map(|(_, ty, _)| ty.as_str()).collect();
+    assert_eq!(types, ["overrideModifier"], "{tokens:?}");
+}
+
 #[test]
 fn semantic_tokens_tell_types_from_values() {
     let main = uri(&workspace("semantic_tokens").join("main.oof"));

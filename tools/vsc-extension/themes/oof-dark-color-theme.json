@@ -223,18 +223,17 @@
         "punctuation.definition.string"
       ],
       "settings": {
-        "foreground": "#BEE3A0"
+        "foreground": "#F5B3CB"
       }
     },
     {
       "scope": [
         "constant.numeric",
-        "constant.language",
         "constant.character.escape",
         "constant.other.placeholder"
       ],
       "settings": {
-        "foreground": "#F5B3CB"
+        "foreground": "#B5CEA8"
       }
     },
     {
@@ -252,7 +251,8 @@
     {
       "scope": [
         "storage.type",
-        "storage.modifier"
+        "storage.modifier",
+        "constant.language"
       ],
       "settings": {
         "foreground": "#8C9BFF"
@@ -290,6 +290,15 @@
       ],
       "settings": {
         "foreground": "#5CCBF0"
+      }
+    },
+    {
+      "scope": [
+        "storage.modifier.pub variable.other.enummember",
+        "storage.modifier.override"
+      ],
+      "settings": {
+        "foreground": "#ADA6C8"
       }
     },
     {
@@ -354,7 +363,7 @@
         "markup.inserted"
       ],
       "settings": {
-        "foreground": "#BEE3A0"
+        "foreground": "#F5B3CB"
       }
     },
     {
@@ -384,12 +393,13 @@
     "keyword": "#C4B5FD",
     "declarationKeyword": "#8C9BFF",
     "modifierKeyword": "#8C9BFF",
-    "visibilityModifier": "#5CCBF0",
-    "constantKeyword": "#F5B3CB",
+    "visibilityModifier": "#ADA6C8",
+    "overrideModifier": "#ADA6C8",
+    "constantKeyword": "#8C9BFF",
     "attribute": "#F2C879",
     "decorator": "#F2C879",
-    "string": "#BEE3A0",
-    "number": "#F5B3CB",
+    "string": "#F5B3CB",
+    "number": "#B5CEA8",
     "comment": "#6F6890"
   }
 }

@@ -52,8 +52,8 @@ test("every colour is valid", () => {
 test("code is readable; comments are fainter, as on the website", () => {
   for (const name of names) {
     const { bg, surface, comment, ...rest } = PALETTES[name];
-    for (const key of ["text", "keyword", "typeName", "string", "number", "func", "modifier", "magenta",
-      "visibility", "attribute", "error", "warning", "muted"]) {
+    for (const key of ["text", "keyword", "typeName", "string", "number", "func", "modifier", 
+      "visibility", "green", "magenta", "variant", "attribute", "error", "warning", "muted"]) {
       assert.ok(contrast(rest[key], bg) >= 4.5, `${name}: ${key} ${contrast(rest[key], bg)}`);
       assert.ok(contrast(rest[key], surface) >= 4.5, `${name}: ${key} on the highlighted line ${contrast(rest[key], surface)}`);
     }
@@ -64,7 +64,7 @@ test("code is readable; comments are fainter, as on the website", () => {
 test("each kind of keyword has a colour of its own", () => {
   for (const name of names) {
     const p = PALETTES[name];
-    const kinds = [p.keyword, p.modifier, p.visibility, p.attribute, p.typeName, p.func, p.number];
+    const kinds = [p.keyword, p.modifier, p.visibility, p.variant, p.attribute, p.typeName, p.func, p.number];
     assert.strictEqual(new Set(kinds).size, kinds.length, name);
   }
 });

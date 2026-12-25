@@ -55,8 +55,9 @@
     }],
     "semanticTokenTypes": [
       { "id": "declarationKeyword", "superType": "keyword", "description": "A keyword that declares an item: `struct`, `enum`, `trait`, `impl`, `extern`, `fn`." },
-      { "id": "modifierKeyword", "superType": "keyword", "description": "A modifier: `mut`, `override`, `as`, `own` (of `#own T`)." },
+      { "id": "modifierKeyword", "superType": "keyword", "description": "A modifier: `mut`, `as`, `own` (of `#own T`)." },
       { "id": "visibilityModifier", "superType": "modifier", "description": "The modifier `pub`." },
+      { "id": "overrideModifier", "superType": "modifierKeyword", "description": "The modifier `override`." },
       { "id": "constantKeyword", "superType": "keyword", "description": "A keyword that denotes a value: `true`, `false`, `none`, `some`." },
       { "id": "attribute", "superType": "decorator", "description": "An attribute with its arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)`." }
     ],
@@ -66,6 +67,7 @@
         "declarationKeyword": ["storage.type.oof"],
         "modifierKeyword": ["storage.modifier.oof"],
         "visibilityModifier": ["variable.other.enummember.oof"],
+        "overrideModifier": ["storage.modifier.override.oof", "storage.modifier.oof"],
         "constantKeyword": ["constant.language.oof"],
         "attribute": ["entity.other.attribute-name.oof"]
       }
