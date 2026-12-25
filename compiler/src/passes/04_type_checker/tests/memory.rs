@@ -215,3 +215,15 @@ fn repetitions_of_move_types_need_clone() {
     let d = error_with("[T; 2] two[T](T x) { [x; 2] }\nu8 main() { 0 }", "cannot repeat");
     assert!(d.hints().iter().any(|h| h.contains("`T: Clone`")), "{d:?}");
 }
+
+/// A length is computed as a number: one that does not fit `usize`, or a shift, product or negation without a
+/// value in the range the compiler computes in, is an error and never its low bits.
+#[test]
+fn lengths_that_do_not_fit_are_errors() {
+    err_main("a := [7u8; 18446744073709551615 + 4]", "the length 18446744073709551619 is too large");
+    err_main("a := [7u8; (3 << 127) + 2 - (1 << 127)]", "overflow or division by zero in constant expression");
+    let least = "(0 - 9223372036854775808 * (18446744073709551615 + 1))";
+    err_main(&format!("a := [7u8; 3 - -{least} + {least}]"), "overflow or division by zero in constant expression");
+    let t = ok_main("a := [7u8; (1 << 100 >> 98) - 1]");
+    assert_eq!(local_ty(&t, "a"), "[u8; 3]");
+}

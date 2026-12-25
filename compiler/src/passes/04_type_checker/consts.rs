@@ -44,14 +44,23 @@ impl<'p> Checker<'p> {
     }
 
     /// Evaluates a length (of an array type or a repetition) in the current module. Errors are reported
-    /// (`negative_msg` for a negative value) and yield `0`.
+    /// (`negative_msg` for a negative value) and yield `0`. A length is a `usize`: a larger value is an error, not
+    /// its low 64 bits.
     pub(super) fn const_len(&mut self, e: &ast::Expr, negative_msg: &str) -> u64 {
         match self.const_int(self.module, e) {
-            Ok(n) if n >= 0 => n as u64,
-            Ok(_) => {
+            Ok(n) if n < 0 => {
                 self.error_hint(e.span, negative_msg, "use a length of 0 or more");
                 0
             }
+            Ok(n) => u64::try_from(n).unwrap_or_else(|_| {
+                self.error_because(
+                    e.span,
+                    format!("the length {n} is too large"),
+                    format!("a length is a `usize`, which holds 0 to {}", u64::MAX),
+                    "use a smaller length",
+                );
+                0
+            }),
             Err(msg) => {
                 self.error_because(
                     e.span,
@@ -114,7 +123,9 @@ impl<'p> Checker<'p> {
             K::Block(b) if b.stmts.is_empty() && b.tail.is_some() => {
                 self.const_int(module, b.tail.as_ref().unwrap())?
             }
-            K::Unary { op: ast::UnOp::Neg, operand } => -self.const_int(module, operand)?,
+            K::Unary { op: ast::UnOp::Neg, operand } => {
+                self.const_int(module, operand)?.checked_neg().ok_or_else(|| UNDEFINED.to_string())?
+            }
             K::Unary { op: ast::UnOp::BitNot, operand } => !self.const_int(module, operand)?,
             K::Binary { op, lhs, rhs } => {
                 let (a, b) = (self.const_int(module, lhs)?, self.const_int(module, rhs)?);
@@ -377,6 +388,9 @@ impl<'p> Checker<'p> {
     }
 }
 
+/// The error of a constant expression without a value.
+const UNDEFINED: &str = "overflow or division by zero in constant expression";
+
 /// Evaluates a binary operator on integer constants.
 pub(super) fn const_binary(op: ast::BinOp, a: i128, b: i128) -> Result<i128, String> {
     use ast::BinOp::*;
@@ -386,12 +400,17 @@ pub(super) fn const_binary(op: ast::BinOp, a: i128, b: i128) -> Result<i128, Str
         Mul => a.checked_mul(b),
         Div => a.checked_div(b),
         Rem => a.checked_rem(b),
-        Shl => u32::try_from(b).ok().and_then(|b| a.checked_shl(b)),
+        Shl => u32::try_from(b).ok().and_then(|b| shifted_left(a, b)),
         Shr => u32::try_from(b).ok().and_then(|b| a.checked_shr(b)),
         BitAnd => Some(a & b),
         BitOr => Some(a | b),
         BitXor => Some(a ^ b),
         _ => return Err(NOT_CONST.into()),
     };
-    r.ok_or_else(|| "overflow or division by zero in constant expression".to_string())
+    r.ok_or_else(|| UNDEFINED.to_string())
+}
+
+/// `a << by` as a number (`a * 2^by`), if it fits `i128`: no bit that is shifted out is lost unnoticed.
+fn shifted_left(a: i128, by: u32) -> Option<i128> {
+    a.checked_shl(by).filter(|shifted| shifted >> by == a)
 }

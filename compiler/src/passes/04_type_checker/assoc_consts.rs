@@ -163,7 +163,7 @@ impl Checker<'_> {
             K::Paren(inner) => self.eval_constant(inner, args)?,
             K::Block(b) if b.stmts.is_empty() => self.eval_constant(b.tail.as_deref()?, args)?,
             K::Unary { op, operand } => match (op, self.eval_constant(operand, args)?) {
-                (ast::UnOp::Neg, Int(v)) => Int(-v),
+                (ast::UnOp::Neg, Int(v)) => Int(v.checked_neg()?),
                 (ast::UnOp::Neg, Float(v)) => Float(-v),
                 (ast::UnOp::BitNot, Int(v)) => Int(!v),
                 (ast::UnOp::Not, Bool(b)) => Bool(!b),

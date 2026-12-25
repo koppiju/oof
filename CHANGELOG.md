@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A constant length that does not fit `usize` is an error ("the length 18446744073709551619 is too large"); before,
+  `[7u8; 18446744073709551615 + 4]` was an array of 3 elements. A shift in a constant expression that loses bits
+  (`3 << 127`) is an error like any other overflow; before, the bits were dropped.
 - Fixed an unsound case of the conditions: a comparison of two exact results whose bounds lie far apart could remove
   the check of a later division, of other arithmetic or of an index. In `x := r * 9223372036854775808`, `y := c - a`
   (of `usize` values), `if x <= y { 100 / r }` the compiler knows that `x` is at most about 2^127 and `y` at least
