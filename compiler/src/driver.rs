@@ -604,7 +604,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      oofc test <file.oof> [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [-o <output>] [build options]\n       \
                      (build, check and test take --dep <name>=<dir> once per dependency; build and test link native libraries\n       \
                      with --link-lib <name> and search them in --link-search <dir>, each repeatable)\n       \
-                     oofc check-fn <file.oof> <fn> [--json] [--own] [--reaching] [--no-tests] [--budget=<time>] [--allow-effects] [--require-proof] [build options]\n       \
+                     oofc check-fn <file.oof> <fn> [--json] [--own] [--reaching] [--no-tests] [--budget=<time>] [--allow-effects] [--require-proof] [check options]\n       \
                      oofc run <file.oof> [--interpret [--schedule-seed=<n>]] [check options] [-- <args>]\n       \
                      oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
                      oofc lsp";
@@ -870,7 +870,10 @@ pub(crate) fn parse_build_args(args: &[String], check_only: bool) -> Result<Job,
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-o" if !check_only => out = it.next().cloned(),
+            "-o" if !check_only => {
+                let path = it.next().ok_or_else(|| "error: `-o` needs the path of the executable: `-o <output>`".to_string())?;
+                out = Some(PathBuf::from(path));
+            }
             "--dep" => {
                 let spec = it.next().ok_or_else(|| "error: `--dep` needs a dependency: `--dep <name>=<dir>`".to_string())?;
                 job.deps.add_spec(spec).map_err(|e| format!("error: {e}"))?;
@@ -887,7 +890,7 @@ pub(crate) fn parse_build_args(args: &[String], check_only: bool) -> Result<Job,
         }
     }
     job.file = file.ok_or_else(|| USAGE.to_string())?;
-    job.out = (!check_only).then(|| out.map(PathBuf::from).unwrap_or_else(|| job.file.with_extension("")));
+    job.out = (!check_only).then(|| out.unwrap_or_else(|| job.file.with_extension("")));
     Ok(job)
 }
 
@@ -913,20 +916,20 @@ pub fn run(job: &Job) -> i32 {
 /// [`run`], returning the instrumentation report of a program that compiled (`poof` compares it with that of the
 /// previous build) or the exit code of a failure.
 pub fn run_with_report(job: &Job) -> Result<Report, i32> {
+    timed(job, || check_and_report(job, job.options)).map(|(_, report)| report)
+}
+
+/// Runs `passes`, the passes of the compiler that `job` needs, and prints the time of each to stderr if the job asks
+/// for it ([`Job::time_passes`]).
+pub(crate) fn timed<T>(job: &Job, passes: impl FnOnce() -> T) -> T {
     if job.time_passes {
         timing::enable();
     }
-    let result = run_timed(job);
+    let result = passes();
     if let Some(report) = timing::take_report() {
         eprint!("{report}");
     }
     result
-}
-
-/// [`run_with_report`], whose passes are timed if timing is on ([`Job::time_passes`]).
-fn run_timed(job: &Job) -> Result<Report, i32> {
-    let options = job.options;
-    check_and_report(job, options).map(|(_, report)| report)
 }
 
 /// Checks the program of `job` with `options` and finishes the job ([`finish_checked`]), printing the diagnostics,
@@ -943,13 +946,9 @@ fn check_and_report(job: &Job, options: Options) -> Result<(Checked, Report), i3
     }
 }
 
-/// The steps of `job` after a successful check of its program: rejects warnings under `--warnings=error`, runs the
-/// passes after the check ([`emit`]: the report, and the executable if the job writes one) and prints the requested
-/// report and its summary. Returns the report, or on failure the error message.
+/// The steps of `job` after a successful check of its program: runs the passes after the check ([`emit`]: the report,
+/// and the executable if the job writes one) and prints the requested report and its summary. Returns the report, or on failure the error message.
 fn finish_checked(checked: &Checked, job: &Job, options: Options) -> Result<Report, String> {
-    if job.deny_warnings && checked.warnings.iter().any(|d| d.severity == Severity::Warning) {
-        return Err("error: the program has warnings, and `--warnings=error` makes them errors".to_string());
-    }
     let instr_report = emit(checked, job.out.as_deref(), &job.cflags, &job.native, options)?;
     print_report(checked, &instr_report, job)?;
     Ok(instr_report)
@@ -1013,6 +1012,16 @@ pub fn main_run(args: &[String]) -> i32 {
             return 2;
         }
     };
+    if seed.is_some() && !interpret {
+        eprintln!("error: `--schedule-seed` chooses the order in which the interpreter runs the tasks: it needs `--interpret`");
+        eprintln!("  note: the tasks of a built program are threads, which the operating system schedules");
+        return 2;
+    }
+    if interpret && let Some(option) = options.iter().find(|a| is_executable_option(a)) {
+        eprintln!("error: `{option}` has no effect with `--interpret`: it changes the executable, and none is built");
+        eprintln!("  hint: remove the option, or run the program without `--interpret`");
+        return 2;
+    }
     // (a hidden testing mode of the compiler: the interpreter tests the claims of the static proofs)
     let assert_proofs = options.iter().any(|a| a == "--assert-proofs");
     if assert_proofs && !interpret {
@@ -1053,6 +1062,12 @@ pub fn main_run(args: &[String]) -> i32 {
     }
 }
 
+/// Whether the option `option` only changes how the executable is built or linked.
+fn is_executable_option(option: &str) -> bool {
+    let name = option.split_once('=').map_or(option, |(name, _)| name);
+    matches!(name, "-g" | "--debug-info" | "--runtime-asserts" | "--link-lib" | "--link-search")
+}
+
 /// The exit code of a shell for a process that ended with `status` (128 plus the signal that ended it).
 fn exit_status(status: std::process::ExitStatus) -> i32 {
     #[cfg(unix)]
@@ -1067,7 +1082,7 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
 /// `assert_proofs`, the run is one of the full instrumentation that tests the claims of the static proofs of the
 /// checked program ([`proof_run`]).
 fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64, assert_proofs: bool) -> i32 {
-    let Ok((checked, _)) = check_and_report(job, job.options) else { return 1 };
+    let Ok((checked, _)) = timed(job, || check_and_report(job, job.options)) else { return 1 };
     let (checked, proofs) = match assert_proofs {
         true => match proof_run(&job.file, &job.deps, &DiskSources, job.options, &checked) {
             Ok((full, claims)) => (full, Some(claims)),
@@ -1167,21 +1182,27 @@ fn takes_value(option: &str) -> bool {
 /// test, the output of the failed ones and a summary to stdout. Returns 0 if every test passed, 1 if one failed or the
 /// program has errors, 2 if the selection names no test.
 pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
-    let Some(checked) = check_job(job, job.options.for_tests()) else { return 1 };
+    let Some((checked, exe)) = timed(job, || check_and_build_tests(job)) else { return 1 };
+    testing::run_tests(&exe, &checked.program, &checked.typed, &checked.hbc.unproven_claims, selection)
+}
+
+/// Checks the program of `job` for testing, builds its test executable and prints the report if `job` requests one;
+/// returns the checked program and the path of the executable, or `None` after printing the errors.
+fn check_and_build_tests(job: &Job) -> Option<(Checked, PathBuf)> {
+    let checked = check_job(job, job.options.for_tests())?;
     let built = build_tests(&checked, job).and_then(|(exe, instr_report)| {
         if job.requested_report().is_some() {
             print_report(&checked, &instr_report, job)?;
         }
         Ok(exe)
     });
-    let exe = match built {
-        Ok(exe) => exe,
+    match built {
+        Ok(exe) => Some((checked, exe)),
         Err(e) => {
             eprintln!("{e}");
-            return 1;
+            None
         }
-    };
-    testing::run_tests(&exe, &checked.program, &checked.typed, &checked.hbc.unproven_claims, selection)
+    }
 }
 
 /// Builds the program checked for testing (`checked`, with [`Options::for_tests`] of `job`) into the test executable
@@ -1197,11 +1218,15 @@ pub(crate) fn build_tests(checked: &Checked, job: &Job) -> Result<(PathBuf, Repo
 }
 
 /// Checks the program of `job` with `options` and prints its diagnostics (errors or warnings) to stderr; `None` if
-/// the program has errors.
+/// the program has errors, or warnings under `--warnings=error`.
 pub(crate) fn check_job(job: &Job, options: Options) -> Option<Checked> {
     match check(&job.file, &job.deps, &DiskSources, options) {
         Ok(checked) => {
             print_diags(&checked.program, &checked.warnings, job);
+            if job.deny_warnings && checked.warnings.iter().any(|d| d.severity == Severity::Warning) {
+                eprintln!("error: the program has warnings, and `--warnings=error` makes them errors");
+                return None;
+            }
             Some(checked)
         }
         Err(rejected) => {

@@ -269,6 +269,12 @@ fn test_runs_the_tests_of_the_project() {
     assert!(dir.join("target/dev/t-test").exists());
     // the program itself is built without the tests
     assert!(poof(&dir, &["run"]).status.success());
+    // with `--warnings=error`, a program with warnings runs no test
+    let main = "@test\nu0 passes() { unused := 1 }\n\nu8 main() { 0 }\n";
+    let dir = project("test-warnings", "[package]\nname = \"t\"\n", main);
+    assert!(poof(&dir, &["test"]).status.success());
+    let out = poof(&dir, &["test", "--warnings=error"]);
+    assert_eq!((out.status.code(), stdout(&out).as_str()), (Some(1), ""), "{}", stderr(&out));
 }
 
 /// Writes the files `files` (paths relative to `dir` and contents), creating their directories.

@@ -110,7 +110,7 @@ it. The next build then leaves out the check.
 
 ## Options
 
-The [options](options.md) of `oofc check` are accepted as well.
+The [options](options.md) of `oofc check` are accepted as well, except for those about the report: `check-fn` prints its own list.
 
 ### `--own`
 
@@ -118,7 +118,7 @@ Lists only the function itself. Each function it calls is a single entry: ``call
 
 ### `--no-tests`
 
-Does not run the tests.
+Does not run the tests. Cannot be combined with `--reaching`.
 
 ### `--reaching`
 

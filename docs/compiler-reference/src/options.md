@@ -144,7 +144,8 @@ A function declared `@halts` is always checked.
 
 ### `--warnings=error`, `--warnings=warn` {#warnings}
 
-With `error`, a program with [warnings](warnings.md) is not built, and the exit code is 1. The default is `warn`.
+With `error`, a program with [warnings](warnings.md) is not built, and the exit code is 1. No tests are run then either.
+The default is `warn`.
 
 ## The proofs
 
@@ -182,7 +183,7 @@ Whether the output has colours. With `auto`, the default, it has them in a termi
 
 ### `--time-passes` {#time-passes}
 
-Shows on standard error how long each step of the compiler took.
+Shows on standard error how long each step of the compiler took. The time in which the program or its tests run is not included.
 
 ## Options for work on the compiler
 

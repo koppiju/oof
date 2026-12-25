@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Options that were silently ignored now work or are errors that say why. `--warnings=error` also holds for
+  `oofc test`, `poof test` and `oofc check-fn`: a program with warnings runs no test. `--time-passes` also works for
+  `oofc test`, `oofc check-fn` and `oofc run --interpret`. Errors are: `--schedule-seed` without `--interpret`; `-g`,
+  `--link-lib`, `--link-search` and `--runtime-asserts` with it; the options about the report and `--reaching` with
+  `--no-tests` for `oofc check-fn`; and `-o` without a path.
 - `oofc test` and `poof test` print the report that `--report` or `--report-file` asks for, before they run the tests;
   they ignored these options before. The report includes the checks in the test functions.
 - `@strict` accepts the categories of `@static`: `@strict(bounds)`, `@strict(arith)`, `@strict(stack)`,

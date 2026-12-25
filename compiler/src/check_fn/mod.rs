@@ -74,6 +74,11 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
+    driver::timed(&args.job, || check(&args))
+}
+
+/// Checks the function that `args` name, prints the result and returns the exit code of [`main`].
+fn check(args: &Args) -> i32 {
     let job = &args.job;
     // (checked with the tests, which `--reaching` needs and the test runs use)
     let Some(checked) = driver::check_job(job, job.options.for_tests()) else { return 1 };
@@ -84,7 +89,7 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let tests = match run_tests(&checked, &args, &functions) {
+    let tests = match run_tests(&checked, args, &functions) {
         Ok(tests) => tests,
         Err(msg) => {
             eprintln!("{msg}");

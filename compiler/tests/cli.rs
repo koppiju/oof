@@ -928,6 +928,52 @@ fn tests_see_the_private_items_of_their_system_under_test() {
     assert!(!stderr.contains("@test(sut"), "{stderr}");
 }
 
+/// The options about the check of the program also hold for `oofc test`, `oofc run` and `oofc check-fn`: with
+/// `--warnings=error`, a program with warnings runs neither its tests nor itself; `--time-passes` prints the times.
+#[test]
+fn commands_that_run_the_program_obey_the_check_options() {
+    let dir = common::target_tmp().join("cli-check-options");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = "use std.io\n\n@test(sut = f)\nu0 t() { assume f(1) == 1 }\n\nu32 f(u32 n) {\n    unused := 1\n    n\n}\n\n\
+               u8 main() {\n    io::println(\"ran\")\n    0\n}\n";
+    std::fs::write(dir.join("w.oof"), src).unwrap();
+    let commands: [&[&str]; 4] = [&["test", "w.oof"], &["run", "w.oof"], &["run", "w.oof", "--interpret"], &["check-fn", "w.oof", "f"]];
+    for command in commands {
+        let oofc = |option: &str| {
+            let mut oofc = common::command(env!("CARGO_BIN_EXE_oofc"));
+            let out = oofc.current_dir(&dir).args(command).arg(option).output().expect("failed to run the compiler");
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            (out.status.code(), text(&out.stdout), text(&out.stderr))
+        };
+        let (code, stdout, stderr) = oofc("--warnings=error");
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{command:?}: {stderr}");
+        assert!(stderr.contains("`--warnings=error` makes them errors"), "{command:?}: {stderr}");
+        let (code, stdout, stderr) = oofc("--time-passes");
+        assert_eq!(code, Some(0), "{command:?}: {stderr}");
+        assert!(!stdout.is_empty() && stderr.contains("time-passes (wall time):"), "{command:?}: {stderr}");
+    }
+}
+
+/// An option that cannot have an effect on `oofc run` is an error that says why; so is `-o` without a path.
+#[test]
+fn options_without_an_effect_are_errors() {
+    let cases: [(&[&str], &str); 7] = [
+        (&["run", "main.oof", "--schedule-seed=7"], "it needs `--interpret`"),
+        (&["run", "main.oof", "--interpret", "-g"], "`-g` has no effect with `--interpret`"),
+        (&["run", "main.oof", "--interpret", "--link-lib", "m"], "`--link-lib` has no effect with `--interpret`"),
+        (&["run", "main.oof", "--interpret", "--link-search=lib"], "`--link-search=lib` has no effect"),
+        (&["run", "main.oof", "--interpret", "--runtime-asserts"], "`--runtime-asserts` has no effect"),
+        (&["test", "main.oof", "-o"], "`-o` needs the path of the executable"),
+        (&["check-fn", "main.oof", "f", "--report"], "`--report` has no effect on `oofc check-fn`"),
+    ];
+    for (args, message) in cases {
+        let out = common::command(env!("CARGO_BIN_EXE_oofc")).args(args).output().expect("failed to run the compiler");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
+}
+
 /// Warnings do not fail a build, unless `--warnings=error` makes them errors (for CI).
 #[test]
 fn warnings_fail_the_build_only_with_warnings_error() {

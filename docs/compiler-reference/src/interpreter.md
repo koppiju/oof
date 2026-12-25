@@ -28,6 +28,9 @@ message, it is 134, as for every panic.
 
 The stack is limited to 64 MiB and the memory for other values to 1 GiB.
 
+Options that only change the executable are errors together with `--interpret`: `-g`, `--link-lib`, `--link-search` and
+`--runtime-asserts`.
+
 ## The environment of the program
 
 The program does not see the computer it runs on. Every run finds the same environment, so its result depends only on its

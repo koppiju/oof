@@ -57,7 +57,13 @@ impl Args {
         let [file, function] = <[String; 2]>::try_from(positional).map_err(|_| usage())?;
         rest.insert(0, file);
         let job = parse_build_args(&rest, true)?;
+        reject_report_options(&job)?;
         let [json, own, reaching, no_tests, allow_effects, require_proof] = flags;
+        if reaching && no_tests {
+            return Err("error: `--reaching` selects tests to run, but `--no-tests` runs none\n  hint: remove one of \
+                        the two options"
+                .to_string());
+        }
         Ok(Args { job, function, json, own, reaching, no_tests, budget, allow_effects, require_proof })
     }
 
@@ -74,6 +80,21 @@ impl Args {
 
 /// The flags of `check-fn`, in the order of the fields of [`Args`].
 const FLAGS: [&str; 6] = ["--json", "--own", "--reaching", "--no-tests", "--allow-effects", "--require-proof"];
+
+/// Rejects the options about the instrumentation report, which `check-fn` does not print.
+fn reject_report_options(job: &Job) -> Result<(), String> {
+    let option = match () {
+        _ if job.report.is_some() => "--report",
+        _ if job.report_file.is_some() => "--report-file",
+        _ if job.options.no_arith_report => "--no-arith-report",
+        _ => return Ok(()),
+    };
+    let file = job.file.display();
+    Err(format!(
+        "error: `{option}` has no effect on `oofc check-fn`: it lists what can go wrong in one function and prints no \
+         report on the program\n  hint: use `oofc check {file} --report` for the report, or `--json` for this list as JSON"
+    ))
+}
 
 /// Whether the option `option` of `oofc check` takes the next argument as its value.
 fn takes_value(option: &str) -> bool {
@@ -106,6 +127,18 @@ mod tests {
         assert!(!a.json && !a.own && !a.reaching && a.no_tests && !a.allow_effects && a.require_proof);
         assert_eq!(a.budget, Some(Duration::from_millis(500)));
         assert!(args(&["main.oof", "f", "--budget=soon"]).unwrap_err().contains("`--budget` takes a time"));
+    }
+
+    #[test]
+    fn options_without_an_effect_are_errors() {
+        for option in ["--report", "--report=json", "--report-file=r.json", "--no-arith-report"] {
+            let e = args(&["main.oof", "f", option]).unwrap_err();
+            let name = option.split('=').next().unwrap();
+            assert!(e.starts_with(&format!("error: `{name}` has no effect")), "{e}");
+            assert!(e.contains("`oofc check main.oof --report`"), "{e}");
+        }
+        let e = args(&["main.oof", "f", "--reaching", "--no-tests"]).unwrap_err();
+        assert!(e.contains("`--no-tests` runs none"), "{e}");
     }
 
     #[test]
