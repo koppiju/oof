@@ -681,7 +681,7 @@ fn stack_checks_need_no_setup_before_main() {
     let ir = std::fs::read_to_string(build_dir.join("oof_program.ll")).unwrap();
     assert!(ir.contains("call void @oofll_rt_stack_slow("), "the program has a stack check");
     let c = std::fs::read_to_string(build_dir.join("stack_mutual_recursion.c")).unwrap();
-    assert!(c.contains("int main(void) {\n    oof_init_globals();"), "no setup before `main`");
+    assert!(c.contains("int main(void) {\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_globals();"), "no setup before `main`");
     let run = common::command(&exe).output().expect("the program runs");
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true true false\n");
 }

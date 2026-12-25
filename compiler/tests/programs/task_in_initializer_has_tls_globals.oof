@@ -1,0 +1,19 @@
+//@ run
+// A task that the initializer of a shared global starts has its own `@tls` variables, initialized before it runs, and
+// destroys them when it ends.
+use std.io
+use std.thread
+extern "C" { i32 abs(i32 n) }
+struct K(i64 v)
+impl K { @implicit pub u0 drop(Self self) { io::println(f"drop {self.v}") } }
+*K make() { unsafe { new K(abs(-6) as i64) } }
+
+@tls *K mine = make()
+
+i64 first() { thread::spawn { mine.v + 1 }->join() }
+i64 total = first()
+
+u8 main() {
+    io::println(f"{total} {mine.v}")
+    0
+}

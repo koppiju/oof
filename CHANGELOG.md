@@ -56,6 +56,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   error is destroyed; use `catch e { .. }` where its reason matters. A call at the end of a chain still needs `catch`,
   `!` or `!!`. The errors about a call in front of an `else` (`f().g() else x`, `f()!.g() else x`, `f() else x`) say
   that `else` handles `none` and not an error, and offer `?.` or `catch`, which editors insert.
+- A task that the initializer of a shared global starts has its own `@tls` variables now, initialized before it runs,
+  as the reference says. Before, it read variables without a value, which crashed if they owned something.
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
   lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an

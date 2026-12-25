@@ -3,9 +3,9 @@
 //!
 //! Folded constants are C constants. The other globals are zero-initialized storage that their initializer bodies
 //! fill in the initialization order (`Typed::init_order`): the globals shared by all threads in
-//! `oof_init_globals`, before `main`; the `@tls` globals (thread-local storage of the port, `OOFPORT_TLS`) in `oof_init_tls`, which every
-//! thread runs when it starts — the main thread after `oof_init_globals`, the thread of a context through the hooks
-//! of the runtime (`oofrt_thread_hooks`). They are destroyed in the reverse order: `oof_drop_tls` when a thread
+//! `oof_init_globals`, before `main`; the `@tls` globals (thread-local storage of the port, `OOFPORT_TLS`) in
+//! `oof_init_tls`, which every thread runs when it starts — the main thread after `oof_init_globals`, the thread of a
+//! task through the hooks of the runtime (`oofrt_thread_hooks`), also of a task that an initializer starts. They are destroyed in the reverse order: `oof_drop_tls` when a thread
 //! ends (the main thread's after `main` returns), then `oof_drop_globals`.
 //!
 //! A `sync` global, and a mutable global that a `lock` block or an arm with in-place bindings may hold a view on
@@ -20,10 +20,10 @@ use super::units::DataDef;
 use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::DefId;
 
-/// The statements of a C `main` that initialize the globals of the program and of its main thread, and make every
-/// thread of a context initialize its own.
+/// The statements of a C `main` that initialize the globals of the program and of its main thread, and make every task
+/// initialize its own. The hooks come first: the initializer of a shared global may start tasks.
 pub(super) const GLOBALS_SETUP: &str =
-    "oof_init_globals();\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_tls();";
+    "oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_globals();\n    oof_init_tls();";
 
 impl<'a> Cx<'a> {
     /// Emits the definitions of all globals and returns the C functions initializing and destroying them.
