@@ -177,4 +177,5 @@ Starts the language server, which communicates with an editor through standard i
 
 Errors, warnings and the summary go to standard error. The report goes to standard output, so that it can be saved on its
 own: `oofc check main.oof --report=json > report.json`. For `oofc run`, the report goes to standard error too.
-[`--report-file`](options.md#report-file) writes it to a file.
+`oofc test` also writes the results of the tests to standard output, after the report. To get the report on its own there, write it
+to a file with [`--report-file`](options.md#report-file).

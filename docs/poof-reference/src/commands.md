@@ -195,6 +195,8 @@ How much is shown is decided by the setting [`report`](poof-toml.md#report) in `
 | `off` | nothing |
 | `text`, `all`, `json` | the full [report](../../compiler-reference/book/options.html#report) in this form |
 
+`poof test` prints only the full report, with `text`, `all` or `json`, before it runs the tests.
+
 ## Exit codes
 
 | Code | Meaning |

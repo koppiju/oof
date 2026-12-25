@@ -951,6 +951,13 @@ fn finish_checked(checked: &Checked, job: &Job, options: Options) -> Result<Repo
         return Err("error: the program has warnings, and `--warnings=error` makes them errors".to_string());
     }
     let instr_report = emit(checked, job.out.as_deref(), &job.cflags, &job.native, options)?;
+    print_report(checked, &instr_report, job)?;
+    Ok(instr_report)
+}
+
+/// Prints the report that `job` requests, if any, and the summary of the instrumentation report `instr_report`. On
+/// failure, returns the error message.
+fn print_report(checked: &Checked, instr_report: &Report, job: &Job) -> Result<(), String> {
     let colors = job.report_colors();
     let mut text = String::new();
     match job.requested_report() {
@@ -964,18 +971,18 @@ fn finish_checked(checked: &Checked, job: &Job, options: Options) -> Result<Repo
         }
         Some(report::Format::Text | report::Format::Json) | None => {}
     }
-    text += &render_report(&checked.program, &instr_report, job, colors);
+    text += &render_report(&checked.program, instr_report, job, colors);
     if job.report_file.is_some() {
         // the file comes last: for `oofc run`, its writing marks the end of the compiler's output
-        print_summary(&instr_report, job);
+        print_summary(instr_report, job);
         job.write_report(&text)?;
     } else {
         if job.requested_report().is_some() {
             job.write_report(&text)?;
         }
-        print_summary(&instr_report, job);
+        print_summary(instr_report, job);
     }
-    Ok(instr_report)
+    Ok(())
 }
 
 /// The findings of the test runs of preconditions (D212, [`report::probe`]) for the site report of `cap`: only
@@ -1156,12 +1163,18 @@ fn takes_value(option: &str) -> bool {
 }
 
 /// Builds the program of `job` for testing (with its `@test` functions, [`Options::tests`]) into `job.out` and runs
-/// the tests `selection` selects (`testing::run_tests`): prints a line per test, the output of the failed ones and
-/// a summary to stdout. Returns 0 if every test passed, 1 if one failed or the program has errors, 2 if the
-/// selection names no test.
+/// the tests `selection` selects (`testing::run_tests`): prints the report if `job` requests one, a line per
+/// test, the output of the failed ones and a summary to stdout. Returns 0 if every test passed, 1 if one failed or the
+/// program has errors, 2 if the selection names no test.
 pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
     let Some(checked) = check_job(job, job.options.for_tests()) else { return 1 };
-    let exe = match build_tests(&checked, job) {
+    let built = build_tests(&checked, job).and_then(|(exe, instr_report)| {
+        if job.requested_report().is_some() {
+            print_report(&checked, &instr_report, job)?;
+        }
+        Ok(exe)
+    });
+    let exe = match built {
         Ok(exe) => exe,
         Err(e) => {
             eprintln!("{e}");
@@ -1172,16 +1185,15 @@ pub fn run_tests(job: &Job, selection: &testing::Selection) -> i32 {
 }
 
 /// Builds the program checked for testing (`checked`, with [`Options::for_tests`] of `job`) into the test executable
-/// of `job` (`job.out`, by default the root file with the extension `.test`); returns its absolute path, or the error
-/// of the compiler backend.
-pub(crate) fn build_tests(checked: &Checked, job: &Job) -> Result<PathBuf, String> {
+/// of `job` (`job.out`, by default the root file with the extension `.test`); returns its absolute path and the
+/// instrumentation report, or the error of the compiler backend.
+pub(crate) fn build_tests(checked: &Checked, job: &Job) -> Result<(PathBuf, Report), String> {
     let exe = job.out.clone().unwrap_or_else(|| job.file.with_extension("test"));
     // without tests there is nothing to build (a library without `main` would not even link)
-    if !checked.typed.tests.is_empty() {
-        emit(checked, Some(&exe), &job.cflags, &job.native, job.options.for_tests())?;
-    }
+    let out = (!checked.typed.tests.is_empty()).then_some(exe.as_path());
+    let instr_report = emit(checked, out, &job.cflags, &job.native, job.options.for_tests())?;
     // a bare file name would be looked up in `PATH`
-    Ok(std::path::absolute(&exe).unwrap_or(exe))
+    Ok((std::path::absolute(&exe).unwrap_or(exe), instr_report))
 }
 
 /// Checks the program of `job` with `options` and prints its diagnostics (errors or warnings) to stderr; `None` if

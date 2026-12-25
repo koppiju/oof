@@ -84,7 +84,7 @@ main.oof:3:25: in `second`: the runtime bounds check B0001 may fail: index into 
 hbc: 1 check (1 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 2 of 3 runtime operations eliminated statically
 ```
 
-`oofc test` accepts the option but prints no report.
+`oofc test` prints the report before it runs the tests. It then also contains the checks in the test functions.
 
 ### `--report-file=<path>` {#report-file}
 

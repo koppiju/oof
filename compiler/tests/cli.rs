@@ -701,6 +701,38 @@ fn test_runs_each_test_function() {
     assert!(dir.join("tests.test").exists());
 }
 
+/// `oofc test --report` prints the report of the program with its tests, as `oofc check` does, and then runs the tests;
+/// `--report-file` writes it to a file. Without the options, only the results are printed.
+#[test]
+fn test_prints_the_requested_report() {
+    let dir = common::target_tmp().join("cli-test-report");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("tests.oof");
+    std::fs::write(&src, "@test\nu0 reads() { if second(&[1u32, 2]) != 2 { oof::WRONG!! } }\n\nu32 second([]u32 xs) { xs[1] }\n").unwrap();
+    let test = |options: &[&str]| {
+        let mut command = common::command(env!("CARGO_BIN_EXE_oofc"));
+        let out = command.arg("test").arg(&src).args(options).output().expect("failed to run the compiler");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let results = "running 1 test\ntest reads ... ok\n\ntest result: ok. 1 passed; 0 failed\n";
+    assert_eq!(test(&[]), results);
+
+    let text = test(&["--report", "--diagnostics=plain"]);
+    let report = text.strip_suffix(results).unwrap_or_else(|| panic!("the results come last: {text}"));
+    assert!(report.contains("B0001") && report.contains("index into `xs`"), "{report}");
+
+    let file = dir.join("report.json");
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(test(&[&format!("--report-file={}", file.display())]), results);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"B0001\""));
+
+    // a program without tests has a report, too
+    std::fs::write(&src, "u32 second([]u32 xs) { xs[1] }\n").unwrap();
+    let text = test(&["--report", "--diagnostics=plain"]);
+    assert!(text.contains("B0001") && text.contains("running 0 tests"), "{text}");
+}
+
 /// The tests of `PARAMETERIZED`: unit tests, parameterized tests in every mode, a global made an input with
 /// `test::any()`, and `ensure` in tests: proven by the facts, by the solver, or not proven (0.2.7).
 const PARAMETERIZED: &str = "use std.test

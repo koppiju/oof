@@ -80,7 +80,7 @@ pub fn run(
     if tests.is_empty() {
         return Ok(Vec::new());
     }
-    let exe = build_tests(checked, job)?;
+    let (exe, _) = build_tests(checked, job)?;
     let command = format!("oofc test {}", job.file.display());
     let selection = Selection { command, budget, ..Selection::default() };
     let pieces = (&checked.program, &checked.typed);
