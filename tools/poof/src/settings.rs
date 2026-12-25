@@ -153,8 +153,8 @@ impl Settings {
         pick(&mut self.cflags, &over.cflags);
     }
 
-    /// Sets the options of `job` that these settings set. The flags of the C compiler are `-O<opt-level>`, `-g`
-    /// (with `debug-info`) and the `cflags`, in this order.
+    /// Sets the options of `job` that these settings set (`debug-info` is the compiler's `--debug-info`). The flags of
+    /// the C compiler are `-O<opt-level>` and the `cflags`, in this order.
     pub fn apply(&self, job: &mut Job) {
         if let Some(r) = self.report {
             job.report = match r {
@@ -178,8 +178,10 @@ impl Settings {
         }
         job.style = self.diagnostics.unwrap_or(job.style);
         job.color = self.color.unwrap_or(job.color);
+        if let Some(on) = self.debug_info {
+            job.options.debug_info = on;
+        }
         job.cflags.extend(self.opt_level.map(|n| format!("-O{n}")));
-        job.cflags.extend((self.debug_info == Some(true)).then(|| "-g".to_string()));
         job.cflags.extend(self.cflags.iter().flatten().cloned());
     }
 }
@@ -367,6 +369,7 @@ mod tests {
         assert_eq!(job.report, Some(report::Format::Text));
         assert!(job.options.no_cycle_checks);
         assert!(!job.options.no_error_traces, "error traces stay on unless a layer turns them off");
-        assert_eq!(job.cflags, ["-O2", "-g", "-x"]);
+        assert!(job.options.debug_info);
+        assert_eq!(job.cflags, ["-O2", "-x"]);
     }
 }

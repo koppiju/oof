@@ -184,8 +184,16 @@ pub(crate) fn global(name: &str) -> String {
 
 /// The LLVM constant of a byte string with a terminating zero: `c"text\00"`.
 pub(crate) fn c_string(bytes: &[u8]) -> String {
-    let mut s = String::from("c\"");
-    for &b in bytes.iter().chain(&[0]) {
+    let mut terminated = bytes.to_vec();
+    terminated.push(0);
+    format!("c{}", quoted(&terminated))
+}
+
+/// A string as LLVM writes it (a metadata string, or the text of a constant after `c`): `"text"`, every byte that
+/// is not printable ASCII (and `"`, `\`) as `\XX`.
+pub(crate) fn quoted(bytes: &[u8]) -> String {
+    let mut s = String::from("\"");
+    for &b in bytes {
         if b.is_ascii_graphic() && b != b'"' && b != b'\\' || b == b' ' {
             s.push(b as char);
         } else {
@@ -201,7 +209,11 @@ pub(crate) fn c_string(bytes: &[u8]) -> String {
 pub(crate) struct FnBuilder {
     next: u32,
     allocas: String,
+    /// the debug records of the variables (after the allocas, in the entry block)
+    declares: String,
     code: String,
+    /// the debug location of the instructions being emitted (`!N`), if the module has debug information
+    pub(crate) location: Option<String>,
     /// whether the block being written has its terminator
     terminated: bool,
 }
@@ -222,7 +234,20 @@ impl FnBuilder {
     /// Appends the instruction `text` (without result).
     pub(crate) fn emit(&mut self, text: impl AsRef<str>) {
         self.ensure_open();
-        let _ = writeln!(self.code, "  {}", text.as_ref());
+        match &self.location {
+            Some(location) => {
+                let _ = writeln!(self.code, "  {}, !dbg {location}", text.as_ref());
+            }
+            None => {
+                let _ = writeln!(self.code, "  {}", text.as_ref());
+            }
+        }
+    }
+
+    /// Declares the variable `variable` (a `!DILocalVariable`) to live at `addr`, an alloca (or an offset into
+    /// one), from the start of the function; `location` is where it is declared.
+    pub(crate) fn declare(&mut self, addr: &Value, variable: &str, location: &str) {
+        let _ = writeln!(self.declares, "    #dbg_declare(ptr {}, {variable}, !DIExpression(), {location})", addr.text);
     }
 
     /// Appends the instruction `text` with a fresh result of type `ty`.
@@ -346,7 +371,7 @@ impl FnBuilder {
         if !self.terminated {
             self.terminate("unreachable");
         }
-        format!("entry:\n{}  br label %start\n{}", self.allocas, self.code)
+        format!("entry:\n{}{}  br label %start\n{}", self.allocas, self.declares, self.code)
     }
 }
 

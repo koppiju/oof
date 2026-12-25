@@ -158,6 +158,14 @@ impl Layouts {
         panic!("member `{name}` of a value that is not an aggregate")
     }
 
+    /// The offset of the member `name` in an aggregate of type `ty`, if it has one, without asking the bridge to
+    /// check it (for debug information, which describes the layouts the code uses).
+    pub(crate) fn member(&mut self, cx: &Cx, ty: TyId, name: &str) -> Option<u64> {
+        self.repr(cx, ty);
+        let members = self.members.get(&ty)?;
+        members.named.iter().find(|(n, _)| n == name).map(|(_, o)| *o)
+    }
+
     fn compute(&mut self, cx: &Cx, ty: TyId) -> (Repr, Members) {
         let scalar = |ty, ext| (Repr::Scalar(AbiScalar { ty, ext }), Members::default());
         match cx.kind(ty).clone() {

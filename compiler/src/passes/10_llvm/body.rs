@@ -64,6 +64,8 @@ pub(crate) struct FnLl<'b> {
     pub(crate) update: Option<self::concurrency::Update>,
     /// the block being generated
     pub(crate) block: usize,
+    /// where the function is in the debug information, if the module has debug information
+    pub(crate) scope: Option<super::debug::Scope>,
 }
 
 impl FnLl<'_> {
@@ -100,9 +102,12 @@ impl Ll<'_, '_> {
             cells: HashMap::new(),
             update: None,
             block: 0,
+            scope: None,
         };
         let headered = self.cx.headered_locals(body);
         self.allocate_locals(&mut f, &headered);
+        let name = abi.callee.trim_start_matches('@').to_string();
+        self.debug_function(&mut f, &name);
         f.b.label("start");
         self.bind_params(&mut f, &abi);
         self.init_frames(&mut f);
@@ -125,8 +130,10 @@ impl Ll<'_, '_> {
             f.b.label(&format!("bb{i}"));
             self.block(&mut f, block)?;
         }
-        let attrs = if stack_check.is_some() { " noinline nounwind" } else { " nounwind" };
-        let name = abi.callee.trim_start_matches('@').to_string();
+        let mut attrs = if stack_check.is_some() { " noinline nounwind" } else { " nounwind" }.to_string();
+        if let Some(scope) = &f.scope {
+            attrs += &format!(" !dbg {}", scope.subprogram);
+        }
         let text = format!(
             "; {}\ndefine hidden {} {}({}){attrs} {{\n{}}}\n",
             items::item_path(self.cx.program, body.owner),
@@ -195,6 +202,7 @@ impl Ll<'_, '_> {
     fn block(&mut self, f: &mut FnLl, block: &BasicBlock) -> Gen<()> {
         for (i, stmt) in block.statements.iter().enumerate() {
             let origin = stmt.origin;
+            self.debug_location(f, origin);
             match &stmt.kind {
                 StatementKind::Assign(place, rv) => self.assign_statement(f, (block, i), place, rv, origin)?,
                 StatementKind::StorageLive(l) => {
@@ -215,6 +223,7 @@ impl Ll<'_, '_> {
                 StatementKind::Rt(op) => self.rt_op(f, op, origin)?,
             }
         }
+        self.debug_location(f, block.terminator.origin);
         self.terminator(f, block)
     }
 
