@@ -11,6 +11,7 @@ mod collect;
 mod collections;
 mod concurrency;
 mod control_flow;
+mod else_errors;
 mod error_traces;
 mod errors;
 mod exhaustiveness;

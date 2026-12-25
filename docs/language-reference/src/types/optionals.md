@@ -66,7 +66,7 @@ some 3
 | `match e { some(x) => .., none => .. }` | handle both cases | [Pattern matching](../expr/match.md) |
 | `e else fallback` | the value, or the fallback | [`else`](../expr/operators.md#else) |
 | `e else return none` | the value, or give `none` to the caller | [`else`](../expr/operators.md#else) |
-| `e?.f`, `e?.m(..)`, `e?->f(..)` | go on with the value, or skip the rest and give `none` | [Optional chaining](../expr/operators.md#optional-chaining) |
+| `e?.f`, `e?.m(..)`, `e?->f(..)` | go on with the value, or skip the rest and give `none`; also if `e` is a call that fails | [Optional chaining](../expr/operators.md#optional-chaining) |
 | `e?!` | the value, or a panic | [Postfix operators](../expr/operators.md#postfix-operators) |
 | `e == none`, `e != none` | test whether there is a value | [Comparison operators](../expr/operators.md#comparison-operators) |
 

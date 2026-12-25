@@ -1245,6 +1245,7 @@ fn hover_explains_the_operators_on_optionals() {
     let hover = |client: &mut Client, needle: &str| client.hover(&main, text, needle, 0).unwrap_or_default();
     let chain = hover(&mut client, "?.");
     assert!(chain.starts_with("**`e?.m`** · *since 0.0.9*") && chain.contains("Language reference: Operators"), "{chain}");
+    assert!(chain.contains("a call that fails"), "{chain}");
     let consume = hover(&mut client, "?->");
     assert!(consume.starts_with("**`e?->f(..)`**") && consume.contains("moved out"), "{consume}");
     let fallback = hover(&mut client, "else");
@@ -1767,6 +1768,12 @@ fn completion_after_optional_chaining() {
     let text = "@copy struct Point(i32 x, i32 y)\nu8 main() {\n    ?Point o = some(Point(1, 2))\n    n := o?.\n    0\n}\n";
     client.open(&main, text);
     let items = client.completions_after(&main, text, "o?.", 0);
+    assert!(items.iter().any(|i| i.starts_with("x")) && items.iter().any(|i| i.starts_with("y")), "{items:#?}");
+    // also after a call that can fail
+    let text = "@copy enum E(A)\n@copy struct Point(i32 x, i32 y)\nPoint find() !E { Point(1, 2) }\nu8 main() {\n    \
+                n := find()?.\n    0\n}\n";
+    client.change(&main, 2, text);
+    let items = client.completions_after(&main, text, "find()?.", 0);
     assert!(items.iter().any(|i| i.starts_with("x")) && items.iter().any(|i| i.starts_with("y")), "{items:#?}");
     client.shutdown();
 }

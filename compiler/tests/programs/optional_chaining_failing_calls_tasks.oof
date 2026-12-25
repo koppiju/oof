@@ -1,0 +1,50 @@
+//@ run
+// Optional chains after calls that can fail inside of tasks and `lock` blocks: the error stays where it occurs, also
+// where a task gives it back.
+use std.io
+use std.thread
+
+@copy
+enum LogErr(Full, Closed)
+
+struct Log([[char]] lines, usize limit)
+
+impl Log {
+    pub &mut Self mut.open([]char text) !LogErr {
+        if text == "" { oof::Closed }
+        if this.lines.len >= this.limit { oof::Full }
+        this
+    }
+    pub usize mut.add([]char text) {
+        this.lines.push(text.copy())
+        this.lines.len
+    }
+    pub [char] .last() !LogErr {
+        if this.lines.len == 0 { oof::Closed }
+        this.lines[this.lines.len - 1].copy()
+    }
+}
+
+[char] fetch(u32 id) !LogErr {
+    if id > 2 { oof::Closed }
+    f"page {id}"
+}
+
+u8 main() {
+    sync Log log = Log(new [[char]], 2)
+    lock log as l { io::println(f"{l.last()?.len}") }
+    for text in ["one", "", "two", "three"] {
+        lock log as mut l {
+            added := l.open(text)?.add(text) else 0
+            io::println(f"{added}")
+        }
+    }
+    lock log as l { io::println(f"{l.last()?.len}") }
+    good := thread::spawn { fetch(1)?.len else 0 }
+    bad := thread::spawn { fetch(3)?.len else 0 }
+    io::println(f"{good->join()} {bad->join()}")
+    failing := thread::spawn { fetch(4) }
+    working := thread::spawn { fetch(2) }
+    io::println(f"{failing->join()?.len} {working->join()?.len}")
+    0
+}

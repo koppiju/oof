@@ -88,6 +88,10 @@ error is handled first and the optional then:
 | `find(k)! else return none` | forwards it | returns `none` |
 | `find(k)! else default` | forwards it | uses `default` |
 | `find(k)!!?!` | panics | panics |
+| `find(k)?.name else default` | uses `default` | uses `default` |
+
+The last form is [optional chaining](expr/operators.md#optional-chaining): directly after a call, `?.` turns the error
+into `none`. The reason of the error is lost there; use `catch e { .. }` where it matters.
 
 All this holds for every kind of call: of functions, methods, associated functions and
 [function pointers](#function-pointers).
@@ -192,7 +196,7 @@ no share: DivByZero
    `f() catch a + b` falls back to `a + b`. Only an `as` at the end converts the whole expression, and after a block
    the handler ends. See [Chains of `else` and `catch`](expr/operators.md#chains-of-else-and-catch).
 4. `catch` handles the error only. If the call returns an optional, `f() catch v else w` handles both: `v` replaces an
-   error, `w` replaces `none`.
+   error, `w` replaces `none`. An `else` alone handles `none` only: `f() else w` does not handle the error of `f`.
 
 **Several attempts.** In `a catch b catch c`, the second `catch` handles the errors of `b`. So the alternatives are
 tried from left to right until one succeeds, and the last one may forward its error:

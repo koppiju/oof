@@ -6,15 +6,19 @@
 //! already). The binding is a hidden local named like the
 //! source writes the payload (`a?`): no identifier, which keeps it out of the lints and the symbol table.
 //!
+//! A call that can fail is handled like `call catch { none }` before a `?.` or `?->`, with a value that is made
+//! optional: `f()?.m()` is `none` if `f` fails.
+//!
 //! A chain binds the payload as the written pattern would that leaves the optional intact: through a link to the
 //! optional if it is a place (`if some(x) = &a`, mutable only if the chain calls a mutating method on the payload,
 //! so that a reading chain holds no exclusive link), by value if it is a temporary, a link to an optional, or a copy
 //! payload that is only read, and by value out of the place for `?->`, which consumes the payload like `a->m()`.
 
 use super::Expect;
+use super::errors::FallibleCall;
 use super::methods::MethodLookup;
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{Block, Cond, ExprId, ExprKind, LocalId, PatKind};
+use crate::datastructures::ir::hir::{Block, Cond, ExprId, ExprKind, Handler, LocalId, PatKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
@@ -36,9 +40,22 @@ fn chain_binds(spine: &[&ast::Expr]) -> Vec<usize> {
     (0..spine.len()).rev().filter(|&i| matches!(spine[i].kind, ast::ExprKind::OptBind(_))).collect()
 }
 
-/// The postfix spine of the optional chain `e`: `e` and its left operands down to the first operand that is no
+/// The operator of a bind followed by the postfix operators `ops`: `?.` or `?->`.
+fn chain_operator(ops: &[&ast::Expr]) -> &'static str {
+    match ops.first().map(|op| &op.kind) {
+        Some(ast::ExprKind::MethodCall { op, .. }) if op.moves => "?->",
+        _ => "?.",
+    }
+}
+
+/// The `?` of the `?.` or `?->` whose operand is the node `bind`.
+fn question_mark(bind: &ast::Expr) -> Span {
+    Span::new(bind.span.hi.saturating_sub(1), bind.span.hi)
+}
+
+/// The postfix spine of `e`, e.g. of an optional chain: `e` and its left operands down to the first operand that is no
 /// postfix operator a chain covers (the root of the chain), in that order.
-fn chain_spine(e: &ast::Expr) -> Vec<&ast::Expr> {
+pub(super) fn chain_spine(e: &ast::Expr) -> Vec<&ast::Expr> {
     use ast::ExprKind as K;
     let mut spine = vec![e];
     let mut cur = e;
@@ -142,21 +159,65 @@ impl Checker<'_> {
         };
         let bind = spine[k];
         let ast::ExprKind::OptBind(operand) = &bind.kind else { unreachable!("the spine has a bind at {k}") };
-        let s = self.check_expr(operand, Expect::None);
         // the postfix operators applied to the payload, the first one first
         let ops: Vec<&ast::Expr> = spine[..k].iter().rev().copied().collect();
+        let (mut s, links_optional) = self.check_chain_operand(operand, bind, chain_operator(&ops));
         self.b.push_scope();
+        // the tests around the rest of the chain, the outermost one first
+        let mut conds = Vec::new();
+        if links_optional {
+            let (cond, link) = self.bind_payload(s, operand.span, false, bind.id);
+            conds.push(cond);
+            s = self.local_expr(link, operand.span, bind.id);
+        }
         let assigns = matches!(end, ChainEnd::Assign { .. });
-        let cond = self.bind_chain_payload(s, bind, &ops, assigns);
-        let (then, ty) = self.chain_from(spine, outer, end, span, origin);
-        let then = if outer.is_empty() { then } else { self.block_of(then) };
+        conds.extend(self.bind_chain_payload(s, bind, &ops, assigns));
+        let (mut chain, ty) = self.chain_from(spine, outer, end, span, origin);
+        let mut in_block = outer.is_empty();
         self.b.pop_scope();
-        let Some(cond) = cond else { return (then, ty) };
-        let else_ = match ty == self.common.unit {
-            true => None,
-            false => Some(self.add_expr(ExprKind::None, ty, span, origin)),
+        for cond in conds.into_iter().rev() {
+            let then = if in_block { chain } else { self.block_of(chain) };
+            let else_ = match ty == self.common.unit {
+                true => None,
+                false => Some(self.add_expr(ExprKind::None, ty, span, origin)),
+            };
+            chain = self.add_expr(ExprKind::If { cond, then, else_ }, ty, span, origin);
+            in_block = false;
+        }
+        (chain, ty)
+    }
+
+    /// The operand `e` of the `?.` or `?->` (`operator`) of the node `bind`. For a call that can fail, this is an
+    /// optional: `none` if the call fails (its error is destroyed) or its value is `none`, otherwise the value. True if
+    /// the value of such a call is a link to an optional: the operand is then an optional link, and the chain goes on
+    /// only if the optional behind it has a value, too.
+    fn check_chain_operand(&mut self, e: &ast::Expr, bind: &ast::Expr, operator: &str) -> (ExprId, bool) {
+        let Some(call) = self.check_call_expr(e, Expect::None) else {
+            return (self.check_expr(e, Expect::None), false);
         };
-        (self.add_expr(ExprKind::If { cond, then, else_ }, ty, span, origin), ty)
+        if self.is_optional(self.ety(call)) {
+            return (call, false);
+        }
+        let Some(FallibleCall { call, value, error_ty }) = self.outcome_of(call, e) else { return (call, false) };
+        let (span, origin) = (e.span, bind.id);
+        if !self.is_affine(error_ty) {
+            let hint = format!("bind and consume it, then go on: `{} catch e {{ .. }}`", self.source_text(span));
+            let d = self
+                .dropped_linear_error(error_ty, operator, span)
+                .local_label(question_mark(bind), format!("`{operator}` turns the error into `none`"))
+                .hint(hint);
+            return (self.reject(d, origin), false);
+        }
+        let value = self.resolve(value);
+        let mut ok = self.add_expr(ExprKind::CallValue, value, span, origin);
+        let mut ty = value;
+        if !self.is_optional(value) {
+            ty = self.types.optional(value);
+            ok = self.add_derived_expr(ExprKind::Some(ok), ty, ok);
+        }
+        let handler = Handler::Catch { binding: None, block: self.add_expr(ExprKind::None, ty, span, origin) };
+        let links_optional = matches!(self.kind_of(value), TyKind::Link { target, .. } if self.is_optional(target));
+        (self.add_expr(ExprKind::Handle { call, ok, handler }, ty, span, origin), links_optional)
     }
 
     /// The block `{ e }`.
@@ -186,10 +247,16 @@ impl Checker<'_> {
             TyKind::Optional(payload) => (payload, false),
             TyKind::Link { target, .. } if let TyKind::Optional(payload) = self.kind_of(target) => (payload, true),
             kind => {
-                if kind != TyKind::Error {
+                let value = if kind == TyKind::Error {
+                    s
+                } else if self.is_result_value(t) {
+                    self.report_chain_on_stored_result(t, bind, ops);
+                    self.error_expr(operand_span, origin)
+                } else {
                     self.report_chain_on_plain_value(t, bind, ops);
-                }
-                self.b.chain_payloads.insert(origin, ChainPayload::Operand(s));
+                    s
+                };
+                self.b.chain_payloads.insert(origin, ChainPayload::Operand(value));
                 return None;
             }
         };
@@ -311,17 +378,27 @@ impl Checker<'_> {
     /// optional: the fix writes `.` / `->`.
     fn report_chain_on_plain_value(&mut self, t: TyId, bind: &ast::Expr, ops: &[&ast::Expr]) {
         let ast::ExprKind::OptBind(operand) = &bind.kind else { return };
-        let question = Span::new(bind.span.hi.saturating_sub(1), bind.span.hi);
-        let op = match ops.first().map(|o| &o.kind) {
-            Some(ast::ExprKind::MethodCall { op, .. }) if op.moves => "?->",
-            _ => "?.",
-        };
+        let (question, op) = (question_mark(bind), chain_operator(ops));
         let ts = self.ty_str(t);
         let d = self
             .err(question, format!("`{op}` can only follow an optional, found `{ts}`"))
             .local_label(operand.span, format!("this has type `{ts}`"))
             .note(format!("`e{op}m` is `none` if the optional `e` is `none`, otherwise it goes on with the payload"))
             .fix(Fix::replace(format!("remove `?`: `{ts}` is never `none`"), question, ""));
+        self.emit(d);
+    }
+
+    /// Reports a `?.` / `?->` (the node `bind`, followed by `ops`) after a stored result of the type `t`: only a call
+    /// may leave its error to the operator.
+    fn report_chain_on_stored_result(&mut self, t: TyId, bind: &ast::Expr, ops: &[&ast::Expr]) {
+        let ast::ExprKind::OptBind(operand) = &bind.kind else { return };
+        let (ts, op) = (self.ty_str(t), chain_operator(ops));
+        let msg = format!("`{op}` can only follow an optional or a call that can fail, found `{ts}`");
+        let d = self
+            .err(question_mark(bind), msg)
+            .local_label(operand.span, format!("this is a stored result of type `{ts}`"))
+            .note(format!("`{op}` turns an error into `none` only directly after the call that fails with it"))
+            .hint(format!("write `{op}` directly after the call, or handle the error first with `catch`, `!` or `!!`"));
         self.emit(d);
     }
 }

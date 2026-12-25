@@ -631,9 +631,10 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "?.",
         "e?.m",
-        "Optional chaining: if the optional `e` is `none`, the rest of the postfix chain (fields, method calls, \
-         indexing and their arguments) is skipped and the result is `none`; otherwise it goes on with the payload. \
-         Results flatten (a `?U` member gives `?U`); a chain without a value is a statement.",
+        "Optional chaining: if the optional `e` is `none`, or `e` is a call that fails, the rest of the postfix chain \
+         (fields, method calls, indexing and their arguments) is skipped and the result is `none`; otherwise it goes \
+         on with the payload. The reason of the error is lost (`catch e` gives it). Results flatten (a `?U` member \
+         gives `?U`); a chain without a value is a statement.",
         "len := user?.address?.city.len else 0",
         "language-reference/src/expr/operators.md#optional-chaining",
         "since 0.0.9",
@@ -641,8 +642,9 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "?->",
         "e?->f(..)",
-        "Optional chaining of a move call: if the optional `e` is `none`, the call is skipped and the result is \
-         `none`; otherwise the payload is moved out of `e`, which becomes `none`, into `f`.",
+        "Optional chaining of a move call: if the optional `e` is `none`, or `e` is a call that fails, the call of \
+         `f` is skipped and the result is `none`; otherwise the payload is moved out of `e`, which becomes `none`, \
+         into `f`.",
         "name := entry?->into_name() else \"\".copy()",
         "language-reference/src/expr/operators.md#optional-chaining",
         "since 0.0.9",

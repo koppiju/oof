@@ -300,6 +300,7 @@ The operators for a missing value and for an error correspond to each other:
 | give it to the caller | `f()!` | `e else return none` |
 | panic | `f()!!` | `e?!` |
 | use a fallback | `f() catch b` | `e else b` |
+| skip the rest of the chain | `f()?.m()` | `e?.m()` |
 
 ### Chains of `else` and `catch`
 
@@ -362,6 +363,59 @@ some(12) 6
 none 0
 ```
 
+**After a call that can fail.** `f()?.m()` goes on with the value of `f()`. If the call fails, the rest of the chain
+is skipped and the chain is `none`, just as if there were no value. So one `else` handles "failed" and "missing":
+
+```oof
+use std.io
+
+@copy
+enum JsonErr(Invalid)
+
+struct Body([char] data)
+struct Request([]char text)
+
+impl Request {
+    Body .json() !JsonErr {
+        if this.text == "" { oof::Invalid }
+        Body(this.text.copy())
+    }
+}
+
+impl Body {
+    ?[]char .get([]char key) { if key == "data" && this.data != "-" { some(this.data[..]) } else { none } }
+}
+
+u0 log(Request r) {
+    length := r.json()?.get("data")?.len else {
+        io::println("no data")               // invalid JSON, or no field `data`
+        return
+    }
+    io::println(f"{length} characters")
+}
+
+u8 main() {
+    log(Request("hello"))
+    log(Request(""))
+    log(Request("-"))
+    0
+}
+```
+
+```text
+5 characters
+no data
+no data
+```
+
+- The error is destroyed, and its reason is lost with it. Where the reason matters, use
+  [`catch e { .. }`](../errors.md#catch).
+- This holds for every call in a chain that has a `?.` or `?->` directly behind it, as in `a?.f()?.g()`. A call that
+  gives an optional *and* can fail gives `none` in both cases.
+- A call at the *end* of a chain has no `?.` behind it. If it can fail, it needs `catch`, `!` or `!!`.
+- Only a call may leave its error to `?.`. A [stored result](../types/results.md#results-as-values) `r` has to be
+  handled first.
+
 | Form | Does |
 |---|---|
 | `e?.f` | reads a field |
@@ -377,7 +431,8 @@ and is skipped with it, and so do further `?.` and a `catch` directly behind it.
 not a `??U`. If it gives nothing, as a call of `push`, the chain is a statement.
 
 **Links.** A chain `a?.m()` means the same as `if some(x) = &a { x.m() }`, or `&mut a` if the chain changes the value,
-for which `a` must be mutable. The same rules hold as for this [condition](control-flow.md#conditions).
+for which `a` must be mutable. The same rules hold as for this [condition](control-flow.md#conditions). The value of a
+call lives until the chain ends, so a link into it cannot leave the chain.
 
 `?.` and `?->` are written without a space. At the start of a line, they continue the line before.
 
@@ -388,7 +443,7 @@ for which `a` must be mutable. The same rules hold as for this [condition](contr
 | `f(..)`, `e.m(..)`, `e->f(..)` | calls | [Calls and methods](calls.md) |
 | `e[i]`, `e[lo..hi]` | an element, a slice | [Arrays and slices](../types/arrays.md#indexing) |
 | `e.f` | a field; `e.0` is an element of a tuple | [Structs](../items/structs.md) |
-| `e?.f` | goes on if there is a value | [Optional chaining](#optional-chaining) |
+| `e?.f` | goes on if there is a value, and no error | [Optional chaining](#optional-chaining) |
 | `e?!` | the content of an optional; panics if it is `none` | below |
 | `f()!` | gives an error to the caller | [Error handling](../errors.md) |
 | `f()!!` | panics if there is an error | [Error handling](../errors.md) |

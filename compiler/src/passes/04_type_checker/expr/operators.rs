@@ -453,7 +453,10 @@ impl<'p> Checker<'p> {
     /// `b` is itself optional (and not a payload), the result is optional.
     fn check_coalesce(&mut self, lhs: &ast::Expr, rhs: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let op = BinOp::Coalesce;
+        let operand = self.else_operand(lhs, rhs.span.lo);
+        let outer = std::mem::replace(&mut self.b.else_operand, operand);
         let l = self.check_expr(lhs, Expect::None);
+        self.b.else_operand = outer;
         let lt = self.ety(l);
         let inner = match self.kind_of(lt) {
             TyKind::Optional(inner) => inner,
@@ -462,9 +465,9 @@ impl<'p> Checker<'p> {
                     let ts = self.ty_str(lt);
                     let d = self
                         .err(lhs.span, format!("the left operand of `else` must be an optional, found `{}`", ts))
-                        .note("`a else b` is the payload of the optional `a`, or `b` if `a` is `none`")
-                        .hint("remove `else ..`: the value is never `none`");
-                    self.emit(d);
+                        .note("`a else b` is the payload of the optional `a`, or `b` if `a` is `none`");
+                    let d = self.explain_errors_taken_before_else(d, lhs, rhs.span.lo);
+                    self.emit(d.hint("remove `else ..`: the value is never `none`"));
                 }
                 let r = self.check_expr(rhs, Expect::None);
                 let e = self.common.error;

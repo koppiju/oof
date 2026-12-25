@@ -116,6 +116,9 @@ pub(super) struct BodyCx {
     /// (`*s.get(7) catch ..`, `a + f() catch ..`): its unhandled calls explain that the `catch` applies to the whole
     /// operand (D241)
     pub catch_operand: Option<CatchOperand>,
+    /// the left operand of the innermost `else` operator being checked, for the errors of calls in it that `else` was
+    /// meant to handle (`expr/else_errors.rs`)
+    pub else_operand: Option<ElseOperand>,
     /// the calls of `Index::index` that stand for `x[k]` on a user type: a change of the element turns them into
     /// calls of `IndexMut::index_mut` (`expr/user_index.rs`)
     pub index_calls: FxHashSet<ExprId>,
@@ -152,6 +155,17 @@ pub(super) struct CatchOperand {
     pub inner: Span,
     /// whether an unhandled call in it was reported with the explanation, which makes further errors redundant
     pub explained: bool,
+}
+
+/// The left operand of an `else` operator (`a` in `a else b`, D222).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ElseOperand {
+    /// the operand, without parentheses around it
+    pub operand: Span,
+    /// the keyword `else`
+    pub keyword: Span,
+    /// whether the operand is an optional chain
+    pub chain: bool,
 }
 
 /// A string literal pattern (or `|` of them): the hidden binding of the matched `[]char` part and the texts it may

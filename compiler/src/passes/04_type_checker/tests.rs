@@ -18,6 +18,7 @@ mod empty_list;
 mod enum_sets;
 mod enums;
 mod exts;
+mod failing_chains;
 mod field_conds;
 mod error_unions;
 mod errors;

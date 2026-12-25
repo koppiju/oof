@@ -32,6 +32,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   check of `pop`, once before the first element. Some correct programs panic there now: the check counts every link into the
   elements that still exists when the loop starts, even if the body would clear it before using it. Clear such a link before
   the loop, or link to an object that the element owns.
+- `?.` and `?->` may follow a call that can fail: `data := r.json()?.get("data")?.to_str() else { .. }`. If the call
+  fails, the rest of the chain is skipped and the chain is `none`, so one `else` handles "failed" and "missing". The
+  error is destroyed; use `catch e { .. }` where its reason matters. A call at the end of a chain still needs `catch`,
+  `!` or `!!`. The errors about a call in front of an `else` (`f().g() else x`, `f()!.g() else x`, `f() else x`) say
+  that `else` handles `none` and not an error, and offer `?.` or `catch`, which editors insert.
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
   lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an

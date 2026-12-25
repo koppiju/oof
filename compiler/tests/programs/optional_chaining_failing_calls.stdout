@@ -1,0 +1,66 @@
+- the value, an error, and `none`
+drop a
+some(3) none none
+- constructors
+drop b
+3 0
+- links into the temporary, flattened optionals, further calls that can fail
+drop c
+c drop d
+some(1) drop e
+some(2) drop f
+some(1)
+drop g
+2 drop h
+some(77)
+drop i
+8
+- skipped arguments, statements
+evaluated 1
+drop j
+- moving out
+k gone
+- `!` in the same chain
+drop l
+some(2) none drop m
+some(99)
+- in the middle of a chain, through links
+none
+some(3) none
+evaluated 40
+some(4) some(40)
+- links to optionals
+some(2) none none
+some(20)
+- errors of other types
+drop n
+some(1) drop reason no name
+none
+drop o
+some(1) none
+none none drop either
+some(2)
+- conditions, `match`, arguments
+drop p
+some 1
+nothing
+drop q
+some 3
+drop s
+drop r
+some(5) none
+- traits, generics, function values, lambdas
+drop t
+3 0
+some(5) none some(3)
+drop u
+some(3) none
+drop v
+some(3) none
+- capabilities
+4 0 10 0
+drop w
+1
+not found
+drop outer
+drop inner

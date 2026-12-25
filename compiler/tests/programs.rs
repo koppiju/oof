@@ -470,7 +470,12 @@ fn fstring_temporaries_are_leak_free() {
 /// modes, like the f-string temporaries above.
 #[test]
 fn optional_operators_are_leak_free() {
-    let names = ["optional_chaining", "optional_else_return"];
+    let names = [
+        "optional_chaining",
+        "optional_chaining_failing_calls",
+        "optional_chaining_failing_calls_tasks",
+        "optional_else_return",
+    ];
     let files = run_programs_where(|p, _| p.file_stem().is_some_and(|s| names.contains(&s.to_string_lossy().as_ref())));
     assert_eq!(files.len(), names.len(), "the programs {names:?} must exist");
     assert_leak_free(&files);

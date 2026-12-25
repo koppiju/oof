@@ -1,0 +1,217 @@
+//@ run
+// A call that can fail before `?.` or `?->`: the error becomes `none` and skips the rest of the chain, as a `none`
+// value of the call does. Every value and every error is dropped exactly once, the arguments of the skipped calls are
+// not evaluated, and `!`, `catch` and `else` in the same chain keep their meaning.
+use std.io
+
+@copy
+enum BagErr(Missing, Locked)
+
+@copy
+enum SizeErr(TooBig)
+
+/// An error with a destructor.
+struct Reason([char] text)
+
+impl Reason {
+    @implicit pub u0 drop(Self self) { io::println(f"drop reason {self.text}") }
+}
+
+struct Bag([char] name, [u32] items, ?*mut Bag inner)
+
+impl Bag {
+    pub Self init([]char name) !BagErr {
+        if name == "" { oof::Missing }
+        Bag(name.copy(), new [1, 2, 3], none)
+    }
+
+    pub usize .count() { this.items.len }
+    pub []char .title() { this.name[..] }
+    pub ?u32 .first() { if this.items.len > 0 { some(this.items[0]) } else { none } }
+    pub u32 .at(usize i) !SizeErr {
+        if i >= this.items.len { oof::TooBig }
+        this.items[i]
+    }
+    pub ?u32 .even(usize i) !SizeErr {
+        v := this.at(i)!
+        if v % 2 == 0 { some(v) } else { none }
+    }
+    pub u0 mut.add(u32 v) { this.items.push(v) }
+    pub [char] into_name(Self self) {
+        n, .. := self
+        n
+    }
+    pub &Bag .inner_link() !BagErr {
+        if some(b) = &this.inner { return b }
+        oof::Missing
+    }
+    pub &mut Bag mut.inner_mut() !BagErr {
+        if some(b) = &mut this.inner { return b }
+        oof::Missing
+    }
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.name}") }
+}
+
+trait Source {
+    Bag .take([]char name) !BagErr
+}
+
+@copy struct Shelf(u32 n)
+
+impl Source for Shelf {
+    Bag .take([]char name) !BagErr { Bag(name)! }
+}
+
+usize count_from[S: Source](&S source, []char name) { source.take(name)?.count() else 0 }
+
+/// `T` may be an optional itself: the chain goes on with every value.
+T checked[T](T v, u1 fail) !BagErr {
+    if fail { oof::Locked }
+    v
+}
+
+struct Cell[T](T value)
+
+Cell[T] cell[T: Affine](T v, u1 fail) !BagErr {
+    if fail { oof::Locked }
+    Cell(v)
+}
+
+?T value_of[T: Affine](T v, u1 fail) { cell(v, fail)?.value }
+
+?Bag find([]char name) !BagErr {
+    if name == "locked" { oof::Locked }
+    if name == "" { none } else { some(Bag(name)!) }
+}
+
+Bag explained([]char name) !Reason {
+    if name == "" { oof Reason("no name".copy()) }
+    Bag(name.copy(), new [7], none)
+}
+
+Bag with_text([]char name) ![char] {
+    if name == "" { oof "no name" }
+    Bag(name.copy(), new [7], none)
+}
+
+Bag either(u32 n) !BagErr | SizeErr {
+    if n == 0 { oof::Missing }
+    if n == 1 { oof::TooBig }
+    Bag("either".copy(), new [n], none)
+}
+
+Bag named([]char name) !BagErr { Bag(name)! }
+
+u32 noisy(u32 v) {
+    io::println(f"evaluated {v}")
+    v
+}
+
+/// A later `!` in the chain gives its error to the caller, the error before `?.` does not.
+?u32 item([]char name, usize i) !SizeErr { find(name)?.at(i)! }
+
+@nopanic
+usize quiet([]char name) { explained_count(name) else 0 }
+
+@nopanic
+?usize explained_count([]char name) { quiet_find(name)?.len }
+
+@nopanic
+[]char quiet_find([]char name) !BagErr {
+    if name.len == 0 { oof::Missing }
+    name
+}
+
+@pure
+u32 half(u32 v) !SizeErr {
+    if v > 100 { oof::TooBig }
+    v / 2
+}
+
+@copy struct Pair(u32 a, u32 b)
+
+@pure
+Pair halves(u32 v) !SizeErr { Pair(half(v)!, half(v / 2)!) }
+
+@pure
+u32 quarter(u32 v) { halves(v)?.b else 0 }
+
+&?Pair slot(&?Pair p, u1 fail) !SizeErr {
+    if fail { oof::TooBig }
+    p
+}
+
+&mut ?Pair slot_mut(&mut ?Pair p, u1 fail) !SizeErr {
+    if fail { oof::TooBig }
+    p
+}
+
+u0 show(?u32 a, ?usize b) { io::println(f"{a} {b}") }
+
+u8 main() {
+    io::println("- the value, an error, and `none`")
+    io::println(f"{find("a")?.count()} {find("locked")?.count()} {find("")?.count()}")
+    io::println("- constructors")
+    io::println(f"{Bag("b")?.count() else 0} {Bag("")?.count() else 0}")
+    io::println("- links into the temporary, flattened optionals, further calls that can fail")
+    io::println(f"{Bag("c")?.title().to_array() else "nothing".copy()} {Bag("d")?.title().len} {Bag("e")?.items[1]} {Bag("f")?.first()}")
+    io::println(f"{find("g")?.even(1) catch none else 9} {Bag("h")?.at(9) catch 77}")
+    io::println(f"{find("i")?.even(0)!! else 8}")
+    io::println("- skipped arguments, statements")
+    Bag("j")?.add(noisy(1))
+    Bag("")?.add(noisy(2))
+    io::println("- moving out")
+    io::println(f"{Bag("k")?->into_name() else "gone".copy()} {find("locked")?->into_name() else "gone".copy()}")
+    io::println("- `!` in the same chain")
+    io::println(f"{item("l", 1) catch none} {item("locked", 1) catch none} {item("m", 9) catch 99}")
+    io::println("- in the middle of a chain, through links")
+    mut outer := Bag("outer")!!
+    io::println(f"{outer.inner_link()?.count()}")
+    outer.inner = some(new Bag("inner")!!)
+    io::println(f"{outer.inner_link()?.count()} {outer.inner?.inner_link()?.count()}")
+    outer.inner_mut()?.add(4)
+    outer.inner_mut()?.inner_mut()?.add(5)
+    outer.inner_mut()?.items[0] = noisy(40)
+    outer.inner_mut()?.inner_mut()?.items[0] = noisy(50)
+    io::println(f"{outer.inner_link()?.count()} {outer.inner_link()?.items[0]}")
+    io::println("- links to optionals")
+    mut ?Pair pair = Pair(1, 2)
+    ?Pair no_pair = none
+    io::println(f"{slot(&pair, false)?.b} {slot(&no_pair, false)?.b} {slot(&pair, true)?.b}")
+    slot_mut(&mut pair, false)?.b = 20
+    slot_mut(&mut pair, true)?.b = 30
+    io::println(f"{pair?.b}")
+    io::println("- errors of other types")
+    io::println(f"{explained("n")?.count()} {explained("")?.count()}")
+    io::println(f"{with_text("o")?.count()} {with_text("")?.count()}")
+    io::println(f"{either(0)?.count()} {either(1)?.count()} {either(2)?.first()}")
+    io::println("- conditions, `match`, arguments")
+    if some(n) = find("p")?.first() { io::println(f"some {n}") }
+    if some(n) = find("locked")?.first() { io::println(f"some {n}") } else { io::println("nothing") }
+    match find("q")?.count() {
+        some(n) => io::println(f"some {n}"),
+        none => io::println("nothing"),
+    }
+    show(find("r")?.at(find("s")?.count() else 0) catch 5, find("")?.count())
+    io::println("- traits, generics, function values, lambdas")
+    io::println(f"{count_from(&Shelf(1), "t")} {count_from(&Shelf(1), "")}")
+    io::println(f"{value_of(5u32, false)} {value_of(5u32, true)} {checked(some(3u32), false) catch none}")
+    fn Bag ([]char) !BagErr make = named
+    io::println(f"{make("u")?.count()} {make("")?.count()}")
+    open := ([]char name) => Bag(name)!
+    io::println(f"{open("v")?.count()} {open("")?.count()}")
+    io::println("- capabilities")
+    io::println(f"{quiet("four")} {quiet("")} {quarter(40)} {quarter(400)}")
+    found := find("w")
+        ?.title()
+        .len else {
+        io::println("not found")
+        return 1
+    }
+    io::println(f"{found}")
+    lost := find("locked")?.count() else {
+        io::println("not found")
+        return 0
+    }
+    lost as u8
+}

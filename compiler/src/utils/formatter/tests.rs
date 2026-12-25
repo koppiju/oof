@@ -45,6 +45,15 @@ fn keeps_chained_catches_on_one_line() {
     assert_eq!(fmt(src), src);
 }
 
+/// Optional chains stay as written, also after calls that can fail and over several lines.
+#[test]
+fn keeps_optional_chains() {
+    let src = "u8 f(&Req r) {\n    data := r.json()?.get(\"data\")?.to_str() else { return 1 }\n    name := r.user(1)\n        \
+               ?.profile()\n        ?->into_name() else \"\".copy()\n    0\n}\n";
+    assert_eq!(fmt(src), src);
+    assert_eq!(fmt("u8 f() {\n    x := g()?.h()  else  0\n    x\n}\n"), "u8 f() {\n    x := g()?.h() else 0\n    x\n}\n");
+}
+
 /// D-2026-12-13d: an `else` branch without braces is kept as written, also after a multi-line block.
 #[test]
 fn keeps_else_without_braces() {
