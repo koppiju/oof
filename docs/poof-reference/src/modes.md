@@ -1,22 +1,55 @@
 # Modes
 
-A mode is a named set of [settings](poof-toml.md#settings). Two modes are built in, and a `[mode.dev]` or
-`[mode.release]` table overrides keys of them:
+A mode is a set of settings with a name. Two modes exist in every project: `dev` for working on the program, and `release` for the
+finished program.
 
-| Mode | Settings |
-|---|---|
-| `dev` (the default) | `debug-info = true` (*preview, D245*: the LLVM backend, the default, emits the [debug information](../../compiler-reference/book/debugging.html)); *preview*: `opt-level = 0`, which compiles fast and keeps the program easy to follow in the debugger |
-| `release` | `opt-level = 2`, `error-traces = false` (*preview*; `poof build --release --error-traces` or `error-traces = true` in `[mode.release]` keeps them) |
+```console
+$ poof build
+$ poof build --release
+```
 
-Every other `[mode.<name>]` table defines a mode of the project; `--mode <name>` selects it, and its output goes to
-`target/<name>/`. The settings of a command are built in layers, each overriding the keys it sets:
+The first command compiles fast and builds a program that is easy to debug; the second one builds a fast program. They write
+to different directories, `target/dev` and `target/release`.
 
-1. the defaults of the compiler (the column *Default* of the [settings](poof-toml.md#settings)),
-2. `[settings]`,
-3. the built-in settings of the mode (for `dev` and `release`),
-4. the `[mode.<name>]` table of the mode,
-5. the compiler options on the command line.
+| | `dev` | `release` |
+|---|---|---|
+| Used | by default | with `--release` |
+| Optimization (`opt-level`) | 0 | 2 |
+| Information for the [debugger](../../compiler-reference/book/debugging.html) (`debug-info`) | yes | no |
+| [Error traces](../../language-reference/book/errors.html#error-traces) (`error-traces`) | yes | no |
+| Shown after a build ([`report`](poof-toml.md#report)) | new runtime checks | number of runtime checks |
 
-A key replaces the value of the layers below it as a whole: `cflags` in a mode replaces the `cflags` of
-`[settings]`. The command line can only set options, not reset them (there is no `--static=off`); use a mode for
-that.
+The runtime checks themselves are the same in both.
+
+## Changing a mode
+
+A table `[mode.<name>]` in `poof.toml` changes the settings of a mode. All [settings](poof-toml.md#settings) are possible:
+
+```toml
+[mode.release]
+opt-level = 3
+error-traces = true
+```
+
+## Modes of your own
+
+A table with a new name defines a new mode. This one finds mistakes in `unsafe` code; it is used with `poof run --mode sanitize`:
+
+```toml
+[mode.sanitize]
+debug-info = true
+cflags = ["-fsanitize=address,undefined"]
+```
+
+## Which setting counts
+
+A setting can be given in several places. The last of these that contains it counts:
+
+1. the default of the compiler,
+2. `[settings]` in `poof.toml`,
+3. the built-in settings of `dev` or `release`,
+4. `[mode.<name>]` in `poof.toml`,
+5. the command line.
+
+A later value replaces the earlier one completely. So `cflags` in a mode does not add to the `cflags` in `[settings]`, and
+`opt-level` in `[settings]` has no effect on `dev` and `release`, which bring their own.

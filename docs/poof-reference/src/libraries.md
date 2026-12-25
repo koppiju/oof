@@ -1,47 +1,86 @@
 # Libraries
 
-*(preview, D237)*
-
-A library is a package that other packages use as a [dependency](dependencies.md). It has no `main` and no
-executable:
+A library is a project that other projects use as a [dependency](dependencies.md). It has no `main`.
 
 ```text
-tui/
-  poof.toml           [package] name = "tui", kind = "lib"
-  src/lib.oof         the root module (dep.tui for its users)
-  src/widgets.oof     a submodule (dep.tui.widgets)
-  tests/render.oof    an integration test: a program that uses dep.tui
-  tests/render.stdout what it must print
+shapes/
+  poof.toml
+  src/lib.oof         the main module, `dep.shapes` for its users
+  src/round.oof       another module, `dep.shapes.round`
+  tests/area.oof      a program that tests the library
+  tests/area.stdout   what this program must print
 ```
+
+The file `poof.toml` says that this is a library:
 
 ```toml
 [package]
-name = "tui"
+name = "shapes"
 kind = "lib"
-
-[dependencies]        # the library's own dependencies, if any
 ```
 
-The root module is always `src/lib.oof`; every other file of `src/` is a submodule. Inside the library, the modules
-refer to each other relative to the current file (`use .widgets`) or through `src` (`use src.widgets`), which in a
-library names its own `src/` directory. A library never names itself through `dep`. A library's name must be an
-identifier, since its integration tests use it as `dep.<name>`; its users may give it another name (`poof add
---as`).
+`src/lib.oof` contains what users get with `use dep.shapes`. Only what is marked `pub` is visible to them:
 
-## Commands in a library
+```oof,test
+@copy
+pub struct Square(pub u32 side)
 
-- `poof check` (or its alias `poof report`) checks all modules of the library.
-- `poof test` runs the `@test` functions of the library and then its *integration tests*: every `tests/<test>.oof`
-  is built as a program that depends on the library (as `dep.<name>`, with the library's own dependencies) into
-  `target/<mode>/tests/<test>` and run. A test passes if it exits with 0 and, if there is a file
-  `tests/<test>.stdout`, prints exactly its contents.
-- `poof build` and `poof run` are errors: there is nothing to run. Examples that use the library are programs of
-  their own, e.g. `examples/<name>/` with a `poof.toml` that declares the library as `{ path = "../.." }`.
+impl Square {
+    pub u32 .area() => this.side * this.side
+}
 
-The `@test` functions of a library are not run by the `poof test` of programs that use it.
+@test
+u0 area_of_square() {
+    area := Square(3).area()
+    ensure area == 9
+}
+```
 
-## Publishing
+Inside the library, modules import each other with `use .round`, relative to the current file, or `use src.round`, starting at the
+directory `src`.
 
-A git repository can hold one library or several, each in a directory of its own (like
-`oof-cc-estd`, whose libraries are added as `poof add git@github.com:koppiju/oof-cc-estd.git//tui`). Tags give its
-users fixed versions to pin (`poof add ... --tag v0.1.0`).
+## Testing a library
+
+`poof test` first runs the functions marked with `@test`. Then it runs the *integration tests*: every file in the directory `tests` is a
+program that uses the library like any other user. This is `tests/area.oof`:
+
+```oof,item
+use std.io
+use dep.shapes::{ Square }
+
+u8 main() {
+    io::println(Square(4).area())
+    0
+}
+```
+
+```console
+$ poof test
+running 1 test
+test area_of_square ... ok
+
+test result: ok. 1 passed; 0 failed
+
+running 1 integration test
+…
+test tests/area.oof ... ok
+
+integration test result: ok. 1 passed; 0 failed
+```
+
+An integration test passes if its exit code is 0 and if it prints exactly what is in the file with the extension `.stdout`. Without
+such a file, the output does not matter.
+
+The tests of a library run only in the library itself, not in the projects that use it.
+
+## Other commands
+
+`poof check` checks all modules of the library. `poof build` and `poof run` are not possible, because there is no program. For
+examples, create projects of their own in the library's directory, such as `examples/<name>/`, with the dependency
+`shapes = { path = "../.." }`.
+
+## Publishing a library
+
+Put the library into a git repository. A repository can contain several libraries, each in its own directory; users then
+add one of them with `poof add <repository>//<directory>`. With tags such as `v0.1.0`, users can choose a version:
+`poof add <repository>//<directory> --tag v0.1.0`.

@@ -1,107 +1,206 @@
 # Commands
 
-```text
-poof new <path>       create a project in the new directory <path>, named after it
-poof init [<name>]    create a project in the current directory (named after it by default)
-poof build            compile the project into target/<mode>/<name> and summarize its runtime checks
-poof run [-- <args>]  build the project like `build` and run it with <args>
-poof debug [--gdb] [-- <args>]
-                      build the project with debug information and run it with <args> in lldb (gdb with --gdb)
-poof check            check the project and print every runtime check (the instrumentation report)
-poof test [<test>] [--sut <path>] [--case <case>] [--budget=<time>]
-                      build the project with its tests into target/<mode>/<name>-test and run each test (or <test>)
-poof report           an alias of `check`
-poof clean            remove target/ (with --mode: only target/<mode>/)
-poof add <source>     add a dependency (options --as <name>, --tag <tag>, --branch <branch>, --rev <commit>)
-poof remove <name>    remove the dependency <name>
-poof update [<name>]  fetch the git dependencies (or <name>) again and pin their newest commits
-poof fmt [<paths>] [--check] [--diff]
-                      format the package's sources (or the files and directories given)
-poof help             print the usage
+| Command | What it does |
+|---|---|
+| [`poof new`](#poof-new), [`poof init`](#poof-init) | create a project |
+| [`poof build`](#poof-build) | compiles the project |
+| [`poof run`](#poof-run) | compiles and runs it |
+| [`poof check`](#poof-check) | shows errors and all runtime checks |
+| [`poof test`](#poof-test) | runs the tests |
+| [`poof debug`](#poof-debug) | runs the project in a debugger |
+| [`poof fmt`](#poof-fmt) | formats the source files |
+| [`poof add`](#poof-add), [`poof remove`](#poof-remove), [`poof update`](#poof-update) | change the dependencies |
+| [`poof clean`](#poof-clean) | deletes the build output |
+| [`poof help`](#poof-help) | shows a summary of the commands |
+
+```console
+$ poof build --release
+stack: proven, main needs at most 18128 bytes (16384 bytes of each bound are the allowance for the C library)
+built `target/release/hello` (mode `release`)
+runtime checks: none
 ```
 
-`poof <command> --help` (or `-h`) prints the help of one command: its synopsis, what it does and the options it
-takes. After `--`, `--help` is an argument of the program (`poof run -- --help`).
+Except for `new`, `init`, `help` and `fmt` with paths, every command needs a project: it looks for `poof.toml` in the current
+directory and then in the directories above it.
 
-All commands except `new`, `init` and `help` work on the project of the nearest `poof.toml`: in the current
-directory or a parent directory. They take these options:
+## Options for all commands that compile
 
-| Option | Effect |
-|---|---|
-| `--mode <mode>`, `--mode=<mode>` | use the settings of the [mode](modes.md) `<mode>` (default `dev`); the output goes to `target/<mode>/` |
-| `--release` | short for `--mode release` |
-| the [options of `oofc`](../../compiler-reference/book/options.html) except `-o` and `--dep` | override the settings of `poof.toml` (not for `clean`, `add`, `remove`, `update` and `fmt`) |
+`build`, `run`, `debug`, `check` and `test` accept these options:
 
-- `poof new <path>` refuses a path that exists; `poof init` refuses a directory that already has a `poof.toml` and
-  keeps an existing `main.oof` and `.gitignore`. The package name must consist of letters, digits, `_` and `-` and
-  start with a letter or `_`.
-- `poof build` writes the executable `target/<mode>/<name>` (and the generated code next to it, in
-  `<name>.c.d/`: the C parts `<name>.c` with the header `oof_program.h` and the LLVM IR `oof_program.ll`, and for a
-  large program in `dev` mode further units `<name>.<k>.c` and modules `oof_program.<k>.ll`, see
-  [`OOFC_C_UNITS`](../../compiler-reference/book/environment.html)), and keeps the program's report in
-  `target/<mode>/report.json` (the JSON form of `--report=json`). `check` writes no files.
-- After a build, `build`, `run` and `debug` print to stderr what the [`report` setting](poof-toml.md#settings) asks
-  for about the program's runtime checks (*since 0.0.22, preview, D-2026-12-22m*); the program's own output stays
-  alone on stdout. See [Runtime checks after a build](#runtime-checks-after-a-build).
-- `poof run` builds and then runs the executable with the arguments after `--`; it exits with the program's exit
-  code (128 plus the signal number if the program was killed by a signal).
-- `poof debug` (*preview, D245*) builds the project with debug information (in every mode) and
-  starts lldb on the executable, or gdb with `--gdb`, with the oof formatters loaded and
-  breakpoints on panics and failed runtime checks; type `run` to start the program with the arguments after `--`.
-  It exits with the debugger's exit code. See [Debugging](../../compiler-reference/book/debugging.html).
-- `poof test` (*since 0.0.12, preview*) builds the project with its `@test` functions into
-  `target/<mode>/<name>-test` and runs each test in a process of its own, like
-  [`oofc test`](../../compiler-reference/book/commands.html#oofc-test); it exits with 1 if a test fails. *Since 0.2.7
-  (preview)*, `poof test <test>` runs only that test (a library then skips its integration tests), and
-  `--case <case>` and `--budget=<time>` select a case of a parameterized test and its time budget, as for
-  `oofc test`; a failing case is shown with the `poof test <test> --case ..` command that reruns it.
-  `--sut <path>` runs the tests of an item, those whose systems under test cover it, as for `oofc test`.
-- `poof check` prints the diagnostics and the full instrumentation report: every runtime check with its reason and
-  how to remove it, as text, or as JSON with `report = "json"` or `--report=json`. It prints the report whatever
-  `report` says otherwise (also with `"off"`). `poof report` is an alias of `check` (before 0.0.22 a command of its
-  own).
-- `build`, `run`, `check` and `test` first resolve the project's [dependencies](dependencies.md): from
-  `poof.lock` and the cache, fetching only what is missing. They record the directories of the dependencies in
-  `target/dependencies`, where the language server finds them.
-- `poof add`, `poof remove` and `poof update` change the dependencies; see [Dependencies](dependencies.md).
-- `poof fmt` (*preview*) formats source files in place; `--check` and `--diff` only name or show the changes. See
-  [Formatting](formatting.md).
-- In a [library](libraries.md), `build` and `run` are errors; `check` checks its modules, and `test`
-  also runs its integration tests.
+### `--mode <mode>` {#mode}
+
+Uses the settings of a [mode](modes.md). The default is `dev`. The output goes to `target/<mode>/`.
+
+### `--release` {#release}
+
+Short for `--mode release`: an optimized program.
+
+### Options of the compiler {#compiler-options}
+
+The [options of `oofc`](../../compiler-reference/book/options.html) override the settings of `poof.toml` for one command:
+`poof build --warnings=error`. Exceptions are `-o` and `--dep`, which `poof` sets itself.
+
+## `poof new`
+
+```text
+poof new <path>
+```
+
+Creates a project in the new directory `<path>`. The project has the name of the directory, which must consist of letters, digits,
+`_` and `-` and begin with a letter or `_`.
+
+## `poof init`
+
+```text
+poof init [<name>]
+```
+
+Creates a project in the current directory. Existing files `main.oof` and `.gitignore` are kept. If there is a `poof.toml`
+already, this is an error.
+
+## `poof build`
+
+```text
+poof build [options]
+```
+
+Compiles the project into `target/<mode>/<name>` and shows its [runtime checks](#runtime-checks-after-a-build).
+Dependencies that are missing are fetched first.
+
+The generated code is in `target/<mode>/<name>.c.d/`, and the full report on the runtime checks in
+`target/<mode>/report.json`.
+
+## `poof run`
+
+```text
+poof run [options] [-- <arguments>]
+```
+
+Does the same as `poof build` and then runs the program with the arguments after `--`. The exit code is that of the program; if
+it was ended by a signal, 128 plus the number of the signal. The messages of `poof` go to standard error, so standard output
+contains only what the program prints.
+
+## `poof check`
+
+```text
+poof check [options]
+```
+
+Shows errors, warnings and every runtime check, with the reason and a way to avoid it. Nothing is built. This is the
+[report](../../language-reference/book/hbc/report.html) of the compiler. `--report=json` prints it as JSON. `poof report` is
+another name for this command.
+
+## `poof test`
+
+```text
+poof test [<test>] [--sut <path>] [--case <case>] [--budget=<time>] [options]
+```
+
+Runs the functions marked with `@test`, each in a process of its own. The exit code is 1 if one of them fails.
+
+```console
+$ poof test
+running 1 test
+test second_of_two ... ok
+
+test result: ok. 1 passed; 0 failed
+```
+
+`<test>` runs a single test. The other options select tests and inputs in the same way as those of
+[`oofc test`](../../compiler-reference/book/commands.html#oofc-test).
+
+In a [library](libraries.md), the programs in the directory `tests` run too, unless a single test is named.
+
+## `poof debug`
+
+```text
+poof debug [--gdb] [options] [-- <arguments>]
+```
+
+Builds the project for debugging and opens it in the debugger lldb, or in gdb with `--gdb`. Enter `run` to start the program. The
+debugger stops where the program panics or a runtime check fails. See
+[Debugging](../../compiler-reference/book/debugging.html).
+
+## `poof fmt`
+
+```text
+poof fmt [<paths>] [--check] [--diff]
+```
+
+Formats all source files of the project, or the files and directories given. With `--check`, it only names the files that are not
+formatted, and with `--diff` it shows what would change. See [Formatting](formatting.md).
+
+## `poof add`
+
+```text
+poof add <source> [--as <name>] [--tag <tag> | --branch <branch> | --rev <commit>]
+```
+
+Adds a library to the project, from a git repository or a directory. See
+[Adding a library](dependencies.md#adding-a-library).
+
+## `poof remove`
+
+```text
+poof remove <name>
+```
+
+Removes a library from `poof.toml`.
+
+## `poof update`
+
+```text
+poof update [<name>]
+```
+
+Fetches the newest version of all libraries from git, or of one. See
+[Updating](dependencies.md#updating).
+
+## `poof clean`
+
+```text
+poof clean [--mode <mode>]
+```
+
+Deletes the directory `target`, or only the part of one mode.
+
+## `poof help`
+
+Shows a summary of all commands. `poof <command> --help` explains a single one.
 
 ## Runtime checks after a build
 
-The full report is long, and on every run it is mostly what it was before; what a change needs to know is which
-checks it added. So by default a build prints one summary line and the checks that are new since the previous build
-of the same mode:
+`poof check` lists every runtime check, but usually you want to know what your last change did. So `build`, `run` and
+`debug` show the number of checks and those that are new since the last build:
 
-```text
-built `target/dev/app` (mode `dev`)
-runtime checks: 2 (2 bounds); +1 / -0 since the last build
-  new bounds check at main.oof:8:5 in `second`: index into `xs`, and the compiler cannot prove that the index is smaller than the length
+```console
+$ poof build
+stack: proven, main needs at most 17792 bytes (16384 bytes of each bound are the allowance for the C library)
+built `target/dev/hello` (mode `dev`)
+runtime checks: 1 (1 bounds); +1 / -0 since the last build
+  new bounds check at main.oof:3:25 in `second`: index into `xs`, and the compiler cannot prove that the index is smaller than the length
   `poof check` lists every check with its reason and how to remove it
 ```
 
-The summary counts the checks per category; `+k / -k` counts the checks added and removed since the last build
-(missing on the first build, which has no previous report). At most 10 new checks are listed, the rest are
-counted. What is printed depends on the `report` setting, `--report=<setting>` overrides it for one command:
+Here one check was added and none removed. If there are many new checks, only the first 10 are shown. The comparison is always with
+the last successful build in the same mode. It does not depend on line numbers, so moving code does not make its checks new.
 
-| `report` | after `build`, `run` and `debug` |
+How much is shown is decided by the setting [`report`](poof-toml.md#report) in `poof.toml`, or for one command by the option
+`--report=<value>`:
+
+| Value | Shown after a build |
 |---|---|
-| `"new"` (default, except in `release`) | the summary line and the new checks |
-| `"summary"` (default in `release`) | the summary line |
-| `"off"` | nothing |
-| `"text"`, `"all"`, `"json"` | the full report, as before 0.0.22 |
-
-**Which checks are new.** A check is identified across builds by the function listing it, its kind, its category,
-its operation and its message (why it is needed); line numbers are not part of it, so that an edit elsewhere in the
-file does not make every check new. Among the checks with the same identity in one function, those at the same line
-relative to the function's first line are paired first, the others in source order. What remains of the new build
-is new, what remains of the previous build was removed. Each build overwrites `target/<mode>/report.json`, so the
-comparison is always with the last successful build of the mode; `poof clean` starts over.
+| `new` | the number of checks and the new ones; the default, except in the mode `release` |
+| `summary` | the number of checks; the default in the mode `release` |
+| `off` | nothing |
+| `text`, `all`, `json` | the full [report](../../compiler-reference/book/options.html#report) in this form |
 
 ## Exit codes
 
-The exit codes are those of `oofc` ([exit codes](../../compiler-reference/book/commands.html#exit-codes)): 0 on
-success, 1 for errors in `poof.toml` or in the program, 2 for wrong usage. `poof run` exits with the exit code of the
-program.
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | an error in the program or in `poof.toml`, a failed test, or files that are not formatted (`poof fmt --check`) |
+| 2 | the command line is wrong |
+
+`poof run` ends with the exit code of the program.

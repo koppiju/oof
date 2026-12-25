@@ -1,15 +1,29 @@
 # Introduction
 
-*(since 0.0.7)*
+`poof` is the build tool of oof. It builds, runs, tests and checks a *project*: a directory with your source files and a file
+`poof.toml` that holds the settings.
 
-`poof` is the build tool of oof. It builds, runs, tests and checks an oof *project*: a directory with a `poof.toml`
-that names the package, its root file and the compiler settings. It runs the compiler as a library, with the same
-passes and options as `oofc`, so a project needs no build script and no long command lines.
+```console
+$ poof new hello
+created the project `hello`
+$ cd hello
+$ poof run
+stack: proven, main needs at most 17904 bytes (16384 bytes of each bound are the allowance for the C library)
+built `target/dev/hello` (mode `dev`)
+runtime checks: none
+Hello, world!
+```
 
-This book describes `poof`: its commands, the project file `poof.toml` and the modes. The compiler program `oofc` is
-described in the [compiler reference](../../compiler-reference/book/introduction.html), the language in the
-[language reference](../../language-reference/book/introduction.html), the library shipped with the compiler in the
-[standard library reference](../../stdlib-reference/book/introduction.html).
+Compared to calling the compiler `oofc` yourself, `poof`
 
-The links between the books work when they are built side by side (`mdbook build` in each directory under
-`docs/`).
+- remembers the settings, so the commands stay short,
+- fetches the libraries that the project uses and keeps their versions,
+- tells you after each build which runtime checks are new,
+- formats the source files.
+
+[Getting started](getting-started.md) shows how to create a project. [Commands](commands.md) and
+[the project file](poof-toml.md) are for looking things up.
+
+The other books are the [language reference](../../language-reference/book/introduction.html), the
+[standard library reference](../../stdlib-reference/book/introduction.html) and the
+[compiler reference](../../compiler-reference/book/introduction.html).
