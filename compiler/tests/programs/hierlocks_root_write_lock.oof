@@ -1,0 +1,35 @@
+//@ run
+// D142: the fix of `hierlocks_root_inner_lock.oof`: the task that grows the array locks the whole root for writing,
+// while the others write single players under inner locks in frames that read the length.
+use std.io
+use std.thread
+
+struct Stats(u64 score)
+struct Player([char] name, Stats stats)
+
+sync [Player] players = []
+
+u0 reward(usize i) {
+    lock players as ps {
+        if i < ps.len {
+            lock ps[i].stats as mut s { s.score += 10 }
+        }
+    }
+}
+
+u0 grow() {
+    lock players as mut ps {
+        lock ps as mut q { q.push(Player("x", Stats(0))) }
+    }
+}
+
+u8 main() {
+    a := thread::spawn { for _ in 0..200 { grow() } }
+    b := thread::spawn { for _ in 0..2000 { reward(0) } }
+    c := thread::spawn { for _ in 0..2000 { reward(1) } }
+    a->join()
+    b->join()
+    c->join()
+    lock players as ps { io::println(f"{ps.len} {ps[0].stats.score % 10} {ps[1].stats.score % 10}") }
+    0
+}

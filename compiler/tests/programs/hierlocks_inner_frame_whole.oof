@@ -1,0 +1,17 @@
+//@ compile-fail: cannot lock all of `ps` inside the block that holds it for reading
+// D142: `ps` holds `r.players` for reading and locks parts of it further (an intention mark on the array). Locking
+// the array itself again inside would make two tasks that both hold the mark wait for each other; the task locks
+// `r.players` for writing instead.
+struct Stats(u64 hits)
+struct World([Stats] players)
+
+u0 f(&mut sync World w) {
+    lock *w as r {
+        lock r.players as ps {
+            lock ps[0] as mut s { s.hits += 1 }
+            lock ps as mut q { q.push(Stats(0)) }
+        }
+    }
+}
+
+u8 main() { 0 }

@@ -1,0 +1,15 @@
+//@ compile-fail: `r` cannot be used here: other tasks may write parts of what it locks
+// D142: a frame binding reads only the length of a growable array it holds itself. `r.players.len` is the length of
+// an array inside the root, which another task may push to under an inner write lock on `r.players` in its own
+// frame; it is read under an inner lock (`lock r.players as ps { ps.len }`).
+struct Stats(usize hits)
+struct World([Stats] players)
+
+u0 f(&mut sync World w) {
+    lock *w as r {
+        n := r.players.len
+        lock r.players[0] as mut s { s.hits += n }
+    }
+}
+
+u8 main() { 0 }

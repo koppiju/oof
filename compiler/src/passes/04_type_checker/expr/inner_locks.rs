@@ -12,6 +12,10 @@
 //!   block, or none is. Two of them must not overlap, and they may differ only after the last growable array, owner
 //!   or optional on their way: the places the block reads to find them are the same for all targets, which the
 //!   runtime marks before reading them.
+//! - **Parts, not the whole.** An inner lock through the binding of a block that holds its place for reading locks
+//!   a part of that place (at least one projection), never the place itself: the frame keeps the structure of its
+//!   place unchanged while it reads it without a mark of its own (`ps.len` of the root), and a thread waiting for the
+//!   place it already marks would wait for other threads that mark it as well (a cycle).
 //! - **Frames are only navigated.** A block that holds a lock on the root for reading and whose inner locks (or the
 //!   ones nested in them) write is a *frame*: other tasks write parts of the storage meanwhile, so its binding — and
 //!   the binding of every inner read lock in it that locks further — is only used to name the places of inner
@@ -25,6 +29,7 @@ use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, LocalId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::type_checker::Checker;
+use crate::utils::diag::Fix;
 
 /// A `lock` block whose body is being checked.
 #[derive(Debug)]
@@ -43,6 +48,8 @@ pub(in crate::passes::type_checker) struct HeldBinding {
     pub place: ExprId,
     /// the place's source text (`r.players[i]`)
     pub text: String,
+    /// the place is locked for writing
+    pub mutable: bool,
     /// inner locks are taken through the binding: `Some(true)` if one of them, or one nested in them, writes
     pub frame: Option<bool>,
 }
@@ -156,6 +163,35 @@ impl Checker<'_> {
                 _ => None,
             };
         }
+    }
+
+    /// Checks that the inner lock target `place` (at `span`) is a part of what its base binding holds, not all of it,
+    /// if the base holds its place for reading (see the module documentation): `lock ps as mut q` inside
+    /// `lock players as ps { .. }` is an error.
+    pub(super) fn check_inner_part(&mut self, t: &InnerTarget, place: ExprId, span: Span) {
+        if !matches!(self.ex(place).kind, ExprKind::Deref(x) if x == t.base_use) {
+            return;
+        }
+        let Some((block, held)) = self.held(t.base) else { return };
+        if held.mutable {
+            return;
+        }
+        let (holder, header) = (held.text.clone(), self.b.held_locks[block].header);
+        let binding = self.b.local(t.base);
+        let (name, at) = (binding.name.clone(), Span::new(binding.span.lo, binding.span.lo));
+        let d = self
+            .err(span, format!("cannot lock all of `{name}` inside the block that holds it for reading"))
+            .local_label(
+                header,
+                format!("this block holds `{holder}` for reading: other tasks hold it at the same time"),
+            )
+            .note(
+                "inner locks lock parts of what a read lock holds; the read lock keeps the structure of its place (the \
+                 length of an array, which object is where) unchanged, because other tasks read it while they lock \
+                 other parts, so the place itself cannot be locked again inside the block",
+            );
+        let fix = format!("lock all of `{holder}` for writing: `lock {holder} as mut {name}`");
+        self.emit(d.fix(Fix::replace(fix, at, "mut ")));
     }
 
     /// Checks that the inner write lock on `place` (at `span`) has the right to write: the root is writable shared

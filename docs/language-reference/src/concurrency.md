@@ -576,11 +576,17 @@ The rules:
   `lock r.players[i] as mut a, r.players[j] as mut b { .. }`. They must not overlap (a block that locks `r.v[i]`
   and `r.v[j]` with `i == j` panics), and they are reached through the same growable arrays, owners and optionals:
   they differ only after the last of them.
+- **Parts, not the whole.** An inner lock through the binding of a block that holds its place for reading locks a
+  part of that place, never the place itself: inside `lock players as ps { .. }`, `lock ps[i] as mut p` is an inner
+  lock, `lock ps as mut q` is an error. The read lock keeps the structure of its place as it is for every task that
+  holds it at the same time; to change the place as a whole, lock it for writing: `lock players as mut ps`.
 - **What the outer block may read.** A read lock whose inner locks write — directly or in blocks nested in them —
   is a *frame*: other tasks write parts of the value while it is held. Its binding (and the binding of every inner
-  read lock in it that locks further) is only used to name the places of inner locks, and for the length of a
-  growable array it holds itself (`ps.len` above), which nobody else can change meanwhile. To read anything else,
-  lock it: `lock r.epoch as e { .. }`.
+  read lock in it that locks further) is only used to name the places of inner locks, and for the length of the
+  growable array it holds itself (`ps.len` above, but not `r.players.len`), which nobody else can change meanwhile:
+  the root itself only changes under a write lock of the root (it is never an inner lock, see above), and an array
+  inside it only under an inner write lock on it, which waits while an inner lock holds the array. To read anything
+  else, lock it: `lock r.epoch as e { .. }`, `lock r.players as ps { n := ps.len }`.
 - **Writes need the right to write.** An inner write lock changes its place, so the root must be lent for writing
   (`&mut sync T`, `*mut sync T`, or a `sync` variable): under a `&sync T` every inner lock reads. Nor may a
   read-only owner `*T` on the way to the place freeze it — also not on the way to the place of an enclosing inner
@@ -628,6 +634,10 @@ hint: lock the places together in one block: `lock r.players[0] as .., r.players
 
 error: `r` cannot be used here: other tasks may write parts of what it locks
 hint: lock what is read here in an inner block: `lock r.. as v { .. }`
+
+error: cannot lock all of `ps` inside the block that holds it for reading
+note: this block holds `players` for reading: other tasks hold it at the same time
+hint: lock all of `players` for writing: `lock players as mut ps`
 
 error: `r.v[0].hits` overlaps `r.v[0]`, which the block locks as well
 error: a `lock` block cannot lock places inside `sync` storage together with other storage

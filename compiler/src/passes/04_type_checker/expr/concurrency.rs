@@ -58,7 +58,7 @@ impl<'p> Checker<'p> {
                 (None, false) => HeldKind::View,
             };
             let text = self.source_text(t.place.span);
-            held.bindings.push(HeldBinding { local: l, kind, place: p, text, frame: None });
+            held.bindings.push(HeldBinding { local: l, kind, place: p, text, mutable: t.mutable, frame: None });
             let inner = inner.map(|i| i.base);
             out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync, inner, frame: None });
         }
@@ -104,6 +104,7 @@ impl<'p> Checker<'p> {
         let inner = if sync { None } else { self.inner_target(p) };
         if let Some(i) = &inner {
             self.check_inner_target(i, p, t.place.span, t.mutable);
+            self.check_inner_part(i, p, t.place.span);
             if t.mutable {
                 self.check_inner_write(i, p, t.place.span);
             }
