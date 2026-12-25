@@ -810,10 +810,10 @@ impl Window<'_> {
                     }
                     // (the arguments that are moved into the call are passed on)
                     let passed = args.iter().filter_map(|a| match a {
-                        Operand::Move(p) => p.whole_local().and_then(|l| st.locals.get(&l)),
+                        Operand::Move(p) => p.whole_local(),
                         _ => None,
                     });
-                    let transit_out: Vec<Sym> = passed.filter_map(|v| match v { V::Ptr(o) | V::Agg(o) => Some(*o), _ => None }).collect();
+                    let transit_out = passed.filter_map(|l| self.held_in(st, l)).collect();
                     // (a callee every call of which is executed through may do without a window of its own instead)
                     let callee_fn = match callee {
                         Callee::Fn(f) if self.calls.contains_key(&b) && self.inv.inlined.contains(f) => Some(*f),
@@ -936,15 +936,22 @@ impl Window<'_> {
                 for fact in not_none {
                     self.fail_fact(fact, st);
                 }
-                let returned = match st.locals.get(&RETURN_PLACE) {
-                    Some(V::Ptr(o) | V::Agg(o)) => vec![*o],
-                    _ => Vec::new(),
-                };
+                let returned = self.held_in(st, RETURN_PLACE).into_iter().collect();
                 self.sync(&State { transit_out: returned, ..st.clone() }, "at a return");
                 Vec::new()
             }
             TerminatorKind::Panic(_) | TerminatorKind::PanicError { .. } | TerminatorKind::Unreachable => Vec::new(),
         })
+    }
+
+    /// The object that the variable holds, by its owner or as a struct value: it is passed on where the variable is
+    /// moved into a call or returned. (The target of a link stays where it is, no matter who gets the link.)
+    fn held_in(&self, st: &State, l: Local) -> Option<Sym> {
+        match st.locals.get(&l) {
+            Some(V::Ptr(o)) if super::is_owner(self.rel, Some(self.body.locals[l.0 as usize].ty)) => Some(*o),
+            Some(V::Agg(o)) => Some(*o),
+            _ => None,
+        }
     }
 
     /// Whether the value of the local may be an object with a `Detached` candidate that no object holds.

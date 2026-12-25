@@ -40,6 +40,27 @@
 //! objects. The induction also assumes that no stored pointer dangles, which is what the lifetime checks ensure:
 //! those that stay at run time, and those proven here from the state at the start of the same window.
 //!
+//! What the induction step rests on:
+//!
+//! - *A sync point judges every candidate about the objects whose changes the state follows*, whatever statement
+//!   changed them: a store into an owner field of any struct changes what holds the stored object, and with it the
+//!   candidates about links to it (`o.held = some(b)` can break `OwnedOrFree(Node.parent)` although `o` is no node).
+//!   So the end of a window asks the state who holds an object, never which field was written. An owner stored where
+//!   the state does not follow it must mark its object as escaped, or no such place may exist for the struct
+//!   (`held_elsewhere`): the rules rely on it, the state does not notice if it is missed.
+//! - *An object is left out of a sync point only if it is passed on there*: `Detached` and `OwnedOrFree` make an
+//!   exception for an object that a variable holds and gives to a call or returns (`State::transit_out`), for no
+//!   object holds it on either side. A link that is passed on hands over nothing: its target stays where it is
+//!   (`Window::held_in`).
+//! - *What fails behind a view* is blamed on the view first, and on the candidate when no view is left.
+//!
+//! The fixpoint may be solved twice ([`infer`]), and within one solution a body may be executed with its callees or as
+//! it is, whole or in pieces, and a callee may lose its own window ([`Candidates::windowless`]). None of that weakens
+//! the step: it only chooses the sync points, and every choice is made before the round that proves it. A callee has
+//! no window only while every call of it is executed through; then its statements are judged in the copies, up to
+//! the next sync point there. If a caller stops doing that, the callee is checked again with a window of its own
+//! ([`Fixpoint::round`]).
+//!
 //! # Threads
 //!
 //! The claim is made per thread, about the objects of the structs that only one thread can reach. A struct is

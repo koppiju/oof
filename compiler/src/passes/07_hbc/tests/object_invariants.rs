@@ -3,6 +3,7 @@
 //! them.
 
 use super::*;
+use crate::passes::hbc::object_invariants::last_proven;
 
 /// The owner's list: `next` owns, `prev` and `tail` link. `methods` are further methods of `List` (one per line or
 /// with the lines of a method separated by newlines), `main` are the statements of `main` after two pushes.
@@ -1626,4 +1627,102 @@ fn a_child_of_a_node_destroyed_unseen_keeps_the_check() {
         );
         assert!(orphan(held, init, before, &call) >= 1, "in {held} before");
     }
+}
+
+/// The object behind a link that is moved into a call, or returned, stays where it is: `b` is held by `o`, while its child,
+/// which is taken out of it, links to it. That link dangles once `o` is destroyed.
+#[test]
+fn an_object_whose_link_is_passed_on_is_not_passed_on_itself() {
+    let kept = |callee: &str, call: &str| {
+        let src = format!(
+            r#"struct Node(u32 id, ?*mut Node left, ?&mut Node parent)
+struct Outer(u32 id, ?*mut Node held)
+u0 set_left(&mut Node p, *mut Node k) {{
+    k.parent = some(p)
+    p.left = some(k)
+}}
+{callee}
+u32 f(*mut Outer o) {{
+    ?&mut Node m = o.held
+    n := m else return 0
+    {call}
+    {{ _gone := o }}
+    mut out := 0u32
+    if some(p) = c.parent {{ out = p.id }}
+    c.parent = none
+    out
+}}
+u8 main() {{
+    o := new Outer(1, none)
+    b := new Node(2, none, none)
+    set_left(&mut *b, new Node(3, none, none))
+    o.held = some(b)
+    discard f(o)
+    0
+}}
+"#
+        );
+        checks(&run(&src), "f") >= 1
+    };
+    let take = "?*mut Node take(&mut Node n, u32 depth) {
+    if depth > 0 { return take(n, depth - 1) }
+    k := n.left else return none
+    n.left = none
+    some(k)
+}";
+    assert!(kept(take, "c := take(n, 2) else return 0"));
+    let same = "&mut Node same(&mut Node n, u32 depth) {
+    if depth > 0 { return same(n, depth - 1) }
+    n
+}";
+    assert!(kept(same, "x := same(n, 2)\n    c := x.left else return 0\n    x.left = none"));
+    // the link in an optional, and in a struct: the struct is passed on, not what it links to
+    let maybe = take.replace("&mut Node n, u32", "?&mut Node at, u32").replace("take(n, depth", "take(at, depth").replace("    k := n", "    n := at else return none\n    k := n");
+    assert!(kept(&maybe, "c := take(some(n), 2) else return 0"));
+    let wrapped = format!("struct Ref(?&mut Node to)\n{}", maybe.replace("?&mut Node at", "Ref at").replace(":= at else", ":= at.to else"));
+    assert!(kept(&wrapped, "c := take(Ref(some(n)), 2) else return 0"));
+}
+
+/// An object that is passed on by its owner is held by nothing on the way, also in an optional: the scheduler may
+/// still link to the task it hands out, and to the one it gets back.
+#[test]
+fn an_owner_that_is_passed_on_leaves_the_object_free() {
+    let src = r#"struct Task(u32 id, ?*mut Task next)
+struct Sched(?*mut Task ready, ?&mut Task last)
+?*mut Task hand(*mut Task t, u32 depth) {
+    if depth > 0 { return hand(t, depth - 1) }
+    some(t)
+}
+?*mut Task take(&mut Sched s, u32 depth) {
+    if depth > 0 { return take(s, depth - 1) }
+    t := s.ready else return none
+    s.ready = t.next
+    t.next = none
+    s.last = some(&mut *t)
+    hand(t, 1)
+}
+u0 push(&mut Sched s, u32 id) {
+    t := new Task(id, none)
+    t.next = s.ready
+    s.ready = some(t)
+}
+u32 finish(*mut Task t, u32 depth) {
+    if depth > 0 { return finish(t, depth - 1) }
+    t.id
+}
+u8 main() {
+    mut s := Sched(none, none)
+    for i in 0..4 { push(&mut s, i) }
+    for _ in 0..9 {
+        t := take(&mut s, 1) else break
+        s.last = none
+        discard finish(t, 1)
+    }
+    0
+}
+"#;
+    run(src);
+    let proven = last_proven();
+    let free = "the target of Sched.last is owned by its holder or held by no object";
+    assert!(proven.iter().any(|c| c == free), "{proven:#?}");
 }

@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A use after free in safe code is fixed: passing a link to a function (`take(n)`) made the compiler believe that the
+  linked object itself was handed over. It could then prove a rule about links that did not hold, and a child taken out
+  of a destroyed structure could keep a link to its parent without a lifetime check.
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
   lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an

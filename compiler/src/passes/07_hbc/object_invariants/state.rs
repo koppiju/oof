@@ -765,8 +765,9 @@ pub(super) struct State {
     /// the report of a candidate the window does not re-establish. (A new object counts as a write to all fields
     /// of its struct: field `u32::MAX`.)
     pub writes: Shared<Vec<(FieldRef, Span)>>,
-    /// the objects that are passed on at the sync point the window ends at (moved arguments of a call, the
-    /// returned value): a `Detached` invariant does not speak about them there
+    /// the objects that are passed on at the sync point the window ends at (held by moved arguments of a call, or by the
+    /// returned value; the target of a link is not): a `Detached` invariant does not speak about them there, and no
+    /// object holds them
     pub transit_out: Vec<Sym>,
     /// the view (as a fact) a window on the path to this point started with: what fails from here on may fail
     /// because that view is wrong. Kept from window to window.
