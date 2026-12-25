@@ -60,8 +60,10 @@ impl Gen {
         if thread_local_runs > 0 {
             out.push(super::thread_locals::THREAD_LOCAL_IMPORT.to_string());
         }
-        // the hand-over flags belong to spawned blocks; thread-local scenarios spawn threads of their own
-        if self.flags > 0 || thread_locals.iter().any(|l| l.contains("thread::spawn")) {
+        // the hand-over flags belong to spawned blocks; thread-local and structure scenarios spawn threads of their own
+        let structure_items = if structures.is_empty() { Vec::new() } else { super::structures::items(&structures, &decoys) };
+        let spawns = |lines: &[String]| lines.iter().any(|l| l.contains("thread::spawn"));
+        if self.flags > 0 || spawns(&thread_locals) || spawns(&structure_items) || structures.iter().any(|s| spawns(s)) {
             out.push(super::concurrency::THREAD_IMPORT.to_string());
         }
         out.push("@copy enum Err( BAD, WORSE )".to_string());
@@ -99,10 +101,8 @@ impl Gen {
             out.extend(errors.into_iter().flatten());
         }
         out.extend(thread_locals);
-        if !structures.is_empty() {
-            out.extend(super::structures::items(&structures, &decoys));
-            out.extend(structures.into_iter().flatten());
-        }
+        out.extend(structure_items);
+        out.extend(structures.into_iter().flatten());
         out.extend(counting_items);
         out.extend(countings.into_iter().flatten());
         for (i, s) in self.structs.iter().enumerate() {

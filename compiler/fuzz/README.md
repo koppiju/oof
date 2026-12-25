@@ -33,6 +33,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--structure-keyed-percent P` | percentage of the structure scenarios that work on keyed structures instead — a scheduler with an observer link that is cleared by task id, a cache with an index of links that are taken out by key, a bucketed cache with a hash index of links (default 15; `100` for a campaign on them) |
 | `--structure-bucketed-percent P` | percentage of the keyed structure scenarios that work on the bucketed cache `StBCache` alone; the others work on a random non-empty set of the scheduler, the cache and the bucketed cache (default 40; `100` with `--structure-keyed-percent 100` for a campaign on the bucketed cache) |
 | `--structure-unique-percent P` | percentage of the keyed structure scenarios that work on the graph with unique ids `StU` alone (vertices in an array of owners found by id, mirrored out-edges and back edges; checked before `--structure-bucketed-percent`; default 20; `100` with `--structure-keyed-percent 100` for a campaign on it) |
+| `--structure-owning-percent P` | percentage of the keyed structure scenarios that work on the owning cache `StOCache` alone (buckets that own the entries, a recency list of links: the shape of the `lru` benchmark; checked after `--structure-unique-percent`; default 30; `100` with `--structure-keyed-percent 100` and `--structure-unique-percent 0` for a campaign on it) |
 | `--structure-call-percent P` | percentage of the structure scenarios on lists and trees (search tree, n-ary tree) that also take objects out and put them back across calls: helpers that return a detached node and helpers that re-attach it, nodes held in variables and owner parameters across calls (default 30; `0`: the operations of earlier campaigns only) |
 | `--structure-pub-percent P` | percentage of the programs with structure scenarios that declare one or two `pub` functions which nothing calls and which would break an invariant of a structure the program uses (default 10): the program stays legal, but the checks the invariant would have proven must stay |
 | `--structure-break-percent P` | probability, in percent, that an operation of a structure scenario breaks an invariant of the structure (default 3; `0`: the structures stay intact, and no check inside them may fail) |
@@ -342,6 +343,23 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
     first index (`bk_move_entry`, or `st_bc_bk_move` with a local cache that destroys it), and a second link to
     an entry pushed by a helper (`bk_double_index`, then `remove`). When it triggers, each fails the lifetime
     check `L` identically with full and optimized instrumentation;
+  - an owning cache `StOCache` in the shape of the `lru` benchmark (`structures/keyed/owning.rs`): the buckets
+    own the entries (`[[*mut StOE]] buckets`), the recency list is made of links only, and every entry owns a
+    payload. The facts an analysis can prove without annotations — the list links of an entry and the ends of
+    the list point into the cache's own buckets, an entry lies in the bucket of its key, the keys of a bucket are
+    distinct — make the destructions in `evict` and `remove` free of checks (where the program declares neither
+    the payload destructor nor `move_to`). Operations: `put`, `get`, `remove`, `remove_swap` (the owner taken out
+    with `swap_remove`), `evict`, `clear`, `move_to` (an entry moves to the front of the other cache), a loop of
+    gets and puts (`st_oc_churn`), puts and removals through helpers, one or two caches (`oa`, `ob`; swapped,
+    reassigned, returned by `st_oc_make`, consumed by `st_ocache_eat`), a payload destructor with a side effect
+    (`st_o_drops`), and outside `--sequential`: a get that locks the shared-mutable counter `ST_O_HITS` while it
+    holds a link to the entry (`get_counted`), a cache moved into a task and given back at the join, a cache made
+    and destroyed in a task (`st_oc_in_task`). Breakers: an eviction that forgets to unlink (`bk_o_evict_keep`),
+    an entry in the wrong bucket (`bk_o_put_misplaced`, then evictions), an unlink that leaves `oldest` behind
+    (`bk_o_unlink_keep_end`), an unlink that repairs one neighbour only (`bk_o_unlink_half`), a second entry with
+    a key in use (`bk_o_put_twin`, then evictions), an entry moved into the other cache's buckets but left on the
+    list (`bk_o_move_keep`, then a clear of the other cache, or `st_oc_bk_move`), an entry taken out with
+    `swap_remove` without being unlinked (`bk_o_swap_keep`, also inside a task);
   - in the graph of `owned_arrays.rs`: a second vertex with an id in use and an edge to each of the two
     (`bk_twin`), after which the legal `remove_vertex` unlinks the edge to the wrong one.
 - unused `pub` functions (`--structure-pub-percent`; `DECOYS` in `structures.rs`): one or two of `pub_steal`,

@@ -2389,3 +2389,319 @@ i32 st_u_bk_move(&mut StU g, i64 id, i64 from) {
     h.hash()
 }
 //.
+//? StOCache::create st_oc_make
+// The owning cache: an LRU cache whose buckets own the entries (`[[*mut StOE]] buckets`, an entry in the bucket its
+// key hashes to), threaded on a recency list of links only (`newer` / `older`, and `newest` / `oldest` in the cache),
+// in the shape of the `lru` benchmark. `put` looks the key up first, so the keys of a bucket are distinct; `evict`,
+// `remove` and `move_to` unlink the entry from the list before they take its owner out of its bucket. An entry's
+// payload counts its destruction in a thread-local variable (a destructor with a side effect) in the programs that
+// look at the count (`st_o_drops`).
+struct StOV(i64 v, i64 updates)
+//? st_o_drops
+@tls mut i64 ST_O_DROPS = 0
+impl StOV {
+    @implicit pub u0 drop(Self self) {
+        ST_O_DROPS = (ST_O_DROPS + self.v + 1) % 1000
+    }
+}
+//? get_counted st_o_hits
+sync i64 ST_O_HITS = 0
+//? StOCache::create st_oc_make
+struct StOE(i64 key, *mut StOV val, ?&mut StOE newer, ?&mut StOE older)
+struct StOCache([[*mut StOE]] buckets, ?&mut StOE newest, ?&mut StOE oldest, usize len, usize capacity)
+impl StOCache {
+    Self create(usize count, usize capacity) {
+        mut b := new [[*mut StOE]]
+        for _ in 0..count { b.push(new [*mut StOE]) }
+        StOCache(b, none, none, 0, capacity)
+    }
+    usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
+    ?&mut StOE mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+    u0 mut.unlink(&mut StOE e) {
+        if some(o) = e.older { o.newer = e.newer } else { this.oldest = e.newer }
+        if some(n) = e.newer { n.older = e.older } else { this.newest = e.older }
+        e.newer = none
+        e.older = none
+    }
+    u0 mut.link_front(&mut StOE e) {
+        e.older = this.newest
+        e.newer = none
+        if some(n) = this.newest { n.newer = some(e) } else { this.oldest = some(e) }
+        this.newest = some(e)
+    }
+    // the position of the entry with the key in its bucket (the key is there)
+    usize .position(i64 key) {
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        i
+    }
+    u0 mut.evict() {
+        mut i64 key = 0
+        {
+            e := this.oldest else return
+            key = e.key
+            this.unlink(e)
+        }
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len { this.buckets[b][i] = last }
+        this.len -= 1
+    }
+    ?i64 mut.get(i64 key) {
+        e := this.find(key) else return none
+        this.unlink(e)
+        this.link_front(e)
+        some(e.val.v)
+    }
+    u0 mut.put(i64 key, i64 value) {
+        if some(e) = this.find(key) {
+            old := replace(&mut e.val, new StOV(value, 0))
+            e.val.updates = old.updates + 1
+            this.unlink(e)
+            this.link_front(e)
+            return
+        }
+        if this.len >= this.capacity { this.evict() }
+        entry := new StOE(key, new StOV(value, 0), none, none)
+        this.link_front(&mut *entry)
+        b := this.bucket_of(key)
+        this.buckets[b].push(entry)
+        this.len += 1
+    }
+    u1 mut.remove(i64 key) {
+        {
+            e := this.find(key) else return false
+            this.unlink(e)
+        }
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len { this.buckets[b][i] = last }
+        this.len -= 1
+        true
+    }
+    //? remove_swap st_oc_in_task
+    // removes the entry with the key: its owner is taken out with `swap_remove` and destroyed
+    u1 mut.remove_swap(i64 key) {
+        {
+            e := this.find(key) else return false
+            this.unlink(e)
+        }
+        b := this.bucket_of(key)
+        i := this.position(key)
+        discard this.buckets[b].swap_remove(i)
+        this.len -= 1
+        true
+    }
+    //? get_counted
+    // `get`, counting the hits in the shared-mutable `ST_O_HITS` while the entry is linked
+    ?i64 mut.get_counted(i64 key) {
+        e := this.find(key) else return none
+        lock ST_O_HITS as mut h { h = (h + e.key + 1) % 1000 }
+        this.unlink(e)
+        this.link_front(e)
+        some(e.val.v)
+    }
+    //? move_to
+    // moves the entry with the key to the front of the other cache, if the other has no entry with it (its owner
+    // is taken out with `swap_remove`, the destructions of `evict` and `remove` replace it by the last one)
+    u1 mut.move_to(&mut StOCache other, i64 key) {
+        if some(_x) = other.find(key) { return false }
+        {
+            e := this.find(key) else return false
+            this.unlink(e)
+        }
+        b := this.bucket_of(key)
+        i := this.position(key)
+        owner := this.buckets[b].swap_remove(i) else return false
+        this.len -= 1
+        other.link_front(&mut *owner)
+        ob := other.bucket_of(key)
+        other.buckets[ob].push(owner)
+        other.len += 1
+        true
+    }
+    //? StOCache::create st_oc_make
+    u0 mut.clear() {
+        mut ?&mut StOE cur = this.newest
+        while some(e) = cur {
+            cur = e.older
+            e.newer = none
+            e.older = none
+        }
+        this.newest = none
+        this.oldest = none
+        for b in 0..this.buckets.len {
+            while some(_o) = this.buckets[b].pop() {}
+        }
+        this.len = 0
+    }
+    i32 .hash() {
+        mut i64 h = this.len as i64
+        mut i32 steps = 0
+        mut ?&StOE cur = this.newest
+        while some(e) = cur {
+            if steps >= 40 { break }
+            steps += 1
+            h = (h * 31 + e.key * 3 + e.val.v + e.val.updates) % 1000
+            cur = e.older
+        }
+        for b in 0..this.buckets.len {
+            for i in 0..this.buckets[b].len { h = (h * 5 + this.buckets[b][i].key + b as i64) % 1000 }
+        }
+        h as i32
+    }
+    //? bk_o_evict_keep
+    // BREAKS the list: the oldest entry is destroyed without being unlinked
+    u1 mut.bk_o_evict_keep() {
+        e := this.oldest else return false
+        key := e.key
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len { this.buckets[b][i] = last }
+        this.len -= 1
+        true
+    }
+    //? bk_o_put_misplaced
+    // BREAKS the placement: the entry goes into the bucket after the one of its key
+    u0 mut.bk_o_put_misplaced(i64 key, i64 value) {
+        if some(_e) = this.find(key) { return }
+        if this.len >= this.capacity { this.evict() }
+        entry := new StOE(key, new StOV(value, 0), none, none)
+        this.link_front(&mut *entry)
+        b := (this.bucket_of(key) + 1) % this.buckets.len
+        this.buckets[b].push(entry)
+        this.len += 1
+    }
+    //? bk_o_unlink_keep_end
+    // BREAKS the end links: the oldest entry is unlinked without moving `oldest` on, then destroyed
+    u1 mut.bk_o_unlink_keep_end() {
+        mut i64 key = 0
+        {
+            e := this.oldest else return false
+            key = e.key
+            if some(n) = e.newer { n.older = none } else { this.newest = none }
+            e.newer = none
+        }
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len { this.buckets[b][i] = last }
+        this.len -= 1
+        true
+    }
+    //? bk_o_unlink_half
+    // BREAKS the list: removing an entry fixes the link of its older neighbour only
+    u1 mut.bk_o_unlink_half(i64 key) {
+        {
+            e := this.find(key) else return false
+            if some(o) = e.older { o.newer = e.newer } else { this.oldest = e.newer }
+            if some(n) = this.newest { if n.key == key { this.newest = e.older } }
+            e.newer = none
+            e.older = none
+        }
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len { this.buckets[b][i] = last }
+        this.len -= 1
+        true
+    }
+    //? bk_o_put_twin
+    // BREAKS the distinct keys: a second entry with the key of the newest one; evictions then destroy the wrong one
+    u1 mut.bk_o_put_twin() {
+        mut i64 key = 0
+        {
+            n := this.newest else return false
+            key = n.key
+        }
+        entry := new StOE(key, new StOV(0, 0), none, none)
+        this.link_front(&mut *entry)
+        b := this.bucket_of(key)
+        this.buckets[b].push(entry)
+        this.len += 1
+        true
+    }
+    //? bk_o_swap_keep
+    // BREAKS the list: the entry is taken out with `swap_remove` and destroyed without being unlinked
+    u1 mut.bk_o_swap_keep(i64 key) {
+        if some(_e) = this.find(key) {} else { return false }
+        b := this.bucket_of(key)
+        i := this.position(key)
+        discard this.buckets[b].swap_remove(i)
+        this.len -= 1
+        true
+    }
+    //? bk_o_move_keep st_oc_bk_move
+    // BREAKS the list: the entry moves to the other cache's buckets but stays on this cache's list
+    u1 mut.bk_o_move_keep(&mut StOCache other, i64 key) {
+        if some(_x) = other.find(key) { return false }
+        if some(_e) = this.find(key) {} else { return false }
+        b := this.bucket_of(key)
+        i := this.position(key)
+        owner := this.buckets[b].swap_remove(i) else return false
+        this.len -= 1
+        ob := other.bucket_of(key)
+        other.buckets[ob].push(owner)
+        other.len += 1
+        true
+    }
+    //? StOCache::create st_oc_make
+}
+//? st_oc_make st_oc_in_task
+StOCache st_oc_make(i64 n, usize capacity) {
+    mut c := StOCache::create(3, capacity)
+    for i in 0..n { c.put(i * 2, i) }
+    c
+}
+//? st_oc_bk_move
+i32 st_oc_bk_move(&mut StOCache c, i64 key) {
+    mut other := StOCache::create(2, 3)
+    discard c.bk_o_move_keep(&mut other, key)
+    other.hash()
+}
+//? st_oc_churn st_oc_in_task
+i32 st_oc_churn(&mut StOCache c, i64 n, i64 m) {
+    mut i64 hits = 0
+    for i in 0..n {
+        k := (i * m + i / 3) % 8
+        if some(v) = c.get(k) { hits += v % 3 } else { c.put(k, i) }
+    }
+    (hits % 1000) as i32
+}
+//? st_oc_put
+u0 st_oc_put(&mut StOCache c, i64 key, i64 value) { c.put(key, value) }
+//? st_oc_remove
+u1 st_oc_remove(&mut StOCache c, i64 key) { c.remove(key) }
+//? st_ocache_eat
+i32 st_ocache_eat(StOCache c) { c.hash() }
+//? st_o_drops
+i32 st_o_drops() { ST_O_DROPS as i32 }
+//? st_o_hits
+i32 st_o_hits() { lock ST_O_HITS as h { h as i32 } }
+//? st_oc_in_task
+// a cache made, used and destroyed inside a task, whose value is its hash
+i32 st_oc_in_task(i64 n, usize capacity) {
+    p := thread::spawn {
+        mut c := st_oc_make(n, capacity)
+        h := st_oc_churn(&mut c, 12, 3)
+        discard c.remove_swap(2)
+        (h + c.hash()) % 1000
+    }
+    p->join()
+}
+//.

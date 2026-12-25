@@ -89,6 +89,9 @@ pub struct Limits {
     /// percentage of the keyed structure scenarios on the graph with unique ids alone (checked before the bucketed
     /// cache)
     pub structure_unique_percent: usize,
+    /// percentage of the keyed structure scenarios on the owning cache (buckets of owners, a recency list of links)
+    /// alone (checked after the graph, before the bucketed cache)
+    pub structure_owning_percent: usize,
     /// the percentage of the structure scenarios on lists and trees that also take objects out and put them back
     /// across calls
     pub structure_call_percent: usize,
@@ -122,6 +125,7 @@ impl Default for Limits {
             structure_keyed_percent: 15,
             structure_bucketed_percent: 40,
             structure_unique_percent: 20,
+            structure_owning_percent: 30,
             structure_call_percent: 30,
             structure_pub_percent: 10,
             structure_break_percent: 3,

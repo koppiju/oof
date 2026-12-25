@@ -11,6 +11,9 @@
 //!   distinct keys, and so that its destructions need no checks.
 //! - A graph with unique ids `StU` ([`unique`]), whose vertices have distinct ids, whose edges stay in the graph
 //!   and whose out-edges and back edges mirror each other, so that its destructions need no checks.
+//! - An owning cache `StOCache` in the shape of the `lru` benchmark ([`owning`]): buckets that own the entries and a
+//!   recency list of links, for which an analysis can prove that the list links stay among the entries of the same
+//!   cache and that an evicted entry is unlinked, so that its destructions need no checks.
 //!
 //! All of this is correct because ids and keys are unique (`spawn` and `put` look them up first) — a fact about
 //! the values no invariant of the shape expresses, so the checks of these destructions have to stay, and with the
@@ -21,9 +24,10 @@
 //! one task and removes the other; `bk_twin_tail`: `evict` takes the link of the other entry out).
 
 mod bucketed;
+mod owning;
 mod unique;
 
-use super::{Checksum, Scenario};
+use super::{Checksum, Mix, Scenario};
 use crate::generator::script::{Script, Writes};
 use crate::rng::Rng;
 
@@ -37,6 +41,7 @@ enum Family {
     Cache,
     BCache,
     UGraph,
+    OCache,
 }
 
 /// One scenario on keyed structures.
@@ -45,6 +50,8 @@ struct Keyed {
     families: Vec<Family>,
     /// the caches of the bucketed family, if it is among the `families`
     bucketed: bucketed::Bucketed,
+    /// the caches of the owning family, if it is among the `families`
+    owning: owning::Owning,
 }
 
 impl Writes for Keyed {
@@ -56,21 +63,25 @@ impl Writes for Keyed {
 impl Checksum for Keyed {}
 
 impl Keyed {
-    /// A scenario on the graph with unique ids alone in `unique_percent` of the cases, on the bucketed cache alone in
-    /// `bucketed_percent` of the others, otherwise on a random non-empty set of the families.
-    fn new(mut rng: Rng, break_percent: usize, (bucketed_percent, unique_percent): (usize, usize)) -> Keyed {
-        let all = [Family::Scheduler, Family::Cache, Family::BCache, Family::UGraph];
-        let families = if unique_percent > 0 && rng.chance(unique_percent) {
+    /// A scenario on the graph with unique ids alone in `mix.unique_percent` of the cases, on the owning cache alone
+    /// in `mix.owning_percent` of the others, on the bucketed cache alone in `mix.bucketed_percent` of the rest,
+    /// otherwise on a random non-empty set of the families.
+    fn new(mut rng: Rng, mix: Mix) -> Keyed {
+        let all = [Family::Scheduler, Family::Cache, Family::BCache, Family::UGraph, Family::OCache];
+        let families = if mix.unique_percent > 0 && rng.chance(mix.unique_percent) {
             vec![Family::UGraph]
-        } else if rng.chance(bucketed_percent) {
+        } else if mix.owning_percent > 0 && rng.chance(mix.owning_percent) {
+            vec![Family::OCache]
+        } else if rng.chance(mix.bucketed_percent) {
             vec![Family::BCache]
         } else {
-            let set = rng.range(1, 15);
+            let set = rng.range(1, 31);
             all.iter().enumerate().filter(|(i, _)| set & (1 << i) != 0).map(|(_, f)| *f).collect()
         };
-        let base = Scenario { rng, script: Script::body(), break_percent, calls: false };
-        let mut keyed = Keyed { base, families, bucketed: bucketed::Bucketed::default() };
+        let base = Scenario { rng, script: Script::body(), break_percent: mix.break_percent, calls: false };
+        let mut keyed = Keyed { base, families, bucketed: bucketed::Bucketed::default(), owning: owning::Owning::default() };
         keyed.bucketed = keyed.choose_bucketed();
+        keyed.owning = keyed.choose_owning(mix.tasks);
         keyed
     }
 
@@ -185,6 +196,8 @@ impl Keyed {
             (Family::BCache, true) => self.bucketed_breaker(),
             (Family::UGraph, false) => self.unique_op(),
             (Family::UGraph, true) => self.unique_breaker(),
+            (Family::OCache, false) => self.owning_op(),
+            (Family::OCache, true) => self.owning_breaker(),
         }
     }
 
@@ -203,6 +216,7 @@ impl Keyed {
                 }
                 Family::BCache => self.declare_bucketed(),
                 Family::UGraph => self.declare_unique(true),
+                Family::OCache => self.declare_owning(),
             }
         }
     }
@@ -215,11 +229,13 @@ impl Keyed {
                 Family::Cache => self.observe("c.hash()"),
                 Family::BCache => self.observe_bucketed(),
                 Family::UGraph => self.finish_unique(),
+                Family::OCache => self.observe_owning(),
             }
         }
         for family in self.families.clone() {
             match family {
                 Family::BCache => self.eat_bucketed(),
+                Family::OCache => self.eat_owning(),
                 Family::UGraph => {}
                 _ if !self.base.rng.chance(35) => {}
                 Family::Scheduler => self.observe("st_sched_eat(s)"),
@@ -229,10 +245,10 @@ impl Keyed {
     }
 }
 
-/// The function `i32 st_run<n>()` of one scenario on keyed structures: `percents.1` of them on the graph with unique
-/// ids alone, `percents.0` of the others on the bucketed cache alone.
-pub(super) fn scenario(rng: Rng, break_percent: usize, percents: (usize, usize), n: usize) -> Vec<String> {
-    let mut s = Keyed::new(rng, break_percent, percents);
+/// The function `i32 st_run<n>()` of one scenario on keyed structures, chosen by the percentages of `mix`
+/// ([`Keyed::new`]); each operation breaks an invariant with probability `mix.break_percent`.
+pub(super) fn scenario(rng: Rng, mix: Mix, n: usize) -> Vec<String> {
+    let mut s = Keyed::new(rng, mix);
     s.line("mut i32 cs = 0");
     s.declare();
     for _ in 0..s.base.rng.range(8, 28) {
@@ -248,8 +264,14 @@ mod tests {
     use super::super::{STRUCTURE_HELPERS, items};
     use super::*;
 
+    /// A mix of keyed scenarios: `(bucketed, unique, owning)` percents.
+    fn mix(break_percent: usize, (bucketed_percent, unique_percent, owning_percent): (usize, usize, usize)) -> Mix {
+        let (percent, array_percent, keyed_percent, call_percent) = (100, 0, 100, 0);
+        Mix { percent, array_percent, keyed_percent, bucketed_percent, unique_percent, owning_percent, call_percent, break_percent, tasks: true }
+    }
+
     fn sample(break_percent: usize) -> Vec<Vec<String>> {
-        (0..300).map(|seed| scenario(Rng::new(seed), break_percent, (30, 10), 1)).collect()
+        (0..400).map(|seed| scenario(Rng::new(seed), mix(break_percent, (30, 10, 20)), 1)).collect()
     }
 
     #[test]
@@ -266,7 +288,9 @@ mod tests {
             .iter()
             .chain(&["put", "get", "remove", "evict", "clear", "clear_pop", "st_cache_eat"])
             .chain(&["clear_fresh", "drain", "rehash", "st_bc_churn", "st_bc_put", "st_bc_remove", "st_bcache_eat"])
-            .chain(&["add", "link", "unlink", "degree", "st_u_churn", "st_u_eat"]);
+            .chain(&["add", "link", "unlink", "degree", "st_u_churn", "st_u_eat"])
+            .chain(&["st_oc_make", "move_to", "st_oc_churn", "st_oc_put", "st_oc_remove"])
+            .chain(&["st_ocache_eat", "st_o_drops", "remove_swap", "get_counted", "st_oc_in_task", "st_o_hits"]);
         let breakers = ["bk_kill_keep", "bk_kill_other", "bk_step_keep", "bk_twin_asleep"]
             .iter()
             .chain(&["bk_kill_relink", "bk_kill_rename", "bk_kill_ge", "bk_step_field", "st_sched_bk_migrate"])
@@ -275,7 +299,9 @@ mod tests {
             .chain(&["st_bc_bk_cross", "bk_rekey", "bk_unindex_wrong", "bk_move_entry", "st_bc_bk_move"])
             .chain(&["bk_double_index"])
             .chain(&["bk_twin_unchecked", "bk_twin_tagged", "bk_twin_renamed", "bk_twin_restored", "bk_one_sided"])
-            .chain(&["bk_remove_by_tag", "st_u_bk_move"]);
+            .chain(&["bk_remove_by_tag", "st_u_bk_move"])
+            .chain(&["bk_o_evict_keep", "bk_o_put_misplaced", "bk_o_unlink_keep_end", "bk_o_unlink_half"])
+            .chain(&["bk_o_put_twin", "bk_o_move_keep", "st_oc_bk_move", "bk_o_swap_keep"]);
         for name in operations.chain(breakers) {
             let call = format!("{name}(");
             let caller = scenarios.iter().find(|s| s.iter().any(|l| l.contains(&call))).expect(name);
@@ -307,7 +333,7 @@ mod tests {
     #[test]
     fn the_bucketed_percentage_selects_scenarios_on_the_bucketed_cache_alone() {
         let texts = |break_percent, bucketed_percent| {
-            let text = |seed| scenario(Rng::new(seed), break_percent, (bucketed_percent, 0), 1).join("\n");
+            let text = |seed| scenario(Rng::new(seed), mix(break_percent, (bucketed_percent, 0, 0)), 1).join("\n");
             (0..100).map(text).collect::<Vec<_>>()
         };
         let only = texts(30, 100);
@@ -320,9 +346,19 @@ mod tests {
 
     #[test]
     fn the_unique_percentage_selects_scenarios_on_the_graph_alone() {
-        let text = |seed| scenario(Rng::new(seed), 20, (40, 100), 1).join("\n");
+        let text = |seed| scenario(Rng::new(seed), mix(20, (40, 100, 0)), 1).join("\n");
         let only: Vec<String> = (0..100).map(text).collect();
         assert!(only.iter().all(|s| s.contains("StU::empty()") && !s.contains("StBCache") && !s.contains("StSched")));
         assert!(only.iter().any(|s| s.contains("st_u_bk_move(")) && only.iter().any(|s| s.contains(".remove(")));
+    }
+
+    #[test]
+    fn the_owning_percentage_selects_scenarios_on_the_owning_cache_alone() {
+        let text = |seed| scenario(Rng::new(seed), mix(30, (40, 0, 100)), 1).join("\n");
+        let only: Vec<String> = (0..100).map(text).collect();
+        let alone = |s: &String| s.contains("mut oa :=") && !s.contains("StBCache") && !s.contains("StSched");
+        assert!(only.iter().all(alone));
+        assert!(only.iter().any(|s| s.contains("swap(&mut oa, &mut ob)")) && only.iter().any(|s| s.contains(".move_to(")));
+        assert!(only.iter().any(|s| s.contains("bk_")) && only.iter().any(|s| !s.contains("ob")));
     }
 }

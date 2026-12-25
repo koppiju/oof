@@ -81,6 +81,10 @@ struct Cli {
     /// mirrored edges) alone
     #[arg(long, default_value_t = Limits::default().structure_unique_percent)]
     structure_unique_percent: usize,
+    /// percentage of the keyed structure scenarios on the owning cache (buckets that own the entries, a recency list
+    /// of links: the shape of the `lru` benchmark) alone
+    #[arg(long, default_value_t = Limits::default().structure_owning_percent)]
+    structure_owning_percent: usize,
     /// percentage of the structure scenarios on lists and trees that also take objects out and put them back across
     /// calls
     #[arg(long, default_value_t = Limits::default().structure_call_percent)]
@@ -150,6 +154,7 @@ fn main() -> ExitCode {
         structure_keyed_percent: cli.structure_keyed_percent,
         structure_bucketed_percent: cli.structure_bucketed_percent,
         structure_unique_percent: cli.structure_unique_percent,
+        structure_owning_percent: cli.structure_owning_percent,
         structure_call_percent: cli.structure_call_percent,
         structure_pub_percent: cli.structure_pub_percent,
         structure_break_percent: cli.structure_break_percent,
