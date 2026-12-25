@@ -1,7 +1,27 @@
 # Runtime checks
 
-This section lists every runtime operation that hybrid borrow checking may insert. Operations are either **checks**,
-which may fail and then panic, or **bookkeeping**, which cannot fail but maintains the metadata that checks inspect.
+Where the compiler cannot prove that an operation is safe, the program checks it when it runs. This page lists all
+these checks, what they cost, and when the compiler removes them. To find out which checks *your* program has, read its
+[instrumentation report](report.md); this page explains the letters used there.
+
+The compiler inserts two kinds of operations:
+
+- A **check** may fail. The program then [panics](#failure) before the unsafe operation happens.
+- **Bookkeeping** cannot fail. It keeps the data that checks look at, for example the number of links to an object.
+
+```oof,report
+pub i64 pick([]i64 values, usize i) {
+    values[i]                    // is `i` smaller than the length?
+}
+```
+
+```text
+B0001  check           bounds          main.oof:2:5
+index into `values`, and the compiler cannot prove that the index is smaller than the length
+```
+
+Each check has a name: a letter for its kind and a number, here `B0001`. Capital letters stand for checks, small letters
+for bookkeeping.
 
 ## Checks
 
@@ -13,13 +33,14 @@ which may fail and then panic, or **bookkeeping**, which cannot fail but maintai
 | `O` | ownership | moving an owner into a place inside a heap object | the destination is owned by the moved object |
 | `B` | bounds | indexing with a non-constant index | the index is out of range |
 | `T` | isolation | the start of a [task](../concurrency.md#isolation) that is given a value by move or by link; a move of a value that owns heap storage [into `sync` storage](../concurrency.md#lock-blocks) | a link connects the value with storage the task cannot use; a link points into the storage the moved value owns |
-| `S` | assumption | an [`assume`](assume.md) statement whose condition the compiler cannot prove (*since 0.0.6*) | the condition is false |
-| `N` | reachability | an [`unreachable`](../expr/control-flow.md#unreachable) expression that the compiler cannot prove never reached (*since 0.0.12, preview*) | the point is reached |
-| `M` | termination | a [measure](../items/capabilities.md#measures-decreases) (`decreases e`) that the compiler cannot prove to decrease, at the end of every iteration of its loop or before every recursive call (*since 0.2.8, preview*) | the measure did not decrease |
+| `S` | assumption | an [`assume`](assume.md) statement whose condition the compiler cannot prove | the condition is false |
+| `N` | reachability | an [`unreachable`](../expr/control-flow.md#unreachable) expression that the compiler cannot prove never reached | the point is reached |
+| `M` | termination | a [measure](../items/capabilities.md#measures-decreases) (`decreases e`) that the compiler cannot prove to decrease, at the end of every iteration of its loop or before every recursive call | the measure did not decrease |
 | `D` | deadlock | a wait (`Future::join`, `Future::cancel`) that may happen while the thread holds a lock, or a `lock` on shared-mutable storage whose place in the [lock order](../concurrency.md#nested-locks) is not proven ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage (before a join), or a lock that does not come before the new one (before a `lock`) |
-| `P` | stack | entering a function through which a recursion without a proven depth is entered ([the stack](stack.md); *since 0.0.12, preview*) | less stack remains than the code up to the next stack check can need |
+| `C` | precondition | a call of a function with a [precondition](../conditions.md#checked-preconditions) that the compiler cannot prove | the condition is false |
+| `P` | stack | entering a function through which a recursion without a proven depth is entered ([the stack](stack.md)) | less stack remains than the code up to the next stack check can need |
 
-*Since 0.0.9-preview* (D-2026-12-17a) the report also lists the checks of integer operations that remain, which are
+The report also lists the checks of integer operations that remain, which are
 no operations of hybrid borrow checking but checks of the program's logic
 ([arithmetic checks](report.md#arithmetic-checks)):
 
@@ -37,9 +58,9 @@ Besides checks and bookkeeping, the report lists every *blocking* operation, whi
 ### Relocation checks
 
 A relocation check runs before a `push` or a `pop` on a growable array. A `push` moves the elements only when the
-array is full, so its check fails only then; a `pop` checks whenever it removes an element. *Preview* (D236): a
-link that would make such a check fail whenever the array grows is a compile error instead (with optimized instrumentation;
-`--hbc=full` leaves it to run time): if a link variable
+array is full, so its check fails only then; a `pop` checks whenever it removes an element. A link that would make
+such a check fail whenever the array grows is a compile error instead (with optimized instrumentation; `--hbc=full`
+leaves it to run time): if a link variable
 
 - definitely links into the elements of the array on every path to the `push` or `pop` (it was created by `&a[i]`
   or as a slice `a[lo..hi]` that cannot be empty, so the array has element storage), and
@@ -47,30 +68,48 @@ link that would make such a check fail whenever the array grows is a compile err
 
 the link would dangle whenever the array has to grow there, whatever the capacity of a particular run is:
 
-```oof
+```oof,error
+# use std.io
+struct Player([char] name, u32 score)
+
+# u8 main() {
 mut players := new [Player]
 players.push(Player("ada", 12))
 &Player leader = &players[0]        // a link into the array
-players.push(Player("bob", 7))      // error: may move the elements while `leader` links into them
+// error: may move the elements while `leader` links into them
+players.push(Player("bob", 7))
 io::println(f"leader: {leader.name}")
+#     0
+# }
 ```
 
 The error labels where the link was created, the `push` and the later use, and proposes the fixes: keep an index
 (`players[0]` where it is needed), copy the value or the fields that are needed before the `push`, or move the
 `push` before the link is taken.
 
-The same holds for a call that may relocate the array it is lent (D236 through calls, *preview*): a function whose
+The same holds for a call that may relocate the array it is lent: a function whose
 parameter links to a growable array and that may `push` onto it or `pop` from it (on some path, or in a function it
 passes the link on to) moves the elements like a `push` in the caller would:
 
-```oof
+```oof,error
+# use std.io
+struct Player([char] name, u32 score)
+
 u0 add(&mut [Player] players, [char] name) {
     players.push(Player(name, 0))
 }
 
-&Player leader = &players[0]
-add(&mut players, "bob")            // error: `add` may push onto `players` and relocate its buffer
-io::println(f"leader: {leader.name}")
+# u8 main() {
+mut players := new [Player]
+add(&mut players, "ada")
+if players.len > 0 {
+    &Player leader = &players[0]
+    // error: `add` may push onto `players` and relocate its buffer
+    add(&mut players, "bob")
+    io::println(f"leader: {leader.name}")
+}
+#     0
+# }
 ```
 
 The error labels the link, the call, the `push` inside the callee and the later use, with the same fixes (move the
@@ -93,30 +132,13 @@ A link that is not used after the operation at all has ended at its last use (se
 [How long a link lives](lifetime.md#how-long-a-link-lives)) and needs no check. The compiler does not track the
 capacity of arrays, so no `push` is known not to grow the array.
 
-### Removed checks
-
-#### Initialization
-
-Until 0.0.5, an access to a field that may have been moved out through a link, or in a destructor to a field of
-`self` that may have been moved out of the destroyed object, was preceded by the initialization check `I`, and moves
-through links were recorded by the bookkeeping `i`. Since 0.0.6 both situations are compile errors (Q35): only an
-optional field can be moved out through a link (see
-[Moves out of linked places](../ownership/copy-move.md#moves-out-of-linked-places)), and a field a destructor reads
-is never moved out (see [Partially moved objects](destruction.md#partially-moved-objects)).
-
-#### Emptiness
-
-Until 0.0.5, the destruction of a growable array of linear elements was preceded by the check `E` that it is empty.
-Since 0.0.6 its emptiness is a static obligation (D100): an array not proven empty is a compile error (see
-[Arrays of linear elements](../ownership/lifecycle.md#arrays-of-linear-elements)).
-
 ## Bookkeeping
 
 | Code | Bookkeeping | Maintains | Needed by |
 |---|---|---|---|
-| `l` | increment / decrement of a link count; with `--metadata=header` also the exposure of the target of a link converted to a raw pointer (*since 0.0.7*, see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) | link count of the target root | `L`, `R`, `T` |
+| `l` | increment / decrement of a link count; with `--metadata=header` also the exposure of the target of a link converted to a raw pointer (see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) | link count of the target root | `L`, `R`, `T` |
 | `a` | registration of a held view (of a `lock` block, of a match arm with in-place bindings, or of a task for as long as it runs) | access state of the root | `A` |
-| `o` | update of the ownership parent (or root, see [the ownership forest](ownership-forest.md#representations)) | ownership parent (root) of a heap object | `O` (not with `--ownership-repr=descent`, *since 0.0.6*) |
+| `o` | update of the ownership parent (or root, see [the ownership forest](ownership-forest.md#representations)) | ownership parent (root) of a heap object | `O` (not with `--ownership-repr=descent`) |
 
 ## Metadata
 
@@ -125,18 +147,14 @@ Per storage root, the remaining runtime operations use up to three pieces of met
 - a link count,
 - an access state (number of held shared views, or a marker for a held exclusive view; for shared-mutable storage
   its lock),
-- the ownership parent or, with `--ownership-repr=label`, the ownership root (heap objects only; since 0.0.6 not
+- the ownership parent or, with `--ownership-repr=label`, the ownership root (heap objects only; not
   used by checks lowered as a [descent](ownership-forest.md#descent)).
-
-Until 0.0.5 there was a fourth one, an availability mask of the fields moved out through links, maintained by the
-bookkeeping `i`. Since 0.0.6 no field can be moved out through a link unless it is optional, and the mask and its
-bookkeeping are gone.
 
 A root has only the metadata that some check may inspect. If no check can inspect any of it, the root has none.
 
 ### Where the metadata lives
 
-*Preview (D191), not in a released version yet.* The metadata is **not part of the object**.
+The metadata is **not part of the object**.
 Every value has exactly the layout of its type, as a C compiler would lay out the corresponding struct:
 
 - a heap object `*T` is an allocation of `sizeof(T)` bytes with nothing in front of it;
@@ -160,9 +178,9 @@ The runtime keeps the metadata in a table of its own, indexed by the address of 
   case — a link to the beginning of an object — the count byte of that address says so; otherwise the two bits lead
   to the beginning of the root. For an address deep inside a large root (an element of a long array), the leaf also
   records, for every 64 granules, the root their first granule belongs to if that root begins before them, so the
-  lookup takes the same few steps wherever the address lies (*preview*; registering a root that spans many granules
-  writes one such entry per 64 of them, next to the bits it sets anyway). An address that lies in no root with metadata (a root without metadata, static
-  data, memory of C) has no root, and operations on such a link do nothing.
+  lookup takes the same few steps wherever the address lies (registering a root that spans many granules
+  writes one such entry per 64 of them, next to the bits it sets anyway). An address that lies in no root with
+  metadata (a root without metadata, static data, memory of C) has no root, and operations on such a link do nothing.
 
 The table costs one byte per 16 bytes of the memory areas that hold roots with metadata, plus the columns that are
 used. It costs nothing for roots without metadata: they are not entered into it.
@@ -180,7 +198,7 @@ Two consequences for programs:
   counted against the root that contains the address, whatever the pointer was made from.
 
 With `--metadata=header` the compiler keeps the metadata in a header in front of every heap root and next to every
-variable that is a root, as all released versions do: a counted link is then two words (the address and a reference
+variable that is a root: a counted link is then two words (the address and a reference
 to its root), and a slice three. This exists for comparison; both choices run the same checks and bookkeeping
 operations and decide every check the same way.
 
@@ -203,19 +221,19 @@ operations and decide every check the same way.
 
 If no link of a target type `T` can point into a root with metadata — anywhere in the program — no operation is
 generated for links `&T` / `&mut T` at all, and destroying a value releases nothing for them, so values that store
-only such links have no destruction-time walk over them (*since 0.0.7*). Links of a type are always treated as
+only such links have no destruction-time walk over them. Links of a type are always treated as
 counted if they cross into C (`extern` functions) or the program starts a task.
 
-With the metadata in the table, a heap object that needs nothing but its link count is not registered there if
-every counted link to objects of its type points to the object itself and never to a field or element inside it
-(*preview*): the count of a link's target is then the count byte of the link's own address, and the bitmaps that
-map inner addresses to roots are not needed for it. Allocating and freeing such an object writes one byte of the
-table. This is decided per type from the places the program takes links of (`&mut *owner` is the object,
-`&mut owner.field` is inside it) and the link types whose counting remains; links from `extern` functions, from
-calls through function pointers and from casts may point anywhere. `--no-start-roots` (compiler reference)
-registers these objects like every other root. If, in addition, every link of the target type itself comes from
-`&*owner` or from another such link (no link to a variable, to a field or element of that type, none from C), the
-update of such a link's count goes straight to the count byte of its address, without the lookup in the table.
+With the metadata in the table, a heap object that needs nothing but its link count is not registered there if every
+counted link to objects of its type points to the object itself and never to a field or element inside it: the count
+of a link's target is then the count byte of the link's own address, and the bitmaps that map inner addresses to roots
+are not needed for it. Allocating and freeing such an object writes one byte of the table. This is decided per type
+from the places the program takes links of (`&mut *owner` is the object, `&mut owner.field` is inside it) and the link
+types whose counting remains; links from `extern` functions, from calls through function pointers and from casts may
+point anywhere. `--no-start-roots` (compiler reference) registers these objects like every other root. If, in
+addition, every link of the target type itself comes from `&*owner` or from another such link (no link to a variable,
+to a field or element of that type, none from C), the update of such a link's count goes straight to the count byte of
+its address, without the lookup in the table.
 
 Shared-mutable objects always have metadata (their access state is the lock). In a program that starts a task
 every heap root has all of it, and so does every root under `--hbc=full`.
@@ -245,7 +263,7 @@ costs nothing at run time.
 
 ### Subsumed checks
 
-*Preview.* An access check (`A`) is also removed where an earlier access check of the same storage root has passed
+An access check (`A`) is also removed where an earlier access check of the same storage root has passed
 on every path to it and nothing since could make the later one fail. The earlier check covers it if it checked a
 write (no view conflicts with a write, so none conflicts with a read either) or if both check reads. Between the
 two checks there must be no
@@ -275,12 +293,13 @@ variable may have changed since). So `a[i] = a[i] + 1` has one bounds check, not
 
 ```oof
 u0 bump([]mut i64 a, usize i) {
-    a[i] = a[i] + 1    // B0002 (`a[i]` on the right): checked; B0001 (the left side): subsumed by B0002
+    // B0002 (`a[i]` on the right): checked; B0001 (the left side): subsumed by B0002
+    a[i] = a[i] + 1
     a[i] += a[i]       // both subsumed by B0002
 }
 ```
 
-What the compiler knows about a length survives the operations that cannot change it (*preview*): a call does not
+What the compiler knows about a length survives the operations that cannot change it: a call does not
 change the length of a growable array or a slice in a variable that no link points into (`&mut v` was never taken;
 the length of a slice is part of the slice, so only a write of the slice changes it); `push` and `pop` change only
 the length of their own array (and, through a link, possibly of another array of the same type reached through a
@@ -289,7 +308,7 @@ with `n := v.len` need no check. A slice of a fixed array stored in a variable (
 like a link: once one is taken, writes through slices and calls may change the array's elements (and the lengths
 of growable arrays stored in it).
 
-A link that lives for one call does not count as a link that points into the variable (*preview*). If every link or
+A link that lives for one call does not count as a link that points into the variable. If every link or
 slice into a variable is written as the argument of a call (`fill(&mut v)`, `zap(a[..])`, or the receiver of a
 method, `v.sort()`) whose callee keeps nothing derived from it — it does not store the link, or a link into what it
 points to, anywhere that outlives the call (a global, a task, behind another parameter) and does not return one —
@@ -317,9 +336,9 @@ whole function, and every call then ends what is known about it.
 
 Where a bounds check is not proven only because the function does not state a fact about a parameter that its
 callers know (`players.len > 0`, `i < a.len`), the report names that fact as a precondition and offers it as a quick
-fix (*preview*, [missing preconditions](report.md#missing-preconditions)).
+fix ([missing preconditions](report.md#missing-preconditions)).
 
-An index that a loop moves keeps the bounds the loop preserves (*preview*). Where an order between two values
+An index that a loop moves keeps the bounds the loop preserves. Where an order between two values
 (`j <= i`, `i < a.len`) holds when the loop is entered and every round of the body re-establishes it, the compiler
 knows it at the start of every round: it is an invariant of the loop. Integer arithmetic panics instead of
 wrapping, so `j -= 1` keeps every upper bound of `j`, `i += 1` every lower bound of `i`, and an index computed from a
@@ -330,7 +349,7 @@ u0 insertion([]mut i64 a) {
     mut i := 1usize
     while i < a.len {
         x := a[i]
-        mut j := i                         // j <= i holds here and after every `j -= 1`
+        mut j := i                      // j <= i holds here and after every `j -= 1`
         while j > 0 && a[j - 1] > x {
             a[j] = a[j - 1]
             j -= 1
@@ -366,7 +385,7 @@ Bookkeeping is reported separately from checks because it can remain even where 
 is statically known not to conflict with anything inside its own block must still be registered if an access
 elsewhere — one that is checked dynamically — may run while the view is held.
 
-*Preview.* Conversely, a view registration is removed if nothing that remains could ever see it. A held view is
+Conversely, a view registration is removed if nothing that remains could ever see it. A held view is
 seen only by an operation that conflicts with it, at a time when it is held:
 
 - a remaining access check that writes (or, for an exclusive view, any remaining access check), or the registration
@@ -384,14 +403,17 @@ tree — cost nothing as long as no exclusive view and no checked write of the s
 
 ### Count fusion
 
-A link count is read only by lifetime checks, relocation checks, tests of `unlinked` and isolation checks (of a
-task start, or of a value that moves into `sync` storage). Between two of these, only the net change of the count matters. The compiler therefore also removes
-link counting *per use*: a link that is counted and released again before any check of its root can run is not
-counted at all.
+A link count is read only by lifetime checks, relocation checks, tests of `unlinked` and isolation checks (of a task
+start, or of a value that moves into `sync` storage). Between two of these, only the net change of the count matters.
+The compiler therefore also removes link counting *per use*: a link that is counted and released again before any
+check of its root can run is not counted at all.
 
 ```oof
+struct Node(?*mut Node left, ?&mut Node parent)
+
 u0 adopt(&mut Node n) {
-    mut ?&mut Node c = n.left                 // not counted: `c` ends before a `Node` can be destroyed
+    // not counted: `c` ends before a `Node` can be destroyed
+    mut ?&mut Node c = n.left
     if some(cc) = &mut c { cc.parent = some(n) }
 }
 ```
@@ -408,14 +430,21 @@ link needs no count either while the link it was copied from stays stored and co
 the check fails if it concerns the link's target, with or without the count of the copy (a *covered* link).
 
 ```oof
-u0 mut.push_back(i64 value) {
-    node := new Node(value, none, this.tail)
-    if some(t) = &mut this.tail {
-        t.next = some(node)                   // `t` is not counted: `this.tail` holds the same link, counted,
-    } else {                                  // while the old `t.next` is checked and destroyed
-        this.head = some(node)
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        new_tail := &mut *node
+        if some(t) = &mut this.tail {
+            // `t` is not counted: `this.tail` holds the same link, counted,
+            t.next = some(node)
+        } else {                   // while the old `t.next` is checked and destroyed
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
     }
-    ..
 }
 ```
 
@@ -430,22 +459,22 @@ The stored link covers the copy only as long as nothing can change it: a write t
 function that could, ends the cover, and the copy is counted as before. A test of `unlinked` reads the count
 itself, so it is never passed with a count left out.
 
-A local growable array of links that a function only pushes to, pops from, reads by index and destroys as a whole
-(a worklist, `mut [&Node] queue`) holds links the way a variable does (*preview*): the links pushed into it and
-popped from it need no count while nothing destroys or relocates what they may point to, and destroying it
-releases nothing. Moving it, passing it to another function, linking or slicing it, or writing an element counts
-its links as before; exchanging two of its elements with `swap(&mut queue[i], &mut queue[j])` (sorting it) does not
-(*since 0.0.16, preview*), as long as the two links to the elements are used for nothing else.
+A local growable array of links that a function only pushes to, pops from, reads by index and destroys as a whole (a
+worklist, `mut [&Node] queue`) holds links the way a variable does: the links pushed into it and popped from it need
+no count while nothing destroys or relocates what they may point to, and destroying it releases nothing. Moving it,
+passing it to another function, linking or slicing it, or writing an element counts its links as before; exchanging
+two of its elements with `swap(&mut queue[i], &mut queue[j])` (sorting it) does not, as long as the two links to the
+elements are used for nothing else.
 
 Counting that is removed this way disappears from the instrumentation report. Links into storage that several
 threads can reach at the same time (shared-mutable storage and the variables tasks use) are always counted.
 
-*Preview.* Fusion can leave a lifetime or relocation check behind whose counts nothing adds to any more: every
+Fusion can leave a lifetime or relocation check behind whose counts nothing adds to any more: every
 link that could point into the checked storage is either never counted or counted and released again by a fused
 pair. Such a check reads a count that is zero whenever it runs, so it is proven and removed as well, together with
 the counting that only it read. `--no-untaken-counts` keeps these checks (for measuring what the step proves).
 
-*Preview.* A link count that no check reads needs no update at all. Where the counting of the links to a type is
+A link count that no check reads needs no update at all. Where the counting of the links to a type is
 removed, the end of such a link's life updates nothing either: if no remaining check reads the count of any
 storage a link to a `T` can point into (an object or variable of type `T`, or of a type that holds a `T` inline),
 and no link to a `T` is counted any more when it is created or copied, then destroying a link to a `T` — the end
@@ -472,7 +501,8 @@ struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
 
 u0 append(&mut Node last, *mut Node chain) {
     chain.prev = some(last)
-    last.next = some(chain)     // O: walks `last.prev`, `last.prev.prev`, ... while `p.next` owns the node below
+    // O: walks `last.prev`, `last.prev.prev`, ... while `p.next` owns the node below
+    last.next = some(chain)
 }
 ```
 
@@ -482,10 +512,12 @@ Count fusion pairs the retains and releases of a link that it can
 follow. It cannot pair updates of links that are equal only because of an invariant of the program: moving an
 entry to the front of a recency list,
 
-```oof
+```oof,item
 u0 mut.touch(&mut Entry e) {
-    this.unlink(e)        // releases the old values of `o.newer` and `n.older`: both are `e`
-    this.link_front(e)    // retains `e` twice: `m.newer = some(e)`, `this.newest = some(e)`
+    // releases the old values of `o.newer` and `n.older`: both are `e`
+    this.unlink(e)
+    // retains `e` twice: `m.newer = some(e)`, `this.newest = some(e)`
+    this.link_front(e)
 }
 ```
 
@@ -505,21 +537,34 @@ off.
 
 ### Object invariants
 
-*Preview.* Linked structures keep facts about their optional fields that no single function shows: a list whose
+Linked structures keep facts about their optional fields that no single function shows: a list whose
 `head` is `none` has no `tail` either, the node a `tail` points to has no `next`, `prev` of a node points back to
 the node whose `next` owns it, the node a list's `tail` points to is owned by that list. The compiler infers such
 *object invariants* from the field types and the program's writes, without annotations, and uses them to prove
 lifetime checks:
 
-```oof
+```oof,static
 struct Node[T](T value, ?*mut Node[T] next, ?&mut Node[T] prev)
 struct List[T](?*mut Node[T] head, ?&mut Node[T] tail)
 
-pub u0 mut.push(T value) {
-    if some(t) = this.tail { t.next = new Node(value, none, t)        // `t.next` is `none`: nothing is destroyed
-                             this.tail = t.next }
-    else                   { this.head = new Node(value, none, none)  // no tail, so no head either
-                             this.tail = this.head }
+impl List[T] {
+    pub u0 mut.push(T value) {
+        if some(t) = this.tail {
+            // `t.next` is `none`: nothing is destroyed
+            t.next = new Node(value, none, t)
+            this.tail = t.next
+        } else {
+            this.head = new Node(value, none, none)  // no tail, so no head either
+            this.tail = this.head
+        }
+    }
+}
+
+u8 main() {
+    mut list := List[u32](none, none)
+    list.push(1)
+    list.push(2)
+    0
 }
 ```
 
@@ -547,10 +592,11 @@ owned by the object that holds the link, *or no object holds it* (it was just ta
 a variable). An object that is destroyed can then be linked only by the observers of the structure it was taken
 from, and a function that clears those needs no check:
 
-```oof
+```oof,item
 u1 mut.kill(i64 id) {
     if some(l) = this.last { if l.id == id { this.last = none } }
-    if some(_t) = this.ready.remove(id) { return true }       // `_t` is destroyed: no link points to it
+    // `_t` is destroyed: no link points to it
+    if some(_t) = this.ready.remove(id) { return true }
     false
 }
 ```
@@ -571,18 +617,40 @@ construction of an object writes; keys are distinct where an object is added onl
 none:
 
 ```oof
-u0 mut.add_vertex(i64 id) {
-    if some(_) = this.index_of(id) { return }        // the search found no vertex with this id
-    this.verts.push(new Vertex(id, new [&mut Vertex], new [&mut Vertex]))
+struct Vertex(i64 id, [&mut Vertex] out, [&mut Vertex] inc)
+struct Graph([*mut Vertex] verts)
+
+u1 unlink(&mut [&mut Vertex] links, i64 id) {
+    for i in 0..links.len {
+        if links[i].id == id {
+            discard links.swap_remove(i)
+            return true
+        }
+    }
+    false
 }
 
-u1 mut.remove_vertex(i64 id) {
-    i := this.index_of(id) else return false
-    v := &mut *this.verts[i]
-    while some(p) = v.inc.pop() { discard unlink(&mut p.out, id) }    // removes the edge to `v` itself
-    while some(s) = v.out.pop() { discard unlink(&mut s.inc, id) }
-    discard this.verts.swap_remove(i)                 // no edge points to `v` any more
-    true
+impl Graph {
+    ?usize .index_of(i64 id) {
+        for i in 0..this.verts.len { if this.verts[i].id == id { return i } }
+        none
+    }
+
+    u0 mut.add_vertex(i64 id) {
+        // the search found no vertex with this id
+        if some(_) = this.index_of(id) { return }
+        this.verts.push(new Vertex(id, new [&mut Vertex], new [&mut Vertex]))
+    }
+
+    u1 mut.remove_vertex(i64 id) {
+        i := this.index_of(id) else return false
+        v := &mut *this.verts[i]
+        // removes the edge to `v` itself
+        while some(p) = v.inc.pop() { discard unlink(&mut p.out, id) }
+        while some(s) = v.out.pop() { discard unlink(&mut s.inc, id) }
+        discard this.verts.swap_remove(i)           // no edge points to `v` any more
+        true
+    }
 }
 ```
 
@@ -610,32 +678,32 @@ The inference is a whole-program analysis and rests on two assumptions:
   into another is not followed (see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)).
 
 The inference is off for generic code that is not instantiated. In a program that starts tasks, invariants are
-inferred for the structs that only one thread can reach (*preview*): a struct loses its invariants if it can hold or
-lead to a value that another thread may reach — a value a task uses by link or copy (with what the variable was
-made of), the result of a task, `sync` storage, a global — unless that value holds no pointer, struct or enum with
-fields. A value that is moved into a task does not count: it is isolated (check `T`), so it changes threads as a
-whole. A list that stays in one thread therefore keeps its invariants beside tasks that compute something else or
-get lists of their own moved in, while a list a task reads by link keeps its checks; the rule goes by types, so it
-holds for every list once one of them is shared. A function with a `lock` block is not followed. Struct copies, writes the analysis does not follow (of a whole struct, or through a link
-to a field), objects in globals and calls of foreign or unresolved functions drop the invariants of the types they
-may reach. Nothing is generated for an invariant: a proven check is removed together with the counting only it
-read, and a program behaves the same with and without the inference (`--no-object-invariants` turns it off, for
-measuring).
+inferred for the structs that only one thread can reach: a struct loses its invariants if it can hold or lead to a
+value that another thread may reach — a value a task uses by link or copy (with what the variable was made of), the
+result of a task, `sync` storage, a global — unless that value holds no pointer, struct or enum with fields. A value
+that is moved into a task does not count: it is isolated (check `T`), so it changes threads as a whole. A list that
+stays in one thread therefore keeps its invariants beside tasks that compute something else or get lists of their own
+moved in, while a list a task reads by link keeps its checks; the rule goes by types, so it holds for every list once
+one of them is shared. A function with a `lock` block is not followed. Struct copies, writes the analysis does not
+follow (of a whole struct, or through a link to a field), objects in globals and calls of foreign or unresolved
+functions drop the invariants of the types they may reach. Nothing is generated for an invariant: a proven check is
+removed together with the counting only it read, and a program behaves the same with and without the inference
+(`--no-object-invariants` turns it off, for measuring).
 
-**Destroyed where they were built** (*preview*). A structure that a function builds in variables of its own and
-destroys at its end needs no invariant: its check is proven by the types alone if nothing outside the function's
-frame can hold a link into what it destroys. Outside are the values the parameters and the result reach, globals,
-values other threads may reach, raw pointers and calls of foreign code, together with every type they mention; if
-none of their link types may point into a type of the destroyed values, and no destroyed object is of a type they
-mention (so it was made by the function and not handed in, with links to it left behind), every link into them is
-held by the values destroyed with them. A slice points into arrays only (a slice is always made of an array, a growable array, another
-slice or a text literal), so a parameter `[]char text` does not reach objects that hold a `char` in a field of their
-own; it does reach those that hold a `[char; N]` or a `[char]`. A program that may build a slice behind a raw
-pointer (`#[]char`, or a raw pointer to an array `#[char; N]` or a growable array `#[char]`) or get one from foreign
-code loses this precision for that element type; if it also casts between raw pointer types (`#u32 as #[u8; 4]`),
-such a slice is taken to reach the storage of the cast-from type as well. The rooms of a text adventure, linked to each other and to the player, kept in a growable
-array in `main` and destroyed at its end, are an example; a function that receives a value that can link into the
-rooms, or that starts a task, keeps the check.
+**Destroyed where they were built**. A structure that a function builds in variables of its own and destroys at its
+end needs no invariant: its check is proven by the types alone if nothing outside the function's frame can hold a link
+into what it destroys. Outside are the values the parameters and the result reach, globals, values other threads may
+reach, raw pointers and calls of foreign code, together with every type they mention; if none of their link types may
+point into a type of the destroyed values, and no destroyed object is of a type they mention (so it was made by the
+function and not handed in, with links to it left behind), every link into them is held by the values destroyed with
+them. A slice points into arrays only (a slice is always made of an array, a growable array, another slice or a text
+literal), so a parameter `[]char text` does not reach objects that hold a `char` in a field of their own; it does
+reach those that hold a `[char; N]` or a `[char]`. A program that may build a slice behind a raw pointer (`#[]char`,
+or a raw pointer to an array `#[char; N]` or a growable array `#[char]`) or get one from foreign code loses this
+precision for that element type; if it also casts between raw pointer types (`#u32 as #[u8; 4]`), such a slice is
+taken to reach the storage of the cast-from type as well. The rooms of a text adventure, linked to each other and to
+the player, kept in a growable array in `main` and destroyed at its end, are an example; a function that receives a
+value that can link into the rooms, or that starts a task, keeps the check.
 
 ## Failure
 

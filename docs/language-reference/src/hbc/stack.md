@@ -1,228 +1,235 @@
 # The stack
 
-> **Status:** preview *since 0.0.12*. The bounds, the stack checks and `--static=stack` are implemented; the
-> limits at the end of this chapter are open, and the details may change.
+Every running function keeps its local variables on the stack. The stack has a fixed size. A program that calls too
+deeply writes past its end: on a PC it usually crashes, on a small microcontroller it silently overwrites other data.
 
-A program that overflows its stack writes outside of its memory. On a hosted system a guard page turns most
-overflows into a crash; on a microcontroller without memory protection the overflow silently overwrites whatever lies
-below the stack. The stack is therefore part of memory safety, and it is treated like every other part of it: the
-compiler proves what it can, and what it cannot prove is checked at run time and listed in the
+oof treats this like every other memory error. The compiler computes how much stack a program can need. Where this has
+no limit, the program checks the stack while it runs, and the check is listed in the
 [instrumentation report](report.md).
+
+```oof,report
+struct Tree(u32 value, ?*Tree left, ?*Tree right)
+
+u32 sum(&Tree t) {                          // how deep is the tree?
+    mut s := t.value
+    if some(l) = &t.left { s +%= sum(l) }
+    if some(r) = &t.right { s +%= sum(r) }
+    s
+}
+
+u8 main() {
+    t := Tree(1, some(new Tree(2, none, none)), none)
+    if sum(&t) == 3 { 0 } else { 1 }
+}
+```
+
+```text
+P0001  check           stack           main.oof:3:5
+`sum` calls itself, and the compiler cannot bound how deep the recursion goes
+```
 
 ## Bounds
 
-The stack a function needs is the size of its frame plus the largest need of a function it calls. So the need of an
-*entry point* — `main`, a [task](../concurrency.md), later an interrupt handler — has a bound that is known when
-the program is built, unless the calls form a cycle: a recursion. The compiler computes the bounds after code
-generation, from the frame sizes and the calls of the generated code, so they hold for what actually runs: after
-inlining, with the runtime and with the functions the compiler generates. It prints them after every build:
+A function needs the stack for its own variables, plus the largest amount that one of the functions it calls needs. So
+the need of the whole program is known when it is built, unless functions call themselves (*recursion*). The compiler
+prints it after every build:
 
 ```text
 stack: proven, main needs at most 32512 bytes, a task at most 32496 bytes (16384 bytes of each bound are the allowance for the C library)
 ```
 
-`--report=json` lists the bound of every entry point under `stack`.
+The numbers come from the finished machine code. With `--report=json`, they are listed under `stack`.
 
-- The thread of a task gets a stack of the size of its bound (plus what the thread itself needs), not the default
-  size of the system.
-- A call through a function pointer counts as a call of every function the pointer can hold
-  ([the targets](../types/functions.md) the compiler computes for it); a pointer with unknown targets can hold every
-  function whose address is taken.
-- A function whose frames the compiler does not see (the C library, an `extern` function) counts with a fixed
-  allowance of 16 KiB per call. This is the one assumption of the bound on a hosted target.
-- Destroying a recursive structure (a list, a tree) takes stack space independent of its size: the glue works
-  through a list of pending objects instead of calling itself ([destruction](destruction.md#stack-usage)). The functions that
-  run the pending work count as callees of that list, so they are part of the bound.
+- The thread of a [task](../concurrency.md) gets a stack of the size it needs, not the default size of the system.
+- A call through a function pointer counts as a call of every function that the pointer can hold
+  ([function pointers](../types/functions.md)). If the compiler does not know them, it counts every function whose
+  address is taken.
+- The compiler cannot look into C functions. Each call of one counts with a fixed allowance of 16 KiB. This is an
+  assumption, not a proof.
+- Destroying a list or a tree needs the same amount of stack for every size ([Destruction](destruction.md#stack-usage)).
 
 ## Recursion with a proven depth
 
-A recursion needs no check if the compiler knows how deep it goes. That is the case for a function that calls itself
-with a parameter `p` such that
+A recursion needs no check if the compiler knows how deep it can go. The simplest way is a parameter that counts down:
 
-- `p` has an unsigned integer type, and the function never assigns to it and takes no `mut` link or raw address of
-  it (shared links are fine: `memo.get(&p)` cannot change `p`),
-- every recursive call passes `p - c` for a constant `c >= 1`, and
-- `p` has a known largest value `n`: by a [precondition](../conditions.md) of the function (`p <= n`, `p < n`) or by
-  its type (`u8`, `u16`).
+```oof,static_all
+struct Tree(u32 value, ?*Tree left, ?*Tree right)
 
-A subtraction that would wrap panics, so every nested activation has a strictly smaller `p`, and at most `n + 1`
-activations are nested. The frame of the function then counts `n + 1` times in the bound.
-
-```oof
 u32 depth(&Tree t, u32 fuel: fuel <= 64) {
     if fuel == 0 { return 0 }
-    mut d := 0 as u32
-    if some(l) = &t.left { d = depth(l, fuel - 1) }        // fuel - 1 < fuel
+    mut u32 d = 0
+    if some(l) = &t.left { d = depth(l, fuel - 1) }
     if some(r) = &t.right {
         e := depth(r, fuel - 1)
         if e > d { d = e }
     }
-    d + 1
+    d +| 1
+}
+
+u8 main() {
+    t := Tree(1, some(new Tree(2, none, none)), none)
+    if depth(&t, 64) == 2 { 0 } else { 1 }
 }
 ```
 
-The precondition is proven at every call from outside (`depth(root, 64)`), like every precondition. A depth of more
-than 65536 does not count as bounded.
+The compiler accepts a parameter `p` as such a counter if
 
-A recursion with a proven depth also ends (*since 0.2.8, preview*): the
-[termination inference](../items/capabilities.md#termination-halts-and-diverges) counts every recursion of this
-section, the ones bounded by the input included, as proven.
+- `p` has an unsigned integer type, and the function never changes it (links for reading are fine),
+- every recursive call passes `p - c` with a constant `c` of at least 1, and
+- `p` has a known largest value, from a [precondition](../conditions.md) (`p <= n`, `p < n`) or from its type (`u8`,
+  `u16`).
+
+With a largest value of `n`, at most `n + 1` calls are nested. The bound counts the function that many times. More than
+65536 nested calls do not count as proven.
+
+A recursion with a proven depth also ends, which the
+[termination analysis](../items/capabilities.md#termination-halts-and-diverges) uses.
 
 ### Measures over fields
 
-*Since 0.2.3, preview.* A recursive descent parser does not count down a parameter: its functions pass on a link to a
-token stream and consume tokens. The compiler infers such a *cursor* measure: a struct reached through a link
-parameter with an unsigned position field `pos` and a sequence field `seq` (a growable array or a slice), measured by
-`seq.len - pos`. The recursion of a group of functions that call each other (or of one function) is bounded by it if
-
-- every call within the group passes on the link the caller received, unchanged, at the same parameter of the
-  callee (a copy of the link is fine, another stream is not);
-- `pos` only grows and `seq.len` never changes while the recursion runs: every write of `pos` through the link is
-  `pos += c` (checked, so it cannot wrap), and nothing else writes `pos` or resizes or replaces `seq` — not through
-  the link, not in a function the link is passed to, not through another link that may point to the same struct
-  (the compiler knows by type what a call may change), not by foreign code. Elements of
-  `seq` and other fields may change;
-- every cycle of calls within the group contains a *consuming* call: one made after `pos` grew since the caller was
-  entered, at a point where `pos <= seq.len` is known — after a test (`if s.at >= s.toks.len { return .. }`), after
-  an access `seq[pos]` (which is checked or proven in bounds) followed by `pos += 1`, or after a call of a function
-  that keeps it.
-
-Along a chain of nested calls, `pos` is then larger at each consuming call than at the one before and at most
-`seq.len`, so a chain makes at most `seq.len - pos` consuming calls, and between two of them every function of the
-group is active at most once. A precondition `seq.len <= n` of the functions through which the group is entered
-bounds the depth: at most `n + 1` *rounds*, each with one activation of every function of the group, and the frames of
-all of them count `n + 1` times in the bound.
+A parser does not count down a parameter. Its functions pass on a link to a list of tokens, and each step moves a
+position forward. The compiler recognizes this pattern: a struct with an unsigned position and a growable array or a
+slice. The distance from the position to the end gets smaller, so it limits the depth:
 
 ```oof
+enum Tok(Num(u32), Plus, Open)
 struct Stream(usize at, [Tok] toks)
 
 u32 expr(&mut Stream s: s.toks.len <= 1000) {
-    t := term(s)                                     // consumes nothing yet: not a consuming call
+    t := term(s)                                     // nothing consumed yet
     if s.at >= s.toks.len { return t }
     if Tok::Plus = s.toks[s.at] {
-        s.at += 1                                    // at <= toks.len: s.at < s.toks.len before
-        return t + expr(s)                           // a consuming call
+        s.at += 1                                 // consumes a token ...
+        return t +% expr(s)                       // ... before it calls itself again
     }
     t
 }
 
 u32 term(&mut Stream s: s.toks.len <= 1000) {
     if s.at >= s.toks.len { return 0 }
-    if Tok::Num(n) = s.toks[s.at] { s.at += 1
-        return n }
-    if Tok::Open = s.toks[s.at] { s.at += 1
-        return expr(s) }                             // a consuming call: the cycle expr -> term -> expr has one
+    if Tok::Num(n) = s.toks[s.at] {
+        s.at += 1
+        return n
+    }
+    if Tok::Open = s.toks[s.at] {
+        s.at += 1
+        return expr(s)                               // consumed a token here, too
+    }
     0
+}
+
+u8 main() {
+    mut s := Stream(0, new [Tok::Num(1), Tok::Plus, Tok::Num(2)])
+    if expr(&mut s) == 3 { 0 } else { 1 }
 }
 ```
 
-Neither function checks the stack: the depth is at most 1001 rounds of `expr` and `term`. Calls through function
-pointers, trait objects and closures that the compiler cannot resolve to a function are not followed: a recursion
-through them keeps its check.
+Neither function checks the stack. The rules for the functions that call each other are:
+
+- Each call passes on the link that the caller received, at the same parameter. A link to another stream does not count.
+- The position only grows, by `pos += c`. Nothing else writes it, and nothing resizes or replaces the sequence while the
+  recursion runs. The elements and the other fields may change.
+- Every circle of calls contains one call that is made after the position has grown. At this point, the compiler must
+  know that the position is not past the end: after a test like `if s.at >= s.toks.len { return .. }`, or after an
+  access `s.toks[s.at]` followed by `s.at += 1`.
+
+With the precondition `s.toks.len <= n`, the functions are nested at most `n + 1` *rounds* deep. In one round, each
+function of the group is active at most once.
+
+A recursion through function pointers, trait objects or closures that the compiler cannot resolve keeps its check.
 
 ### Recursion bounded by the input
 
-*Since 0.2.3, preview.* Without the preconditions, the measure still bounds the depth, but by the input: at most
-`s.toks.len - s.at + 1` rounds. The functions of the recursion then check nothing; instead, every call that enters
-the recursion from outside checks **once** that the stack holds that many rounds — the frames of all the recursion's
-functions per round, plus the frame of the caller and what the recursion calls besides itself, plus the reserve. A
-parser of a stream of a million tokens checks once whether it fits, before it starts, instead of at every activation.
-Recursions that call each other with the same link (a parser's `parse_sub_add` calls `parse_mul_div`, each recursive
-on its own) count as one recursion with one check.
+Without the precondition, the length of the input still limits the depth, but the limit is not known when the program is
+built. Then the functions of the recursion check nothing themselves. The program checks **once**, before the first call,
+that the stack is large enough for the whole input. A parser of a million tokens finds out before it starts whether it
+fits.
 
-```text
-main (parser.oof:83)
-  P0001  check           stack           parser.oof:84:12
-         the call of `parse_sub_add` enters a recursion as deep as `ts.tokens.len - ts.pointer`, which has no bound known when the program is built
-         What is checked: before the call, the program checks once that the stack holds the deepest recursion the measure allows: one round of the recursion's functions per element of the sequence after the position, and one more. The functions of the recursion check nothing themselves. If the stack is too small, the program panics instead of overflowing it.
-         Why it can't be proven: `parse_sub_add` and `parse_mul_div` pass on a link to a cursor and consume it on every cycle of calls, so the depth is at most `ts.tokens.len - ts.pointer + 1` rounds of the recursion; but nothing bounds the length of the sequence when the program is built.
-         How to remove it: bound the sequence by a precondition of `parse_sub_add` (`ts.tokens.len <= 4096`): the depth is then proven and the check disappears; or replace the recursion by a loop with an explicit work list.
+```oof,report
+struct Digits(usize at, [u8] items)
+
+u32 count(&mut Digits s) {
+    if s.at >= s.items.len { return 0 }
+    s.at += 1
+    1 +% count(s)
+}
+
+u8 main() {
+    mut s := Digits(0, new [1u8, 2, 3])
+    if count(&mut s) == 3 { 0 } else { 1 }
+}
 ```
 
-The bytes per round are computed after code generation, like the reserve. A precondition that bounds the sequence, but to more rounds than a proven depth may have,
-keeps the check before the call; the report names the bound. A recursion that is entered
-otherwise than by calls — `main` itself, a task, a function pointer, a destructor — keeps the stack checks of its
-functions.
+```text
+P0001  check           stack           main.oof:11:8
+the call of `count` enters a recursion as deep as `s.items.len - s.at`, which has no bound known when the program is built
+```
+
+Functions that call each other with the same link count as one recursion with one check. The check also stays if a
+precondition allows more rounds than a proven depth may have. If the recursion is entered in another way than by a call
+(it is `main`, a task, a destructor, or called through a function pointer), its functions keep the checks of the next
+section.
 
 ## Stack checks
 
-Every other cycle of calls (except a [recursion bounded by the input](#recursion-bounded-by-the-input), which is
-checked before it is entered) keeps one **stack check** (`P`): the function through which the cycle is entered
-compares the stack pointer with the limit of its thread when it is entered, and panics if less than the *reserve*
-remains:
+Every other recursion has a **stack check** (`P`) in the function through which it is entered. When the function starts,
+it compares the remaining stack with a *reserve*, and panics if less is left:
 
 ```text
 panic: runtime check P0001 in down failed: the stack is exhausted
-  at walk.oof:8:5
 ```
 
-The reserve is the largest need of any code that runs between two checks. It has a bound because every cycle
-contains a check, and the compiler computes it together with the other bounds. A check costs one comparison with a
-thread-local value; a function has at most one such check (`P0001`), and its checks before calls that enter
-recursions bounded by the input follow it (`P0002`, ..). Nothing runs before `main` or when a thread starts: the
-first stack check of a thread asks the [SAL port](../stdlib/sal.md#the-port-posix) where the thread's stack lies
-and sets the limit. The proven bound of `main` is printed but not checked against the stack the system gives the
-main thread. The report lists a stack check like every check:
+The reserve is the most that any code can need until the next stack check runs. The compiler computes it with the other
+bounds. A check costs one comparison.
 
-```text
-down (walk.oof:8)
-  P0001  check           stack           walk.oof:8:5
-         `down` calls itself, and the compiler cannot bound how deep the recursion goes
-         What is checked: when the function is entered, the program checks at run time that enough stack remains for everything that runs before the next such check. If not, the program panics instead of overflowing the stack.
-         Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has one, and no measure with a known bound gets smaller in every recursive call: neither a parameter nor a cursor over the fields behind a link (`s.toks.len - s.at`).
-         How to remove it: bound the depth with a parameter: an unsigned integer with a precondition (`u32 depth: depth <= 64`) that every recursive call passes as `depth - 1`; or by a cursor that the functions pass on by link and consume before every recursive call (`s.at += 1` after testing `s.at < s.toks.len`), with a precondition that bounds the sequence (`s.toks.len <= 4096`); or replace the recursion by a loop with an explicit work list.
-```
+A destructor can be recursive, too: if it destroys a value whose destruction runs the same destructor again. The report
+shows such a check at the destruction.
 
-Destroying a value counts as a call of the destructor of every type it can contain (through owners, growable arrays
-and enum variants). A destructor that destroys a value whose destruction runs that destructor again is therefore a
-recursion like any other and gets a stack check, which the report shows at the destruction:
-
-```text
-`Node::drop` destroys a value whose destruction runs `Node::drop` again, and the compiler cannot bound how deep the recursion goes
-```
-
-Stack checks count among the checks of the summary: a program with 0 checks has no stack check either.
+The bound that is printed for `main` is not compared with the stack that the system gives to the program.
 
 ## Requiring a proven stack
 
-`--static=stack` (or its short form `--static-stack`) makes every stack check a compile error, and also fails the
-build if the generated code of an entry point has no bound for another reason (the message names the cycle, with the
-functions of the program by their names and locations). A program built with it runs in a stack whose size was known
-when it was built. `@static(stack)` (*since 0.0.12 (preview)*, D-2026-12-17e) does the same for the stack checks of
-one item: of a function, the methods of an `impl` block or a module; the bound of the whole program is then not
-required. `--strict=stack` and `@strict(stack)` require the same proof, since no `assume` can state how deep a
-recursion goes. Stack checks are a [category](static-mode.md#categories) of static mode, separate from plain `--static`,
-because recursion over data (tree walks, recursive descent parsers) is common in programs that are otherwise fully
-static; `--static=all` and `@static(all)` include it.
+With `--static=stack`, or its short form `--static-stack`, every stack check is a compile error. The build also fails if
+a bound is missing for another reason. A program that builds this way does not overflow a stack of the printed size, as
+long as its C functions keep to their allowance.
 
-```text
-error: a proven stack bound forbids the runtime stack check P0001 in `even`: `even` calls `odd`, which calls `even` again, and the compiler cannot bound how deep the recursion goes
+`@static(stack)` requires the same of a single function, `impl` block or module. The rest of the program may then keep
+its checks. `--strict=stack` and `@strict(stack)` mean the same, since no `assume` can say how deep a recursion goes.
+
+```oof,error
+struct Tree(u32 value, ?*Tree left, ?*Tree right)
+
+@static(stack)
+u32 sum(&Tree t) {                          // error: the depth is not known
+    mut s := t.value
+    if some(l) = &t.left { s +%= sum(l) }
+    if some(r) = &t.right { s +%= sum(r) }
+    s
+}
 ```
 
-The error labels every call of the cycle.
+Stack checks are a [category](static-mode.md#categories) of their own. Plain `--static` allows them, because recursion
+over trees and in parsers is common in programs that are otherwise free of checks. `--static=all` and `@static(all)`
+include them.
 
 ## What the bound covers
 
 | Covered | How |
 |---|---|
-| functions of the program, lambdas, tasks | frames and calls of the generated code |
-| the runtime and compiler-generated functions | the same; a recursion among them that has no check makes the bound fail ("no bound for main: ..."), never wrong |
-| calls through function pointers | target sets |
+| functions of the program, lambdas, tasks | the machine code |
+| the runtime, and functions that the compiler generates | the same; a recursion there without a check makes the bound fail, never wrong |
+| calls through function pointers | all functions the pointer can hold |
 | the C library, `extern` functions | a fixed allowance per call (an assumption) |
 
-The frame sizes and calls come from clang, which compiles every part of a program — the IR of the functions, the C
-parts and the runtime — and reports the frame of every function (`-fstack-usage`); the calls are read from the
-optimized IR, so they are the calls of the machine code. *Since 0.0.19* this holds for every build, whatever C
-compiler `$CC` links the executable (up to 0.0.18 the C parts were compiled by `$CC`, and only GCC 10 or later
-reported their frames). `oofc check`, the language server and the playground build nothing and report what a build
-proves. The limit of a thread comes from the
-[SAL port](../stdlib/sal.md#the-port-posix), which knows the stack of a thread on Linux and macOS; elsewhere the
-checks pass and the guard page of the system is the only protection.
+`oofc check`, the language server and the playground do not build the program, so they show no numbers.
+
+On Linux and macOS, the checks know where the stack of a thread ends, from the
+[system layer](../stdlib/sal.md#the-port-posix) of the library. On other systems, the checks always pass, and only the
+protection of the system itself remains.
 
 ## Limits
 
-- Recursion through `extern` code (a C function calling back into the program) is not modelled; an `extern` call
-  counts with the allowance only.
-- A depth is proven by a parameter only for a function that calls itself directly with `p - c`; mutual recursion
-  needs a cursor measure. Measures the range analysis knows (`hi - lo` of two parameters) and recursion over the
-  shape of data (a tree walk) keep their check.
+- If a C function calls back into the program, a recursion through it is not found.
+- The countdown of a parameter works only for a function that calls itself directly. Functions that call each other need
+  the pattern with a position. The distance of two parameters (`hi - lo`) and a walk through a tree are not recognized,
+  so they keep their check.
