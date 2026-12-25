@@ -8,10 +8,19 @@ for their directives).
 |---|---|
 | `cargo test` | the whole suite (unit tests, end-to-end programs in both modes of hybrid borrow checking, runtime tests, the language server, ...) |
 | `cargo test --test programs` | the end-to-end programs only |
+| `cargo test --test books` | the examples in the books (below) |
 | `OOF_INTERPRETER_SKIPPED=update cargo test --test interpreter` | rewrites the list of programs the interpreter skips, after programs changed |
 | `cargo test --release --test programs -- --ignored tsan` | the routine ThreadSanitizer run (below) |
 
 `OOF_KEEP_TEST_FILES=1` keeps the generated files of a run (C code, executables) under the target directory.
+
+## The examples in the books
+
+`tests/books.rs` compiles every `oof` block of the books and runs the programs; a `text` block directly after a
+program is the output it must print. A page shows a fragment and hides the declarations around it: lines that start
+with `# ` belong to the tested program, but not to the page. Examples that must fail say so in the info string
+(`oof,error`, `oof,panic`), and so do blocks that are no programs (`oof,item`). The start of `tests/books.rs`
+lists all words. `OOF_BOOK_PAGE=concurrency` tests only the pages whose path contains `concurrency`.
 
 ## Testing the static proofs (`--assert-proofs`)
 

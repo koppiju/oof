@@ -144,7 +144,8 @@ fn liboof_keeps_its_tokens_and_formats_idempotently() {
     }
 }
 
-/// The `oof` code blocks of the markdown files below `dir`.
+/// The `oof` code blocks of the markdown files below `dir`, whatever other words follow `oof` in the info string, with
+/// the lines that the page hides (`# `).
 fn book_examples(dir: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
     let mut examples = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
@@ -153,9 +154,12 @@ fn book_examples(dir: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
             examples.extend(book_examples(&path));
         } else if path.extension().is_some_and(|e| e == "md") {
             let text = std::fs::read_to_string(&path).unwrap();
-            for block in text.split("```oof\n").skip(1) {
+            for block in text.split("```oof").skip(1) {
+                let (words, block) = block.split_once('\n').unwrap_or_default();
+                assert!(words.is_empty() || words.starts_with(','), "an info string in {}: oof{words}", path.display());
                 let code = block.split("```").next().unwrap_or_default();
-                examples.push((path.clone(), code.to_string()));
+                let shown = |line: &str| line.trim_start().strip_prefix("# ").unwrap_or(line).to_string() + "\n";
+                examples.push((path.clone(), code.lines().map(shown).collect()));
             }
         }
     }

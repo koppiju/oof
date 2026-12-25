@@ -881,9 +881,13 @@ mod tests {
         }
     }
 
-    /// The id mdBook gives the heading `text` (the rest of the line after its first `#`).
+    /// The id mdBook gives the heading `text` (the rest of the line after its first `#`): the one written in the
+    /// heading (`## Text {#id}`), or one made of its words.
     fn heading_id(text: &str) -> String {
         let text = text.trim_start_matches('#').trim();
+        if let Some((_, id)) = text.strip_suffix('}').and_then(|t| t.rsplit_once("{#")) {
+            return id.to_string();
+        }
         text.chars()
             .filter_map(|c| match c {
                 c if c.is_alphanumeric() || c == '_' || c == '-' => Some(c.to_ascii_lowercase()),

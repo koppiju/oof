@@ -7,3 +7,8 @@ src = "src"
 [output.html]
 default-theme = "light"
 preferred-dark-theme = "ayu"
+
+# a line of an `oof` example that starts with `# ` belongs to the tested program but is hidden on the page
+# (compiler/tests/books.rs)
+[output.html.code.hidelines]
+oof = "# "

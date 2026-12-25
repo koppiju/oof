@@ -1,31 +1,15 @@
-//! Tests of the standard library reference (`docs/stdlib-reference`), the book that documents liboof:
-//!
-//! - every example program in it compiles without errors or warnings and runs successfully: a fenced code block
-//!   marked `oof` that declares `u8 main()` is a complete program. It is run in an empty directory of its own with
-//!   the standard input `EXAMPLE_STDIN`; a `text` block that follows it directly (only blank lines between) is the
-//!   output it must print to standard output. Blocks without `main` (signatures, fragments) are not compiled.
-//! - every library module has a page, and every public item of a module is mentioned on its page, so that the book
-//!   keeps up with the library.
+//! Tests of the standard library reference (`docs/stdlib-reference`), the book that documents liboof: every library
+//! module has a page, and every public item of a module is mentioned on its page, so that the book keeps up with the
+//! library. (Its examples are tested with those of the other books, `tests/books.rs`.)
 
-mod common;
+use std::path::Path;
 
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-
-use oof::driver::{Options, compile};
 use oof::passes::resolver::Library;
-
-/// The standard input of every example: two lines, for the examples that read input.
-const EXAMPLE_STDIN: &str = "Ada\nAlan\n";
-
-/// The source directory of the book.
-fn book_src() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/stdlib-reference/src")
-}
 
 /// The pages of the book: their file names and contents.
 fn pages() -> Vec<(String, String)> {
-    let mut pages: Vec<(String, String)> = std::fs::read_dir(book_src())
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/stdlib-reference/src");
+    let mut pages: Vec<(String, String)> = std::fs::read_dir(src)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "md"))
@@ -33,102 +17,6 @@ fn pages() -> Vec<(String, String)> {
         .collect();
     pages.sort();
     pages
-}
-
-/// An example program of a page: its source, the line of its block and the output it must print, if given.
-struct Example {
-    source: String,
-    line: usize,
-    expected: Option<String>,
-}
-
-/// The fenced code blocks of `markdown`: their info strings, first lines and contents.
-fn code_blocks(markdown: &str) -> Vec<(String, usize, String)> {
-    let mut blocks = Vec::new();
-    let mut open: Option<(String, usize, String)> = None;
-    for (i, line) in markdown.lines().enumerate() {
-        let fence = line.trim_start().strip_prefix("```");
-        match (&mut open, fence) {
-            (None, Some(info)) => open = Some((info.trim().to_string(), i + 1, String::new())),
-            (Some(_), Some(_)) => blocks.push(open.take().unwrap()),
-            (Some((_, _, body)), None) => {
-                body.push_str(line);
-                body.push('\n');
-            }
-            (None, None) => {}
-        }
-    }
-    blocks
-}
-
-/// The example programs of `markdown`, each with the `text` block that directly follows it.
-fn examples(markdown: &str) -> Vec<Example> {
-    let blocks = code_blocks(markdown);
-    let lines: Vec<&str> = markdown.lines().collect();
-    let mut out = Vec::new();
-    for (k, (info, line, body)) in blocks.iter().enumerate() {
-        if info != "oof" || !body.lines().any(|l| l.starts_with("u8 main()")) {
-            continue;
-        }
-        let end = line + body.lines().count();
-        let expected = blocks.get(k + 1).filter(|(next, start, _)| {
-            next == "text" && lines[end + 1..start - 1].iter().all(|l| l.trim().is_empty())
-        });
-        out.push(Example { source: body.clone(), line: *line, expected: expected.map(|b| b.2.clone()) });
-    }
-    out
-}
-
-#[test]
-fn the_examples_compile_and_print_what_the_book_shows() {
-    let root = common::target_tmp().join("stdlib-book");
-    let mut failures = Vec::new();
-    let mut count = 0;
-    for (page, text) in pages() {
-        for example in examples(&text) {
-            count += 1;
-            let name = format!("{}-{}", page.trim_end_matches(".md"), example.line);
-            let dir = root.join(&name);
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            let src = dir.join("main.oof");
-            std::fs::write(&src, &example.source).unwrap();
-            let exe = dir.join("main");
-            match compile(&src, Some(&exe), Options::default()) {
-                Err(e) => {
-                    failures.push(format!("{page}:{}: does not compile:\n{}", example.line, e.join("\n")));
-                    continue;
-                }
-                Ok(c) if !c.warnings.is_empty() => {
-                    failures.push(format!("{page}:{}: has warnings:\n{}", example.line, c.warnings.join("\n")));
-                    continue;
-                }
-                Ok(_) => {}
-            }
-            let mut child = common::command(&exe)
-                .current_dir(&dir)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            if let Err(e) = common::write_input(&mut child, EXAMPLE_STDIN.as_bytes()) {
-                panic!("cannot write the input of {page}:{}: {e}", example.line);
-            }
-            let out = child.wait_with_output().unwrap();
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            if !out.status.success() {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                failures.push(format!("{page}:{}: exits with {}:\n{stdout}{stderr}", example.line, out.status));
-            } else if let Some(expected) = &example.expected
-                && stdout != *expected
-            {
-                failures.push(format!("{page}:{}: prints\n{stdout}instead of\n{expected}", example.line));
-            }
-        }
-    }
-    assert!(count > 0, "no examples found");
-    assert!(failures.is_empty(), "{} of {count} examples fail:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
 /// The page of the library module `module`: `std.x` and its submodules on `x.md`, `cix`

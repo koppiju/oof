@@ -48,10 +48,13 @@ module. Imports belong to the module, so `unused_import` is silenced with `@!all
 warning is an error with the closest name as a hint.
 
 ```oof
+use std.io
+
 @allow(unreachable_code)
 u8 main() {
     return 0
     io::println("kept for debugging")
+    0
 }
 ```
 
