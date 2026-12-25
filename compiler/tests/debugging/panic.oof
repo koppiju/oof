@@ -1,0 +1,14 @@
+// A program that fails a bounds check (tests/debugging.rs): the debugger must stop at line 7.
+use std.io
+
+u32 pick([]u32 xs, usize i) {
+    io::println("picking")
+    // the failing operation
+    xs[i]
+}
+
+u8 main() {
+    [u32] v := [1, 2, 3]
+    io::println(f"{pick(v[..], 5)}")
+    0
+}

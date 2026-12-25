@@ -1,4 +1,5 @@
 pub mod core_dumps;
+pub mod debug_support;
 pub mod diag;
 pub mod format_spec;
 pub mod items;

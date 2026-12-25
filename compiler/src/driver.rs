@@ -504,6 +504,7 @@ pub const USAGE: &str = "usage: oofc build <file.oof> [-o <output>] [--report[=t
                      [--diagnostics=pretty|plain] [--color=auto|always|never] [--warnings=error|warn] [--time-passes]\n       \
                      oofc test <file.oof> [-o <output>] [build options]\n       \
                      (build, check and test take --dep <name>=<dir> once per dependency)\n       \
+                     oofc debug-support --print-path|--lldb-commands|--gdb-commands\n       \
                      oofc lsp";
 
 /// The form in which diagnostics and the text report are printed (`--diagnostics=...`).
