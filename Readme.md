@@ -37,7 +37,14 @@ poof check    # lists every runtime check that is left, with its reason and how 
 ## Documentation
 
 - [Language Reference](docs/language-reference/src/SUMMARY.md)
-- [Standard Library Reference](docs/stdlib-reference/src/SUMMARY.md)
 - [Compiler Reference](docs/compiler-reference/src/SUMMARY.md)
+- [Standard Library Reference](docs/stdlib-reference/src/SUMMARY.md)
 - [Poof Reference](docs/poof-reference/src/SUMMARY.md)
 - [Building the Compiler](docs/compiler-reference/src/building.md)
+
+## License
+
+oof is licensed under the [Apache License 2.0 with LLVM exceptions](LICENSE). The exceptions make sure that it places no
+conditions on the programs you build with oof.
+
+Copyright 2026 The oof authors
