@@ -5,8 +5,8 @@ without `use` ([name resolution](../../language-reference/book/items/modules.htm
 in the module itself or imported explicitly takes precedence.
 
 Besides the items below, the prelude makes the comparison and formatting traits of [`std.cmp`](cmp.md) and
-[`std.fmt`](fmt.md) available everywhere: `Eq`, `Ord`, `Ordering`, `Fmt` and `Formatter` need no import; so do the
-byte stream traits `Read` and `Write` of [`std.io`](io.md) (*since 0.0.9*, Q97): `f.read_to_end(&mut out)` and
+[`std.fmt`](fmt.md) available everywhere: `Eq`, `Ord`, `Ordering`, `Fmt` and `Formatter` need no import, nor does the
+type of range values, [`Range`](range.md) (*since 0.0.9*); so do the byte stream traits `Read` and `Write` of [`std.io`](io.md) (*since 0.0.9*, Q97): `f.read_to_end(&mut out)` and
 `out.write_line(text)` work without a `use`. A type's own method of the same name wins over a trait method. It also
 loads the modules that declare the methods of the built-in types ([`std.str`](str.md), [`std.string`](string.md),
 [`std.slice`](slice.md), [`std.mem`](mem.md), [`std.num`](num.md), [`std.bits`](bits.md), [`std.math`](math.md)),

@@ -1,5 +1,5 @@
-//! `for` loops over integer ranges and over the elements of arrays, slices and growable arrays (collecting loops:
-//! [`super::collect`]).
+//! `for` loops over integer ranges (written, or `Range` values) and over the elements of arrays, slices and growable
+//! arrays (collecting loops: [`super::collect`]).
 
 use super::Builder;
 use super::collect::ForBody;
@@ -9,6 +9,7 @@ use crate::datastructures::ir::hir::{Collect, ElemAccess, ExprId, ForIter, Intri
 use crate::datastructures::ir::mir::{
     BlockId, Callee, Const, Local, Operand, Place, Projection, Rvalue, StatementKind,
 };
+use crate::datastructures::types::generics::range_fields;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::mir_build::successors;
 
@@ -21,6 +22,17 @@ enum ElemMode {
     Copy,
     /// the element, moved out of the consumed container
     Move,
+}
+
+/// Whether a counting loop includes its last value `hi`.
+#[derive(Debug)]
+enum RangeEnd {
+    /// `lo..hi`
+    Excluded,
+    /// `lo..=hi`
+    Included,
+    /// a `Range` value: included if the operand (its field `inclusive`) is true
+    Flag(Operand),
 }
 
 /// The blocks of a `for` loop: the condition (`header`), the increment (`latch`, target of `continue`) and the
@@ -61,6 +73,7 @@ impl Builder<'_, '_> {
         let blocks = LoopBlocks { header: self.new_block(), latch: self.new_block(), exit: self.new_block() };
         match iter {
             ForIter::Range { lo, hi, inclusive } => self.range_loop(binding, *lo, *hi, *inclusive, body, blocks),
+            ForIter::RangeValue { range } => self.range_value_loop(binding, *range, body, blocks),
             ForIter::Elements { seq, access } => {
                 let mut base = self.place(*seq);
                 if matches!(self.place_kind(&base), Some(TyKind::Link { .. } | TyKind::Owner { .. })) {
@@ -94,8 +107,7 @@ impl Builder<'_, '_> {
         self.pop_scope();
     }
 
-    /// `for x in lo..hi` / `for x in lo..=hi` (the inclusive form tests for the last value before incrementing,
-    /// so that it does not overflow at the maximum of the type).
+    /// `for x in lo..hi` / `for x in lo..=hi`.
     fn range_loop(
         &mut self,
         binding: LocalId,
@@ -110,12 +122,39 @@ impl Builder<'_, '_> {
         self.temp_scope(|this| this.expr_into(&Place::local(i), lo));
         let h = self.temp(bty);
         self.temp_scope(|this| this.expr_into(&Place::local(h), hi));
+        let end = if inclusive { RangeEnd::Included } else { RangeEnd::Excluded };
+        self.counting_loop(binding, (i, h), end, body, blocks);
+    }
+
+    /// `for x in r` over a `Range` value: the counting loop from `r.lo` to `r.hi`, including `r.hi` if
+    /// `r.inclusive` is set; the range is evaluated once, before the loop.
+    fn range_value_loop(&mut self, binding: LocalId, range: ExprId, body: &ForBody, blocks: LoopBlocks) {
+        let r = self.temp(self.ty(range));
+        self.temp_scope(|this| this.expr_into(&Place::local(r), range));
+        let field = |index| Operand::Copy(Place::local(r).project(Projection::Field(index)));
+        let bty = self.hir.local(binding).ty;
+        let (i, h) = (self.temp(bty), self.temp(bty));
+        self.assign(Place::local(i), Rvalue::Use(field(range_fields::LO)));
+        self.assign(Place::local(h), Rvalue::Use(field(range_fields::HI)));
+        self.counting_loop(binding, (i, h), RangeEnd::Flag(field(range_fields::INCLUSIVE)), body, blocks);
+    }
+
+    /// The loop that counts the local `i` up to the local `h`, binding `x` to each value. An end that may be
+    /// included is tested for before the increment, so that counting up to the maximum of the type does not
+    /// overflow: the latch leaves the loop after the iteration with `i == h`, which only an included end reaches.
+    fn counting_loop(
+        &mut self,
+        binding: LocalId,
+        (i, h): (Local, Local),
+        end: RangeEnd,
+        body: &ForBody,
+        blocks: LoopBlocks,
+    ) {
         self.goto(blocks.header);
         self.cur = blocks.header;
         let (cur, last) = (Operand::Copy(Place::local(i)), Operand::Copy(Place::local(h)));
-        let c = self.compare(if inclusive { BinOp::Le } else { BinOp::Lt }, cur.clone(), last.clone());
         let body_bb = self.new_block();
-        self.branch(c, body_bb, blocks.exit);
+        self.test_counter(&cur, &last, &end, body_bb, blocks.exit);
         self.cur = body_bb;
         let lp = LoopCx { break_bb: blocks.exit, continue_bb: blocks.latch, dest: None, depth: self.scopes.len() };
         self.in_loop(lp, |this| {
@@ -127,18 +166,34 @@ impl Builder<'_, '_> {
         });
         self.goto(blocks.latch);
         self.cur = blocks.latch;
-        if inclusive {
+        if !matches!(end, RangeEnd::Excluded) {
             let at_last = self.compare(BinOp::Eq, cur, last);
             let inc = self.new_block();
             self.branch(at_last, blocks.exit, inc);
             self.cur = inc;
         }
+        let bty = self.hir.local(binding).ty;
         let one = match self.kind(bty) {
             TyKind::Char => Const::Char(1),
             _ => Const::Int { value: 1, ty: bty },
         };
         self.increment(i, Operand::Const(one));
         self.goto(blocks.header);
+    }
+
+    /// The test of a counting loop's header: `cur < last` (`cur <= last` for an included end), and for an end that a
+    /// flag includes `cur < last || flag && cur == last`; the body follows if it holds, else the loop is left.
+    fn test_counter(&mut self, cur: &Operand, last: &Operand, end: &RangeEnd, body_bb: BlockId, exit: BlockId) {
+        let op = if matches!(end, RangeEnd::Included) { BinOp::Le } else { BinOp::Lt };
+        let c = self.compare(op, cur.clone(), last.clone());
+        let RangeEnd::Flag(flag) = end else { return self.branch(c, body_bb, exit) };
+        let (at_end, included) = (self.new_block(), self.new_block());
+        self.branch(c, body_bb, at_end);
+        self.cur = at_end;
+        self.branch(flag.clone(), included, exit);
+        self.cur = included;
+        let at_last = self.compare(BinOp::Eq, cur.clone(), last.clone());
+        self.branch(at_last, body_bb, exit);
     }
 
     /// `for x in it` over an iterator (D225): the iterator `init` is stored in `state` (destroyed with the loop's

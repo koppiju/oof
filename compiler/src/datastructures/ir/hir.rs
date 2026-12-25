@@ -484,7 +484,7 @@ impl ExprKind {
                         e(lo);
                         e(hi)
                     }
-                    ForIter::Elements { seq, .. } | ForIter::Consume { seq } => e(seq),
+                    ForIter::Elements { seq, .. } | ForIter::Consume { seq } | ForIter::RangeValue { range: seq } => e(seq),
                     ForIter::Next { init, next, pat, .. } => {
                         e(init);
                         e(next);
@@ -757,6 +757,9 @@ pub enum Collect {
 pub enum ForIter {
     /// `for i in lo..hi` / `lo..=hi`
     Range { lo: ExprId, hi: ExprId, inclusive: bool },
+    /// `for i in r` over a `Range[T]` value `r` (of integers or characters): the same counting loop from its `lo` to
+    /// its `hi`, which it includes if its `inclusive` is set
+    RangeValue { range: ExprId },
     /// over the elements of the array, slice or growable array place `seq` (reached through links and owners),
     /// which stays usable: `for &x in a`, `for &mut x in a`, `for x in &a` (links), or `for x in a` with copy
     /// elements (copies)

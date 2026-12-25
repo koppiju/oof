@@ -453,8 +453,8 @@ impl<'p> Checker<'p> {
     /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, raw pointers (their address), strings (`[]char`, `[N]char`,
     /// `[char]`), arrays, slices and growable arrays of `Fmt` elements (D203), enums without payloads and enum sets (D154, D228),
     /// optionals and owners of `Fmt` types (D156), the structs and enums declared `@impl(Fmt)` whose fields are
-    /// formattable members, and the tuples whose elements are formattable members (D153: a link element is written
-    /// shallowly as `&T`, as in a derived `Fmt`).
+    /// formattable members, the tuples whose elements are formattable members (D153: a link element is written
+    /// shallowly as `&T`, as in a derived `Fmt`), and the ranges of `Fmt` values.
     pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
         let Some(fmt) = self.lang.fmt else { return false };
         match self.kind_of(ty) {
@@ -480,6 +480,8 @@ impl<'p> Checker<'p> {
                 fields.into_iter().all(|f| self.is_fmt_member(f))
             }
             TyKind::Tuple(elems) => elems.into_iter().all(|e| self.is_fmt_member(e)),
+            // `2..5` (`std.range`)
+            TyKind::Struct { def, args } if Some(def) == self.lang.range => args.into_iter().all(|a| self.implements(a, fmt)),
             _ => false,
         }
     }

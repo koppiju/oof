@@ -10,8 +10,8 @@
 //! - `for x in s` over a slice (or a link to an array or growable array) copies copy elements; move elements can
 //!   only be linked.
 //!
-//! A body with a value makes the loop collect the values (D65, `collect.rs`). Other types are iterated through the
-//! iterator traits (D225, `iterators.rs`).
+//! A body with a value makes the loop collect the values (D65, `collect.rs`). A `Range` value counts like a written
+//! range (`range_values.rs`); other types are iterated through the iterator traits (D225, `iterators.rs`).
 //!
 //! `for (a, b) in ..` unpacks each element, a tuple, as `a, b := elem` would (D153); `for &(a, b) in ..` binds links
 //! to the elements of each element (D145).
@@ -126,7 +126,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Reports a binder `&x` / `&mut x` where the elements cannot be linked to (`why`), with the fix to remove it.
-    fn reject_link_binder(&mut self, binder: ast::ForBinder, why: &str) {
+    pub(super) fn reject_link_binder(&mut self, binder: ast::ForBinder, why: &str) {
         let ast::ForBinder::Link { span, .. } = binder else { return };
         let fix = self.removal("remove the `&`: the loop variable holds each value", span);
         let d = self.err(span, "the loop variable cannot link to the elements here").note(why).fix(fix);
@@ -143,34 +143,8 @@ impl<'p> Checker<'p> {
         annot: Option<TyId>,
         span: Span,
     ) -> (ForIter, TyId) {
-        let (l, h, t) = match annot {
-            Some(t) => (self.check_coerce(lo, t), self.check_coerce(hi, t), t),
-            None => {
-                let l = self.check_expr(lo, Expect::None);
-                let lt = self.ety(l);
-                let h = self.check_expr(hi, Expect::Hint(lt));
-                match self.unify_operands(l, h) {
-                    Some((l, h, t)) => (l, h, t),
-                    None => {
-                        let (a, b) = (self.ety(l), self.ety(h));
-                        let (a, b) = (self.ty_str(a), self.ty_str(b));
-                        let msg = format!("the bounds of a range must have the same type, found `{}` and `{}`", a, b);
-                        let d = self
-                            .err(span, msg)
-                            .local_label(lo.span, format!("this bound has type `{a}`"))
-                            .local_label(hi.span, format!("this bound has type `{b}`"))
-                            .hint("convert one bound to the type of the other with `as`");
-                        self.emit(d);
-                        (l, h, self.common.error)
-                    }
-                }
-            }
-        };
-        // untyped bounds stay an inference variable, so that the uses of the loop variable in the body (e.g. as
-        // an index, which expects `usize`) determine the type; it defaults (to `i32`) only if unconstrained
-        // (`docs/language-reference/src/lexical/literals.md`)
-        let t = self.resolve(t);
-        if !matches!(self.kind_of(t), TyKind::Int(_) | TyKind::IntVar(_) | TyKind::Char | TyKind::Error) {
+        let (l, h, t) = self.range_bounds(lo, hi, annot, span);
+        if !self.is_countable(t) {
             let t = self.resolve_default(t);
             let ts = self.ty_str(t);
             let d = self
@@ -227,6 +201,9 @@ impl<'p> Checker<'p> {
     fn check_value_iter(&mut self, f: &ForParts, annot: Option<TyId>, origin: ast::NodeId) -> (ForIter, TyId) {
         let v = self.check_expr(f.iter, Expect::None);
         let vt = self.ety_default(v);
+        if let Some(elem) = self.range_value_elem(vt) {
+            return self.range_value_iter(f, v, elem);
+        }
         let kind = self.kind_of(vt);
         match kind {
             TyKind::Owner { target, .. } if container_elem(&self.kind_of(target)).is_some() => {

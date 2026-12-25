@@ -118,6 +118,7 @@ The iterand must be one of the following:
 | Iterand `e` | `for x in e` | `for &x in e` / `for &mut x in e` |
 |---|---|---|
 | `a..b`, `a..=b` | each value of the range (the integer type or `char` of the bounds), in increasing order | error |
+| a `Range[T]` value (*since 0.0.9*), `T` an integer type or `char` | each value from `r.lo` to `r.hi` (included if `r.inclusive`), in increasing order: the same counting loop | error |
 | *owning container*: array `[T; N]`, growable array `[T]`, or an owner `*[T; N]` / `*[T]` of one (value or place) | copy `T`: a copy of each element, a place stays usable; move `T`: *consuming*, each element is moved into `x` | links to each element |
 | slice `[]T`, `[]mut T`, or a link to an array or growable array (`&[T]`, `&mut [T; N]`, ..) | copy `T`: a copy of each element; move `T`: error (hint: `for &x in e`) | links to each element; `&mut` needs `[]mut T` / `&mut` |
 | `&a`, `&mut a` written as the iterand | links to each element (`&T`, `&mut T`): `for x in &a` is `for &x in a` | error: the iterand already links |

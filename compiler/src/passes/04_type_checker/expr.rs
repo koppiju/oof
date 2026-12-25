@@ -28,6 +28,7 @@ mod operators;
 mod optionals;
 pub(super) mod overloads;
 mod patterns;
+mod range_values;
 mod predicates;
 mod results;
 mod sequence_cmp;
@@ -170,12 +171,8 @@ impl<'p> Checker<'p> {
             K::FStr(parts) => self.check_fstring_value(parts, ex, span, origin),
             K::Assign { op, place, value } => self.check_assign(*op, place, value, span, origin),
             K::Cast { expr, ty } => self.check_cast(expr, ty, span, origin),
-            K::Range { .. } => {
-                let d = self
-                    .err(span, "a range can only be used as the iterand of `for`, as an index, or as a pattern")
-                    .note("a range is not a value of its own")
-                    .hint("iterate over it (`for i in a..b`) or slice with it (`x[a..b]`)");
-                self.reject(d, origin)
+            K::Range { lo, hi, inclusive } => {
+                self.check_range_value([lo.as_deref(), hi.as_deref()], *inclusive, ex, span, origin)
             }
             K::Call { .. } | K::MethodCall { .. } => {
                 // the outcome is stored where a result is expected or a variable takes it (D228)

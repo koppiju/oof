@@ -1,0 +1,40 @@
+// Ranges as values (`docs/language-reference/src/expr/operators.md#ranges`): `lo..hi` and `lo..=hi` written where a
+// value is expected (`r := 0..n`, an argument, a field, a return value) make a `Range[T]`. The head of a `for` loop, an index
+// (`a[lo..hi]`) and the right side of `in` take a written range directly and never make one: `for i in 0..n` stays a
+// counting loop. A `Range` value is iterated by the same counting loop (`for i in r`), tested with `x in r`
+// (`contains`), and its bounds are the fields `lo` and `hi`.
+use cix.num::int
+
+/// The values from `lo` up to `hi`: `lo..hi` leaves `hi` out, `lo..=hi` includes it (`inclusive`). A copy value of
+/// three fields. `for i in r` counts through an integer or `char` range like `for i in lo..hi`; `x in r` tests
+/// membership for any ordered `T`. The language implements `Fmt` for it when `T` implements `Fmt`: `{r}` writes the
+/// range as it is written in code, `2..5` or `2..=5` (an impl here would make every program load `std.io`, whose
+/// `write` its body would name).
+@copy
+@impl(Eq)
+pub struct Range[T](pub T lo, pub T hi, pub u1 inclusive)
+
+impl Range[T: Ord] {
+    /// Whether `x` lies in the range: `lo <= x` and `x < hi` (`x <= hi` if inclusive). `x in r` calls it.
+    pub u1 .contains(&T x) {
+        if *x < this.lo { return false }
+        if this.inclusive { *x <= this.hi } else { *x < this.hi }
+    }
+
+    /// Whether the range holds no value: `hi <= lo` (`hi < lo` if inclusive). `(3..3).is_empty()` is true,
+    /// `(3..=3).is_empty()` false.
+    pub u1 .is_empty() {
+        if this.inclusive { this.hi < this.lo } else { this.hi <= this.lo }
+    }
+}
+
+impl Range[T: int] {
+    /// The number of values in the range: `(2..5).len()` is 3, `(2..=5).len()` is 4, 0 if it is empty. Panics if the
+    /// count does not fit in a `usize` (only `0..=u64::MAX` and the full `i64` range).
+    pub usize .len() {
+        if this.is_empty() { return 0 }
+        // the distance in `u64`: wrapping arithmetic gives it exactly for signed bounds too
+        usize d = ((this.hi as u64) -% (this.lo as u64)) as usize
+        if this.inclusive { d + 1 } else { d }
+    }
+}

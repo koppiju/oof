@@ -245,6 +245,20 @@ impl<'p> Checker<'p> {
                 .hint("write the upper bound (`a[lo..=hi]`), or use `a[lo..]` to slice to the end");
             self.emit(d);
         }
+        self.slice_of(mutable, b, [lo, hi], inclusive, span, origin)
+    }
+
+    /// The slice `b[lo..hi]` (`..=` if `inclusive`) of the checked sequence `b` with checked `usize` bounds, of type
+    /// `[]mut T` if `mutable`; a missing bound is the start or the end.
+    pub(super) fn slice_of(
+        &mut self,
+        mutable: bool,
+        b: ExprId,
+        [lo, hi]: [Option<ExprId>; 2],
+        inclusive: bool,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
         let bt = self.ety(b);
         let elem = match self.kind_of(bt) {
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
@@ -260,7 +274,7 @@ impl<'p> Checker<'p> {
                 if mutable && !sm {
                     let d = self
                         .err(span, "cannot create a mutable slice from an immutable slice")
-                        .local_label(base.span, format!("this is the immutable slice `{}`", self.ty_str(bt)))
+                        .local_label(self.ex(b).span, format!("this is the immutable slice `{}`", self.ty_str(bt)))
                         .hint("slice a mutable slice (`[]mut T`) or a mutable array");
                     self.emit(d);
                 }
@@ -480,6 +494,11 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// Whether `ex` expects a mutable slice: a slice made there is a `[]mut T` (D64).
+    fn expects_mut_slice(&mut self, ex: Expect) -> bool {
+        matches!(ex.ty().map(|t| self.kind_of(t)), Some(TyKind::Slice { mutable: true, .. }))
+    }
+
     /// `a[i]` with an index of type `usize`; constant indexes into arrays are bounds-checked here.
     /// With a range index, `a[lo..hi]` is a slice ([`Self::check_slice`]), mutable if a mutable slice is expected.
     pub(super) fn check_index(
@@ -491,7 +510,7 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> ExprId {
         if let ast::ExprKind::Range { lo, hi, inclusive } = &unparen(index).kind {
-            let mutable = matches!(ex.ty().map(|t| self.kind_of(t)), Some(TyKind::Slice { mutable: true, .. }));
+            let mutable = self.expects_mut_slice(ex);
             return self.check_slice(mutable, base, lo.as_deref(), hi.as_deref(), *inclusive, span, origin);
         }
         // `max[u32]`: an instance of a generic function, not an index
@@ -504,7 +523,13 @@ impl<'p> Checker<'p> {
             return self.check_raw_index(b, index, span, origin);
         }
         let usize = self.common.usize;
-        let i = self.check_coerce(index, usize);
+        // `check_coerce` in two steps: a `Range` value slices
+        let i = self.check_expr_kind(index, Expect::Coerce(usize));
+        if self.range_value_elem(self.ety(i)).is_some() {
+            let mutable = self.expects_mut_slice(ex);
+            return self.slice_by_range_value(mutable, b, i, span, origin);
+        }
+        let i = self.coerce(i, usize);
         let bt = self.ety(b);
         let elem = match self.kind_of(bt) {
             TyKind::Array { elem, len } => {

@@ -24,6 +24,7 @@
 - [std.num](num.md)
 - [std.process](process.md)
 - [std.random](random.md)
+- [std.range](range.md)
 - [std.slice](slice.md)
 - [std.str](str.md)
 - [std.string](string.md)
