@@ -5,6 +5,8 @@ poof new <path>       create a project in the new directory <path>, named after 
 poof init [<name>]    create a project in the current directory (named after it by default)
 poof build            compile the project into target/<mode>/<name>
 poof run [-- <args>]  build the project and run it with <args>
+poof debug [--gdb] [-- <args>]
+                      build the project with debug information and run it with <args> in lldb (gdb with --gdb)
 poof check            check the project without producing an executable
 poof test             build the project with its tests into target/<mode>/<name>-test and run each test
 poof report           check the project and print its instrumentation report
@@ -33,6 +35,10 @@ directory or a parent directory. They take these options:
   [`OOFC_C_UNITS`](../../compiler-reference/book/environment.html)). `check` and `report` write no files.
 - `poof run` builds and then runs the executable with the arguments after `--`; it exits with the program's exit
   code (128 plus the signal number if the program was killed by a signal).
+- `poof debug` (*preview, D245*) builds the project with debug information (in every mode; the compiler then uses
+  the LLVM backend) and starts lldb on the executable, or gdb with `--gdb`, with the oof formatters loaded and
+  breakpoints on panics and failed runtime checks; type `run` to start the program with the arguments after `--`.
+  It exits with the debugger's exit code. See [Debugging](../../compiler-reference/book/debugging.html).
 - `poof test` (*since 0.0.9*) builds the project with its `@test` functions into
   `target/<mode>/<name>-test` and runs each test in a process of its own, like
   [`oofc test`](../../compiler-reference/book/commands.html#oofc-test); it exits with 1 if a test fails.

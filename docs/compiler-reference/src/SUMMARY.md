@@ -8,5 +8,6 @@
 - [Warnings](warnings.md)
 - [Environment variables](environment.md)
 - [Editor support](editors.md)
+- [Debugging](debugging.md)
 - [The build tool `poof`](poof.md)
 - [Building the compiler](building.md)
