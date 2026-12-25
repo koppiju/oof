@@ -1,371 +1,22 @@
 # std.fs and std.fs.path
 
-Files, directories and paths. `std.fs` opens files, `File::open(p)`, and reads and writes their contents,
-`f.read_text()`, built on [`sal.fs`](sal.md#salfs); its submodule `std.fs.path` declares the path type `Path`,
-whose methods do everything else with a path: `p.exists()`, `p.copy(to)`, `p.create_dir_all()`, `p.read_dir()`,
-`p.parent()`, `p.join("x")`. A path never reads or writes the contents of a file: a file is opened for that
-(D219). `std.fs` re-exports `Path`:
+Reading and writing files, and working with directories and paths.
 
 ```oof
-use std.fs                   // fs::OpenOptions, fs::Kind, fs::FsErr, ...
-use std.fs::{ File, Path }   // File::open, File::create, File::append; the path type and its methods
-```
-
-Paths are byte strings with `/` as separator (POSIX), passed to the system unchanged. String literals, slices
-`[]char` and growable arrays `[char]` convert to `Path` implicitly, without a copy: `File::open("notes.txt")`,
-`Path p = name`. A method call does not convert its receiver, so the methods of `Path` are called on a `Path`
-value: declare one (`Path p = "notes.txt"`), then type `p.` to see everything a path can do, or convert in place
-with `as`: `("a/b" as Path).parent()`. The error for `"a/b".parent()` says so.
-
-## Ownership of files
-
-A `File` is *affine* (*since 0.0.16*; linear before): a file closes itself where it is destroyed, like a file object
-of Python. It is closed when its variable goes out of scope, is overwritten or given up with `discard f`, when the
-value holding it (a struct, an array) is destroyed, and where an error leaves a function. That implicit close
-ignores a failure: closing a file opened for reading loses nothing, and closing rarely fails at all.
-
-A failed close of a *written* file may mean that data is lost, so a program that cares closes such a file
-explicitly: `f->close()` panics with the error, and `f->try_close()` returns it (*since 0.0.9*, D218; `close` returned
-the error before). Both consume the file. The methods of `Path` that open files or directories (`read_dir`, `copy`,
-`remove_dir_all`) close them themselves, on every path, also when reading or writing fails.
-
-```oof
-use std.fs::{ File, FsErr, Path }
-use std.mem::{ HeapErr }
-
-// The text of the file `p`. The file is closed when `f` goes out of scope, also where `try_read_text` fails.
-[char] text_of(Path p) !FsErr | HeapErr {
-    mut f := File::open(p)!
-    f.try_read_text()!
-}
-```
-
-The implicit close is the destructor `@implicit pub u0 drop(Self self)` of `File`; like every implicit destructor, it
-cannot be called by name (`discard f` closes a file early). It adds no runtime check: destroying a file is resolved
-at compile time like any other destruction. The directory handles of `sal.fs` and the sockets of
-[`std.net`](net.md) close themselves the same way (*since 0.0.16*).
-
-## Errors
-
-Every fallible function and method fails with [`FsErr`](sal.md#salfs), re-exported here:
-
-`NotFound`, `Denied`, `Exists`, `IsDir`, `NotDir`, `NotEmpty`, `NoSpace`, `Busy`, `TooMany`, `Interrupted`,
-`Invalid`, `Unsupported`, `Other`.
-
-The port maps the system's error codes to these ids; codes without a portable meaning become `Other`. A path longer
-than 4095 bytes or containing a zero byte is `Invalid`.
-
-## Re-exported from `sal.fs`
-
-```oof
-pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek }
-```
-
-| Item | Description |
-|---|---|
-| `File` | An open file or pipe end (affine: closed where it is destroyed); its methods are listed below. Implements [`std.io`](io.md)'s `Read` and `Write`: `f.read_to_end(&mut out)`, `f.read_text_to_end(&mut text)`, `f.read_exact(buf)`, `f.write_all(bytes)`, `f.write_line(text)` (errors `IoErr`); its own `read_text`, `write_text`, ... ([below](#whole-contents)) take the place of the trait methods of the same names. |
-| `FsErr` | Why a file system operation failed (above). |
-| `Metadata` | `@copy struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)`: the size in bytes, the kind, the permissions (*since 0.0.9*) and the time of the last modification (seconds and nanoseconds since 1970-01-01 00:00 UTC). |
-| `Permissions` | Who may read, write and execute a file (*since 0.0.9*, see [Permissions](#permissions)). |
-| `Who` | `Owner`, `Group` or `Others`: the classes of users that `Permissions` distinguish. |
-| `Kind` | `FileKind` under the name `Kind`: what a path names, `Kind::File`, `Kind::Dir`, `Kind::Symlink` or `Kind::Other`. |
-| `Seek` | A position for `f.seek`: `Seek::Start(u64)`, `Seek::Current(i64)` or `Seek::End(i64)`. *Re-exported since 0.0.9.* |
-
-The methods of `File` (from [`sal.fs`](sal.md#salfs)); every one fails with `FsErr`:
-
-| Method | Description |
-|---|---|
-| `usize f.read([]mut u8 buf)`, `f.read([]mut char buf)` | Reads into the start of `buf` from the position; the number of bytes read, 0 at the end, possibly fewer than `buf.len`. |
-| `usize f.write([]u8 bytes)`, `f.write([]char text)` | Writes at the position (at the end in append mode); the number of bytes written, possibly fewer than given. |
-| `usize f.read_at([]mut u8 buf, u64 offset)`, `f.read_at([]mut char buf, u64 offset)` | Reads from the byte `offset` without moving the position. *Since 0.0.9.* |
-| `usize f.write_at([]u8 bytes, u64 offset)`, `f.write_at([]char text, u64 offset)` | Writes at the byte `offset` without moving the position (in append mode, Linux writes at the end). *Since 0.0.9.* |
-| `u64 f.seek(Seek to)` | Moves the position; returns the new one, counted from the start. |
-| `u64 f.position()` | The position, counted from the start. *Since 0.0.9.* |
-| `u0 f.set_len(u64 len)` | Truncates the file to `len` bytes or extends it with zeros. *Since 0.0.9.* |
-| `u0 f.sync()` | Writes data and metadata through to the storage device and waits for it (on macOS also out of the drive's cache). |
-| `u0 f.sync_data()` | Like `sync`, but the metadata only as far as needed to read the data back; faster on Linux. *Since 0.0.9.* |
-| `Metadata f.metadata()` | The size, kind, permissions and modification time of the open file. *Since 0.0.9.* |
-| `u0 f.set_permissions(Permissions p)` | Sets the permissions of the open file, e.g. `Permissions::from_mode(0o600)`. *Since 0.0.9.* |
-| `File f.try_clone()` | A second handle to the same open file, closed on its own: both share the position and the open flags; the file stays open until both are closed. Errors: `TooMany`, `Other`. `std.fs` adds `f.clone()` ([below](#duplicating)). *Since 0.0.9.* |
-| `u0 f->try_close()` | Closes the file, consuming the handle; an error means that written data may be lost. `std.fs` adds `f->close()` ([below](#closing)). |
-
-## Opening, reading and writing files
-
-The associated functions of `File` that `std.fs` declares (*since 0.0.9*; they replace the free functions
-`fs::open`, `fs::create` and `fs::append`, and the error for an old call names the new one). `File` is a type of
-`sal.fs`; these functions take a `Path` of `std`, so `std.fs`, which re-exports `File`, declares them
-([the rule](../../language-reference/book/items/traits.html#rules-for-inherent-impls)):
-
-| Function | Description |
-|---|---|
-| `pub File open(Path p) !FsErr` | Opens the existing file `p` for reading. The caller owns the file, which is closed when it goes out of scope. Errors: `NotFound`, `Denied`, `IsDir`, `TooMany`, `Invalid`, `Other`. |
-| `pub File create(Path p) !FsErr` | Opens the file `p` for writing: creates it if it does not exist and empties it if it does. Close it with `f->close()` (or `f->try_close()`) to learn whether the written data reached the file system. Errors: `NotFound` (missing parent directory), `Denied`, `IsDir`, `NoSpace`, `Other`. |
-| `pub File append(Path p) !FsErr` | Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. Close it like a file of `create`. Errors: those of `create`. |
-
-Any other combination is built with `OpenOptions` (*since 0.0.9*): start from `OpenOptions()`, which asks for
-nothing, add what is needed and call `open`. The options are a copy; each method returns new options.
-
-```oof
-mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mode(0o600)).open(p)!
-```
-
-| Item | Description |
-|---|---|
-| `@copy pub struct OpenOptions` | How to open a file, for the combinations that `File::open`, `File::create` and `File::append` do not cover. |
-| `pub Self init()` | `OpenOptions()`: no access, no creation, new files with the permissions `0o666` minus the umask. Options that ask for neither `read`, `write` nor `append` open the file for reading (unlike Rust, where they are an error). |
-| `pub OpenOptions .read()` | With reading allowed. |
-| `pub OpenOptions .write()` | With writing allowed (at the position, which starts at 0). |
-| `pub OpenOptions .append()` | With writing allowed and every write going to the end of the file. |
-| `pub OpenOptions .truncate()` | With an existing file emptied when it is opened. Needs writing. |
-| `pub OpenOptions .create()` | With a missing file created. |
-| `pub OpenOptions .create_new()` | With the file created and `Exists` if it exists already, in one step (for lock files and temporary files). |
-| `pub OpenOptions .mode(Permissions p)` | With `p` as the permissions of a created file (e.g. `Permissions::from_mode(0o600)`), minus the umask. An existing file keeps its permissions. A bare `u32` is an error whose fix wraps it in `Permissions::from_mode`. |
-| `pub File .open(Path p) !FsErr` | Opens the file `p` with these options. Errors: `NotFound`, `Denied`, `Exists` (`create_new`), `IsDir`, `NotDir`, `TooMany`, `NoSpace`, `Invalid`, `Other`. |
-
-### Closing
-
-| Function | Description |
-|---|---|
-| `pub u0 close(Self f)` | `f->close()`: closes the file, consuming the handle, which is released also when closing fails. Panics if closing fails, which rarely happens but means that written data may be lost. |
-| `@nopanic pub u0 try_close(Self f) !FsErr` | `f->try_close()`: the same, returning the error (from `sal.fs`). |
-| `@implicit pub u0 drop(Self self)` | Closes the file and ignores a failure; runs by itself wherever a file is destroyed (*since 0.0.16*; before, only where an error left a function, and `f->drop()` called it). `discard f` runs it early. |
-
-A call of `close` with `!`, `!!` or `catch` is an error whose fix calls `try_close`.
-
-### Duplicating
-
-| Function | Description |
-|---|---|
-| `pub File .clone()` | `g := f.clone()`: a second handle to the same open file, closed on its own; both share the position and the open flags, and the file stays open until both are closed. Panics if the process has no descriptor left, which rarely happens (D218). *Since 0.0.9.* |
-| `@nopanic pub File .try_clone() !FsErr` | The same, returning the error (`TooMany`, `Other`; from `sal.fs`). |
-
-`clone` is an ordinary method, not the `Clone` trait: `File` does not implement `Clone`, since the
-new handle shares the open file instead of being an independent copy, so generic code bounded by `T: Clone` does not
-accept a `File`.
-
-### Whole contents
-
-*Since 0.0.9* (D219), the contents of a file are read and written through the open file, never through a path
-(the methods `read_text`, `read_bytes`, `write_text` and `write_bytes` of `Path` are gone; calling one is an error
-whose hint opens a `File`). Reading or writing a file that is open rarely fails, so each method comes in two forms
-(D218): the plain one returns a plain value and panics if the system reports an error, naming the error and the
-call; the `try_` form returns the error. Opening, which often fails, has only the form with the error.
-
-```oof
-use std.fs::{ File, Path }
 use std.io
+use std.fs::{ File, Path }
 
 u8 main() {
-    Path p = "contents.txt"
+    Path p = "notes.txt"
     mut w := File::create(p)!!
-    w.write_text("one\ntwo\n")
-    w->close()                      // a written file: closed explicitly, so that a failure is not lost
-    mut r := File::open(p)!!
-    text := r.read_text()           // `r` is closed at the end of `main`
-    io::print(text)
-    p.remove_file()!!
-    0
-}
-```
-
-```text
-one
-two
-```
-
-| Method | Description |
-|---|---|
-| `pub [char] mut.read_text()` | The rest of the file, from its position to its end, as text (not checked to be UTF-8); the position is at the end afterwards. Panics if reading fails. |
-| `pub [u8] mut.read_bytes()` | The rest of the file, from its position to its end. Panics if reading fails. |
-| `pub u0 mut.write_text([]char text)` | Writes all of `text` at the position (at the end in append mode), repeating partial writes. Panics if writing fails. |
-| `pub u0 mut.write_bytes([]u8 bytes)` | Writes all of `bytes`, like `write_text`. Panics if writing fails. |
-| `@nopanic pub [char] mut.try_read_text() !FsErr \| HeapErr` | Like `read_text`, returning the error (`IsDir`, `Invalid` for a file not open for reading, `Other`, or `HeapErr::OutOfMemory` if no memory is left for the text); the text read before it is lost. Never panics. |
-| `@nopanic pub [u8] mut.try_read_bytes() !FsErr \| HeapErr` | Like `read_bytes`, returning the error. Never panics. |
-| `@nopanic pub u0 mut.try_write_text([]char text) !FsErr` | Like `write_text`, returning the error (`NoSpace`, `Invalid` for a file not open for writing, `Other`); an unknown part has been written then. |
-| `@nopanic pub u0 mut.try_write_bytes([]u8 bytes) !FsErr` | Like `write_bytes`, returning the error. |
-
-### Streams
-
-A file open for reading or writing is also read and written through its own methods (`f.read`, `f.write`, partial) and
-those of the traits `std.io::Read` and `Write` (*since 0.0.9*; they replace the functions `fs::read_to_end(&mut f,
-out)` and `fs::write_all(&mut f, bytes)` of earlier versions):
-
-```oof
-use std.fs::{ File, Path }
-use std.io
-
-// Writes a line into the file `p`, then reads the file back as text.
-[char] round_trip(Path p) !io::IoErr {
-    mut f := File::create(p)!
-    f.write_line("first")!          // if this fails, `f` is closed on the way out
-    f->try_close()!
-    mut g := File::open(p)!
-    mut [char] text = new [char]
-    g.read_text_to_end(&mut text)!
-    text
-}
-
-u8 main() {
-    Path p = "streams.txt"
-    io::print(round_trip(p)!!)
-    p.remove_file()!!
-    0
-}
-```
-
-```text
-first
-```
-
-## Permissions
-
-*Since 0.0.9* (Q99c), who may read, write and execute a file is a value of the copy type `Permissions` rather than
-a `u32` mode, so that a port for a system without POSIX permission bits can map it onto its own model. On POSIX the
-bits stay accessible: `Permissions::from_mode(0o644)` and `p.mode()`. A `Permissions` value is changed through its
-setters and applied with `set_permissions` of a `File` or a `Path`; `Metadata::permissions` reads it.
-
-| Method | |
-|---|---|
-| `pub Permissions from_mode(u32 mode)` | The permissions with the POSIX bits `mode`; bits above `0o7777` are ignored. |
-| `pub u32 .mode()` | The POSIX bits. |
-| `pub u1 .readonly()`, `pub u0 mut.set_readonly(u1 readonly)` | Whether nobody may write; `set_readonly(true)` takes every write permission away, `set_readonly(false)` gives it to the owner. |
-| `pub u1 .readable(Who who)`, `.writable(Who)`, `.executable(Who)` | Whether the owner, the group or the others may read, write, execute (a directory: enter). |
-| `pub u0 mut.set_readable(Who who, u1 on)`, `set_writable`, `set_executable` | Grant or take away one permission. |
-
-```oof
-use std.fs::{ File, Path, Permissions, Who }
-use std.io
-
-u8 main() {
-    Path p = "permissions.txt"
-    mut f := File::create(p)!!
-    f.write_text("secret")
-    f->close()
-    p.set_permissions(Permissions::from_mode(0o600))!!
-    mut perm := p.metadata()!!.permissions
-    io::println(f"others may read: {perm.readable(Who::Others)}")
-    perm.set_readable(Who::Group, true)
-    p.set_permissions(perm)!!
-    io::println(f"mode 0o640: {p.metadata()!!.permissions.mode() == 0o640}")
-    p.remove_file()!!
-    0
-}
-```
-
-```text
-others may read: false
-mode 0o640: true
-```
-
-## Paths: `std.fs.path`
-
-```oof
-@implicit pub ext []char as Path
-pub char SEPARATOR = '/'
-```
-
-`Path` is a borrowed path: a `[]char` of its own type ([`ext`](../../language-reference/book/items/ext.html)). It
-converts implicitly to and from `[]char`, and string literals and growable arrays `[char]` convert to it as well,
-without a copy. A `Path` is a view: it lives as long as the text it was made from. The methods that build a new
-path (`join`) return an owned `[char]`, which converts back to `Path` where one is needed; the methods that take a
-part of a path (`parent`, `file_name`, `extension`) return a slice of it.
-
-| Item | Description |
-|---|---|
-| `pub char SEPARATOR = '/'` | The separator of path components, `/`. |
-
-| Method | Description |
-|---|---|
-| `pub u1 .is_absolute()` | Whether the path starts with `/`. |
-| `pub [char] .join(Path rest)` | The path and `rest` joined by one separator, as a new string; see `join`. |
-| `pub ?Path .file_name()` | The last component, or `none` for `""` and `"/"`; see `file_name`. |
-| `pub ?Path .parent()` | The path without its last component, or `none` for `""` and `"/"`; see `parent`. |
-| `pub ?Path .extension()` | The extension of the last component, or `none`; see `extension`. |
-| `pub u1 .exists()` | Whether the path names an existing file, directory or other entry, following symbolic links: `false` for a dangling link and also when the path cannot be examined. |
-| `pub u1 .is_file()` | Whether the path names a regular file, following symbolic links; `false` also when it cannot be examined. *Since 0.0.9.* |
-| `pub u1 .is_dir()` | Whether the path names a directory, following symbolic links; `false` also when it cannot be examined. *Since 0.0.9.* |
-| `pub u1 .is_symlink()` | Whether the path names a symbolic link (dangling or not). *Since 0.0.9.* |
-| `pub Metadata .metadata() !FsErr` | The size, kind, permissions and modification time of the file, following symbolic links. Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`. |
-| `pub Metadata .symlink_metadata() !FsErr` | The metadata of the path itself: for a symbolic link, the link, not its target. *Since 0.0.9.* |
-| `pub u0 .set_permissions(Permissions p) !FsErr` | Sets the permissions, following symbolic links (e.g. `Permissions::from_mode(0o644)`). *Since 0.0.9.* |
-| `pub [char] .canonicalize() !FsErr` | The absolute form of the path with every symbolic link resolved and without `.` and `..`; the path must exist. *Since 0.0.9.* |
-| `pub u0 .symlink_to(Path target) !FsErr` | Creates a symbolic link at this path pointing to `target`, stored as given (a relative target is resolved from the link's directory). *Since 0.0.9.* |
-| `pub u0 .hard_link_to(Path target) !FsErr` | Creates a hard link at this path to the existing file `target`: a second name for the same file, whose contents stay until every name is removed. A symbolic link `target` is linked itself; a directory cannot be linked (`Denied`); `Other` for another file system. *Since 0.0.9.* |
-| `pub [char] .read_link() !FsErr` | The target of the symbolic link as it was stored; `Invalid` if the path is no link. *Since 0.0.9.* |
-| `pub u0 .remove_file() !FsErr` | Removes the file. A directory is an error (`IsDir`, `Denied` on macOS): use `remove_dir`. |
-| `pub u0 .remove_dir() !FsErr` | Removes the empty directory; `NotEmpty` if it has entries. |
-| `pub u0 .rename(Path to) !FsErr` | Renames the file or directory to `to`, replacing a file `to` if it exists. Both must be on the same file system. |
-| `pub u0 .create_dir() !FsErr` | Creates the directory. Its parent must exist (`NotFound` otherwise); `Exists` if the path exists. |
-| `pub u0 .create_dir_all() !FsErr` | Creates the directory and every missing one on the way to it (`mkdir -p`); nothing to do if it exists. *Since 0.0.9.* |
-| `pub u0 .remove_dir_all() !FsErr` | Removes the directory with everything in it (`rm -r`); links inside are removed, not followed, and a link given as the path is removed alone. `NotDir` for a file. Safe when another process changes the tree at the same time: each directory is opened relative to its parent's handle without following links, and each entry removed relative to its directory, so a directory replaced by a link meanwhile is removed as a link and nothing outside the tree is reached. Holds one open descriptor per directory level (`TooMany` beyond the process's limit of open files). *Since 0.0.9.* |
-| `pub u64 .copy(Path to) !FsErr` | Copies the contents and permissions of the file to `to`, replacing it if it exists; returns the bytes copied. The system copies the data itself where it can, without passing it through the program (`copy_file_range` on Linux, which may share the data between the files on Btrfs and XFS); otherwise, and for the rest after the system stops, through a buffer. *Since 0.0.9.* |
-| `pub [DirEntry] .read_dir() !FsErr` | The entries of the directory (without `.` and `..`), in the order the system lists them (not sorted), each with its name, path and kind (below). Opens and closes the directory itself. Errors: `NotFound`, `NotDir`, `Denied`, `TooMany`, `Other`. *Entries since 0.0.9; before, the names only.* |
-
-### Directory entries
-
-`p.read_dir()` returns the entries of a directory as `fs::DirEntry` values (*since 0.0.9*), a snapshot of the
-listing: an entry may have been removed or replaced since.
-
-```oof
-for e in dir.read_dir()! {
-    if e.kind()! == fs::Kind::Dir { io::println(f"{e.name()}/") } else { io::println(e.name()) }
-}
-```
-
-| Method | Description |
-|---|---|
-| `pub Path .name()` | The name of the entry in its directory, e.g. `"notes.txt"`. |
-| `pub Path .path()` | The path of the directory, as given to `read_dir`, joined with the name. |
-| `pub Kind .kind() !FsErr` | The kind of the entry itself, not following a symbolic link (`Kind::Symlink` for a link). Most file systems report it in the listing, which costs nothing; where one does not, every call looks it up by the path (`symlink_metadata`) and can fail like that (`NotFound` for an entry removed since). |
-| `pub Metadata .metadata() !FsErr` | The metadata of the file the entry names, following symbolic links, looked up by its path. |
-| `pub Metadata .symlink_metadata() !FsErr` | The metadata of the entry itself, not following a symbolic link. |
-
-## Example
-
-```oof
-use std.fs
-use std.fs::{ File, Path }
-use std.io
-
-// The length of the text of the file `p`.
-usize text_len(Path p) !fs::FsErr {
-    mut f := File::open(p)!
-    f.read_text().len
-}
-
-u8 main() {
-    Path dir = "example-dir/notes"
-    dir.create_dir_all() catch e {
-        io::eprintln(f"cannot create {dir}: {e}")
-        return 1
-    }
-    name := dir.join("notes.txt")
-    Path file = &name
-    mut w := File::create(file)!!
-    w.write_text("first line\n")
+    w.write_text("first line\nsecond line\n")
     w->close()
-    mut f := File::append(file)!!
-    f.try_write_text("second line\n") catch e {
-        io::eprintln(f"cannot append: {e}")   // `f` is closed when `main` returns
-        return 1
-    }
-    f->close()
-    mut r := File::open(file)!!
+
+    mut r := File::open(p)!!
     io::print(r.read_text())
-    m := file.metadata()!!
-    io::println(f"{m.size} bytes, a file: {m.kind == fs::Kind::File}")
-    io::println(f"{file.file_name() else ""} in {file.parent() else ""}, extension {file.extension() else ""}")
-    backup := dir.join("notes.bak")
-    io::println(f"copied {file.copy(&backup)!!} bytes")
-    Path missing = "no-such-file"
-    n := text_len(missing) catch e {
-        io::println(f"error: {e}")
-        0
-    }
-    io::println(n)
-    Path top = "example-dir"
-    top.remove_dir_all()!!
-    io::println(top.exists())
+    io::println(p.metadata()!!.size)
+
+    p.remove_file()!!
     0
 }
 ```
@@ -373,15 +24,874 @@ u8 main() {
 ```text
 first line
 second line
-23 bytes, a file: true
-notes.txt in example-dir/notes, extension txt
-copied 23 bytes
-error: NotFound
-0
-false
+23
 ```
 
-## Planned
+There are two main types:
 
-Copy offload on macOS (`fcopyfile`,
-`clonefile`), where `copy` goes through a buffer.
+- A [`File`](#File) is an open file. Its contents are read and written through it.
+- A [`Path`](#Path) is the name of a file or a directory. Its methods do everything that needs no open file: `p.exists()`,
+  `p.copy(to)`, `p.create_dir()`, `p.read_dir()`, `p.parent()`.
+
+`!!` stops the program with a message if an operation fails. To handle errors, use `catch`, or pass them on with `!`
+([error handling](../../language-reference/book/errors.html)):
+
+```oof
+use std.io
+use std.fs::{ File, FsErr, Path }
+
+usize text_len(Path p) !FsErr {
+    mut f := File::open(p)!
+    f.read_text().len
+}
+
+u8 main() {
+    n := text_len("no-such-file") catch e {
+        io::println(f"error: {e}")
+        0
+    }
+    io::println(n)
+    0
+}
+```
+
+```text
+error: NotFound
+0
+```
+
+## Opening files
+
+### `File::open` {#file-open}
+
+```oof,item
+pub File open(Path p) !FsErr
+```
+
+Opens an existing file for reading. Common errors: `NotFound`, `Denied`.
+
+### `File::create` {#file-create}
+
+```oof,item
+pub File create(Path p) !FsErr
+```
+
+Opens a file for writing. If it does not exist, it is created; if it does, its **previous contents are removed**. The
+directory must exist, otherwise the error is `NotFound`.
+
+### `File::append` {#file-append}
+
+```oof,item
+pub File append(Path p) !FsErr
+```
+
+Opens a file for writing at its end. If it does not exist, it is created.
+
+### `File` {#File}
+
+```oof,item
+pub struct File
+```
+
+An open file. The file is closed when the variable goes out of scope, also when a function is left because of an error.
+See [`close`](#file-close) for when to do it yourself.
+
+`File` implements [`Read`](io.md#Read) and [`Write`](io.md#Write), so it works with `BufReader`, and has methods such as
+`write_line`.
+
+## Reading and writing everything
+
+These methods read or write all of the data at once. Errors are rare once a file is open, so each method has a form that
+panics if there is one, and a `try_` form that returns it.
+
+### `read_text`, `try_read_text` {#file-read_text}
+
+```oof,item
+pub [char] mut.read_text()
+@nopanic pub [char] mut.try_read_text() !FsErr | HeapErr
+```
+
+The contents of the file from the current position to the end, as text. The text is not checked to be valid UTF-8.
+
+### `read_bytes`, `try_read_bytes` {#file-read_bytes}
+
+```oof,item
+pub [u8] mut.read_bytes()
+@nopanic pub [u8] mut.try_read_bytes() !FsErr | HeapErr
+```
+
+The contents of the file from the current position to the end, as bytes.
+
+### `write_text`, `try_write_text` {#file-write_text}
+
+```oof,item
+pub u0 mut.write_text([]char text)
+@nopanic pub u0 mut.try_write_text([]char text) !FsErr
+```
+
+Writes all of `text`. If `try_write_text` fails, a part may have been written.
+
+### `write_bytes`, `try_write_bytes` {#file-write_bytes}
+
+```oof,item
+pub u0 mut.write_bytes([]u8 bytes)
+@nopanic pub u0 mut.try_write_bytes([]u8 bytes) !FsErr
+```
+
+Writes all of `bytes`, like `write_text`.
+
+## Reading and writing piece by piece
+
+An open file has a *position*, at which the next read or write takes place. It starts at 0 and moves forward with each of
+them. A file opened with `append` always writes at its end.
+
+### `read` {#file-read}
+
+```oof,item
+pub usize mut.read([]mut u8 buf) !FsErr
+pub usize mut.read([]mut char buf) !FsErr
+```
+
+Reads what fits into `buf` and returns the number of bytes read, 0 at the end of the file. The result can also be smaller
+than `buf.len` before the end.
+
+### `write` {#file-write}
+
+```oof,item
+pub usize mut.write([]u8 bytes) !FsErr
+pub usize mut.write([]char text) !FsErr
+```
+
+Writes from the start of the argument and returns the number of bytes written, which can be smaller than its length. Use
+`write_text` or `write_bytes` to write everything.
+
+### `read_at` {#file-read_at}
+
+```oof,item
+pub usize .read_at([]mut u8 buf, u64 offset) !FsErr
+pub usize .read_at([]mut char buf, u64 offset) !FsErr
+```
+
+Like `read`, but reads from the byte `offset` and does not move the position.
+
+### `write_at` {#file-write_at}
+
+```oof,item
+pub usize mut.write_at([]u8 bytes, u64 offset) !FsErr
+pub usize mut.write_at([]char text, u64 offset) !FsErr
+```
+
+Like `write`, but writes at the byte `offset` and does not move the position. If `offset` lies behind the end of the file,
+the gap is filled with zeros. On Linux, a file opened with `append` writes at its end anyway.
+
+### `seek` {#file-seek}
+
+```oof,item
+pub u64 mut.seek(Seek to) !FsErr
+```
+
+Moves the position and returns the new one, counted from the start of the file:
+
+```oof
+use std.io
+use std.fs
+use std.fs::{ Path, Seek }
+
+u8 main() {
+    Path p = "seek.txt"
+    mut f := fs::OpenOptions().read().write().create().truncate().open(p)!!
+    f.write_text("hello world")
+    discard f.seek(Seek::Start(6))!!
+    io::println(f.read_text())
+    p.remove_file()!!
+    0
+}
+```
+
+```text
+world
+```
+
+### `Seek` {#Seek}
+
+```oof,item
+@copy
+pub enum Seek(
+    /// `offset` bytes from the start of the file.
+    Start(u64 offset),
+    /// `offset` bytes from the current position (negative: backwards).
+    Current(i64 offset),
+    /// `offset` bytes from the end of the file (negative: before the end).
+    End(i64 offset),
+)
+```
+
+A position for `seek`, counted from the start, from the current position or from the end.
+
+### `position` {#file-position}
+
+```oof,item
+pub u64 .position() !FsErr
+```
+
+The current position, counted from the start of the file.
+
+## Closing
+
+### `File::close`, `File::try_close` {#file-close}
+
+```oof,item
+pub u0 close(Self f)
+@nopanic pub u0 try_close(Self f) !FsErr
+```
+
+Closes the file: `f->close()`. A file is closed by itself when it goes out of scope, but then an error is ignored. For a
+file you have written to, such an error can mean that data was lost, so close it yourself. `close` panics if there is an
+error, and `try_close` returns it. The file is closed in either case.
+
+### `File::drop` {#file-drop}
+
+```oof,item
+@implicit pub u0 drop(Self self)
+```
+
+Runs where a file goes out of scope: closes it and ignores an error. To close a file early in this way, write
+`discard f`.
+
+## Other methods of files
+
+### `metadata` {#file-metadata}
+
+```oof,item
+pub Metadata .metadata() !FsErr
+```
+
+The size, kind, permissions and time of the last change of the open file.
+
+### `set_len` {#file-set_len}
+
+```oof,item
+pub u0 mut.set_len(u64 len) !FsErr
+```
+
+Cuts the file off after `len` bytes, or makes it longer by adding zeros. The position stays where it is.
+
+### `set_permissions` {#file-set_permissions}
+
+```oof,item
+pub u0 mut.set_permissions(Permissions p) !FsErr
+```
+
+Changes who may read, write and execute the file.
+
+### `sync`, `sync_data` {#file-sync}
+
+```oof,item
+pub u0 mut.sync() !FsErr
+pub u0 mut.sync_data() !FsErr
+```
+
+Waits until everything written is on the storage device, so that it survives a power failure. `sync_data` leaves out
+information that is not needed to read the data, such as the time of the last change, and can be faster.
+
+### `clone`, `try_clone` {#file-clone}
+
+```oof,item
+pub File .clone()
+@nopanic pub File .try_clone() !FsErr
+```
+
+A second `File` for the same open file. Both share the position, and the file stays open until both are closed. If the
+program has too many files open, `clone` panics and `try_clone` returns the error.
+
+This is a method of `File`, not the trait [`Clone`](prelude.md#Clone): a `File` is not accepted where a `T: Clone` is
+needed.
+
+### `copy_range_to` {#file-copy_range_to}
+
+```oof,item
+pub usize mut.copy_range_to(&mut File to, usize max) !FsErr
+```
+
+Copies up to `max` bytes to another file inside the operating system, which is faster than reading and writing them. Both
+positions move. Only Linux supports this, and not for all files; otherwise the error is `Unsupported`. The result 0 can
+also mean that the system does not know the size of the file. Use [`Path::copy`](#path-copy) to copy a file; it takes care
+of all that.
+
+### `File::from_fd` {#file-from_fd}
+
+```oof,item
+pub unsafe File from_fd(i32 fd)
+```
+
+A `File` for a file descriptor obtained elsewhere, for example from a C library. The call is
+[unsafe](../../language-reference/book/unsafe.html): nothing else may use or close the descriptor afterwards.
+
+## Opening files in other ways
+
+### `OpenOptions` {#OpenOptions}
+
+```oof,item
+@copy
+pub struct OpenOptions
+```
+
+How to open a file, for the cases `File::open`, `File::create` and `File::append` don't cover. Start with `OpenOptions()`,
+add what you need and call `open`:
+
+```oof
+use std.io
+use std.fs
+use std.fs::{ Path, Permissions }
+
+u8 main() {
+    // a new file that only its owner may read and write
+    Path p = "secret.txt"
+    mut f := fs::OpenOptions().write().create_new().mode(Permissions::from_mode(0o600)).open(p)!!
+    f.write_text("secret")
+    f->close()
+
+    io::println(p.metadata()!!.permissions.mode() == 0o600)
+    p.remove_file()!!
+    0
+}
+```
+
+```text
+true
+```
+
+Each method returns new options and leaves its receiver unchanged.
+
+### `OpenOptions()` {#openoptions-init}
+
+```oof,item
+pub Self init()
+```
+
+Options that ask for nothing yet. If neither `read`, `write` nor `append` is added, `open` opens the file for reading.
+
+### `read`, `write` {#openoptions-read}
+
+```oof,item
+pub OpenOptions .read()
+pub OpenOptions .write()
+```
+
+Allow reading and writing.
+
+### `append` {#openoptions-append}
+
+```oof,item
+pub OpenOptions .append()
+```
+
+Allows writing, always at the end of the file, even if another program has made it longer in the meantime.
+
+### `truncate` {#openoptions-truncate}
+
+```oof,item
+pub OpenOptions .truncate()
+```
+
+Removes the contents of an existing file. Needs `write`.
+
+### `create` {#openoptions-create}
+
+```oof,item
+pub OpenOptions .create()
+```
+
+Creates the file if it does not exist.
+
+### `create_new` {#openoptions-create_new}
+
+```oof,item
+pub OpenOptions .create_new()
+```
+
+Creates the file, and fails with `Exists` if there is one already. No other program can create the file in between, so this
+is suitable for lock files.
+
+### `mode` {#openoptions-mode}
+
+```oof,item
+pub OpenOptions .mode(Permissions p)
+```
+
+The permissions of the file if it is created. An existing file keeps its own. The system may remove some of them according
+to the settings of the user (the *umask*).
+
+### `open` {#openoptions-open}
+
+```oof,item
+pub File .open(Path p) !FsErr
+```
+
+Opens the file with these options.
+
+## Paths
+
+### `Path` {#Path}
+
+```oof,item
+@implicit pub ext []char as Path
+```
+
+The name of a file or directory. The parts are separated by `/`. A path is relative to the
+[current directory](env.md#current_dir) unless it starts with `/`.
+
+A text converts to a `Path` by itself where one is expected: `Path p = "notes.txt"`, `File::open("notes.txt")`, or `&name`
+for a growable text. To call a method directly on a text, convert it with `as`: `("a/b" as Path).parent()`.
+
+A `Path` is a view of the text it was made from, like a slice, and can only be used as long as that text exists. `Path` is
+declared in the module `std.fs.path` and re-exported by `std.fs`.
+
+### `SEPARATOR` {#SEPARATOR}
+
+```oof,item
+pub char SEPARATOR = '/'
+```
+
+The separator between the parts of a path.
+
+## Taking paths apart
+
+These methods only look at the text and don't access the file system.
+
+```oof
+use std.io
+use std.fs::{ Path }
+
+u8 main() {
+    Path p = "photos/2026/cat.jpg"
+    io::println(p.file_name() else "")
+    io::println(p.extension() else "")
+    io::println(p.parent() else "")
+    io::println(("photos" as Path).join("dog.jpg"))
+    0
+}
+```
+
+```text
+cat.jpg
+jpg
+photos/2026
+photos/dog.jpg
+```
+
+### `file_name` {#path-file_name}
+
+```oof,item
+pub ?Path .file_name()
+```
+
+The last part of the path, or `none` for an empty path and for `/`. A `/` at the end is ignored.
+
+### `parent` {#path-parent}
+
+```oof,item
+pub ?Path .parent()
+```
+
+The path without its last part, or `none` for an empty path and for `/`. For a path with only one part, the result is an
+empty path.
+
+### `extension` {#path-extension}
+
+```oof,item
+pub ?Path .extension()
+```
+
+The end of the last part after its last dot, without the dot: `gz` for `a.tar.gz`. The result is `none` if there is no dot
+or only one at the start, as in `.profile`.
+
+### `join` {#path-join}
+
+```oof,item
+pub [char] .join(Path rest)
+```
+
+The path followed by `rest`, with a `/` in between if needed, as a new text. If `rest` starts with `/`, the result is
+`rest` alone.
+
+### `is_absolute` {#path-is_absolute}
+
+```oof,item
+pub u1 .is_absolute()
+```
+
+Whether the path starts with `/`.
+
+## Asking about files and directories
+
+### `exists` {#path-exists}
+
+```oof,item
+pub u1 .exists()
+```
+
+Whether there is a file, a directory or anything else with this path. The result is also `false` if the program is not
+allowed to find out. For a [symbolic link](#symbolic-and-hard-links), the target counts.
+
+### `is_file`, `is_dir`, `is_symlink` {#path-is_file}
+
+```oof,item
+pub u1 .is_file()
+pub u1 .is_dir()
+pub u1 .is_symlink()
+```
+
+Whether the path names a regular file, a directory or a symbolic link. `is_file` and `is_dir` follow symbolic links. The
+result is also `false` if the program is not allowed to find out.
+
+### `metadata`, `symlink_metadata` {#path-metadata}
+
+```oof,item
+pub Metadata .metadata() !FsErr
+pub Metadata .symlink_metadata() !FsErr
+```
+
+The size, kind, permissions and time of the last change. For a symbolic link, `metadata` describes the target and
+`symlink_metadata` the link itself.
+
+### `canonicalize` {#path-canonicalize}
+
+```oof,item
+pub [char] .canonicalize() !FsErr
+```
+
+The absolute form of the path, without `.`, `..` and symbolic links. The path must exist.
+
+## Changing files and directories
+
+### `copy` {#path-copy}
+
+```oof,item
+pub u64 .copy(Path to) !FsErr
+```
+
+Copies the file, with its permissions, to `to`, and returns the number of bytes. An existing file `to` is replaced. The
+copy is made inside the operating system where that is possible.
+
+### `rename` {#path-rename}
+
+```oof,item
+pub u0 .rename(Path to) !FsErr
+```
+
+Renames or moves the file or directory to `to`. An existing file `to` is replaced. Both paths must be on the same file
+system; otherwise the error is `Other`.
+
+### `remove_file` {#path-remove_file}
+
+```oof,item
+pub u0 .remove_file() !FsErr
+```
+
+Removes the file. For a directory, the error is `IsDir` (`Denied` on macOS).
+
+### `set_permissions` {#path-set_permissions}
+
+```oof,item
+pub u0 .set_permissions(Permissions p) !FsErr
+```
+
+Changes who may read, write and execute the file or directory.
+
+### `create_dir`, `create_dir_all` {#path-create_dir}
+
+```oof,item
+pub u0 .create_dir() !FsErr
+pub u0 .create_dir_all() !FsErr
+```
+
+Creates the directory. `create_dir` needs an existing parent directory and fails with `Exists` if there is something with
+this path already. `create_dir_all` also creates missing parent directories, and it is not an error if the directory
+exists.
+
+### `remove_dir` {#path-remove_dir}
+
+```oof,item
+pub u0 .remove_dir() !FsErr
+```
+
+Removes an empty directory. If it is not empty, the error is `NotEmpty`.
+
+### `remove_dir_all` {#path-remove_dir_all}
+
+```oof,item
+pub u0 .remove_dir_all() !FsErr
+```
+
+Removes the directory **with everything in it**. Symbolic links inside are removed, but what they point to stays, even if
+another program changes the directory at the same time. The method stops at the first error. It fails with `NotDir` for a
+file, and with `TooMany` if directories are nested more deeply than the program may have files open.
+
+## Listing a directory
+
+### `read_dir` {#path-read_dir}
+
+```oof,item
+pub [DirEntry] .read_dir() !FsErr
+```
+
+The entries of the directory, in no particular order:
+
+```oof
+use std.io
+use std.fs
+use std.fs::{ File, Path }
+
+u8 main() {
+    Path dir = "listing"
+    dir.create_dir_all()!!
+    File::create("listing/a.txt")!!->close()
+
+    for e in dir.read_dir()!! {
+        is_dir := e.kind()!! == fs::Kind::Dir
+        io::println(f"{e.name()} {is_dir}")
+    }
+    dir.remove_dir_all()!!
+    0
+}
+```
+
+```text
+a.txt false
+```
+
+### `DirEntry` {#DirEntry}
+
+```oof,item
+pub struct DirEntry
+```
+
+An entry of a directory at the time it was listed. The file may have been changed or removed since.
+
+### `name` {#direntry-name}
+
+```oof,item
+pub Path .name()
+```
+
+The name without the directory, such as `notes.txt`.
+
+### `path` {#direntry-path}
+
+```oof,item
+pub Path .path()
+```
+
+The path of the directory, as it was given to `read_dir`, followed by the name.
+
+### `kind` {#direntry-kind}
+
+```oof,item
+pub FileKind .kind() !FsErr
+```
+
+Whether the entry is a file, a directory, a symbolic link or something else. Links are not followed. With most file
+systems the answer is part of the listing; otherwise the method has to look it up and can fail, for example with
+`NotFound`.
+
+### `metadata`, `symlink_metadata` {#direntry-metadata}
+
+```oof,item
+pub Metadata .metadata() !FsErr
+pub Metadata .symlink_metadata() !FsErr
+```
+
+The size, kind, permissions and time of the last change. For a symbolic link, `metadata` describes the target and
+`symlink_metadata` the link itself.
+
+## Symbolic and hard links
+
+A *symbolic link* is a file that contains the path of another file; opening it opens the other one. A *hard link* is a
+second name for the same file.
+
+### `symlink_to` {#path-symlink_to}
+
+```oof,item
+pub u0 .symlink_to(Path target) !FsErr
+```
+
+Creates a symbolic link with this path that points to `target`. The target need not exist. If it is a relative path, it
+counts from the directory of the link.
+
+### `read_link` {#path-read_link}
+
+```oof,item
+pub [char] .read_link() !FsErr
+```
+
+The path a symbolic link points to. If the path is no symbolic link, the error is `Invalid`.
+
+### `hard_link_to` {#path-hard_link_to}
+
+```oof,item
+pub u0 .hard_link_to(Path target) !FsErr
+```
+
+Creates a second name for the existing file `target`. The contents stay until all names are removed. Not possible for
+directories (`Denied`) and for files on another file system (`Other`).
+
+## Metadata and permissions
+
+### `Metadata` {#Metadata}
+
+```oof,item
+@copy @impl(Fmt)
+pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)
+```
+
+What the system knows about a file: its size in bytes, its kind, its permissions, and the time of the last change in
+seconds and nanoseconds since 1 January 1970, 00:00 UTC.
+
+### `Kind` {#Kind}
+
+```oof,item
+@copy @impl(Eq)
+pub enum FileKind(
+    /// A regular file.
+    File,
+    /// A directory.
+    Dir,
+    /// A symbolic link (only reported where links are not followed: `symlink_metadata`, directory entries).
+    Symlink,
+    /// Anything else: a device, a pipe, a socket.
+    Other,
+)
+```
+
+What a path names. In `std.fs`, the type has the name `Kind`: `m.kind == fs::Kind::Dir`.
+
+### `Permissions` {#Permissions}
+
+```oof,item
+@copy @impl(Fmt, Eq)
+pub struct Permissions
+```
+
+Who may read, write and execute a file. Changing a `Permissions` value has no effect on the file until it is given to
+`set_permissions`:
+
+```oof
+use std.io
+use std.fs::{ File, Path, Permissions, Who }
+
+u8 main() {
+    Path p = "permissions.txt"
+    File::create(p)!!->close()
+    p.set_permissions(Permissions::from_mode(0o600))!!
+
+    mut perm := p.metadata()!!.permissions
+    io::println(perm.readable(Who::Group))
+    perm.set_readable(Who::Group, true)
+    p.set_permissions(perm)!!
+    io::println(p.metadata()!!.permissions.readable(Who::Group))
+
+    p.remove_file()!!
+    0
+}
+```
+
+```text
+false
+true
+```
+
+### `Permissions::from_mode`, `mode` {#permissions-from_mode}
+
+```oof,item
+pub Permissions from_mode(u32 mode)
+pub u32 .mode()
+```
+
+Convert from and to the number that Unix systems use for permissions. The number is usually written in octal: `0o644`
+means that the owner may read and write the file and everyone else may read it.
+
+### `readable`, `writable`, `executable` {#permissions-readable}
+
+```oof,item
+pub u1 .readable(Who who)
+pub u1 .writable(Who who)
+pub u1 .executable(Who who)
+```
+
+Whether `who` may read, write or execute the file. For a directory, *execute* means to enter it.
+
+### `set_readable`, `set_writable`, `set_executable` {#permissions-set_readable}
+
+```oof,item
+pub u0 mut.set_readable(Who who, u1 on)
+pub u0 mut.set_writable(Who who, u1 on)
+pub u0 mut.set_executable(Who who, u1 on)
+```
+
+Allow (`true`) or forbid (`false`) reading, writing or executing.
+
+### `readonly`, `set_readonly` {#permissions-readonly}
+
+```oof,item
+pub u1 .readonly()
+pub u0 mut.set_readonly(u1 readonly)
+```
+
+Whether nobody may write the file. `set_readonly(true)` forbids writing for everyone, `set_readonly(false)` allows it for
+the owner.
+
+### `Who` {#Who}
+
+```oof,item
+@copy @impl(Eq)
+pub enum Who(
+    /// The owner of the file.
+    Owner,
+    /// The members of the file's group.
+    Group,
+    /// Everyone else.
+    Others,
+)
+```
+
+The users that permissions distinguish.
+
+## Errors
+
+### `FsErr` {#FsErr}
+
+```oof,item
+@copy
+pub enum FsErr(
+    /// The path, or a directory on it, does not exist.
+    NotFound,
+    /// Permission denied, or the file system is read-only.
+    Denied,
+    /// The path exists already (`create_new`, `create_dir`).
+    Exists,
+    /// The path names a directory where a file is needed.
+    IsDir,
+    /// A component of the path is not a directory, or the path is not one where a directory is needed.
+    NotDir,
+    /// The directory to remove is not empty.
+    NotEmpty,
+    /// The device is full, or the quota is exhausted.
+    NoSpace,
+    /// The file or directory is in use by the system.
+    Busy,
+    /// Too many files are open in the process or the system.
+    TooMany,
+    /// A signal interrupted the operation.
+    Interrupted,
+    /// An invalid argument: a path longer than 4095 bytes or containing a zero byte, a closed handle, a name buffer
+    /// that is too small.
+    Invalid,
+    /// The file system or the system does not support the operation.
+    Unsupported,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why an operation on files failed. A path that is longer than 4095 bytes or contains a zero byte gives `Invalid`.
