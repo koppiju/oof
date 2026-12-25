@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::observers::{Observed, Observers};
 use super::slots::{Slot, Slots};
-use super::state::{Class, Item, Loc, State, Token};
+use super::state::{Class, Held, Item, Loc, State, Token};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     AggregateKind, BasicBlock, Body, Callee, Const, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE,
@@ -331,9 +331,7 @@ impl<'a> Walker<'a> {
             StatementKind::StorageDead(l) => self.storage_dead(*l),
             StatementKind::SetNone(place) => {
                 self.write(place, None);
-                if let Some(slot) = self.slots.slot(place) {
-                    self.state.none.insert(slot);
-                }
+                self.holds_none(place);
             }
             StatementKind::Drop(place) => {
                 self.observe(&Observed { tests: TySet::default(), exact: TySet::all() });
@@ -382,7 +380,7 @@ impl<'a> Walker<'a> {
         // a slot found through a pointer the write replaces names other storage now: it holds some other link,
         // also where the link stored is the one of its class
         let renamed = self.slots.renamed_by_write(dest);
-        self.change(&|m| changed(m) && renamed(m), None);
+        self.change(&|m| renamed(m) && !arrived.contains(m), None);
         self.change(&changed, keep);
         if let Some(l) = dest.whole_local() {
             self.state.tests.remove(&l);
@@ -474,10 +472,18 @@ impl<'a> Walker<'a> {
             Operand::Move(place) => Some(place),
             _ => None,
         }).collect();
-        let arrived: BTreeSet<Slot> = moved.iter().flat_map(|place| self.move_out(place, &flows)).collect();
+        let mut arrived: BTreeSet<Slot> = moved.iter().flat_map(|place| self.move_out(place, &flows)).collect();
+        let named = self.slots.keeps_name(dest);
+        if !named {
+            // the links arrive in slots that have no known name after the write
+            self.drop_tokens(|t| !t.carriers.is_disjoint(&arrived));
+            arrived.clear();
+        }
+        // what the sources hold is looked up before the write, which may change what their names stand for
+        let held: Vec<Option<Held>> = flows.iter().map(|f| f.source.as_ref().map(|s| self.state.held_by(s))).collect();
         // storing the link a slot already holds does not change the slot
-        let keep = match flows.as_slice() {
-            [Flow { source: Some(source), .. }] => self.state.class_of(source),
+        let keep = match held.as_slice() {
+            [Some(Held::Class(class))] => Some(*class),
             _ => None,
         };
         for source in flows.iter().filter(|f| !f.moved).filter_map(|f| f.source.as_ref()) {
@@ -489,38 +495,41 @@ impl<'a> Walker<'a> {
         let second = |f: &&Flow| f.moved && f.source.as_ref().is_some_and(|s| self.state.second.contains(s));
         let arriving_second: Vec<Slot> = flows.iter().filter(second).map(|f| f.dest.clone()).collect();
         self.write_around(dest, keep, &arrived);
-        for flow in &flows {
-            // the slot written holds the stored link, whatever it was known to hold
-            self.state.forget(&flow.dest);
-            if let Some(source) = &flow.source {
-                self.state.equate(&flow.dest, source);
-                if flow.moved {
-                    self.state.forget(source);
+        if named {
+            for (flow, held) in flows.iter().zip(held) {
+                match held {
+                    Some(held) => self.state.hold(&flow.dest, held),
+                    None => self.state.forget(&flow.dest),
                 }
             }
+            self.state.counted.extend(arriving_counted);
+            self.state.second.extend(arriving_second);
         }
-        self.state.counted.extend(arriving_counted);
-        self.state.second.extend(arriving_second);
         for place in moved {
             self.forget_under(place);
         }
         match rv {
-            Rvalue::Use(Operand::Const(Const::None { .. })) => {
-                if let Some(slot) = self.slots.slot(dest) {
-                    self.state.none.insert(slot);
-                }
-            }
+            Rvalue::Use(Operand::Const(Const::None { .. })) => self.holds_none(dest),
             Rvalue::IsSome(tested) => {
                 if let (Some(l), Some(slot)) = (dest.whole_local(), self.slots.slot(tested)) {
                     self.state.tests.insert(l, slot);
                 }
             }
-            _ if rv.linked_place().is_some_and(|place| self.in_header_free_local(place)) => {
-                if let Some(slot) = self.slots.slot(dest) {
-                    self.state.none.insert(slot);
-                }
-            }
+            _ if rv.linked_place().is_some_and(|place| self.in_header_free_local(place)) => self.holds_none(dest),
             _ => {}
+        }
+    }
+
+    /// The slot of `dest` after a write to it, if it is one and the write leaves it its name
+    /// ([`Slots::keeps_name`]).
+    fn written_slot(&self, dest: &Place) -> Option<Slot> {
+        self.slots.slot(dest).filter(|_| self.slots.keeps_name(dest))
+    }
+
+    /// A value without a count was written to `dest`.
+    fn holds_none(&mut self, dest: &Place) {
+        if let Some(slot) = self.written_slot(dest) {
+            self.state.none.insert(slot);
         }
     }
 
@@ -679,7 +688,7 @@ impl<'a> Walker<'a> {
         }
         self.write(destination, None);
         if let Some(result) = known.map(Item::Result).filter(|r| self.program.open(r)) {
-            match self.slots.slot(destination).filter(|slot| self.fusible(slot)) {
+            match self.written_slot(destination).filter(|slot| self.fusible(slot)) {
                 // the caller owes the count of the returned link
                 Some(slot) => {
                     let token = self.token(true, &slot, result);

@@ -11,6 +11,10 @@
 //! Places through raw pointers, shared-mutable storage, enum variants, inline arrays and globals are no slots: the
 //! analysis does not follow the links stored there.
 //!
+//! A slot is a *name* for storage: which storage it is depends on the pointers and indices on the way to it. A write
+//! that may change one of them ends what is known under the name ([`Slots::renamed_by_write`]), also for the slot
+//! that is written itself ([`Slots::keeps_name`]).
+//!
 //! A place reached through a *fixed pointer* is named by the pointer's target: `p = &mut this.tail` makes `*p` the
 //! slot `(*this).tail` ([`fixed_pointers`]), so that a link read through `p` is known to be the link stored there.
 
@@ -37,6 +41,19 @@ enum Stored {
     Pointer,
     /// anything else: it may contain links and pointers
     Aggregate,
+}
+
+/// The storage a write goes to.
+struct Written {
+    /// the written place, by its normal name
+    place: Place,
+    stored: Stored,
+    /// the place lies in a local that the write names
+    direct: bool,
+    /// the write may change storage that other places name too
+    in_memory: bool,
+    /// the write goes to a global, through a raw pointer or to a place of unknown shape: it may hit anything exposed
+    wild: bool,
 }
 
 /// The slots of one body.
@@ -272,51 +289,85 @@ impl<'a> Slots<'a> {
 
     /// The test "may a write to `dest` change the slot?": the link it holds, or where it lies.
     pub fn changed_by_write(&self, dest: &Place) -> impl Fn(&Slot) -> bool + '_ {
-        let written = self.normal(dest);
-        let stored = self.stored(self.ty(dest));
-        let direct = written.global.is_none() && !written.has_explicit_deref();
-        // the write may change storage that other places name too
-        let in_memory = !direct || self.addressed.contains(&written.local);
-        // a write to a global, through a raw pointer or to a place of unknown shape may hit anything exposed
-        let wild = written.global.is_some()
-            || (written.has_explicit_deref() && (self.object(&written).is_none() || self.through_raw(&written)));
+        let written = self.written(dest);
+        let renamed = self.renamed_by_write(dest);
         move |slot: &Slot| {
-            // the slot lies in the written local, or is found through it
-            let found_through = direct
-                && (slot.local == written.local && Self::in_local(slot).may_overlap(&written)
-                    || slot.projection.contains(&Projection::Index(written.local)));
-            let redirected = in_memory && Self::deep(slot);
-            found_through
-                || match stored {
-                    Stored::Scalar => false,
-                    _ if wild => self.exposed(slot),
+            let in_written_local = written.direct
+                && slot.local == written.place.local
+                && Self::in_local(slot).may_overlap(&written.place);
+            renamed(slot)
+                || in_written_local
+                || match written.stored {
+                    Stored::Scalar | Stored::Pointer => false,
+                    _ if written.wild => self.exposed(slot),
                     Stored::Link(target) => {
                         let same_target = match (target, self.ty(slot).and_then(|t| self.thin_link(t))) {
                             (Some(a), Some(b)) => a == b,
                             _ => true,
                         };
-                        redirected || (in_memory && same_target && self.may_alias(&written, slot))
+                        written.in_memory && same_target && self.may_alias(&written.place, slot)
                     }
-                    Stored::Pointer => redirected,
-                    Stored::Aggregate => in_memory && self.exposed(slot),
+                    Stored::Aggregate => written.in_memory && self.exposed(slot),
                 }
         }
     }
 
-    /// The test "may a write to `dest` change where the slot lies?": the slot is found through a pointer that the
-    /// write may replace — one in the written local, an index it is found with, or (for a write that other places
-    /// may name too) a pointer stored in memory. Such a slot names other storage afterwards, whatever link is
-    /// stored: it does not hold the stored link like a slot that is the written storage.
+    /// The test "may a write to `dest` change where the slot lies?": the slot is found through a pointer or an index
+    /// that the write may replace. Such a slot names other storage afterwards, whatever link is stored: it does not
+    /// hold the stored link like a slot that is the written storage.
+    ///
+    /// The pointers on the way to a slot are the one in its local, and for a deep slot others stored in memory. The
+    /// latter count as replaced by every write that other places may name too, unless it stores a number.
     pub fn renamed_by_write(&self, dest: &Place) -> impl Fn(&Slot) -> bool + '_ {
-        let written = self.normal(dest);
-        let direct = written.global.is_none() && !written.has_explicit_deref();
-        let in_memory = !direct || self.addressed.contains(&written.local);
+        let written = self.written(dest);
         move |slot: &Slot| {
-            let through_written_pointer = direct
-                && (slot.local == written.local && Self::in_memory(slot) && Self::in_local(slot).may_overlap(&written)
-                    || slot.projection.contains(&Projection::Index(written.local)));
-            through_written_pointer || (in_memory && Self::deep(slot))
+            let through_local = match written.direct {
+                true => slot.local == written.place.local && Self::in_local(slot).may_overlap(&written.place),
+                false => written.stored != Stored::Scalar && self.may_write_local(&written, slot.local),
+            };
+            let through_memory = written.in_memory && written.stored != Stored::Scalar && Self::deep(slot);
+            Self::in_memory(slot) && (through_local || through_memory)
+                || slot.projection.iter().any(|p| match p {
+                    Projection::Index(l) if written.direct => *l == written.place.local,
+                    Projection::Index(l) => self.may_write_local(&written, *l),
+                    _ => false,
+                })
         }
+    }
+
+    /// Whether `dest` names the storage it is about to be written to also after the write: no pointer and no index
+    /// on the way to it may be the written storage. Otherwise the write may replace the pointer it goes through
+    /// (`a.prev?!.prev = x` where `a.prev` links to `a`), and `dest` names other storage afterwards.
+    pub fn keeps_name(&self, dest: &Place) -> bool {
+        let written = self.written(dest);
+        written.direct
+            || !written.wild
+                && written.place.projection.iter().enumerate().all(|(i, p)| match p {
+                    Projection::Deref => {
+                        let pointer = Place { projection: written.place.projection[..i].to_vec(), ..written.place.clone() };
+                        !self.may_alias(&written.place, &pointer)
+                    }
+                    Projection::Index(l) => !self.may_write_local(&written, *l),
+                    _ => true,
+                })
+    }
+
+    fn written(&self, dest: &Place) -> Written {
+        let place = self.normal(dest);
+        let direct = place.global.is_none() && !place.has_explicit_deref();
+        Written {
+            stored: self.stored(self.ty(dest)),
+            direct,
+            in_memory: !direct || self.addressed.contains(&place.local),
+            wild: place.global.is_some()
+                || (place.has_explicit_deref() && (self.object(&place).is_none() || self.through_raw(&place))),
+            place,
+        }
+    }
+
+    /// Whether a write that does not name the local `l` may change its value, through a link to it.
+    fn may_write_local(&self, written: &Written, l: Local) -> bool {
+        self.addressed.contains(&l) && (written.wild || self.may_alias(&written.place, &Place::local(l)))
     }
 
     /// Whether the place dereferences a raw pointer.

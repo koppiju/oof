@@ -1,0 +1,25 @@
+//@ panic: runtime check L0002 in evil failed: the object is destroyed or relocated while links to it still exist
+// `*pp = y` makes the variable `q` point to `y`: `q.at` names a slot of `y` afterwards, and clearing it releases the
+// link stored there, not the one `keep` copied from `x`.
+use std.io
+struct Node(i64 v, ?&mut Node prev, ?&mut Node other)
+struct Box(?&mut Node at)
+u0 evil(&mut Box x, &mut Box y, *mut Node d) {
+    mut &mut Box q = x
+    pp := &mut q
+    ?&mut Node keep = q.at
+    *pp = y
+    q.at = none
+    x.at = none
+    { _x := d }
+    if some(k) = keep { io::println(f"{k.v}") }
+}
+u8 main() {
+    d := new Node(4, none, none)
+    c := new Node(3, none, none)
+    x := new Box(some(&mut *d))
+    y := new Box(some(&mut *c))
+    evil(&mut *x, &mut *y, d)
+    io::println("end")
+    0
+}

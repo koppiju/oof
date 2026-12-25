@@ -65,6 +65,15 @@ impl Class {
     }
 }
 
+/// The value of a slot, apart from the name of the slot: a write may change what the name stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// `none`, or a link without a count ([`State::none`])
+    None,
+    /// the link of the class, by its index (valid until [`State::normalize`])
+    Class(usize),
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct State {
     /// disjoint classes; kept sorted, without the classes that say nothing (see [`State::normalize`])
@@ -107,13 +116,20 @@ impl State {
         })
     }
 
-    /// Records that `dest` now holds the link `source` holds.
-    pub fn equate(&mut self, dest: &Slot, source: &Slot) {
-        if self.none.contains(source) {
-            self.none.insert(dest.clone());
-        } else {
-            let class = self.class_for(source);
-            self.classes[class].members.insert(dest.clone());
+    /// What is known about the link in the slot; a slot in no class gets one of its own.
+    pub fn held_by(&mut self, slot: &Slot) -> Held {
+        match self.none.contains(slot) {
+            true => Held::None,
+            false => Held::Class(self.class_for(slot)),
+        }
+    }
+
+    /// Records that the slot holds the link from now on, and no longer the one it was known to hold.
+    pub fn hold(&mut self, slot: &Slot, held: Held) {
+        self.forget(slot);
+        match held {
+            Held::None => _ = self.none.insert(slot.clone()),
+            Held::Class(class) => _ = self.classes[class].members.insert(slot.clone()),
         }
     }
 

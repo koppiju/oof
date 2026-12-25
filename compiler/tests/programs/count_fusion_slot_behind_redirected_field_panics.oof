@@ -1,0 +1,25 @@
+//@ panic: runtime check L0002 in evil failed: the object is destroyed or relocated while links to it still exist
+// As count_fusion_slot_behind_redirected_variable_panics.oof, with the redirected link in a field of a local struct.
+use std.io
+struct Node(i64 v, ?&mut Node prev, ?&mut Node other)
+struct Box(?&mut Node at)
+struct Cur(&mut Box at)
+u0 evil(&mut Box x, &mut Box y, *mut Node d) {
+    mut q := Cur(x)
+    pp := &mut q
+    ?&mut Node keep = q.at.at
+    pp.at = y
+    q.at.at = none
+    x.at = none
+    { _x := d }
+    if some(k) = keep { io::println(f"{k.v}") }
+}
+u8 main() {
+    d := new Node(4, none, none)
+    c := new Node(3, none, none)
+    x := new Box(some(&mut *d))
+    y := new Box(some(&mut *c))
+    evil(&mut *x, &mut *y, d)
+    io::println("end")
+    0
+}

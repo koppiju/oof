@@ -1,0 +1,20 @@
+//@ run
+// The slot `a.prev?!.prev` is found through itself: after the first store it names a slot of `d`. Clearing it gives back
+// the count of `c`, and clearing `a.prev` that of `d`, so that `c` can be destroyed.
+use std.io
+struct Node(i64 v, ?&mut Node prev)
+u0 clear(&mut Node a, &mut Node n) {
+    a.prev?!.prev = some(n)
+    a.prev?!.prev = none
+}
+u8 main() {
+    c := new Node(3, none)
+    d := new Node(4, some(&mut *c))
+    a := new Node(1, none)
+    a.prev = some(&mut *a)
+    clear(&mut *a, &mut *d)
+    a.prev = none
+    { _x := c }
+    io::println(f"ok {d.v}")
+    0
+}
