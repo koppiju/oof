@@ -54,11 +54,13 @@
 //! destruction of the old value when `(*r).f` is overwritten.) Destroying objects keeps the facts: an object is
 //! destroyed together with everything it owns.
 //!
-//! An assignment to a local drops the facts in which it is the base (its target root changes) and replaces its
-//! own. Destroying a local drops them too, except for a local that only holds links: its end (at its last use,
-//! D124) does not change its target root. The rule that uses the facts ([`Ownership::classify`]) additionally requires that neither the base nor
-//! the moved local is *addressed* (no link to the local's own storage exists through which it could be
-//! reassigned behind the analysis' back).
+//! An assignment to a local drops the facts in which it is the base (its target root changes) and replaces its own. A
+//! link local that is itself linked (`&mut r`) may be assigned through that link, by a statement that does not name it
+//! or by a callee: it never has a (B) fact, so nothing is derived through it. Destroying a local drops its facts too,
+//! except for a local that only holds links: its end (at its last use, D124) does not change its target root. The rule
+//! that uses the facts ([`Ownership::classify`]) additionally requires that neither the base nor the moved local is
+//! *addressed* (no link to the local's own storage exists through which it could be reassigned behind the analysis'
+//! back).
 //!
 //! # Other threads
 //!
@@ -348,7 +350,9 @@ impl<'r> OriginFlow<'r> {
         if !outside.is_empty() {
             s.outside.insert(d, outside);
         }
-        let mut below = if whole { below } else { BTreeSet::new() };
+        // (a local that is linked may be assigned through the link, which no statement here shows: it has no (B))
+        let trusted = whole && !self.addressed.contains(&d);
+        let mut below = if trusted { below } else { BTreeSet::new() };
         below.remove(&d);
         if !below.is_empty() {
             s.below.insert(d, below);

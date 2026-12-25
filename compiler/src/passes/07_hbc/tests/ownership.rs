@@ -496,3 +496,20 @@ fn ownership_new_object_holding_the_target_of_a_later_link_stays() {
     ));
     assert!(!o.reasons("wrap", RtKind::OwnershipCheck).is_empty());
 }
+
+/// A link variable that is linked itself may be redirected through that link: `m` was `b`, and points into the
+/// node taken from below `b` afterwards. What `m` was derived from says nothing about the link `r` read from it.
+#[test]
+fn ownership_link_redirected_through_a_link_keeps_its_check() {
+    let assigned = "&mut &mut Node lm = &mut m\n *lm = &mut *x";
+    let through_two_links = "mut lm := &mut m\n llm := &mut lm\n **llm = &mut *x";
+    let replaced = "discard replace(&mut m, &mut *x)";
+    let main = exposing_main("tie", "fn u0 (&mut Node)");
+    for redirect in [assigned, through_two_links, replaced] {
+        let o = run(&format!(
+            "{NODE}u0 tie(&mut Node b) {{\n x := b.next else return\n mut &mut Node m = b\n {redirect}\n \
+             &mut Node r = &mut *m\n r.next = some(x) }}\n{main}"
+        ));
+        assert!(!o.reasons("tie", RtKind::OwnershipCheck).is_empty(), "{redirect}");
+    }
+}

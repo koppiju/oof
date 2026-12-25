@@ -31,6 +31,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   and arrays of more than 64 elements or values nested more than eight levels deep. The linked object could then be destroyed
   while the copy existed, and the program read freed memory, in the default mode and with `--hbc=full`. Now the
   lifetime check stops it.
+- Fixed: the compiler removed the ownership check of a store through a link read from a link variable that was
+  redirected through a link to it (`&mut &mut Node lm = &mut m`, `*lm = ..`); such a store could close an ownership
+  cycle without a panic. The check stays now.
 - Warnings and advice also show while the program has errors. Before, one broken function hid the warnings, the runtime
   checks and the inferred attributes of all others. Now the editor and `oofc check --report` show them for every
   function that the errors do not affect: not for the broken function and its callers, whose checks may change with the

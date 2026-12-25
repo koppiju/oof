@@ -1,0 +1,22 @@
+//@ panic: runtime check O
+// The link variable `m` is linked itself and redirected through that link: it was `b`, and afterwards it points
+// into the node taken from below `b`. Storing that node through a link read from `m` would make it own itself.
+use std.io
+
+struct Node(i64 id, ?*mut Node next)
+
+u0 tie(&mut Node b) {
+    x := b.next else return
+    mut &mut Node m = b
+    &mut &mut Node lm = &mut m
+    *lm = &mut *x
+    &mut Node r = &mut *m
+    r.next = some(x)
+}
+
+u8 main() {
+    n := new Node(1, some(new Node(2, none)))
+    tie(&mut *n)
+    io::println("unreachable")
+    0
+}

@@ -1,0 +1,25 @@
+//@ panic: runtime check O
+// The link variable `r` is assigned by name and afterwards through a link to it. What `r` was derived from by its
+// last named assignment (the node in `b.other`) says nothing about the link read from it: it points below `l`.
+use std.io
+
+struct Node(i32 v, ?*mut Node next, ?*mut Node other)
+
+u0 f(&mut Node b) {
+    k := &mut *b.next?!.next?!
+    mut r := &mut *b
+    rr := &mut r
+    if some(l) = b.next {
+        r = &mut *b.other?!
+        *rr = k
+        r2 := r
+        r2.next = some(l)
+    }
+}
+
+u8 main() {
+    a := new Node(0, some(new Node(1, some(new Node(2, none, none)), none)), some(new Node(3, none, none)))
+    f(&mut *a)
+    io::println("unreachable")
+    0
+}

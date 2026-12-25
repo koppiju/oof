@@ -1,0 +1,23 @@
+//@ panic: runtime check O
+// `replace` runs no code of the program, so what is known of values taken out before survives it. Here it redirects
+// the link variable `r`, which was `b` and points below `l` afterwards.
+use std.io
+
+struct Node(i32 v, ?*mut Node next)
+
+u0 f(&mut Node b) {
+    k := &mut *b.next?!.next?!
+    if some(l) = b.next {
+        mut r := &mut *b
+        discard replace(&mut r, k)
+        r2 := r
+        r2.next = some(l)
+    }
+}
+
+u8 main() {
+    a := new Node(0, some(new Node(1, some(new Node(2, none)))))
+    f(&mut *a)
+    io::println("unreachable")
+    0
+}
