@@ -12,6 +12,7 @@ fn main() -> ExitCode {
             Command::Init(name) => scaffold::init(name.as_deref()),
             Command::Build => commands::build(&inv),
             Command::Run => commands::run(&inv),
+            Command::Debug(debugger) => commands::debug(&inv, *debugger),
             Command::Check => commands::check(&inv),
             Command::Test => commands::test(&inv),
             Command::Report => commands::report(&inv),
