@@ -189,6 +189,10 @@ impl Cx<'_> {
                 format!("oofrt_check_access_lent({root}, {write}, {}, {atomic}, &{site});", lent_expr(lent))
             }
             RtOpKind::AcquireLocks { targets } => self.lock(f, op.id, targets, &site),
+            RtOpKind::InnerMark { root, place, depth, write, .. } => {
+                format!("{} /* {site} */", self.inner_mark(f, root, place, *depth, *write))
+            }
+            RtOpKind::InnerLock { root, targets, .. } => self.inner_lock(f, root, targets, &site),
             RtOpKind::CheckNoLocksHeld => format!("oofrt_check_no_locks(&{site});"),
             RtOpKind::CheckLockOrder { targets } => self.check_lock_order(f, targets, &site),
             RtOpKind::FailAssumption { text, .. } => {

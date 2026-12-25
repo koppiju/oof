@@ -1,0 +1,10 @@
+//@ compile-fail: `r.v[0].hits` overlaps `r.v[0]`, which the block locks as well
+// D142: the targets of one block must not overlap.
+struct Stats(u64 hits, u64 misses)
+struct World([Stats] v)
+u0 f(&mut sync World w) {
+    lock *w as r {
+        lock r.v[0] as mut a, r.v[0].hits as mut b { b += 1 }
+    }
+}
+u8 main() { 0 }

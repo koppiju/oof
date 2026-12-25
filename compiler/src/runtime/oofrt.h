@@ -301,9 +301,10 @@ static inline oofrt_header *oofrt_header_of(void *payload) {
  *   OOFRT_EXCLUSIVE = one exclusive view. A conflict with a lock view is a bug of the thread holding it.
  * - high half, *thread views*: on ordinary storage, the views contexts hold on the roots they use by link for as long
  *   as they run: 0 = none, n > 0 = n shared views, -id = an exclusive view of the thread with id `id` (accesses from
- *   that thread pass). On shared-mutable (`smu`) storage, the reader-writer lock: OOFRT_SMU is always set, then
- *   either OOFRT_SMU_WRITER plus the id of the writing thread, or the number of readers; OOFRT_SMU_PARKED while
- *   threads wait for the lock (see `oofrt_lock`).
+ *   that thread pass). On shared-mutable (`sync`) storage, the reader-writer lock: OOFRT_SMU is always set, then
+ *   either OOFRT_SMU_WRITER plus the id of the writing thread, or the number of readers, with OOFRT_SMU_FRAME if
+ *   they hold it as frames of inner locks (D142); OOFRT_SMU_PARKED while threads wait for the lock (see
+ *   `oofrt_lock`).
  *
  * Roots that several threads may access (decided statically, see `docs/language-reference/src/concurrency.md`, "Atomic
  * bookkeeping") are updated with atomic operations; the `atomic` parameters below select them. */
@@ -311,7 +312,8 @@ static inline oofrt_header *oofrt_header_of(void *payload) {
 #define OOFRT_SMU ((int32_t)1 << 30)
 #define OOFRT_SMU_WRITER ((int32_t)1 << 29)
 #define OOFRT_SMU_PARKED ((int32_t)1 << 28)
-#define OOFRT_SMU_COUNT (OOFRT_SMU_PARKED - 1)
+#define OOFRT_SMU_FRAME ((int32_t)1 << 27)
+#define OOFRT_SMU_COUNT (OOFRT_SMU_FRAME - 1)
 /* the view state of unlocked shared-mutable storage */
 #define OOFRT_SMU_UNLOCKED ((uint64_t)OOFRT_SMU << 32)
 
@@ -715,18 +717,44 @@ static inline void oofrt_init_smu(void *payload) {
 /* the number of `lock` blocks a thread can be inside of at the same time */
 #define OOFRT_MAX_HELD 64
 
-/* K: acquires the reader-writer locks of the shared-mutable roots `roots[0..n]` (exclusively where `exclusive[i]`)
- * with the levels `levels[0..n]`, all together, in the lock order; waits while another thread holds a conflicting
- * lock. A root locked twice is locked once (exclusively if one of the targets is exclusive). The locks are fair:
- * waiting threads get a lock in the order in which they arrived, so neither readers nor writers starve. Acquiring a
- * lock is not a cancellation point: a cancelled context that waits for a lock takes it. */
-void oofrt_lock(oofrt_header **roots, const bool *exclusive, size_t n, const uint32_t *levels,
+/* The mode in which a `lock` block holds the reader-writer lock of a shared-mutable root: shared with other readers,
+ * exclusively, or as a *frame* (D142): a read lock whose block writes parts of the storage through inner locks
+ * (`oofrt_inner_*`). Frames share the lock with frames, never with readers, which read the storage directly. */
+typedef uint8_t oofrt_lock_mode;
+#define OOFRT_LOCK_READ 0
+#define OOFRT_LOCK_WRITE 1
+#define OOFRT_LOCK_FRAME 2
+
+/* K: acquires the reader-writer locks of the shared-mutable roots `roots[0..n]` in the modes `modes[0..n]` with the
+ * levels `levels[0..n]`, all together, in the lock order; waits while another thread holds a conflicting lock. A
+ * root locked twice is locked once (in the stronger mode). The locks are fair: waiting threads get a lock in the
+ * order in which they arrived, so neither readers nor writers starve. Acquiring a lock is not a cancellation point:
+ * a cancelled context that waits for a lock takes it. */
+void oofrt_lock(oofrt_header **roots, const oofrt_lock_mode *modes, size_t n, const uint32_t *levels,
                 const oofrt_site *site);
 /* releases the locks acquired by `oofrt_lock` with the same roots and modes */
-void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n);
+void oofrt_unlock(oofrt_header **roots, const oofrt_lock_mode *modes, size_t n);
 /* `oofrt_lock` / `oofrt_unlock` for a single root */
-void oofrt_lock1(oofrt_header *root, bool exclusive, uint32_t level, const oofrt_site *site);
-void oofrt_unlock1(oofrt_header *root, bool exclusive);
+void oofrt_lock1(oofrt_header *root, oofrt_lock_mode mode, uint32_t level, const oofrt_site *site);
+void oofrt_unlock1(oofrt_header *root, oofrt_lock_mode mode);
+/* Inner locks (D142): places inside a shared-mutable root locked under a frame lock on it (`OOFRT_LOCK_FRAME`), in
+ * the side table of the root (`root`: the address of its storage). A place is a byte range with its depth in the
+ * root's ownership tree. A block of inner locks runs
+ *
+ *     oofrt_inner_enter(); oofrt_inner_mark(..)...; oofrt_inner_lock(..); <body> oofrt_inner_exit(root);
+ *
+ * where the marks are the intention marks on the places the block navigates through to reach its targets (taken
+ * one at a time, before reading them), and `oofrt_inner_lock` acquires all targets together. Both wait while
+ * another thread holds a conflicting entry. `oofrt_inner_exit` releases everything the block acquired. */
+#define OOFRT_INNER_IS 0
+#define OOFRT_INNER_IX 1
+#define OOFRT_INNER_S 2
+#define OOFRT_INNER_X 3
+void oofrt_inner_enter(void);
+void oofrt_inner_mark(const void *root, const void *addr, size_t size, uint32_t depth, bool write);
+void oofrt_inner_lock(const void *root, size_t n, void *const *addrs, const size_t *sizes, const uint32_t *depths,
+                      const uint8_t *modes, const oofrt_site *site);
+void oofrt_inner_exit(const void *root);
 /* a `lock` block whose locks were erased at compile time (no other thread can contend for them) still counts as a
  * held lock while a deadlock check of the program remains */
 void oofrt_hold(void);

@@ -120,7 +120,7 @@ impl Through {
 /// uses nothing whose copy would not mean the same in the caller.
 fn fits(callee: &Body) -> bool {
     let plain = |st: &Statement| match &st.kind {
-        StatementKind::ReleaseLocks { .. } => false,
+        StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => false,
         StatementKind::DestroyGroup { partial, .. } => !partial.iter().any(|m| matches!(m.1, PartialMember::Destructor(_))),
         _ => true,
     };
@@ -212,7 +212,7 @@ impl Map {
             StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
-            | StatementKind::ReleaseLocks { .. }
+            | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }
             | StatementKind::Nop => StatementKind::Nop,
         };
         Statement { kind, origin: st.origin }

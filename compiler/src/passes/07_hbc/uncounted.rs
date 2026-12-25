@@ -203,12 +203,12 @@ fn exposure(
                 }
                 // while the thread holds no lock, other threads may change shared-mutable storage: links held across
                 // acquiring or releasing a lock must stay counted
-                StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => event(s, TySet::all()),
+                StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }) => event(s, TySet::all()),
                 // the test of `unlinked` inspects the roots a destruction of the place would check (D159)
                 StatementKind::Rt(op) if let RtOpKind::CheckUnlinked { place } = &op.kind => {
                     event(s, unlinked_test_roots(rel, body, place, &counted_local))
                 }
-                StatementKind::ReleaseLocks { .. } => event(s, TySet::all()),
+                StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => event(s, TySet::all()),
                 _ => {}
             }
         }
@@ -461,7 +461,7 @@ fn misused_containers(body: &Body, containers: &Containers) -> BTreeSet<Local> {
                 | StatementKind::StorageDead(_)
                 | StatementKind::EmptyObligation(_)
                 | StatementKind::CondObligation(_)
-                | StatementKind::ReleaseLocks { .. }
+                | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }
                 | StatementKind::Nop => {}
             }
         }

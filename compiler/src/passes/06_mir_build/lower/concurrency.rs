@@ -15,8 +15,9 @@ use super::scopes::{HeldView, ScopeKind};
 use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::{self, Capture, CaptureMode, Executor, ExprId, Intrinsic, LockTarget};
 use crate::datastructures::ir::mir::{
-    Callee, Operand, Place, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, TaskThread,
+    Callee, LockMode, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, TaskThread,
 };
+use super::inner_locks::InnerFrame;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -26,11 +27,18 @@ impl Builder<'_, '_> {
     /// a link to every target.
     pub(super) fn lock_into(&mut self, dest: &Place, targets: &[LockTarget], body: ExprId) {
         let depth = self.push_scope(ScopeKind::Block);
-        let places: Vec<(Place, &LockTarget)> = targets.iter().map(|t| (self.place(t.place), t)).collect();
-        let locks: Vec<(Place, bool)> =
-            places.iter().filter(|(_, t)| t.sync).map(|(p, t)| (p.clone(), t.mutable)).collect();
         // D141: everything about the block is located at its header `lock a as x, b as y`
         let header = self.lock_header(targets);
+        if let Some(frame) = self.table_frame(targets) {
+            self.inner_lock_into(depth, frame, targets, header);
+            self.expr_into(dest, body);
+            self.pop_scope();
+            return;
+        }
+        let places: Vec<(Place, &LockTarget)> = targets.iter().map(|t| (self.place(t.place), t)).collect();
+        let locks: Vec<(Place, LockMode)> =
+            places.iter().filter(|(_, t)| t.sync).map(|(p, t)| (p.clone(), lock_mode(t))).collect();
+        let mut acquisition = None;
         if !locks.is_empty() {
             let names: Vec<String> = locks.iter().map(|(p, _)| format!("`{}`", self.desc(p))).collect();
             let targets = locks.iter().map(|(p, _)| p.clone()).collect();
@@ -38,8 +46,9 @@ impl Builder<'_, '_> {
             let desc = format!("lock order check: the lock of {names} must follow the locks the thread holds");
             self.at_span(header, |b| b.rt(RtKind::DeadlockCheck, RtOpKind::CheckLockOrder { targets }, desc));
             let desc = format!("blocking: acquire the lock of {names} (may wait for another thread)");
-            self.explicit_rt(RtKind::LockAcquire, RtOpKind::AcquireLocks { targets: locks.clone() }, desc, header);
+            let id = self.explicit_rt(RtKind::LockAcquire, RtOpKind::AcquireLocks { targets: locks.clone() }, desc, header);
             self.scopes[depth].locks = locks;
+            acquisition = Some(id);
         }
         for (p, t) in places {
             let mut registration = None;
@@ -58,6 +67,9 @@ impl Builder<'_, '_> {
             self.lock_bindings.insert(l);
             if t.sync {
                 self.body.sync_bindings.insert(l, p.clone());
+            }
+            if let Some(frame) = acquisition.filter(|_| t.sync && lock_mode(t) == LockMode::Frame) {
+                self.frames.insert(l, InnerFrame { root: Place::local(l).project(Projection::Deref), depth: 0, frame });
             }
             if let Some(id) = registration {
                 self.body.lenders.insert(l, id);
@@ -170,4 +182,13 @@ pub(crate) fn view_captures(e: &hir::ExprKind) -> impl Iterator<Item = &Capture>
         _ => &[],
     };
     captures.iter().filter(|c| c.mode.holds_view())
+}
+
+/// The mode in which the `lock` target `t` on shared-mutable storage holds its root's lock: a read lock whose inner
+/// locks write is a frame (D142).
+fn lock_mode(t: &LockTarget) -> LockMode {
+    match (t.mutable, t.frame) {
+        (false, Some(true)) => LockMode::Frame,
+        (mutable, _) => LockMode::of(mutable),
+    }
 }

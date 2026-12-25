@@ -14,6 +14,7 @@ mod errors;
 mod exhaustiveness;
 pub(super) mod for_loops;
 mod format;
+pub(super) mod inner_locks;
 mod iterators;
 mod lambdas;
 mod membership;

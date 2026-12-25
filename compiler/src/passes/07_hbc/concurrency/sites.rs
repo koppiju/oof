@@ -2,7 +2,7 @@
 //! context whose view an access conflicts with. Both are found by backward searches from the error's location.
 
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Local, Place, RtOpKind, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Local, LockMode, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::span::Span;
 use super::super::dataflow::{Visit, calls_before};
 use crate::passes::mir_build::predecessors;
@@ -12,7 +12,7 @@ use crate::passes::mir_build::predecessors;
 pub(super) type Location = (usize, usize);
 
 /// Which `lock` blocks a search for held blocks reports, by their targets.
-pub(super) type KeepBlock<'k> = &'k dyn Fn(&[(Place, bool)]) -> bool;
+pub(super) type KeepBlock<'k> = &'k dyn Fn(&[(Place, LockMode)]) -> bool;
 
 /// The lock acquisitions still held at `at` whose targets `keep` accepts: on every path back from `at`, the first
 /// such acquisition not matched by a later release.

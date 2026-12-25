@@ -225,6 +225,8 @@ impl<'a> HeaderUses<'a> {
                 let roots = self.roots_of(body, targets.iter().map(|(p, _)| p));
                 self.views.extend(&roots)
             }
+            // inner locks (D142) live in the side table of their root, keyed by its address
+            RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => {}
             // the root's address (shared-mutable storage always has its header)
             RtOpKind::CheckLockOrder { targets } => {
                 let roots = self.roots_of(body, targets.iter());

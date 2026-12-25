@@ -558,8 +558,8 @@ impl<'r> Bounds<'r> {
                 }
             }
             // other threads may change shared-mutable storage while the thread does not hold its lock
-            StatementKind::ReleaseLocks { .. } => self.kill_aliased(s),
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }) => self.kill_aliased(s),
+            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => self.kill_aliased(s),
+            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }) => self.kill_aliased(s),
             StatementKind::Rt(op) => self.passed(s, op),
             StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)

@@ -112,6 +112,7 @@ impl Rewrite<'_> {
                 }
             }
             StatementKind::ReleaseLocks { targets } => targets.iter_mut().for_each(|(p, _)| (self.place)(p)),
+            StatementKind::ReleaseInner { root, .. } => (self.place)(root),
             // static obligations are proven and removed before the lifetime analyses run; a condition names its
             // places inside terms, which this rewriting does not enter
             StatementKind::CondObligation(_) => *st = StatementKind::Nop,
@@ -183,6 +184,14 @@ impl Rewrite<'_> {
                 self.operand(len);
             }
             RtOpKind::AcquireLocks { targets } => targets.iter_mut().for_each(|(p, _)| (self.place)(p)),
+            RtOpKind::InnerMark { root, place, .. } => {
+                (self.place)(root);
+                (self.place)(place);
+            }
+            RtOpKind::InnerLock { root, targets, .. } => {
+                (self.place)(root);
+                targets.iter_mut().for_each(|t| (self.place)(&mut t.place));
+            }
             RtOpKind::CheckLockOrder { targets } => targets.iter_mut().for_each(|p| (self.place)(p)),
             RtOpKind::FailAssumption { cond, text: _ } => (self.local)(cond),
             RtOpKind::CheckNoLocksHeld => {}

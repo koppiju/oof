@@ -440,6 +440,9 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         }
         RtOpKind::CheckNotAncestor { owner, destination } => vec![owner, destination],
         RtOpKind::AcquireLocks { targets } => targets.iter().map(|(p, _)| p).collect(),
+        // inner locks (D142) read no metadata, but their places are reached through the block's links
+        RtOpKind::InnerMark { root, place, .. } => vec![root, place],
+        RtOpKind::InnerLock { root, targets, .. } => std::iter::once(root).chain(targets.iter().map(|t| &t.place)).collect(),
         RtOpKind::CheckLockOrder { targets } => targets.iter().collect(),
         // the receiver check of a destructor reads the mask passed to it, not the metadata of a root
         RtOpKind::CheckBounds { .. } | RtOpKind::CheckNoLocksHeld | RtOpKind::FailAssumption { .. } => {
@@ -1137,6 +1140,7 @@ impl<'r> LinkFlow<'r> {
             StatementKind::ReleaseLocks { targets } => {
                 ev(Event::Uses(targets.iter().flat_map(|(p, _)| self.link_root(s, p)).collect()));
             }
+            StatementKind::ReleaseInner { root, .. } => ev(Event::Uses(self.link_root(s, root))),
             StatementKind::StorageLive(_)
             | StatementKind::SetNone(_)
             | StatementKind::EmptyObligation(_)

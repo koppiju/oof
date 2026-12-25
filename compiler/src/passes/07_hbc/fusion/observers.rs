@@ -100,7 +100,7 @@ impl Observers {
             for st in &bb.statements {
                 match &st.kind {
                     StatementKind::DestroyGroup { places, check: Some(_), .. } => out.extend(&self.of_group(rel, body, places)),
-                    StatementKind::Drop(_) | StatementKind::ReleaseLocks { .. } => out.extend(&Observed::exact(TySet::all())),
+                    StatementKind::Drop(_) | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => out.extend(&Observed::exact(TySet::all())),
                     StatementKind::Rt(op) => out.extend(&self.of_runtime_op(rel, body, &op.kind)),
                     _ => {}
                 }
@@ -143,7 +143,7 @@ impl Observers {
             }
             RtOpKind::CheckBufferUnlinked { buffer } => Observed::tests(buffer_roots(rel, body, Some(buffer))),
             // other threads may run while this one waits for the locks
-            RtOpKind::AcquireLocks { .. } => Observed::exact(TySet::all()),
+            RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => Observed::exact(TySet::all()),
             RtOpKind::Retain { .. }
             | RtOpKind::Release { .. }
             | RtOpKind::Replace { .. }

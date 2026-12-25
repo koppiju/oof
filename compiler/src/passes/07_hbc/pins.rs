@@ -228,7 +228,7 @@ impl Planner<'_, '_> {
                 !group_inspected(self.rel, self.body, places).intersects(roots)
                     && !self.destructor_effects(places).intersects(roots)
             }
-            StatementKind::Drop(_) | StatementKind::ReleaseLocks { .. } => false,
+            StatementKind::Drop(_) | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => false,
         }
     }
 

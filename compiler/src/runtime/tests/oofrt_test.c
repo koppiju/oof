@@ -33,7 +33,7 @@ typedef struct counter_env {
 
 static void count_up(void *p) {
     counter_env *e = p;
-    bool exclusive = true;
+    oofrt_lock_mode exclusive = OOFRT_LOCK_WRITE;
     for (int i = 0; i < 1000; i++) {
         oofrt_check_no_locks(&site);
         oofrt_lock(&e->root, &exclusive, 1, NULL, &site);
@@ -59,7 +59,7 @@ typedef struct reader_env {
 
 static void keep_reading(void *p) {
     reader_env *e = p;
-    bool shared = false;
+    oofrt_lock_mode shared = OOFRT_LOCK_READ;
     while (!__atomic_load_n(e->stop, __ATOMIC_ACQUIRE)) {
         oofrt_lock(&e->root, &shared, 1, NULL, &site);
         sleep_ms(1);
@@ -75,7 +75,7 @@ typedef struct writer_env {
 
 static void write_once(void *p) {
     writer_env *e = p;
-    bool exclusive = true;
+    oofrt_lock_mode exclusive = OOFRT_LOCK_WRITE;
     oofrt_lock(&e->root, &exclusive, 1, NULL, &site);
     oofrt_check_access(e->root, true, true, &site);
     __atomic_store_n(e->written, 1, __ATOMIC_RELEASE);
@@ -94,7 +94,8 @@ static void mixed_locking(void *p) {
     mixed_env *e = p;
     for (int i = 0; i < 5000; i++) {
         bool write = rand_r(&e->seed) % 4 == 0;
-        oofrt_lock(&e->root, &write, 1, NULL, &site);
+        oofrt_lock_mode mode = write ? OOFRT_LOCK_WRITE : OOFRT_LOCK_READ;
+        oofrt_lock(&e->root, &mode, 1, NULL, &site);
         oofrt_check_access(e->root, write, true, &site);
         uint32_t *inside = write ? e->writers : e->readers;
         __atomic_add_fetch(inside, 1, __ATOMIC_SEQ_CST);
@@ -106,7 +107,7 @@ static void mixed_locking(void *p) {
             *e->value += 1;
         }
         __atomic_sub_fetch(inside, 1, __ATOMIC_SEQ_CST);
-        oofrt_unlock(&e->root, &write, 1);
+        oofrt_unlock(&e->root, &mode, 1);
     }
 }
 
@@ -166,6 +167,94 @@ static void fair_lock_tests(void) {
     assert(*oofrt_views_of(smu) == (int64_t)OOFRT_SMU_UNLOCKED);
 }
 
+/* Hierarchical locks (D142): a root `world` with two "players" (each `hits` with an inner field `stats`). Tasks take
+ * frame locks on the root and inner write locks on players or their fields; a task that locks a player excludes
+ * tasks that lock a part of it, tasks on different players run at the same time. */
+typedef struct {
+    long hits[2];
+} hl_player;
+
+typedef struct {
+    oofrt_header *root;
+    hl_player *players;
+    int player;
+    /* lock the whole player (else its first field) */
+    bool whole;
+    uint32_t *inside, *violations;
+} inner_env;
+
+static void inner_writer(void *p) {
+    inner_env *e = p;
+    oofrt_lock_mode frame = OOFRT_LOCK_FRAME;
+    for (int i = 0; i < 2000; i++) {
+        oofrt_lock(&e->root, &frame, 1, NULL, &site);
+        oofrt_inner_enter();
+        /* the array of players is navigated through: mark it before reading it */
+        oofrt_inner_mark(e->players, e->players, 2 * sizeof(hl_player), 1, true);
+        hl_player *pl = &e->players[e->player];
+        void *addr = e->whole ? (void *)pl : (void *)&pl->hits[0];
+        size_t size = e->whole ? sizeof *pl : sizeof pl->hits[0];
+        uint32_t depth = e->whole ? 2 : 3;
+        uint8_t x = OOFRT_INNER_X;
+        oofrt_inner_lock(e->players, 1, &addr, &size, &depth, &x, &site);
+        oofrt_check_access(e->root, true, true, &site); /* a write under an inner write lock passes */
+        if (__atomic_add_fetch(&e->inside[e->player], 1, __ATOMIC_SEQ_CST) > 1) {
+            __atomic_add_fetch(e->violations, 1, __ATOMIC_SEQ_CST);
+        }
+        pl->hits[0] += 1;
+        __atomic_sub_fetch(&e->inside[e->player], 1, __ATOMIC_SEQ_CST);
+        oofrt_inner_exit(e->players);
+        oofrt_unlock(&e->root, &frame, 1);
+    }
+}
+
+static void inner_lock_tests(void) {
+    VARIABLE(world, true);
+    hl_player players[2] = {{{0, 0}}, {{0, 0}}};
+    uint32_t inside[2] = {0, 0}, violations = 0;
+    oofrt_task *tasks[4];
+    for (int i = 0; i < 4; i++) {
+        inner_env *e = oofrt_env_alloc(sizeof *e);
+        *e = (inner_env){world, players, i % 2, i < 2, inside, &violations};
+        tasks[i] = oofrt_task_new(inner_writer, e, NULL);
+        oofrt_task_start(tasks[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+        oofrt_task_join(tasks[i]);
+        oofrt_task_free(tasks[i]);
+    }
+    assert(violations == 0 && players[0].hits[0] == 4000 && players[1].hits[0] == 4000);
+    assert(*oofrt_views_of(world) == (int64_t)OOFRT_SMU_UNLOCKED);
+
+    /* frames share the lock with frames, never with readers */
+    oofrt_lock_mode frame = OOFRT_LOCK_FRAME, read = OOFRT_LOCK_READ;
+    oofrt_lock(&world, &frame, 1, NULL, &site);
+    oofrt_lock(&world, &frame, 1, NULL, &site);
+    assert(oofrt_thread_views(*oofrt_views_of(world)) == (OOFRT_SMU | OOFRT_SMU_FRAME | 2));
+    /* a write without an inner write lock fails, a read passes */
+    assert(oofrt_access_conflict(*oofrt_views_of(world), true) != NULL);
+    assert(oofrt_access_conflict(*oofrt_views_of(world), false) == NULL);
+    oofrt_unlock(&world, &frame, 1);
+    oofrt_unlock(&world, &frame, 1);
+    oofrt_lock(&world, &read, 1, NULL, &site);
+    assert(oofrt_thread_views(*oofrt_views_of(world)) == (OOFRT_SMU | 1));
+    oofrt_unlock(&world, &read, 1);
+    assert(*oofrt_views_of(world) == (int64_t)OOFRT_SMU_UNLOCKED);
+
+    /* one thread nests inside what it holds; the release ends only the innermost block */
+    long cell[2] = {0, 0};
+    oofrt_inner_enter();
+    void *whole = cell, *first = &cell[0];
+    size_t whole_size = sizeof cell, first_size = sizeof cell[0];
+    uint32_t d1 = 1, d2 = 2;
+    uint8_t x = OOFRT_INNER_X;
+    oofrt_inner_lock(cell, 1, &whole, &whole_size, &d1, &x, &site);
+    oofrt_inner_enter();
+    oofrt_inner_lock(cell, 1, &first, &first_size, &d2, &x, &site);
+    oofrt_inner_exit(cell);
+    oofrt_inner_exit(cell);
+}
+
 /* cancellation (D183): acquiring a lock is not a cancellation point, a join is */
 typedef struct cancel_env {
     oofrt_header *root;
@@ -177,7 +266,7 @@ typedef struct cancel_env {
 /* waits for the lock (held by `main`) and runs its block, although it is cancelled while it waits */
 static void locked_increment(void *p) {
     cancel_env *e = p;
-    bool exclusive = true;
+    oofrt_lock_mode exclusive = OOFRT_LOCK_WRITE;
     oofrt_lock(&e->root, &exclusive, 1, NULL, &site);
     e->value += 1;
     e->cancelled_in_block = oofrt_cancelled();
@@ -208,7 +297,7 @@ static void join_inner(void *p) {
 static void cancellation_tests(void) {
     VARIABLE(smu, true);
     cancel_env e = {smu, NULL, 0, false};
-    bool exclusive = true;
+    oofrt_lock_mode exclusive = OOFRT_LOCK_WRITE;
     oofrt_lock(&e.root, &exclusive, 1, NULL, &site);
     cancel_env *env = oofrt_env_alloc(sizeof *env);
     *env = e;
@@ -434,7 +523,7 @@ static void concurrency_tests(void) {
     assert(oofrt_access_conflict(*oofrt_views_of(smu), false) != NULL);
     VARIABLE(smu2, true);
     oofrt_header *both[3] = {smu2, smu, smu2};
-    bool modes[3] = {false, true, true};
+    oofrt_lock_mode modes[3] = {OOFRT_LOCK_READ, OOFRT_LOCK_WRITE, OOFRT_LOCK_WRITE};
     oofrt_lock(both, modes, 3, NULL, &site);
     assert(oofrt_access_conflict(*oofrt_views_of(smu), true) == NULL);
     assert(oofrt_access_conflict(*oofrt_views_of(smu2), true) == NULL);
@@ -527,7 +616,7 @@ static void lock_order_tests(void) {
     oofrt_site test = site;
     test.result = &ok;
     oofrt_check_lock_order(0, a, &test); /* nothing held: any lock */
-    oofrt_lock1(a, true, 2, &site);
+    oofrt_lock1(a, OOFRT_LOCK_WRITE, 2, &site);
     oofrt_check_lock_order(3, b, &test);
     oofrt_check_lock_order(OOFRT_LEVEL_UNNAMED, b, &test);
     assert(ok);
@@ -544,13 +633,13 @@ static void lock_order_tests(void) {
     /* several locks: acquired by level first, the greatest key counts */
     VARIABLE(c, true);
     oofrt_header *roots[2] = {b, c};
-    bool modes[2] = {true, true};
+    oofrt_lock_mode modes[2] = {OOFRT_LOCK_WRITE, OOFRT_LOCK_WRITE};
     uint32_t levels[2] = {OOFRT_LEVEL_UNNAMED, 5};
     oofrt_lock(roots, modes, 2, levels, &site);
     oofrt_check_lock_order(6, a, &test);
     assert(!ok);
     oofrt_unlock(roots, modes, 2);
-    oofrt_unlock1(a, true);
+    oofrt_unlock1(a, OOFRT_LOCK_WRITE);
     ok = true;
     oofrt_check_lock_order(0, a, &test);
     oofrt_check_no_locks(&test);
@@ -721,6 +810,7 @@ int main(void) {
     handover_tests();
 #endif
     fair_lock_tests();
+    inner_lock_tests();
     cancellation_tests();
     work_list_tests();
     lock_order_tests();

@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 use super::{FnCx, PlaceC};
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
-    InstrId, Local, Operand, Origin, Place, Projection, Rvalue, Spawn, Statement, StatementKind, TaskThread,
+    InnerMode, InnerTarget, InstrId, Local, LockMode, Operand, Origin, Place, Projection, Rvalue, Spawn, Statement,
+    StatementKind, TaskThread,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
@@ -85,7 +86,7 @@ impl Cx<'_> {
     /// nothing (it is only counted as a held lock if a deadlock check of the program reads the count); a single
     /// lock takes the inlined fast path. The runtime records the key of the last lock acquired (the greatest in the
     /// lock order) for the lock-order checks; erased targets keep their place in it.
-    pub(super) fn lock(&mut self, f: &FnCx, id: InstrId, targets: &[(Place, bool)], site: &str) -> String {
+    pub(super) fn lock(&mut self, f: &FnCx, id: InstrId, targets: &[(Place, LockMode)], site: &str) -> String {
         let erased = f.body.locks.erased.get(&id).cloned().unwrap_or_default();
         let raises = erased.iter().map(|p| {
             let (root, level) = (self.root_of(f, p), self.lock_level(f, p));
@@ -95,9 +96,9 @@ impl Cx<'_> {
         let acquire = match targets {
             [] if f.body.locks.count_erased => format!("oofrt_hold(); /* {site} */"),
             [] => format!("/* lock erased: {site} */"),
-            [(p, exclusive)] => {
+            [(p, mode)] => {
                 let (root, level) = (self.root_of(f, p), self.lock_level(f, p));
-                format!("oofrt_lock1({root}, {exclusive}, {level}, &{site});")
+                format!("oofrt_lock1({root}, {}, {level}, &{site});", lock_mode(*mode))
             }
             _ => {
                 let levels: Vec<String> = targets.iter().map(|(p, _)| self.lock_level(f, p)).collect();
@@ -143,11 +144,11 @@ impl Cx<'_> {
     }
 
     /// The release of the locks of a `lock` block (see [`Self::lock`]).
-    pub(super) fn unlock(&mut self, f: &FnCx, targets: &[(Place, bool)]) -> String {
+    pub(super) fn unlock(&mut self, f: &FnCx, targets: &[(Place, LockMode)]) -> String {
         match targets {
             [] if f.body.locks.count_erased => "oofrt_unhold();".to_string(),
             [] => String::new(),
-            [(p, exclusive)] => format!("oofrt_unlock1({}, {exclusive});", self.root_of(f, p)),
+            [(p, mode)] => format!("oofrt_unlock1({}, {});", self.root_of(f, p), lock_mode(*mode)),
             _ => format!("oofrt_unlock({});", self.lock_args(f, targets)),
         }
     }
@@ -224,10 +225,68 @@ impl Cx<'_> {
 
     /// The arguments of `oofrt_lock` / `oofrt_unlock` for the targets of a `lock` block on shared-mutable storage:
     /// the root headers, the modes and their number.
-    pub(super) fn lock_args(&mut self, f: &FnCx, targets: &[(Place, bool)]) -> String {
+    pub(super) fn lock_args(&mut self, f: &FnCx, targets: &[(Place, LockMode)]) -> String {
         let roots: Vec<String> = targets.iter().map(|(p, _)| self.root_of(f, p)).collect();
-        let modes: Vec<String> = targets.iter().map(|(_, m)| m.to_string()).collect();
-        format!("(oofrt_header *[]){{{}}}, (bool[]){{{}}}, {}", roots.join(", "), modes.join(", "), targets.len())
+        let modes: Vec<&str> = targets.iter().map(|(_, m)| lock_mode(*m)).collect();
+        let (roots, modes) = (roots.join(", "), modes.join(", "));
+        format!("(oofrt_header *[]){{{roots}}}, (oofrt_lock_mode[]){{{modes}}}, {}", targets.len())
+    }
+
+    /// The intention mark of an inner lock (D142) on the place `place` inside the root `root`.
+    pub(super) fn inner_mark(&mut self, f: &FnCx, root: &Place, place: &Place, depth: u32, write: bool) -> String {
+        let root = self.place(f, root).expr;
+        let (addr, size) = self.inner_range(f, place);
+        format!("oofrt_inner_mark(&({root}), {addr}, {size}, {depth}u, {write});")
+    }
+
+    /// The acquisition of the inner locks (D142) of a `lock` block inside the root `root`.
+    pub(super) fn inner_lock(&mut self, f: &FnCx, root: &Place, targets: &[InnerTarget], site: &str) -> String {
+        let root = self.place(f, root).expr;
+        let (mut addrs, mut sizes, mut depths, mut modes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for t in targets {
+            let (addr, size) = self.inner_range(f, &t.place);
+            addrs.push(addr);
+            sizes.push(size);
+            depths.push(format!("{}u", t.depth));
+            modes.push(match t.mode {
+                InnerMode::Read => "OOFRT_INNER_S",
+                InnerMode::Write => "OOFRT_INNER_X",
+                InnerMode::Intention(false) => "OOFRT_INNER_IS",
+                InnerMode::Intention(true) => "OOFRT_INNER_IX",
+            });
+        }
+        format!(
+            "oofrt_inner_lock(&({root}), {}, (void *const[]){{{}}}, (size_t[]){{{}}}, (uint32_t[]){{{}}}, \
+             (uint8_t[]){{{}}}, &{site});",
+            targets.len(),
+            addrs.join(", "),
+            sizes.join(", "),
+            depths.join(", "),
+            modes.join(", ")
+        )
+    }
+
+    /// The release of the inner locks (D142) of a `lock` block inside the root `root`.
+    pub(super) fn inner_unlock(&mut self, f: &FnCx, root: &Place) -> String {
+        format!("oofrt_inner_exit(&({}));", self.place(f, root).expr)
+    }
+
+    /// The address and size of the place `p` in the side table of its root: a place without bytes has none.
+    fn inner_range(&mut self, f: &FnCx, p: &Place) -> (String, String) {
+        let pc = self.place(f, p);
+        match self.place_ty(&pc) {
+            Some(t) if !self.is_zst(t) => (format!("(void *)&({})", pc.expr), format!("sizeof({})", pc.expr)),
+            _ => ("NULL".to_string(), "0".to_string()),
+        }
+    }
+}
+
+/// The runtime's name of a lock mode.
+fn lock_mode(mode: LockMode) -> &'static str {
+    match mode {
+        LockMode::Read => "OOFRT_LOCK_READ",
+        LockMode::Write => "OOFRT_LOCK_WRITE",
+        LockMode::Frame => "OOFRT_LOCK_FRAME",
     }
 }
 

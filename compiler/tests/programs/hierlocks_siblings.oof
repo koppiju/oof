@@ -1,0 +1,40 @@
+//@ run
+// D142: neighbouring elements are locked together in one block; a block whose two targets turn out to be the same
+// element panics.
+//@ panic: a `lock` block locks overlapping places inside `sync` storage
+use std.io
+
+struct Stats(u64 hits, u64 misses)
+struct World([Stats] v, u64 epoch)
+
+u0 shift(&mut sync World w) {
+    lock *w as r {
+        lock r.v as vs {
+            for i in 1..vs.len {
+                lock vs[i - 1] as mut a, vs[i] as mut b {
+                    a.hits += 1
+                    b.misses += 1
+                }
+            }
+        }
+        lock r.epoch as mut e { e += 1 }
+    }
+}
+
+u0 both(&mut sync World w, usize i, usize j) {
+    lock *w as r {
+        lock r.v[i] as mut a, r.v[j] as mut b {
+            a.hits += 1
+            b.hits += 1
+        }
+    }
+}
+
+u8 main() {
+    sync World world = World([Stats(0, 0), Stats(0, 0), Stats(0, 0)], 0)
+    shift(&mut world)
+    lock world as w { io::println(f"{w.v[0].hits} {w.v[1].hits} {w.v[1].misses} {w.v[2].misses} {w.epoch}") }
+    both(&mut world, 0, 1)
+    both(&mut world, 1, 1)
+    0
+}

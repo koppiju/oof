@@ -182,11 +182,11 @@ impl Subsumption<'_> {
             StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
             StatementKind::DestroyGroup { places, .. } => self.destruction(s, places, st),
             StatementKind::Rt(op) => {
-                if matches!(op.kind, RtOpKind::EnterView { .. } | RtOpKind::AcquireLocks { .. }) {
+                if matches!(op.kind, RtOpKind::EnterView { .. } | RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. }) {
                     s.clear();
                 }
             }
-            StatementKind::ReleaseLocks { .. } => s.clear(),
+            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => s.clear(),
             StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
         }
     }

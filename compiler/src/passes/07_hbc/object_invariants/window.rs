@@ -896,7 +896,7 @@ impl<'r> Exec<'_, 'r> {
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::Nop => Ok(()),
-            StatementKind::ReleaseLocks { .. } => Err(Stop::GiveUp("a lock")),
+            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => Err(Stop::GiveUp("a lock")),
         }
     }
 

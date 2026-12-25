@@ -43,7 +43,7 @@ use super::super::sorted_defs;
 use super::super::summaries::destroyed_places;
 use super::super::types::TypeRel;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Place, RtOpKind, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, LockMode, Place, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 
@@ -53,8 +53,8 @@ pub(crate) struct LockSite {
     pub id: InstrId,
     /// the position of the acquisition in the body of `id.item`: block and statement
     pub at: (usize, usize),
-    /// the locked places, exclusively where `true`
-    pub targets: Vec<(Place, bool)>,
+    /// the locked places with their modes
+    pub targets: Vec<(Place, LockMode)>,
     /// the positions of the releases of the block (one per exit of its scope)
     pub releases: Vec<(usize, usize)>,
 }

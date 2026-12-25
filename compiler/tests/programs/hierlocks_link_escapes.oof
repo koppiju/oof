@@ -1,0 +1,19 @@
+//@ compile-fail: is used here, after the lock is released
+// D142: a link taken through the binding of an inner lock must not outlive the inner block, even while the frame
+// lock around it is still held: another task may lock the place as soon as the inner block ends.
+struct Stats(u64 hits, u64 misses)
+struct World([Stats] v)
+pub u64 f(&mut sync World w) {
+    mut u64 total = 0
+    lock *w as r {
+        mut &u64 keep = &total
+        lock r.v[0] as mut s {
+            s.hits += 1
+            keep = &s.hits
+        }
+        lock r.v[1] as mut t { t.hits += 1 }
+        total = *keep
+    }
+    total
+}
+u8 main() { 0 }
