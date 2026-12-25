@@ -264,3 +264,106 @@ fn links_moved_between_tables_are_found() {
     let p = proven(&table(raw, "t.poke(&mut u, i)"));
     assert!(!p.iter().any(|c| c == OWNED_IN), "{p:#?}");
 }
+
+/// A cache with a recency list over the entries of an owning index (`[[*mut Entry]]`): `get` moves an entry to the
+/// front, `evict` unlinks the oldest one, finds it again by its key and destroys it by a swap-remove.
+const LRU: &str = r#"use std.io
+
+struct Entry(i64 key, ?&mut Entry newer, ?&mut Entry older)
+
+struct Cache([[*mut Entry]] buckets, ?&mut Entry newest, ?&mut Entry oldest)
+
+impl Cache {
+    Cache create() {
+        mut b := new [[*mut Entry]]
+        for _ in 0..4 { b.push(new [*mut Entry]) }
+        Cache(b, none, none)
+    }
+
+    usize .bucket_of(i64 key) { (key % this.buckets.len as i64) as usize }
+
+    ?&mut Entry mut.find(i64 key) {
+        b := this.bucket_of(key)
+        for i in 0..this.buckets[b].len {
+            if this.buckets[b][i].key == key { return some(&mut *this.buckets[b][i]) }
+        }
+        none
+    }
+
+    u0 mut.unlink(&mut Entry e) {
+        if some(o) = e.older { o.newer = e.newer } else { this.oldest = e.newer }
+        if some(n) = e.newer { n.older = e.older } else { this.newest = e.older }
+        e.newer = none
+        e.older = none
+    }
+
+    u0 mut.link_front(&mut Entry e) {
+        e.older = this.newest
+        e.newer = none
+        if some(n) = this.newest { n.newer = some(e) } else { this.oldest = some(e) }
+        this.newest = some(e)
+    }
+
+    u0 mut.evict() {
+        mut i64 key = 0
+        {
+            &mut Entry e = this.oldest?!
+            key = e.key
+            this.unlink(e)
+        }
+        b := this.bucket_of(key)
+        mut i := 0usize
+        while this.buckets[b][i].key != key { i += 1 }
+        last := this.buckets[b].pop()?!
+        if i < this.buckets[b].len {
+            this.buckets[b][i] = last
+        }
+    }
+
+    u0 mut.put(i64 key) {
+        if some(e) = this.find(key) {
+            this.unlink(e)
+            this.link_front(e)
+            return
+        }
+        entry := new Entry(key, none, none)
+        this.link_front(&mut *entry)
+        b := this.bucket_of(key)
+        this.buckets[b].push(entry)
+    }
+    ?i64 mut.get(i64 key) {
+        if some(e) = this.find(key) {
+            this.unlink(e)
+            this.link_front(e)
+            return some(e.key)
+        }
+        none
+    }
+}
+
+u8 main() {
+    mut c := Cache::create()
+    for k in 0..20 {
+        c.put(k % 7)
+        if c.get(k % 5) == none { c.evict() }
+    }
+    io::println("done")
+    0
+}
+"#;
+
+/// The recency links of the cache point into the buckets of their own holder, through moves to the front, puts
+/// and evictions.
+#[test]
+fn an_lru_cache_keeps_its_links_in_its_buckets() {
+    run(LRU);
+    let p = last_proven();
+    for inv in [
+        "the target of Cache.newest is an element of Cache.buckets of its holder",
+        "the target of Cache.oldest is an element of Cache.buckets of its holder",
+        "the target of Entry.newer of an element of Cache.buckets is an element of the same Cache.buckets",
+        "the target of Entry.older of an element of Cache.buckets is an element of the same Cache.buckets",
+    ] {
+        assert!(p.iter().any(|c| c == inv), "{inv}: {p:#?}");
+    }
+}

@@ -583,6 +583,11 @@ impl<'r> Exec<'_, 'r> {
         }
     }
 
+    /// A case split on a yes-or-no question of the statement, replayed like [`Self::pick`].
+    pub(super) fn choose(&mut self) -> Res<bool> {
+        Ok(self.pick(vec![0], None, true)?.is_some())
+    }
+
     /// One of the `named` objects, an object not named so far (`fresh`: its struct and kind), or none (if `none`):
     /// the next choice of the statement's scratch list, or a case split that adds it.
     pub(super) fn pick(&mut self, named: Vec<Sym>, fresh: Option<(TyId, Kind)>, none: bool) -> Res<Option<Sym>> {

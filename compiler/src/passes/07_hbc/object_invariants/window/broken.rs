@@ -45,12 +45,21 @@ impl Window<'_> {
                 // a holder field that owns: the one object that held `p` in it owned `p`; nothing did if a variable
                 // held `p`, and the owner the state knows is named
                 let owning = self.owner(holder.strukt, holder.field);
+                // with `OwnedIn`, a link of the holder field to `p` is that of the object whose index held `p` at the
+                // start: if that one is named and its link is known, the loop above has judged it
+                let known_link = |x: Sym| matches!(st.val(x, holder.field), Some(V::None | V::Ptr(_)));
+                let index_named = |p: Sym| {
+                    self.owned_in(holder).into_iter().any(|index| {
+                        live(holder.strukt).any(|x| known_link(x) && self.members_at_start(st, x, index).contains(&p))
+                    })
+                };
                 let free = |p: Sym| {
                     st.objs[p].kind == Kind::New
                         || some_at_start(p, g)
                         || (unique && st.holds_at_start(holder, p))
                         || (owned && holder_named(p))
                         || (owning && (st.objs[p].rooted || st.parent(&owner, p, When::Start).is_some()))
+                        || index_named(p)
                 };
                 live(target.strukt)
                     .any(|p| filled(p) && !free(p))
@@ -253,7 +262,7 @@ impl Window<'_> {
                     (_, Some(V::None)) => true,
                     (_, Some(V::Ptr(p))) => self.in_own_index(st, x, index, p),
                     // (an unread link of the start still points into the index if nothing left it)
-                    (false, _) => self.kept_all(st, x, index),
+                    (false, _) => self.kept_target(st, x, link, index),
                     (true, _) => false,
                 };
                 live(link.strukt).any(|x| !ok(x)).then_some("the link may point to an object that is no element of its holder's index")
