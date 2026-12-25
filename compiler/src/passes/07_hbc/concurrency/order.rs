@@ -40,6 +40,9 @@ use crate::utils::items::{def_module, item_path};
 /// What the analyses know about the key of the storage a `lock` target names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum LockKey {
+    /// the serial executor a task runs on (`ts.spawn { .. }`, D232): held for the whole task like a lock, before
+    /// every lock in the lock order, so that the task must not wait (D45)
+    Executor,
     /// a shared-mutable global named directly: its level
     Global(DefId),
     /// storage that is no global (an `smu` local, an object behind a `*smu` owner): after every global, by address
@@ -65,6 +68,7 @@ pub(crate) enum Order {
 pub(crate) fn compare(order: &LockOrder, held: LockKey, next: LockKey) -> Order {
     let level = |g: &DefId| order.levels.get(g).copied().unwrap_or(0);
     match (held, next) {
+        (LockKey::Executor, _) => Order::Before,
         (LockKey::Global(a), LockKey::Global(b)) if level(&a) < level(&b) => Order::Before,
         (LockKey::Global(_), LockKey::Global(_)) | (LockKey::Unnamed, LockKey::Global(_)) => Order::After,
         (LockKey::Global(_), LockKey::Unnamed) => Order::Before,
@@ -123,6 +127,16 @@ impl Held {
         self.0.iter().filter(|(_, (min, _))| *min > 0).map(|(k, _)| *k)
     }
 
+    /// What a task of a serial executor holds at its start: the executor (D232).
+    pub(super) fn serial_task() -> Held {
+        Held(BTreeMap::from([(LockKey::Executor, (1, 1))]))
+    }
+
+    /// Whether the serial executor is held on every path: the point is in a task of a serial executor.
+    pub(super) fn in_serial_task(&self) -> bool {
+        self.definitely().any(|k| k == LockKey::Executor)
+    }
+
     fn acquire(&mut self, keys: &BTreeSet<LockKey>) {
         for k in keys {
             let (min, max) = self.0.entry(*k).or_default();
@@ -172,7 +186,7 @@ pub(super) enum Event {
 }
 
 /// The lock events of a body with the locks it may hold there.
-pub(super) fn events(rel: &TypeRel, body: &Body, order: &LockOrder) -> Vec<(Held, Location, Event)> {
+pub(super) fn events(rel: &TypeRel, body: &Body, order: &LockOrder, entry: Held) -> Vec<(Held, Location, Event)> {
     let step = |s: &mut Held, st: &StatementKind| match st {
         StatementKind::Rt(op) if let RtOpKind::AcquireLocks { targets } = &op.kind => {
             let places: Vec<Place> = targets.iter().map(|(p, _)| p.clone()).collect();
@@ -192,7 +206,7 @@ pub(super) fn events(rel: &TypeRel, body: &Body, order: &LockOrder) -> Vec<(Held
         same_on_all_edges(body, b, Some(s))
     };
     let mut out = Vec::new();
-    for (b, s) in forward(body, Held::default(), &|acc, new| acc.join(new), &transfer).into_iter().enumerate() {
+    for (b, s) in forward(body, entry, &|acc, new| acc.join(new), &transfer).into_iter().enumerate() {
         let Some(mut s) = s else { continue };
         let bb = &body.blocks[b];
         for (k, st) in bb.statements.iter().enumerate() {
@@ -263,7 +277,7 @@ pub(crate) fn infer(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
     let locks = waits::locks(rel, bodies, &Default::default(), &order);
     let mut nestings: BTreeMap<(DefId, DefId), Nesting> = BTreeMap::new();
     for d in sorted_defs(bodies) {
-        for (s, at, e) in events(rel, &bodies[&d], &order) {
+        for (s, at, e) in events(rel, &bodies[&d], &order, Held::default()) {
             let (inner, span, via): (Vec<LockKey>, Span, Option<DefId>) = match e {
                 Event::Lock { keys, span, .. } => (keys.into_iter().collect(), span, None),
                 Event::Call { callee: Some(g), span } => {
@@ -385,6 +399,7 @@ impl Explain<'_, '_> {
             LockKey::Global(g) => format!("`{}`", item_path(self.program, g)),
             LockKey::Unnamed => "shared-mutable storage that is not a global".to_string(),
             LockKey::Linked => "shared-mutable storage reached through a link".to_string(),
+            LockKey::Executor => "the serial executor of the task".to_string(),
         }
     }
 

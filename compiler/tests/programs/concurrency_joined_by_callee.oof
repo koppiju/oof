@@ -3,6 +3,7 @@
 // context has finished when the call returns, so `p` is used again afterwards. `finish` joins its parameter on
 // one path and passes it on to itself on the other; `stop` cancels it.
 use std.io
+use std.thread
 
 struct Point(u32 x, u32 y)
 
@@ -16,10 +17,10 @@ u0 stop(Future[u0] p) {
 
 u8 main() {
     mut p := Point(23, 56)
-    future := context { p.x += 1 }
+    future := thread::spawn { p.x += 1 }
     finish(future, 3)
     p.x += 1
-    stop(context { p.y += 1 })
+    stop(thread::spawn { p.y += 1 })
     io::println(f"{p.x} {p.y}")
     0
 }

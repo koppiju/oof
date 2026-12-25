@@ -9,6 +9,7 @@
 //   optimized/label: sanitizer: <work>/r-optimized-label.c.d/oofrt.c:418:5: runtime error: null pointer passed as argument 1, which is declared to never be null
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
+use std.thread
 smu u1 fz_f1 = false
 u0 fz_signal(&smu u1 f) { lock *f as mut s { s = true } }
 u0 fz_wait(&smu u1 f) {
@@ -21,7 +22,7 @@ u8 main() {
     mut [&S1] x40 = new [&S1]
     mut [&S1] x41 = replace(&mut x40, new [&S1])
     mut i32 x42 = cs
-    p43 := context {
+    p43 := thread::spawn {
         r44 := {
             mut [&S1] x45 = replace(&mut x41, new [&S1])
             i32 v47 = ((x42) % 1000 * (1) % 1000) % 1000

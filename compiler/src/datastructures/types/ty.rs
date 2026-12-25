@@ -128,7 +128,7 @@ pub enum TyKind {
     /// others are copy types
     Raw { mutable: bool, own: bool, target: TyId },
     Fn(FnTy),
-    /// `Future[T]`: the result of a `context { .. }` block (see `docs/language-reference/src/concurrency.md`); a move type
+    /// `Future[T]`: the result of a `thread::spawn { .. }` block (see `docs/language-reference/src/concurrency.md`); a move type
     Future(TyId),
     /// `smu T`: shared-mutable storage holding a `T` (`docs/language-reference/src/concurrency.md#shared-mutable-variables`). Only
     /// the target of a link or owner has this type (`&smu T`, `*smu T`): such a place is a storage root of its own

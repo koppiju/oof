@@ -1,0 +1,7 @@
+//@ compile-fail: `context` blocks are replaced by `thread::spawn { .. }`
+// D232: a `context` block is an error with the fix `thread::spawn { .. }` (and `use std.thread`).
+u8 main() {
+    f := context { 1 }
+    discard f->join()
+    0
+}

@@ -3,14 +3,15 @@
 // Nested contexts (D149): the inner context uses `q`, a local of the outer one, by link and is joined there; the
 // outer one uses `p` and is joined by `main`. Both joins are visible, so no view or link is checked at run time.
 use std.io
+use std.thread
 
 struct Point(u32 x, u32 y)
 
 u8 main() {
     mut p := Point(23, 56)
-    outer := context {
+    outer := thread::spawn {
         mut q := Point(1, 2)
-        inner := context { q.x += 1 }
+        inner := thread::spawn { q.x += 1 }
         inner->join()
         q.x += 1
         p.x += q.x

@@ -2,11 +2,12 @@
 // The future leaves the function that starts the context: the context may run at any time.
 //@ report-all: a context whose future leaves its function may run at any time
 use std.io
+use std.thread
 
 smu [i64] xs = new [i64]
 
 Future[u0] start() {
-    context { for i in 0..100 { lock xs as mut x { x.push(i as i64) } } }
+    thread::spawn { for i in 0..100 { lock xs as mut x { x.push(i as i64) } } }
 }
 
 u8 main() {

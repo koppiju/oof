@@ -97,12 +97,13 @@ fn a_new_error_panics_without_a_trace() {
 fn each_thread_has_its_own_trace() {
     let src = out_dir().join("context_rethrow.oof");
     let program = "\
+use std.thread
 @copy enum E( A )
 u32 f() !E { oof::A }
 u8 main() {
     mut E caught = E::A
     u32 _v = f() catch e { caught = e; 0 }
-    future := context { oof caught!! }
+    future := thread::spawn { oof caught!! }
     future->join()
     0
 }

@@ -10,6 +10,7 @@
 //   optimized/label: exit Some(0) (0 lines of output)
 // re-check: cargo run -p oof-fuzz --release -- check <this file>
 use std.io
+use std.thread
 smu u1 fz_f2 = false
 smu u1 fz_f3 = false
 smu u1 fz_f5 = false
@@ -29,7 +30,7 @@ struct S0(i32 v, ?&i32 f1, ?&S0 f2)
 struct S1(i32 v, ?*mut S0 f1)
 u8 main() {
     mut i32 cs = 0
-    p20 := context {
+    p20 := thread::spawn {
         r21 := {
             *mut S0 v24 = new S0(cs, none, none)
             v24
@@ -39,7 +40,7 @@ u8 main() {
     }
     fz_wait(&fz_f2)
     mut *mut S0 x25 = Future::join(p20)
-    p26 := context {
+    p26 := thread::spawn {
         fz_wait(&fz_f3)
         r27 := {
             mut *mut S0 x31 = replace(&mut x25, new S0(1, some(&cs), none))
@@ -50,10 +51,10 @@ u8 main() {
     }
     fz_signal(&fz_f3)
     cs = (cs * 1 + Future::join(p26)) % 100003
-    p50 := context {
+    p50 := thread::spawn {
         fz_wait(&fz_f5)
         r51 := {
-            p52 := context {
+            p52 := thread::spawn {
                 r53 := {
                     *mut S0 v54 = new S0(1, none, none)
                     v54

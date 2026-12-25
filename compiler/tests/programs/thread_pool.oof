@@ -1,0 +1,41 @@
+//@ run
+// D232: a pool runs its tasks on a fixed number of threads. A task may spawn tasks on its own pool and join them:
+// a join of a task that has not started claims it and runs it at once (D183 leapfrogging), so even a pool of one
+// thread whose only thread waits makes progress.
+use std.io
+use std.thread
+
+i64 sum_to(i64 n) {
+    mut s := 0i64
+    for i in 0..n { s += i }
+    s
+}
+
+u8 main() {
+    tp := thread::pool(3)
+    mut futures := new [Future[i64]]
+    for k in 0..8 {
+        n := (k + 1) as i64 * 1000
+        futures.push(tp.spawn sum_to(n))
+    }
+    mut total := 0i64
+    for f in futures { total += f->join() }
+    io::println(f"total {total}")
+
+    one := thread::pool(1)
+    outer := one.spawn {
+        inner := one.spawn { sum_to(10) }
+        inner->join() + 1
+    }
+    io::println(f"nested {outer->join()}")
+
+    // a task of the pool cancelled before or while it runs still runs to its end
+    f := tp.spawn {
+        mut rounds := 0i64
+        while !thread::cancelled() && rounds < 1_000_000_000 { rounds += 1 }
+        0
+    }
+    f->cancel()
+    io::println("cancelled")
+    0
+}

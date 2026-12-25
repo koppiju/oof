@@ -59,6 +59,10 @@ impl Gen {
         if thread_local_runs > 0 {
             out.push(super::thread_locals::THREAD_LOCAL_IMPORT.to_string());
         }
+        // the hand-over flags belong to spawned blocks; thread-local scenarios spawn threads of their own
+        if self.flags > 0 || thread_locals.iter().any(|l| l.contains("thread::spawn")) {
+            out.push(super::concurrency::THREAD_IMPORT.to_string());
+        }
         out.push("@copy enum Err( BAD, WORSE )".to_string());
         out.extend(super::indexing::INDEX_HELPERS.iter().map(|s| s.to_string()));
         out.extend(super::conditions::CONDITION_HELPERS.iter().map(|s| s.to_string()));

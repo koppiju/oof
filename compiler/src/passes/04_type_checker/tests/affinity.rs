@@ -15,7 +15,7 @@ fn linear_types_get_a_provided_explicit_destructor() {
     let (t, own) = ok_own("@linear struct H(i32 fd)\nimpl H { u0 drop(Self self) {} }\nu8 main() { H::drop(H(1)); 0 }");
     assert!(t.structs.iter().filter(|(d, _)| own.contains(d)).filter_map(|(_, s)| s.destructor).all(|d| !d.provided));
     // generic linear types: no implicit bound on their type parameters
-    ok("@linear struct Box[T](T v)\nu8 main() { Box::drop(Box(context { 1 })); 0 }");
+    ok("@linear struct Box[T](T v)\nu8 main() { Box::drop(Box(thread::spawn { 1 })); 0 }");
 }
 
 /// The provided destructor destroys the fields implicitly in the declaring module, so they must be affine there.
@@ -117,14 +117,14 @@ fn affine_type_parameters_are_bounded_by_affine() {
     ok("struct Box[T](T v)\nimpl Box[T] { T get(Self b) { b.v } }\nT open[T](Box[T] b) { b.v }\n\
         u8 main() { b := Box(new 1); c := Box(Box(2)); 0 }");
     err(
-        "struct Box[T](T v)\nu8 main() { b := Box(context { 1 }); 0 }",
+        "struct Box[T](T v)\nu8 main() { b := Box(thread::spawn { 1 }); 0 }",
         "the trait bound `Future[i32]: Affine` is not satisfied [the type arguments of the affine type `Box` must be \
          affine",
     );
     err("@linear struct L(i32 v)\nstruct Box[T](T v)\nu8 main() { b := Box(L(1)); 0 }", "the trait bound `L: Affine`");
     // with a written destructor, there is no implicit bound
     ok("struct Box[T](?T v)\nimpl Box[T] { @implicit pub u0 drop(Self self) {} }\n\
-        u8 main() { b := Box(some(context { 1 })); 0 }");
+        u8 main() { b := Box(some(thread::spawn { 1 })); 0 }");
 }
 
 /// `Affine` holds for copy types and types declared without `@linear` (with a provided or `@implicit pub` destructor); it is never
@@ -138,7 +138,7 @@ fn the_affine_marker() {
         "@linear struct L(i32 v)\nimpl L { @implicit u0 drop(Self self) {} }\nu0 f[T: Affine](T x) {}\nu8 main() { f(L(1)); 0 }",
         "the trait bound `L: Affine` is not satisfied",
     );
-    err("u0 f[T: Affine](T x) {}\nu8 main() { f(context { 1 }); 0 }", "the trait bound `Future[i32]: Affine`");
+    err("u0 f[T: Affine](T x) {}\nu8 main() { f(thread::spawn { 1 }); 0 }", "the trait bound `Future[i32]: Affine`");
     err("@linear struct L(i32 v)\nimpl Affine for L {}\nu8 main() { 0 }", "`Affine` cannot be implemented explicitly");
 }
 

@@ -22,7 +22,7 @@ use lsp_types::{
 use crate::datastructures::ir::ast::{self, ItemKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Symbol, SymbolKind};
-use crate::passes::lexer::{FPart, Keyword, Punct, TokenKind, lex};
+use crate::passes::lexer::{FPart, Keyword, Punct, TokenKind, is_spawn_keyword, lex};
 use crate::passes::type_checker::is_primitive_type;
 
 use super::FileView;
@@ -289,7 +289,7 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
     })
 }
 
-/// The keywords, the contextual `own` of `#own T` and the attributes (`@name`, `@!name`) among the tokens of the file,
+/// The keywords, the contextual `own` of `#own T` and `spawn` (D232), and the attributes (`@name`, `@!name`) among the tokens of the file,
 /// also in the holes of f-strings. The tokens are those of the source text `src`.
 fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token], src: &str) -> Vec<Token> {
     let mut out = Vec::new();
@@ -306,6 +306,9 @@ fn keyword_and_attribute_tokens(tokens: &[crate::passes::lexer::Token], src: &st
                 if name == "own" && i > 0 && tokens[i - 1].kind == TokenKind::Punct(Punct::Hash) =>
             {
                 out.push(Token { span: t.loc, ty: TokenType::ModifierKeyword, modifiers: 0 });
+            }
+            TokenKind::Ident(_) if is_spawn_keyword(tokens, i) => {
+                out.push(Token { span: t.loc, ty: TokenType::Keyword, modifiers: 0 });
             }
             TokenKind::Keyword(k) => {
                 if let Some(ty) = keyword_token_type(*k) {

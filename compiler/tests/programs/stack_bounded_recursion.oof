@@ -3,6 +3,7 @@
 // A recursion with a proven depth needs no stack check: `n` is smaller in every recursive call and at most 1000
 // (book: hbc/stack.md). The stack of the program is then proven, and the contexts run on stacks sized by the bound.
 use std.io
+use std.thread
 
 u64 triangle(u32 n: n <= 1000) {
     if n == 0 { 0 } else { n as u64 + triangle(n - 1) }
@@ -13,8 +14,8 @@ u64 halves(u8 n) {
 }
 
 u8 main() {
-    a := context { triangle(1000) }
-    b := context { halves(20) }
+    a := thread::spawn { triangle(1000) }
+    b := thread::spawn { halves(20) }
     io::println(f"{triangle(10)} {a->join()} {b->join()}")
     0
 }

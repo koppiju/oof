@@ -1,15 +1,16 @@
 //@ run
-// Cooperative cancellation: the context checks `context::cancelled()` and stops; `Future::cancel` waits for it and
+// Cooperative cancellation: the context checks `thread::cancelled()` and stops; `Future::cancel` waits for it and
 // discards its value. The shared-mutable flag tells the main thread that the context is running.
 use std.io
+use std.thread
 
 smu u1 started = false
 
 u8 main() {
-    p := context {
+    p := thread::spawn {
         mut i64 rounds = 0
         lock started as mut s { s = true }
-        while !context::cancelled() {
+        while !thread::cancelled() {
             rounds += 1
         }
         rounds
@@ -20,7 +21,7 @@ u8 main() {
     }
     Future::cancel(p)
     io::println("cancelled")
-    q := context { context::cancelled() }
+    q := thread::spawn { thread::cancelled() }
     io::println(f"not cancelled: {!Future::join(q)}")
     0
 }

@@ -1,7 +1,8 @@
 //@ compile-fail: waits for a context to end (`Future::join`)
+use std.thread
 @nowait
 i64 compute() {
-    p := context { 41 }
+    p := thread::spawn { 41 }
     p->join() + 1
 }
 

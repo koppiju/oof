@@ -3,13 +3,14 @@
 // `inner` observes the cancellation and stops, and the join still waits for it. A cancelled context that locks
 // shared-mutable storage takes the lock and runs its block.
 use std.io
+use std.thread
 
 smu i64 stopped = 0
 
 u8 main() {
-    outer := context {
-        inner := context {
-            while !context::cancelled() { }
+    outer := thread::spawn {
+        inner := thread::spawn {
+            while !thread::cancelled() { }
             lock stopped as mut s { s += 1 }
             1
         }

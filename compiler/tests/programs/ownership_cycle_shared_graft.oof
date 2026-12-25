@@ -5,6 +5,7 @@
 // that `x`'s own object owns. Putting `x` back would make X -> S4 -> S2 -> X a cycle, so the put-back is not
 // proven and its check fails, in every lowering.
 use std.io
+use std.thread
 
 struct Inner(?*Node a)
 struct Hold(?*smu Inner held)
@@ -17,7 +18,7 @@ u8 main() {
     &smu Hold l4 = &*s4
     *smu Inner s2 = new Inner(some(new Node(1, s4)))
     &smu Inner l = &*s2
-    p := context {
+    p := thread::spawn {
         mut u1 go = false
         while !go { lock gof as g { go = g } }
         lock *l4 as mut h { h.held = some(s2) }

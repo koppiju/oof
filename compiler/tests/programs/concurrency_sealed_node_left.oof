@@ -3,6 +3,7 @@
 // A node leaves the list while the tail still links to it: a function that returns an owning value does not keep
 // its receiver sealed, so the isolation check stays and fails.
 use std.io
+use std.thread
 
 struct Node(
     i32 value,
@@ -48,7 +49,7 @@ u8 main() {
     mut l := List::empty()
     l.push_back(1)
     _n := l.take_head()
-    p := context {
+    p := thread::spawn {
         list := l
         list.sum_backwards()
     }

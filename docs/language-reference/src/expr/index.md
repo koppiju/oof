@@ -37,7 +37,7 @@ The individual forms are described in the following sections:
 [pattern matching](match.md), [calls and methods](calls.md) and [lambdas](lambdas.md).
 `oof::E` (throwing an error), postfix `!` and `catch` are described in [Error handling](../errors.md), `lock`
 blocks in [Links and views](../hbc/links-views.md#held-views) and [Concurrency](../concurrency.md#lock-blocks),
-`context` blocks in [Concurrency](../concurrency.md#context-blocks).
+spawning (`thread::spawn`) in [Concurrency](../concurrency.md#spawning-threads).
 
 A path expression of a single name denotes a local variable if one of that name is visible; otherwise an item in
 scope or a variant of the enum expected at that place, written without its enum (*since 0.0.6*, see

@@ -28,7 +28,7 @@ use super::sites::{Location, held_lock_sites};
 use super::super::call_summaries::{self, Summary, Wording};
 use super::waits;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
-use crate::datastructures::ir::mir::{Body, InstrId, Place};
+use crate::datastructures::ir::mir::{Body, Callee, InstrId, Place, TaskThread, TerminatorKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Program;
@@ -50,7 +50,10 @@ pub(super) fn classify(
     diags: &mut Vec<Diag>,
 ) {
     let order = &inferred.order;
-    let events: Events = sorted_defs(bodies).into_iter().map(|d| (d, events(rel, &bodies[&d], order))).collect();
+    let serial = serial_tasks(bodies);
+    let entry = |d: &DefId| if serial.contains(d) { Held::serial_task() } else { Held::default() };
+    let events: Events =
+        sorted_defs(bodies).into_iter().map(|d| (d, events(rel, &bodies[&d], order, entry(&d)))).collect();
     let checker = Checker {
         entry: entry_locks(rel, bodies, &events),
         joins: waits::joins(rel, bodies, by_facts),
@@ -76,6 +79,15 @@ pub(super) fn classify(
             }
         }
     }
+}
+
+/// The functions lifted from blocks spawned on a serial executor (`ts.spawn { .. }`, D232).
+fn serial_tasks(bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
+    let spawns = bodies.values().flat_map(|b| &b.blocks).filter_map(|bb| match &bb.terminator.kind {
+        TerminatorKind::Call { callee: Callee::Spawn(s), .. } if s.thread == TaskThread::Serial => Some(s.func),
+        _ => None,
+    });
+    spawns.collect()
 }
 
 /// The locks the callers of every function may hold when they call it (see the module documentation).
@@ -140,7 +152,9 @@ impl Checker<'_, '_> {
 
     fn called_under_lock(&self, d: DefId) -> Reason {
         let name = item_path(self.explain.program, d);
-        Reason::new(ReasonKind::Parameter, format!("`{name}` may be called while a lock is held"))
+        let only_serial = self.entry.get(&d).is_some_and(|e| e.iter().all(|k| *k == LockKey::Executor));
+        let when = if only_serial { "by a task of a serial executor" } else { "while a lock is held" };
+        Reason::new(ReasonKind::Parameter, format!("`{name}` may be called {when}"))
     }
 
     /// The verdict of the deadlock check of a join (`test`: of the test `unlocked`), and its error.
@@ -153,6 +167,14 @@ impl Checker<'_, '_> {
     ) -> (Verdict, Option<Diag>) {
         let possibly = s.possibly().next().is_some();
         let definitely = s.definitely().next().is_some();
+        if s.in_serial_task() && !test && !self.infeasible.contains(&id) {
+            let msg = "deadlock: a task of a serial executor waits for another task".to_string();
+            let diag = Diag::error(self.module(d), span, msg.clone())
+                .local_label(span, "waiting here")
+                .note(SERIAL_NOTE)
+                .hint("join the future in the code that spawned this task, or spawn the task with `thread::spawn`");
+            return (Verdict::Refuted(msg), Some(diag));
+        }
         if definitely && !test && !self.infeasible.contains(&id) {
             let msg = "deadlock: waiting for a context while holding a lock on shared-mutable storage".to_string();
             let body = &self.explain.bodies[&d];
@@ -264,6 +286,18 @@ impl Checker<'_, '_> {
         let held: Vec<LockKey> = s.definitely().collect();
         let first = *held.first()?;
         let callee = item_path(self.explain.program, g);
+        if first == LockKey::Executor && self.joins.contains_key(&g) {
+            let msg = format!("deadlock: `{callee}` may wait for another task, but a task of a serial executor calls it");
+            let diag = Diag::error(self.module(d), span, msg).local_label(span, format!("`{callee}` is called here"));
+            let here = |_, _, f: &str| format!("`{f}` joins or cancels a task here");
+            let w = Wording { here: &here, which: "may join a task" };
+            let diag = call_summaries::explain(self.explain.program, &self.joins, (g, &()), &w, diag);
+            return Some(diag.note(SERIAL_NOTE).hint(
+                "join the future in the code that spawned this task, or spawn the task with `thread::spawn`",
+            ));
+        }
+        let held: Vec<LockKey> = held.into_iter().filter(|k| *k != LockKey::Executor).collect();
+        let first = *held.first()?;
         if self.joins.contains_key(&g) {
             let msg = format!(
                 "deadlock: `{callee}` may wait for a context (join or cancel), but it is called while a lock on \
@@ -302,6 +336,10 @@ impl Checker<'_, '_> {
         ))
     }
 }
+
+/// Why a task of a serial executor must not wait.
+const SERIAL_NOTE: &str = "a serial executor runs its tasks one after another on one thread: a task that waits for \
+     another task could wait for one queued behind it on the same executor, which never starts (D45, D232)";
 
 /// How to avoid acquiring a lock with the key `next` while one with the key `held` is held.
 fn order_hint(held: LockKey, next: LockKey) -> &'static str {

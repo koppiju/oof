@@ -1,12 +1,13 @@
 //@ compile-fail: a context cannot use a copy of the link `l`
 // A link copied into a context could reach storage of the enclosing code that no view protects.
+use std.thread
 @copy
 struct Box(i32 v)
 
 u8 main() {
     b := Box(1)
     &Box l = &b
-    p := context { l.v }
+    p := thread::spawn { l.v }
     i32 r = Future::join(p)
     0
 }

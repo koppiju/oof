@@ -4,5 +4,7 @@ pub mod format_spec;
 pub mod items;
 pub mod suggest;
 pub mod timing;
+#[cfg(test)]
+pub(crate) mod test_sources;
 pub mod union_find;
 pub mod user_cache;

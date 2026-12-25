@@ -4,13 +4,14 @@
 // the context runs (it could read a leaf's link and write through it). With `--hbc=full` the read panics instead.
 // Twin of `concurrency_shared_view_owned_objects.oof`.
 use std.io
+use std.thread
 
 struct Leaf(i32 v, ?&mut i32 target)
 struct Tree(i32 v, [*mut Leaf] leaves)
 
 u8 main() {
     Tree t = Tree(1, new [*mut Leaf])
-    p := context { t.v + 1 }
+    p := thread::spawn { t.v + 1 }
     i32 outside = t.v * 10
     io::println(f"{outside} {Future::join(p)}")
     0

@@ -236,7 +236,8 @@ fn sx(e: &Expr) -> String {
                 .join(", "),
             block_sx(body)
         ),
-        ExprKind::Context(body) => format!("(context {})", block_sx(body)),
+        ExprKind::Spawn { executor: None, body, .. } => format!("(spawn {})", block_sx(body)),
+        ExprKind::Spawn { executor: Some(e), body, .. } => format!("(spawn-on {} {})", sx(e), block_sx(body)),
         ExprKind::Return(e) => format!("(return {})", opt_sx(e)),
         ExprKind::Break { value } => format!("(break {})", opt_sx(value)),
         ExprKind::Continue => "(continue)".to_string(),
@@ -919,12 +920,46 @@ fn pattern_errors() {
     assert_eq!(arms.len(), 1);
 }
 
+/// D232: `spawn` is a contextual keyword after `thread::` and `.`; the call form evaluates every part but literals,
+/// paths and links to named places into hidden locals before the spawn.
+#[test]
+fn spawn_forms() {
+    assert_eq!(e("tp.spawn { 1 }"), "(spawn-on tp {tail 1})");
+    assert_eq!(e("thread::spawn f(x, &a.b, 1, a[..])"), "(spawn {tail (call f x (& (. a b)) 1 (idx a (.. _ _)))})");
+    assert_eq!(
+        e("thread::spawn f(g(x))"),
+        "{(local None := spawn#0 (call g x)); tail (spawn {tail (call f spawn#0)})}"
+    );
+    assert_eq!(e("ts.spawn make().run(y)"), "{(local None := spawn#0 (call make)); tail (spawn-on ts {tail (mcall spawn#0 run y)})}");
+    // elsewhere `spawn` is a name
+    assert_eq!(e("cmd.spawn()"), "(mcall cmd spawn)");
+    assert_eq!(e("process::spawn(a)"), "(call process::spawn a)");
+    assert_eq!(e("spawn + 1"), "(+ spawn 1)");
+    assert_eq!(expr_errors("thread::spawn x + 1")[0].0, "`spawn` must be followed by a block or a call");
+}
+
+/// D232: a bare `spawn` and a `context` block are errors with the fix `thread::spawn`, read as that.
+#[test]
+fn bare_spawn_and_context_blocks_are_replaced() {
+    let src = "u8 main() { f := spawn { 1 }\n f->join() }";
+    let errors = parse_module(src).1;
+    assert_eq!(errors[0].msg, "`spawn` needs to say what it starts: write `thread::spawn`");
+    assert_eq!(errors[0].fixes[0].apply(src), "u8 main() { f := thread::spawn { 1 }\n f->join() }");
+    let src = "u8 main() { f := context { 1 }\n f->join() }";
+    let errors = parse_module(src).1;
+    assert_eq!(errors[0].msg, "`context` blocks are replaced by `thread::spawn { .. }`");
+    assert_eq!(errors[0].fixes[0].apply(src), "use std.thread\nu8 main() { f := thread::spawn { 1 }\n f->join() }");
+    let src = "use std.thread\nu8 main() { f := context { 1 }\n f->join() }";
+    let errors = parse_module(src).1;
+    assert_eq!(errors[0].fixes[0].apply(src), "use std.thread\nu8 main() { f := thread::spawn { 1 }\n f->join() }");
+}
+
 #[test]
 fn lock_context_and_unsafe_blocks() {
     assert_eq!(e("lock buffer as mut v { v.len = 0; }"), "(lock buffer as mut v {(= (. v len) 0)})");
     assert_eq!(e("lock list.head as r { }"), "(lock (. list head) as r {})");
     assert_eq!(e("lock a as x, *b as mut y { }"), "(lock a as x, (deref b) as mut y {})");
-    assert_eq!(e("context { f() }"), "(context {tail (call f)})");
+    assert_eq!(e("thread::spawn { f() }"), "(spawn {tail (call f)})");
     assert!(!expr_errors("lock a { }").is_empty());
     assert_eq!(e("unsafe { *p }"), "(unsafe {tail (deref p)})");
 }
@@ -1164,7 +1199,7 @@ fn block_tails_and_block_like_statements() {
     assert_eq!(body("while c {} for i in xs {} 3"), "{(while c {}) nosemi; (for i xs {}) nosemi; tail 3}");
     assert_eq!(body("unsafe { f(); } g();"), "{(unsafe {(call f)}) nosemi; (call g)}");
     assert_eq!(body("lock b as v {} x"), "{(lock b as v {}) nosemi; tail x}");
-    assert_eq!(body("context { } x"), "{(context {}) nosemi; tail x}");
+    assert_eq!(body("thread::spawn { }\nx"), "{(spawn {}) nosemi; tail x}");
     assert_eq!(body(""), "{}");
     assert_eq!(body("u32 a = { u32 t = f(); t * t };"), "{(local None u32 a {(local None u32 t (call f)); tail (* t t)})}");
 }

@@ -174,7 +174,7 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     let header = "Advice: runtime check B0001 in `at`: index into `values`, and the compiler cannot prove that the \
                   index is smaller than the length\n";
     assert!(stdout.starts_with(header), "{stdout}");
-    assert!(stdout.contains("tests/programs/static_mode.oof:18:33 ]"), "{stdout}");
+    assert!(stdout.contains("tests/programs/static_mode.oof:19:33 ]"), "{stdout}");
     assert!(stdout.contains("╰────── bounds check"), "{stdout}");
     assert!(stdout.contains("How to remove it: add the precondition `i < values.len` to the parameter `i` of `at`"), "{stdout}");
     assert!(stdout.contains("Help: add the precondition `i < values.len`"), "{stdout}");
@@ -183,7 +183,7 @@ fn check_report_shows_the_sites_of_the_remaining_checks() {
     assert!(stdout.ends_with(summary), "{stdout}");
 
     let (_, stdout, _) = check_with(file, &["--report", "--diagnostics=plain"]);
-    assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:18:33\n"), "{stdout}");
+    assert!(stdout.contains("  B0001  check           bounds          static_mode.oof:19:33\n"), "{stdout}");
 }
 
 /// D141: the locks and views of `lock` blocks are written by the program, so the report lists them only with

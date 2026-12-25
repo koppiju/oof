@@ -3,6 +3,7 @@
 // moving `x` into it (`Tok::next(t)`); values of copy types are copied. Calls chain, and futures are joined with
 // `p->join()`. Explicit destructors are called the same way: `t->drop()`.
 use std.io
+use std.thread
 
 @linear
 struct Tok(u32 n)
@@ -35,7 +36,7 @@ u8 main() {
     io::println(f"redeemed {t->next()->next()->redeem(10)}")
     p := P(4)
     io::println(f"twice {p->twice()} (p.x = {p.x} still)")
-    w := context { 40 }
+    w := thread::spawn { 40 }
     io::println(f"joined {w->join() + 2}")
     Tok(7)->drop()
     0

@@ -3,12 +3,13 @@
 // D149: a context writes `p.x` and is joined; then the enclosing code writes `p.x` again. The context's view and
 // link end at the join, so nothing is checked or counted at run time.
 use std.io
+use std.thread
 
 struct Point(u32 x, u32 y)
 
 u8 main() {
     mut p := Point(23, 56)
-    future := context { p.x += 1 }
+    future := thread::spawn { p.x += 1 }
     future->join()
     p.x += 1
     io::println(f"{p.x} {p.y}")

@@ -2,13 +2,14 @@
 // A shared view allows reads only: a write by the enclosing code while a context reads the value is rejected.
 // Twin of `concurrency_shared_view_owned_objects.oof`.
 use std.io
+use std.thread
 
 struct Leaf(i32 v)
 struct Tree(i32 v, [*mut Leaf] leaves)
 
 u8 main() {
     mut t := Tree(1, new [*mut Leaf])
-    p := context { t.v + 1 }
+    p := thread::spawn { t.v + 1 }
     t.v = 10
     io::println(f"{t.v} {Future::join(p)}")
     0

@@ -177,7 +177,7 @@ fn forwarding_needs_a_superset_clause() {
         "cannot forward errors of `MathErr`: this function has no error clause",
     );
     err(
-        &with_sets("u32 f() !MathErr { p := context { div(1, 2)! }\n Future::join(p) }\nu8 main() { 0 }"),
+        &with_sets("u32 f() !MathErr { p := thread::spawn { div(1, 2)! }\n Future::join(p) }\nu8 main() { 0 }"),
         "cannot forward errors of `MathErr` out of a `context` block",
     );
 }

@@ -178,8 +178,8 @@ struct Duo[A, B](A first, B second)
 Pair[u8, u1] p = Pair(1, true)        // ok
 Pair[u8, *i32] q = Pair(1, new 2)       // error: the trait bound `*i32: Copy` is not satisfied
 Couple[u8, *i32] c = Couple(1, new 2)   // ok: an owner is affine
-Couple[u8, Future[i32]] d = Couple(1, context { 2 })   // error: the trait bound `Future[i32]: Affine` is not satisfied
-Duo[u8, Future[i32]] e = Duo(1, context { 3 })         // ok: no implicit bound (but `e` must be consumed)
+Couple[u8, Future[i32]] d = Couple(1, thread::spawn { 2 })   // error: the trait bound `Future[i32]: Affine` is not satisfied
+Duo[u8, Future[i32]] e = Duo(1, thread::spawn { 3 })         // ok: no implicit bound (but `e` must be consumed)
 ```
 
 So that generic code over such types need not repeat the bound, it is *implied* for the type parameters that appear

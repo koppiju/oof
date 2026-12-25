@@ -270,7 +270,7 @@ mod tests {
     fn constructs_are_generated() {
         let sample: String = (0..200).map(|seed| generate(seed, Limits::default())).collect();
         for construct in [
-            ":= context {",
+            ":= thread::spawn {",
             "fz_wait(&fz_f",
             "fz_signal(&fz_f",
             "= replace(&mut ",

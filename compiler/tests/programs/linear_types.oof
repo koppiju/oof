@@ -3,6 +3,7 @@
 // field-wise destructor, so every value is consumed on every path — by `T::drop(x)`, by another consuming function,
 // by moving it away, or by moving its fields out.
 use std.io
+use std.thread
 
 struct Buf(i32 size)
 impl Buf { @implicit pub u0 drop(Self self) { io::println(f"buf {self.size} freed") } }
@@ -35,7 +36,7 @@ u8 main() {
     m := Mode::Write(buf)
     Mode::drop(m)
     Mode::drop(Mode::Read)
-    work, id := Job(context { 42 }, 9)
+    work, id := Job(thread::spawn { 42 }, 9)
     io::println(f"job {id} returned {Future::join(work)}")
     io::println("done")
     0

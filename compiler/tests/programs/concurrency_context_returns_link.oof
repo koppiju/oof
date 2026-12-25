@@ -4,6 +4,7 @@
 // the join and outlives `p`. The lifetime check at the end of the inner block catches it at run time; the optimized
 // analysis rejects the program (`concurrency_context_returns_link_refuted.oof`).
 use std.io
+use std.thread
 
 struct Point(u32 x, u32 y)
 
@@ -12,7 +13,7 @@ u8 main() {
     mut &Point keep = &other
     {
         p := Point(23, 56)
-        pr := context { &p }
+        pr := thread::spawn { &p }
         keep = pr->join()
     }
     io::println(f"{keep.x}")

@@ -13,40 +13,64 @@ the [instrumentation report](hbc/report.md).
 
 The design rests on three constructs:
 
-- **context blocks** run code concurrently and are always joined before the variables they use go away;
+- **spawned tasks** (`thread::spawn { .. }`, `executor.spawn { .. }`) run code concurrently and are always joined
+  before the variables they use go away;
 - **shared-mutable variables** (`smu`) are the only storage that several threads may write;
 - **lock blocks** give a block of code shared or exclusive access to a place.
 
-## Context blocks
+## Spawning threads
 
 ```text
-context_block = "context" block ;
+spawn_expr = "thread" "::" "spawn" spawn_body          (* a thread of its own *)
+           | expr "." "spawn" spawn_body                (* a task of the executor `expr` *)
+           ;
+spawn_body = block | call ;
 ```
 
-A context block starts the evaluation of its block concurrently with the code that follows it and evaluates to a
-`Future[T]`, where `T` is the type of the block.
+*Preview, planned for 0.1.0 (D232); it replaces the `context` blocks of earlier versions.* `thread::spawn`
+starts the evaluation of its block concurrently with the code that follows it, on a thread of its own, and evaluates
+to a `Future[T]`, where `T` is the type of the block. The code that runs this way is called a *task* (the compiler's
+messages and the report still say *context* in places). `thread` is the module `std.thread`, which must be imported.
 
 ```oof
-Future[i64] sum = context {
+use std.thread
+
+Future[i64] sum = thread::spawn {
     mut total := 0i64
     for x in left { total += x }
     total
 }
-i64 right_sum = sum_of(&right)                  // runs concurrently with the context
-i64 all = sum->join() + right_sum              // waits for the context and takes its result
+i64 right_sum = sum_of(&right)                  // runs concurrently with the task
+i64 all = sum->join() + right_sum              // waits for the task and takes its result
 ```
 
-`Future[T]` is a *linear* type of the standard library, so a future cannot be destroyed
-implicitly (see [Object lifecycle](ownership/lifecycle.md#destructors)). It must be consumed on every path by one of
+`spawn` is a *contextual* keyword: it is one after `thread::` or `.` when a block or a call follows on the same line;
+elsewhere it is an ordinary name (`cmd.spawn()` calls a method, `process::spawn(..)` a function). A bare `spawn { .. }`
+is an error with the fix `thread::spawn`: the bare form is reserved for coroutines (`co::spawn`, planned). A
+`context { .. }` block is an error with the fix to write `thread::spawn { .. }` (and to import `std.thread`).
+
+**The call form** `thread::spawn f(a, b)` runs a call on the new thread. The callee and the arguments are evaluated
+by the spawning code, before the task starts: `thread::spawn parse(read(path))` reads the file first. A part that is
+a literal, a variable, a link to a named place (`&x`, `&mut a.b`) or a slice of one (`v[..]`, `v[1..n]`) is used
+inside the task as written, which means the same, since the task holds its view on the place from its start on.
+The value of a call of a fallible function is a stored result: `thread::spawn parse(text[..])` is a
+`Future[Result[i64, ParseErr]]`, handled after the join (`f->join()!`, `f->join() catch { .. }`). The same holds for a
+block whose last expression is such a call.
+
+### Futures
+
+`Future[T]` is a *linear* type, so a future cannot be destroyed implicitly (see
+[Object lifecycle](ownership/lifecycle.md#destructors)). It must be consumed on every path by one of
 
 ```oof
-pub T  Future::join(Future[T] p)      // waits for the context and returns its value
-pub u0 Future::cancel(Future[T] p)    // requests cancellation, waits for the context to stop, discards the value
+pub T  Future::join(Future[T] f)      // waits for the task and returns its value
+pub u0 Future::cancel(Future[T] f)    // requests cancellation, waits for the task to stop, discards the value
 ```
 
-usually called with the [move-call operator](expr/calls.md#move-calls) (*since 0.0.6*): `p->join()` is
-`Future::join(p)`, `p->cancel()` is `Future::cancel(p)`. Methods never consume their receiver, so `p.join()` is an
-error with the fix to write `p->join()`.
+usually called with the [move-call operator](expr/calls.md#move-calls): `f->join()` is `Future::join(f)`, `f->cancel()`
+is `Future::cancel(f)`. Methods never consume their receiver, so `f.join()` is an error with the fix to write
+`f->join()`. Before D232 the type was called `Promise[T]`; `Promise` is reserved for coroutines and an error with the
+fix `Future`.
 
 Forgetting to join or cancel a future is a compile error. Futures can be collected in a growable array; an array of
 futures may be destroyed only where the compiler proves it empty — as it does after a consuming `for` loop or when
@@ -57,58 +81,87 @@ the futures are popped until `pop` returns `none`
 mut workers := new [Future[i64]]
 for i in 0..8 {
     k := i as i64
-    workers.push(context { work(k) })
+    workers.push(thread::spawn work(k))
 }
 mut total := 0i64
 for w in workers { total += w->join() }        // consumes `workers`: every future is joined
 ```
 
-Cancellation is cooperative: a cancelled context stops when it checks `context::cancelled()` (a `u1`, `false`
-outside of contexts and in contexts that have not been cancelled); `cancel` returns only after the context has
-finished, and destroys its value. *Preview (D183):* joins are cancellation points, lock acquisitions are not. A
-context that is cancelled while it joins (or cancels) another context passes the cancellation on: in the joined
-context, and in the contexts that one joins, `context::cancelled()` is `true` from then on, and the join still
-waits for it to finish. A cancelled context that waits for a lock takes it and runs its block as usual (blocks are
-short, since nothing may wait inside them).
+### Cancellation
+
+Cancellation is cooperative: a cancelled task stops when it checks `thread::cancelled()` (a `u1`, `false` outside of
+tasks and in tasks that have not been cancelled); `cancel` returns only after the task has finished, and destroys its
+value. *Preview (D183):* joins are cancellation points, lock acquisitions are not. A task that is cancelled while it
+joins (or cancels) another task passes the cancellation on: in the joined task, and in the tasks that one joins,
+`thread::cancelled()` is `true` from then on, and the join still waits for it to finish. A cancelled task that waits
+for a lock takes it and runs its block as usual (blocks are short, since nothing may wait inside them). A task of an
+executor that is cancelled before it starts still runs, and sees `thread::cancelled()` at once.
 
 ```oof
-p := context {
+f := thread::spawn {
     mut i64 rounds = 0
-    while !context::cancelled() { rounds += 1 }
+    while !thread::cancelled() { rounds += 1 }
     rounds
 }
-p->cancel()
+f->cancel()
 ```
 
-Contexts are therefore *structured*: a future whose context uses variables of the enclosing function by link cannot be
-moved out of the scope that owns those variables — it must be joined or cancelled there, so the context never outlives
-what it links to. Instead of joining it itself, the scope may pass the future to a function that joins it
-(*since 0.0.7*): a function *joins* a future parameter if every use of it is `join`, `cancel`, or passing it on to a
-function that joins it (also to itself, recursively); when such a call returns, the context has finished.
+### Structured tasks
+
+Tasks are *structured*: a future whose task uses variables of the enclosing function by link cannot be moved out of
+the scope that owns those variables — it must be joined or cancelled there, so the task never outlives what it links
+to. Instead of joining it itself, the scope may pass the future to a function that joins it (*since 0.0.7*): a
+function *joins* a future parameter if every use of it is `join`, `cancel`, or passing it on to a function that joins
+it (also to itself, recursively); when such a call returns, the task has finished.
 
 ```oof
-u0 finish(Future[u0] p) { p->join() }
+u0 finish(Future[u0] f) { f->join() }
 
 mut point := Point(23, 56)
-future := context { point.x += 1 }
-finish(future)                       // joins the context
-point.x += 1                          // fine: the context has finished
+f := thread::spawn { point.x += 1 }
+finish(f)                             // joins the task
+point.x += 1                          // fine: the task has finished
 ```
 
 Such futures may also be collected in an array literal or pushed onto a growable array declared in the scope, if
 the array is only pushed to and finally consumed by a `for` loop that joins (or cancels) its elements
-(*since 0.0.7*). Since an array of futures must be empty when its scope ends, every context has finished then:
+(*since 0.0.7*). Since an array of futures must be empty when its scope ends, every task has finished then. The same
+holds for a task that copies a link to `smu` storage (`&smu T`): the link may point to a local `smu` variable, so the
+future must be joined or cancelled in the scope of the link variable; while the task runs, the copied link is counted
+like any other stored link. A future whose task only uses copies of values without links, moved (isolated) values and
+`smu` globals may be moved and returned freely.
+
+### Executors
+
+*Preview, planned for 0.1.0 (D232).* An executor runs tasks on threads it owns; `executor.spawn { .. }` (or
+`executor.spawn f(x)`) gives the task to it instead of starting a thread. `std.thread` has two, both values of
+ordinary types that may be stored in immutable globals and used by link inside tasks:
+
+- `thread::serial()` gives a `Serial`: one thread that runs the tasks given to it one after another, in the order
+  they were spawned — for work that must not run at the same time, or output that must stay in order;
+- `thread::pool(n)` gives a `Pool` of `n` threads that take the tasks from one queue, in the order they were spawned
+  (`thread::pool(0)` panics).
 
 ```oof
-mut workers := new [Future[u0]]
-workers.push(context { a.x += 1 })
-workers.push(context { b.x += 1 })
-for w in workers { w->join() }        // every context has finished after the loop
-a.x += 1
-``` The same holds for a context that copies a link to `smu` storage (`&smu T`): the link may point to
-a local `smu` variable, so the future must be joined or cancelled in the scope of the link variable; while the context
-runs, the copied link is counted like any other stored link. A future whose context only uses copies of values
-without links, moved (isolated) values and `smu` globals may be moved and returned freely.
+tp := thread::pool(4)
+mut parts := new [Future[i64]]
+for k in 0..16 { parts.push(tp.spawn sum_chunk(&data, k)) }
+mut total := 0i64
+for p in parts { total += p->join() }
+```
+
+Dropping an executor (implicitly, at the end of its scope) never blocks: its threads finish the queued tasks and end.
+Every task of an executor starts with fresh thread-local globals (`@tls`), as a task on a thread of its own does.
+
+*Joins make progress (D183, leapfrogging).* A join of a pool task that has not started yet does not wait for a free
+thread of the pool: the joiner claims the task, which then starts at once on a thread of its own. A joiner only ever
+helps with the task it waits for, never with other queued tasks (helping with arbitrary tasks can deadlock). So tasks
+may spawn and join tasks of the same pool, even of a pool of one thread, without starving it.
+
+*A task of a serial executor must not wait (D45).* It holds its executor like a lock: a task it waited for might be
+queued behind it on the same executor, and would never start. A `join` or `cancel` in such a task is a compile error,
+and so is a call of a function that may wait; where a function that waits is reached otherwise (through a function
+pointer), the deadlock check `D` before the wait panics. Spawning from a serial task is fine.
 
 ### What a context may use
 
@@ -136,7 +189,7 @@ code may not read it until the future is joined.
 
 ```oof
 mut acc := Acc(5)
-p := context {
+p := thread::spawn {
     &Acc a = &acc                 // links to `acc`: a shared view on it
     a.total * 2
 }
@@ -155,7 +208,7 @@ calls a method on it). Such a context does not depend on the scope of the variab
 
 ```oof
 Future[u0] worker(u8 id) {
-    context { io::println(f"worker {id}") }    // `id` is copied into the context
+    thread::spawn { io::println(f"worker {id}") }    // `id` is copied into the context
 }
 ```
 
@@ -163,7 +216,7 @@ Writing a copied variable inside the context is an error, since the enclosing co
 
 ```oof
 mut count := 0
-p := context { count += 1 }    // error: `count` is a copy captured by the context: writes inside the context
+p := thread::spawn { count += 1 }    // error: `count` is a copy captured by the context: writes inside the context
                                // would not be seen outside
 ```
 
@@ -206,7 +259,7 @@ its links points outside.
 ```oof
 mut l := List::empty()                 // a doubly linked list: `prev` links point into the list itself
 for i in 1..=100 { l.push_back(i) }
-p := context {
+p := thread::spawn {
     mut list := l                      // moved: isolated, the internal links are fine
     list.push_back(1000)
     list.sum_backwards()
@@ -474,7 +527,7 @@ smu i64 total = 0
 
 u8 main() {
     for i in 0..1000 { lock total as mut t { t += i as i64 } }   // no context yet: no lock
-    w := context {
+    w := thread::spawn {
         for i in 0..1000 { lock total as mut t { t += 1 } }      // `main` waits in the join: no lock
     }
     w->join()
@@ -543,7 +596,7 @@ The v1 implementation (compiler and runtime `oofrt`):
 
   ```oof
   mut p := Point(23, 56)
-  future := context { p.x += 1 }
+  future := thread::spawn { p.x += 1 }
   future->join()
   p.x += 1                  // 0 checks: the view and the link of the context ended at the join
   ```
@@ -553,7 +606,7 @@ The v1 implementation (compiler and runtime `oofrt`):
   run time as before.
 - **Shared-mutable storage** is a local variable, a global or a heap object (`*smu T`); `smu` struct fields are not
   supported yet.
-- **Cancellation** is only observed through `context::cancelled()`; a cancelled context does not stop at waits. A
+- **Cancellation** is only observed through `thread::cancelled()`; a cancelled context does not stop at waits. A
   context reads the flag of its own future and of the contexts that join it, one after the other (each of them
   waits in its join, so the chain is alive).
 - **Panics** inside a context abort the whole program.

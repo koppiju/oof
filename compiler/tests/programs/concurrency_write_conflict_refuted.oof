@@ -1,12 +1,13 @@
 //@ compile-fail: `acc` cannot be written here: a running context reads it until its future is joined
 // The enclosing code writes a variable while a context reads it through a link (the context holds a shared view on
 // it).
+use std.thread
 @copy
 struct Acc(i32 total)
 
 u8 main() {
     mut acc := Acc(5)
-    p := context {
+    p := thread::spawn {
         &Acc a = &acc
         a.total * 2
     }

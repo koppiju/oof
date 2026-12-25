@@ -1,15 +1,16 @@
 //@ compile-fail: the future `p` may outlive `inner`, which its context uses by link
 // Structured contexts: a context that links to `inner` (explicitly: a copy value used without `&` would be copied
 // into the context) must be joined while `inner` lives.
+use std.thread
 @copy
 struct Box(i32 v)
 
 u8 main() {
-    mut Future[i32] p = context { 0 }
+    mut Future[i32] p = thread::spawn { 0 }
     i32 first = Future::join(p)
     {
         inner := Box(5)
-        p = context {
+        p = thread::spawn {
             &Box b = &inner
             b.v
         }

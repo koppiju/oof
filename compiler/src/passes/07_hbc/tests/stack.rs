@@ -165,7 +165,7 @@ fn an_unresolved_function_pointer_may_reach_every_function_whose_address_is_take
 fn contexts_are_entry_points_not_calls() {
     let o = run(
         "u64 work(u64 n) { n * 2 }\n\
-         u8 main() { p := context { work(4) }\n p->join() as u8 }",
+         u8 main() { p := thread::spawn { work(4) }\n p->join() as u8 }",
     );
     assert_eq!(o.hbc.stack.contexts.len(), 1);
     assert!(checks(&o).is_empty());

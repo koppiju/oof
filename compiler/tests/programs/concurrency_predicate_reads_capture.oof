@@ -3,6 +3,7 @@
 // link (read), so it is still there after the join and is destroyed by `main`, after the context has printed. (The
 // value of the predicate is not printed: inside the context `n` is linked by the capture itself.)
 use std.io
+use std.thread
 
 struct Node(i32 v)
 
@@ -12,7 +13,7 @@ impl Node {
 
 u8 main() {
     n := Node(7)
-    p := context {
+    p := thread::spawn {
         u1 _asked = unlinked(n)
         io::println("context")
         1

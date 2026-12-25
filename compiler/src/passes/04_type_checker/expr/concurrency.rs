@@ -1,10 +1,16 @@
-//! `lock` and `context` blocks (`docs/language-reference/src/concurrency.md`).
+//! `lock` blocks, spawning (`thread::spawn`, `executor.spawn`) and futures (`docs/language-reference/src/concurrency.md`).
 
 use super::Expect;
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Intrinsic, LocalKind};
+use crate::datastructures::ir::hir::{self, Executor, ExprId, ExprKind, Intrinsic, LocalKind};
+use crate::datastructures::types::def::DefId;
+use crate::passes::resolver::Binding;
+use crate::utils::diag::Fix;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// The module of threads and executors (D232).
+const STD_THREAD: &str = "std.thread";
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::PlaceMut;
 
@@ -110,10 +116,25 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `context { .. }` (`docs/language-reference/src/concurrency.md#context-blocks`): runs the block concurrently and has
-    /// the type `Future[T]` of its value. Loops and the unsafe context of the enclosing code do not extend
-    /// into it.
-    pub(super) fn check_context(&mut self, body: &ast::Block, ex: Expect, span: Span, origin: ast::NodeId) -> ExprId {
+    /// `thread::spawn { .. }` / `executor.spawn { .. }` (D232, `docs/language-reference/src/concurrency.md#spawning-threads`):
+    /// runs the block concurrently (on a new thread, or on one of the executor's) and has the type `Future[T]` of its
+    /// value. Loops and the unsafe context of the enclosing code do not extend into it.
+    pub(super) fn check_spawn(
+        &mut self,
+        executor: Option<&ast::Expr>,
+        keyword: Span,
+        body: &ast::Block,
+        ex: Expect,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let executor = match executor {
+            Some(e) => self.check_executor(e, keyword, origin),
+            None => {
+                self.require_std_thread(Span::new(span.lo, keyword.hi));
+                None
+            }
+        };
         let inner_ex = self.expect_component(ex, |k| match k {
             TyKind::Future(t) => Some(t),
             _ => None,
@@ -121,19 +142,81 @@ impl<'p> Checker<'p> {
         let loops = std::mem::take(&mut self.b.loops);
         let unsafe_depth = std::mem::replace(&mut self.b.unsafe_depth, 0);
         self.b.context_depth += 1;
-        let v = self.check_block(body, inner_ex);
+        let v = self.check_block_with(body, inner_ex, true);
         self.b.context_depth -= 1;
         self.b.loops = loops;
         self.b.unsafe_depth = unsafe_depth;
         let t = self.ety_default(v);
         let t = if t == self.common.never { self.common.unit } else { t };
         let ty = self.types.intern(TyKind::Future(t));
-        self.add_expr(ExprKind::Context(v), ty, span, origin)
+        self.add_expr(ExprKind::Context { body: v, executor }, ty, span, origin)
+    }
+
+    /// Whether the name `thread` of the current module is the module `std.thread`.
+    pub(super) fn names_std_thread(&self) -> bool {
+        matches!(self.program.lookup(self.module, "thread"),
+            Some(Binding::Module(m)) if self.program.module(m).name == STD_THREAD)
+    }
+
+    /// Reports `thread::spawn` (at `span`) in a module that does not import `std.thread`, with the fix.
+    fn require_std_thread(&mut self, span: Span) {
+        if self.names_std_thread() {
+            return;
+        }
+        let d = self
+            .err(span, "cannot find the module `thread`: it is not imported")
+            .local_label(span, "`thread::spawn` starts a thread of the module `std.thread`")
+            .note("`thread::spawn`, `thread::serial()` and `thread::pool(n)` belong to `std.thread`, which a `use` item imports")
+            .fix(Fix::replace("import the module: `use std.thread`", Span::new(0, 0), "use std.thread\n"));
+        self.emit(d);
+    }
+
+    /// The executor `e` of `e.spawn { .. }` (`keyword`: the span of `spawn`): a `std.thread::Serial` or `Pool`, or a
+    /// link to one. Returns the expression reading its runtime handle; `None` after reporting another type.
+    fn check_executor(&mut self, e: &ast::Expr, keyword: Span, origin: ast::NodeId) -> Option<Executor> {
+        let v = self.check_expr(e, Expect::None);
+        let ty = self.ety_default(v);
+        let (place, target) = match self.kind_of(ty) {
+            TyKind::Link { target, .. } => (self.add_expr(ExprKind::Deref(v), target, e.span, origin), target),
+            _ => (v, ty),
+        };
+        let found = match self.kind_of(target) {
+            TyKind::Struct { def, .. } => self.executor_kind(def).map(|serial| (def, serial)),
+            _ => None,
+        };
+        let Some((def, serial)) = found else {
+            if !self.is_error_or_never(ty) {
+                let ts = self.ty_str(ty);
+                let d = self
+                    .err(keyword, format!("`spawn` after `.` needs an executor, found `{ts}`"))
+                    .local_label(e.span, format!("this has type `{ts}`"))
+                    .note("`e.spawn { .. }` runs the block on the threads of the executor `e`: a `thread::serial()` or a `thread::pool(n)`")
+                    .hint("spawn a thread of its own with `thread::spawn { .. }`, or create an executor first");
+                self.emit(d);
+            }
+            return None;
+        };
+        let (field, raw) = self.structs.get(&def).and_then(|s| s.fields.first()).map(|f| (f.def, f.ty))?;
+        let handle = self.add_expr(ExprKind::Field { base: place, field: Some(field), index: 0 }, raw, e.span, origin);
+        Some(Executor { handle, serial })
+    }
+
+    /// Whether the struct `def` is an executor of `std.thread`: `Some(true)` for `Serial`, `Some(false)` for `Pool`.
+    fn executor_kind(&self, def: DefId) -> Option<bool> {
+        let d = self.program.def(def);
+        if self.program.module(d.module).name != STD_THREAD {
+            return None;
+        }
+        match d.name.as_str() {
+            "Serial" => Some(true),
+            "Pool" => Some(false),
+            _ => None,
+        }
     }
 
     /// `Future::join(p)` (waits for the context and yields its value) and `Future::cancel(p)` (requests
     /// cancellation, waits for the context and discards its value): the only ways to consume a future
-    /// (`docs/language-reference/src/concurrency.md#context-blocks`). They are associated functions taking the future by value,
+    /// (`docs/language-reference/src/concurrency.md#futures`). They are associated functions taking the future by value,
     /// since methods never consume their receiver.
     pub(super) fn call_future_fn(
         &mut self,
@@ -170,7 +253,7 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(value.span, msg)
                     .note("`Future::join` and `Future::cancel` take the future of a `context` block")
-                    .hint("pass the value of a `context { .. }` expression");
+                    .hint("pass the value of a `thread::spawn { .. }` expression");
                 self.reject(d, origin)
             }
         }
@@ -191,26 +274,36 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Intrinsic { kind, args: vec![p] }, ty, span, origin)
     }
 
-    /// `context::cancelled()`: whether cancellation of the running context has been requested (cooperative
-    /// cancellation, `docs/language-reference/src/concurrency.md#context-blocks`); always `false` outside of contexts.
-    pub(super) fn call_context_fn(
+    /// `thread::cancelled()`: whether cancellation of the running task has been requested (cooperative
+    /// cancellation, `docs/language-reference/src/concurrency.md#cancellation`); always `false` outside of spawned
+    /// code. `module` is the first segment of the path, `context` for the retired `thread::cancelled()` (reported
+    /// with the fix).
+    pub(super) fn call_cancelled(
         &mut self,
+        module: &ast::Ident,
         name: &ast::Ident,
         args: &[ast::Arg],
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        if module.name == "context" {
+            let d = self
+                .err(module.span, "`thread::cancelled()` is now `thread::cancelled()`")
+                .note("`context` blocks are replaced by `thread::spawn { .. }` (D232)")
+                .fix(Fix::replace("write `thread`", module.span, "thread"));
+            self.emit(d);
+        }
         if name.name != "cancelled" {
             self.error_because(
                 name.span,
                 format!("no function `{}` in `context`", name.name),
-                "`context::cancelled()` tells a context whether it has been cancelled",
-                "call `context::cancelled()`",
+                "`thread::cancelled()` tells a task whether it has been cancelled",
+                "call `thread::cancelled()`",
             );
             return self.reject_call(args, span, origin);
         }
         if !args.is_empty() {
-            self.error_hint(span, "`context::cancelled` takes no arguments", "write `context::cancelled()`");
+            self.error_hint(span, "`thread::cancelled` takes no arguments", "write `thread::cancelled()`");
             return self.reject_call(args, span, origin);
         }
         let ty = self.common.bool;

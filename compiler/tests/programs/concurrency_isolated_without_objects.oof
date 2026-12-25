@@ -4,10 +4,11 @@
 // empty). The check sorted its list of roots, which does not exist then: undefined behavior in C (found by the
 // fuzzer with UndefinedBehaviorSanitizer).
 use std.io
+use std.thread
 struct Node(i32 v)
 u8 main() {
     mut links := new [&Node]
-    p := context {
+    p := thread::spawn {
         mine := replace(&mut links, new [&Node])
         mine.len
     }

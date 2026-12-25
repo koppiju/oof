@@ -2,10 +2,11 @@
 // Tuple patterns in a function whose lambdas and contexts are lifted into functions of their own: the lifting
 // renumbers the patterns of the body, the elements of tuple patterns included (D153).
 use std.io
+use std.thread
 
 u8 main() {
     inc := (i32 a) => a + 1
-    p := context { 5 }
+    p := thread::spawn { 5 }
     match (inc(1), 3) {
         (2, x) => io::println(f"matched {x}"),
         (_, _) => io::println("other"),

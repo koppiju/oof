@@ -2,6 +2,7 @@
 // A copied link to shared-mutable storage is counted while the context runs (`l`), and the structured join
 // guarantees that the context ends before the linked variable.
 use std.io
+use std.thread
 
 i64 add(&smu i64 l, i64 n) {
     lock *l as mut v { v += n; v }
@@ -10,8 +11,8 @@ i64 add(&smu i64 l, i64 n) {
 u8 main() {
     smu i64 c = 0
     &smu i64 l = &c
-    p := context { add(l, 2) }
-    q := context { add(l, 3) }
+    p := thread::spawn { add(l, 2) }
+    q := thread::spawn { add(l, 3) }
     discard Future::join(p)
     discard Future::join(q)
     lock c as v { io::println(f"{v}") }

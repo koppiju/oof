@@ -642,7 +642,21 @@ uint32_t oofrt_thread_id(void) {
     return oofrt_tid;
 }
 
+/* the ids of consumed tasks, for reuse (ids are 28-bit, and a pool may run any number of tasks); an id is free once
+ * the task's future is consumed: its views are released then and it holds no lock */
+static oofrt_mutex oofrt_free_tids_mutex;
+static uint32_t *oofrt_free_tids;
+static size_t oofrt_nfree_tids, oofrt_cap_free_tids;
+
+static void *oofrt_xrealloc(void *p, size_t size);
+
 static uint32_t oofrt_fresh_tid(void) {
+    oofrt_mutex_lock(&oofrt_free_tids_mutex);
+    uint32_t reused = oofrt_nfree_tids ? oofrt_free_tids[--oofrt_nfree_tids] : 0;
+    oofrt_mutex_unlock(&oofrt_free_tids_mutex);
+    if (reused) {
+        return reused;
+    }
     uint32_t id = __atomic_fetch_add(&oofrt_next_tid, 1, __ATOMIC_RELAXED);
     if (id > (uint32_t)OOFRT_SMU_COUNT) {
         oofrt_panic("too many contexts", "<runtime>", 0, 0);
@@ -650,7 +664,23 @@ static uint32_t oofrt_fresh_tid(void) {
     return id;
 }
 
+static void oofrt_release_tid(uint32_t id) {
+    oofrt_mutex_lock(&oofrt_free_tids_mutex);
+    if (oofrt_nfree_tids == oofrt_cap_free_tids) {
+        oofrt_cap_free_tids = oofrt_cap_free_tids ? oofrt_cap_free_tids * 2 : 16;
+        oofrt_free_tids = oofrt_xrealloc(oofrt_free_tids, oofrt_cap_free_tids * sizeof *oofrt_free_tids);
+    }
+    oofrt_free_tids[oofrt_nfree_tids++] = id;
+    oofrt_mutex_unlock(&oofrt_free_tids_mutex);
+}
+
+/* whether the running thread runs a task of a serial executor, which holds the executor like a lock (D232) */
+static OOFPORT_TLS bool oofrt_in_serial_task;
+
 void oofrt_check_no_locks(const oofrt_site *site) {
+    if (oofrt_in_serial_task && oofrt_held_locks == 1) {
+        oofrt_fail(site, "a task of a serial executor waits for another task, which could be queued behind it");
+    }
     if (oofrt_held_locks) {
         oofrt_fail(site, "waiting while holding a lock on shared-mutable storage could deadlock");
     }
@@ -927,11 +957,31 @@ void oofrt_unlock(oofrt_header **roots, const bool *exclusive, size_t n) {
 /* contexts                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 
+/* Task states (`oofrt_task::state`) of a task of an executor, changed under the executor's mutex: queued, taken by a
+ * thread of the executor, or claimed by its joiner (D232, leapfrogging), which takes it out of the queue and runs it
+ * on a thread of its own. */
+enum { OOFRT_TASK_QUEUED, OOFRT_TASK_RUNNING, OOFRT_TASK_CLAIMED };
+
+/* The record of a joiner waiting for a task of an executor, in the joiner's frame. */
+typedef struct oofrt_waiter {
+    uint32_t done;
+} oofrt_waiter;
+
 struct oofrt_task {
     uintptr_t thread;
     uint32_t id;
-    /* set by `oofrt_task_cancel`, read by `context::cancelled()` in the task */
+    /* set by `oofrt_task_cancel`, read by `thread::cancelled()` in the task */
     bool cancelled;
+    /* a task of an executor (`oofrt_task_submit`), of a serial one */
+    bool queued, serial;
+    /* the executor of a task of one; the task holds a reference to it until it is freed */
+    struct oofrt_executor *executor;
+    /* the state of a task of an executor (OOFRT_TASK_*) */
+    uint32_t state;
+    /* a task of an executor: 0 until it finishes, then 1; while its joiner waits, the joiner's `oofrt_waiter` */
+    uintptr_t finished;
+    /* the next task in the queue of the executor */
+    oofrt_task *next;
     /* the context that joins (or cancels) the task, NULL before the join or if `main` joins it. A join is a
      * cancellation point (D183): the task observes the cancellation of its joiner (`oofrt_cancelled`). The joiner
      * waits in the join until the task has finished, so it outlives every read of this field by the task */
@@ -984,10 +1034,19 @@ void oofrt_thread_hooks(void (*start)(void), void (*end)(void)) {
     oofrt_thread_end = end;
 }
 
-static void *oofrt_task_main(void *arg) {
-    oofrt_task *t = arg;
+/* Runs the task on the running thread, as the task: with its id and with thread-local globals of its own, which the
+ * hooks initialize and destroy (the port contract of `@tls` globals: every task starts with fresh ones). A task of a
+ * serial executor holds the executor like a lock (D45). Then marks a task of an executor finished; the task must not
+ * be touched afterwards, its joiner may free it. */
+__attribute__((noinline)) static void oofrt_run_task(oofrt_task *t) {
+    uint32_t tid = oofrt_tid;
+    oofrt_task *current = oofrt_current_task;
     oofrt_tid = t->id;
     oofrt_current_task = t;
+    if (t->serial) {
+        oofrt_in_serial_task = true;
+        oofrt_hold();
+    }
     if (oofrt_thread_start) {
         oofrt_thread_start();
     }
@@ -995,6 +1054,24 @@ static void *oofrt_task_main(void *arg) {
     if (oofrt_thread_end) {
         oofrt_thread_end();
     }
+    if (t->serial) {
+        oofrt_unhold();
+        oofrt_in_serial_task = false;
+    }
+    oofrt_tid = tid;
+    oofrt_current_task = current;
+    if (t->queued) {
+        uintptr_t waiter = __atomic_exchange_n(&t->finished, 1, __ATOMIC_ACQ_REL);
+        if (waiter > 1) {
+            oofrt_waiter *w = (oofrt_waiter *)waiter;
+            __atomic_store_n(&w->done, 1, __ATOMIC_RELEASE);
+            oofport_wake(&w->done, false);
+        }
+    }
+}
+
+static void *oofrt_task_main(void *arg) {
+    oofrt_run_task(arg);
     return NULL;
 }
 
@@ -1002,7 +1079,7 @@ void oofrt_task_stack(oofrt_task *task, const size_t *bytes) {
     task->stack = *bytes;
 }
 
-void oofrt_task_start(oofrt_task *task) {
+static void oofrt_start_thread(oofrt_task *task) {
 #ifndef OOFRT_HEADERS
     __atomic_store_n(&oofrt_concurrent, true, __ATOMIC_RELAXED);
 #endif
@@ -1011,9 +1088,183 @@ void oofrt_task_start(oofrt_task *task) {
     }
 }
 
+void oofrt_task_start(oofrt_task *task) {
+    oofrt_start_thread(task);
+}
+
+/* Executors (D232): `thread::serial()` (one thread) and `thread::pool(n)` (n threads) share one FIFO queue each. The
+ * handle of the program and every thread of the executor hold a reference; releasing the handle closes the queue,
+ * and the threads end once it is empty. */
+typedef struct oofrt_executor {
+    oofrt_mutex mutex;
+    oofrt_task *head, *tail;
+    /* incremented under the mutex by every submission and by closing: the threads wait on it */
+    uint32_t signal;
+    bool closed, serial;
+    uint32_t refs;
+} oofrt_executor;
+
+/* the stack a thread of an executor keeps for itself besides the frames of a task */
+#define OOFRT_WORKER_RESERVE ((size_t)64 * 1024)
+
+static void oofrt_executor_unref(oofrt_executor *ex) {
+    if (__atomic_sub_fetch(&ex->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        oofport_free(ex);
+    }
+}
+
+/* Whether the running thread has the stack the frames of `t` need (unknown sizes fit). */
+static bool oofrt_stack_fits(const oofrt_task *t) {
+    uintptr_t low;
+    size_t size;
+    if (!t->stack || !oofport_stack_extent(&low, &size)) {
+        return true;
+    }
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+    return here > low && here - low > t->stack + OOFRT_WORKER_RESERVE;
+}
+
+/* The next task of the queue, taken (RUNNING); NULL once the queue is closed and empty. */
+static oofrt_task *oofrt_executor_next(oofrt_executor *ex) {
+    oofrt_mutex_lock(&ex->mutex);
+    while (!ex->head && !ex->closed) {
+        uint32_t seen = ex->signal;
+        oofrt_mutex_unlock(&ex->mutex);
+        oofport_wait(&ex->signal, seen, 0);
+        oofrt_mutex_lock(&ex->mutex);
+    }
+    oofrt_task *t = ex->head;
+    if (t) {
+        ex->head = t->next;
+        if (!ex->head) {
+            ex->tail = NULL;
+        }
+        t->state = OOFRT_TASK_RUNNING;
+    }
+    oofrt_mutex_unlock(&ex->mutex);
+    return t;
+}
+
+/* A thread of an executor: takes the tasks from the queue in order (claimed tasks have left it) and runs them. A
+ * task whose stack does not fit runs on a thread of its own, which this one waits for (so a serial executor still
+ * runs one task at a time). */
+static void *oofrt_worker_main(void *arg) {
+    oofrt_executor *ex = arg;
+    oofrt_task *t;
+    while ((t = oofrt_executor_next(ex))) {
+        if (oofrt_stack_fits(t)) {
+            oofrt_run_task(t);
+        } else {
+            oofrt_start_thread(t);
+            if (oofport_thread_join(t->thread) != 0) {
+                oofrt_panic("cannot join the thread of a context", "<runtime>", 0, 0);
+            }
+        }
+    }
+    oofrt_executor_unref(ex);
+    return NULL;
+}
+
+void *oofrt_executor_new(size_t threads, bool serial) {
+    if (threads == 0) {
+        oofrt_panic("a thread pool needs at least one thread: `thread::pool(0)`", "<runtime>", 0, 0);
+    }
+    oofrt_executor *ex = oofrt_xrealloc(NULL, sizeof *ex);
+    *ex = (oofrt_executor){.serial = serial, .refs = (uint32_t)threads + 1};
+    for (size_t i = 0; i < threads; i++) {
+        uintptr_t thread;
+        if (oofport_thread_start(&thread, oofrt_worker_main, ex, 0) != 0 || oofport_thread_detach(thread) != 0) {
+            oofrt_panic("cannot start a thread for an executor", "<runtime>", 0, 0);
+        }
+    }
+    return ex;
+}
+
+void oofrt_executor_release(void *executor) {
+    oofrt_executor *ex = executor;
+    oofrt_mutex_lock(&ex->mutex);
+    ex->closed = true;
+    ex->signal += 1;
+    oofrt_mutex_unlock(&ex->mutex);
+    oofport_wake(&ex->signal, true);
+    oofrt_executor_unref(ex);
+}
+
+void oofrt_task_submit(oofrt_task *task, void *executor) {
+#ifndef OOFRT_HEADERS
+    __atomic_store_n(&oofrt_concurrent, true, __ATOMIC_RELAXED);
+#endif
+    oofrt_executor *ex = executor;
+    task->queued = true;
+    task->serial = ex->serial;
+    task->state = OOFRT_TASK_QUEUED;
+    task->executor = ex;
+    __atomic_add_fetch(&ex->refs, 1, __ATOMIC_RELAXED);
+    oofrt_mutex_lock(&ex->mutex);
+    if (ex->tail) {
+        ex->tail->next = task;
+    } else {
+        ex->head = task;
+    }
+    ex->tail = task;
+    ex->signal += 1;
+    oofrt_mutex_unlock(&ex->mutex);
+    oofport_wake(&ex->signal, false);
+}
+
+/* Takes the task out of its executor's queue if no thread of the executor has taken it yet; whether it did. */
+static bool oofrt_claim(oofrt_task *task) {
+    oofrt_executor *ex = task->executor;
+    oofrt_mutex_lock(&ex->mutex);
+    bool claimed = task->state == OOFRT_TASK_QUEUED;
+    if (claimed) {
+        oofrt_task *prev = NULL;
+        for (oofrt_task *t = ex->head; t != task; t = t->next) {
+            prev = t;
+        }
+        if (prev) {
+            prev->next = task->next;
+        } else {
+            ex->head = task->next;
+        }
+        if (ex->tail == task) {
+            ex->tail = prev;
+        }
+        task->state = OOFRT_TASK_CLAIMED;
+    }
+    oofrt_mutex_unlock(&ex->mutex);
+    return claimed;
+}
+
+/* Waits for a task of an executor. A pool task that has not started is claimed and run at once on a thread of its
+ * own (D183 leapfrogging: a joiner helps only with the task it waits for; it never runs other queued tasks). The
+ * task runs on a new thread rather than the joiner's, which keeps the `@tls` port contract (fresh thread-local
+ * globals per task; the joiner's frames may hold links into its own) and gives the task the stack its proven bound
+ * asks for. A serial task is never run elsewhere: its executor runs it in order. */
+static void oofrt_wait_queued(oofrt_task *task) {
+    if (!task->serial && oofrt_claim(task)) {
+        oofrt_start_thread(task);
+        if (oofport_thread_join(task->thread) != 0) {
+            oofrt_panic("cannot join the thread of a context", "<runtime>", 0, 0);
+        }
+        return;
+    }
+    oofrt_waiter w = {0};
+    uintptr_t none = 0;
+    if (!__atomic_compare_exchange_n(&task->finished, &none, (uintptr_t)&w, false, __ATOMIC_ACQ_REL,
+                                     __ATOMIC_ACQUIRE)) {
+        return; /* finished already */
+    }
+    while (!__atomic_load_n(&w.done, __ATOMIC_ACQUIRE)) {
+        oofport_wait(&w.done, 0, 0);
+    }
+}
+
 void oofrt_task_join(oofrt_task *task) {
     __atomic_store_n(&task->joiner, oofrt_current_task, __ATOMIC_RELEASE);
-    if (oofport_thread_join(task->thread) != 0) {
+    if (task->queued) {
+        oofrt_wait_queued(task);
+    } else if (oofport_thread_join(task->thread) != 0) {
         oofrt_panic("cannot join the thread of a context", "<runtime>", 0, 0);
     }
     for (size_t i = 0; i < task->nviews; i++) {
@@ -1032,6 +1283,10 @@ void *oofrt_task_result(oofrt_task *task) {
 }
 
 void oofrt_task_free(oofrt_task *task) {
+    if (task->executor) {
+        oofrt_executor_unref(task->executor);
+    }
+    oofrt_release_tid(task->id);
     oofport_free(task->views);
     oofport_free(task->env);
     oofport_free(task);

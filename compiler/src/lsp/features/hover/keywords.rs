@@ -113,12 +113,12 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     doc(
         "context",
-        "context { .. }",
-        "Runs the block concurrently with the code after it and evaluates to a linear `Future[T]`, which must be \
-         consumed by `p->join()` (wait and take the value) or `p->cancel()`.",
-        "Future[i64] sum = context { total(&left) }\ni64 all = sum->join() + total(&right)",
-        "language-reference/src/concurrency.md#context-blocks",
-        "preview since 0.0.1",
+        "context",
+        "Reserved: `context { .. }` blocks are replaced by `thread::spawn { .. }` (D232); the word stays a keyword so \
+         that old code gets an error with the fix.",
+        "",
+        "language-reference/src/concurrency.md#spawning-threads",
+        "",
     ),
     doc(
         "continue",
@@ -427,6 +427,17 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "smu i64 counter = 0\nlock counter as mut c { c += 1 }",
         "language-reference/src/concurrency.md#shared-mutable-variables",
         "preview since 0.0.1",
+    ),
+    doc(
+        "spawn",
+        "thread::spawn { .. } | thread::spawn f(x) | executor.spawn { .. }",
+        "Runs the block or call concurrently with the code after it — on a new thread, or on the threads of an \
+         executor (`thread::serial()`, `thread::pool(n)`) — and evaluates to a linear `Future[T]`, which must be \
+         consumed by `f->join()` (wait and take the value) or `f->cancel()`. In the call form the callee and the \
+         arguments are evaluated before the spawn. Elsewhere `spawn` is an ordinary identifier.",
+        "use std.thread\nf := thread::spawn { total(&left) }\ni64 all = f->join() + total(&right)",
+        "language-reference/src/concurrency.md#spawning-threads",
+        "preview since 0.1.0",
     ),
     // sigils of types and pointer operators
     doc(

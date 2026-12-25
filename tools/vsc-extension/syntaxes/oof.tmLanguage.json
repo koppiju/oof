@@ -553,7 +553,11 @@
         },
         {
           "name": "keyword.control.concurrency.oof",
-          "match": "\\b(?:context|lock)\\b"
+          "match": "\\block\\b"
+        },
+        {
+          "name": "keyword.control.concurrency.oof",
+          "match": "(?:(?<=::)|(?<=\\.))spawn\\b(?=[ \\t]*[{A-Za-z_])"
         },
         {
           "name": "keyword.control.import.oof",
@@ -621,7 +625,7 @@
         },
         {
           "name": "invalid.illegal.reserved.oof",
-          "match": "\\b(?:class|static)\\b"
+          "match": "\\b(?:class|static|context)\\b"
         }
       ]
     },

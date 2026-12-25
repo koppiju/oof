@@ -2,14 +2,15 @@
 // A future that is joined on one branch and returned on the other may outlive `p` on the second path: the join
 // is not visible on every path, so the structured-context rule rejects the program (D149 ends the links and
 // views of a context only at joins on every path).
+use std.thread
 struct Point(u32 x, u32 y)
 
 Future[u0] start(u1 wait) {
     mut p := Point(23, 56)
-    future := context { p.x += 1 }
+    future := thread::spawn { p.x += 1 }
     if wait {
         future->join()
-        return context { }
+        return thread::spawn { }
     }
     future
 }

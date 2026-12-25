@@ -1042,6 +1042,22 @@ fn semantic_tokens_tell_types_from_values() {
     client.shutdown();
 }
 
+/// D232: `spawn` is coloured as a keyword where it spawns (after `thread::` and `.`, before a block or a call), and
+/// as a name elsewhere.
+#[test]
+fn semantic_tokens_colour_spawn_where_it_spawns() {
+    let main = uri(&workspace("semantic_tokens_spawn").join("main.oof"));
+    let text = "use std.thread\nu0 spawn() {}\nu8 main() {\n    tp := thread::pool(2)\n    f := thread::spawn { 1 }\n    \
+                g := tp.spawn spawn()\n    discard f->join() + g->join()\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let kinds =
+        |word: &str| tokens.iter().filter(|(t, _, _)| t == word).map(|(_, ty, _)| ty.clone()).collect::<Vec<_>>();
+    assert_eq!(kinds("spawn"), vec!["function", "keyword", "keyword", "function"], "{tokens:?}");
+    client.shutdown();
+}
+
 #[test]
 fn semantic_tokens_colour_as_own_and_unsafe_and_f_string_holes() {
     let main = uri(&workspace("semantic_tokens_0_0_7").join("main.oof"));
@@ -1445,7 +1461,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     // `fs` once: the module `std.fs`, which also stands for the directory of its submodule `std.fs.path`
     let std = [
         "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "net", "num",
-        "prelude", "process", "random", "slice", "str", "string", "term", "time",
+        "prelude", "process", "random", "slice", "str", "string", "term", "thread", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";
@@ -1618,9 +1634,9 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     client.shutdown();
 }
 
-const MOVE_PROGRAM: &str = "@linear struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
+const MOVE_PROGRAM: &str = "use std.thread\n@linear struct Tok(u32 n)\nimpl Tok {\n    u32 redeem(Self self, u32 bonus) { n := self.n\n self->drop()\n n + bonus }\n    \
     u32 .peek() { this.n }\n    u0 drop(Self self) {}\n}\n@copy struct P(u32 x)\nimpl P {\n    u32 twice(Self self) { self.x * 2 }\n}\n\
-    u8 main() {\n    t := Tok(1)\n    l := &t\n    c := P(1)\n    w := context { 1 }\n";
+    u8 main() {\n    t := Tok(1)\n    l := &t\n    c := P(1)\n    w := thread::spawn { 1 }\n";
 
 /// D101: after the `.` of a receiver that may be passed by value, the functions taking it by value are offered as
 /// `->name` (with their signature as detail and how the receiver is passed as label description), and accepting one

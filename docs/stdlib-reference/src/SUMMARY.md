@@ -28,6 +28,7 @@
 - [std.str](str.md)
 - [std.string](string.md)
 - [std.term](term.md)
+- [std.thread](thread.md)
 - [std.time](time.md)
 
 # Extended standard library (`estd`)

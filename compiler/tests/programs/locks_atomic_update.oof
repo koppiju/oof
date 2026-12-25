@@ -4,6 +4,7 @@
 // compare-and-swap loop. Addition modulo a constant does not depend on the order of the updates.
 //@ report-all: 2 never contended (no lock), 2 atomic, 0 acquire a lock
 use std.io
+use std.thread
 
 smu i32 sum = 0
 smu i64 count = 0
@@ -19,8 +20,8 @@ u0 work(i32 t, i64 n) {
 }
 
 u8 main() {
-    a := context { work(7, 20000) }
-    b := context { work(3, 20003) }
+    a := thread::spawn { work(7, 20000) }
+    b := thread::spawn { work(3, 20003) }
     a->join()
     b->join()
     i32 s = lock sum as s { s }

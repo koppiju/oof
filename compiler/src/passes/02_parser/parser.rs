@@ -30,6 +30,7 @@ mod expr;
 mod ids;
 mod items;
 mod pat;
+mod spawn;
 mod stmt;
 mod types;
 
@@ -263,6 +264,16 @@ impl Parser {
     pub(super) fn token(&self, offset: usize) -> &Token {
         let i = (self.pos + offset).min(self.tokens.len() - 1);
         &self.tokens[i]
+    }
+
+    /// All tokens of the source.
+    pub(super) fn tokens(&self) -> &[Token] {
+        &self.tokens
+    }
+
+    /// The index of the current token.
+    pub(super) fn position(&self) -> usize {
+        self.pos
     }
 
     pub(super) fn peek(&self) -> &TokenKind {

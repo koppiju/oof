@@ -143,10 +143,10 @@ obligation, the same with optimized and with full instrumentation, and never a r
 
 ```oof
 mut ps := new [Future[i64]]
-for i in 0..n { ps.push(context { work(i) }) }
+for i in 0..n { ps.push(thread::spawn { work(i) }) }
 mut total := 0i64
 for p in ps { total += p->join() }                    // consumes `ps`: empty by construction
-mut qs := new [context { 1i64 }, context { 2i64 }]
+mut qs := new [thread::spawn { 1i64 }, thread::spawn { 2i64 }]
 while some(q) = qs.pop() { total += q->join() }       // `qs` is empty where `pop` returned `none`
 ```
 

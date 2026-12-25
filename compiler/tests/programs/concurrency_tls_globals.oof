@@ -4,6 +4,7 @@
 // A thread's `@tls` globals are destroyed when it ends (the main thread's after `main` returns, before the shared
 // globals), in the reverse initialization order.
 use std.io
+use std.thread
 
 struct Log(u32 id)
 
@@ -36,7 +37,7 @@ u32 work(u32 k) {
 
 u8 main() {
     io::println(f"main: FIRST {FIRST} seed {seed}")
-    a := context { work(1) }->join()
+    a := thread::spawn { work(1) }->join()
     io::println(f"context: {a}")
     io::println(f"main: {work(3)} {calls}")
     log = some(Log(1))

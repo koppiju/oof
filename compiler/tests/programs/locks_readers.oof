@@ -3,6 +3,7 @@
 // then changed again after the joins: no block is ever contended.
 //@ report-all: 4 never contended (no lock), 0 atomic, 0 acquire a lock
 use std.io
+use std.thread
 
 smu [i64] table = new [i64]
 
@@ -15,7 +16,7 @@ i64 sum() {
 u8 main() {
     lock table as mut t { for i in 0..100 { t.push(i as i64) } }
     mut ps := new [Future[i64]]
-    for _ in 0..4 { ps.push(context { sum() }) }
+    for _ in 0..4 { ps.push(thread::spawn { sum() }) }
     mut all := 0i64
     for p in ps { all += p->join() }
     lock table as mut t { t.push(all) }

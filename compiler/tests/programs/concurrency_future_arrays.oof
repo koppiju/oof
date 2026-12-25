@@ -3,18 +3,19 @@
 // array, which a consuming `for` loop joins (D149): after the loop every context has finished, so the locals are
 // used again.
 use std.io
+use std.thread
 
 struct Point(u32 x, u32 y)
 
 u8 main() {
     mut p := Point(23, 56)
     mut q := Point(1, 2)
-    futures := [context { p.x += 1 }, context { q.x += 1 }]
+    futures := [thread::spawn { p.x += 1 }, thread::spawn { q.x += 1 }]
     for pr in futures { pr->join() }
     p.x += 1
     mut workers := new [Future[u0]]
-    workers.push(context { p.y += 1 })
-    workers.push(context { q.y += 1 })
+    workers.push(thread::spawn { p.y += 1 })
+    workers.push(thread::spawn { q.y += 1 })
     io::println(f"started {workers.len}")
     for w in workers { w->cancel() }
     q.y += 1

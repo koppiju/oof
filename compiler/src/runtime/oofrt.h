@@ -755,18 +755,27 @@ void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const
  * unit). */
 void oofrt_task_stack(oofrt_task *task, const size_t *bytes);
 void oofrt_task_start(oofrt_task *task);
-/* the functions every context thread runs when it starts and before it ends: they initialize and destroy the
- * thread's `@tls` globals. Set by the generated `main` before the first context starts. */
+/* Executors (D232, `std.thread`): `oofrt_executor_new(1, true)` is a `thread::serial()` (one thread, tasks in order),
+ * `oofrt_executor_new(n, false)` a `thread::pool(n)` (n threads, one FIFO queue; panics for n = 0). Releasing the
+ * handle never blocks: the threads finish the queued tasks and end. `oofrt_task_submit` queues the task instead of
+ * starting a thread for it; its join claims it if it has not started (pools only) and runs it on a thread of its own,
+ * and a task of a serial executor holds the executor like a lock (it must not wait, D45). */
+void *oofrt_executor_new(size_t threads, bool serial);
+void oofrt_executor_release(void *executor);
+void oofrt_task_submit(oofrt_task *task, void *executor);
+/* the functions every task runs when it starts and before it ends, on whichever thread runs it: they initialize and
+ * destroy its `@tls` globals (port contract: every task starts with fresh thread-local globals). Set by the generated
+ * `main` before the first task starts. */
 void oofrt_thread_hooks(void (*start)(void), void (*end)(void));
 /* waits for the task and releases its views; the result is then at `oofrt_task_result` until `oofrt_task_free`.
  * A join is a cancellation point: while a cancelled context joins a task, the task counts as cancelled too (and so do
  * the tasks it joins), and the join still waits for it to finish. */
 void oofrt_task_join(oofrt_task *task);
-/* requests cancellation (`context::cancelled()` returns true in the task from then on), then joins */
+/* requests cancellation (`thread::cancelled()` returns true in the task from then on), then joins */
 void oofrt_task_cancel(oofrt_task *task);
 void *oofrt_task_result(oofrt_task *task);
 void oofrt_task_free(oofrt_task *task);
-/* `context::cancelled()`: whether the context running on this thread has been cancelled, or is joined by a context
+/* `thread::cancelled()`: whether the task running on this thread has been cancelled, or is joined by a context
  * that has been cancelled (false on the main thread) */
 bool oofrt_cancelled(void);
 

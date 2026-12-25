@@ -33,8 +33,8 @@ mod postfix;
 mod use_paths;
 
 /// The keywords that start a statement (besides expressions).
-const STATEMENT_KEYWORDS: [&str; 16] = [
-    "if", "while", "for", "loop", "match", "return", "break", "continue", "mut", "smu", "lock", "context", "unsafe",
+const STATEMENT_KEYWORDS: [&str; 15] = [
+    "if", "while", "for", "loop", "match", "return", "break", "continue", "mut", "smu", "lock", "unsafe",
     "discard", "oof", "assume",
 ];
 

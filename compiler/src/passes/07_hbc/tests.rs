@@ -40,6 +40,7 @@ use crate::passes::mir_build::{self, MirOutput, TyCx};
 use crate::datastructures::library::LibraryFns;
 use crate::passes::monomorphization;
 use crate::passes::resolver::{Program, load_source};
+use crate::utils::test_sources::with_thread_import;
 use crate::passes::type_checker::check_program;
 use crate::utils::diag::Diags;
 
@@ -83,7 +84,7 @@ fn run_unmonomorphized(src: &str) -> Out {
 
 fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out {
     let mut diags = Diags::default();
-    let mut program = load_source(src, &mut diags);
+    let mut program = load_source(&with_thread_import(src), &mut diags);
     let mut typed = check_program(&program, &mut diags);
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "front end errors: {errors:#?}");

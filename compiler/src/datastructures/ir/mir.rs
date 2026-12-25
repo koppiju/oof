@@ -746,11 +746,25 @@ impl Callee {
     }
 }
 
-/// A context start: the lifted function and how each argument is captured.
+/// A context start: the lifted function, how each argument is captured and where the task runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spawn {
     pub func: DefId,
     pub args: Vec<SpawnArg>,
+    /// where the task runs; for a task of an executor, the call has one more argument after those of `func`: the
+    /// executor's runtime handle
+    pub thread: TaskThread,
+}
+
+/// Where a spawned task runs (D232).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskThread {
+    /// a thread of its own (`thread::spawn`)
+    Own,
+    /// a thread of a `std.thread::Pool`
+    Pool,
+    /// the thread of a `std.thread::Serial`: the task holds the executor like a lock and must not wait (D45)
+    Serial,
 }
 
 /// One argument of a context start, with the instrumentation sites of the operations the start performs on it.

@@ -6,6 +6,7 @@ use std.io
 use std.atomic::{Atomic}
 use std.num
 use sal.time
+use std.thread
 
 smu i64 ticks = 0
 Atomic[u32] flag = Atomic[u32](0)
@@ -36,7 +37,7 @@ u1 clock_runs() { time::monotonic_ns() >= 0 }
 
 u8 main() {
     mut ps := new [Future[u0]]
-    for _ in 0..2 { ps.push(context { for _ in 0..100 { tick() } }) }
+    for _ in 0..2 { ps.push(thread::spawn { for _ in 0..100 { tick() } }) }
     for p in ps { p->join() }
     mut acc := 1u32
     apply(mix, &mut acc, 7)

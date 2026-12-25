@@ -2,6 +2,7 @@
 //@ panic: integer overflow
 // An overflow in an atomically lowered update panics for a value the global held, as under the lock (several
 // threads may report it).
+use std.thread
 smu i32 v = 1
 
 u0 grow() {
@@ -9,7 +10,7 @@ u0 grow() {
 }
 
 u8 main() {
-    a := context { grow() }
+    a := thread::spawn { grow() }
     grow()
     a->join()
     0

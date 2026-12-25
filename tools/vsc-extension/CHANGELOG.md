@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Threads (D232): `spawn` is coloured as a keyword after `thread::` and `.` when a block or a call follows
+  (`thread::spawn { .. }`, `tp.spawn f(x)`); `context` is reserved without meaning and shown as an error.
 - Errors are enum values (D228): `errset` is no keyword any more, `empty` and `all` are no built-in types, and
   `|` in a type is the set operator (`!ParseErr | RangeErr`). The prelude's `Result`, `Fallible` and `FromError` are
   coloured like built-in types, `Ok(..)` and `Err(..)` like constants.

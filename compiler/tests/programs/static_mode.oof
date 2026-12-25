@@ -2,6 +2,7 @@
 // Static mode (docs/language-reference/src/hbc/static-mode.md): `@static` code compiles because the analysis proves all of its
 // memory safety; bounds checks are allowed unless `@static(bounds)` is given.
 use std.io
+use std.thread
 
 @copy
 struct Counter(u64 total)
@@ -30,7 +31,7 @@ u32 at([]u32 values, usize i) { values[i] }
 // the lifted context block belongs to `sum_parallel` and is static as well
 @static
 u64 sum_parallel(u64 n) {
-    p := context {
+    p := thread::spawn {
         mut s := 0u64
         for i in 0..n { s += i }
         s

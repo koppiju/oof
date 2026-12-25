@@ -36,8 +36,10 @@ pub const EXTERNAL_FRAMES: u64 = 16 * 1024;
 /// The node of the C compiler's call graph that stands for the unknown target of a call through a pointer.
 const POINTER_CALL: &str = "__indirect_call";
 
-/// The function of the runtime every context thread starts in: it calls the thread hooks and the context's entry.
-const THREAD_MAIN: &str = "oofrt_task_main";
+/// The function of the runtime that runs every task, on whichever thread (D232): it calls the thread hooks and the
+/// task's entry. What runs below it (the thread's start, the loop of an executor's thread) is outside of the frames of
+/// the program, covered by the runtime's own allowance.
+const THREAD_MAIN: &str = "oofrt_run_task";
 
 /// The hooks every thread runs when it starts and before it ends (`codegen::globals`).
 const THREAD_HOOKS: [&str; 2] = ["oof_init_tls", "oof_drop_tls"];
@@ -528,8 +530,8 @@ mod tests {
 
     #[test]
     fn a_context_runs_below_the_thread_function() {
-        let nodes = [("main", 16), ("rt.c:oofrt_task_main", 24), ("p.c:oof_ctx_run_7", 32), ("oof_f_7", 100), ("p.c:oof_init_tls", 8), ("rt.c:setup", 40)];
-        let calls = [("p.c:oof_ctx_run_7", "oof_f_7"), ("rt.c:oofrt_task_main", POINTER_CALL), ("rt.c:oofrt_task_main", "rt.c:setup")];
+        let nodes = [("main", 16), ("rt.c:oofrt_run_task", 24), ("p.c:oof_ctx_run_7", 32), ("oof_f_7", 100), ("p.c:oof_init_tls", 8), ("rt.c:setup", 40)];
+        let calls = [("p.c:oof_ctx_run_7", "oof_f_7"), ("rt.c:oofrt_run_task", POINTER_CALL), ("rt.c:oofrt_run_task", "rt.c:setup")];
         let frames = call_graph(&nodes, &calls);
         let mut known = Symbols::default();
         let context = Context { entry: context_entry(DefId(7)), bound_symbol: context_symbol(DefId(7)), shown: "worker".into() };
@@ -543,7 +545,7 @@ mod tests {
 
     #[test]
     fn a_context_whose_entry_the_c_compiler_did_not_report_has_no_bound() {
-        let frames = call_graph(&[("main", 16), ("rt.c:oofrt_task_main", 24)], &[]);
+        let frames = call_graph(&[("main", 16), ("rt.c:oofrt_run_task", 24)], &[]);
         let mut known = Symbols::default();
         known.contexts.push(Context { entry: context_entry(DefId(7)), bound_symbol: context_symbol(DefId(7)), shown: "worker".into() });
         let stack = analyze(&frames, &known);

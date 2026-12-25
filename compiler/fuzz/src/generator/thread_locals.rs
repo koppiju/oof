@@ -151,9 +151,9 @@ impl Scenario {
                 self.close();
             }
             _ => {
-                // the context's thread has instances of its own
+                // the spawned thread has instances of its own
                 let p = self.fresh("p");
-                self.open(format!("{p} := context"));
+                self.open(format!("{p} := thread::spawn"));
                 self.line(format!("tl_grow({})", 1 + k % 9));
                 self.line(format!("tl_put({k}, 3)"));
                 self.line(format!("tl_get({k}) + tl_nums.len as i32"));

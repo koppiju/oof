@@ -4,6 +4,7 @@
 // through a function (a link to it exists), the compiler cannot see that it was drained; `assume ps.len == 0`
 // checks it at run time instead, and is a fact for the emptiness obligation until the next call.
 use std.io
+use std.thread
 
 u0 drain(&mut [Future[i32]] ps) {
     while some(p) = ps.pop() { io::println(f"joined {Future::join(p)}") }
@@ -11,7 +12,7 @@ u0 drain(&mut [Future[i32]] ps) {
 
 u8 main() {
     mut ps := new [Future[i32]]
-    ps.push(context { 1 })
+    ps.push(thread::spawn { 1 })
     drain(&mut ps)
     assume ps.len == 0
     0

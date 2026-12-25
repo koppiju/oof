@@ -1,4 +1,4 @@
-//! Concurrency: context blocks and shared-mutable integers.
+//! Concurrency: spawned blocks (`thread::spawn`, called contexts here) and shared-mutable integers.
 //!
 //! **Deterministic contexts.** The oracle compares outputs and failing checks between configurations, so a program
 //! must behave the same on every run. A generated context therefore never runs at the same time as the code that
@@ -17,6 +17,9 @@
 use super::Gen;
 use super::scope::Place;
 use super::types::{SHARED, SLOT, Ty};
+
+/// The import of programs with spawned blocks (`thread::spawn`, D232).
+pub(super) const THREAD_IMPORT: &str = "use std.thread";
 
 /// Helper items of programs with contexts: `fz_signal(&f)` sets a flag, `fz_wait(&f)` spins until it is set and
 /// clears it; `fz_join(p)` joins a future passed to it (D149: the join of the caller's context is visible there).
@@ -38,7 +41,7 @@ pub const SYNC_HELPERS: &[&str] = &[
 const MAX_CONTEXT_DEPTH: usize = 2;
 
 impl Gen {
-    /// `p := context { .. }`, a few statements of the enclosing code while the context is not joined, and the join.
+    /// `p := thread::spawn { .. }`, a few statements of the enclosing code while the context is not joined, and the join.
     pub(super) fn context_stmt(&mut self) -> bool {
         if self.cur.context_depth >= MAX_CONTEXT_DEPTH {
             return false;
@@ -50,7 +53,7 @@ impl Gen {
         let result = self.context_result_type();
 
         let body_start = self.out.len();
-        self.line(format!("{future} := context {{"));
+        self.line(format!("{future} := thread::spawn {{"));
         self.context_body(&flag, context_first, &result);
         self.line("}");
         let used = self.names_used_since(body_start);
@@ -82,7 +85,7 @@ impl Gen {
         if self.rng.chance(20) { Ty::owner(Ty::Struct(self.rng.below(self.structs.len()))) } else { Ty::Int }
     }
 
-    /// The lines between `context {` and its `}`.
+    /// The lines between `thread::spawn {` and its `}`.
     fn context_body(&mut self, flag: &str, context_first: bool, result: &Ty) {
         let quiet = self.rng.chance(35);
         let moved_in = if !quiet && self.rng.chance(25) { self.whole_value_to_move() } else { None };

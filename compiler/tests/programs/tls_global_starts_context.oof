@@ -1,8 +1,9 @@
 //@ compile-fail: the initializer of the `@tls` global `worker_id` starts a context
 // Every thread initializes its `@tls` globals when it starts (D103): a context started by such an initializer would
 // run the initializer again on its own thread, without end.
+use std.thread
 u32 fresh_id() {
-    id := context { 7u32 }->join()
+    id := thread::spawn { 7u32 }->join()
     id
 }
 

@@ -3,6 +3,7 @@
 // points into it, its links stay inside). The compiler proves it: `push_back` keeps the list sealed, so the
 // isolation check `T` of the context start is not needed.
 use std.io
+use std.thread
 
 struct Node(
     i32 value,
@@ -45,7 +46,7 @@ impl List {
 u8 main() {
     mut l := List::empty()
     for i in 1..=100 { l.push_back(i) }
-    p := context {
+    p := thread::spawn {
         mut list := l
         list.push_back(1000)
         list.sum_backwards()

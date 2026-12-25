@@ -4,6 +4,7 @@
 // `rate` comes before `total` although it is declared after it; a `smu` local comes after every global. Every
 // nesting is proven: no lock-order check remains.
 use std.io
+use std.thread
 
 smu i64 total = 0
 smu i64 rate = 2
@@ -24,8 +25,8 @@ u0 work(&smu i64 seen) {
 
 u8 main() {
     smu i64 seen = 0
-    a := context { work(&seen) }
-    b := context { work(&seen) }
+    a := thread::spawn { work(&seen) }
+    b := thread::spawn { work(&seen) }
     Future::join(a)
     Future::join(b)
     lock rate as mut r, total as t {

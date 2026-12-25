@@ -1,17 +1,17 @@
 Advice: runtime check A0002 in `bump`: write to `a.total` while a view may be held, and the compiler cannot prove that no running context holds a conflicting view of the value
-    ╭─[ tests/programs/concurrency_write_conflict.oof:9:23 ]
+    ╭─[ tests/programs/concurrency_write_conflict.oof:10:23 ]
     │
-  9 │ u0 bump(&mut Acc a) { a.total += 1 }
+ 10 │ u0 bump(&mut Acc a) { a.total += 1 }
     │                       ──────┬─────  
     │                             ╰─────── access check
     │
-    ├─[ tests/programs/concurrency_write_conflict.oof:14:10 ]
+    ├─[ tests/programs/concurrency_write_conflict.oof:15:10 ]
     │
- 14 │ ╭─▶     p := context {
+ 15 │ ╭─▶     p := thread::spawn {
     ┆ ┆   
- 19 │ ├─▶     }
+ 20 │ ├─▶     }
     │ │           
-    │ ╰─────────── a shared view of `acc` while the context runs so that the check in line 9 can see it (a0001 in `main`)
+    │ ╰─────────── a shared view of `acc` while the context runs so that the check in line 10 can see it (a0001 in `main`)
     │     
     │     Note 1: What is checked: before the access, the program checks at run time that no running context holds a conflicting view of the value; if one does, it stops with a panic instead of letting the access conflict with the view.
     │     

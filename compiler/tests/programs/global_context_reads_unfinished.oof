@@ -1,8 +1,9 @@
 //@ compile-fail: the initializer of `table` reads `table` itself before it is initialized
 // A context started by an initializer runs before the initializer has finished (D103), so it cannot read the global
 // being initialized.
+use std.thread
 [u32] build() {
-    n := context { table.len }->join()
+    n := thread::spawn { table.len }->join()
     new [n as u32]
 }
 

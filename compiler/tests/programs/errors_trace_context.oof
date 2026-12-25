@@ -1,9 +1,10 @@
 //@ panic: unhandled error JobErr::FAILED from call to step
-//@ stderr: errors_trace_context.oof:11:16 in fail_at
-//@ stderr: errors_trace_context.oof:16:15 in step
+//@ stderr: errors_trace_context.oof:12:16 in fail_at
+//@ stderr: errors_trace_context.oof:17:15 in step
 // D227: every thread has a trace of its own. Main raises and catches an error, then a context raises another
 // one, which panics there: the trace printed is the context's.
 use std.io
+use std.thread
 
 @copy enum JobErr( FAILED, SKIPPED )
 
@@ -20,7 +21,7 @@ u32 skip() !JobErr { oof::SKIPPED }
 
 u8 main() {
     io::println(f"{skip() catch { 0 }}")
-    future := context { step(5)!! }
+    future := thread::spawn { step(5)!! }
     io::println(f"{future->join()}")
     0
 }

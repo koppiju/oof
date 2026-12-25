@@ -7,7 +7,7 @@
 //     node scripts/build-grammar.js
 //
 // The token set follows the compiler: the keywords of the lexer (compiler/src/passes/01_lexer), the contextual words
-// of the parser (`smu`), and the productions in docs/language-reference/src/appendix/grammar.md.
+// of the parser (`smu`, `spawn`), and the productions in docs/language-reference/src/appendix/grammar.md.
 // The regular expressions use Oniguruma syntax (the engine of VS Code): `\g<ty>` calls the named group `ty`.
 
 'use strict';
@@ -333,7 +333,9 @@ const repository = {
             { name: 'keyword.control.flow.oof', match: '\\b(?:return|break|continue)\\b' },
             { name: 'keyword.control.exception.oof', match: '\\b(?:oof|catch)\\b' },
             { name: 'keyword.control.assume.oof', match: '\\bassume\\b' },
-            { name: 'keyword.control.concurrency.oof', match: '\\b(?:context|lock)\\b' },
+            { name: 'keyword.control.concurrency.oof', match: '\\block\\b' },
+            // contextual: `spawn` after `thread::` or `.`, before a block or a call (D232)
+            { name: 'keyword.control.concurrency.oof', match: '(?:(?<=::)|(?<=\\.))spawn\\b(?=[ \\t]*[{A-Za-z_])' },
             { name: 'keyword.control.import.oof', match: '\\b(?:use|ext)\\b' },
             // `discard` has the colour of control flow (0.0.7)
             { name: 'keyword.control.discard.oof', match: '\\bdiscard\\b' },
@@ -355,8 +357,9 @@ const repository = {
             { name: 'support.constant.result.oof', match: '\\b(?:Ok|Err)\\b(?=\\s*\\()' },
             { name: 'variable.language.this.oof', match: '\\bthis\\b' },
             { name: 'entity.name.type.self.oof', match: '\\bSelf\\b' },
-            // reserved without meaning: `class` (replaced by `struct`, 0.0.5) and `static` (0.0.2)
-            { name: 'invalid.illegal.reserved.oof', match: '\\b(?:class|static)\\b' },
+            // reserved without meaning: `class` (replaced by `struct`, 0.0.5), `static` (0.0.2) and `context`
+            // (replaced by `thread::spawn`, D232)
+            { name: 'invalid.illegal.reserved.oof', match: '\\b(?:class|static|context)\\b' },
         ],
     },
 

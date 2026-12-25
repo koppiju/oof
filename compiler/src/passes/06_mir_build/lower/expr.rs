@@ -17,14 +17,14 @@ impl Builder<'_, '_> {
         match &hir.expr(e).kind {
             ExprKind::Block(b) => self.block_into(dest, b),
             ExprKind::Unsafe(x) => self.expr_into(dest, *x),
-            ExprKind::Context(_) => {
-                let what = "a `context` block was not lifted before MIR construction";
+            ExprKind::Context { .. } => {
+                let what = "a spawned block was not lifted before MIR construction";
                 self.internal_error(what, "run `mir_build::lift` first")
             }
             ExprKind::Lambda { .. } => {
                 self.internal_error("a lambda was not lifted before MIR construction", "run `mir_build::lift` first")
             }
-            ExprKind::Spawn { func, captures } => self.spawn_into(dest, *func, captures),
+            ExprKind::Spawn { func, captures, executor } => self.spawn_into(dest, *func, captures, *executor),
             ExprKind::If { cond, then, else_ } => self.if_into(dest, cond, *then, *else_),
             ExprKind::Loop { body, .. } => self.loop_into(dest, *body),
             ExprKind::While { cond, body, .. } => self.while_into(cond, *body),

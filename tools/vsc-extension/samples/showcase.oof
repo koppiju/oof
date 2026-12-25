@@ -3,6 +3,7 @@
 /* Block comments /* nest */ like this. TODO: nothing */
 use std.io
 use std.cmp::{max, min as smallest}
+use std.thread
 
 /// A point on the grid (a doc comment).
 @copy
@@ -178,10 +179,10 @@ u8 main() {
     l := Level::High
     io::println(f"{l as u8}")
 
-    // structured concurrency: contexts, `smu` storage, locks, futures (moved by `->`)
+    // structured concurrency: spawned threads, `smu` storage, locks, futures (moved by `->`)
     smu i64 counter = 0
-    a := context { count(&counter, 100) }
-    b := context { count(&counter, 100) }
+    a := thread::spawn { count(&counter, 100) }
+    b := thread::spawn { count(&counter, 100) }
     a->join()
     Future::join(b)
     lock counter as v, HITS as h { io::println(f"counter {v} hits {h}") }
