@@ -1,0 +1,47 @@
+//@ run
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations
+// Loops that use up a growable array without a link into it need no check: an empty array, a loop left with `break`,
+// `return` or an error, an array in a field, in an optional and from a function, and links to what the elements own.
+use std.io
+
+struct Node(i64 v)
+struct Item(*mut Node node, i64 key)
+struct Store([Item] items, i64 n)
+enum Err(Bad)
+
+[Item] make(i64 n) {
+    mut items := new [Item]
+    for i in 0..n { items.push(Item(new Node(i), i)) }
+    items
+}
+
+i64 first(i64 n) {
+    for item in make(n) { return item.node.v + 100 }
+    -1
+}
+
+i64 failing([Item] items) !Err {
+    mut sum := 0i64
+    for item in items {
+        if item.key == 2 { oof Err::Bad }
+        sum += item.node.v
+    }
+    sum
+}
+
+u8 main() {
+    for item in make(0) { io::println(f"never {item.key}") }
+    for item in make(5) {
+        if item.key == 2 { break }
+        io::println(f"item {item.node.v}")
+    }
+    io::println(f"{first(3)} {first(0)}")
+    io::println(f"{failing(make(2)) catch { -1 }} {failing(make(4)) catch { -1 }}")
+    store := Store(make(2), 2)
+    for item in store.items { io::println(f"field {item.node.v}") }
+    ?[Item] maybe = some(make(2))
+    if some(items) = maybe {
+        for item in items { io::println(f"optional {item.node.v}") }
+    }
+    0
+}

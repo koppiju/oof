@@ -1,0 +1,18 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The elements are tuples that the loop takes apart; the link leads into one of them.
+use std.io
+
+struct Node(i64 v)
+struct Item(*mut Node node, i64 key)
+
+@tls mut ?&mut Item kept = none
+
+u8 main() {
+    mut pairs := new [(1i64, Item(new Node(1), 0))]
+    kept = some(&mut pairs[0].1)
+    for (number, item) in pairs {
+        if some(k) = kept { k.node = new Node(7) }
+        io::println(f"{number} {item.node.v}")
+    }
+    0
+}

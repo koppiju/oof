@@ -36,6 +36,10 @@ removed elements is given up and the ones behind may be shifted. The check does 
 to: any link into the buffer makes it fail. Code that wants to remember an element while the array changes keeps its
 index instead of a link.
 
+A loop that uses up the array (`for x in a` with elements of a move type) removes all elements. It is checked once, before
+the first element, also if the array is empty. A link to an object that an element *owns* is no link into the buffer: the
+object stays where it is when the element moves.
+
 ## Payloads of optionals and enums
 
 The payload of an optional `?T` lies inside the optional. When the optional becomes `none`, or gets another value, the

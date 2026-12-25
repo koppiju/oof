@@ -8,7 +8,10 @@
 use super::Builder;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
-use crate::datastructures::ir::mir::{Callee, InstrId, Operand, Place, Projection, RtKind, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{
+    Callee, InstrId, Local, Operand, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, StatementKind,
+};
+use crate::datastructures::types::ty::TyKind;
 
 impl Builder<'_, '_> {
     /// `push(buf, v)` storing its (unit) result into `dest`: installs the element in the buffer's element storage
@@ -26,6 +29,26 @@ impl Builder<'_, '_> {
         let site = self.site(RtKind::RelocationCheck, desc);
         let callee = Callee::Intrinsic { kind: Intrinsic::Pop, site: Some(site) };
         self.emit_call(dest, callee, vec![Operand::Copy(buf)]);
+    }
+
+    /// The relocation check of a loop that moves the elements out of the growable array in `taken`, once before the
+    /// first element (`seq` is the array as written). Moving the handle keeps the elements where they are, so links
+    /// into them survive it; moving an element out de-initializes its storage, like `pop`. No link into the elements
+    /// can appear during the loop: nothing names `taken`, and a link that leads to an element is one that the check
+    /// has seen. Elements of a copy type stay in the array and end with it.
+    pub(super) fn check_before_moving_elements(&mut self, taken: Local, seq: ExprId) {
+        let TyKind::Buffer(elem) = *self.kind(self.body.locals[taken.0 as usize].ty) else { return };
+        if self.tcx.is_copy(elem) {
+            return;
+        }
+        let desc = match &self.hir.expr(seq).kind {
+            ExprKind::Local(l) => format!("`{}`", self.hir.local(*l).name),
+            _ => "a growable array".to_string(),
+        };
+        let desc = format!("relocation check: the loop moves the elements out of {desc}");
+        let site = self.site(RtKind::RelocationCheck, desc);
+        let op = RtOpKind::CheckBufferUnlinked { buffer: Place::local(taken) };
+        self.push(StatementKind::Rt(RtOp { id: site, kind: op, test: None }));
     }
 
     /// `dest = buffer_reserve(buf, n)`: room for `n` more elements. Growing relocates the element storage, so it has

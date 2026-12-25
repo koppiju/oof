@@ -27,6 +27,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   Kept in a field, a raw pointer to a payload bound in place (`if Slot::Full(q) = &mut e { m.raw = &mut q as #mut Q }`)
   is an error now, as it already was in a variable. In return, the address of a variable of a loop body may be kept in a
   field that outlives the body.
+- A double free in safe code is fixed: `for x in a` moved the elements out of a growable array although a link to one of them
+  still existed, and a write through that link freed what the element owned a second time. The loop now has the relocation
+  check of `pop`, once before the first element. Some correct programs panic there now: the check counts every link into the
+  elements that still exists when the loop starts, even if the body would clear it before using it. Clear such a link before
+  the loop, or link to an object that the element owns.
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
   lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an

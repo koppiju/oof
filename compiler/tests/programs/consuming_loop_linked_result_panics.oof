@@ -1,0 +1,22 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// An array that a function returns can be linked, too: the loop is checked before it takes the first element.
+use std.io
+
+struct Node(i64 v)
+struct Item(*mut Node node, i64 key)
+
+@tls mut ?&mut Item kept = none
+
+[Item] make() {
+    mut items := new [Item(new Node(1), 0)]
+    kept = some(&mut items[0])
+    items
+}
+
+u8 main() {
+    for item in make() {
+        if some(k) = kept { k.node = new Node(7) }
+        io::println(f"{item.node.v}")
+    }
+    0
+}

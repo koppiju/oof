@@ -1,0 +1,23 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The loop moves the elements out of the array while a link leads to one: replacing the node through the link would free
+// the node that the loop variable owns (before the check: freed twice).
+use std.io
+
+struct Node(i64 v)
+struct Item(*mut Node node, i64 key)
+
+@tls mut ?&mut Item kept = none
+
+u0 change() { if some(k) = kept { k.node = new Node(7) } }
+
+u8 main() {
+    mut items := new [Item(new Node(1), 0)]
+    kept = some(&mut items[0])
+    for item in items {
+        change()
+        other := new Node(1000)
+        item.node.v = 5
+        io::println(f"{other.v} {item.node.v}")
+    }
+    0
+}

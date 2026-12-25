@@ -112,6 +112,9 @@ impl Builder<'_, '_> {
                 {
                     self.body.unpacked.insert(s);
                 }
+                if buffer {
+                    self.check_before_moving_elements(s, *seq);
+                }
                 self.elements_loop(Place::local(s), binding, ElemMode::Move, body, blocks);
                 if !buffer {
                     self.cur = blocks.exit;

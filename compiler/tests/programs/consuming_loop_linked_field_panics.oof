@@ -1,0 +1,19 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The same with an array in the field of a struct, and a slice instead of a link to one element.
+use std.io
+
+struct Node(i64 v)
+struct Item(*mut Node node, i64 key)
+struct Store([Item] items, i64 n)
+
+@tls mut ?[]mut Item kept = none
+
+u8 main() {
+    mut store := Store(new [Item(new Node(1), 0), Item(new Node(2), 1)], 2)
+    kept = some(store.items[1..])
+    for item in store.items {
+        if some(k) = kept { k[0].node = new Node(7) }
+        io::println(f"{item.node.v}")
+    }
+    0
+}

@@ -86,7 +86,7 @@ use super::summaries::Summaries;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -198,6 +198,11 @@ fn exposure(
         }
         (by_destructors, destruction_roots(rel, body, places, checked, &counted_local))
     };
+    // what the relocation check `site` of the growable array `buffer` reads: nothing if the array is known unlinked
+    let relocated_roots = |site: Option<InstrId>, buffer: Option<&Place>| {
+        let unlinked = site.is_some_and(|id| matches!(regions.tracking(id, 0), Tracking::Tracked(h) if h.is_empty()));
+        if unlinked { TySet::default() } else { buffer_roots(rel, body, buffer) }
+    };
     // runs one block; `event(holding, destroyed)` is called at every destroying operation
     let block = |b: usize, s: &mut Holding, event: &mut dyn FnMut(&Holding, TySet)| {
         let bb = &body.blocks[b];
@@ -236,6 +241,10 @@ fn exposure(
                 StatementKind::Rt(op) if let RtOpKind::CheckIsolated { place } = &op.kind => {
                     event(s, owned_roots(rel, body, place))
                 }
+                // the relocation check of a loop that moves the elements out of a growable array, like that of `pop`
+                StatementKind::Rt(op) if let RtOpKind::CheckBufferUnlinked { buffer } = &op.kind => {
+                    event(s, relocated_roots(Some(op.id), Some(buffer)))
+                }
                 StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => event(s, TySet::all()),
                 _ => {}
             }
@@ -249,11 +258,7 @@ fn exposure(
                 | Callee::Spawn(_)
                 | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => TySet::all(),
                 Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, site } => {
-                    let unlinked = site.is_some_and(|id| matches!(regions.tracking(id, 0), Tracking::Tracked(h) if h.is_empty()));
-                    match unlinked {
-                        true => TySet::default(),
-                        false => buffer_roots(rel, body, args.first().and_then(Operand::place)),
-                    }
+                    relocated_roots(*site, args.first().and_then(Operand::place))
                 }
                 Callee::Intrinsic { .. } => TySet::default(),
             };

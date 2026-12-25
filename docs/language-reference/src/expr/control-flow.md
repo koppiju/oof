@@ -289,7 +289,8 @@ written `a..=b`.
 **Loops that consume.** If the elements have a [move type](../types/index.md#copy-types-and-move-types), `for x in a`
 uses up the array: every element moves into the variable, and `a` cannot be used afterwards. If such a loop is left
 early, the remaining elements are destroyed. For elements of a [linear type](../ownership/lifecycle.md#destructors),
-leaving early is therefore an error; take the elements out with `while some(x) = a.pop() { .. }` instead.
+leaving early is therefore an error; take the elements out with `while some(x) = a.pop() { .. }` instead. No link into the
+elements of a growable array may exist when the loop starts ([Address stability](../hbc/address-stability.md)).
 
 **Loops that link.** While a loop holds links to the elements, the array cannot be destroyed or grow. Growing it in
 the body is a compile error or a panic (see [Address stability](../hbc/address-stability.md)):

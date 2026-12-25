@@ -428,6 +428,11 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
             {
                 out.extend(&owned_roots(rel, body, place));
             }
+            if let StatementKind::Rt(op) = &st.kind
+                && let RtOpKind::CheckBufferUnlinked { buffer } = &op.kind
+            {
+                out.extend(&buffer_roots(rel, body, Some(buffer)));
+            }
         }
         if let TerminatorKind::Call {
             callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, .. },
