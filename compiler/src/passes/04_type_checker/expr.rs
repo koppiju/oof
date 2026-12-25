@@ -316,7 +316,7 @@ impl<'p> Checker<'p> {
         let (ty, sync, name) = (decl.ty, decl.sync, decl.name.clone());
         if sync && !self.b.allow_sync {
             let decl = self.here(self.b.local(l).span, format!("`{name}` is declared `sync` here"));
-            let what = format!("the shared-mutable variable `{name}`");
+            let what = format!("the `sync` variable `{name}`");
             let d = self.sync_outside_lock(span, &what, Some(decl), &name);
             self.emit(d);
         }
@@ -402,7 +402,7 @@ impl<'p> Checker<'p> {
                 DefKind::Static => {
                     if self.is_sync_static(d) && !self.b.allow_sync {
                         let label = self.def_label(d, format!("`{name}` is declared `sync` here"));
-                        let what = format!("the shared-mutable global `{name}`");
+                        let what = format!("the `sync` global `{name}`");
                         let d = self.sync_outside_lock(span, &what, Some(label), &name);
                         self.emit(d);
                     }

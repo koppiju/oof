@@ -312,7 +312,7 @@ fn held_by(holders: &BTreeSet<ViewHolder>, callers: CallerKind) -> String {
             ViewHolder::Arm => "in a match arm that binds it in place",
             ViewHolder::Context if callers == CallerKind::Known => "for a task it started and has not joined yet",
             ViewHolder::Context => "for a task that is still running",
-            ViewHolder::SyncLock => "in a `lock` block on shared-mutable storage",
+            ViewHolder::SyncLock => "in a `lock` block on `sync` storage",
         })
         .collect();
     match ways.as_slice() {

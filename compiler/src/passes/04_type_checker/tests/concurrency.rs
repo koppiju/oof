@@ -96,7 +96,7 @@ fn sync_types() {
     // a writable link lends the storage for reading too
     ok_main("sync i64 counter = 0\n&sync i64 r = &mut counter\nlock *r as c { }");
     err_main("sync i64 counter = 0\n&mut sync i64 r = &counter", "lends the shared storage for reading only");
-    err_main("*mut sync i64 o = new 5i64\ni64 x = *o", "shared-mutable storage can only be accessed in a `lock` block");
+    err_main("*mut sync i64 o = new 5i64\ni64 x = *o", "`sync` storage can only be accessed in a `lock` block");
     err("struct S(sync i64 x)\nu8 main() { 0 }", "a `sync` type can only be the target of a link or an owner");
     ok_main("sync i64 counter = 0\nlock counter as c { }\nlock counter as d { }");
 }

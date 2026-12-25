@@ -1,4 +1,4 @@
-//@ compile-fail: deadlock: `finish` may wait for another task, but a task of a serial executor calls it
+//@ compile-fail: potential deadlock: `finish` may wait for another task, but a task of a serial executor calls it
 // D232/D45: a call from a task of a serial executor to a function that may join is an error that names the join.
 use std.thread
 

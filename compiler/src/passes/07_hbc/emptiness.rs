@@ -178,7 +178,7 @@ impl<'r> Emptiness<'r> {
         if p.global.is_some() || p.has_deref() {
             Some("the array is reached through a dereference or is a global; its length is tracked at run time only")
         } else if self.body.local(p.local).sync {
-            Some("the array is shared-mutable; other threads may change it")
+            Some("the array is `sync` storage; other threads may change it")
         } else if !self.is_buffer(p) {
             Some("the place is not a growable array")
         } else {

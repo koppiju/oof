@@ -1,4 +1,4 @@
-//@ compile-fail: deadlock: waiting for a task while holding a lock on shared-mutable storage
+//@ compile-fail: potential deadlock: waiting for a task while holding a lock
 // D45: joining a future while holding a lock could wait for a context that waits for the lock.
 use std.thread
 u8 main() {

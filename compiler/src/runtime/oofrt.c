@@ -504,14 +504,14 @@ const char *oofrt_access_conflict(int64_t views, bool write) {
     if (thread >= OOFRT_SMU) {
         if (thread & OOFRT_SMU_WRITER) {
             if ((uint32_t)(thread & OOFRT_SMU_COUNT) != oofrt_thread_id()) {
-                return "access to shared-mutable storage locked by another thread";
+                return "access to `sync` storage locked by another thread";
             }
         } else if ((thread & OOFRT_SMU_COUNT) == 0) {
-            return "access to shared-mutable storage outside of a `lock` block";
+            return "access to `sync` storage outside of a `lock` block";
         } else if (write && !((thread & OOFRT_SMU_FRAME) && oofrt_inner_writes)) {
             /* under a frame lock (D142) a thread writes inside the places it holds inner write locks on: links
              * taken through their bindings cannot outlive the blocks */
-            return "write to shared-mutable storage that is only locked for reading";
+            return "write to `sync` storage that is only locked for reading";
         }
     } else if (thread < 0) {
         if ((uint32_t)-thread != oofrt_thread_id()) {
@@ -578,7 +578,7 @@ static const char *oofrt_add_thread_view(int64_t old, int64_t *next, const void 
     const oofrt_thread_view *v = arg;
     int32_t lock = oofrt_lock_views(old), thread = oofrt_thread_views(old);
     if (thread >= OOFRT_SMU) {
-        return "a task cannot hold a view on shared-mutable storage";
+        return "a task cannot hold a view on `sync` storage";
     }
     if (lock != 0 && (v->exclusive || lock == OOFRT_EXCLUSIVE)) {
         return "the task's view conflicts with a held view";
@@ -687,7 +687,7 @@ void oofrt_check_no_locks(const oofrt_site *site) {
         oofrt_fail(site, "a task of a serial executor waits for another task, which could be queued behind it");
     }
     if (oofrt_held_locks) {
-        oofrt_fail(site, "waiting while holding a lock on shared-mutable storage could deadlock");
+        oofrt_fail(site, "waiting while holding a lock could deadlock");
     }
 }
 

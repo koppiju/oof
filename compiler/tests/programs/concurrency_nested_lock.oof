@@ -1,4 +1,4 @@
-//@ compile-fail: deadlock: `b` is locked while a lock on other shared-mutable storage that is not a global is held
+//@ compile-fail: potential deadlock: `b` is locked while another lock is held
 // D142: two `sync` locals are ordered by their addresses only, so nesting their locks could deadlock by chance; two
 // such locks are taken together by one `lock` block instead.
 u8 main() {

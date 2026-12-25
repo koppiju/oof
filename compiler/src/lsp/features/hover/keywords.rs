@@ -115,7 +115,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "context",
         "context",
-        "Reserved: `context { .. }` blocks are replaced by `thread::spawn { .. }` (D232); the word stays a keyword so \
+        "Reserved: `context { .. }` blocks are replaced by `thread::spawn { .. }`; the word stays a keyword so \
          that old code gets an error with the fix.",
         "",
         "language-reference/src/concurrency.md#spawning-threads",
@@ -239,7 +239,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
          reader-writer lock (`as v` a read lock that several readers share) and may wait; all locks of one block are taken together, and safe code never waits \
          while holding a lock, so it cannot deadlock. Inside a read lock on `sync` storage, places within it can be \
          locked further (`lock r.players[i] as mut p`), nested in tree order: tasks then write different parts at \
-         the same time (hierarchical locks, D142, preview).",
+         the same time (hierarchical locks, preview).",
         "lock counter as mut c { c += 1 }",
         "language-reference/src/concurrency.md#lock-blocks",
         "preview since 0.0.1",
@@ -431,7 +431,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
          an ordinary identifier. (Formerly `smu`.)",
         "sync i64 counter = 0\nadd(&mut counter)                    // u0 add(&mut sync i64 c)\nlock counter as c { io::println(f\"{c}\") }",
         "language-reference/src/concurrency.md#shared-variables",
-        "preview since 0.0.1 (`sync` since D244)",
+        "preview since 0.0.1",
     ),
     doc(
         "spawn",

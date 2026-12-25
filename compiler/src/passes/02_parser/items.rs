@@ -629,7 +629,7 @@ impl Parser {
     /// Reports the removed declaration of an error set at its keyword, with the fix that rewrites it.
     fn removed_errset_error(&mut self, keyword: Span, fix: Fix) {
         let mut error = ParseError::new("`errset` declarations were removed: declare an enum or a union enum", keyword);
-        error.notes.push("errors are ordinary enum values (D228); a union of error sets is a union enum (D234)".into());
+        error.notes.push("errors are ordinary enum values; a union of error sets is a union enum".into());
         error.fixes.push(fix);
         self.push_error(error);
     }

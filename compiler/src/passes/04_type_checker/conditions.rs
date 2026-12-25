@@ -512,7 +512,7 @@ impl Checker<'_> {
         let refusal = match (scope.globals, modifier) {
             (GlobalUse::None, _) => Some("the condition of a function type cannot read globals: a type cannot depend on \
                                           the value of a variable"),
-            (_, Some(DeclModifier::Sync)) => Some("a shared-mutable global can only be read in a `lock` block"),
+            (_, Some(DeclModifier::Sync)) => Some("a `sync` global can only be read in a `lock` block"),
             (GlobalUse::Immutable, Some(DeclModifier::Mut)) => Some(
                 "a write to the global would not check the condition of the variable, so the condition could stop \
                  holding",
