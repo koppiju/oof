@@ -17,8 +17,7 @@ oof runs on Linux and macOS; Windows will be supported soon. Install [clang](htt
 
 ```sh
 git clone --branch preview https://github.com/koppiju/oof-cc-compiler.git
-cd oof-cc-compiler
-tools/install/install.sh
+oof-cc-compiler/tools/install/install.sh
 ```
 
 This installs the compiler `oofc`, the build tool `poof` and the VS Code extension, and Rust if it is missing. How to
@@ -33,8 +32,6 @@ poof new hello
 cd hello
 poof run
 ```
-
-`poof check` lists every runtime check that is left, with its reason and how to remove it.
 
 ## License
 
