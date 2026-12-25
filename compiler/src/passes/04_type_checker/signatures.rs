@@ -118,10 +118,12 @@ impl<'p> Checker<'p> {
                         match self.const_discriminant(module, expr) {
                             Ok(value) => disc = value,
                             Err(_) if pending => {}
-                            Err(msg) => {
-                                let d = self.err(expr.span, msg).hint("write a constant integer expression");
-                                self.emit(d);
-                            }
+                            Err(error) => self.report_const_error(
+                                expr,
+                                error,
+                                "a discriminant is computed at compile time",
+                                "write an integer literal or an expression of constants",
+                            ),
                         }
                     }
                     (vec![], vec![])

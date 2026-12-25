@@ -97,16 +97,15 @@ impl<'p> Checker<'p> {
     // values
     // --------------------------------------------------------------------------------------------
 
-    /// The length `len` of an array type or repetition: a number, or a length given by const parameters.
-    pub(super) fn array_len(&mut self, len: &ast::Expr, negative_msg: &str) -> ArrayLen {
+    /// The length `len` of an array type or repetition: a number, or a length given by const parameters. `None` if it
+    /// has no value, which has been reported.
+    pub(super) fn array_len(&mut self, len: &ast::Expr, negative_msg: &str) -> Option<ArrayLen> {
         if !self.mentions_const_param(len) {
-            return ArrayLen::Known(self.const_len(len, negative_msg));
+            return self.const_len(len, negative_msg).map(ArrayLen::Known);
         }
-        // an expression that names a parameter is a generic length (it was reported if it has no value)
-        match self.lower_const_expr(len) {
-            t if t == self.common.error => ArrayLen::Known(0),
-            t => ArrayLen::Generic(t),
-        }
+        // an expression that names a parameter is a generic length
+        let length = self.lower_const_expr(len);
+        (length != self.common.error).then_some(ArrayLen::Generic(length))
     }
 
     /// Whether `e` names a const parameter in scope.
@@ -186,8 +185,8 @@ impl<'p> Checker<'p> {
             ast::ExprKind::Lit(ast::Lit::Char(c)) => ConstVal { value: i128::from(*c), kind: ConstKind::Char },
             _ => match self.const_int(self.module, e) {
                 Ok(v) => ConstVal::int(v),
-                Err(msg) => {
-                    self.error_because(e.span, msg, CONST_FORMS, "write a literal, or arithmetic like `N + 1`");
+                Err(error) => {
+                    self.report_const_error(e, error, CONST_FORMS, "write a literal, or arithmetic like `N + 1`");
                     return self.common.error;
                 }
             },

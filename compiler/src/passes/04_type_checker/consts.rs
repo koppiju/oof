@@ -4,17 +4,17 @@
 //!
 //! The evaluation reads the syntax tree, because lengths and discriminants are needed before any expression is
 //! checked. It finds the types of the operands itself ([`Checker::shown_int_ty`]) and leaves the arithmetic in a
-//! type to [`constants::constant_operation`], which the checks of function bodies use as well: a constant has one
-//! value, whoever computes it.
+//! type to `lints::constants::evaluate`, which the checks of function bodies use as well: a constant has one value,
+//! whoever computes it. Why an expression has none: `const_errors.rs`.
 
 use std::collections::{BTreeMap, HashSet};
 
 use super::assoc_consts::ConstValue;
 use super::coerce::int_widens;
 use super::conditions;
+use super::const_errors::{self, ConstError};
 use super::expr::unparen;
 use super::infer::default_int_ty;
-use super::lints::constants;
 use super::types::int_suffix_ty;
 use super::{Checker, path_str};
 use crate::datastructures::const_values::ConstSite;
@@ -24,8 +24,6 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind, Types};
 use crate::passes::resolver::Binding;
-
-const NOT_CONST: &str = "expected a constant integer expression";
 
 /// The globals read by the initializer of each global (with the span of the read).
 pub(super) type InitDeps = BTreeMap<DefId, Vec<(DefId, Span)>>;
@@ -71,32 +69,40 @@ impl<'p> Checker<'p> {
         s.modifier != ast::DeclModifier::None || Self::has_attr(&item.attrs, "tls")
     }
 
-    /// Evaluates a length (of an array type or a repetition) in the current module. Errors are reported
-    /// (`negative_msg` for a negative value) and yield `0`. A length is a `usize`: a larger value is an error, not
+    /// Evaluates a length (of an array type or a repetition) in the current module. `None` for one without a value,
+    /// which is reported (`negative_msg` for a negative value). A length is a `usize`: a larger value is an error, not
     /// its low 64 bits.
-    pub(super) fn const_len(&mut self, e: &ast::Expr, negative_msg: &str) -> u64 {
+    pub(super) fn const_len(&mut self, e: &ast::Expr, negative_msg: &str) -> Option<u64> {
         match self.const_length(e) {
             Ok(n) if n < 0 => {
-                self.error_hint(e.span, negative_msg, "use a length of 0 or more");
-                0
-            }
-            Ok(n) => u64::try_from(n).unwrap_or_else(|_| {
                 self.error_because(
                     e.span,
-                    format!("the length {n} is too large"),
-                    format!("a length is a `usize`, which holds 0 to {}", u64::MAX),
-                    "use a smaller length",
+                    negative_msg,
+                    format!("the value of this length is {n}"),
+                    "use a length of 0 or more",
                 );
-                0
-            }),
-            Err(msg) => {
-                self.error_because(
-                    e.span,
-                    msg,
-                    "a length is computed at compile time",
+                None
+            }
+            Ok(n) => {
+                let length = u64::try_from(n).ok();
+                if length.is_none() {
+                    self.error_because(
+                        e.span,
+                        format!("the length {n} is too large"),
+                        format!("a length is a `usize`, which holds 0 to {}", u64::MAX),
+                        "use a smaller length",
+                    );
+                }
+                length
+            }
+            Err(error) => {
+                self.report_const_error(
+                    e,
+                    error,
+                    "a length is a `usize` that is computed at compile time",
                     "write an integer literal or an expression of constants",
                 );
-                0
+                None
             }
         }
     }
@@ -104,14 +110,14 @@ impl<'p> Checker<'p> {
     /// The value of the length `e` in the current module. Operands that show no type are numbers, so an intermediate
     /// result may leave the range of a `usize` (`5 - 6 + 4`); only an expression that needs a type (`~250 & 7`)
     /// computes in `usize`, the type of a length.
-    pub(super) fn const_length(&mut self, e: &ast::Expr) -> Result<i128, String> {
+    pub(super) fn const_length(&mut self, e: &ast::Expr) -> Result<i128, ConstError> {
         let number = self.silently(|this| this.const_int(this.module, e));
         number.or_else(|_| self.const_int_as(self.module, e, Some(IntTy::Usize)))
     }
 
     /// The value of the discriminant `e` of `module`. A discriminant has no declared type: an expression that needs
     /// one (`~0`) computes in the type its literals have by default, as in `x := ~0`.
-    pub(super) fn const_discriminant(&mut self, module: ModuleId, e: &ast::Expr) -> Result<i128, String> {
+    pub(super) fn const_discriminant(&mut self, module: ModuleId, e: &ast::Expr) -> Result<i128, ConstError> {
         let default = literal_values(e).map(|literals| default_int_ty(&literals));
         let number = self.silently(|this| this.const_int(module, e));
         number.or_else(|_| self.const_int_as(module, e, default))
@@ -158,7 +164,7 @@ impl<'p> Checker<'p> {
     /// Operands that show a type compute in it ([`Self::const_int_as`]). The others are numbers: their operators
     /// have the result of the mathematical operation, which is that of every integer type the operands and the
     /// result fit, and `~` has none.
-    pub(super) fn const_int(&mut self, module: ModuleId, e: &ast::Expr) -> Result<i128, String> {
+    pub(super) fn const_int(&mut self, module: ModuleId, e: &ast::Expr) -> Result<i128, ConstError> {
         self.const_int_as(module, e, None)
     }
 
@@ -169,7 +175,7 @@ impl<'p> Checker<'p> {
         module: ModuleId,
         e: &ast::Expr,
         expected: Option<IntTy>,
-    ) -> Result<i128, String> {
+    ) -> Result<i128, ConstError> {
         self.const_int_in(ConstScope { module, args: &[] }, e, expected)
     }
 
@@ -184,15 +190,17 @@ impl<'p> Checker<'p> {
         scope: ConstScope<'_>,
         e: &ast::Expr,
         expected: Option<IntTy>,
-    ) -> Result<i128, String> {
+    ) -> Result<i128, ConstError> {
         use ast::ExprKind as K;
+        let at = (scope.module, e.span);
+        let not_constant = || ConstError::not_constant(at.0, at.1);
         match self.computed_const(scope.module, e.span) {
             Some(ConstSite::Value(v)) => return Ok(v),
-            Some(ConstSite::Pending) => return Err(NOT_CONST.into()),
+            Some(ConstSite::Pending) => return Err(ConstError::not_constant(at.0, at.1)),
             None => {}
         }
         match &e.kind {
-            K::Lit(ast::Lit::Int { value, suffix }) => literal(*value as i128, suffix.map(int_suffix_ty).or(expected)),
+            K::Lit(ast::Lit::Int { value, suffix }) => literal(at, *value as i128, suffix.map(int_suffix_ty).or(expected)),
             K::Lit(ast::Lit::Char(c)) => Ok(*c as i128),
             K::Paren(inner) => self.const_int_in(scope, inner, expected),
             K::Block(b) if b.stmts.is_empty() && b.tail.is_some() => {
@@ -202,21 +210,27 @@ impl<'p> Checker<'p> {
             K::Unary { op: ast::UnOp::Neg, operand }
                 if let K::Lit(ast::Lit::Int { value, suffix }) = &unparen(operand).kind =>
             {
-                literal(-(*value as i128), suffix.map(int_suffix_ty).or(expected))
+                literal(at, -(*value as i128), suffix.map(int_suffix_ty).or(expected))
             }
             K::Unary { op: op @ (ast::UnOp::Neg | ast::UnOp::BitNot), operand } => {
                 let ty = self.shown_int_ty(scope, operand).or(expected);
                 let v = self.const_int_in(scope, operand, ty)?;
                 match (op, ty) {
-                    (ast::UnOp::Neg, _) => in_type(v.checked_neg(), ty),
+                    (ast::UnOp::Neg, _) => match (const_errors::negation(at, v, ty), ty) {
+                        (Err(error), Some(it)) => {
+                            let operands = [(&**operand, self.shown_int_ty(scope, operand))];
+                            Err(self.explain_operand_type(error, (scope, e), &operands, it, expected))
+                        }
+                        (r, _) => r,
+                    },
                     (_, Some(it)) => Ok(truncate(!v, it.bits(), it.is_signed())),
-                    (_, None) => Err(UNTYPED_NOT.into()),
+                    (_, None) => Err(const_errors::untyped_not(at)),
                 }
             }
-            K::Binary { op, lhs, rhs } => self.const_operation(scope, *op, (lhs, rhs), expected),
+            K::Binary { op, lhs, rhs } => self.const_operation(scope, e, *op, (lhs, rhs), expected),
             K::Cast { expr, ty } => {
                 let t = self.lower_ty_in(scope, ty);
-                let it = int_ty_of(&self.types, t).ok_or(NOT_CONST)?;
+                let it = int_ty_of(&self.types, t).ok_or_else(not_constant)?;
                 Ok(truncate(self.const_operand(scope, expr, Some(it))?, it.bits(), it.is_signed()))
             }
             K::Sizeof(ty) => {
@@ -225,47 +239,46 @@ impl<'p> Checker<'p> {
                     Some(s) => Ok(s as i128),
                     None => {
                         let t = self.ty_str(t);
-                        Err(format!(
-                            "`sizeof({t})` is not a compile-time constant: the size of `{t}` depends on the layout \
-                             the code generator chooses (only scalars, raw and function pointers and non-empty \
-                             arrays of them have a fixed size)"
-                        ))
+                        Err(const_errors::unknown_size(at, &t))
                     }
                 }
             }
-            K::Path { path, .. } if let Some((v, _)) = self.assoc_constant_int(scope, path) => v,
+            K::Path { path, .. } if let Some((v, _)) = self.assoc_constant_int(scope, path, e.span) => v,
             K::Call { callee, args } if args.is_empty() => {
-                self.type_query_int(scope, callee).map(|(v, _)| v).ok_or_else(|| NOT_CONST.into())
+                self.type_query_int(scope, callee).map(|(v, _)| v).ok_or_else(not_constant)
             }
             K::Path { path, .. } => match self.program.resolve_path(scope.module, path) {
                 Some(Binding::Def(d)) => match self.program.def(d).kind {
-                    DefKind::Static => self.const_static(d),
-                    DefKind::Variant => self.variant_discriminant(d).ok_or_else(|| NOT_CONST.to_string()),
-                    _ => Err(NOT_CONST.into()),
+                    DefKind::Static => self.const_read(d, at),
+                    DefKind::Variant => self.variant_discriminant(d).ok_or_else(not_constant),
+                    _ => Err(not_constant()),
                 },
-                _ => Err(format!("cannot find constant `{}`", path_str(path))),
+                _ => Err(const_errors::unknown_name(at, &path_str(path))),
             },
-            _ => Err(NOT_CONST.into()),
+            _ => Err(not_constant()),
         }
     }
 
-    /// `lhs op rhs` of [`Self::const_int_as`]: computed in the common type the operands show, else in `expected`.
-    /// The amount of a shift has a type of its own.
+    /// The operation `e`, `lhs op rhs`, of [`Self::const_int_as`]: computed in the common type the operands show, else
+    /// in `expected`. The amount of a shift has a type of its own.
     fn const_operation(
         &mut self,
         scope: ConstScope<'_>,
+        e: &ast::Expr,
         op: ast::BinOp,
         (lhs, rhs): (&ast::Expr, &ast::Expr),
         expected: Option<IntTy>,
-    ) -> Result<i128, String> {
+    ) -> Result<i128, ConstError> {
         let shift = matches!(op, ast::BinOp::Shl | ast::BinOp::Shr);
-        let ty = match (self.shown_int_ty(scope, lhs), self.shown_int_ty(scope, rhs)) {
+        let at = (scope.module, e.span);
+        let shown = (self.shown_int_ty(scope, lhs), self.shown_int_ty(scope, rhs));
+        let ty = match shown {
             (left, _) if shift => left,
             (Some(l), Some(r)) => match common_int_ty(l, r) {
                 Some(ty) => Some(ty),
                 None => {
                     let (a, b) = (self.const_int_in(scope, lhs, None)?, self.const_int_in(scope, rhs, None)?);
-                    return in_both_types(op, (l, a), (r, b));
+                    return in_both_types(at, op, (lhs.span, l, a), (rhs.span, r, b));
                 }
             },
             (l, r) => l.or(r),
@@ -274,8 +287,15 @@ impl<'p> Checker<'p> {
         let a = self.const_int_in(scope, lhs, ty)?;
         let b = if shift { self.const_operand(scope, rhs, None)? } else { self.const_int_in(scope, rhs, ty)? };
         match ty {
-            Some(it) => constants::constant_operation(op, it, a, b),
-            None => const_binary(op, a, b),
+            // a division by zero has no result in any type
+            Some(it) if b == 0 && matches!(op, ast::BinOp::Div | ast::BinOp::Rem) => {
+                const_errors::typed_operation(at, op, it, a, b)
+            }
+            Some(it) => const_errors::typed_operation(at, op, it, a, b).map_err(|error| {
+                let operands = [(lhs, shown.0), (rhs, shown.1.filter(|_| !shift))];
+                self.explain_operand_type(error, (scope, e), &operands, it, expected)
+            }),
+            None => const_errors::untyped_operation(at, op, a, b),
         }
     }
 
@@ -288,16 +308,17 @@ impl<'p> Checker<'p> {
         scope: ConstScope<'_>,
         e: &ast::Expr,
         target: Option<IntTy>,
-    ) -> Result<i128, String> {
-        let ty = match literal_values(e) {
-            Some(literals) if self.shown_int_ty(scope, e).is_none() => {
-                let fitting = target.filter(|_| conditions::is_constant(e));
-                let fitting = fitting.filter(|it| literals.iter().all(|v| fits(*v, Some(*it))));
-                Some(fitting.unwrap_or_else(|| default_int_ty(&literals)))
-            }
-            _ => None,
-        };
-        self.const_int_in(scope, e, ty)
+    ) -> Result<i128, ConstError> {
+        if let Some(literals) = literal_values(e)
+            && self.shown_int_ty(scope, e).is_none()
+        {
+            let fitting = target.filter(|_| conditions::is_constant(e));
+            let fitting = fitting.filter(|it| literals.iter().all(|v| fits(*v, Some(*it))));
+            let ty = fitting.unwrap_or_else(|| default_int_ty(&literals));
+            let value = self.const_int_in(scope, e, Some(ty));
+            return value.map_err(|error| self.explain_default_type(error, (scope, e), ty, target));
+        }
+        self.const_int_in(scope, e, None)
     }
 
     /// The integer type that the constant expression `e` of `scope` shows, if any: that of a literal with a
@@ -325,7 +346,7 @@ impl<'p> Checker<'p> {
                 int_ty_of(&self.types, t)
             }
             K::Sizeof(_) => Some(IntTy::Usize),
-            K::Path { path, .. } if let Some((_, ty)) = self.assoc_constant_int(scope, path) => ty,
+            K::Path { path, .. } if let Some((_, ty)) = self.assoc_constant_int(scope, path, e.span) => ty,
             K::Call { callee, args } if args.is_empty() => self.type_query_int(scope, callee).map(|(_, ty)| ty),
             K::Path { path, .. } => match self.program.resolve_path(scope.module, path) {
                 Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Static => self.static_int_ty(d),
@@ -367,12 +388,13 @@ impl<'p> Checker<'p> {
     }
 
     /// The value of the associated constant that `path` names in `scope` (`u16::BITS`), if it names one, with
-    /// its type if that is an integer type: an error if it is not an integer that folds.
+    /// its type if that is an integer type: an error (at the path, `span`) if it is not an integer that folds.
     fn assoc_constant_int(
         &mut self,
         scope: ConstScope<'_>,
         path: &ast::Path,
-    ) -> Option<(Result<i128, String>, Option<IntTy>)> {
+        span: Span,
+    ) -> Option<(Result<i128, ConstError>, Option<IntTy>)> {
         let saved = std::mem::replace(&mut self.module, scope.module);
         let found = self.assoc_constant_of_path(path);
         self.module = saved;
@@ -380,7 +402,10 @@ impl<'p> Checker<'p> {
         let args: Vec<TyId> = args.into_iter().map(|t| self.types.subst(t, scope.args)).collect();
         let value = match self.assoc_constant_folded(f, &args) {
             Some(ConstValue::Int(v)) => Ok(v),
-            _ => Err(format!("`{}` is not an integer constant known at compile time", path_str(path))),
+            _ => {
+                let declared = self.def_label(f, "this is its value, which must be a constant integer expression");
+                Err(const_errors::not_an_integer((scope.module, span), &path_str(path), declared))
+            }
         };
         let ty = self.assoc_constant_ty(f, &args);
         Some((value, self.arithmetic_ty(ty)))
@@ -402,29 +427,38 @@ impl<'p> Checker<'p> {
         sig.variants.iter().find(|v| v.def == variant).map(|v| v.discriminant)
     }
 
-    /// The value of the immutable global `d` (memoized; cycles are reported as errors).
-    pub(super) fn const_static(&mut self, d: DefId) -> Result<i128, String> {
-        if let Some(v) = self.const_cache.get(&d) {
-            return v.ok_or_else(|| NOT_CONST.to_string());
-        }
-        let Some((module, item, s)) = self.static_items.get(&d).copied() else {
-            return Err(NOT_CONST.into());
+    /// The value of the global `d`, read at `at` in a constant expression.
+    fn const_read(&mut self, d: DefId, at: (ModuleId, Span)) -> Result<i128, ConstError> {
+        let Some((module, item, s)) = self.static_items.get(&d) else {
+            return Err(ConstError::not_constant(at.0, at.1));
         };
         if Self::is_mutable_static(item, s) {
-            return Err(format!("`{}` is mutable and cannot be used in a constant expression", s.name.name));
+            return Err(const_errors::mutable_global(at, &s.name, *module));
         }
+        self.const_static(d).map_err(|error| const_errors::in_global(error, &self.program.def(d).name, at))
+    }
+
+    /// The value of the immutable global `d`, or why it has none (memoized, also the reason).
+    fn const_static(&mut self, d: DefId) -> Result<i128, ConstError> {
+        if let Some(value) = self.const_cache.get(&d) {
+            return value.clone();
+        }
+        let (module, _, s) = self.static_items[&d];
         if !self.static_tys.contains_key(&d) && !names_plain_type(&s.ty) {
             // its type is not known yet, and the value depends on it: no value for now
-            return Err(NOT_CONST.into());
+            return Err(ConstError::not_constant(module, s.value.span));
         }
-        if !self.const_evaluating.insert(d) {
-            return Err(format!("cyclic constant `{}`", s.name.name));
+        if let Some(start) = self.const_evaluating.iter().position(|x| *x == d) {
+            let cycle: Vec<&str> =
+                self.const_evaluating[start..].iter().map(|x| self.program.def(*x).name.as_str()).collect();
+            return Err(ConstError::Failed(const_errors::cycle(module, s.name.span, &cycle)));
         }
+        self.const_evaluating.push(d);
         let declared = self.static_int_ty(d);
-        let r = self.const_int_as(module, &s.value, declared);
-        self.const_evaluating.remove(&d);
-        self.const_cache.insert(d, r.as_ref().ok().copied());
-        r
+        let value = self.const_int_as(module, &s.value, declared);
+        self.const_evaluating.pop();
+        self.const_cache.insert(d, value.clone());
+        value
     }
 
     /// Folds the values of the immutable globals of integer or `char` type whose initializers are integer constant
@@ -570,13 +604,16 @@ impl<'p> Checker<'p> {
                 };
                 stack.push((cur, idx + 1));
                 if n == start {
-                    if path.iter().all(|p| !reported.contains(p)) {
+                    let known = |p: &DefId| {
+                        let (module, _, s) = self.static_items[p];
+                        reported.contains(p) || self.error_reported_at(module, s.name.span)
+                    };
+                    if !path.iter().any(known) {
                         reported.extend(path.iter().copied());
-                        let names: Vec<String> =
-                            path.iter().map(|p| format!("`{}`", self.program.def(*p).name)).collect();
+                        let names: Vec<&str> = path.iter().map(|p| self.program.def(*p).name.as_str()).collect();
                         let (module, _, s) = self.static_items[&start];
                         self.module = module;
-                        let mut d = self.err(s.name.span, format!("cyclic initialization of {}", names.join(", ")));
+                        let mut d = const_errors::cycle(module, s.name.span, &names);
                         for (p, next) in path.iter().zip(path.iter().skip(1).chain([&start])) {
                             let read = deps[p].iter().find(|(n, _)| n == next).map(|(_, s)| *s);
                             let (pm, nn) = (self.static_items[p].0, self.program.def(*next).name.clone());
@@ -584,9 +621,6 @@ impl<'p> Checker<'p> {
                                 d = d.label(pm, at, format!("`{nn}` is read here"));
                             }
                         }
-                        let d = d
-                            .note("each global of the cycle needs the value of the next one before it has its own")
-                            .hint("break the cycle: initialize one of the globals without the others");
                         self.emit(d);
                     }
                 } else if !path.contains(&n) && deps.contains_key(&n) {
@@ -598,13 +632,6 @@ impl<'p> Checker<'p> {
     }
 }
 
-/// The error of a constant expression without a value.
-const UNDEFINED: &str = "overflow or division by zero in constant expression";
-
-/// The error of `~` on an operand whose type nothing gives.
-const UNTYPED_NOT: &str =
-    "`~` needs an operand with a type in a constant expression (e.g. `~0u8`): its result depends on the width";
-
 /// Whether `ty` is the name of a type without arguments (`u8`, `Len`): lowering it needs nothing but the name.
 fn names_plain_type(ty: &ast::Type) -> bool {
     matches!(&ty.kind, ast::TypeKind::Path { args, .. } if args.is_empty())
@@ -615,16 +642,11 @@ fn fits(v: i128, ty: Option<IntTy>) -> bool {
     ty.is_none_or(|it| (it.range().0..=it.range().1).contains(&v))
 }
 
-/// The result `v` of a negation (`None`: it does not fit `i128`) if it lies in the type `ty` of its operand.
-fn in_type(v: Option<i128>, ty: Option<IntTy>) -> Result<i128, String> {
-    v.filter(|v| fits(*v, ty)).ok_or_else(|| UNDEFINED.to_string())
-}
-
-/// The integer literal `v` (with its sign), of the type `ty` if its suffix or its context gives one: no value if
-/// it does not fit the type.
-fn literal(v: i128, ty: Option<IntTy>) -> Result<i128, String> {
+/// The integer literal `v` (with its sign) at `at`, of the type `ty` if its suffix or its context gives one: no value
+/// if it does not fit the type.
+fn literal(at: (ModuleId, Span), v: i128, ty: Option<IntTy>) -> Result<i128, ConstError> {
     match ty {
-        Some(it) if !fits(v, ty) => Err(format!("integer literal `{v}` does not fit in `{}`", it.name())),
+        Some(it) if !fits(v, ty) => Err(const_errors::literal_error(at, v, it)),
         _ => Ok(v),
     }
 }
@@ -639,12 +661,19 @@ fn common_int_ty(l: IntTy, r: IntTy) -> Option<IntTy> {
     }
 }
 
-/// `a op b` on operands that show types without a common one. The operator of a function rejects them; a length or a
-/// discriminant may mix them (`WIDTH * sizeof(T)` with a `u32 WIDTH`) if the result is the same in both types.
-fn in_both_types(op: ast::BinOp, (l, a): (IntTy, i128), (r, b): (IntTy, i128)) -> Result<i128, String> {
-    match (constants::constant_operation(op, l, a, b), constants::constant_operation(op, r, a, b)) {
+/// The operation `op` at `at` on operands (their places, types and values) that show types without a common one. The
+/// operator of a function rejects them; a length or a discriminant may mix them (`WIDTH * sizeof(T)` with a
+/// `u32 WIDTH`) if the result is the same in both types.
+fn in_both_types(
+    at: (ModuleId, Span),
+    op: ast::BinOp,
+    lhs: (Span, IntTy, i128),
+    rhs: (Span, IntTy, i128),
+) -> Result<i128, ConstError> {
+    let compute = |ty| const_errors::typed_operation(at, op, ty, lhs.2, rhs.2);
+    match (compute(lhs.1), compute(rhs.1)) {
         (Ok(x), Ok(y)) if x == y => Ok(x),
-        _ => Err(format!("mismatched operand types for `{}`: `{}` and `{}`", op.symbol(), l.name(), r.name())),
+        _ => Err(const_errors::mismatched_operands(at, op, (lhs.0, lhs.1), (rhs.0, rhs.1))),
     }
 }
 
@@ -669,28 +698,4 @@ fn literal_values(e: &ast::Expr) -> Option<Vec<i128>> {
         }
         _ => None,
     }
-}
-
-/// Evaluates a binary operator on integer constants that show no type: the result as a number.
-pub(super) fn const_binary(op: ast::BinOp, a: i128, b: i128) -> Result<i128, String> {
-    use ast::BinOp::*;
-    let r = match op {
-        Add => a.checked_add(b),
-        Sub => a.checked_sub(b),
-        Mul => a.checked_mul(b),
-        Div => a.checked_div(b),
-        Rem => a.checked_rem(b),
-        Shl => u32::try_from(b).ok().and_then(|b| shifted_left(a, b)),
-        Shr => u32::try_from(b).ok().and_then(|b| a.checked_shr(b)),
-        BitAnd => Some(a & b),
-        BitOr => Some(a | b),
-        BitXor => Some(a ^ b),
-        _ => return Err(NOT_CONST.into()),
-    };
-    r.ok_or_else(|| UNDEFINED.to_string())
-}
-
-/// `a << by` as a number (`a * 2^by`), if it fits `i128`: no bit that is shifted out is lost unnoticed.
-fn shifted_left(a: i128, by: u32) -> Option<i128> {
-    a.checked_shl(by).filter(|shifted| shifted >> by == a)
 }

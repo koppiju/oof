@@ -278,7 +278,7 @@ impl<'p> Checker<'p> {
                         format!("`{}` has no negative values", it.name()),
                         "use a signed type, e.g. the suffix `i64`",
                     );
-                } else if v < lo || v > hi {
+                } else if (v < lo || v > hi) && !self.error_reported_at(self.module, span) {
                     self.error_because(
                         span,
                         format!("integer literal `{}` does not fit in `{}`", v, it.name()),
@@ -678,7 +678,9 @@ impl<'p> Checker<'p> {
         if self.const_pending(self.module, count) {
             return self.add_expr(ExprKind::Error, self.common.error, span, origin);
         }
-        let n = self.array_len(count, "the length of a repetition cannot be negative");
+        let Some(n) = self.array_len(count, "the length of a repetition cannot be negative") else {
+            return self.error_expr(span, origin);
+        };
         let et = self.ety(v);
         if !self.is_copy(et) && !self.lang.clone.is_some_and(|c| self.implements(et, c)) {
             self.report_unrepeatable(elem.span, et);

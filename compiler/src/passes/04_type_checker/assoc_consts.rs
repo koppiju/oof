@@ -127,9 +127,10 @@ impl Checker<'_> {
         if let Some(v) = self.assoc_const_cache.get(&key) {
             return *v;
         }
-        if !self.const_evaluating.insert(f) {
+        if self.const_evaluating.contains(&f) {
             return None;
         }
+        self.const_evaluating.push(f);
         let saved = self.save_context();
         self.enter_fn(f);
         let info = &self.fn_items[&f];
@@ -140,7 +141,7 @@ impl Checker<'_> {
         let v = value.and_then(|e| self.eval_constant(e, args, expected));
         let v = v.and_then(|v| self.fit_constant(v, ty));
         self.restore_context(saved);
-        self.const_evaluating.remove(&f);
+        self.const_evaluating.pop();
         self.assoc_const_cache.insert(key, v);
         v
     }

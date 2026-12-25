@@ -44,6 +44,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   and `1u8 << 9` are errors, `200u8 << 1` is 144, `250u8 +% 10` is 4. The wrapping and saturating operators are
   constant expressions too. The operand of a conversion computes as in a function, so `[u8; (1 << 40) as usize]` is an
   error (the shift of an `i32`). Lengths and discriminants without types are still computed as plain numbers.
+- A constant expression without a value is reported once, at the operation that fails, also if it stands in a global
+  that a length or a discriminant reads: the error shows the reads that lead there, says which operand gives the
+  operation its type, and the hint is an expression that works, e.g. `S as usize * 100`.
 - Fixed a memory-safety hole of constant indexes: an index written as a typed literal (`tab[200u8]` into a
   `[u8; 100]`) was neither rejected nor checked at run time, and neither was a plain literal into an array whose
   length is a const parameter (`xs[5]` in `u8 sixth[usize N](&[u8; N] xs)`, called with two elements); both read

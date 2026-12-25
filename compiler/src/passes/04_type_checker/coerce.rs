@@ -165,12 +165,15 @@ impl<'p> Checker<'p> {
                     TyKind::Int(it) => it.range(),
                     _ => (0, 0),
                 };
-                self.error_because(
-                    span,
-                    format!("integer literal `{}` does not fit in `{}`", value, t),
-                    format!("the range of `{}` is {}..={}", t, lo, hi),
-                    "use a wider type, or a value in the range",
-                );
+                // the literal in the value of a global may have been reported by a constant that reads it
+                if !self.error_reported_at(self.module, span) {
+                    self.error_because(
+                        span,
+                        format!("integer literal `{}` does not fit in `{}`", value, t),
+                        format!("the range of `{}` is {}..={}", t, lo, hi),
+                        "use a wider type, or a value in the range",
+                    );
+                }
                 self.infer.bind(v, ty);
                 Some(RANK_EXACT)
             }

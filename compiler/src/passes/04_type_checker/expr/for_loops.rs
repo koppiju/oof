@@ -17,7 +17,7 @@
 //! to the elements of each element (D145).
 
 use super::claims::LoopLocals;
-use super::collect::CollectInto;
+use super::collect::{CollectInto, Uncounted};
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ElemAccess, ExprId, ExprKind, ForIter, LocalKind};
@@ -114,7 +114,10 @@ impl<'p> Checker<'p> {
         if matches!(it, ForIter::Consume { .. }) {
             self.check_early_exits(&lp, f.iter.span, elem);
         }
-        let count = if lp.has_break || lp.has_continue { None } else { self.iteration_count(f.iter, &it) };
+        let count = match lp.has_break || lp.has_continue {
+            true => Err(Uncounted::Unknown),
+            false => self.iteration_count(f.iter, &it),
+        };
         let (body_id, collect, ty) = self.collect_for(body_id, f.body.span, into, count);
         self.add_expr(ExprKind::For { binding: l, iter: it, body: body_id, collect, invariant }, ty, span, origin)
     }

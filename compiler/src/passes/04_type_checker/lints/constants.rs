@@ -8,8 +8,7 @@
 //! operators never overflow.
 //!
 //! The arithmetic of constants in an integer type is defined here once ([`evaluate`]): for these checks, for the
-//! constant expressions of the type checker ([`constant_operation`]: lengths, discriminants, the values of
-//! globals) and for the constants of a checked body that later passes ask for ([`constant_values`]).
+//! constant expressions of the type checker (`consts.rs`: lengths, discriminants, the values of globals) and for the constants of a checked body that later passes ask for ([`constant_values`]).
 
 use super::super::consts::{int_ty_of, truncate};
 use super::Lints;
@@ -94,33 +93,8 @@ pub(crate) fn constant_values<const N: usize>(
     exprs.map(|e| values.value(e))
 }
 
-/// `a op b` on constants of the integer type `it`: the value the program computes, or why there is none (an
-/// operand is no value of the type, or the operation would panic).
-pub(in crate::passes::type_checker) fn constant_operation(
-    op: BinOp,
-    it: IntTy,
-    a: i128,
-    b: i128,
-) -> Result<i128, String> {
-    let (ty, sym) = (it.name(), op.symbol());
-    let amount = matches!(op, BinOp::Shl | BinOp::Shr);
-    if fits(it, a).is_none() || (!amount && fits(it, b).is_none()) {
-        return Err(format!("an operand of `{sym}` does not fit `{ty}`, the type of the operation"));
-    }
-    match evaluate(op, it, a, b) {
-        Some(Outcome::Value(v)) => Ok(v),
-        Some(Outcome::Overflow(exact)) => {
-            let result = Overflowing::Exact(exact).text();
-            Err(format!("`{a} {sym} {b}` overflows: the result {result} does not fit `{ty}`"))
-        }
-        Some(Outcome::DivByZero) => Err(format!("`{a} {sym} {b}` divides by zero")),
-        Some(Outcome::ShiftOutOfRange) => Err(format!("shift by {b} is out of range for `{ty}`")),
-        None => Err(format!("`{sym}` does not compute an integer constant")),
-    }
-}
-
 /// The result of an operation on constants.
-enum Outcome {
+pub(in crate::passes::type_checker) enum Outcome {
     Value(i128),
     /// the exact result (`None`: beyond `i128`), which does not fit the type
     Overflow(Option<i128>),
@@ -129,7 +103,7 @@ enum Outcome {
 }
 
 /// `a op b` in the integer type `it` (`None` for operators that do not compute integers).
-fn evaluate(op: BinOp, it: IntTy, a: i128, b: i128) -> Option<Outcome> {
+pub(in crate::passes::type_checker) fn evaluate(op: BinOp, it: IntTy, a: i128, b: i128) -> Option<Outcome> {
     let (bits, signed) = (it.bits(), it.is_signed());
     let checked = |v: Option<i128>| match v {
         Some(v) if fits(it, v).is_some() => Outcome::Value(v),

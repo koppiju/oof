@@ -22,6 +22,15 @@ pub(super) enum CollectInto {
     Owned,
 }
 
+/// Why the number of iterations of a `for` loop is not known when the loop is checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Uncounted {
+    /// a bound names this const parameter, whose value differs between the instances of the function
+    ConstParam(String),
+    /// the loop runs as often as values decide that are known only when it runs, or it can skip elements
+    Unknown,
+}
+
 /// The collection the context of a `for` loop expects.
 #[derive(Debug, Clone, Copy)]
 enum Expected {
@@ -32,7 +41,7 @@ enum Expected {
     /// a growable array with this element type
     Buffer(TyId),
     /// an array type `ty` = `[elem; len]`
-    Array { ty: TyId, elem: TyId, len: u64 },
+    Array { ty: TyId, elem: TyId, len: ArrayLen },
 }
 
 impl Expected {
@@ -103,8 +112,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Whether and how a `for` loop collects the values of its checked `body`, given its iteration `count` if that is
-    /// known at compile time and the loop cannot skip an element. Returns the body (converted to the expected element
+    /// Whether and how a `for` loop collects the values of its checked `body`, given its iteration `count` (known at
+    /// compile time only if the loop cannot skip an element). Returns the body (converted to the expected element
     /// type, if any), the way of collecting (`None`: a body of type `u0` or `!` makes the loop a statement) and the
     /// type of the loop (erroneous for an erroneous body).
     pub(super) fn collect_for(
@@ -112,7 +121,7 @@ impl<'p> Checker<'p> {
         body: ExprId,
         body_span: Span,
         into: CollectInto,
-        count: Option<u64>,
+        count: Result<u64, Uncounted>,
     ) -> (ExprId, Option<Collect>, TyId) {
         let t = self.resolve(self.ety(body));
         match self.kind_of(t) {
@@ -121,25 +130,29 @@ impl<'p> Checker<'p> {
             _ if self.is_unit_like(t) => return (body, None, self.common.unit),
             _ => {}
         }
-        let expected = self.expected_collection(into);
+        let expected = match (self.expected_collection(into), &count) {
+            // a loop whose count depends on a const parameter: the error names it
+            (Expected::Any, Err(Uncounted::ConstParam(_))) => self.expected_generic_array(into),
+            (expected, _) => expected,
+        };
         let (body, elems) = self.collected_elements(body, t, expected);
         // filtering may skip elements
-        let count = if elems.filter { None } else { count };
+        let count = if elems.filter { Err(Uncounted::Unknown) } else { count };
         let buffer = Collect::Buffer { filter: elems.filter };
         let collect = match expected {
             Expected::Buffer(_) | Expected::Owned => buffer,
             // a loop that never runs yields an empty growable array (`[T; 0]` cannot be the type of a variable)
-            Expected::Any if count.is_some_and(|n| n > 0) && self.is_plain_copy(elems.ty) => Collect::Array,
+            Expected::Any if matches!(count, Ok(1..)) && self.is_plain_copy(elems.ty) => Collect::Array,
             Expected::Any => buffer,
             Expected::Array { ty, len, .. } => {
-                if !self.check_array_collection(ty, len, count, elems.ty, body_span) {
+                if !self.check_array_collection(ty, len, &count, elems.ty, body_span) {
                     return (body, Some(buffer), self.common.error);
                 }
                 Collect::Array
             }
         };
         let ty = match (collect, count) {
-            (Collect::Array, Some(len)) => self.types.array(elems.ty, len),
+            (Collect::Array, Ok(len)) => self.types.array(elems.ty, len),
             _ => self.types.intern(TyKind::Buffer(elems.ty)),
         };
         (body, Some(collect), ty)
@@ -155,7 +168,17 @@ impl<'p> Checker<'p> {
         let t = self.resolve(t);
         match self.kind_of(t) {
             TyKind::Buffer(elem) => Expected::Buffer(elem),
-            TyKind::Array { elem, len: ArrayLen::Known(len) } => Expected::Array { ty: t, elem, len },
+            TyKind::Array { elem, len: len @ ArrayLen::Known(_) } => Expected::Array { ty: t, elem, len },
+            _ => Expected::Any,
+        }
+    }
+
+    /// The array type of a generic length (`[T; N]`) that the value of the loop must have, if any.
+    fn expected_generic_array(&mut self, into: CollectInto) -> Expected {
+        let CollectInto::Expected(Expect::Coerce(ty)) = into else { return Expected::Any };
+        let ty = self.resolve(ty);
+        match self.kind_of(ty) {
+            TyKind::Array { elem, len: len @ ArrayLen::Generic(_) } => Expected::Array { ty, elem, len },
             _ => Expected::Any,
         }
     }
@@ -184,12 +207,22 @@ impl<'p> Checker<'p> {
 
     /// Checks that a loop running `count` times (if known) can produce the expected array type `expected` =
     /// `[elem; len]` with elements of type `elem`; reports an error and returns `false` otherwise.
-    fn check_array_collection(&mut self, expected: TyId, len: u64, count: Option<u64>, elem: TyId, span: Span) -> bool {
+    fn check_array_collection(
+        &mut self,
+        expected: TyId,
+        len: ArrayLen,
+        count: &Result<u64, Uncounted>,
+        elem: TyId,
+        span: Span,
+    ) -> bool {
         let es = self.ty_str(expected);
-        if count != Some(len) {
+        if count.as_ref().ok().copied() != len.known() || len.known().is_none() {
             let why = match count {
-                Some(n) => format!("it runs {n} times"),
-                None => "the number of its elements is not known at compile time".to_string(),
+                Ok(n) => format!("it runs {n} times"),
+                Err(Uncounted::ConstParam(name)) => {
+                    format!("its number of iterations depends on the const parameter `{name}`")
+                }
+                Err(Uncounted::Unknown) => "the number of its elements is not known at compile time".to_string(),
             };
             self.error_because(
                 span,
@@ -217,43 +250,58 @@ impl<'p> Checker<'p> {
 
     /// The number of iterations of a `for` loop over `it` (from the iterand `iter`) if it is known at compile time: a
     /// range whose bounds are constant expressions, or the elements of an array (`[T; N]` by value or link).
-    pub(super) fn iteration_count(&mut self, iter: &ast::Expr, it: &ForIter) -> Option<u64> {
+    pub(super) fn iteration_count(&mut self, iter: &ast::Expr, it: &ForIter) -> Result<u64, Uncounted> {
         match it {
             ForIter::Range { lo, hi, inclusive } => {
                 let ast::ExprKind::Range { lo: Some(lo_ast), hi: Some(hi_ast), .. } = &unparen(iter).kind else {
-                    return None;
+                    return Err(Uncounted::Unknown);
                 };
                 let lo = self.const_bound(lo_ast, *lo)?;
                 let hi = self.const_bound(hi_ast, *hi)?;
-                u64::try_from((hi - lo + i128::from(*inclusive)).max(0)).ok()
+                u64::try_from((hi - lo + i128::from(*inclusive)).max(0)).map_err(|_| Uncounted::Unknown)
             }
             ForIter::Elements { seq, .. } | ForIter::Consume { seq } => match self.kind_of(self.ety(*seq)) {
-                TyKind::Array { len, .. } => len.known(),
-                _ => None,
+                TyKind::Array { len: ArrayLen::Known(len), .. } => Ok(len),
+                TyKind::Array { len: ArrayLen::Generic(len), .. } => Err(self.depends_on(len)),
+                _ => Err(Uncounted::Unknown),
             },
-            ForIter::Next { .. } | ForIter::RangeValue { .. } => None,
+            ForIter::Next { .. } | ForIter::RangeValue { .. } => Err(Uncounted::Unknown),
         }
     }
 
     /// The value of a range bound (`ast`, checked as `hir`) if it is an integer constant expression, computed in
     /// the type of the bound. A bound that names a variable or a const parameter is never constant: the evaluation
     /// of constant expressions resolves names in the module, where a global may have the same name.
-    fn const_bound(&mut self, ast: &ast::Expr, hir: ExprId) -> Option<i128> {
+    fn const_bound(&mut self, ast: &ast::Expr, hir: ExprId) -> Result<i128, Uncounted> {
         let ty = match self.kind_of(self.ety(hir)) {
-            TyKind::Error => return None,
+            TyKind::Error => return Err(Uncounted::Unknown),
             TyKind::Int(it) => Some(it),
             _ => None,
         };
-        if self.names_variable(hir) {
-            return None;
+        if let Some(variable) = self.named_variable(hir) {
+            return Err(variable);
         }
-        self.const_int_as(self.module, ast, ty).ok()
+        self.const_int_as(self.module, ast, ty).map_err(|_| Uncounted::Unknown)
     }
 
-    /// Whether the expression or one of its sub-expressions is a local variable or a const parameter.
-    fn names_variable(&self, e: ExprId) -> bool {
-        let kind = &self.ex(e).kind;
-        let variable = matches!(kind, ExprKind::Local(_) | ExprKind::ConstArg(_));
-        variable || kind.children().0.into_iter().any(|c| self.names_variable(c))
+    /// The first local variable or const parameter in the expression, as the reason why its value is not known.
+    fn named_variable(&mut self, e: ExprId) -> Option<Uncounted> {
+        let children = match &self.ex(e).kind {
+            ExprKind::Local(_) => return Some(Uncounted::Unknown),
+            ExprKind::ConstArg(param) => {
+                let param = *param;
+                return Some(self.depends_on(param));
+            }
+            kind => kind.children().0,
+        };
+        children.into_iter().find_map(|c| self.named_variable(c))
+    }
+
+    /// The reason why a number given by the const type `ty` (a const parameter, or an expression of them) is not known.
+    fn depends_on(&mut self, ty: TyId) -> Uncounted {
+        match self.kind_of(ty) {
+            TyKind::Param { name, .. } => Uncounted::ConstParam(name),
+            _ => Uncounted::Unknown,
+        }
     }
 }

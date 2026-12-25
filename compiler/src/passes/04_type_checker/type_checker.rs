@@ -66,6 +66,7 @@ mod numeric_notes;
 mod on_error;
 mod retired;
 mod sources;
+mod const_errors;
 mod const_generics;
 mod consts;
 mod ctors;
@@ -347,10 +348,11 @@ pub(super) struct Checker<'p> {
     defer_obligations: bool,
     /// the `(type, trait)` goals of `implements` being proven (for recursive types)
     implements_goals: Vec<(TyId, DefId)>,
-    /// values of integer constants (statics, discriminants) computed by `const_int`
-    const_cache: HashMap<DefId, Option<i128>>,
-    /// globals and associated constants whose constant value is being computed (to detect cycles)
-    const_evaluating: HashSet<DefId>,
+    /// the values of immutable globals computed by `const_static`, or why they have none
+    const_cache: HashMap<DefId, Result<i128, const_errors::ConstError>>,
+    /// globals and associated constants whose constant value is being computed, each for the one before it (to
+    /// detect cycles)
+    const_evaluating: Vec<DefId>,
     /// the folded values of associated constants for the type arguments of their impls (`assoc_consts`)
     assoc_const_cache: HashMap<(DefId, Vec<TyId>), Option<assoc_consts::ConstValue>>,
 
@@ -443,7 +445,7 @@ impl<'p> Checker<'p> {
             defer_obligations: true,
             implements_goals: Vec::new(),
             const_cache: HashMap::new(),
-            const_evaluating: HashSet::new(),
+            const_evaluating: Vec::new(),
             assoc_const_cache: HashMap::new(),
             module: program.root,
             self_ty: None,

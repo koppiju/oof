@@ -2,6 +2,7 @@
 //! (`docs/language-reference/src/types/optionals.md`), arrays, growable arrays and slices (`docs/language-reference/src/types/arrays.md`):
 //! allocation, links, dereferences, field access and indexing.
 
+use super::super::const_errors::ConstError;
 use super::super::consts::truncate;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -317,7 +318,7 @@ impl<'p> Checker<'p> {
         match &inner.kind {
             ast::ExprKind::List(_) | ast::ExprKind::Repeat { .. } => {
                 if let ast::ExprKind::Repeat { count, .. } = &inner.kind
-                    && self.const_length(count).is_err()
+                    && matches!(self.const_length(count), Err(ConstError::NotConstant(_)))
                 {
                     self.unsupported(count.span, "`new [e; n]` with a non-constant length is");
                     return self.error_expr(span, origin);

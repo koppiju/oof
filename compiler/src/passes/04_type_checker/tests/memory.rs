@@ -235,7 +235,7 @@ fn lengths_that_do_not_fit_are_errors() {
     err_main("a := [7u8; (3 << 127) + 2 - (1 << 127)]", "shift by 127 is out of range for `usize`");
     let least = "(0 - 9223372036854775808 * (18446744073709551615 + 1))";
     err_main(&format!("a := [7u8; 3 - -{least} + {least}]"), "does not fit `usize`");
-    err_main("a := [7u8; 4 / (2 - 2)]", "`4 / 0` divides by zero");
+    err_main("a := [7u8; 4 / (2 - 2)]", "division by zero: the divisor is always 0");
     err_main("a := [7u8; 0 - 3]", "negative");
     let t = ok_main("a := [7u8; (1 << 100 >> 98) - 1]");
     assert_eq!(local_ty(&t, "a"), "[u8; 3]");
@@ -269,13 +269,13 @@ fn constant_expressions_compute_in_the_types_of_their_operands() {
     assert_eq!(len("(-1 as u8) as usize"), "[u8; 255]");
     // types without a common one, with one result in both
     assert_eq!(len("2u32 * 3usize"), "[u8; 6]");
-    err_main("a := [7u8; 200u8 + 100]", "`200 + 100` overflows: the result 300 does not fit `u8`");
-    err_main("a := [7u8; u8::MAX + 1]", "`255 + 1` overflows: the result 256 does not fit `u8`");
+    err_main("a := [7u8; 200u8 + 100]", "this arithmetic always overflows: the result 300 does not fit `u8`");
+    err_main("a := [7u8; u8::MAX + 1]", "this arithmetic always overflows: the result 256 does not fit `u8`");
     err_main("a := [7u8; 1u8 << 9]", "shift by 9 is out of range for `u8`");
     err_main("a := [7u8; 1u32 - 2i32]", "mismatched operand types for `-`: `u32` and `i32`");
     err_main("a := [7u8; 300u8]", "integer literal `300` does not fit in `u8`");
     err_main("a := [7u8; (1 << 40) as usize]", "shift by 40 is out of range for `i32`");
-    err_main("a := [7u8; (~0 / 0) as usize]", "divides by zero");
+    err_main("a := [7u8; (~0 / 0) as usize]", "division by zero");
 }
 
 /// A constant global has the value its initializer has in the program: computed in the type its operands show,
@@ -311,4 +311,74 @@ fn associated_constants_compute_in_their_types() {
 fn discriminants_compute_with_default_types() {
     let t = ok("enum Sign(Minus = ~0, Zero, Plus)\nu8 main() { a := [7u8; Sign::Plus as usize + 1]\n0 }");
     assert_eq!(local_ty(&t, "a"), "[u8; 2]");
+}
+
+/// The only error of `src`: its message, its first hint and the lines of its labels.
+#[track_caller]
+fn only_error(src: &str) -> (String, String, Vec<String>) {
+    let (_, diags) = check(src);
+    let errors: Vec<_> = diags.errors().collect();
+    let [d] = errors.as_slice() else { panic!("expected one error, got {errors:#?}\nin:\n{src}") };
+    (d.msg.clone(), d.hints()[0].to_string(), d.labels_by_line(src))
+}
+
+/// A constant without a value is reported once, where its computation fails: in the global that contains the
+/// operation, with the reads that lead there.
+#[test]
+fn failing_globals_are_reported_at_the_operation() {
+    let (msg, _, labels) = only_error("u8 K = B\nu8 B = 5 / Z\nu8 Z = 0\nstruct S([u8; K] x)\nu8 main() { 0 }");
+    assert_eq!(msg, "division by zero: the divisor is always 0");
+    assert_eq!(labels, ["1: `B` is read here", "4: `K` is read here"]);
+
+    let src = "u8 K = 200u8 + 100\nu8 main() { a := [0u8; K]\nb := [0u8; K as usize + 1]\n0 }";
+    let (msg, _, labels) = only_error(src);
+    assert_eq!(msg, "this arithmetic always overflows: the result 300 does not fit `u8`");
+    assert_eq!(labels[1..], ["2: `K` is read here"]);
+
+    let (msg, _, labels) = only_error("struct B([u8; X] b)\nusize X = Y\nusize Y = X\nu8 main() { 0 }");
+    assert_eq!(msg, "cyclic initialization of `X`, `Y`");
+    assert_eq!(labels, ["3: `X` is read here", "2: `Y` is read here", "1: `X` is read here"]);
+
+    let (msg, ..) = only_error("u8 K = 300\nstruct S([u8; K] x)\nenum E(A = K)\nu8 main() { 0 }");
+    assert_eq!(msg, "integer literal `300` does not fit in `u8`");
+}
+
+/// A global that is no constant is no error by itself: the use that needs a constant is, with the reason.
+#[test]
+fn globals_that_are_no_constants_are_reported_at_their_use() {
+    let src = "usize n() { 3 }\nusize K = n()\nu8 main() { a := [0u8; K]\n0 }";
+    let (msg, _, labels) = only_error(src);
+    assert_eq!(msg, "the value of `K` is not known at compile time");
+    assert_eq!(labels, ["2: expected a constant integer expression"]);
+    let (msg, _, labels) = only_error("@tls mut usize K = 3\nu8 main() { a := [0u8; K]\n0 }");
+    assert_eq!(msg, "`K` is mutable and cannot be used in a constant expression");
+    assert_eq!(labels, ["1: `K` is declared here"]);
+}
+
+/// An operation that fails in the type of its operands says why it has the type, and the hint compiles.
+#[test]
+fn failing_operations_explain_their_types() {
+    let error = |expr: &str| only_error(&format!("u8 S = 9\nu8 main() {{ a := [0u8; {expr}]\n0 }}"));
+    let (msg, hint, labels) = error("S * 100");
+    assert_eq!(msg, "this arithmetic always overflows: the result 900 does not fit `u8`");
+    assert_eq!(hint, "convert the operand first: `S as usize * 100`");
+    assert_eq!(labels, ["2: this has the type `u8`, so the operation computes in it"]);
+    let (_, hint, labels) = error("(1 << 40) as usize");
+    assert_eq!(hint, "give the literal the type it needs: `1usize << 40`");
+    assert_eq!(labels, ["2: this literal has the type `i32`"]);
+    let (_, hint, _) = error("(S + 250) as u32");
+    assert_eq!(hint, "convert the operand first: `S as usize + 250`");
+    let (msg, hint, _) = error("(-S) as usize");
+    assert_eq!(msg, "this arithmetic always overflows: the result -9 does not fit `u8`");
+    assert_eq!(hint, "convert the operand first: `-(S as i64)`");
+    let (_, hint, _) = error("1u8 << 9");
+    assert_eq!(hint, "convert the operand first: `1u8 as usize << 9`");
+}
+
+/// A loop whose number of iterations depends on a const parameter gives no array; the error names the parameter.
+#[test]
+fn loops_over_const_parameters_name_them() {
+    let why = "its number of iterations depends on the const parameter `N`";
+    err("u8 g[u8 N]() { [u8; 4] a = for i in 0..N => i\na[0] }\nu8 main() { g[4]() }", why);
+    err("[u8; N] g[u8 N]() { return for i in 0..N => i }\nu8 main() { g[4]()[0] }", why);
 }

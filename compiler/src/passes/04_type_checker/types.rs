@@ -92,8 +92,10 @@ impl<'p> Checker<'p> {
             }
             K::Array { elem, len } => {
                 let elem = self.lower_ty(elem);
-                let len = self.array_len(len, "an array length cannot be negative");
-                self.types.intern(TyKind::Array { elem, len })
+                match self.array_len(len, "an array length cannot be negative") {
+                    Some(len) => self.types.intern(TyKind::Array { elem, len }),
+                    None => self.common.error,
+                }
             }
             // a value given for a const parameter (D164)
             K::Const(e) => self.lower_const_expr(e),
