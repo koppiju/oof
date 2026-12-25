@@ -43,6 +43,12 @@ pub(crate) enum Root {
     At { addr: Value, lookup: &'static str },
 }
 
+impl Root {
+    pub(crate) fn is_null(&self) -> bool {
+        matches!(self, Root::Null)
+    }
+}
+
 /// A place translated to IR.
 #[derive(Debug, Clone)]
 pub(crate) struct PlaceLl {

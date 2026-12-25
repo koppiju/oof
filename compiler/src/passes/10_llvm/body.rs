@@ -16,6 +16,7 @@ mod frames;
 mod intrinsics;
 mod operands;
 mod places;
+mod runtime_ops;
 mod rvalues;
 mod statements;
 mod terminators;
@@ -64,6 +65,11 @@ impl FnLl<'_> {
     /// The address of the value of the local `l` (`None`: it has no value).
     pub(crate) fn local(&self, l: Local) -> Option<&Value> {
         self.locals[l.0 as usize].as_ref()
+    }
+
+    /// Whether the function is an implicit destructor (with the hidden parameters of one).
+    pub(crate) fn in_destructor(&self) -> bool {
+        self.destructor.is_some()
     }
 }
 
@@ -199,9 +205,11 @@ impl Ll<'_, '_> {
                 // obligations are proven (and removed) by hybrid borrow checking
                 StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
                 StatementKind::SetNone(place) => self.set_none(f, place)?,
-                StatementKind::DestroyGroup { .. } => return Err("destruction groups".into()),
+                StatementKind::DestroyGroup { places, partial, check } => {
+                    self.destroy_group(f, places, partial, *check, origin)?
+                }
                 StatementKind::Drop(place) => self.drop_place(f, place)?,
-                StatementKind::Rt(_) => return Err("runtime operations of hybrid borrow checking".into()),
+                StatementKind::Rt(op) => self.rt_op(f, op, origin)?,
             }
         }
         self.terminator(f, block)
