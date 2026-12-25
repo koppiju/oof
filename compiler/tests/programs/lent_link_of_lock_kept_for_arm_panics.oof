@@ -1,0 +1,22 @@
+//@ panic: access conflicts with a held view
+// A link made from the binding of a `lock` block belongs to the view of the block, not to that of an arm after it.
+use std.io
+
+struct Inventory([u32] items)
+struct Player(?Inventory bag)
+
+u0 change(&mut Player player) {
+    mut &mut ?Inventory kept
+    lock player.bag as mut whole { kept = &mut whole }
+    if some(inventory) = &mut player.bag {
+        *kept = none
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Inventory([1, 2, 3]))
+    change(&mut player)
+    0
+}

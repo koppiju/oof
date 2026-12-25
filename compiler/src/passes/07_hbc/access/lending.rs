@@ -9,13 +9,16 @@
 //! **Lent links.** A local holds a lent link if every assignment to it is a link to a place reached from a lent link
 //! (or a lender) by a single dereference of it and no further crossing into another root, or a copy of a lent link,
 //! and its address is never taken (nothing changes it behind the assignments). A link lent by a binding counts only
-//! where the binding's view may be held, so it never stands for a view that has ended.
+//! where the binding's own registration is open, so it never stands for a view that has ended: a later arm on the same
+//! place registers a view of its own, which this link does not belong to. Nor does it stand for the view of an
+//! earlier round of a loop: a local that only this binding lends to has no value at the start of a round (the
+//! initialization analysis rejects its use).
 //!
 //! **Lent parameters.** Only functions whose callers are all known take part (no address taken, no context start,
 //! no destructor) and that are called at all. A link parameter that is never assigned and whose address is never
 //! taken is
 //!
-//! - *always lent* if every call passes a link that is lent there: a link lent by a binding whose view may be held,
+//! - *always lent* if every call passes a link that is lent there: a link lent by a binding whose view is held,
 //!   or by an always-lent parameter of the caller (a greatest fixpoint over the call graph, so that recursive
 //!   functions passing the parameter on keep it lent). Its accesses are judged statically as lent ([`Lent::Yes`]);
 //! - *sometimes lent* otherwise, if some call passes a link that may be lent (a least fixpoint). It takes a hidden
@@ -39,17 +42,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::views::BodyViews;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Lent, Local, Operand, Place, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
+use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::lifetime::Location;
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::targets::address_taken;
 use crate::passes::hbc::types::{Crossing, TypeRel};
+use crate::passes::mir_build::{OpenView, step_views};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// What lends the link in a local: the holder of the view registered by an `enter_view`, or the caller that passed
@@ -103,7 +107,7 @@ struct Params {
 /// The lending analysis of one body.
 struct BodyLending<'b> {
     body: &'b Body,
-    /// the registrations of the lexical views that may be held at the points the analysis asks about (only they can
+    /// the registrations of the lexical views that are held at the points the analysis asks about (only they can
     /// be the views of lenders, [`Body::lenders`]); points that are never reached are missing, and there are none
     /// if the body has no lenders
     held: FxHashMap<Location, BTreeSet<InstrId>>,
@@ -116,7 +120,7 @@ struct BodyLending<'b> {
 
 impl<'b> BodyLending<'b> {
     fn new(rel: &'b TypeRel<'b>, body: &'b Body) -> BodyLending<'b> {
-        let held = if body.lenders.is_empty() { FxHashMap::default() } else { held_registrations(rel, body) };
+        let held = if body.lenders.is_empty() { FxHashMap::default() } else { held_registrations(body) };
         let mut derived = Vec::new();
         for bb in &body.blocks {
             for st in &bb.statements {
@@ -192,7 +196,7 @@ impl<'b> BodyLending<'b> {
     }
 
     /// Whether the link in `l` is lent at `at`, given the lent locals and the always-lent parameters `always`: by a
-    /// binding whose view may be held there (a point that is never reached lends anything), by an always-lent
+    /// binding whose view is held there (a point that is never reached lends anything), by an always-lent
     /// parameter, or if the caller lent the parameter.
     fn lent_at(&self, lent: &FxHashMap<Local, Lender>, always: &BTreeSet<Local>, l: Local, at: Location) -> Lent {
         match lent.get(&l) {
@@ -225,28 +229,42 @@ impl<'b> BodyLending<'b> {
     }
 }
 
-/// The registrations of the lexical views that may be held at every access check and call of the body (unreached
+/// The views held at the start of each block (`None`: never reached). Views follow the scopes of the source, so all
+/// paths to a block arrive with the same views (one that is open on some paths only would not count).
+fn views_at_blocks(body: &Body) -> Vec<Option<Vec<OpenView>>> {
+    forward(
+        body,
+        Vec::new(),
+        &|acc, new| {
+            let before = acc.len();
+            acc.retain(|v| new.contains(v));
+            acc.len() != before
+        },
+        &|b, open| {
+            let mut open = open.clone();
+            body.blocks[b].statements.iter().for_each(|st| step_views(st, &mut open));
+            same_on_all_edges(body, b, Some(open))
+        },
+    )
+}
+
+/// The registrations of `lock` blocks and arms that are open at every access check and call of the body (unreached
 /// points are missing).
-fn held_registrations(rel: &TypeRel, body: &Body) -> FxHashMap<Location, BTreeSet<InstrId>> {
-    let mut points = FxHashSet::default();
-    for (b, bb) in body.blocks.iter().enumerate() {
+fn held_registrations(body: &Body) -> FxHashMap<Location, BTreeSet<InstrId>> {
+    let ids = |open: &[OpenView]| open.iter().map(|v| v.id).collect();
+    let mut held = FxHashMap::default();
+    for (b, open) in views_at_blocks(body).into_iter().enumerate() {
+        let (Some(mut open), bb) = (open, &body.blocks[b]) else { continue };
         for (k, st) in bb.statements.iter().enumerate() {
             if matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckAccess { .. })) {
-                points.insert((b, k));
+                held.insert((b, k), ids(&open));
             }
+            step_views(st, &mut open);
         }
         if matches!(bb.terminator.kind, TerminatorKind::Call { .. }) {
-            points.insert((b, bb.statements.len()));
+            held.insert((b, bb.statements.len()), ids(&open));
         }
     }
-    let views = BodyViews::new(rel, body);
-    let mut held = FxHashMap::default();
-    views.for_each_point(&mut |at, h| {
-        if points.contains(&at) {
-            let ops = h.lexical_views().flat_map(|v| views.views[v].ops.iter().map(|(op, _)| *op));
-            held.insert(at, ops.collect());
-        }
-    });
     held
 }
 

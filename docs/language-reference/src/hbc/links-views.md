@@ -154,6 +154,9 @@ u8 main() {
 }
 ```
 
+The link belongs to the view of this one block or arm. If it is kept and used while a later arm runs on the same place,
+the access is checked and conflicts with the view of that arm.
+
 An access on any *other* way to the same storage is still checked, even in the same function. The other fields of a
 matched struct are the exception: while an arm works on `p.slot`, the function may read and write `p.gold`, because that
 does not change what the arm has bound. A write to `p.slot` itself or to all of `*p` is checked, and so is every access

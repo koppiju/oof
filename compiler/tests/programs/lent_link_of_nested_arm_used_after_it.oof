@@ -1,0 +1,29 @@
+// Two arms on the same place inside of each other, which only read. A link of the inner one is used after it has ended,
+// while the outer one still runs: both only read, so nothing conflicts.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+usize count(&?Inventory link) { if some(inventory) = link { inventory.items.len } else { 0 } }
+
+usize look(&Player player) {
+    mut &?Inventory kept
+    match &player.slot {
+        Slot::Full(outer) => {
+            match &player.slot {
+                Slot::Full(inner) => { kept = &inner }
+                Slot::Empty => return 0
+            }
+            count(kept) + count(&outer)
+        }
+        Slot::Empty => 0
+    }
+}
+
+u8 main() {
+    player := Player(Slot::Full(Inventory([1, 2, 3])), 0)
+    io::println(f"{look(&player)}")
+    0
+}

@@ -1,0 +1,23 @@
+// Within its own arm, a trait method may work on the link.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+trait Fill { u0 mut.fill(u32 item) }
+impl Fill for Inventory { u0 mut.fill(u32 item) { this.items.push(item) } }
+
+u0 run[T: Fill](&mut T value, u32 item) { value.fill(item) }
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1])), 7)
+    for round in 0..2u32 {
+        if Slot::Full(inventory) = &mut player.slot {
+            run(&mut inventory, round)
+            inventory.fill(player.gold)
+        }
+    }
+    if Slot::Full(inventory) = &player.slot { io::println(f"{inventory.items.len}") }
+    0
+}

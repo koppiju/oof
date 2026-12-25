@@ -1,0 +1,26 @@
+// In a generic function, an arm on one field leaves the other fields usable, whatever the type of the matched one is.
+use std.io
+
+struct Inventory([u32] items)
+struct Cell[T](?T value, u32 uses, [u32] log)
+
+u32 touch[T](&mut Cell[T] cell, T other) {
+    if some(value) = &mut cell.value {
+        cell.uses += 1
+        cell.log.push(cell.uses)
+        value = other
+        cell.log.push(7)
+    }
+    cell.uses + cell.log.len as u32
+}
+
+u8 main() {
+    mut a := Cell(Inventory([1]), 0, new [u32])
+    [char] text = "text".clone()
+    [char] other = "other".clone()
+    mut b := Cell(text, 5, [1])
+    io::println(f"{touch(&mut a, Inventory([2, 3]))} {touch(&mut b, other)}")
+    if some(i) = &a.value { io::println(f"{i.items.len}") }
+    if some(t) = &b.value { io::println(t[..]) }
+    0
+}

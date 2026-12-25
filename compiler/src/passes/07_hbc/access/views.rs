@@ -205,11 +205,6 @@ impl HeldAt<'_> {
         self.views.get_or_init(|| self.held.views(&mut self.chunks.borrow_mut()))
     }
 
-    /// The indices of the lexical views ([`Held::lexical_views`]).
-    pub(crate) fn lexical_views(&self) -> impl Iterator<Item = usize> + '_ {
-        self.held.lexical_views()
-    }
-
     /// How many registrations of the lexical view `v` may be open (`None`: not known, [`MAX_NESTING`] or more).
     pub(crate) fn open_registrations(&self, v: usize) -> Option<usize> {
         let open = self.held.lexical.get(&v).copied().unwrap_or(0);

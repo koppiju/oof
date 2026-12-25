@@ -1,0 +1,30 @@
+// Several threads match the same shared storage under its lock and write another field meanwhile: every arm ends before
+// the lock is released, so no thread finds the view of another one.
+use std.io
+
+struct Inventory([u32] items)
+use std.thread
+
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+u0 work(&mut sync Player shared, u32 id) {
+    for _ in 0..50u32 {
+        lock *shared as mut player {
+            if Slot::Full(inventory) = &mut player.slot {
+                player.gold +%= 1
+                inventory.items.push(id)
+            }
+        }
+    }
+}
+
+u8 main() {
+    sync Player shared = Player(Slot::Full(Inventory(new [u32])), 0)
+    tasks := for id in 0..4u32 { thread::spawn work(&mut shared, id) }
+    for task in tasks { task->join() }
+    lock shared as player {
+        if Slot::Full(inventory) = &player.slot { io::println(f"{inventory.items.len} {player.gold}") }
+    }
+    0
+}

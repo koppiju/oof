@@ -1,0 +1,21 @@
+// A destructor that runs during the arm and only touches its own value does not conflict with the view of the arm.
+use std.io
+
+struct Inventory([u32] items)
+struct Guard(u32 id)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, ?*mut Guard guard)
+
+impl Guard {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])), new Guard(4))
+    if Slot::Full(inventory) = &mut player.slot {
+        player.guard = none
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+    0
+}

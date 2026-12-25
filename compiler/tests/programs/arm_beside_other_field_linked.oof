@@ -1,0 +1,31 @@
+// While an arm holds a view of one field, a link to another field can be passed to a function that writes it.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Wallet(u32 gold)
+struct Player(Slot slot, u32 level, Wallet wallet)
+
+u0 rise(&mut u32 level) { *level += 1 }
+
+u0 earn(&mut Wallet wallet) { wallet.gold += 1 }
+
+u0 pay(&mut Player player) {
+    if Slot::Full(inventory) = player.slot {
+        rise(&mut player.level)
+        earn(&mut player.wallet)
+        inventory.items.push(player.wallet.gold)
+        io::println(f"{inventory.items.len} {player.level} {player.wallet.gold}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1])), 0, Wallet(3))
+    pay(&mut player)
+    if Slot::Full(inventory) = &player.slot {
+        rise(&mut player.level)
+        earn(&mut player.wallet)
+        io::println(f"{inventory.items.len} {player.level} {player.wallet.gold}")
+    }
+    0
+}

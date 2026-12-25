@@ -1,0 +1,37 @@
+// Links made from a binding are used under the view of their own arm: directly, in a function, in a loop, and after
+// an arm on the same place inside of it has ended. No access conflicts.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+u0 put(&mut ?Inventory link, u32 item) { *link = Inventory([item, item]) }
+
+u32 count(&?Inventory link) { if some(inventory) = link { inventory.items.len as u32 } else { 0 } }
+
+u0 change(&mut Player player) {
+    for round in 0..2u32 {
+        if Slot::Full(whole) = &mut player.slot {
+            link := &mut whole
+            *link = Inventory([round])
+            put(link, round + 5)
+            put(&mut whole, round + 6)
+        }
+    }
+    // the inner arm has ended, the outer one still runs
+    if Slot::Full(outer) = &player.slot {
+        kept := &outer
+        if Slot::Full(inner) = &player.slot { io::println(f"inner {count(&inner)}") }
+        io::println(f"outer {count(kept)}")
+    }
+    // a second arm on the same place follows the first
+    if Slot::Full(whole) = &mut player.slot { put(&mut whole, 7) }
+    if Slot::Full(whole) = &player.slot { io::println(f"{count(&whole)}") }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])), 0)
+    change(&mut player)
+    0
+}

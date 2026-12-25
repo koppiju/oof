@@ -1,0 +1,31 @@
+//@ panic: access conflicts with a held view
+// Shared-mutable storage: the lock is held for both arms, but the link of the first arm does not belong to the second.
+use std.io
+
+struct Inventory([u32] items)
+use std.thread
+
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+u0 change(&mut sync Player shared) {
+    lock *shared as mut player {
+        mut &mut ?Inventory kept
+        match &mut player.slot {
+            Slot::Full(whole) => { kept = &mut whole }
+            Slot::Empty => return
+        }
+        if Slot::Full(some(inventory)) = &mut player.slot {
+            *kept = none
+            inventory.items.push(1)
+            io::println(f"{inventory.items.len}")
+        }
+    }
+}
+
+u8 main() {
+    sync Player shared = Player(Slot::Full(Inventory([1, 2, 3])), 0)
+    task := thread::spawn change(&mut shared)
+    task->join()
+    0
+}

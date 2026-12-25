@@ -32,6 +32,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 use crate::passes::mir_build::cfg::successors;
+use crate::passes::mir_build::open_views::{OpenView, step_views};
 
 /// The places an assignment's rvalue reads, for access checks.
 fn reads(rv: &Rvalue) -> Vec<Place> {
@@ -64,30 +65,6 @@ fn call_writes(callee: &Callee, args: &[Place]) -> Vec<Place> {
 /// The base of a place: its local or its global, without projections.
 fn base_of(p: &Place) -> Place {
     Place { local: p.local, projection: Vec::new(), global: p.global }
-}
-
-/// A view of a `lock` block or an arm that the body holds: its registration and what its release names.
-#[derive(Clone)]
-struct OpenView {
-    id: InstrId,
-    place: Place,
-    mutable: bool,
-}
-
-/// Updates the views `open` that the body holds before the statement `s` to those after it.
-fn step_views(s: &Statement, open: &mut Vec<OpenView>) {
-    let StatementKind::Rt(op) = &s.kind else { return };
-    match &op.kind {
-        RtOpKind::EnterView { place, mutable, .. } => {
-            open.push(OpenView { id: op.id, place: place.clone(), mutable: *mutable });
-        }
-        RtOpKind::ExitView { place, mutable } => {
-            if let Some(i) = open.iter().rposition(|v| v.place == *place && v.mutable == *mutable) {
-                open.remove(i);
-            }
-        }
-        _ => {}
-    }
 }
 
 /// The views of `lock` blocks and arms the body itself holds at the start of each block. Views follow the scopes of the
