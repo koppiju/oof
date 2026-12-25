@@ -263,13 +263,13 @@ impl Builder<'_, '_> {
 
     /// The storage root `root` as a place that stays the same storage until the end of the innermost scope: `root`, or
     /// the target of a new link to it.
-    fn saved_root(&mut self, root: &Place, mutable: bool) -> Place {
+    pub(super) fn saved_root(&mut self, root: &Place, mutable: bool) -> Place {
         if !self.may_be_relinked(root) {
             return root.clone();
         }
         let target = self.place_ty_id(root);
         let link = self.tcx.typed.types.find(&TyKind::Link { mutable, target });
-        let link = self.temp(link.expect("the link type of a root that an arm views (`view_links`)"));
+        let link = self.temp(link.expect("the link type of a root that a block keeps (`view_links`)"));
         self.assign(Place::local(link), Rvalue::Link { mutable, place: root.clone() });
         Place::local(link).project(Projection::Deref)
     }

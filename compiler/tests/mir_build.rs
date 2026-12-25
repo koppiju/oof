@@ -1752,6 +1752,35 @@ fn types_only_locked_as_sync_storage_are_not_checked() {
     assert_eq!(access_checks(&read, "get"), 1);
 }
 
+/// A `lock` block releases the storage that it acquired: if the way there may change in the block, it locks the target
+/// through a link of its own. The link in an immutable variable needs none.
+#[test]
+fn a_lock_block_releases_what_it_acquired() {
+    let locked = |b: &Built, name: &str| -> (mir::Place, mir::Place) {
+        let statements: Vec<&StatementKind> =
+            b.body(name).blocks.iter().flat_map(|bb| &bb.statements).map(|st| &st.kind).collect();
+        let acquired = statements.iter().find_map(|k| match k {
+            StatementKind::Rt(op) if let mir::RtOpKind::AcquireLocks { targets } = &op.kind => Some(targets[0].0.clone()),
+            _ => None,
+        });
+        let released = statements.iter().find_map(|k| match k {
+            StatementKind::ReleaseLocks { targets } => Some(targets[0].0.clone()),
+            _ => None,
+        });
+        (acquired.expect("an acquisition"), released.expect("a release"))
+    };
+    let b = build(
+        "u0 changed(&mut sync i64 a, &mut sync i64 b) { mut l := a\n lock l as mut v { v = 1\n l = b } }\n\
+         u0 fixed(&mut sync i64 a) { lock a as mut v { v = 1 } }\n\
+         u8 main() { sync i64 x = 0\n sync i64 y = 0\n changed(&mut x, &mut y)\n fixed(&mut x)\n 0 }",
+    );
+    for (name, own_link) in [("changed", true), ("fixed", false)] {
+        let (acquired, released) = locked(&b, name);
+        assert_eq!(acquired, released, "{name}");
+        assert_eq!(b.body(name).lock_links.contains_key(&acquired.local), own_link, "{name}");
+    }
+}
+
 /// The elements of a growable array are a root of their own: after `lock h.v[0]`, a write to `h.v[0]` through a
 /// `&mut H` is checked, and so is one through a slice; a view through a slice may be held on any buffer of its
 /// element type.

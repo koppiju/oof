@@ -35,12 +35,12 @@ impl Builder<'_, '_> {
             self.pop_scope();
             return;
         }
-        let places: Vec<(Place, &LockTarget)> = targets.iter().map(|t| (self.place(t.place), t)).collect();
+        let places: Vec<(Place, &LockTarget)> = targets.iter().map(|t| (self.lock_target(t, header), t)).collect();
         let locks: Vec<(Place, LockMode)> =
             places.iter().filter(|(_, t)| t.sync).map(|(p, t)| (p.clone(), lock_mode(t))).collect();
         let mut acquisition = None;
         if !locks.is_empty() {
-            let names: Vec<String> = locks.iter().map(|(p, _)| format!("`{}`", self.desc(p))).collect();
+            let names: Vec<String> = locks.iter().map(|(p, _)| format!("`{}`", self.locked_desc(p))).collect();
             let targets = locks.iter().map(|(p, _)| p.clone()).collect();
             let names = names.join(", ");
             self.at_span(header, |b| b.distinct_locks_check(&locks));
@@ -88,6 +88,26 @@ impl Builder<'_, '_> {
         self.pop_scope();
     }
 
+    /// The place of the target `t` of a `lock` block. For shared-mutable storage it stays the same storage until the
+    /// block ends, whatever the block (or a later target) does to the way there: the block releases the lock that it
+    /// acquired. A new link to it, held by the scope of the block, replaces a way that may change.
+    fn lock_target(&mut self, t: &LockTarget, header: Span) -> Place {
+        let written = self.place(t.place);
+        if !t.sync {
+            return written;
+        }
+        let place = self.at_span(header, |b| b.saved_root(&written, t.mutable));
+        if place != written {
+            self.body.lock_links.insert(place.local, written);
+        }
+        place
+    }
+
+    /// The text of the locked place `p` as the program writes it ([`Self::lock_target`] may have replaced it).
+    fn locked_desc(&self, p: &Place) -> String {
+        self.desc(self.body.as_locked(p))
+    }
+
     /// Whether `p` may be other storage when it is evaluated again: it is reached through a link, an owner or an
     /// array that can be changed, i.e. not only through the link in a temporary or in an immutable variable (the
     /// owner in such a variable can be moved out).
@@ -118,7 +138,7 @@ impl Builder<'_, '_> {
         if pairs.is_empty() {
             return;
         }
-        let pair = |(a, b): &(Place, Place)| format!("`{}` and `{}`", self.desc(a), self.desc(b));
+        let pair = |(a, b): &(Place, Place)| format!("`{}` and `{}`", self.locked_desc(a), self.locked_desc(b));
         let names: Vec<String> = pairs.iter().map(pair).collect();
         let desc = format!("access check: {}", distinct_locks_operation(&names));
         self.rt(RtKind::AccessCheck, RtOpKind::CheckDistinctLocks { pairs }, desc);

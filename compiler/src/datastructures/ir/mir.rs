@@ -88,6 +88,9 @@ pub struct Body {
     /// them must not outlive their blocks (`passes::hbc::lock_links`), since afterwards other threads may write the
     /// storage.
     pub sync_bindings: std::collections::BTreeMap<Local, Place>,
+    /// The temporary links that `lock` blocks lock their shared-mutable targets through where the way to a target may
+    /// change before the block ends, with the target as the program writes it.
+    pub lock_links: std::collections::BTreeMap<Local, Place>,
     /// The bindings through which a held view is used (in-place bindings of match arms, bindings of `lock` blocks on
     /// ordinary storage), with the registration (`enter_view`) of their view: links derived from them are *lent*
     /// by the view's holder (D193, `passes::hbc::access::lending`).
@@ -219,6 +222,22 @@ pub struct AtomicLock {
 }
 
 impl Body {
+    /// The target of a `lock` block at `place` as the program writes it: `s.l` for the target of the temporary link
+    /// that the block locks it through ([`Body::lock_links`]), else `place`. Only for messages and for what the type of the
+    /// way there tells: the storage at the written place may be another by now.
+    pub fn as_locked<'p>(&'p self, place: &'p Place) -> &'p Place {
+        let written = self.lock_links.get(&place.local);
+        written.filter(|_| place.global.is_none() && place.projection == [Projection::Deref]).unwrap_or(place)
+    }
+
+    /// The local that messages name for the holder `link` of a link: the binding of the `lock` block that locks its
+    /// target through the temporary `link` ([`Body::lock_links`]), else `link`.
+    pub fn named_holder(&self, link: Local) -> Local {
+        let bound = |(_, p): &(&Local, &Place)| p.local == link && p.global.is_none();
+        let binding = self.lock_links.get(&link).and_then(|_| self.sync_bindings.iter().find(bound));
+        binding.map_or(link, |(b, _)| *b)
+    }
+
     /// The body of `owner` with the locals `locals` (the return place, then `arg_count` parameters) and the blocks
     /// `blocks`, before hybrid borrow checking has decided anything about it.
     pub fn new(owner: DefId, locals: Vec<LocalDecl>, arg_count: usize, blocks: Vec<BasicBlock>, span: Span) -> Body {
@@ -233,6 +252,7 @@ impl Body {
             unpacked: Default::default(),
             in_place: Default::default(),
             sync_bindings: Default::default(),
+            lock_links: Default::default(),
             lenders: Default::default(),
             lending_flags: Default::default(),
             locks: Default::default(),

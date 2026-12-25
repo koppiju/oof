@@ -25,7 +25,7 @@ use super::super::sorted_defs;
 use super::super::summaries::Summaries;
 use super::super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
-use crate::datastructures::ir::mir::{Body, InstrId, Place, RtOpKind, StatementKind};
+use crate::datastructures::ir::mir::{Body, InstrId, Local, Place, RtOpKind, Rvalue, Statement, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::utils::fx_hash::FxHashMap;
 
@@ -38,10 +38,10 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, sums: &Su
             continue;
         }
         let flow = LinkFlow::new(rel, body, sums);
-        flow.before_each(&mut |s, point| {
+        flow.before_each_at(&mut |s, at, point| {
             let Point::Statement(st) = point else { return };
             let Some((id, pairs)) = pairs_of(&st.kind) else { return };
-            let reasons: Vec<Reason> = pairs.iter().filter_map(|(a, b)| same_storage(&flow, s, a, b)).collect();
+            let reasons: Vec<Reason> = pairs.iter().filter_map(|(a, b)| same_storage(&flow, s, at, (a, b))).collect();
             let verdict = if reasons.is_empty() { Verdict::Proven } else { Verdict::Residual(reasons) };
             verdicts.insert(id, verdict);
         });
@@ -49,10 +49,12 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, sums: &Su
     verdicts
 }
 
-/// Why the targets `a` and `b` may be the same storage in the state `s`; `None` if they are known to differ.
-fn same_storage(flow: &LinkFlow, s: &Pts, a: &Place, b: &Place) -> Option<Reason> {
+/// Why the targets `a` and `b` of the check at `at` may be the same storage in the state `s`; `None` if they are known
+/// to differ.
+fn same_storage(flow: &LinkFlow, s: &Pts, at: (usize, usize), (a, b): (&Place, &Place)) -> Option<Reason> {
     // objects that two different locals own now
-    if flow.in_own_region(a) && flow.in_own_region(b) && a.local != b.local {
+    let (own_a, own_b) = (way_there(flow.body, at, a), way_there(flow.body, at, b));
+    if flow.in_own_region(own_a) && flow.in_own_region(own_b) && own_a.local != own_b.local {
         return None;
     }
     let (roots_a, roots_b) = (flow.link_root(s, a), flow.link_root(s, b));
@@ -65,9 +67,27 @@ fn same_storage(flow: &LinkFlow, s: &Pts, a: &Place, b: &Place) -> Option<Reason
         Unknown::Callers => (ReasonKind::Parameter, "the function is given, which"),
         Unknown::Untracked => (ReasonKind::StoredLink, "that"),
     };
-    let detail =
-        format!("`{}` and `{}` are reached through links {why} may point to the same storage", flow.desc(a), flow.desc(b));
+    let desc = |p: &Place| flow.desc(flow.body.as_locked(p));
+    let detail = format!("`{}` and `{}` are reached through links {why} may point to the same storage", desc(a), desc(b));
     Some(Reason::new(kind, detail))
+}
+
+/// The target `p` of the check at `at` as the program writes it, if the way there still leads to the locked storage:
+/// the block links to it right before the check ([`Body::lock_links`]), and between the two it only makes such links to
+/// its other targets. Else `p`: a later target, as `f(&mut o)`, may have changed the way.
+fn way_there<'b>(body: &'b Body, at: (usize, usize), p: &'b Place) -> &'b Place {
+    let written = body.as_locked(p);
+    let before = &body.blocks[at.0].statements[..at.1];
+    let links = |st: &Statement, to: &dyn Fn(Local) -> bool| match &st.kind {
+        StatementKind::Assign(dest, Rvalue::Link { .. }) => dest.whole_local().is_some_and(to),
+        _ => false,
+    };
+    let Some(linked) = before.iter().rposition(|st| links(st, &|l| l == p.local)) else { return p };
+    let keeps_ways = |st: &Statement| {
+        matches!(st.kind, StatementKind::StorageLive(_) | StatementKind::Rt(_))
+            || links(st, &|l| body.lock_links.contains_key(&l))
+    };
+    if before[linked + 1..].iter().all(keeps_ways) { written } else { p }
 }
 
 fn statements(body: &Body) -> impl Iterator<Item = &StatementKind> {

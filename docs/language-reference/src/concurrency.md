@@ -638,7 +638,8 @@ lock wallet as w { io::println(f"{w.balance}") }
   storage during the block (see [Held views](hbc/links-views.md#held-views)).
 
 **Links to shared storage.** If the target is a link to `sync` storage, the block locks the storage it points to, not
-the link: `lock l as v` and `lock *l as v` mean the same. A write lock needs a `&mut sync` link:
+the link: `lock l as v` and `lock *l as v` mean the same. The block keeps this storage locked until it ends, also if
+the program assigns another link to `l` in the block. A write lock needs a `&mut sync` link:
 
 ```oof,error
 u0 reset(&sync i64 l) {

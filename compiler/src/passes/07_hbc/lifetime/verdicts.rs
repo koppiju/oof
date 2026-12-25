@@ -471,7 +471,7 @@ impl Hbc<'_, '_> {
     pub(in crate::passes::hbc) fn refute(&mut self, body: &Body, instrs: &[InstrInfo], r: Refutation) {
         let Some(info) = instrs.iter().find(|i| i.id == r.check) else { return };
         let d = match &r.holder {
-            Holder::Local(h) => self.local_link_refuted(body, info, *h, r.target),
+            Holder::Local(h) => self.local_link_refuted(body, info, body.named_holder(*h), r.target),
             Holder::Stored(p) => self.stored_link_refuted(body, info, p, r.target),
         };
         self.verdicts.insert(r.check, Verdict::Refuted(d.msg.clone()));

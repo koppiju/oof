@@ -1,0 +1,49 @@
+//@ run
+// Several targets, and targets that are only read: each lock is released where it was acquired, whichever way changed.
+use std.io
+use std.thread
+
+u0 bump(&mut sync i64 x) {
+    for _ in 0..2000 { lock x as mut v { v += 1 } }
+}
+
+u0 both(&mut sync i64 a, &mut sync i64 b, &mut sync i64 c) {
+    mut first := a
+    mut second := b
+    lock first as mut v, second as mut w {
+        first = c
+        second = c
+        v += 1
+        w += 1
+    }
+    lock first as mut v { v += 1 }
+}
+
+i64 read(&mut sync i64 a, &mut sync i64 c) {
+    mut link := a
+    mut seen := 0i64
+    lock link as v {
+        link = c
+        seen = v
+    }
+    lock link as v { if v > seen { 1 } else { 0 } }
+}
+
+u8 main() {
+    sync i64 a = 0
+    sync i64 b = 0
+    sync i64 c = 0
+    f := thread::spawn bump(&mut a)
+    g := thread::spawn bump(&mut b)
+    h := thread::spawn bump(&mut c)
+    mut later := 0i64
+    for _ in 0..200 {
+        both(&mut a, &mut b, &mut c)
+        later += read(&mut a, &mut c)
+    }
+    f->join()
+    g->join()
+    h->join()
+    lock a as x, b as y, c as z { io::println(f"{x} {y} {z} {later <= 200}") }
+    0
+}

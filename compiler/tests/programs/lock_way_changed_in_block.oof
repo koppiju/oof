@@ -1,0 +1,77 @@
+//@ run
+// A `lock` block releases the lock that it acquired, also if the program changes the way to the target in the block: the
+// link variable, a field, an element of an array or of a growable array, or the index. The tasks lock the same storage, so
+// a lock that is never released, or one released for another task, would show.
+use std.io
+use std.thread
+
+struct Slot(&mut sync i64 link)
+
+u0 bump(&mut sync i64 x) {
+    for _ in 0..2000 { lock x as mut v { v += 1 } }
+}
+
+u0 variable(&mut sync i64 a, &mut sync i64 b) {
+    mut link := a
+    lock link as mut v {
+        link = b
+        v += 1
+    }
+    lock link as mut v { v += 1 }
+}
+
+u0 field(&mut sync i64 a, &mut sync i64 b) {
+    mut slot := Slot(a)
+    lock slot.link as mut v {
+        slot.link = b
+        v += 1
+    }
+    lock slot.link as mut v { v += 1 }
+}
+
+u0 through_link(&mut Slot slot, &mut sync i64 b) {
+    lock slot.link as mut v {
+        slot.link = b
+        v += 1
+    }
+}
+
+u0 element(&mut sync i64 a, &mut sync i64 b) {
+    mut [&mut sync i64; 2] links = [a, b]
+    mut i := 0usize
+    lock links[i] as mut v {
+        i = 1
+        links[0] = b
+        v += 1
+    }
+    lock links[i] as mut v { v += 1 }
+}
+
+u0 popped(&mut sync i64 a, &mut sync i64 b) {
+    mut [&mut sync i64] links = [b, a]
+    lock links[1] as mut v {
+        discard links.pop()
+        links.push(b)
+        v += 1
+    }
+    lock links[1] as mut v { v += 1 }
+}
+
+u8 main() {
+    sync i64 a = 0
+    sync i64 b = 0
+    f := thread::spawn bump(&mut a)
+    g := thread::spawn bump(&mut b)
+    for _ in 0..200 {
+        variable(&mut a, &mut b)
+        field(&mut a, &mut b)
+        mut slot := Slot(&mut a)
+        through_link(&mut slot, &mut b)
+        element(&mut a, &mut b)
+        popped(&mut a, &mut b)
+    }
+    f->join()
+    g->join()
+    lock a as v, b as w { io::println(f"{v} {w}") }
+    0
+}

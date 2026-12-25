@@ -1,0 +1,45 @@
+//@ run
+// The link of the target may be handed on in the block, and the owner of the target may be exchanged through a link: the
+// lock is released where it was acquired.
+use std.io
+use std.thread
+
+struct Counter(i64 value)
+
+u0 bump(&mut sync Counter x) {
+    for _ in 0..2000 { lock x as mut v { v.value += 1 } }
+}
+
+&mut sync Counter pass(&mut sync Counter x) { x }
+
+u0 handed_on(&mut sync Counter a, &mut sync Counter b) {
+    lock a as mut v {
+        next := pass(a)
+        v.value += 1
+        discard next
+    }
+    lock b as mut v { v.value += 1 }
+}
+
+u0 chosen(&mut sync Counter a, &mut sync Counter b) {
+    mut first := true
+    lock (if first { a } else { b }) as mut v {
+        first = false
+        v.value += 1
+    }
+}
+
+u8 main() {
+    sync Counter a = Counter(0)
+    sync Counter b = Counter(0)
+    f := thread::spawn bump(&mut a)
+    g := thread::spawn bump(&mut b)
+    for _ in 0..200 {
+        handed_on(&mut a, &mut b)
+        chosen(&mut a, &mut b)
+    }
+    f->join()
+    g->join()
+    lock a as v, b as w { io::println(f"{v.value} {w.value}") }
+    0
+}

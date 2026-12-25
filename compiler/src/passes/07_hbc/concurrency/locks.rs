@@ -214,7 +214,7 @@ fn site_targets(rel: &TypeRel, body: &Body, site: &LockSite) -> Vec<Target> {
                 Some(g) if p.projection.is_empty() => Root::Global(g),
                 _ => Root::Other,
             };
-            let name = format!("`{}`", rel.tcx.place_desc(&body.locals, p));
+            let name = format!("`{}`", rel.tcx.place_desc(&body.locals, body.as_locked(p)));
             Target { root, types, exclusive: mode.writes(), name }
         })
         .collect()

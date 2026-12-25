@@ -1,0 +1,59 @@
+//@ run
+// The exits of a `lock` block before its end (`return`, `break`, `continue`, an error) release the acquired lock too, if
+// the way to the target has changed.
+use std.io
+use std.thread
+
+struct Stop(i64 at)
+
+u0 bump(&mut sync i64 x) {
+    for _ in 0..2000 { lock x as mut v { v += 1 } }
+}
+
+u0 returned(&mut sync i64 a, &mut sync i64 b, u1 early) {
+    mut link := a
+    lock link as mut v {
+        v += 1
+        link = b
+        if early { return }
+        v += 1
+    }
+}
+
+u0 looped(&mut sync i64 a, &mut sync i64 b) {
+    mut link := a
+    for i in 0..4 {
+        lock link as mut v {
+            v += 1
+            link = if i % 2 == 0 { b } else { a }
+            if i == 1 { continue }
+            if i == 2 { break }
+        }
+    }
+}
+
+i64 failing(&mut sync i64 a, &mut sync i64 b) !Stop {
+    mut link := a
+    lock link as mut v {
+        v += 1
+        link = b
+        if v > 0 { oof Stop(v) }
+        v
+    }
+}
+
+u8 main() {
+    sync i64 a = 0
+    sync i64 b = 0
+    f := thread::spawn bump(&mut a)
+    g := thread::spawn bump(&mut b)
+    for i in 0..200 {
+        returned(&mut a, &mut b, i % 2 == 0)
+        looped(&mut a, &mut b)
+        discard failing(&mut a, &mut b) catch 0
+    }
+    f->join()
+    g->join()
+    lock a as v, b as w { io::println(f"{v} {w}") }
+    0
+}
