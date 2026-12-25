@@ -13,7 +13,11 @@
 //! is kept per frame).
 //! Freed heap allocations keep their id, so a later access through a dangling address is a fault, never an access to
 //! a newer object.
+//!
+//! For the audit of the link counts the memory also keeps their shadow ([`LinkShadow`], if the run audits): its own
+//! operations tell the shadow which bytes were overwritten, copied or freed, so that no write is missed.
 
+use super::shadow::LinkShadow;
 use crate::datastructures::types::def::DefId;
 
 /// An address in the interpreter's memory (see the module documentation for its encoding).
@@ -88,6 +92,8 @@ pub struct Memory {
     heap_bytes: u64,
     /// the stack of the running task
     stack: u32,
+    /// the shadow of the link counts, if the run audits them
+    links: Option<Box<LinkShadow>>,
 }
 
 impl Default for Memory {
@@ -104,7 +110,27 @@ impl Memory {
     pub fn new() -> Memory {
         let null = Alloc { bytes: Vec::new(), kind: AllocKind::Literal, live: false };
         let stack = Alloc { bytes: Vec::new(), kind: AllocKind::Stack, live: true };
-        Memory { allocs: vec![null, stack], heap_bytes: 0, stack: Memory::STACK }
+        Memory { allocs: vec![null, stack], heap_bytes: 0, stack: Memory::STACK, links: None }
+    }
+
+    /// Starts keeping the shadow of the link counts (before the program stores its first link).
+    pub(crate) fn audit_links(&mut self) {
+        self.links = Some(Box::default());
+    }
+
+    /// The shadow of the link counts, if the run audits them.
+    #[inline]
+    pub(crate) fn links(&mut self) -> Option<&mut LinkShadow> {
+        self.links.as_deref_mut()
+    }
+
+    /// The `len` bytes at `addr` hold no live link any more: they are overwritten, or their value was moved out or
+    /// released.
+    #[inline]
+    pub(crate) fn forget_links(&mut self, addr: Addr, len: u64) {
+        if let Some(links) = &mut self.links {
+            links.forget(addr, len);
+        }
     }
 
     /// A new zeroed allocation of `size` bytes holding `kind`.
@@ -138,12 +164,20 @@ impl Memory {
         a.live = false;
         a.bytes = Vec::new();
         self.heap_bytes -= size;
+        if let Some(links) = &mut self.links {
+            links.forget_alloc(addr.alloc());
+        }
         Ok(())
     }
 
     /// The bytes of the live heap allocations.
     pub fn heap_bytes(&self) -> u64 {
         self.heap_bytes
+    }
+
+    /// Whether `addr` points into an allocation that was freed (a heap object, or the stack of a task that ended).
+    pub(crate) fn is_freed(&self, addr: Addr) -> bool {
+        addr.alloc() != 0 && self.allocs.get(addr.alloc() as usize).is_some_and(|a| !a.live)
     }
 
     /// What the allocation of `addr` holds, if it is live.
@@ -192,6 +226,7 @@ impl Memory {
         if self.allocs[id].kind == AllocKind::Literal {
             return Err(Fault(format!("write to the string literal at {}", describe(addr))));
         }
+        self.forget_links(addr, len);
         Ok(&mut self.allocs[id].bytes[r])
     }
 
@@ -207,11 +242,24 @@ impl Memory {
         Ok(())
     }
 
-    /// Copies `len` bytes from `src` to `dst` (the ranges may overlap).
+    /// Copies `len` bytes from `src` to `dst` (the ranges may overlap). For the audit of the link counts, the links
+    /// in the bytes go to the destination ([`LinkShadow::relocate`]).
     pub fn copy(&mut self, dst: Addr, src: Addr, len: u64) -> MemResult<()> {
         if len == 0 {
             return Ok(());
         }
+        // the shadow is told once, of the copy as a whole: not of the write of the destination
+        let links = self.links.take();
+        let copied = self.copy_bytes(dst, src, len);
+        self.links = links;
+        if let (Ok(()), Some(links)) = (&copied, &mut self.links) {
+            links.relocate(dst, src, len);
+        }
+        copied
+    }
+
+    /// Copies the bytes of [`Memory::copy`].
+    fn copy_bytes(&mut self, dst: Addr, src: Addr, len: u64) -> MemResult<()> {
         if dst.alloc() == src.alloc() {
             self.range(src, len)?;
             self.write_slice(dst, len)?;
@@ -244,6 +292,7 @@ impl Memory {
     #[inline]
     pub fn write_uint(&mut self, addr: Addr, len: u64, v: u64) -> MemResult<()> {
         if self.valid(addr, len).is_some_and(|a| a.kind != AllocKind::Literal) {
+            self.forget_links(addr, len);
             store(&mut self.allocs[addr.alloc() as usize].bytes, addr.offset() as usize, len, v);
             return Ok(());
         }
@@ -284,6 +333,9 @@ impl Memory {
         let a = &mut self.allocs[id as usize];
         a.bytes = Vec::new();
         a.live = false;
+        if let Some(links) = &mut self.links {
+            links.forget_alloc(id);
+        }
     }
 
     /// The unsigned integer of `len` (1, 2, 4 or 8) bytes at `offset` of the running task's stack, which holds
@@ -294,6 +346,8 @@ impl Memory {
     }
 
     /// Writes the low `len` (1, 2, 4 or 8) bytes of `v` at `offset` of the running task's stack, which holds them.
+    /// The shadow of the link counts is not told: the fast path that writes this way never writes a local that can
+    /// hold a counted link while the run audits (`fast::decode_body`).
     #[inline]
     pub fn set_stack_uint(&mut self, offset: u64, len: u64, v: u64) {
         store(&mut self.allocs[self.stack as usize].bytes, offset as usize, len, v);
@@ -306,6 +360,9 @@ impl Memory {
 
     /// Grows or shrinks the running task's stack to `len` bytes; new bytes are zero.
     pub fn resize_stack(&mut self, len: u64) {
+        if len < self.stack_len() {
+            self.forget_links(Addr::new(self.stack, len), self.stack_len() - len);
+        }
         self.allocs[self.stack as usize].bytes.resize(len as usize, 0);
     }
 }
@@ -380,6 +437,34 @@ mod tests {
         let a = m.alloc(AllocKind::Literal, 2).unwrap();
         assert!(m.write(a, &[1]).is_err());
         assert!(m.write_uint(a, 2, 1).is_err());
+    }
+
+    #[test]
+    fn the_shadow_of_the_link_counts_follows_the_bytes() {
+        let mut m = Memory::new();
+        m.audit_links();
+        let root = m.alloc(AllocKind::Heap, 8).unwrap();
+        let a = m.alloc(AllocKind::Heap, 32).unwrap();
+        let linked = |m: &mut Memory| m.links().unwrap().linked(root);
+        m.links().unwrap().root_registered(root);
+        m.links().unwrap().record(a, root);
+        m.links().unwrap().record(a.offset_by(8), root);
+        // an overwritten slot holds no link; a write beside the slots changes nothing
+        m.write_uint(a.offset_by(16), 8, 1).unwrap();
+        assert_eq!(linked(&mut m), 2);
+        m.write_uint(a, 8, 0).unwrap();
+        assert_eq!(linked(&mut m), 1);
+        // copied bytes take their slot along, and the slot ends with its allocation
+        let b = m.alloc(AllocKind::Heap, 32).unwrap();
+        m.copy(b, a, 32).unwrap();
+        assert_eq!(m.links().unwrap().slots_into(root), vec![b.offset_by(8)]);
+        m.free(b).unwrap();
+        assert_eq!(linked(&mut m), 0);
+        // the slots of the frames a stack gives up are gone
+        m.resize_stack(64);
+        m.links().unwrap().record(Addr::new(Memory::STACK, 48), root);
+        m.resize_stack(48);
+        assert_eq!(linked(&mut m), 0);
     }
 
     #[test]

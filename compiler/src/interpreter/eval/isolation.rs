@@ -48,7 +48,7 @@ impl<'a> Machine<'a> {
         // the value lives in the caller's operands: walk a copy of it
         let size = self.layouts.size(ty);
         let copy = self.mem.alloc(AllocKind::Heap, size.max(1)).or_fault(self)?;
-        self.write(copy, ty, v)?;
+        self.write_bytes(copy, ty, v)?;
         let walked = self.isolation_walk(copy, ty, &mut iso);
         self.mem.free(copy).or_fault(self)?;
         walked?;

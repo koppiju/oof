@@ -92,7 +92,7 @@ impl<'a> Machine<'a> {
             VolatileRead | AtomicLoad => {
                 let Some(dty) = dty else { return Ok(()) };
                 let v = self.read(dty, Addr(x(0)))?;
-                return self.write(d.addr, dty, &v);
+                return self.write_bytes(d.addr, dty, &v);
             }
             VolatileWrite | AtomicStore => {
                 let size = tys.get(1).copied().flatten().map_or(8, |t| self.layouts.size(t));

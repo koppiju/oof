@@ -274,7 +274,9 @@ impl<'a> Machine<'a> {
         self.write_member_u64(buf, buffer, Member::Len, len - 1)?;
         let data = self.read_member_addr(buf, buffer, Member::Data)?;
         let size = self.layouts.size(elem);
-        let value = self.read(elem, data.offset_by((len - 1) * size))?;
+        let last = data.offset_by((len - 1) * size);
+        let value = self.read(elem, last)?;
+        self.links_moved_out(last, elem);
         let some = self.some_value(dty, value)?;
         self.write(d.addr, dty, &some)
     }

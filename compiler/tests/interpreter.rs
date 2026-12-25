@@ -6,12 +6,16 @@
 //! A program the interpreter cannot run yet (it stops with "not yet supported", exceeds a limit of the interpreter,
 //! or calls an extern it does not offer) must be listed in [`SKIPPED`]; a listed program must still be unsupported, so the list only shrinks.
 //! `OOF_INTERPRETER_SKIPPED=update` rewrites the list, `OOF_PROGRAM=<part of a name>` runs only some programs.
+//!
+//! Every run audits the link counts (`Config::audit_links`), and the corpus runs a second time with the full
+//! instrumentation, where the audit is exact: a link that the compiler stores without counting it fails the test.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use oof::datastructures::dependencies::Dependencies;
 use oof::datastructures::instrumentation::HbcMode;
+use oof::datastructures::ir::mir::{RtOp, RtOpKind, StatementKind};
 use oof::datastructures::proof_assertions::{Field, Invariant, ProofAssertions};
 use oof::datastructures::types::ty::{TyId, TyKind};
 use oof::driver::{Checked, Options, check, proof_run};
@@ -42,6 +46,8 @@ struct Expected {
     stdin: String,
     /// the options of the pipeline the program asks for (`//@ hbc: full`, `//@ no-atomic-locks`, ...)
     options: Options,
+    /// the program is not run with the full instrumentation (`//@ hbc: optimized`)
+    optimized_only: bool,
 }
 
 fn expected(src: &str) -> Expected {
@@ -56,6 +62,7 @@ fn expected(src: &str) -> Expected {
             "stderr" => e.stderr.push(val.to_string()),
             "stdin" => e.stdin.push_str(&unescape(val)),
             "hbc" if val == "full" => e.options.hbc = HbcMode::Full,
+            "hbc" if val == "optimized" => e.optimized_only = true,
             "no-atomic-locks" => e.options.no_atomic_locks = true,
             "no-object-invariants" => e.options.no_object_invariants = true,
             // the program does not compile: nothing runs
@@ -101,7 +108,8 @@ fn interpret(path: &Path, e: &Expected) -> Verdict {
     };
     let mut host = Captured { stdin: e.stdin.clone().into_bytes(), ..Captured::default() };
     let args = vec![path.display().to_string()];
-    let config = Config { args, no_error_traces: e.options.no_error_traces, ..Config::default() };
+    let audit_links = Some(e.options.hbc);
+    let config = Config { args, no_error_traces: e.options.no_error_traces, audit_links, ..Config::default() };
     let outcome = interpreter::run(&checked, &config, &mut host);
     if let Err(stop) = &outcome.result {
         host.stderr.extend_from_slice(stop.message().as_bytes());
@@ -213,6 +221,43 @@ fn corpus_programs_behave_as_natively() {
     }
     eprintln!("{passed} of {} programs behave as natively, {} skipped", results.len(), listed.len());
     assert!(failures.is_empty(), "{} program(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
+}
+
+/// The failure of the audit of the link counts in a run of the program at `path` with the full instrumentation, in
+/// which every link must be counted: `Some(message)` for a wrong count.
+fn wrong_count(path: &Path, e: &Expected) -> Option<String> {
+    let options = Options { hbc: HbcMode::Full, ..e.options };
+    let checked = check(path, &Dependencies::default(), &DiskSources, options).ok()?;
+    let mut host = Captured { stdin: e.stdin.clone().into_bytes(), ..Captured::default() };
+    let args = vec![path.display().to_string()];
+    let config = Config { args, no_error_traces: options.no_error_traces, audit_links: Some(HbcMode::Full), ..Config::default() };
+    match interpreter::run(&checked, &config, &mut host).result {
+        Err(Stop::WrongCount(why)) => Some(why),
+        _ => None,
+    }
+}
+
+/// The corpus with the full instrumentation and the audit of the link counts: no program stores a link that is not
+/// counted. (What the programs do with every check kept is not compared: some panic that run to their end
+/// otherwise.) Programs for the optimized instrumentation only (`//@ hbc: optimized`) are left out: they walk deep
+/// structures at every check that is kept.
+#[test]
+fn corpus_programs_count_every_link() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listed = skipped_list(root);
+    let programs: Vec<_> = runnable_programs(root).into_iter().filter(|(n, _, e)| !e.optimized_only && !listed.contains(n)).collect();
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let chunks: Vec<_> = programs.chunks(programs.len().div_ceil(6).max(1)).collect();
+        let workers: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                scope.spawn(move || chunk.iter().filter_map(|(n, f, e)| Some(format!("{n}: {}", wrong_count(f, e)?))).collect::<Vec<_>>())
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().expect("a worker")).collect()
+    });
+    eprintln!("{} programs audited with the full instrumentation", programs.len());
+    assert!(wrong.is_empty(), "{} wrong link count(s):\n\n{}", wrong.len(), wrong.join("\n\n"));
 }
 
 /// The claims of the static proofs of the program at `path` that do not hold in a run of it
@@ -515,4 +560,119 @@ fn a_false_claim_of_distinct_keys_is_a_wrong_proof() {
     });
     assert_eq!(code, WRONG_PROOF_STATUS, "{err}");
     assert!(err.contains("both with key 11"), "{err}");
+}
+
+/// A program whose `main` copies a link: `second` is a copy of `first`, and both link the first `Block`. `REST` is
+/// what `main` does while only `second` lives.
+const COPIED_LINK: &str = "use std.io\n\n\
+    struct Block(usize off)\n\n\
+    u0 keep(&Block x) {}\n\n\
+    u8 main() {\n    mut b := new Block(1)\n    first := &*b\n    second := first\n    io::println(f\"{first.off}\")\n    REST\n\
+    \x20   0\n}\n";
+
+/// Checks [`COPIED_LINK`] with `rest` as the end of `main`, keeping every runtime operation, and then replaces the
+/// statements of `main` that `erased` chooses by no-ops (given the name of the local a retain or a destruction
+/// names first): a compiler that forgot them.
+fn copied_link_without(name: &str, rest: &str, erased: &dyn Fn(&StatementKind, Option<&str>) -> bool) -> Checked {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("interpreter-audit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the test");
+    let path = dir.join(format!("{name}.oof"));
+    std::fs::write(&path, COPIED_LINK.replace("REST", rest)).expect("the source");
+    let options = Options { hbc: HbcMode::Full, ..Options::default() };
+    let mut checked = check(&path, &Dependencies::default(), &DiskSources, options).expect("compiles");
+    let main = checked.typed.main.expect("a main");
+    let body = checked.mir.bodies.get_mut(&main).expect("the body of main");
+    let locals = body.locals.clone();
+    let mut erasures = 0;
+    for st in body.blocks.iter_mut().flat_map(|bb| bb.statements.iter_mut()) {
+        let place = match &st.kind {
+            StatementKind::Rt(RtOp { kind: RtOpKind::Retain { link }, .. }) => Some(link),
+            StatementKind::DestroyGroup { places, .. } => places.first(),
+            _ => None,
+        };
+        let local = place.and_then(|p| locals[p.local.0 as usize].name.as_deref());
+        if erased(&st.kind, local) {
+            st.kind = StatementKind::Nop;
+            erasures += 1;
+        }
+    }
+    assert_eq!(erasures, 1, "the statement to erase");
+    checked
+}
+
+/// Whether the statement is the retain of the link in the local `second`.
+fn retain_of_second(kind: &StatementKind, local: Option<&str>) -> bool {
+    matches!(kind, StatementKind::Rt(_)) && local == Some("second")
+}
+
+/// Runs `checked`, auditing its link counts as those of a program with the instrumentation `audit` (none: no
+/// audit); how the run stopped, if it did.
+fn run_audited(checked: &Checked, audit: Option<HbcMode>) -> Option<Stop> {
+    let config = Config { audit_links: audit, ..Config::default() };
+    interpreter::run(checked, &config, &mut Captured::default()).result.err()
+}
+
+#[test]
+fn the_audit_finds_a_link_that_is_not_counted_at_the_lifetime_check_it_escapes() {
+    // the first `Block` is destroyed while `second` links it; without its retain, the lifetime check passes
+    let rest = "b = new Block(2)\n    io::println(f\"{second.off} {b.off}\")";
+    let checked = copied_link_without("escape", rest, &retain_of_second);
+    let Some(Stop::WrongCount(why)) = run_audited(&checked, Some(HbcMode::Full)) else { panic!("no wrong count") };
+    assert!(why.starts_with("1 live link points into the heap object #"), "{why}");
+    assert!(why.contains("but its link count is 0: a link was stored without being counted"), "{why}");
+    assert!(why.contains("held by: `second` in `main` (0x"), "{why}");
+    assert!(why.contains("escape.oof:12:5 in main"), "{why}");
+    // without the audit, safe code reads the freed object
+    let unaudited = run_audited(&checked, None);
+    assert!(matches!(&unaudited, Some(Stop::Fault(m)) if m.contains("after it was freed")), "{unaudited:?}");
+}
+
+#[test]
+fn the_audit_finds_a_release_of_a_link_that_was_not_counted() {
+    let rest = "io::println(f\"{second.off}\")";
+    let checked = copied_link_without("released", rest, &retain_of_second);
+    // no lifetime check sees the link: its release leaves the count below zero, whatever the instrumentation
+    for mode in [HbcMode::Full, HbcMode::Optimized] {
+        let Some(Stop::WrongCount(why)) = run_audited(&checked, Some(mode)) else { panic!("no wrong count") };
+        assert!(why.contains("fell to -1: a link was released that was never counted"), "{why}");
+    }
+    assert_eq!(run_audited(&checked, None), None, "the program itself runs to its end");
+}
+
+#[test]
+fn the_audit_finds_a_release_into_a_freed_object() {
+    // `second` is released by `keep`, after the object it links was destroyed
+    let rest = "b = new Block(2)\n    keep(second)\n    io::println(f\"{b.off}\")";
+    let checked = copied_link_without("freed", rest, &retain_of_second);
+    // with links left uncounted on purpose, the lifetime check is no place to compare: the release is
+    let Some(Stop::WrongCount(why)) = run_audited(&checked, Some(HbcMode::Optimized)) else { panic!("no wrong count") };
+    assert!(why.contains("is counted or released after the object was freed"), "{why}");
+    let exact = run_audited(&checked, Some(HbcMode::Full));
+    assert!(matches!(&exact, Some(Stop::WrongCount(m)) if m.contains("stored without being counted")), "{exact:?}");
+}
+
+#[test]
+fn a_count_that_is_too_high_is_no_wrong_count() {
+    // `second` is never released: destroying the `Block` at the end of `main` panics, which is safe
+    let rest = "io::println(f\"{second.off}\")";
+    let unreleased = |kind: &StatementKind, local: Option<&str>| {
+        matches!(kind, StatementKind::DestroyGroup { .. }) && local == Some("second")
+    };
+    let checked = copied_link_without("unreleased", rest, &unreleased);
+    let stop = run_audited(&checked, Some(HbcMode::Full));
+    assert!(matches!(&stop, Some(Stop::Panic(m)) if m.contains("while links to it still exist")), "{stop:?}");
+}
+
+#[test]
+fn a_correct_program_passes_the_audit() {
+    let rest = "io::println(f\"{second.off}\")\n    b = new Block(2)\n    keep(&*b)";
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("interpreter-audit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the test");
+    let path = dir.join("counted.oof");
+    std::fs::write(&path, COPIED_LINK.replace("REST", rest)).expect("the source");
+    for mode in [HbcMode::Full, HbcMode::Optimized] {
+        let options = Options { hbc: mode, ..Options::default() };
+        let checked = check(&path, &Dependencies::default(), &DiskSources, options).expect("compiles");
+        assert_eq!(run_audited(&checked, Some(mode)), None, "{mode:?}");
+    }
 }

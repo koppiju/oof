@@ -44,6 +44,8 @@ pub enum Stop {
     Deadlock(String),
     /// a claim of a static proof does not hold (`--assert-proofs`): a bug of the compiler's analysis
     WrongProof(String),
+    /// the audit of the link counts failed (`Config::audit_links`): the compiler left a link uncounted
+    WrongCount(String),
 }
 
 impl Stop {
@@ -54,7 +56,7 @@ impl Stop {
             Stop::Exit(code) => *code,
             Stop::Panic(_) => PANIC_STATUS,
             Stop::Unsupported(_) | Stop::Fault(_) | Stop::Limit(_) | Stop::Deadlock(_) => INTERPRETER_ERROR,
-            Stop::WrongProof(_) => WRONG_PROOF_STATUS,
+            Stop::WrongProof(_) | Stop::WrongCount(_) => WRONG_PROOF_STATUS,
         }
     }
 
@@ -68,6 +70,7 @@ impl Stop {
             Stop::Limit(what) => format!("error: {what}\n"),
             Stop::Deadlock(what) => format!("error: deadlock: {what}\n"),
             Stop::WrongProof(what) => format!("error: wrong static proof: {what}\n"),
+            Stop::WrongCount(what) => format!("error: wrong link count: {what}\n"),
         }
     }
 }
@@ -79,8 +82,8 @@ pub const PANIC_STATUS: i32 = 134;
 /// limit, undefined behaviour); like the runners of other tools, 125 means "the runner failed, not the program".
 pub const INTERPRETER_ERROR: i32 = 125;
 
-/// The exit status when a claim of a static proof does not hold (`--assert-proofs`): neither the program's nor the
-/// runner's failure, but the compiler's.
+/// The exit status when a claim of a static proof does not hold (`--assert-proofs`) or the audit of the link counts
+/// fails: neither the program's nor the runner's failure, but the compiler's.
 pub const WRONG_PROOF_STATUS: i32 = 123;
 
 /// The result of an operation of the interpreter: `Err` stops the run.

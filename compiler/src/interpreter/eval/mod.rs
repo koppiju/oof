@@ -15,9 +15,10 @@
 //! numbers), `cix` (the `cix` intrinsics), `checks` (runtime operations and check failures), `links` (link counts and
 //! roots), `parts` (the parts of values), `scheduler` (tasks and their turns), `tasks` (starting and joining tasks),
 //! `locks` (`lock` blocks), `isolation` (the isolation check), `traces` (error traces), `stack` (the stack checks),
-//! `watch` (the conditions of a function, evaluated while it runs).
+//! `watch` (the conditions of a function, evaluated while it runs), `audit` (the audit of the link counts).
 
 mod arith;
+mod audit;
 mod calls;
 mod checks;
 mod cix;
@@ -183,6 +184,8 @@ pub struct Machine<'a> {
     pub(crate) proofs: Option<Box<proofs::Proofs>>,
     /// the function whose conditions the run evaluates, if any
     watch: Option<Box<watch::Watch>>,
+    /// the instrumentation of the program if the run audits its link counts (`audit`)
+    audit: Option<crate::datastructures::instrumentation::HbcMode>,
 }
 
 impl<'a> Machine<'a> {
@@ -195,12 +198,16 @@ impl<'a> Machine<'a> {
         host: &'a mut dyn Host,
         config: &super::Config,
     ) -> Machine<'a> {
+        let mut mem = Memory::new();
+        if config.audit_links.is_some() {
+            mem.audit_links();
+        }
         Machine {
             program,
             typed,
             bodies,
             layouts,
-            mem: Memory::new(),
+            mem,
             host,
             texts: TextBuffers::default(),
             roots: Roots::default(),
@@ -233,6 +240,7 @@ impl<'a> Machine<'a> {
             at_terminator: false,
             proofs: config.proofs.clone().map(|claims| Box::new(proofs::Proofs::new(claims))),
             watch: None,
+            audit: config.audit_links,
         }
     }
 
@@ -279,7 +287,8 @@ impl<'a> Machine<'a> {
         roots.sort_by_key(|(l, ..)| *l);
         let module = items::def_module(self.program, body.owner);
         let watched = self.is_watched(body.owner);
-        let fast = fast::decode_body((&mut self.layouts, &self.typed.common), body, &offsets, (roots.is_empty(), watched));
+        let flags = fast::Flags { rootless: roots.is_empty(), watched, audited: self.audit.is_some() };
+        let fast = fast::decode_body((&mut self.layouts, &self.typed.common), body, &offsets, flags);
         let layout = Rc::new(FrameLayout { offsets, roots, size: size.next_multiple_of(FRAME_ALIGN), module, fast });
         self.frame_layouts.insert(body.owner, layout.clone());
         layout
@@ -300,7 +309,7 @@ impl<'a> Machine<'a> {
         }
         self.mem.resize_stack(end);
         for (l, offset, size) in &layout.roots {
-            self.roots.enter_local(Addr::new(self.mem.stack(), base + offset), *size, self.local_views(body, *l));
+            self.enter_local_root(Addr::new(self.mem.stack(), base + offset), *size, self.local_views(body, *l));
         }
         let (module, lending) = (layout.module, Vec::new());
         self.frames.push(Frame { body, module, base, layout, block: 0, stmt: 0, return_to, destructor: None, lending, last_r_site: None });
@@ -317,7 +326,7 @@ impl<'a> Machine<'a> {
         let f = self.frame();
         if let Some((_, offset, size)) = f.layout.roots.iter().find(|(r, ..)| *r == l) {
             let (at, size, views) = (f.base + offset, *size, self.local_views(f.body, l));
-            self.roots.enter_local(Addr::new(self.mem.stack(), at), size, views);
+            self.enter_local_root(Addr::new(self.mem.stack(), at), size, views);
         }
     }
 
@@ -419,12 +428,17 @@ impl<'a> Machine<'a> {
 
     /// The run stops on a memory fault (undefined behaviour), located at the current statement.
     pub(crate) fn fault(&self, fault: Fault) -> Stop {
+        Stop::Fault(format!("{}{}", fault.0, self.location()))
+    }
+
+    /// Where the run is, as the line that ends a message of the interpreter: the current statement and its function
+    /// (nothing outside of any function).
+    pub(crate) fn location(&self) -> String {
         let at = self.frames.last().map(|f| {
-            let span = self.span;
-            let (file, line, col) = items::location(self.program, f.module, span.lo);
+            let (file, line, col) = items::location(self.program, f.module, self.span.lo);
             format!("\n  at {file}:{line}:{col} in {}", items::item_path(self.program, f.body.owner))
         });
-        Stop::Fault(format!("{}{}", fault.0, at.unwrap_or_default()))
+        at.unwrap_or_default()
     }
 
     /// The panic of the program with `msg` at `span` of the current function, as `oofrt_panic` writes it.

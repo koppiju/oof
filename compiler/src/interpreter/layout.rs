@@ -104,6 +104,8 @@ pub struct TypeLayouts<'a> {
     /// whether a phase of destruction has work for a type, and whether a type needs a drop, by type (computed once:
     /// the code generator's answers walk the type)
     phases: RefCell<FxHashMap<(Option<Phase>, TyId), bool>>,
+    /// whether a type stores counted links inline, by type (computed once, like `phases`)
+    link_holders: RefCell<FxHashMap<TyId, bool>>,
 }
 
 /// What the interpreter needs to know about a type in every step, computed once.
@@ -123,6 +125,7 @@ impl<'a> TypeLayouts<'a> {
             variant_offsets: FxHashMap::default(),
             infos: Vec::new(),
             phases: RefCell::default(),
+            link_holders: RefCell::default(),
         }
     }
 
@@ -214,6 +217,16 @@ impl<'a> TypeLayouts<'a> {
     /// Whether destroying a value of the type does anything (`Cx::needs_drop`), cached.
     pub(crate) fn needs_drop(&self, ty: TyId) -> bool {
         self.cached_answer(None, ty, |cx| cx.needs_drop(ty))
+    }
+
+    /// Whether a value of the type stores counted links or slices inline (`Cx::stores_counted_links`), cached.
+    pub(crate) fn stores_counted_links(&self, ty: TyId) -> bool {
+        if let Some(a) = self.link_holders.borrow().get(&ty) {
+            return *a;
+        }
+        let a = self.cx.stores_counted_links(ty);
+        self.link_holders.borrow_mut().insert(ty, a);
+        a
     }
 
     fn cached_answer(&self, phase: Option<Phase>, ty: TyId, answer: impl FnOnce(&Cx) -> bool) -> bool {

@@ -1157,7 +1157,10 @@ fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64, assert_proofs
     let limits = crate::interpreter::Limits::default();
     let limits = if cfg!(target_os = "wasi") { limits } else { limits.unlimited_steps() };
     let no_error_traces = job.options.no_error_traces;
-    let config = crate::interpreter::Config { limits, args, schedule_seed, no_error_traces, proofs };
+    // the run that tests the proofs is one of the full instrumentation
+    let instrumentation = if assert_proofs { HbcMode::Full } else { job.options.hbc };
+    let audit_links = std::env::var_os("OOFC_AUDIT_LINKS").map(|_| instrumentation);
+    let config = crate::interpreter::Config { limits, args, schedule_seed, no_error_traces, proofs, audit_links };
     let mut console = crate::interpreter::Console::default();
     let outcome = crate::interpreter::run(&checked, &config, &mut console);
     if let Err(stop) = &outcome.result {

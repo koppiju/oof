@@ -225,6 +225,9 @@ impl<'a> Machine<'a> {
         if let Some(f) = self.frames.last_mut() {
             f.destructor = destructor;
         }
+        if destructor.is_some() {
+            self.receiver_is_a_copy();
+        }
         let task = self.current;
         self.tasks[task].nested += 1;
         let result = self.run_until(depth);
@@ -250,6 +253,7 @@ impl<'a> Machine<'a> {
         self.enter(body, &[], None)?;
         self.run_tasks(&|m: &Self| m.tasks[0].state == super::scheduler::TaskState::Done)?;
         let (status, _) = self.returned.take().expect("`main` returned");
+        self.audit_at_exit()?;
         self.drop_globals()?;
         Ok(match status {
             Val::Scalar(bits) => i32::from(bits as u8),

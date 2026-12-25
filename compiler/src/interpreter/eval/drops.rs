@@ -225,7 +225,7 @@ impl<'a> Machine<'a> {
                 return Ok(true);
             }
             let v = m.read(ty, addr)?;
-            m.count_link(ty, &v, -1)?;
+            m.release_link(addr, ty, &v)?;
             Ok(false)
         })
     }

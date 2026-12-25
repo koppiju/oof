@@ -123,7 +123,7 @@ pub(super) fn run(checked: &Checked, tree: &CallTree, candidates: &[Vec<(String,
     let mut runs = Runs { planned: inputs.len(), ..Runs::default() };
     let deadline = Instant::now() + settings.budget;
     let args = vec![item_path(&checked.program, f)];
-    let config = Config { limits: LIMITS, args, schedule_seed: 0, no_error_traces: true, proofs: None };
+    let config = Config { limits: LIMITS, args, schedule_seed: 0, no_error_traces: true, ..Config::default() };
     let started = interpreter::with_caller(checked, &config, &mut Captured::default(), f, |caller| {
         for input in &inputs {
             runs.ran += 1;

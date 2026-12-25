@@ -79,15 +79,26 @@ pub(crate) struct FastBody {
 /// The arguments of a call on the fast path, each with its scalar type.
 pub(crate) type CallArgs = Box<[(Src, ScalarTy)]>;
 
-/// Decodes `body` for the fast path (`offsets`: of its locals in the frame); `rootless`: no local of the body is
-/// stored as a root (then `StorageLive` has no effect); `watched`: its obligations are evaluated.
+/// What the decoder must know about a body and its run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Flags {
+    /// no local of the body is stored as a root (then `StorageLive` has no effect)
+    pub(crate) rootless: bool,
+    /// the obligations of the body are evaluated
+    pub(crate) watched: bool,
+    /// the run audits the link counts: a local that can hold a counted link is no slot of the fast path, so every
+    /// store and move of a link takes the general path, which tells the audit
+    pub(crate) audited: bool,
+}
+
+/// Decodes `body` for the fast path (`offsets`: of its locals in the frame).
 pub(crate) fn decode_body(
     (layouts, common): (&mut TypeLayouts, &Common),
     body: &Body,
     offsets: &[Option<u64>],
-    (rootless, watched): (bool, bool),
+    Flags { rootless, watched, audited }: Flags,
 ) -> FastBody {
-    let mut d = Decoder { layouts, common, body, offsets, watched };
+    let mut d = Decoder { layouts, common, body, offsets, watched, audited };
     let statements = body.blocks.iter().map(|bb| bb.statements.iter().map(|st| d.statement(&st.kind, rootless)).collect()).collect();
     let call_args = body.blocks.iter().map(|bb| d.call_args(&bb.terminator.kind)).collect();
     let slots: Vec<Option<Slot>> = (0..body.locals.len()).map(|l| d.slot(&Place::local(Local(l as u32)))).collect();
@@ -101,6 +112,7 @@ struct Decoder<'l, 'a, 'b> {
     body: &'b Body,
     offsets: &'b [Option<u64>],
     watched: bool,
+    audited: bool,
 }
 
 impl Decoder<'_, '_, '_> {
@@ -178,13 +190,17 @@ impl Decoder<'_, '_, '_> {
         Some(Src::Elem { seq, index, size: self.layouts.size(elem), ty })
     }
 
-    /// The slot of a place that is a scalar local with storage.
+    /// The slot of a place that is a scalar local with storage (in an audited run: one that holds no counted link).
     fn slot(&mut self, place: &Place) -> Option<Slot> {
         if place.global.is_some() || !place.projection.is_empty() {
             return None;
         }
         let offset = self.offsets.get(place.local.0 as usize).copied().flatten()?;
-        let ty = self.layouts.scalar(self.body.local(place.local).ty)?;
+        let local = self.body.local(place.local).ty;
+        if self.audited && self.layouts.stores_counted_links(local) {
+            return None;
+        }
+        let ty = self.layouts.scalar(local)?;
         Some(Slot { offset, ty })
     }
 

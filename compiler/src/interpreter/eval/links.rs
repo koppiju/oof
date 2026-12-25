@@ -25,7 +25,7 @@ impl<'a> Machine<'a> {
         let headers = self.layouts.cx.headers;
         if headers.object(target).words() > 0 || headers.start_root(target) {
             let sync = matches!(self.layouts.kind(target), TyKind::Sync { .. });
-            self.roots.enter_alloc(object, if sync { super::SMU_UNLOCKED } else { 0 });
+            self.enter_alloc_root(object, if sync { super::SMU_UNLOCKED } else { 0 });
         }
     }
 
@@ -33,8 +33,20 @@ impl<'a> Machine<'a> {
     /// metadata.
     pub(crate) fn enter_storage(&mut self, data: Addr, elem: TyId) {
         if self.layouts.cx.headers.buffer(elem).words() > 0 {
-            self.roots.enter_alloc(data, 0);
+            self.enter_alloc_root(data, 0);
         }
+    }
+
+    /// Registers the allocation starting at `start` as a root with the view state `views`.
+    pub(crate) fn enter_alloc_root(&mut self, start: Addr, views: i64) {
+        self.roots.enter_alloc(start, views);
+        self.root_registered(start);
+    }
+
+    /// Registers (again) the `size` bytes of a stack at `at` as the root of a local with the view state `views`.
+    pub(crate) fn enter_local_root(&mut self, at: Addr, size: u64, views: i64) {
+        self.roots.enter_local(at, size, views);
+        self.root_registered(at);
     }
 
     /// Frees the heap block at `addr`, ending its root.
@@ -69,9 +81,11 @@ impl<'a> Machine<'a> {
     /// The lifetime check of the test of `unlinked` through a counted link (D130): up to `path` links may point into
     /// the root, being the access path itself.
     pub(crate) fn check_root_linked_at_most(&mut self, root: Option<Addr>, path: i64, site: InstrId) -> Run<()> {
-        match root {
-            Some(key) if self.roots.meta(key).count > path => Err(self.check_failed(site, LINKED, self.span)),
-            _ => Ok(()),
+        let Some(key) = root else { return Ok(()) };
+        self.audit_checked(key)?;
+        match self.roots.meta(key).count > path {
+            true => Err(self.check_failed(site, LINKED, self.span)),
+            false => Ok(()),
         }
     }
 
@@ -119,14 +133,37 @@ impl<'a> Machine<'a> {
     }
 
     /// Adds `delta` to the count of the root the link or slice value `v` of type `ty` points into, if the link is
-    /// counted (`oofrt_retain_at`, `oofrt_release_at`).
+    /// counted (`oofrt_retain_at`, `oofrt_release_at`). An audited run checks the count a release leaves.
     pub(crate) fn count_link(&mut self, ty: TyId, v: &Val, delta: i64) -> Run<()> {
-        if let Some(addr) = self.counted_address(ty, v, delta)
-            && let Some(root) = self.roots.root_at(addr)
-        {
-            self.roots.meta(root).count += delta;
-        }
-        Ok(())
+        let Some(addr) = self.counted_address(ty, v, delta) else { return Ok(()) };
+        let Some(root) = self.roots.root_at(addr) else { return self.audit_target(addr) };
+        self.roots.meta(root).count += delta;
+        if delta < 0 { self.audit_released(root) } else { Ok(()) }
+    }
+
+    /// The link or slice value `v` of type `ty` stored at `slot` is released: the slot holds no live link any more,
+    /// and the link no longer counts.
+    pub(crate) fn release_link(&mut self, slot: Addr, ty: TyId, v: &Val) -> Run<()> {
+        self.links_moved_out(slot, ty);
+        self.count_link(ty, v, -1)
+    }
+
+    /// Visits the links and slices (possibly optional) that the value of type `ty` at `addr` stores inline: those
+    /// of the fields, elements, variant and optionals it holds, not those in the objects it owns.
+    pub(crate) fn each_inline_link(
+        &mut self,
+        addr: Addr,
+        ty: TyId,
+        visit: &mut dyn FnMut(&mut Self, Addr, TyId) -> Run<()>,
+    ) -> Run<()> {
+        let enter = |m: &Self, t: TyId| !m.layouts.cx.is_zst(t) && m.layouts.stores_counted_links(t);
+        self.walk((addr, ty), false, &enter, &mut |m, addr, ty| {
+            if !m.is_link_like(ty) {
+                return Ok(true);
+            }
+            visit(m, addr, ty)?;
+            Ok(false)
+        })
     }
 
     /// `Retain(link)`: the links the value at `link` stores now count — the value itself if it is a link, else the
@@ -134,14 +171,9 @@ impl<'a> Machine<'a> {
     pub(crate) fn retain(&mut self, link: &Place) -> Run<()> {
         let p = self.place(link)?;
         let Some(ty) = p.sized() else { return Ok(()) };
-        let enter = |m: &Self, t: TyId| !m.layouts.cx.is_zst(t) && m.layouts.cx.stores_counted_links(t);
-        self.walk((p.addr, ty), false, &enter, &mut |m, addr, ty| {
-            if !m.is_link_like(ty) {
-                return Ok(true);
-            }
+        self.each_inline_link(p.addr, ty, &mut |m, addr, ty| {
             let v = m.read(ty, addr)?;
-            m.count_link(ty, &v, 1)?;
-            Ok(false)
+            m.count_link(ty, &v, 1)
         })
     }
 
@@ -151,7 +183,7 @@ impl<'a> Machine<'a> {
         match p.sized() {
             Some(ty) if self.is_link_like(ty) => {
                 let v = self.read(ty, p.addr)?;
-                self.count_link(ty, &v, -1)
+                self.release_link(p.addr, ty, &v)
             }
             _ => Ok(()),
         }
@@ -165,9 +197,10 @@ impl<'a> Machine<'a> {
         let (nv, ov) = (self.read(nty, n.addr)?, self.read(oty, o.addr)?);
         let (na, oa) = (self.counted_address(nty, &nv, 1), self.counted_address(oty, &ov, -1));
         if na.is_some() && oa.is_some() && self.link_target(nty, &nv) == self.link_target(oty, &ov) {
+            self.links_moved_out(o.addr, oty);
             return Ok(());
         }
         self.count_link(nty, &nv, 1)?;
-        self.count_link(oty, &ov, -1)
+        self.release_link(o.addr, oty, &ov)
     }
 }

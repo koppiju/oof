@@ -19,6 +19,9 @@
 //! - **Metadata** (`roots.rs`, `views.rs`): the link counts and views of the roots a native build registers, so the
 //!   runtime checks of hybrid borrow checking fail where they fail natively.
 //!
+//! - **Audit** (`shadow.rs`, `eval/audit.rs`): on request, an independent count of the live links into every root,
+//!   which finds the links the compiler forgot to count.
+//!
 //! - **Tasks** (`eval/scheduler.rs`): every task has its own call stack; all run on one host thread, taking turns in
 //!   a deterministic schedule that a seed varies.
 //!
@@ -33,6 +36,7 @@ mod layout;
 pub mod limits;
 pub mod memory;
 mod roots;
+mod shadow;
 mod values;
 mod views;
 
@@ -61,6 +65,10 @@ pub struct Config {
     pub no_error_traces: bool,
     /// the claims of the static proofs to test during the run (`--assert-proofs`, [`crate::datastructures::proof_assertions`])
     pub proofs: Option<std::sync::Arc<crate::datastructures::proof_assertions::ProofAssertions>>,
+    /// audit the link counts during the run (`OOFC_AUDIT_LINKS`, `eval/audit.rs`); the mode is the one the program
+    /// was checked with: with the full instrumentation every link must be counted, with the optimized one only
+    /// what holds for every program is checked
+    pub audit_links: Option<crate::datastructures::instrumentation::HbcMode>,
 }
 
 /// How a run ended, with the steps it executed.

@@ -25,8 +25,16 @@ impl<'a> Machine<'a> {
         self.mem.read(addr, size).map(|b| Val::Bytes(b.to_vec())).or_fault(self)
     }
 
-    /// Stores the value `v` of type `ty` at `addr`.
+    /// Stores the value `v` of type `ty` at `addr`. An audited run records the links the value holds
+    /// ([`Self::links_stored`]): every caller stores a value that lives at `addr` from now on.
     pub(crate) fn write(&mut self, addr: Addr, ty: TyId, v: &Val) -> Run<()> {
+        self.write_bytes(addr, ty, v)?;
+        self.links_stored(addr, ty)
+    }
+
+    /// Writes the bytes of the value `v` of type `ty` at `addr`, for a copy that is no value of its own to the
+    /// audit of the link counts: a value read through a raw pointer, or the scratch copy of a check.
+    pub(crate) fn write_bytes(&mut self, addr: Addr, ty: TyId, v: &Val) -> Run<()> {
         match v {
             Val::Zst => Ok(()),
             Val::Scalar(bits) => {
@@ -71,12 +79,17 @@ impl<'a> Machine<'a> {
         match op {
             Operand::Copy(p) | Operand::Move(p) => {
                 let p = self.place(p)?;
-                match p.ty {
-                    PlaceTy::Ty(t) => Ok((self.read(t, p.addr)?, Some(t))),
-                    PlaceTy::SliceTarget { slice, fat, .. } => Ok((self.read(slice, fat)?, Some(slice))),
-                    PlaceTy::BufferTarget { buffer, buf, .. } => Ok((self.read(buffer, buf)?, Some(buffer))),
-                    PlaceTy::Variant { ty, .. } => Ok((self.read(ty, p.addr)?, None)),
+                let (at, stored, ty) = match p.ty {
+                    PlaceTy::Ty(t) => (p.addr, t, Some(t)),
+                    PlaceTy::SliceTarget { slice, fat, .. } => (fat, slice, Some(slice)),
+                    PlaceTy::BufferTarget { buffer, buf, .. } => (buf, buffer, Some(buffer)),
+                    PlaceTy::Variant { ty, .. } => (p.addr, ty, None),
+                };
+                let v = self.read(stored, at)?;
+                if matches!(op, Operand::Move(_)) {
+                    self.links_moved_out(at, stored);
                 }
+                Ok((v, ty))
             }
             Operand::Const(c) => {
                 let ty = self.const_ty(c);
@@ -96,7 +109,11 @@ impl<'a> Machine<'a> {
         let ty = self.frame().body.local(p.local).ty;
         let s = self.layouts.scalar(ty)?;
         let addr = self.local_addr(p.local);
-        Some(self.mem.read_uint(addr, s.size).map(|bits| (Val::Scalar(bits), Some(ty))).or_fault(self))
+        let v = self.mem.read_uint(addr, s.size).map(|bits| (Val::Scalar(bits), Some(ty))).or_fault(self);
+        if matches!(op, Operand::Move(_)) {
+            self.links_moved_out(addr, ty);
+        }
+        Some(v)
     }
 
     /// The value of an operand.
@@ -322,7 +339,7 @@ impl<'a> Machine<'a> {
         };
         if self.layouts.cx.rooted_global(def) {
             let sync = self.typed.sync_statics.contains(&def);
-            self.roots.enter_alloc(addr, if sync { super::SMU_UNLOCKED } else { 0 });
+            self.enter_alloc_root(addr, if sync { super::SMU_UNLOCKED } else { 0 });
         }
         Ok(addr)
     }
