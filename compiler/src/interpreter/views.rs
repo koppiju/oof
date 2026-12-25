@@ -32,6 +32,9 @@ pub(crate) fn views(lock: i32, thread: i32) -> i64 {
 
 /// Why an access (a write if `write`) by the thread `thread` conflicts with the view state `views`, if it does.
 /// `inner_writes`: the thread holds inner write locks under a frame lock.
+///
+/// Shared-mutable storage that is not locked is no conflict: the type checker rejects accesses outside of `lock` blocks,
+/// so the compiler has removed the lock because no other task uses the storage.
 pub(crate) fn access_conflict(views: i64, write: bool, thread: u32, inner_writes: bool) -> Option<&'static str> {
     let (lock, task) = (lock_views(views), thread_views(views));
     if lock != 0 && (write || lock == EXCLUSIVE) {
@@ -42,9 +45,7 @@ pub(crate) fn access_conflict(views: i64, write: bool, thread: u32, inner_writes
             if (task & SMU_COUNT) as u32 != thread {
                 return Some("access to `sync` storage locked by another thread");
             }
-        } else if task & SMU_COUNT == 0 {
-            return Some("access to `sync` storage outside of a `lock` block");
-        } else if write && !(task & SMU_FRAME != 0 && inner_writes) {
+        } else if task & SMU_COUNT != 0 && write && !(task & SMU_FRAME != 0 && inner_writes) {
             return Some("write to `sync` storage that is only locked for reading");
         }
     } else if task < 0 {
@@ -177,8 +178,12 @@ mod tests {
     }
 
     #[test]
-    fn unlocked_sync_storage_cannot_be_accessed() {
+    fn sync_storage_whose_lock_was_removed_is_accessed_freely() {
         let unlocked = views(0, SMU);
-        assert_eq!(access_conflict(unlocked, false, 1, false), Some("access to `sync` storage outside of a `lock` block"));
+        assert_eq!(access_conflict(unlocked, false, 1, false), None);
+        assert_eq!(access_conflict(unlocked, true, 1, false), None);
+        let matched = add_lock_view(unlocked, true, 1).unwrap();
+        assert_eq!(access_conflict(matched, false, 1, false), Some("access conflicts with a held view"));
+        assert_eq!(remove_lock_view(matched, true), unlocked);
     }
 }

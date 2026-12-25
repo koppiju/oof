@@ -1,0 +1,19 @@
+//@ run
+// No task uses `shared`, so its lock is removed; the arm that matches its binding still holds a view of it.
+use std.io
+use std.thread
+
+struct Inventory([u32] items)
+
+u8 main() {
+    sync ?Inventory shared = Inventory([1])
+    lock shared as mut s {
+        if some(bag) = &mut s { bag.items.push(7) }
+    }
+    task := thread::spawn { 1u32 }
+    io::println(f"{task->join()}")
+    lock shared as s {
+        if some(bag) = &s { io::println(f"{bag.items.len}") }
+    }
+    0
+}
