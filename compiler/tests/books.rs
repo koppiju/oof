@@ -74,7 +74,6 @@ const UNCONVERTED: &[&str] = &[
     "hbc/runtime-checks.md",
     "hbc/stack.md",
     "hbc/static-mode.md",
-    "items/capabilities.md",
     "ownership/copy-move.md",
     "ownership/init-states.md",
     "ownership/lifecycle.md",
