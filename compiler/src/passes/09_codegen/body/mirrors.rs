@@ -1,7 +1,7 @@
 //! Mirrored links in bodies (`codegen::mirrors`): the moves out of owner fields that mirror a back link, which
 //! clear the field, and ownership checks that walk mirrored back links.
 
-use super::{FnCx, PlaceC};
+use super::FnCx;
 use crate::datastructures::ir::mir::{Body, Operand, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::codegen::Cx;
@@ -87,27 +87,33 @@ impl Cx<'_> {
         }
     }
 
-    /// The ownership check of the object `object` (a C header expression) that is about to be installed into
-    /// `destination` (at `dest`), walking mirrored back links from the destination's root as far as they go and
-    /// the ownership words from there; `None` if the root has no back link the plan follows.
-    pub(super) fn mirror_walk_check(
+    /// The ownership check of the single owner `*value` (of the owner type `ty`) that is about to be installed into
+    /// `destination` of `body` (whose root has the header `root`), following mirrored back links from the
+    /// destination's root (`mirrors.rs`): the C statement, which names the start of the walk (the object the root
+    /// pointer of the destination points to) by the expression `start` returns for that place; `None` if the value
+    /// is not one owner whose object has an ownership parent, or the root has no back link the plan follows. Shared
+    /// with the LLVM backend, which runs the statement in a helper (`passes::llvm`).
+    pub(crate) fn mirror_owner_check(
         &mut self,
-        f: &FnCx,
-        object: &str,
+        body: &Body,
+        ty: TyId,
+        value: &str,
         destination: &Place,
-        dest: &PlaceC,
-        site: &str,
+        start: &mut dyn FnMut(&mut Self, &Place) -> String,
+        (root, site): (&str, &str),
     ) -> Option<String> {
-        let (pointer, target) = self.root_pointer(f.body, destination)?;
-        let up = self.mirror_walk(target)?;
-        let cty = self.cty(target);
-        let start = self.place(f, &pointer.project(Projection::Deref));
+        let target = self.owner_target(ty)?;
+        let object = self.object_parent_header(target, "o0")?;
+        let (pointer, root_target) = self.root_pointer(body, destination)?;
+        let up = self.mirror_walk(root_target)?;
+        let cty = self.cty(root_target);
+        let start = start(self, &pointer.project(Projection::Deref));
+        let tcty = self.cty_ref(target);
         Some(format!(
-            "{cty} *oof_s = &{start}; const void *oof_l = {up}(oof_s, {object}, {site}); \
+            "{{ {tcty} *o0 = *({value}); if (o0) {{ {cty} *oof_s = &{start}; \
+             const void *oof_l = {up}(oof_s, {object}, {site}); \
              if (oof_l) oofrt_check_not_ancestor({object}, \
-             oof_l == (const void *)oof_s ? {root} : oofrt_root_at(oof_l), {site});",
-            start = start.expr,
-            root = dest.root,
+             oof_l == (const void *)oof_s ? {root} : oofrt_root_at(oof_l), {site}); }} }}"
         ))
     }
 }

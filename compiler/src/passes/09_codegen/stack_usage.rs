@@ -34,7 +34,7 @@ use crate::datastructures::types::def::DefId;
 pub const EXTERNAL_FRAMES: u64 = 16 * 1024;
 
 /// The node of the C compiler's call graph that stands for the unknown target of a call through a pointer.
-const POINTER_CALL: &str = "__indirect_call";
+pub const POINTER_CALL: &str = "__indirect_call";
 
 /// The function of the runtime that runs every task, on whichever thread (D232): it calls the thread hooks and the
 /// task's entry. What runs below it (the thread's start, the loop of an executor's thread) is outside of the frames of
@@ -179,6 +179,26 @@ impl Frames {
                 };
                 self.frames.entry(from.to_string()).or_default().callees.insert(to.to_string());
             }
+        }
+    }
+
+    /// Adds the function `name` with a frame of `bytes` (`None`: not compiled by the reporting compiler; `dynamic`:
+    /// the size is not a bound) and the calls to `callees` (a call through a pointer is [`POINTER_CALL`]). A function
+    /// added twice holds the frames of both (a function and its adapter, which run together) and all their calls.
+    pub fn add(&mut self, name: &str, bytes: Option<u64>, dynamic: bool, callees: impl IntoIterator<Item = String>) {
+        let frame = self.frames.entry(name.to_string()).or_default();
+        frame.bytes = match (frame.bytes, bytes) {
+            (Some(a), Some(b)) => Some(a + b),
+            (a, b) => a.or(b),
+        };
+        frame.dynamic |= dynamic;
+        frame.callees.extend(callees.into_iter().filter(|c| c != name));
+    }
+
+    /// Adds the functions and calls of `other`.
+    pub fn extend(&mut self, other: Frames) {
+        for (name, frame) in other.frames {
+            self.add(&name, frame.bytes, frame.dynamic, frame.callees);
         }
     }
 

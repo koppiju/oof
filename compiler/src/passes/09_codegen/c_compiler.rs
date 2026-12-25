@@ -59,6 +59,31 @@ pub fn build_with_stack_bounds(
     extra_flags: &[&str],
     symbols: &Symbols,
 ) -> Result<Option<StackUse>, String> {
+    build_with_foreign(sources, out_path, extra_flags, symbols, &|_, _| Ok(Foreign::default()))
+}
+
+/// Object files of the program that another compiler builds (the LLVM backend's module, `passes::llvm::build`), with
+/// the frames and calls of their functions.
+#[derive(Debug, Default)]
+pub struct Foreign {
+    pub objects: Vec<PathBuf>,
+    pub frames: Frames,
+}
+
+/// Builds the foreign objects of a program in the build directory (the first argument, which holds the C sources
+/// and the runtime's headers); the second argument tells whether their frames and calls are needed (the C compiler
+/// reports its own, so the stack bounds are computed).
+pub type ForeignBuild<'f> = dyn Fn(&Path, bool) -> Result<Foreign, String> + Sync + 'f;
+
+/// Like [`build_with_stack_bounds`], linking the objects `foreign` builds, at the same time as the C units are
+/// compiled, into the executable; their frames and calls take part in the stack bounds.
+pub fn build_with_foreign(
+    sources: &CSources,
+    out_path: &Path,
+    extra_flags: &[&str],
+    symbols: &Symbols,
+    foreign: &ForeignBuild,
+) -> Result<Option<StackUse>, String> {
     let file_name = out_path
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
@@ -87,8 +112,16 @@ pub fn build_with_stack_bounds(
     if !runtime.cached.is_empty() {
         timing::note(|| format!("{} runtime units from the cache", runtime.cached.len()));
     }
-    let frames = timing::time("compile", || cc.compile(&units, &runtime.reports()))?;
+    let wants_frames = cc.family.reports_frames();
+    let (frames, foreign) = std::thread::scope(|scope| {
+        let other = scope.spawn(|| foreign(&dir, wants_frames));
+        let frames = timing::time("compile", || cc.compile(&units, &runtime.reports()));
+        (frames, other.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    });
+    let (mut frames, foreign) = (frames?, foreign?);
+    frames.extend(foreign.frames);
     let mut inputs: Vec<PathBuf> = units.iter().map(Unit::object_path).chain(runtime.objects()).collect();
+    inputs.extend(foreign.objects);
     let stack = timing::time("stack bounds", || (!frames.is_empty()).then(|| stack_usage::analyze(&frames, symbols)));
     let bounds = dir.join("oof_stack.c");
     write_file(&bounds, &stack_usage::definitions(stack.as_ref(), symbols))?;
