@@ -1037,9 +1037,13 @@ struct LinkClasses {
 
 impl LinkClasses {
     /// The link classes of the program. The links in index fields that the window check follows (`indexes`) are no
-    /// class here: [`window`] bounds them with the element invariants.
+    /// class here: [`window`] bounds them with the element invariants. But those speak of targets that are roots
+    /// themselves, like the classes: the roots that store a target of an index inside them are wild.
     fn of(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, indexes: &index::Indexes) -> LinkClasses {
         let mut out = LinkClasses::default();
+        for f in indexes.fields.iter().filter(|f| !f.owning) {
+            out.link_into(rel, f.target);
+        }
         let strip = |t: TyId| match rel.kind(t) {
             TyKind::Optional(inner) => *inner,
             _ => t,
@@ -1068,14 +1072,8 @@ impl LinkClasses {
             for (field, part) in parts {
                 match (rel.kind(strip(part)), field) {
                     (TyKind::Link { target, .. }, Some(field)) if is_struct => {
-                        let roots = rel.heap_containers(*target);
-                        out.wild.all |= roots.all;
-                        for r in roots.set {
-                            if r == *target {
-                                out.fields.entry(r).or_default().push(FieldRef { strukt: parent, field });
-                            } else {
-                                out.wild.set.insert(r);
-                            }
+                        if out.link_into(rel, *target) {
+                            out.fields.entry(*target).or_default().push(FieldRef { strukt: parent, field });
                         }
                     }
                     (TyKind::Link { target: t, .. } | TyKind::Slice { elem: t, .. }, _) => {
@@ -1092,6 +1090,15 @@ impl LinkClasses {
             }
         }
         out
+    }
+
+    /// Records links to values of type `target` whose holder a rule can name: the roots that store such a value inside
+    /// them are wild, for the rules speak of links to whole roots only. Whether the target may be a root itself.
+    fn link_into(&mut self, rel: &TypeRel, target: TyId) -> bool {
+        let mut roots = rel.heap_containers(target);
+        let is_root = roots.set.remove(&target);
+        self.wild.extend(&roots);
+        is_root
     }
 }
 

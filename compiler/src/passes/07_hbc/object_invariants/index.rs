@@ -725,15 +725,17 @@ fn swap_remove_instances(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTre
 }
 
 /// The integer fields of `target` that only the construction of an object writes: no statement assigns, moves out
-/// of or takes a mutable link of them, no write through a pointer or to an element may reach them, no raw pointer
-/// is made of a pointer to storage of their type or cast to it, and no raw pointer reaches a `target`. `writes`:
-/// what the bodies of the program write ([`KeyWrites::of`]).
+/// of or takes a mutable link of them, nor of a field that stores a whole `target` inside it, no write through a
+/// pointer or to an element may reach them, no raw pointer is made of a pointer to storage of their type or cast to
+/// it, and no raw pointer reaches a `target`. `writes`: what the bodies of the program write ([`KeyWrites::of`]).
 fn keys(rel: &TypeRel, writes: &KeyWrites, target: TyId) -> Vec<u32> {
     let ty_of = |g: u32| field_ty(rel, target, g);
     // (storage that holds a whole `target`)
     let holds_target = |t: TyId| t == target || rel.inline_in(target, t);
     let storage = || writes.storage.iter().flatten();
+    let stores_target = |f: &FieldRef| field_ty(rel, f.strukt, f.field).is_none_or(holds_target);
     let cleared = writes.unknown_cast
+        || writes.fields.iter().any(stores_target)
         || writes.storage.contains(&None)
         || storage().any(|t| holds_target(*t))
         || writes.whole.iter().any(|t| t.is_none_or(holds_target))

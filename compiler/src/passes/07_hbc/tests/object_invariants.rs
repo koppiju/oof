@@ -1413,3 +1413,72 @@ u8 main() {{
     assert!(kept("[Mark; 2] marks", "[Mark(1, 2), Mark(3, 4)]", "&mut n.marks[1]"));
     assert!(kept("[Mark] marks", "[Mark(1, 2)]", "&mut n.marks[0]"));
 }
+
+/// A list whose nodes hold a value of type `held`, with a second structure `links` that links into every node (`store`);
+/// `drop_newest` does `before` and destroys the first node, whose link stays behind.
+fn list_linked_into(held: &str, value: &str, links: (&str, &str), store: &str, before: &str) -> String {
+    let (ty, empty) = links;
+    format!(
+        r#"struct Mark(i64 id, i64 row)
+struct Place(i64 page, Mark mark)
+struct Node({held} held, ?*mut Node next)
+struct Table(?*mut Node first, {ty} links)
+impl Table {{
+    u0 mut.push(i64 id) {{
+        n := new Node({value}, none)
+        {store}
+        if some(old) = this.first {{ n.next = some(old) }}
+        this.first = some(n)
+    }}
+    u0 mut.drop_newest() {{
+        if some(n) = this.first {{
+            {before}
+            if some(rest) = n.next {{ this.first = some(rest) }} else {{ this.first = none }}
+        }}
+    }}
+    u0 mut.forget(i64 id) {{
+        for i in 0..this.links.len {{
+            if this.links[i].id == id {{
+                discard this.links.swap_remove(i)
+                return
+            }}
+        }}
+    }}
+}}
+u8 main() {{
+    mut t := Table(none, {empty})
+    for i in 0..3 {{ t.push(i as i64) }}
+    t.drop_newest()
+    t.forget(1)
+    0
+}}
+"#
+    )
+}
+
+/// An array of links to structs that lie inside the nodes of a list: the destruction of a node takes its struct with it,
+/// so the links in the array keep the check, wherever the struct lies in the node and whatever the function names.
+#[test]
+fn an_array_of_links_into_the_destroyed_node_keeps_the_check() {
+    let kept = |held: &str, value: &str, path: &str, before: &str| {
+        let store = format!("this.links.push(&mut n.held{path})");
+        let src = list_linked_into(held, value, ("[&mut Mark]", "new [&mut Mark]"), &store, before);
+        checks(&run(&src), "drop_newest") >= 1
+    };
+    assert!(kept("Mark", "Mark(id, 0)", "", ""));
+    assert!(kept("Mark", "Mark(id, 0)", "", "n.held.row += 1"));
+    assert!(kept("Place", "Place(0, Mark(id, 0))", ".mark", ""));
+    assert!(kept("(u32, Mark)", "(0, Mark(id, 0))", ".1", ""));
+    assert!(kept("[Mark; 2]", "[Mark(id, 0), Mark(9, 0)]", "[0]", ""));
+    assert!(kept("[Mark]", "[Mark(id, 0)]", "[0]", ""));
+}
+
+/// The key a link is found by changes when the struct that holds it is overwritten as a whole: taking out the links with
+/// the old key says nothing about the struct any more.
+#[test]
+fn an_overwritten_struct_has_another_key() {
+    let store = "this.links.push(&mut n.held)";
+    let before = "id := n.held.id\n            n.held = Mark(500, 0)\n            this.forget(id)";
+    let src = list_linked_into("Mark", "Mark(id, 0)", ("[&mut Mark]", "new [&mut Mark]"), store, before);
+    assert!(checks(&run(&src), "drop_newest") >= 1);
+}

@@ -16,6 +16,32 @@
 //! The third way has to be asked for by everything that happens to a value as a whole, for it happens to the symbols
 //! inside it too: when it is overwritten ([`Exec::overwritten`]) and when it is destroyed. The question is always
 //! the same, and [`Exec::may_lie_in`] answers it.
+//!
+//! # What the rules assume about the target of a link
+//!
+//! A destruction takes along what lies inside the destroyed objects, so a rule that speaks of links to whole objects
+//! must know that the target of a link is one, or ask. What each rule rests on:
+//!
+//! | links | rules | the target is a whole object |
+//! |---|---|---|
+//! | in a field of a struct (a tuple is one here) | `Mirror`, `MirrorAny`, `Owned`, `OwnedOrFree`, `Up`, `Detached`, `Beside`, `OwnedIn` ([`Exec::bounded`]) | by type: the roots that store the target inside them are wild (`LinkClasses::link_into`), their destruction keeps its check |
+//! | in an index field, buckets included | `ElemOwned`, `ElemMirror`; the keys that show a link absent (`ElemPlaced`, `ElemDistinct`, `ElemIn`) | by type, in the same way |
+//! | in any other array, a payload, a slice or a global | none | not assumed: every root the target may lie in is wild |
+//! | in a bag | `BackIndex` | by type: no type stores the target inside it ([`bags`](super::super::bags)) |
+//! | in a variable that names its target | [`Exec::apart`], [`Exec::outside_closed`] | asked here, for the target may be an unnamed part |
+//! | in any other variable, or one of a calling function | none | not assumed: the roots its target type may lie in (`TypeRel::heap_containers`) |
+//! | from outside the frame | the exits ([`exits`](super::super::exits)) | not assumed: the roots its target type may lie in |
+//!
+//! A new rule belongs to one of these lines.
+//!
+//! What the types decide, they decide for the whole program, so some checks stay that a closer look could remove. With
+//! `[&mut Mark] marks` and a node that stores a `Mark`, the destruction of a node keeps its check even right after its
+//! link was taken out:
+//!
+//! ```text
+//! this.forget(n.mark.id)     // removes the link with this key from `marks`
+//! this.first = n.next        // destroys `n`: checked, for a node stores a target of `marks`
+//! ```
 
 use super::*;
 

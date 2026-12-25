@@ -1,0 +1,38 @@
+//@ panic: runtime check L0001 in Table::drop_newest failed
+// `marks` links to a struct inside every node of the list, not to the nodes themselves. A destroyed node takes its
+// struct with it, so the links in the array have to be asked about too: the check of the destruction stays, and it
+// fails, because `drop_newest` leaves its link behind.
+use std.io
+
+struct Mark(i64 row)
+
+struct Node(u32 id, Mark mark, ?*mut Node next)
+
+struct Table(?*mut Node first, [&mut Mark] marks)
+
+impl Table {
+    u0 mut.push(u32 id) {
+        n := new Node(id, Mark(id as i64), none)
+        this.marks.push(&mut n.mark)
+        if some(old) = this.first { n.next = some(old) }
+        this.first = some(n)
+    }
+
+    u0 mut.drop_newest() {
+        if some(n) = this.first {
+            if some(rest) = n.next { this.first = some(rest) } else { this.first = none }
+        }
+    }
+}
+
+u8 main() {
+    mut t := Table(none, new [&mut Mark])
+    for i in 0..3 { t.push(i) }
+    t.drop_newest()
+    _other := new Node(77, Mark(77), none)
+    for i in 0..t.marks.len {
+        mark := &mut *t.marks[i]
+        io::println(f"{mark.row}")
+    }
+    0
+}

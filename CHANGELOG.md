@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- One more use after free in safe code is fixed: if a growable array links to structs stored *inside* the nodes of a list
+  (`marks.push(&mut node.mark)`), destroying a node could lose its lifetime check although the array still linked into
+  it. The compiler only asked about arrays that link to the nodes themselves.
 - Another use after free in safe code is fixed: a function that wrote through a link to a struct stored *inside* a node
   of a linked list (`&mut node.mark`), destroyed the node and used the link again could lose the lifetime check of the
   destruction. The compiler took the struct for an object of its own, because nothing in the function said that it is
