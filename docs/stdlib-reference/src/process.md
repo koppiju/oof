@@ -1,129 +1,147 @@
 # std.process
 
-The running process, and other programs: build a `Command`, start it as a `Child` and wait for it. Built on
-[`sal.process`](sal.md#salprocess).
-
-```oof
-use std.process                          // process::pid, process::exit
-use std.process::{ Command, ExitStatus }
-```
-
-## Ownership and waiting
-
-A started program is a `Child`, which is *linear*: it must be consumed with `child->wait()`, so a program can never
-leave a process behind unnoticed (as a zombie) by forgetting it. `wait` closes the pipes the program still holds
-and returns how it ended. The pipe ends taken from a `Child` (`take_stdin`, `take_stdout`, `take_stderr`) are
-[`fs::File`](fs.md)s, which close themselves where they are destroyed (*since 0.0.16*; linear before, they had to
-be closed). Closing the pipe to the program's standard input, or letting it go out of scope, is how the program sees
-the end of its input.
-
-Standard output is flushed before a program starts, so that the program's output follows what was printed before.
-A program's standard streams are inherited from this process unless the command connects them to pipes.
-
-## Errors
-
-```oof
-pub use sal.process::{ ExitStatus, ProcessErr }
-pub use sal.fs::{ FsErr }
-```
-
-Starting and waiting fail with `ProcessErr`: `NotFound` (no such program, in `PATH` or at the given path),
-`Denied` (not executable), `Interrupted`, `Invalid`, `TooMany` (too many processes or open files) or `Other`.
-Reading and writing pipes fail with [`FsErr`](fs.md#errors). A program that runs but fails is not an error: its
-`ExitStatus` says how it ended.
-
-`ExitStatus` is `@copy @impl(Fmt, Eq) pub enum ExitStatus(Exited(u8 code), Signaled(u8 signal))`: the program
-exited with the status `code`, or was killed by the signal number `signal`. It formats as `Exited(code: 0)`.
-`pub u1 .success()` tells whether it exited with status 0.
-
-## The running process
-
-| Function | Description |
-|---|---|
-| `pub u32 pid()` | The id of the running process. |
-| `pub never exit(u8 code)` | Ends the process with the exit status `code`. Buffered standard output is written first; destructors do not run, so open files are closed by the system without `close`. |
-
-## `Command`
-
-```oof
-pub struct Command([char] program, [[char]] args, u1 pipe_stdin, u1 pipe_stdout, u1 pipe_stderr)
-```
-
-A program to start: its name or path, its arguments, and which of its standard streams are connected to pipes.
-Arguments are passed as they are, without a shell, so they need no quoting. A command can be started several
-times.
-
-| Method | Description |
-|---|---|
-| `pub Self init([]char program)` | The command that starts `program` without arguments: `Command("ls")`. The program is searched in `PATH` unless its name contains a `/`. The name is copied. |
-| `pub u0 mut.arg([]char a)` | Adds the argument `a` (copied). |
-| `pub u0 mut.pipe_stdin()` | Connects the program's standard input to a pipe; write to it through `Child::take_stdin`. |
-| `pub u0 mut.pipe_stdout()` | Connects the program's standard output to a pipe; read it through `Child::take_stdout`. |
-| `pub u0 mut.pipe_stderr()` | Connects the program's standard error to a pipe; read it through `Child::take_stderr`. |
-| `pub Child .spawn() !ProcessErr` | Starts the program and returns at once. The `Child` must be waited for. |
-| `pub ExitStatus .status() !ProcessErr` | Starts the program, waits for it to end and returns how it ended. |
-| `pub Output .output() !ProcessErr` | Starts the program with its standard output and standard error connected to pipes, collects both and waits for it to end. Both pipes are read as data arrives, so a program that fills one of them never blocks. A read error ends the collection of that pipe early. |
-
-```oof
-pub struct Output(pub ExitStatus status, pub [u8] stdout, pub [u8] stderr)
-```
-
-`Output` is what `output` collected: how the program ended and the bytes it wrote to standard output and standard
-error. The caller owns both arrays.
-
-## `Child`
-
-```oof
-@linear
-pub struct Child(process::Child child, ?fs::File stdin, ?fs::File stdout, ?fs::File stderr)
-```
-
-A started program with the parent's ends of its pipes.
-
-| Method | Description |
-|---|---|
-| `pub u32 .pid()` | The id of the process. |
-| `pub ?fs::File mut.take_stdin()` | The pipe to the program's standard input, if the command connected it and it was not taken before. The caller owns it; closing it (or letting it go out of scope) ends the program's input. |
-| `pub ?fs::File mut.take_stdout()` | The pipe from the program's standard output, likewise. |
-| `pub ?fs::File mut.take_stderr()` | The pipe from the program's standard error, likewise. |
-| `pub ExitStatus wait(Self c)` | `c->wait()`: closes the pipes that were not taken (standard input first, so that the program sees its end), waits for the program to end and returns how it ended. Consumes the child. An interruption by a signal is retried; any other failure (rare: the process was waited for by other means) panics (*since 0.0.9*, D218). |
-| `@nopanic pub ExitStatus try_wait(Self c) !ProcessErr` | Like `wait`, returning the error. Consumes the child also then. |
-
-## Example
+Starting other programs, waiting for them and reading what they print, and ending the own program.
 
 ```oof
 use std.io
-use std.process
-use std.process::{ Command, ExitStatus }
+use std.process::{ Command }
 
 u8 main() {
-    mut echo := Command("echo")
-    echo.arg("hello from a child")
-    status := echo.status()!!
-    io::println(f"echo: {status}, success {status.success()}")
-    mut sh := Command("sh")
-    sh.arg("-c")
-    sh.arg("echo out; echo err >&2; exit 3")
-    out := sh.output()!!
-    io::println(f"{out.status}: {out.stdout.len} bytes out, {out.stderr.len} bytes err")
-    missing := Command("no-such-program-for-oof").status() catch e {
-        io::println(f"cannot start: {e}")
-        ExitStatus::Exited(127)
+    mut cmd := Command("echo")
+    cmd.arg("hello")
+    status := cmd.status() catch e {
+        io::eprintln(f"cannot start echo: {e}")
+        return 1
     }
-    io::println(f"{missing} {process::pid() > 0}")
+    io::println(status.success())
     0
 }
 ```
 
 ```text
-hello from a child
-echo: Exited(code: 0), success true
-Exited(code: 3): 4 bytes out, 4 bytes err
-cannot start: NotFound
-Exited(code: 127) true
+hello
+true
 ```
 
-Writing to a program and reading its answer:
+Describe the program to start with a `Command`, then choose how to run it:
+
+- `status` waits for the program to end. Its output appears where that of your program does.
+- `output` waits as well and returns what the program printed.
+- `spawn` returns at once, so that your program can do something else or talk to the other one meanwhile.
+
+A program that runs and fails is not an error for `std.process`: its [`ExitStatus`](#ExitStatus) says how it ended.
+
+## Describing the program: `Command`
+
+### `Command` {#Command}
+
+```oof,item
+pub struct Command
+```
+
+A program to start, with its arguments. A command can be started several times. The program uses the standard input,
+standard output and standard error of your program, except for those that are connected to a *pipe*, a channel between
+the two programs.
+
+### `Command()` {#command-init}
+
+```oof,item
+pub Self init([]char program)
+```
+
+The command that starts `program` without arguments: `Command("ls")`. The system searches the program in the directories
+of the environment variable `PATH`, unless the name contains a `/`.
+
+### `arg` {#command-arg}
+
+```oof,item
+pub u0 mut.arg([]char a)
+```
+
+Adds an argument. The program receives it exactly as given: there is no shell in between, so nothing needs quotes, and
+`*` or `$HOME` are not replaced.
+
+### `pipe_stdin`, `pipe_stdout`, `pipe_stderr` {#command-pipe_stdin}
+
+```oof,item
+pub u0 mut.pipe_stdin()
+pub u0 mut.pipe_stdout()
+pub u0 mut.pipe_stderr()
+```
+
+Connect the standard input, standard output or standard error of the program to a pipe. After `spawn`, take your end of
+it from the [`Child`](#Child).
+
+## Running it
+
+### `status` {#command-status}
+
+```oof,item
+pub ExitStatus .status() !ProcessErr
+```
+
+Starts the program, waits for it to end and returns how it ended.
+
+### `output` {#command-output}
+
+```oof,item
+pub Output .output() !ProcessErr
+```
+
+Starts the program, waits for it to end and returns how it ended together with everything it wrote to standard output and
+standard error.
+
+```oof
+use std.io
+use std.process::{ Command }
+
+u8 main() {
+    mut sh := Command("sh")
+    sh.arg("-c")
+    sh.arg("echo out; echo error >&2; exit 3")
+    out := sh.output()!!
+    io::println(out.status)
+    io::println(f"{out.stdout.len} bytes of output, {out.stderr.len} bytes of errors")
+    0
+}
+```
+
+```text
+Exited(code: 3)
+4 bytes of output, 6 bytes of errors
+```
+
+### `Output` {#Output}
+
+```oof,item
+pub struct Output(pub ExitStatus status, pub [u8] stdout, pub [u8] stderr)
+```
+
+What `output` returns.
+
+### `spawn` {#command-spawn}
+
+```oof,item
+pub Child .spawn() !ProcessErr
+```
+
+Starts the program and returns without waiting for it. What your program printed before appears before the output of the
+other one.
+
+## A running program: `Child`
+
+### `Child` {#Child}
+
+```oof,item
+@linear
+pub struct Child
+```
+
+A program started with `spawn`. `Child` is a [linear type](../../language-reference/book/ownership/lifecycle.html): the
+compiler makes sure that you wait for the program with `wait` or `try_wait`, so that no ended process is left over in the
+system.
+
+This program sends a line to `cat` and reads it back:
 
 ```oof
 use std.io
@@ -134,15 +152,14 @@ u8 main() {
     cat.pipe_stdin()
     cat.pipe_stdout()
     mut child := cat.spawn()!!
-    if some(input) = child.take_stdin() {
-        mut f := input
-        discard f.write("through two pipes\n") catch { 0 }
-    }                                    // `f` is closed here: `cat` sees the end of its input
-    if some(output) = child.take_stdout() {
-        mut f := output
-        mut [char; 64] buf = ['\0'; 64]
-        n := f.read(&mut buf) catch { 0 }
-        if n <= buf.len { io::print(buf[..n]) }
+
+    if some(mut input) = child.take_stdin() {
+        input.write_line("through two pipes")!!
+    }                                   // `input` is closed here, so `cat` sees the end of its input
+    if some(mut output) = child.take_stdout() {
+        mut text := new [char]
+        output.read_text_to_end(&mut text)!!
+        io::print(text)
     }
     io::println(child->wait())
     0
@@ -154,6 +171,119 @@ through two pipes
 Exited(code: 0)
 ```
 
-## Planned
+### `take_stdin`, `take_stdout`, `take_stderr` {#child-take_stdin}
 
-Killing a child process.
+```oof,item
+pub ?fs::File mut.take_stdin()
+pub ?fs::File mut.take_stdout()
+pub ?fs::File mut.take_stderr()
+```
+
+Your end of the pipe to the program's standard input, or from its standard output or standard error, as an open
+[file](fs.md#File). The result is `none` if the command did not connect that stream, or if the pipe was taken before.
+
+The file is closed when it goes out of scope. For standard input, that is how the program notices the end of its input.
+
+### `Child::wait`, `Child::try_wait` {#child-wait}
+
+```oof,item
+pub ExitStatus wait(Self c)
+@nopanic pub ExitStatus try_wait(Self c) !ProcessErr
+```
+
+Wait for the program to end and return how it ended: `child->wait()`. Pipes that were not taken are closed first. Both
+use up the child. Waiting only fails if the system already gave the result to someone else; `wait` panics then, and
+`try_wait` returns the error.
+
+### `pid` {#child-pid}
+
+```oof,item
+pub u32 .pid()
+```
+
+The number by which the system identifies the process.
+
+## Results and errors
+
+### `ExitStatus` {#ExitStatus}
+
+```oof,item
+@copy @impl(Fmt, Eq)
+pub enum ExitStatus(
+    /// The process exited with the status `code` (0 means success).
+    Exited(u8 code),
+    /// The process was killed by the signal number `signal`.
+    Signaled(u8 signal),
+)
+```
+
+How a program ended. A program usually exits with the code 0 if it was successful. The type is declared in
+[`sal.process`](sal.md#salprocess).
+
+### `success` {#exitstatus-success}
+
+```oof,item
+pub u1 .success()
+```
+
+Whether the program exited with the code 0.
+
+### `ProcessErr` {#ProcessErr}
+
+```oof,item
+@copy
+pub enum ProcessErr(
+    /// The program was not found (in `PATH`, or at the given path).
+    NotFound,
+    /// The program is not executable, or permission was denied.
+    Denied,
+    /// A signal interrupted the operation.
+    Interrupted,
+    /// An invalid argument, for example an argument list that is not zero-terminated.
+    Invalid,
+    /// Too many processes or open files.
+    TooMany,
+    /// Any other failure of the system.
+    Other,
+)
+```
+
+Why a program could not be started or waited for. The type is declared in [`sal.process`](sal.md#salprocess).
+
+```oof
+use std.io
+use std.process::{ Command }
+
+u8 main() {
+    discard Command("no-such-program").status() catch e {
+        io::println(f"cannot start: {e}")
+        return 0
+    }
+    0
+}
+```
+
+```text
+cannot start: NotFound
+```
+
+Reading from and writing to pipes fails with [`FsErr`](fs.md#FsErr), which `std.process` re-exports.
+
+## The running program
+
+### `pid` {#pid}
+
+```oof,item
+pub u32 pid()
+```
+
+The number by which the system identifies the running program.
+
+### `exit` {#exit}
+
+```oof,item
+pub never exit(u8 code)
+```
+
+Ends the program at once with the exit code `code`. Buffered output is still written, but nothing is destroyed: the
+destructors of existing values do not run.

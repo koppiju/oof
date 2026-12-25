@@ -1,14 +1,7 @@
 # std.thread
 
-Threads (*preview, planned for 0.1.0*, D232): spawning a thread, the executors `Serial` and `Pool`, and cooperative
-cancellation. Spawning itself is a form of the language, described in the
-[language reference](../../language-reference/book/concurrency.html#spawning-threads); this module provides the
-executors and makes `thread::spawn` available.
-
-```oof
-use std.thread                            // thread::spawn, thread::serial(), thread::pool(n), thread::cancelled()
-use std.thread::{ Serial, Pool }
-```
+Doing several things at the same time. `thread::spawn` runs a block of code or a call as a *task* on a thread of its own.
+`Pool` runs many tasks on a fixed number of threads, and `Serial` runs tasks one after another in the background.
 
 ```oof
 use std.io
@@ -23,10 +16,9 @@ i64 sum([]i64 v) {
 u8 main() {
     left := [1i64, 2, 3]
     right := [4i64, 5, 6]
-    f := thread::spawn sum(left[..])       // a thread of its own; the call form evaluates its arguments here
-    tp := thread::pool(2)
-    g := tp.spawn { sum(right[..]) }       // a task of the pool
-    io::println(f"{f->join() + g->join()}")
+    f := thread::spawn sum(left[..])
+    g := thread::spawn sum(right[..])
+    io::println(f->join() + g->join())
     0
 }
 ```
@@ -35,42 +27,137 @@ u8 main() {
 21
 ```
 
-Every spawn gives a linear `Future[T]` ([built-in types](builtin-types.md)): `f->join()` waits for the task and
-returns its value, `f->cancel()` asks it to stop, waits for it and discards the value.
+Spawning is a form of the language, not a function: `thread::spawn { .. }` for a block, `thread::spawn f(x)` for a call.
+The result is a [`Future[T]`](builtin-types.md#futures-futuret), which stands for the value the task will return.
+`f->join()` waits for it. The language reference explains
+[spawning](../../language-reference/book/concurrency.html#spawning-threads), and which values tasks may share.
 
-## `Serial`
+## Running tasks on a pool
 
-```oof
-pub struct Serial(#mut u8 handle)
-pub Serial serial()
-```
+### `pool` {#pool}
 
-An executor that runs the tasks spawned on it (`ts.spawn { .. }`) one after another, in the order they were spawned,
-on one thread of its own: for work that must not run at the same time, such as the use of a resource that is not
-thread-safe, or output that must stay in order. A task of a serial executor must not wait for another task (no
-`join` or `cancel` inside it): it holds the executor like a lock (D45), and the task it waited for might be queued
-behind it. The compiler rejects such waits where it sees them and checks the others at run time (a `D` check).
-Dropping the executor (implicitly, at the end of its scope) never blocks: its thread finishes the queued tasks and
-ends.
-
-## `Pool`
-
-```oof
-pub struct Pool(#mut u8 handle)
+```oof,item
 pub Pool pool(usize threads)
 ```
 
-A pool of `threads` threads that share one queue of tasks (`tp.spawn { .. }`), taken in the order they were spawned.
-`thread::pool(0)` panics. A join of a task that has not started yet does not wait for a free thread of the pool: the
-joiner claims the task, which then starts at once on a thread of its own. So tasks may spawn and join tasks of the
-same pool without starving it. Dropping the pool never blocks: its threads finish the queued tasks and end.
+A new pool with the given number of threads. Panics if `threads` is 0.
 
-Executors may be stored in immutable globals and used by link inside spawned code; spawning only reads them.
+```oof
+use std.io
+use std.thread
 
-## Functions
+u64 square(u64 n) { n * n }
 
-| Function | Description |
-|---|---|
-| `pub Serial serial()` | A new serial executor (see above). |
-| `pub Pool pool(usize threads)` | A new pool of `threads` threads; panics for 0. |
-| `pub u1 cancelled()` | Whether the running task has been cancelled (`f->cancel()`), or is joined by a task that has been. Always `false` outside of spawned tasks. |
+u8 main() {
+    workers := thread::pool(2)
+    mut results := new [Future[u64]]
+    for i in 1..=4 { results.push(workers.spawn square(i)) }
+
+    mut total := 0u64
+    for f in results { total += f->join() }
+    io::println(total)
+    0
+}
+```
+
+```text
+30
+```
+
+### `Pool` {#Pool}
+
+```oof,item
+pub struct Pool
+```
+
+Threads that share one queue of tasks. `p.spawn { .. }` and `p.spawn f(x)` put a task into the queue; a free thread takes
+the oldest one. A task may spawn tasks on the same pool and join them: a task that is joined before a thread has taken it
+runs at once on a thread of its own.
+
+### `Pool::drop` {#pool-drop}
+
+```oof,item
+@implicit pub u0 drop(Self self)
+```
+
+Runs where the pool goes out of scope. It does not wait: the threads finish the tasks in the queue and then end.
+
+## Running tasks one after another
+
+### `serial` {#serial}
+
+```oof,item
+pub Serial serial()
+```
+
+A new serial executor.
+
+```oof
+use std.io
+use std.thread
+
+u8 main() {
+    log := thread::serial()
+    first := log.spawn { io::println("one") }
+    second := log.spawn { io::println("two") }
+    first->join()
+    second->join()
+    0
+}
+```
+
+```text
+one
+two
+```
+
+### `Serial` {#Serial}
+
+```oof,item
+pub struct Serial
+```
+
+One thread that runs the tasks spawned on it in the order in which they were spawned. Use it for work that must not
+happen at the same time, such as writing to a log.
+
+A task of a serial executor must not `join` or `cancel` another task, because that task could be waiting behind it in the
+same queue. The compiler rejects this where it can see it and otherwise adds a check that panics.
+
+### `Serial::drop` {#serial-drop}
+
+```oof,item
+@implicit pub u0 drop(Self self)
+```
+
+Runs where the executor goes out of scope. It does not wait: the thread finishes the tasks in the queue and then ends.
+
+## Stopping a task
+
+### `cancelled` {#cancelled}
+
+```oof,item
+pub u1 cancelled()
+```
+
+Whether someone called `f->cancel()` for the running task, or for a task that is waiting for it. A task is never
+interrupted from outside; a long-running one calls this function from time to time and returns early. Outside of a task,
+the result is always `false`.
+
+```oof
+use std.io
+use std.thread
+use std.time::{ Duration }
+
+u8 main() {
+    f := thread::spawn {
+        while !thread::cancelled() { Duration::from_millis(1).sleep() }
+        io::println("stopped")
+    }
+    f->cancel()     // asks the task to stop and waits until it has
+    0
+}
+```
+
+```text
+stopped
+```

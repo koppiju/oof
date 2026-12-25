@@ -1,56 +1,309 @@
 # std.meta
 
-Descriptions of declarations and pieces of code, for the generators of library annotations (*preview, 0.0.18*; see
-the language reference, *Annotations in libraries*). A function declared `@implements(Trait)` takes the description
-of a struct (`&Struct`), an enum (`&Enum`) or either (`&Item`) and returns the `Code` of the impl, usually written as
-a template `code { .. }`.
+Writing your own annotations for `@impl(..)`. When a type is declared `@impl(Describe)`, the compiler runs a function of
+your library, a *generator*: it receives a description of the type and returns the code of the implementation. This
+module has the types of these descriptions, and the functions that create code.
 
 ```oof
-use std.meta::{ Code, Struct }
+use std.io
 use std.meta
+use std.meta::{ Code, Struct }
+
+// the names of the fields of a type
+trait FieldNames { [char] .field_names() }
+
+@implements(FieldNames)
+Code derive_field_names(&Struct s) {
+    mut names := new [[char]]
+    for f in &s.fields { names.push(f.name.plain()) }
+    list := meta::text(names.join(", "))
+    code {
+        impl FieldNames for $(s.ty.copy()) {
+            [char] .field_names() { $list }
+        }
+    }
+}
+
+@impl(FieldNames)
+struct Point(i32 x, i32 y)
+
+u8 main() {
+    io::println(Point(1, 2).field_names())
+    0
+}
 ```
 
-The compiler builds the descriptions from the declaration as the user wrote it and runs the generator at compile time
-for every `@impl(Trait)`; a generator only reads them.
+```text
+x, y
+```
 
-## Code
+How generators and templates (`code { .. }`) work is explained under
+[annotations](../../language-reference/book/items/annotations.html) in the language reference.
 
-| Item | Description |
-|---|---|
-| `pub struct Code` | A piece of code: items, members of an impl or statements, or a name, text or number to splice into a template. A hole takes the code it splices in. |
-| `pub Code empty()` | No code, e.g. the start of code built in a loop: `Code::empty()`. |
-| `pub Code .copy()` | A copy, to splice the same code twice. |
-| `pub [char] .text()` | The code as text, with marks around the parts of the described declaration (the compiler reads it). |
-| `pub [char] .plain()` | The code as plain text, e.g. a field's name for a message or a string literal. |
-| `pub Code splice([[char]] parts, [Code] holes)` | The value of a template: `parts[0]`, `holes[0]`, `parts[1]`, ...; the compiler writes the call for `code { .. }`. |
-| `pub Code ident([]char name)` | A name, e.g. of a function the generated code declares. |
-| `pub Code text([]char content)` | A string literal with the content `content`. |
-| `pub Code int(i64 value)` | An integer literal. |
-| `pub Code source([]char code)` | Code whose names resolve in the module of the described type, as the description's codes do. |
-| `pub Code error(Span at, []char message)` | An error in the user's code at `at`, as the generator's result: the compiler reports it there and generates nothing. |
-| `pub struct Span(pub u32 id)` | A location in the user's code: of the described type, a field or a variant. |
+## Creating code
 
-## Descriptions
+### `Code` {#Code}
 
-| Item | Description |
-|---|---|
-| `pub struct Struct(pub [char] name, pub Code ty, pub [Generic] generics, pub [Field] fields, pub Attrs attrs, pub Span span)` | A struct declared `@impl(Trait)`; `ty` is the type with its parameters, e.g. `Pair[A, B]`. |
-| `pub struct Enum(pub [char] name, pub Code ty, pub [Generic] generics, pub [Variant] variants, pub Attrs attrs, pub Span span)` | An enum declared `@impl(Trait)`. |
-| `pub enum Item` | A struct (`StructItem(Struct s)`) or an enum (`EnumItem(Enum e)`), for generators that take both. |
-| `pub struct Field(pub Code name, pub u32 index, pub Code ty, pub u1 is_pub, pub Attrs attrs, pub Span span)` | A field of a struct or of an enum variant: its name (`_0`, `_1`, .. in a tuple variant), position, type as written, visibility and helper attributes. |
-| `pub struct Variant(pub Code name, pub [Field] fields, pub Attrs attrs, pub Span span)` | A variant of an enum with its payload fields. |
-| `pub struct Generic(pub Code name, pub [Code] bounds)` | A type parameter of the described type with its bounds as written. |
+```oof,item
+pub struct Code
+```
+
+A piece of code. Most code is written as a template, `code { .. }`, whose holes `$(x)` insert other code. Inserting
+code uses it up; insert a copy to use it twice.
+
+### `Code::empty` {#code-empty}
+
+```oof,item
+pub Code empty()
+```
+
+No code, to start with when code is put together in a loop.
+
+### `copy` {#code-copy}
+
+```oof,item
+pub Code .copy()
+```
+
+A copy.
+
+### `ident` {#ident}
+
+```oof,item
+pub Code ident([]char name)
+```
+
+A name, for example that of a function to declare.
+
+### `text` {#text}
+
+```oof,item
+pub Code text([]char content)
+```
+
+A string literal with the given content.
+
+### `int` {#int}
+
+```oof,item
+pub Code int(i64 value)
+```
+
+An integer literal.
+
+### `source` {#source}
+
+```oof,item
+pub Code source([]char code)
+```
+
+Code given as text. The names in it are looked up in the module of the described type, not in that of the generator.
+
+### `error` {#error}
+
+```oof,item
+pub Code error(Span at, []char message)
+```
+
+Reports an error at the location `at`, for example at a field of the described type that the generator does not support.
+Return it as the result of the generator.
+
+### `Span` {#Span}
+
+```oof,item
+@copy
+pub struct Span(pub u32 id)
+```
+
+A location in the code of the user, for `error`. The descriptions have one in their field `span`.
+
+### `plain` {#code-plain}
+
+```oof,item
+pub [char] .plain()
+```
+
+The code as text, for example the name of a field for a message.
+
+### `text` {#code-text}
+
+```oof,item
+pub [char] .text()
+```
+
+The code as text including internal marks of the compiler. Generators use `plain` instead.
+
+### `splice` {#splice}
+
+```oof,item
+pub Code splice([[char]] parts, [Code] holes)
+```
+
+The value of a template. The compiler writes the calls of this function for `code { .. }`; generators don't need it.
+
+## Descriptions of types
+
+### `Struct` {#Struct}
+
+```oof,item
+pub struct Struct(
+    pub [char] name,
+    /// the type with its parameters, e.g. `Pair[A, B]`
+    pub Code ty,
+    pub [Generic] generics,
+    pub [Field] fields,
+    /// its helper attributes (`s.attr[h]`)
+    pub Attrs attrs,
+    pub Span span,
+)
+```
+
+The description of a struct: a generator for structs takes a `&Struct`.
+
+### `Enum` {#Enum}
+
+```oof,item
+pub struct Enum(
+    pub [char] name,
+    pub Code ty,
+    pub [Generic] generics,
+    pub [Variant] variants,
+    /// its helper attributes (`e.attr[h]`)
+    pub Attrs attrs,
+    pub Span span,
+)
+```
+
+The description of an enum: a generator for enums takes an `&Enum`.
+
+### `Item` {#Item}
+
+```oof,item
+pub enum Item(
+    /// a struct
+    StructItem(Struct s),
+    /// an enum
+    EnumItem(Enum e),
+)
+```
+
+A struct or an enum. A generator that supports both takes an `&Item` and uses `match`.
+
+### `Field` {#Field}
+
+```oof,item
+pub struct Field(
+    /// its name (`_0`, `_1`, .. for the payload of a tuple variant)
+    pub Code name,
+    /// its position, from 0
+    pub u32 index,
+    /// its type, as written
+    pub Code ty,
+    pub u1 is_pub,
+    /// its helper attributes (`f.attr[h]`)
+    pub Attrs attrs,
+    pub Span span,
+)
+```
+
+A field of a struct or of a variant.
+
+### `Variant` {#Variant}
+
+```oof,item
+pub struct Variant(
+    pub Code name,
+    pub [Field] fields,
+    /// its helper attributes (`v.attr[h]`)
+    pub Attrs attrs,
+    pub Span span,
+)
+```
+
+A variant of an enum. `fields` are the values it holds.
+
+### `Generic` {#Generic}
+
+```oof,item
+pub struct Generic(
+    pub Code name,
+    /// its bounds as written, e.g. `Fmt` and `Eq` for `T: Fmt + Eq`
+    pub [Code] bounds,
+)
+```
+
+A type parameter.
 
 ## Helper attributes
 
-`x.attr[h]` reads the helper attribute `h` on a description `x`: `none` without it, else the record of its arguments.
-The types below carry the arguments; generators rarely name them.
+A library can define attributes that users write on fields, such as `@rename("id")`. `x.attr[rename]` reads the
+attribute `rename` of a description `x`: `none` if it is not there, and otherwise its arguments. The following types
+are used behind that; most generators don't name them.
 
-| Item | Description |
-|---|---|
-| `pub struct Attrs(pub [Attr] list)` | The helper attributes written on an item. |
-| `pub u1 .has([]char name)` | Whether the attribute `name` is written on the item. |
-| `pub T .arg[T: FromValue]([]char name, usize i)` | The argument `i` of the attribute `name`, decoded as a `T`. |
-| `pub struct Attr(pub [char] name, pub [Value] args)` | A helper attribute with its arguments, one per parameter. |
-| `pub enum Value` | An argument: `Int(i64 value)`, `Float(f64 value)`, `Bool(u1 value)`, `Char(char value)`, `Text([char] text)`, `Missing` (`none` or left out), `List([Value] items)`. |
-| `pub trait FromValue` | The parameter types of helper attributes, decoded from a `Value`: the integers, `u1`, `char`, `f32`, `f64`, `?T` and `[T]` (text is a `[char]`). |
+### `Attrs` {#Attrs}
+
+```oof,item
+pub struct Attrs(pub [Attr] list)
+```
+
+The attributes written on an item.
+
+### `has` {#attrs-has}
+
+```oof,item
+pub u1 .has([]char name)
+```
+
+Whether the attribute `name` is there.
+
+### `arg` {#attrs-arg}
+
+```oof,item
+pub T .arg[T: FromValue]([]char name, usize i)
+```
+
+Argument number `i` of the attribute `name`, as a value of the type `T`. An argument of another kind gives the zero
+value of the type.
+
+### `Attr` {#Attr}
+
+```oof,item
+pub struct Attr(pub [char] name, pub [Value] args)
+```
+
+One attribute with its arguments.
+
+### `Value` {#Value}
+
+```oof,item
+pub enum Value(
+    /// an integer
+    Int(i64 value),
+    /// a floating point number
+    Float(f64 value),
+    /// `true` or `false`
+    Bool(u1 value),
+    /// a character
+    Char(char value),
+    /// a text, `"..."`
+    Text([char] text),
+    /// `none`: an optional parameter given `none` or left out
+    Missing,
+    /// a list, `[..]`
+    List([Value] items),
+)
+```
+
+An argument of an attribute.
+
+### `FromValue` {#FromValue}
+
+```oof,item
+pub trait FromValue {
+    /// The value `v` as a `Self`; a value of another kind decodes as the zero of the type.
+    Self from_value(&Value v)
+}
+```
+
+The types an argument can have: integers, `f32`, `f64`, `u1`, `char`, and optionals and growable arrays of them. Text is a
+`[char]`.

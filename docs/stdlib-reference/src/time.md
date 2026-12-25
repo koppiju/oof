@@ -1,91 +1,145 @@
 # std.time
 
-Durations, the monotonic clock, the wall clock and sleeping. Built on [`sal.time`](sal.md#saltime).
-
-```oof
-use std.time                              // time::unix_secs, time::unix_nanos
-use std.time::{ Duration, Instant }
-```
-
-Use `Instant` (the monotonic clock) to measure how long something takes: it never goes backwards and does not
-change when the system time is set. Use `unix_nanos` and `unix_secs` (the wall clock) for timestamps. Nothing here
-fails: durations saturate instead of overflowing, and `d.sleep()` continues after interruptions.
-
-## `Duration`
-
-```oof
-@copy
-@impl(Fmt, Eq)
-pub struct Duration(pub u64 ns)
-```
-
-A span of time in whole nanoseconds, up to about 584 years. It formats as `Duration(ns: 1500)`.
-
-| Method | Description |
-|---|---|
-| `pub Duration from_nanos(u64 ns)` | A duration of `ns` nanoseconds. |
-| `pub Duration from_micros(u64 us)` | A duration of `us` microseconds, saturating at the largest duration. |
-| `pub Duration from_millis(u64 ms)` | A duration of `ms` milliseconds, saturating. |
-| `pub Duration from_secs(u64 s)` | A duration of `s` seconds, saturating. |
-| `pub u64 .as_nanos()` | The duration in nanoseconds. |
-| `pub u64 .as_micros()` | The duration in whole microseconds, rounded down. |
-| `pub u64 .as_millis()` | The duration in whole milliseconds, rounded down. |
-| `pub u64 .as_secs()` | The duration in whole seconds, rounded down. |
-| `pub f64 .as_secs_f64()` | The duration in seconds, with fractions. |
-| `pub Duration .plus(Duration other)` | The sum of both durations, saturating at the largest duration. |
-| `pub Duration .minus(Duration other)` | The difference of both durations, 0 if `other` is longer. |
-| `pub u0 .sleep()` | Sleeps for at least this long: `Duration::from_millis(20).sleep()`; continues sleeping after interruptions by signals. It blocks the thread, so it may not be called in `@nowait` code or while holding a lock. *Since 0.0.9; it replaces the function `time::sleep(d)`.* |
-
-## `Instant`
-
-```oof
-@copy
-@impl(Eq)
-pub struct Instant(i64 ns)
-```
-
-A point in time of the monotonic clock. Its value has no meaning of its own; compare instants or take the time
-between them.
-
-| Method | Description |
-|---|---|
-| `pub Instant now()` | The current time of the monotonic clock: `start := Instant::now()`. |
-| `pub Duration .elapsed()` | The time passed since `this`. |
-| `pub Duration .since(Instant earlier)` | The time from `earlier` to `this`, 0 if `earlier` is the later one. |
-
-## Functions
-
-| Function | Description |
-|---|---|
-| `pub i64 unix_nanos()` | Nanoseconds since 1970-01-01 00:00 UTC by the wall clock, which may jump when the system time is set. |
-| `pub i64 unix_secs()` | Seconds since 1970-01-01 00:00 UTC by the wall clock. |
-
-## Example
+Measuring time, waiting, and the current time of day.
 
 ```oof
 use std.io
-use std.time
 use std.time::{ Duration, Instant }
 
 u8 main() {
-    d := Duration::from_millis(1500)
-    io::println(f"{d.as_secs()} s, {d.as_secs_f64()} s, {d.plus(Duration::from_secs(1)).as_millis()} ms")
-    io::println(f"{Duration::from_secs(1).minus(d)} {d == Duration::from_micros(1_500_000)}")
     start := Instant::now()
     Duration::from_millis(20).sleep()
     io::println(start.elapsed().as_millis() >= 20)
-    io::println(time::unix_secs() > 1_700_000_000)
+
+    d := Duration::from_millis(1500)
+    io::println(f"{d.as_secs_f64()} s, {d.plus(Duration::from_secs(1)).as_millis()} ms")
     0
 }
 ```
 
 ```text
-1 s, 1.5 s, 2500 ms
-Duration(ns: 0) true
 true
-true
+1.5 s, 2500 ms
 ```
 
-## Planned
+There are two clocks:
 
-`SystemTime`, a point in time of the wall clock.
+- `Instant` uses a clock that only runs forward. Use it to measure how long something takes.
+- `time::unix_secs()` and `time::unix_nanos()` tell the time of day. This clock can jump when the system time is set, so
+  use it for timestamps, not for measuring.
+
+No function of this module fails. A duration that would be too long becomes the longest one, about 584 years.
+
+## Spans of time: `Duration`
+
+### `Duration` {#Duration}
+
+```oof,item
+@copy @impl(Fmt, Eq)
+pub struct Duration(pub u64 ns)
+```
+
+A span of time in nanoseconds. `Duration` is a
+[copy type](../../language-reference/book/ownership/copy-move.html). Printed with `{d}`, it looks like
+`Duration(ns: 1500)`.
+
+### `Duration::from_secs`, `Duration::from_millis`, `Duration::from_micros`, `Duration::from_nanos` {#duration-from_secs}
+
+```oof,item
+pub Duration from_secs(u64 s)
+pub Duration from_millis(u64 ms)
+pub Duration from_micros(u64 us)
+pub Duration from_nanos(u64 ns)
+```
+
+A duration of the given number of seconds, milliseconds, microseconds or nanoseconds.
+
+### `as_secs`, `as_millis`, `as_micros`, `as_nanos` {#duration-as_secs}
+
+```oof,item
+pub u64 .as_secs()
+pub u64 .as_millis()
+pub u64 .as_micros()
+pub u64 .as_nanos()
+```
+
+The duration as a whole number of the unit, rounded down: 1500 milliseconds are 1 second.
+
+### `as_secs_f64` {#duration-as_secs_f64}
+
+```oof,item
+pub f64 .as_secs_f64()
+```
+
+The duration in seconds with a fractional part: 1500 milliseconds are 1.5.
+
+### `plus` {#duration-plus}
+
+```oof,item
+pub Duration .plus(Duration other)
+```
+
+The sum of both durations.
+
+### `minus` {#duration-minus}
+
+```oof,item
+pub Duration .minus(Duration other)
+```
+
+`this` without `other`, or a duration of 0 if `other` is longer.
+
+### `sleep` {#duration-sleep}
+
+```oof,item
+pub u0 .sleep()
+```
+
+Stops the current thread for at least this time. Not allowed in functions declared
+[`@nowait`](../../language-reference/book/items/capabilities.html) and while holding a lock.
+
+## Points in time: `Instant`
+
+### `Instant` {#Instant}
+
+```oof,item
+@copy @impl(Eq)
+pub struct Instant
+```
+
+A point in time, for measuring. Its value means nothing by itself; ask for the time between two instants.
+
+### `Instant::now` {#instant-now}
+
+```oof,item
+pub Instant now()
+```
+
+The current time.
+
+### `elapsed` {#instant-elapsed}
+
+```oof,item
+pub Duration .elapsed()
+```
+
+The time that has passed since `this`.
+
+### `since` {#instant-since}
+
+```oof,item
+pub Duration .since(Instant earlier)
+```
+
+The time from `earlier` to `this`, or a duration of 0 if `earlier` is the later one.
+
+## The time of day
+
+### `unix_secs`, `unix_nanos` {#unix_secs}
+
+```oof,item
+pub i64 unix_secs()
+pub i64 unix_nanos()
+```
+
+The time since 1 January 1970, 00:00 UTC, in seconds and in nanoseconds.
