@@ -163,6 +163,7 @@ fn main() -> ExitCode {
         structure_break_percent: cli.structure_break_percent,
         count_percent: cli.count_percent,
         error_percent: cli.error_percent,
+        error_break_percent: Limits::default().error_break_percent,
         extreme_percent: cli.extreme_percent,
         ..Limits::default()
     };

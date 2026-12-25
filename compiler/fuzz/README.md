@@ -402,7 +402,8 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   the first parameter is a const parameter (`ex_fN[T a](T b, T c)`) with a value at a limit of `T` or a small one,
   given directly or computed by a generic function (`ex_viaN[T m]` calls `ex_fN[m + 1]`).
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `sync i64 fz_shared`, and a
-  thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
+  thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns (declared last, so that it is
+  destroyed before the globals that the destructor of its value may have links into).
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves
   in loops, merges after branches), and the places reachable from them, so that moved values are not used again.
 

@@ -107,6 +107,8 @@ pub struct Limits {
     pub count_percent: usize,
     /// the percentage of programs with error scenarios ([`errors`])
     pub error_percent: usize,
+    /// the percentage of the error scenarios that lose a linear value, which the compiler must reject
+    pub error_break_percent: usize,
     /// the percentage of programs with claims about values near the limits of the integer types ([`extremes`])
     pub extreme_percent: usize,
 }
@@ -136,6 +138,7 @@ impl Default for Limits {
             structure_break_percent: 3,
             count_percent: 30,
             error_percent: 20,
+            error_break_percent: 4,
             extreme_percent: 20,
         }
     }
@@ -339,16 +342,18 @@ mod tests {
 
     /// The generator aims at type-correct programs: nearly all must pass the front end and the analysis. The
     /// breakers of the [`payloads`] scenarios are probes of the frozen-variant duty: the compiler rejects them on
-    /// purpose while a link into the payload may still be used, so those rejections do not count.
+    /// purpose while a link into the payload may still be used, so those rejections do not count. The programs have
+    /// no breakers of the [`errors`] scenarios, which the compiler always rejects (tested there).
     #[test]
     fn programs_type_check() {
         let dir = std::env::temp_dir().join(format!("oof-fuzz-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("program.oof");
         let total = 100;
+        let limits = Limits { error_break_percent: 0, ..Limits::default() };
         let mut rejected = Vec::new();
         for seed in 0..total {
-            std::fs::write(&file, generate(seed, Limits::default())).unwrap();
+            std::fs::write(&file, generate(seed, limits)).unwrap();
             // full instrumentation: the optimized analysis may legitimately refute a check
             if let Err(errs) = compile(&file, None, Options { hbc: HbcMode::Full, ..Options::default() })
                 && !errs[0].contains("may change the variant of an enum while")

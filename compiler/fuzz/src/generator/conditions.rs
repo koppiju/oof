@@ -40,20 +40,30 @@ impl Gen {
                 self.line(format!("io::println(f\"{tag} {{fz_quot(9, {d})}}\")"));
             }
             2 => {
-                // a variable with a condition, written several times (each write must establish it)
+                // a variable with a condition, written several times (each write must establish it: `least` is the
+                // smallest value the variable may have as far as the compiler knows)
                 let c = self.fresh("c");
                 let init = self.rng.range(1, 9);
                 self.line(format!("mut i32 {c}: {c} > 0 = {init}"));
+                let mut least = init;
                 for _ in 0..self.rng.range(1, 3) {
                     let k = self.rng.below(4);
                     match self.rng.below(3) {
-                        0 => self.line(format!("{c} += {k}")),
+                        0 => {
+                            self.line(format!("{c} += {k}"));
+                            least += k;
+                        }
                         1 => {
                             let v = self.fresh("w");
                             self.line(format!("{v} := {e}"));
                             self.conditional(&format!("if {v} > 0"), |g| g.line(format!("{c} = {v}")));
+                            least = 1;
                         }
-                        _ => self.line(format!("{c} = {c} - {}", k % 2)),
+                        _ => {
+                            let less = (k % 2).min(least - 1);
+                            self.line(format!("{c} = {c} - {less}"));
+                            least -= less;
+                        }
                     }
                 }
                 self.line(format!("io::println(f\"{tag} {{fz_quot(100, {c})}}\")"));

@@ -631,15 +631,15 @@ pub(super) fn items() -> Vec<String> {
     out
 }
 
-/// The scenarios of the program with the given seed: one or two in `percent` of the programs, none in the others.
-/// Each is the list of its functions' lines, the runner `i32 er_run<n>()` last.
-pub(super) fn scenarios(seed: u64, percent: usize) -> Vec<Vec<String>> {
+/// The scenarios of the program with the given seed: one or two in `percent` of the programs, none in the others;
+/// `break_percent` of them lose a linear value. Each is the list of its functions' lines, the runner `i32 er_run<n>()` last.
+pub(super) fn scenarios(seed: u64, percent: usize, break_percent: usize) -> Vec<Vec<String>> {
     let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xE7);
     let count = if rng.chance(percent) { rng.range(1, 2) } else { 0 };
     (1..=count)
         .map(|n| {
             let mut stream = Rng::new(rng.next_u64());
-            let breaker = stream.chance(4);
+            let breaker = stream.chance(break_percent);
             scenario(stream, n, breaker)
         })
         .collect()
@@ -701,9 +701,9 @@ mod tests {
 
     #[test]
     fn scenarios_are_deterministic_and_follow_the_percentage() {
-        assert_eq!(scenarios(3, 100), scenarios(3, 100));
-        assert!((0..20).all(|seed| scenarios(seed, 0).is_empty()));
-        assert!((0..20).all(|seed| !scenarios(seed, 100).is_empty()));
+        assert_eq!(scenarios(3, 100, 4), scenarios(3, 100, 4));
+        assert!((0..20).all(|seed| scenarios(seed, 0, 4).is_empty()));
+        assert!((0..20).all(|seed| !scenarios(seed, 100, 4).is_empty()));
     }
 
     /// Every error type, conversion and handler shows up in a small sample.

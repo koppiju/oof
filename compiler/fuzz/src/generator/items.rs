@@ -34,7 +34,7 @@ impl Gen {
         let mirrors = self.mirror_scenarios(self.limits.mirror_percent);
         let payloads = super::payloads::scenarios(self.seed, self.limits.payload_percent);
         let destructors = super::destructors::scenarios(self.seed, self.limits.destructor_percent);
-        let errors = super::errors::scenarios(self.seed, self.limits.error_percent);
+        let errors = super::errors::scenarios(self.seed, self.limits.error_percent, self.limits.error_break_percent);
         let (thread_locals, thread_local_runs) =
             super::thread_locals::scenarios(self.seed, self.limits.thread_local_percent);
         let structures = super::structures::scenarios(self.seed, super::structures::Mix::of(&self.limits));
@@ -145,6 +145,13 @@ impl Gen {
                 out.append(body);
             }
         }
+        // the last global that is initialized, so that it is destroyed first: the destructors of its value may follow
+        // links into the others (a global with a constant value would be initialized before those with other ones)
+        if let Some(s) = self.globals.slot {
+            let name = struct_name(s);
+            out.push(format!("?*mut {name} fz_empty() {{ none }}"));
+            out.push(format!("@tls mut ?*mut {name} {SLOT} = fz_empty()"));
+        }
         out.extend(main);
         out.push(String::new());
         out.join("\n")
@@ -161,9 +168,6 @@ impl Gen {
         }
         if self.globals.world {
             out.extend(super::concurrency::WORLD_ITEMS.iter().map(|s| s.to_string()));
-        }
-        if let Some(s) = self.globals.slot {
-            out.push(format!("@tls mut ?*mut {} {SLOT} = none", struct_name(s)));
         }
         if self.flags > 0 {
             out.extend((1..=self.flags).map(|f| format!("sync u1 fz_f{f} = false")));
