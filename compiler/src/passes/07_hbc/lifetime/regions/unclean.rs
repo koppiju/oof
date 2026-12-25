@@ -3,7 +3,7 @@
 
 use super::super::link_flow::{Location, Root};
 use super::super::lock_regions::{LockRegions, Owning};
-use super::{FnRegions, Judged, ParamFacts, Step};
+use super::{FnRegions, Judged, OnEntry, ParamFacts, Step};
 use crate::datastructures::ir::mir::{Body, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -43,7 +43,7 @@ impl FnRegions {
     fn unclean_blocks(&self, rel: &TypeRel, owning: &Owning, closed: &[bool]) -> TySet {
         let mut dirty = TySet::default();
         for (at, value, labelled) in &self.lock_ends {
-            let point = self.point(*at, false, closed);
+            let point = self.point(*at, false, OnEntry::Closed(closed));
             let class = point.state.classes.rep(Root::Local(*value));
             let own = |r: &Root| matches!(r, Root::Local(l) if owning.same_block(*l, *value));
             let stray = |r: &Root| !own(r) && point.state.classes.rep(*r) == class;
@@ -57,7 +57,7 @@ impl FnRegions {
     /// Whether the statement at `at`, which takes an owning value, moves it only out of tracked regions that no
     /// holder or carrier is labelled with: no link into the heap storage the value owns exists.
     fn moves_unlinked(&self, at: Location, closed: &[bool]) -> bool {
-        let point = self.point(at, false, closed);
+        let point = self.point(at, false, OnEntry::Closed(closed));
         let mut steps = self.steps.in_block(at.0).filter(|(l, _)| *l == at).peekable();
         steps.peek().is_some() && steps.all(|(_, step)| match step {
             Step::Move { from, labelled, .. } => {

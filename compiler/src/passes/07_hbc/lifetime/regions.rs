@@ -386,10 +386,9 @@ impl RootsAt<'_> {
     pub(crate) fn any_view_root(&self, op: InstrId, mut f: impl FnMut(ViewRoot) -> bool) -> bool {
         let Some(body) = self.regions.bodies.get(&op.item) else { return f(ViewRoot::Shared) };
         let Some(targets) = body.view_places.get(&op) else { return f(ViewRoot::Shared) };
-        // parameter facts do not matter: a class with a parameter region is never private
         let mut points = self.points.borrow_mut();
-        let point = points.entry(op.item).or_insert_with(|| body.point(self.at, false, &[]));
-        targets.iter().any(|t| f(point.view_root(*t, &body.params)))
+        let point = points.entry(op.item).or_insert_with(|| body.point(self.at, false, OnEntry::Unknown));
+        targets.iter().any(|t| f(point.view_root(*t)))
     }
 
     /// The locals of the body `item` whose frame storage is open at the point (a link to it has escaped): the views
@@ -397,7 +396,7 @@ impl RootsAt<'_> {
     pub(crate) fn open_frames(&self, item: DefId) -> Vec<Local> {
         let Some(body) = self.regions.bodies.get(&item) else { return Vec::new() };
         let mut points = self.points.borrow_mut();
-        let point = points.entry(item).or_insert_with(|| body.point(self.at, false, &[]));
+        let point = points.entry(item).or_insert_with(|| body.point(self.at, false, OnEntry::Unknown));
         point.state.open.iter().filter_map(|o| if let Opened::Frame(x) = o { Some(*x) } else { None }).collect()
     }
 }
@@ -612,6 +611,15 @@ struct FnRegions {
     future_holders: HashSet<Local>,
 }
 
+/// What a region state at a point assumes about the regions of the parameters on entry ([`FnRegions::point`]).
+#[derive(Debug, Clone, Copy)]
+enum OnEntry<'f> {
+    /// nothing: no parameter region is closed, so no class that is or inherits from one is tracked
+    Unknown,
+    /// whether the region of each parameter is closed on entry (the facts of the function, one per parameter)
+    Closed(&'f [bool]),
+}
+
 /// The region state at one program point of a body, with the parameter regions not known to be closed on entry.
 struct Point {
     state: State,
@@ -731,15 +739,15 @@ impl Point {
             && !call.args.iter().any(|other| finds(&self.state, other, arg))
     }
 
-    /// The storage root a link with target `t` points into, for views (`params`: the regions of the parameters).
-    fn view_root(&self, t: Tgt, params: &[Root]) -> ViewRoot {
+    /// The storage root a link with target `t` points into, for views. The point must know no fact about the
+    /// parameters ([`OnEntry::Unknown`]): the views of the callers lie in the storage the parameters give access
+    /// to, so a region of the class of a parameter region, or one that inherits from such a class (an owner the
+    /// function moved out of storage behind a parameter: the callers may hold links and views into its target), is
+    /// never private.
+    fn view_root(&self, t: Tgt) -> ViewRoot {
         match t {
             Tgt::Local(x) if !self.state.open.contains(&Opened::Frame(x)) => ViewRoot::Frame(x),
-            Tgt::Owned(x) => {
-                let c = self.state.classes.rep(Root::Local(x));
-                let with_param = params.iter().any(|p| self.state.classes.rep(*p) == c);
-                if !with_param && self.tracked(Root::Local(x)) { ViewRoot::Region(c) } else { ViewRoot::Shared }
-            }
+            Tgt::Owned(x) if self.tracked(Root::Local(x)) => ViewRoot::Region(self.state.classes.rep(Root::Local(x))),
             _ => ViewRoot::Shared,
         }
     }
@@ -910,25 +918,31 @@ impl FnRegions {
         }
     }
 
-    /// The region state before the statement (or terminator) at `at`, or `after` its effects. `closed`: whether the
-    /// region of each parameter is closed on entry.
-    fn point(&self, at: Location, after: bool, closed: &[bool]) -> Point {
+    /// The region state before the statement (or terminator) at `at`, or `after` its effects, with what is known
+    /// about the parameter regions on entry.
+    fn point(&self, at: Location, after: bool, entry: OnEntry) -> Point {
         let state = state_at(&self.steps, &self.ins, at, after);
-        let unknown = self.params.iter().zip(closed).filter(|(_, closed)| !**closed).map(|(p, _)| *p);
-        Point { state, unknown_params: unknown.collect() }
+        let unknown_params = match entry {
+            OnEntry::Unknown => self.params.clone(),
+            OnEntry::Closed(closed) => {
+                assert_eq!(closed.len(), self.params.len(), "parameter facts of another function");
+                self.params.iter().zip(closed).filter(|(_, closed)| !**closed).map(|(p, _)| *p).collect()
+            }
+        };
+        Point { state, unknown_params }
     }
 
     /// Whether the region of `r` is tracked before the statement (or terminator) at `at`, with no fact about the
     /// parameters.
     fn tracked_at(&self, at: Location, r: Root) -> bool {
-        self.point(at, false, &vec![false; self.params.len()]).tracked(r)
+        self.point(at, false, OnEntry::Unknown).tracked(r)
     }
 
     /// Whether the region of `r` is tracked before the statement (or terminator) at `at` (or `after` it), with no
     /// fact about the parameters, and none of the regions `labelled` (the labels of the holders and carriers at
     /// that point) is of its class: no link into its heap storage exists.
     fn closed_unlinked(&self, at: Location, after: bool, r: Root, labelled: &BTreeSet<Root>) -> bool {
-        let point = self.point(at, after, &vec![false; self.params.len()]);
+        let point = self.point(at, after, OnEntry::Unknown);
         let class = point.state.classes.rep(r);
         point.tracked(r) && !labelled.iter().any(|l| point.state.classes.rep(*l) == class)
     }
@@ -1116,7 +1130,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries:
     for (regions, owning) in plain.chain(judged.owning.values().map(|r| (r, true))) {
         let closed = &facts[&regions.owner];
         for (at, c, harmless) in &regions.checks {
-            let point = regions.point(*at, c.after_effects, closed);
+            let point = regions.point(*at, c.after_effects, OnEntry::Closed(closed));
             let tracking: Vec<Tracking> = c.places.iter().map(|p| point.tracking(p, c, harmless)).collect();
             let only = match &c.places[..] {
                 [p] => point.only_lent(p, c, harmless, &regions.future_holders),
@@ -1135,7 +1149,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries:
             }
         }
         let judged = regions.installs.iter().filter(|(at, i, addressed)| {
-            regions.point(*at, false, closed).installs_apart(i, *addressed)
+            regions.point(*at, false, OnEntry::Closed(closed)).installs_apart(i, *addressed)
         });
         apart.extend(judged.map(|(_, i, _)| i.check));
     }
@@ -1180,7 +1194,7 @@ fn second_look(cx: &SecondLook, clean_sync: &dyn Fn(TyId) -> bool, checks: &mut 
         }
         let regions = FnRegions::new(&flow.with_typed_params(), clean_sync);
         for (at, c, harmless) in &regions.checks {
-            let point = regions.point(*at, c.after_effects, &cx.facts[&d]);
+            let point = regions.point(*at, c.after_effects, OnEntry::Closed(&cx.facts[&d]));
             let Some(known) = checks.get_mut(&c.check) else { continue };
             for (old, place) in known.iter_mut().zip(&c.places) {
                 let new = point.tracking(place, c, harmless);
@@ -1319,7 +1333,7 @@ fn param_facts(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries: &Summa
                 let destructions = regions.destructions.iter().map(|(at, call)| (*at, true, call, &no_harmless[..]));
                 for (at, after, call, harmless) in calls.chain(destructions) {
                     let Some(callee) = facts.get(&call.callee).filter(|f| f.contains(&true)) else { continue };
-                    let point = regions.point(at, after, &facts[&d]);
+                    let point = regions.point(at, after, OnEntry::Closed(&facts[&d]));
                     let judged = |i: usize| !tracked_only || point.tracks_arg(call, i);
                     let passes = |i: usize| harmless.get(i).is_some_and(|h| point.passes_closed(call, i, h));
                     let refutes = |i: &usize| callee[*i] && judged(*i) && !passes(*i);

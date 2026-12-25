@@ -1,0 +1,23 @@
+//@ run
+//@ panic: access conflicts with a held view
+// An owner taken out of storage behind a parameter still points to the same object, and the caller may hold a view
+// into it: here `main` matches `s.held` in place while `f` takes the node out of `m.next`. Overwriting `n.held`
+// would destroy the payload `k` points into, so the write is checked against the views of the callers.
+use std.io
+struct Mark(*mut i64 p, u1 on)
+struct Node(u32 id, ?Mark held, ?*mut Node next)
+u0 f(&mut Node m, &mut Mark k) {
+    if some(n) = m.next {
+        n.held = none
+        m.next = some(n)
+    }
+    io::println(f"{*k.p}")
+}
+u8 main() {
+    second := new Node(2, some(Mark(new 41, false)), none)
+    mut first := Node(1, none, some(second))
+    if some(s) = &mut first.next {
+        if some(q) = &mut s.held { f(&mut first, &mut q) }
+    }
+    0
+}

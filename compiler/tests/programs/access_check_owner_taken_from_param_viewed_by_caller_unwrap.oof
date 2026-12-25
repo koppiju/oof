@@ -1,0 +1,23 @@
+//@ run
+//@ panic: access conflicts with a held view
+// As access_check_owner_taken_from_param_viewed_by_caller, with the owner taken out of the parameter's storage
+// with `?!`: the caller's view into its target is still held.
+use std.io
+struct Mark(*mut i64 p, u1 on)
+struct Node(u32 id, ?Mark held, ?*mut Node next)
+u0 f(&mut Node m, &mut Mark k) {
+    if m.next != none {
+        n := m.next?!
+        n.held = none
+        m.next = some(n)
+    }
+    io::println(f"{*k.p}")
+}
+u8 main() {
+    second := new Node(2, some(Mark(new 41, false)), none)
+    mut first := Node(1, none, some(second))
+    if some(s) = &mut first.next {
+        if some(q) = &mut s.held { f(&mut first, &mut q) }
+    }
+    0
+}
