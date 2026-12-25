@@ -1,92 +1,97 @@
 # `extern`
 
-An `extern` block declares functions that are implemented outside of oof, usually in C, and called through the
-platform's C calling convention.
+An `extern` block declares functions that are written in C, or in another language that can be called like C. oof code
+can then call them:
+
+```oof
+use std.io
+
+extern "C" {
+    @noescape usize strlen(#char s)
+    i32 abs(i32 x)
+}
+
+u8 main() {
+    io::println(f"{unsafe abs(-4)}")
+    io::println(f"{unsafe strlen("hello" as #char)}")
+    0
+}
+```
 
 ```text
+4
+5
+```
+
+```ebnf
 extern_block  = "extern" string_literal "{" { extern_member } "}" ;
 extern_member = { attribute } [ "pub" ] type identifier "(" [ params ] ")" terminator ;
 ```
 
-```oof
-extern "C" {
-    pub usize strlen(#char s)
-    pub #mut u8 malloc(usize size)
-    pub u0 free(#mut u8 p)
-    pub i32 puts(#char s)
-}
-```
+The compiler cannot check what a foreign function does with its arguments. Therefore every call needs
+[`unsafe`](functions.md#unsafe-functions), and the caller must make sure that the function is used correctly.
 
 ## Rules
 
-1. The string literal names the ABI. The only supported ABI is `"C"`, the C calling convention of the target
-   platform.
-2. Members are declarations without a body. They end with `;` or at the end of the line.
-3. The name of an extern function is its symbol name: it is not mangled. Two extern functions with the same name in
-   one program must have the same signature. Extern functions cannot be overloaded. The signature describes the
-   function's ABI in oof types and need not spell its C declaration (`#char malloc(usize)` for C's
-   `void *malloc(size_t)`): the generated C code declares the function under a private name bound to the symbol, so
-   it never conflicts with the declarations of the C headers the runtime includes (*since 0.0.7*).
-4. Extern functions are private unless marked `pub`. `pub` on the `extern` block itself is not allowed.
-5. Extern functions are implicitly [`unsafe`](functions.md#unsafe-functions). Every call needs an unsafe context.
-   The compiler cannot verify the foreign implementation, so the caller must uphold its contract.
-6. Extern functions cannot have an error clause, generic parameters, or `mut` parameters.
-7. Parameter and return types must be *FFI-safe*. Only `u0` (C's `void`) and `never` (a `void` function that does
-   not return, C's `_Noreturn`) are allowed as return types besides those.
+1. The string names the calling convention. Only `"C"` exists.
+2. A declaration has no body. It ends with `;` or at the end of the line.
+3. The name of the function is its name in the C library. If two modules declare the same function, their declarations
+   must agree, and there is no overloading. The types may differ from the C header: `#char malloc(usize)` is fine for
+   C's `void *malloc(size_t)`.
+4. The functions are private to the module unless they are marked `pub`. `pub` is not written on the block.
+5. The functions have no error clause, no type parameters and no `mut` parameters.
+6. The parameters and the result have [FFI-safe types](#ffi-safe-types). The result can also be `u0`, for C's `void`, or
+   `never`, for a function that does not return.
 
-The C standard library is always linked. Other libraries are linked as configured: on the compiler command line
-with `--link-lib <name>` and `--link-search <dir>`, or, in a `poof` package, in the `[native]` table of its
-`poof.toml`, which also applies to every program that depends on the package (*preview*).
+The C standard library is always linked. Other libraries are named on the command line, with `--link-lib <name>` and
+`--link-search <dir>`, or in the table `[native]` of `poof.toml`.
 
 ## `@noescape`
 
-*Since 0.0.8.* By default a raw pointer passed to a foreign function may be kept by it, for example stored in a C
-data structure and returned later, so a link converted to that pointer *escapes*: hybrid borrow checking must assume
-that a link to the pointer's target may be created again later, and keeps the [lifetime check](../hbc/lifetime.md)
-of the target (see [Unsafe code and FFI](../unsafe.md#obligations-towards-hybrid-borrow-checking)). Most C functions
-use their pointer arguments only while they run (`read`, `write`, `memcmp`, `stat`). Declaring such a function
-`@noescape` tells the compiler so:
+A C function might keep a pointer that it receives, and use it later. The compiler must assume this. If the pointer was
+made from a link, it therefore keeps the [runtime check](../hbc/lifetime.md) that nobody destroys the target too
+early.
+
+Most C functions use their pointers only until they return. `@noescape` says so, and the check is no longer needed:
 
 ```oof
-extern "C" {
-    @noescape isize read(i32 fd, #mut u8 buf, usize len)
-}
+use std.io
 
-usize fill([]mut u8 buf) {
-    unsafe read(0, buf as #mut u8, buf.len) as usize   // the link `buf` does not escape: no runtime check
-}
-```
-
-A raw pointer whose only uses are as arguments of `@noescape` functions, as operands of comparisons, or as the
-operand of a conversion into another such pointer (`(s as #char) as #u8`) gives no access to its target after the
-call, so the link it was made from does not escape, and the conversion records no exposure. A call of a
-`@noescape` function also destroys nothing of the program, so links held across it need no count.
-
-*Since 0.0.16 (preview)* such a pointer may also be copied into another pointer variable and travel in a tuple of
-pointers and numbers on its way to the call:
-
-```oof
 extern "C" {
     @noescape i32 memcmp(#u8 a, #u8 b, usize n)
 }
 
 u1 same([]u8 a, []u8 b) {
-    k, d := (a as #u8, b as #u8)                    // a pair of pointers, taken apart again
-    a.len == b.len && unsafe memcmp(k, d, a.len) == 0   // the links `a` and `b` do not escape
+    a.len == b.len && unsafe memcmp(a as #u8, b as #u8, a.len) == 0
+}
+
+u8 main() {
+    io::println(f"{same([1, 2], [1, 2])} {same([1, 2], [1, 3])}")
+    0
 }
 ```
 
-The variables and tuples it passes through must themselves be used in these ways only: a pointer that is also
-dereferenced, a tuple that is linked, written in parts or passed to a function of the program, and a pointer that
-is a parameter give access to the target again, and the link escapes as before.
+```text
+true false
+```
 
-`@noescape` is a promise of the programmer, like every `extern` declaration: the foreign function must neither keep
-a pointer argument (or one derived from it) after it returns nor return it, and must not call back into oof code. A
-function that does, such as `strchr` (which returns a pointer into its argument), `pthread_create` (which hands its
-argument to a new thread) or `qsort` (which calls a comparison function), must not be declared `@noescape`.
-`@noescape` on a function that is not foreign is an error: what oof code does with a pointer is analysed.
+`@noescape` is a promise that the compiler cannot check. The function must not
+
+- keep a pointer argument, or a pointer made from it, after it returns,
+- return such a pointer,
+- call oof code.
+
+So it is wrong for `strchr`, which returns a pointer into its argument, for `pthread_create`, which gives its argument
+to another thread, and for `qsort`, which calls a function of the program. On a function written in oof the attribute is
+an error.
+
+The promise helps only if the pointer is used for nothing else. It may be compared, converted to another raw pointer
+type, copied into a variable or put into a tuple on its way to the call. If it is dereferenced or passed to an oof
+function, the link counts as kept.
 
 ## FFI-safe types
+
+These types can be parameters and results of foreign functions:
 
 | oof type | C type |
 |---|---|
@@ -96,43 +101,71 @@ argument to a new thread) or `qsort` (which calls a comparison function), must n
 | `i8`, `i16`, `i32`, `i64` | `int8_t`, `int16_t`, `int32_t`, `int64_t` |
 | `usize`, `isize` | `size_t`, `ptrdiff_t` |
 | `f32`, `f64` | `float`, `double` |
-| `#T`, `#mut T` (for any `T`) | `const T*`, `T*` |
-| `#own T` (*since 0.0.7*) | `T*`, whose memory the oof side owns: `#own u8 malloc(usize)`, `u0 free(#own u8)` |
+| `#T`, `#mut T` | `const T *`, `T *` |
+| `#own T` | `T *` to memory that the oof program must free |
 
-All other types are not FFI-safe. This includes links `&T`, owners `*T`, optionals, slices, buffers, arrays,
-structs, enums, function pointers, and enum sets. A struct can be passed by raw pointer (`#Point`), since its
-[layout](structs.md#layout) is that of the equivalent C struct — also if it stores links or owners, which are single
-pointers in memory ([Runtime checks](../hbc/runtime-checks.md#where-the-metadata-lives)): C code can read and follow
-them. Links and owners themselves carry guarantees and, depending on the program, bookkeeping
-(see [Memory safety](../hbc/index.md)) that foreign code cannot maintain. Pass raw pointers instead and convert
-explicitly:
+All others are not: links, owners, optionals, slices, arrays, structs, enums and function types. Pass a raw pointer to
+them instead.
+
+**Structs.** A struct is stored like the same struct in C ([Layout](structs.md#layout)), so C code can work with it
+through a pointer:
 
 ```oof
+use std.io
+
+@copy
+struct Pair(i32 first, i32 second)
+
 extern "C" {
-    usize strlen(#char s)
+    @noescape #mut u8 memset(#mut u8 target, i32 value, usize n)
 }
 
-usize c_length([]char s) {
-    unsafe strlen(s as #char)     // a slice link converts to a raw pointer to its first element
+u8 main() {
+    mut p := Pair(1, 2)
+    discard unsafe memset(&mut p as #mut Pair as #mut u8, 0, sizeof(Pair))
+    io::println(f"{p.first} {p.second}")
+    0
 }
 ```
 
-A string literal is followed in memory by a zero byte (see [Literals](../lexical/literals.md#string-literals)), so
-`"text" as #char` is a valid C string. A slice from another source is zero-terminated only if the program put a
-zero byte after it.
+```text
+0 0
+```
+
+**Text.** C expects a zero byte at the end of a text. String literals have one
+([String literals](../lexical/literals.md#string-literals)), so `"text" as #char` can be passed. A text that was put
+together by the program has none, unless the program adds it: `s.push('\0')`.
+
+**Memory.** Memory that C code allocated must be freed by the matching C function. No oof owner frees it. `#own T` makes
+the compiler watch this: a value of this type must be used up, for example by passing it to `free`.
+
+```oof
+use std.io
+
+extern "C" {
+    #own u8 malloc(usize size)
+    u0 free(#own u8 p)
+}
+
+u8 main() {
+    p := unsafe malloc(4)
+    unsafe free(p)                     // without this line, the compiler reports `p`
+    io::println("done")
+    0
+}
+```
+
+```text
+done
+```
 
 ## Raw pointers across the boundary
 
-Calls to extern functions are opaque to the compiler. A raw pointer passed to C may be stored and read by the foreign
-code at any time; sequence handles, links, owners and pointers in the memory it reaches may be written only during
-calls of foreign functions ([obligation 11](../unsafe.md#obligations-towards-hybrid-borrow-checking)). It carries no
-ownership and keeps nothing alive. The program must ensure that the
-memory stays valid as long as the foreign code uses it. Converting a link to a raw pointer is safe. The obligations
-arise when the raw pointer is dereferenced, or handed to code that dereferences it. See
-[Unsafe code and FFI](../unsafe.md).
+Making a raw pointer from a link is safe. The risk begins where the pointer is used, and C code uses it unseen:
 
-Memory allocated by foreign code (for example with `malloc`) is not owned by any oof owner. It must be released by
-the matching foreign function.
+- A raw pointer does not keep its target alive. The program must make sure that the memory is valid for as long as the
+  C code uses it.
+- C code may write the lengths, links, owners and pointers in this memory only while a foreign function is being
+  called, not from another thread at any time.
 
-> **Status:** C variadic functions (such as `printf`), passing structs by value, declaring oof functions
-> callable *from* C (exporting symbols), and extern global variables are not part of the language yet.
+All obligations are listed in [Unsafe code and FFI](../unsafe.md#obligations-towards-hybrid-borrow-checking).
