@@ -66,7 +66,9 @@ impl Dependencies {
         for n in user.into_iter().chain([name]) {
             check_dependency_name(n)?;
         }
-        match self.packages.get(name) {
+        match self.packages.get_mut(name) {
+            // so far only named as the user of another package
+            Some(p) if p.dir.as_os_str().is_empty() => p.dir = dir,
             Some(p) if p.dir != dir => {
                 return Err(format!(
                     "the dependency `{name}` is given twice, with the directories `{}` and `{}`",
@@ -225,6 +227,18 @@ mod tests {
             again.add_spec(&spec).unwrap();
         }
         assert_eq!(again, deps);
+    }
+
+    #[test]
+    fn a_package_may_be_named_as_a_user_before_its_directory() {
+        // the record of a project is sorted: `http/json` comes before `web/http`
+        let mut deps = Dependencies::default();
+        for spec in ["web=/w", "http/json=/j", "web/http=/h"] {
+            deps.add_spec(spec).unwrap();
+        }
+        assert_eq!(deps.package("http").unwrap().dir, PathBuf::from("/h"));
+        assert!(deps.declares(Some("web"), "http") && deps.declares(Some("http"), "json"));
+        assert!(deps.add_spec("web/http=/other").is_err());
     }
 
     #[test]
