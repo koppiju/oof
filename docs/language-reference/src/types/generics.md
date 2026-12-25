@@ -228,8 +228,9 @@ u8 main() {
 
 - **Arguments** are literals, constants, arithmetic with them and with other const parameters (`[T; N + 1]`), and
   calls that the compiler [evaluates](../items/globals.md#compile-time-evaluation) (`Matrix[f64, size(2), 3]`). An
-  argument must fit the type of the parameter. It is inferred from the length of an array argument, and must be given
-  otherwise.
+  argument must fit the type of the parameter, also one that a generic function computes: `f[N - 1]()` in a function
+  with `usize N` is an error for its instance with `N = 0`. An argument is inferred from the length of an array
+  argument, and must be given otherwise.
 - **Conditions.** `usize N: N > 0` allows only values for which the condition is true. Conditions combine
   comparisons with `&&`, `||` and `!`. They are checked at compile time.
 - A [precondition](../conditions.md) cannot name a const parameter. Use the length of the array instead:

@@ -1,0 +1,27 @@
+//@ compile-fail: the value given for the const parameter `M` of `pick` is -1, which does not fit `u8`
+//@ compile-fail: the value given for the const parameter `M` of `pick` is 256, which does not fit `u8`
+//@ compile-fail: the value given for the const parameter `M` of `pick` is undefined: `10 / 0`
+//@ compile-fail: the instances of `endless` never end
+// A value that a generic item computes for a const parameter must be one of the parameter's type. With `M = -1` the
+// compiler proved `xs[m as usize - 200]` in bounds, while the program ran with `m = 255` and read past the array.
+use std.io
+
+usize pick[u8 M]() {
+    xs := [7usize, 8, 9]
+    m := M
+    if m > 200 { return xs[m as usize - 200] }
+    xs[(m as usize).min(2)] + xs[m & 127]
+}
+
+usize below[u8 M]() { pick[M - 1]() }
+
+usize above[u8 M]() { pick[M + 1]() }
+
+usize ratio[u8 M]() { pick[10 / M]() }
+
+usize endless[usize N](usize k) { if k == 0 { N } else { endless[N + 1](k - 1) } }
+
+u8 main() {
+    io::println(f"{below[0]()} {above[255]()} {ratio[0]()} {endless[0](3)}")
+    0
+}

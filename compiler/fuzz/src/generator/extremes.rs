@@ -21,6 +21,11 @@
 //! without a filter (a panic, the same one in every configuration: only a check that is wrongly removed makes a
 //! difference).
 //!
+//! In three of ten scenarios, the first parameter is a const parameter (`i32 ex_f<n>[T a](T b, T c)`) with a value at
+//! a limit of `T` or a small one, which the calls give directly or through a generic function `ex_via<n>` that
+//! computes it (`ex_f<n>[m + 1]`). Its value is a fact for the analyses, so it must be the one the program computes
+//! with.
+//!
 //! The scenarios draw from a random stream of their own, so that the rest of a program does not depend on them.
 
 use super::script::{Script, Writes};
@@ -28,6 +33,9 @@ use crate::rng::Rng;
 
 /// The number of elements of the array an index is observed on.
 const ELEMENTS: i128 = 5;
+
+/// How often the first parameter of a function is a const parameter, in percent.
+const CONST_PARAM_PERCENT: usize = 30;
 
 /// The number of argument triples drawn for the calls of a scenario.
 const TRIES: usize = 200;
@@ -129,6 +137,15 @@ struct Claim {
     /// whether both tests must hold (`&&`) or one of them (`||`)
     all: bool,
     observed: Observed,
+    /// the first parameter, if it is a const parameter
+    given: Option<Given>,
+}
+
+/// The value given for a const parameter: `value` itself, or `offset` added to `value - offset` by a generic function.
+#[derive(Clone, Copy)]
+struct Given {
+    value: i128,
+    offset: i128,
 }
 
 /// What a call does.
@@ -196,7 +213,12 @@ impl Claim {
         if succeeds { Outcome::Succeeds } else { Outcome::FailsObserved }
     }
 
-    /// The lines of the function `ex_f<n>`.
+    /// Whether a call with `args` panics nowhere.
+    fn returns(&self, args: [i128; 3]) -> bool {
+        matches!(self.eval(args), Outcome::Skips | Outcome::Succeeds)
+    }
+
+    /// The lines of the function `ex_f<n>`, and of `ex_via<n>` if there is one.
     fn function(&self, n: usize) -> Vec<String> {
         let mut s = Script::body();
         for (k, b) in self.computed.iter().enumerate() {
@@ -214,7 +236,29 @@ impl Claim {
         s.close();
         s.line("0");
         let t = self.ty.name;
-        s.function(&format!("i32 ex_f{n}({t} a, {t} b, {t} c)"))
+        match self.given {
+            None => s.function(&format!("i32 ex_f{n}({t} a, {t} b, {t} c)")),
+            Some(Given { offset, .. }) => {
+                let mut lines = s.function(&format!("i32 ex_f{n}[{t} a]({t} b, {t} c)"));
+                if offset != 0 {
+                    let mut via = Script::body();
+                    let sign = if offset < 0 { '-' } else { '+' };
+                    via.line(format!("ex_f{n}[m {sign} {}](b, c)", offset.abs()));
+                    lines.extend(via.function(&format!("i32 ex_via{n}[{t} m]({t} b, {t} c)")));
+                }
+                lines
+            }
+        }
+    }
+
+    /// The call of the function with `args`.
+    fn call(&self, n: usize, args: [i128; 3]) -> String {
+        let [a, b, c] = args.map(|v| Term::Const(v).text());
+        match self.given {
+            None => format!("ex_f{n}({a}, {b}, {c})"),
+            Some(Given { offset: 0, value }) => format!("ex_f{n}[{value}]({b}, {c})"),
+            Some(Given { offset, value }) => format!("ex_via{n}[{}]({b}, {c})", value - offset),
+        }
     }
 }
 
@@ -306,7 +350,7 @@ impl Scenario {
             let op = *self.rng.pick(&["<", "<=", ">", ">=", "!="]);
             tests.push(Binary { op, lhs: x, rhs: self.constant() });
         }
-        Claim { ty: self.ty, computed, tests, all: self.rng.chance(70), observed }
+        Claim { ty: self.ty, computed, tests, all: self.rng.chance(70), observed, given: None }
     }
 
     /// Arguments at the limits of the type or small ones (divisors, indices).
@@ -315,22 +359,28 @@ impl Scenario {
         [(); 3].map(|()| if self.rng.chance(40) { self.rng.below(ELEMENTS as usize + 2) as i128 } else { *self.rng.pick(&landmarks) })
     }
 
+    /// A value for the first parameter as a const parameter.
+    fn given(&mut self) -> Given {
+        let value = self.arguments()[0];
+        let offset = *self.rng.pick(&[0, 1, -1, 2]);
+        Given { value, offset: if self.ty.holds(value - offset) { offset } else { 0 } }
+    }
+
     /// A claim with arguments for its calls, the first of which reach the observed operation without a panic: the
     /// compiler rejects an operation that fails in every call.
     fn claim_with_arguments(&mut self) -> (Claim, Vec<[i128; 3]>) {
         loop {
-            let claim = self.claim();
+            let mut claim = self.claim();
+            claim.given = self.rng.chance(CONST_PARAM_PERCENT).then(|| self.given());
             let mut tried: Vec<[i128; 3]> = (0..TRIES).map(|_| self.arguments()).collect();
+            if let Some(Given { value, .. }) = claim.given {
+                tried.iter_mut().for_each(|args| args[0] = value);
+            }
             if let Some(first) = tried.iter().position(|args| claim.eval(*args) == Outcome::Succeeds) {
                 tried.swap(0, first);
                 return (claim, tried);
             }
         }
-    }
-
-    fn call(&mut self, n: usize, args: [i128; 3]) {
-        let args = args.map(|v| Term::Const(v).text()).join(", ");
-        self.line(format!("seen = (seen + ex_f{n}({args})) % 1000"));
     }
 }
 
@@ -354,8 +404,7 @@ fn scenario(mut rng: Rng, n: usize) -> Vec<String> {
     let mut s = Scenario { rng, ty, script: Script::body() };
     let (claim, tried) = s.claim_with_arguments();
     s.line("mut seen := 0i32");
-    let returns = |args: &&[i128; 3]| matches!(claim.eval(**args), Outcome::Skips | Outcome::Succeeds);
-    let mut calls: Vec<[i128; 3]> = tried.iter().filter(returns).take(4).copied().collect();
+    let mut calls: Vec<[i128; 3]> = tried.iter().filter(|args| claim.returns(**args)).take(4).copied().collect();
     // last, a call that needs the check of the observed operation, or any call
     let failing = tried.iter().find(|args| claim.eval(**args) == Outcome::FailsObserved);
     match failing {
@@ -364,7 +413,7 @@ fn scenario(mut rng: Rng, n: usize) -> Vec<String> {
         _ => {}
     }
     for args in calls {
-        s.call(n, args);
+        s.line(format!("seen = (seen + {}) % 1000", claim.call(n, args)));
     }
     s.line("seen");
     let mut out = claim.function(n);
@@ -377,7 +426,7 @@ mod tests {
     use super::*;
 
     fn claim(ty: Int, computed: Vec<Binary>, tests: Vec<Binary>, observed: Observed) -> Claim {
-        Claim { ty, computed, tests, all: true, observed }
+        Claim { ty, computed, tests, all: true, observed, given: None }
     }
 
     /// The shape that found a wrapped distance between two constants: a product with a bound near 2^127 compared
@@ -411,6 +460,17 @@ mod tests {
     }
 
     #[test]
+    fn a_const_parameter_gets_its_value_through_a_generic_function() {
+        let test = Binary { op: "<", lhs: Term::Param(1), rhs: Term::Const(9) };
+        let mut f = claim(INTS[5], Vec::new(), vec![test], Observed::Element(Term::Param(0)));
+        f.given = Some(Given { value: -128, offset: -1 });
+        let lines = f.function(1);
+        assert_eq!(lines[0], "i32 ex_f1[i8 a](i8 b, i8 c) {");
+        assert_eq!(lines[lines.len() - 3..], ["i32 ex_via1[i8 m](i8 b, i8 c) {", "    ex_f1[m - 1](b, c)", "}"]);
+        assert_eq!(f.call(1, [-128, 3, -4]), "ex_via1[-127](3, (-4))");
+    }
+
+    #[test]
     fn landmarks_lie_within_the_type() {
         for ty in INTS {
             let (lo, hi) = ty.range();
@@ -425,7 +485,7 @@ mod tests {
         assert_eq!(scenarios(7, 100), scenarios(7, 100));
         assert!(scenarios(7, 0).is_empty());
         let some = (0..50).flat_map(|seed| scenarios(seed, 100)).flatten().collect::<Vec<_>>().join("\n");
-        for part in ["ex_run3()", " / ", " * ", "xs[", "isize a", "u8 a"] {
+        for part in ["ex_run3()", " / ", " * ", "xs[", "isize a", "u8 a", "ex_via1["] {
             assert!(some.contains(part), "no `{part}` in 50 programs");
         }
     }

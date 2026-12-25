@@ -195,3 +195,49 @@ fn instances_of_generic_items_are_checked_against_bounds_and_lengths() {
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert_eq!(errs[0].msg, "an array length of the instance `shrink[0]` is negative: `-1`");
 }
+
+/// Whatever way a value comes to a const parameter, it is one of the parameter's type.
+#[test]
+fn const_arguments_outside_of_their_type_are_errors() {
+    let error = |src: &str| {
+        let errs = mono_errors(src);
+        assert_eq!(errs.len(), 1, "{errs:#?}\nin:\n{src}");
+        (errs[0].msg.clone(), errs[0].notes.clone())
+    };
+    let below = "u8 v[u8 M]() { M }\nu8 w[u8 M]() { v[M - 1]() }\nu8 x[u8 M]() { w[M / 2]() }\nu8 main() { x[1]() }";
+    let (msg, notes) = error(below);
+    assert_eq!(msg, "the value given for the const parameter `M` of `v` is -1, which does not fit `u8`");
+    assert_eq!(notes[..2], ["`u8` holds 0 to 255", "the instances that lead here: `x[1]` -> `w[0]` -> `v[-1]`"]);
+
+    let v = |rest: &str| error(&format!("u8 v[u8 M]() {{ M }}\n{rest}")).0;
+    let msg = v("u8 z[u8 M]() { v[M + 1]() }\nu8 main() { z[254]() + z[255]() }");
+    assert_eq!(msg, "the value given for the const parameter `M` of `v` is 256, which does not fit `u8`");
+    let msg = v("u8 z[u8 M]() { v[10 / M]() }\nu8 main() { z[0]() }");
+    assert_eq!(msg, "the value given for the const parameter `M` of `v` is undefined: `10 / 0`");
+    // a value of another integer type
+    let msg = v("u8 z[usize N]() { v[N * 1]() }\nu8 main() { z[256]() }");
+    assert_eq!(msg, "the value given for the const parameter `M` of `v` is 256, which does not fit `u8`");
+    // the position of a type, and a method of the type
+    let s = "struct S[usize N](u8 x)\nimpl S[N] { pub usize .n() { N } }\n";
+    let (msg, _) = error(&format!("{s}u8 z[usize N]() {{ s := S[N - 1](3); s.x }}\nu8 main() {{ z[0]() }}"));
+    assert_eq!(msg, "the value given for the const parameter `N` of `S` is -1, which does not fit `usize`");
+    // the type of a field, reported once although a variable of the outer type needs both
+    let nested = "struct S[u8 N](u8 x)\nstruct T[u8 N](?S[N * 2] s)\nu8 main() { _t := T[128](none); 0 }";
+    let (msg, notes) = error(nested);
+    assert_eq!(msg, "the value given for the const parameter `N` of `S` is 256, which does not fit `u8`");
+    assert_eq!(notes[1], "the instances that lead here: `T[128]` -> `S[256]`");
+    // a value inferred from the length of an array
+    let infer = "u8 len[u8 N](&[u8; N] xs) { N }\nu8 z[usize N]() { xs := [1u8; N + 1]; len(&xs) }\nu8 main() { z[255]() }";
+    let (msg, _) = error(infer);
+    assert_eq!(msg, "the value given for the const parameter `N` of `len` is 256, which does not fit `u8`");
+}
+
+#[test]
+fn endless_const_instances_are_errors() {
+    let src = "usize f[usize N](usize k) { if k == 0 { N } else { f[N + 1](k - 1) } }\nu8 main() { f[0](3) as u8 }";
+    let errs = mono_errors(src);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_eq!(errs[0].msg, "the instances of `f` never end");
+    let chain = "the instances that lead here: `f[0]` -> `f[1]` -> `f[2]` -> .. -> `f[298]` -> `f[299]` -> `f[300]`";
+    assert!(errs[0].notes.iter().any(|n| n == chain), "{errs:#?}");
+}

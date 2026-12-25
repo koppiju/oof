@@ -12,6 +12,12 @@ impl Builder<'_, '_> {
             hir::Lit::Int(v) => match self.kind(ty) {
                 TyKind::Float(_) => Const::Float { value: v as i128 as f64, ty },
                 TyKind::Char => Const::Char(v as u8),
+                TyKind::Int(it) => {
+                    let (lo, hi) = it.range();
+                    // a fact for every analysis: a wrong one removes checks that are needed
+                    assert!((lo..=hi).contains(&(v as i128)), "the literal {} is no value of `{}`", v as i128, it.name());
+                    Const::Int { value: v, ty }
+                }
                 _ => Const::Int { value: v, ty },
             },
             hir::Lit::Float(f) => Const::Float { value: f, ty },

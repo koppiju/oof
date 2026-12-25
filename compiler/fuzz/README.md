@@ -398,7 +398,9 @@ the crashing compiler location, the C error, or the configuration of a sanitizer
   half of the largest value with a sum or difference of parameters, two results whose bounds lie that far apart.
   The generator evaluates each function for the arguments it passes: up to four calls in which nothing fails, and
   last, in most scenarios, a call in which the observed operation fails if it finds arguments for one (a panic,
-  the same one in every configuration: only a wrongly removed check makes a difference).
+  the same one in every configuration: only a wrongly removed check makes a difference). In three of ten functions
+  the first parameter is a const parameter (`ex_fN[T a](T b, T c)`) with a value at a limit of `T` or a small one,
+  given directly or computed by a generic function (`ex_viaN[T m]` calls `ex_fN[m + 1]`).
 - global variables: an immutable `i32 FZ_K` (links to it never dangle), a shared-mutable `sync i64 fz_shared`, and a
   thread-local `@tls mut ?*S fz_slot`, which owns heap storage that no local owns.
 - `scope.rs`: the variables in scope with the static move state the compiler tracks (whole and partial moves, moves

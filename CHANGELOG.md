@@ -26,6 +26,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that is taken. The lifetime check of a destruction behind it was removed then. The same held where the struct lies
   deeper inside the object, in an array or in a tuple, and for an optional struct that was set to `none` after its
   payload had been used.
+- Fixed a memory-safety hole of const parameters: a value that a generic function computes for another one
+  (`pick[M - 1]()` with `u8 M` = 0) could lie outside of the parameter's type. The analyses then took `M` as -1 while
+  the program ran with 255, so a bounds check could be removed that was needed. Such an instance is an error now,
+  which names the value and the instances that lead to it. So is an undefined value (`pick[10 / M]()` with `M` = 0,
+  before an internal error of the compiler) and a function that needs ever new instances of itself (`f[N + 1]()` in
+  `f[usize N]`, before the compiler ran out of memory).
 - Fixed a memory-safety hole of collecting loops: a `for` loop that collects into an array wrote its elements
   without a check and relied on a count that could be wrong. In a function with the const parameter `N` and a global
   of the same name, `for i in 0..N => i` took its length from the global and ran as often as the parameter said, so

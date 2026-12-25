@@ -25,7 +25,8 @@
 //! and the concrete functions and globals of the library only if the program reaches them ([`reach`]).
 //!
 //! Instantiation must terminate: a generic function that calls itself with ever larger type arguments
-//! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`].
+//! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`];
+//! so is one that calls itself with ever new values of const parameters ([`const_args`]).
 
 mod check_instances;
 mod const_args;
@@ -54,6 +55,9 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
 pub use self::check_instances::check_instances;
+
+/// An instance: the generic item and its arguments.
+type Instance = (DefId, Vec<TyId>);
 
 /// The maximal nesting depth of the type arguments of an instance.
 pub const MAX_TYPE_DEPTH: usize = 40;
@@ -108,8 +112,15 @@ struct Mono<'a> {
     /// for check instances ([`check_instances`]): the instances whose bodies are built; the other instances get
     /// signatures only, and trait members called on type parameters stay abstract
     check_only: Option<HashSet<DefId>>,
-    /// the generic item and the arguments of the instance being created or rewritten, for diagnostics
-    current: Option<(DefId, Vec<TyId>)>,
+    /// the instance being created or rewritten, for diagnostics
+    current: Option<Instance>,
+    /// an instance → the one that needed it first, for diagnostics (none for what concrete code needs)
+    origins: HashMap<Instance, Instance>,
+    /// the instances that cannot be created because of their const arguments (reported)
+    rejected: HashSet<Instance>,
+    /// the same for those met only in the types of concrete code so far, with the errors: another instance may still
+    /// show where the arguments come from
+    unexplained: Vec<(Instance, Vec<Diag>)>,
     diags: Vec<Diag>,
 }
 
@@ -137,6 +148,9 @@ impl<'a> Mono<'a> {
             deferred_statics: HashMap::new(),
             check_only: None,
             current: None,
+            origins: HashMap::new(),
+            rejected: HashSet::new(),
+            unexplained: Vec::new(),
             diags: Vec::new(),
         }
     }
@@ -217,6 +231,7 @@ impl<'a> Mono<'a> {
     }
 
     fn finish(mut self) -> (Typed, Vec<Diag>) {
+        self.report_unexplained();
         let adts = self.adt_origin.into_iter().map(|(inst, (generic, _))| (inst, generic));
         let fns = self.fn_instances.into_iter().map(|((generic, _), inst)| (inst, generic));
         self.typed.generic_of = adts.chain(fns).collect();

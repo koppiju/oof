@@ -222,14 +222,22 @@ impl Mono<'_> {
         self.program.defs.add(def)
     }
 
+    /// Records that the instance being rewritten needs the new instance of `def` for `args`.
+    fn record_origin(&mut self, def: DefId, args: &[TyId]) {
+        if let Some(from) = self.current.clone() {
+            self.origins.insert((def, args.to_vec()), from);
+        }
+    }
+
     /// The instance of the generic struct or enum `def` for the concrete type arguments `args`.
     pub(super) fn adt_instance(&mut self, def: DefId, args: Vec<TyId>) -> DefId {
         if let Some(d) = self.adt_instances.get(&(def, args.clone())) {
             return *d;
         }
-        if self.too_deep(def, &args) {
+        if self.too_deep(def, &args) || self.rejects_const_args(def, &args) {
             return def;
         }
+        self.record_origin(def, &args);
         let shown: Vec<String> = args.iter().map(|a| self.ty_display(*a)).collect();
         let name = format!("{}[{}]", self.program.def(def).name, shown.join(", "));
         let kind = self.program.def(def).kind;
@@ -237,7 +245,6 @@ impl Mono<'_> {
         let inst = self.new_def_like(def, kind, name, parent);
         self.adt_instances.insert((def, args.clone()), inst);
         self.adt_origin.insert(inst, (def, args.clone()));
-        self.check_const_bounds(def, &args);
         let outer = self.current.replace((def, args.clone()));
         if let Some(sig) = self.generic_structs.get(&def).cloned() {
             self.struct_instance(inst, &sig, &args);
@@ -326,11 +333,11 @@ impl Mono<'_> {
         if let Some(d) = self.fn_instances.get(&(def, args.to_vec())) {
             return *d;
         }
-        if self.too_deep(def, args) {
+        let Some(sig) = self.generic.fns.get(&def).cloned() else { return def };
+        if self.too_deep(def, args) || self.rejects_const_args(def, args) {
             return def;
         }
-        let Some(sig) = self.generic.fns.get(&def).cloned() else { return def };
-        self.check_const_bounds(def, args);
+        self.record_origin(def, args);
         let outer = self.current.replace((def, args.to_vec()));
         let sig = self.concrete_sig(&sig, args);
         self.current = outer;
