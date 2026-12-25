@@ -2,6 +2,7 @@
 name = "poof"
 version = "0.0.8"
 edition = "2024"
+license = "Apache-2.0 WITH LLVM-exception"
 description = "The build tool of oof: builds, runs and checks projects described by a `poof.toml`"
 # a member of the workspace of the compiler (compiler/Cargo.toml)
 workspace = "../../compiler"
