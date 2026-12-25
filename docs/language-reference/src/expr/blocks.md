@@ -1,244 +1,236 @@
 # Blocks and declarations
 
-## Blocks
-
-```text
-block      = "{" { statement terminator } [ statement ] "}" ;
-terminator = ";" | line break ;
-```
-
-A block executes its statements in order. Statements are separated by `;` or by a line break; a statement that
-starts with a block-like expression needs no terminator (see [Statement termination](#statement-termination)).
-The *value* of the block is:
-
-- the value of its last statement, if that statement is an expression that is not terminated by `;`
-  (this includes a block-like expression in last position);
-- otherwise, if the end of the block cannot be reached because its statements diverge, the block is diverging;
-- otherwise the block has type `u0`.
-
-A `;` after a statement makes it evaluate to `u0`: `{ f() }` has the value of `f()`, `{ f(); }` has type `u0`.
+A block `{ .. }` groups statements. The variables declared in it exist until its end, and its last expression is its
+value.
 
 ```oof
-u32 a = { t := f(); t * t }      // u32
-u32 b = { g(); }                 // error: the block has type u0
-u32 c = { if x { 1 } else { 2 } } // u32: the if is the last statement
+use std.io
+
+u8 main() {
+    u32 side = 4                     // a variable with a declared type
+    area := side * side              // a variable whose type is taken from the value
+    mut count := 0                   // `mut`: can be changed
+    count += 1
+
+    volume := {                         // a block with a value
+        height := 10u32
+        area * height
+    }
+    io::println(f"{area} {volume} {count}")
+    0
+}
 ```
 
-The empty block `{}` has type `u0`.
+```text
+16 160 1
+```
+
+## Blocks
+
+```ebnf
+block      = "{" { statement terminator } [ statement ] "}" ;
+terminator = ";" | line_break ;
+```
+
+The value of a block is the value of its last statement, if this is an expression without a `;`. Otherwise the block
+has no value (the type `u0`). So has the empty block `{}`.
+
+```oof,error
+u32 next(u32 n) { n + 1 }
+
+u8 main() {
+    u32 a = { t := next(2); t * t }        // 9
+    u32 b = { if a > 5 { 1 } else { 2 } }  // 1: the `if` is the last statement
+    u32 c = { x := 3 }                     // error: a declaration has no value
+    (a + b + c) as u8
+}
+```
+
+**Function bodies** are blocks. The value of the body is the result of the function, as if `return` were written
+before it. A function with a result must give one on every path.
 
 ## Statement termination
 
-Semicolons are optional. A line break ends a statement if
+A statement ends at the end of its line; a `;` is only needed between statements on the same line. The statement goes
+on in the next line in these cases:
 
-1. the statement is complete at that point (it does not end with an operator, an opening delimiter or a keyword that
-   requires an operand), and
-2. the token after the line break can begin an expression or statement.
-
-Consequently a line break does *not* end a statement when the next line starts with a token that can only continue
-an expression: `.` (method chains), the binary-only operators (`+`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`,
-`&&`, `||`, `else`, `|`, `^`, `<<`, `>>`), assignment operators, `as`, `catch`, `!!`, `?!`. The tokens `-`, `*`,
-`&`, `..`, `..=`, `(`, `[` and `!` can also begin an expression, so a line starting with one of them begins a new
-statement, also after a type (`w := k as f64` followed by a line `[]u8 b = ..`) and after an error variant
-(`.. catch return oof::Bad` followed by a line `(a, b)`). A `?` at the start of a line begins a type (`?u32 x = ..`). Inside parentheses and brackets line breaks are insignificant; inside the braces of a block they are
-significant.
-
-The following details complete the rule:
-
-- The operand of `return` and `break` and the upper bound of a range must start on the same line as the keyword or
-  the range operator; otherwise they are absent (`return` on a line of its own returns no value).
-- In a declaration with explicit type, the name must be on the same line as the type.
-- A statement that starts with a block-like expression (`if`, `match`, `loop`, `while`, `for`, a block, `unsafe { }`,
-  `lock`, `context`) ends after that expression, without a terminator. An operator after it does not continue it:
-  write `(match x { ... }).f()` or bind the value first.
+- The line is not complete: it ends with an operator or a comma, or a `(` or `[` is still open.
+- The next line starts with something that cannot start a statement: `.` and `?.`, a binary operator such as `+`, `/`,
+  `==`, `&&`, `else`, `as` or `catch`, or an assignment operator.
 
 ```oof
-i32 demo() {
-    p := Point(23, 54)
-    x, y := p
-    mut r := 0
-    if x > 0 {
-        r = 89
-    }
-    r                       // the value of the block, returned from demo
+# use std.io
+# u8 main() {
+a := 5
+b := 3
+total := [1, 2, 3]
+    .len                        // goes on
+sum := a +                      // goes on
+    b
+product := a * 2
+    + b                         // goes on
+io::println(f"{total} {sum} {product}")
+#     0
+# }
+```
+
+```text
+3 8 13
+```
+
+**Take care with `-`, `*`, `&`, `..`, `(`, `[` and `!`** at the start of a line: they can start a statement, so they
+do. Write such an operator at the end of the line before:
+
+```oof,error
+u8 main() {
+    a := 5
+    b := 3
+    difference := a
+        - b                 // error: a statement of its own, whose value is not used
+    difference as u8
 }
-
-total := items
-    .filter(is_valid)       // continues: a line cannot start with '.'
-    .count()
-sum := a +
-    b                       // continues: the first line ends with an operator
-neg := a
--b                          // two statements: 'neg := a' and '-b' (an unused value: error)
 ```
 
-A statement that is not the last one of its block and whose value is not of type `u0` is an error unless it is
-terminated by `;` and its value may be discarded (see [Statements](index.md#statements)).
+Some details:
 
-The body of a function is a block. If its final expression `e` is present, its value is returned, exactly as if it
-were written `return e`:
-
-```oof
-u32 square(u32 x) { x * x }
-```
-
-Items at module level that end with a terminator (`use`, `ext`, `static`, functions without a
-body) may also end with a line break instead of `;` (`use std.io`, `i32 LIMIT = 10`).
-
-A function whose return type is not `u0` must return a value on every path: its body must have a value of the
-return type or be diverging.
+- The value of `return` and `break` starts on the same line. A `return` alone on its line returns nothing.
+- In a declaration, the name is on the same line as the type.
+- A statement that starts with a block, `if`, `match` or a loop ends with its `}`. To go on with its value, put it in
+  parentheses (`(match x { .. }) + 1`), or store it in a variable first.
+- Declarations outside of functions, such as `use std.io`, end at the end of the line in the same way.
 
 ## Scopes
 
-Every block introduces a new scope. A local variable is in scope from the end of its declaration to the end of the
-innermost enclosing block. The parameters of a function are in scope in the outermost block of its body, as if
-they were declared at its start. The bindings introduced by patterns (`if some(x) = e`, `match` arms, `for`) are
-in scope in the block or arm they control.
+A variable can be used from its declaration to the end of the block that contains it. This part of the program is its
+*scope*. Parameters belong to the whole body of the function. The names in the pattern of a `match` arm, an `if` or a
+`for` belong to the block behind the pattern.
 
-When a scope is left — normally, or by `return`, `break`, `continue`, a thrown error or a jump through an enclosing
-loop — the variables declared in it that are live are destroyed, in reverse declaration order (see
-[Object lifecycle](../ownership/lifecycle.md) and [Destruction](../hbc/destruction.md)).
+At the end of the scope, the variables are destroyed, the last one first. This happens no matter how the block is
+left, also with `return`, `break` or an error. See [Object lifecycle](../ownership/lifecycle.md).
 
 ### No shadowing
 
-Names are not shadowed (*since 0.0.7*, D152): in a function, a name denotes one variable from its declaration to
-the end of its scope. Declaring a variable — with `:=`, a typed declaration, a pattern binding (`match` arms,
-`if`/`while` conditions), the variable of a `for` loop, the binding of a `lock` block or of a `catch`, an unpacking
-declaration, a lambda parameter — is an error if the name is already taken there:
+A name that is in use cannot be declared a second time. So within its scope, a name always means the same thing, and a
+declaration that was meant as an assignment is found:
 
-- by a parameter of the function, or by a variable that is visible at that point (declared earlier in the same
-  block or in an enclosing one);
-- by an item visible in the module: a global variable, a function, a type, a trait, an imported name
-  or a module alias (`io` after `use std.io`).
-
-Variables of sibling blocks may have the same name: the first is no longer visible where the second is declared.
-The error labels both declarations; for `x := e` whose type fits a variable `x` that may be assigned, it proposes
-the assignment `x = e` as a quick fix.
-
-```oof
-u32 f(u32 x) {
+```oof,error
+# use std.io
+u32 limit(u32 x) {
     u32 y = 1
-    u32 y = 2           // error: `y` is already declared in this scope
-    u32 x = 3           // error: `x` is a parameter of this function
+    u32 y = 2           // error: `y` is already declared
+    u32 x = 3           // error: `x` is a parameter
     {
-        u32 y = y + 1   // error: `y` is already declared in an enclosing block
-        u32 f = 0       // error: `f` is already the name of the function `f`
+        y := 5          // error: `y` is declared in the block around this one
+        limit := 0      // error: `limit` is the name of a function
     }
-    { z := 1 }
-    { z := 2 }          // fine: the first `z` is not visible here
-    y
+    { z := 1; io::println(f"{z}") }
+    { z := 2; io::println(f"{z}") }    // fine: the first `z` does not exist any more
+    x + y
 }
 ```
 
-The rule removes a class of mistakes in which an inner declaration was meant as an assignment:
-
-```oof
-&Point ref
-{
-    ref := max(&a, &b)  // error: `ref` is already declared in an enclosing block; fix: `ref = max(&a, &b)`
-}
-io::println(f"{ref.x}")
-```
+This holds for all kinds of variables: declarations, parameters, parameters of lambdas, and names in patterns, `for`,
+`lock` and `catch`. Names that are taken are the parameters and variables visible at that point, and all items visible
+in the module: functions, types, global variables, and imported modules such as `io`.
 
 ## Variable declarations
 
-```text
-declaration = [ modifier ] type identifier [ ( "=" | ":=" ) expression ]   // explicit type
-            | [ modifier ] identifier ":=" expression ;            // shorthand, inferred type
+```ebnf
+declaration = [ modifier ] type identifier [ ( "=" | ":=" ) expression ]
+            | [ modifier ] type identifier ":" condition "=" expression     // see "Conditions"
+            | [ modifier ] identifier ":=" expression ;
 modifier    = "mut" | "sync" ;
 ```
 
-Like every statement, a declaration ends with a `terminator` (`;` or a line break).
+| Form | Meaning |
+|---|---|
+| `x := e` | the type is that of `e`; a number without a suffix is an `i32` or `f64` |
+| `T x = e`, `T x := e` | `e` must have the type `T` or [convert](../types/conversions.md) to it |
+| `T x` | no value yet; `x` must get one before it is used |
+| `T x: c = e` | the [condition](../conditions.md) `c` must hold for the value |
 
-- `T x = e` declares a variable of type `T` and initializes it with `e`, which must have type `T` or be
-  implicitly convertible to `T` (see [Conversions](../types/conversions.md)).
-- `T x := e` is the same as `T x = e` (*since 0.0.9*): `:=` is `=` with an empty
-  [condition](../conditions.md), so a typed declaration may be written either way, for every form of type
-  (`u32 n := 4`, `?*Node head := none`, `mut (u32, u1) t := (1, true)`). With a condition only
-  `=` follows it (`u32 n: n > 0 = 4`); `T x: cond := e` is an error.
-- `x := e` declares a variable whose type is the type of `e`. Untyped literals take their default type
-  (`n := 7` declares an `i32`).
-- `T x` declares a variable without initializing it. It must be assigned before it is used
-  (see [Initialization states](../ownership/init-states.md)).
-- Without a modifier the variable is immutable: it can be initialized once (also deferred, on every path at most
-  once) and is not a mutable place. With `mut` it can be reassigned and mutated in place. With `sync` it is a
-  *shared-mutable* variable that can be accessed by several threads (see [Concurrency](../concurrency.md)).
-- The type of a variable must not be `u0` (or a type equivalent to it, such as `[T; 0]`).
+Without `mut`, a variable gets its value once and keeps it. With `mut`, it can be assigned again and changed in place.
+With `sync`, tasks that run at the same time can share it ([Shared variables](../concurrency.md#shared-variables)).
 
-```oof
-u8 x = 42
-mut u8 y := 42             // the same as `mut u8 y = 42`
-y = 67
-x = 1                      // error: x is not mutable
-p := new Point(1, 2)       // *Point (p is immutable, so its point is too)
-mut q := new Point(3, 4)   // q and its point can be modified
-u32 z
-if c { z = 1 } else { z = 2 }
+```oof,error
+struct Point(i32 x, i32 y)
+
+u8 main() {
+    u8 x = 42
+    x = 1                       // error: `x` is not `mut`
+    mut y := 42
+    y = 67
+
+    u32 z                       // gets its value below, exactly once on every path
+    if y > 50 { z = 1 } else { z = 2 }
+
+    p := new Point(1, 2)        // the owner of a point on the heap
+    p.x = z as i32              // changes the point, not the variable `p`
+    x + p.x as u8
+}
 ```
 
-Declaring a variable is a transfer from the initializer to the variable: a place used as initializer is copied or
-moved (see [Copy, move and clone](../ownership/copy-move.md)).
+`mut` is about the variable itself. What can be changed behind a pointer is decided by the type of the pointer; `new`
+gives a `*mut T` ([Owners](../types/indirection.md#owners)). More about variables without a value is under
+[Initialization states](../ownership/init-states.md).
+
+A value of a move type moves from the place it comes from into the new variable
+([Copy, move and clone](../ownership/copy-move.md)). A variable cannot have the type `u0`, `never` or `[T; 0]`.
 
 ## Unpacking
 
-A shorthand declaration with several targets destructures a struct value into new variables, one per field, or a
-[tuple](../types/tuples.md) into one variable per element (*since 0.0.9*; everything below holds for the elements
-of a tuple as for the fields of a struct, which are all visible).
+A declaration with several names takes a struct or a [tuple](../types/tuples.md) apart, one variable for each field,
+in the order of the fields:
+
+```oof
+# use std.io
+@copy
+struct Vec3(f32 x, f32 y, f32 z)
+
+# u8 main() {
+v := Vec3(1, 2, 3)
+x, y, z := v
+a, _, mut c := v                // `_` skips a field, `mut` is for `c` only
+c += 0.5
+.., last := v                   // `..` skips all the others
+io::println(f"{x} {y} {z} {a} {c} {last}")
+#     0
+# }
+```
 
 ```text
+1 2 3 1 3.5 3
+```
+
+```ebnf
 unpacking     = unpack_target "," unpack_target { "," unpack_target } ":=" expression ;
 unpack_target = [ modifier ] identifier | "_" | ".." ;
 ```
 
-- The initializer must have a struct type `S` (or a tuple type). Its value is transferred into the statement: a place of a move type
-  is moved out as a whole (it is moved-out afterwards); a place of a copy type is copied.
-- The fields are matched to the targets in declaration order. An identifier declares a new variable of the field's
-  type, initialized with the field's value; a modifier applies to that target only. `_` ignores one field. `..`
-  ignores all fields not matched by the other targets; it may appear at most once, at any position.
-- Without `..`, the number of targets must equal the number of fields of `S`.
-- Ignored fields are destroyed at the end of the statement, in declaration order. They are subject to the usual
-  rules on destruction; a field whose type cannot be destroyed implicitly here (a linear type, see
-  [Destructors](../ownership/lifecycle.md#destructors)) cannot be ignored.
-- Unpacking takes the value apart **as a whole**: the value is consumed, and its destructor — written or provided,
-  implicit or explicit — does **not** run (*since 0.0.6*; until 0.0.5 a struct with a written destructor could not
-  be unpacked). Each bound field is a value of its own with its own obligations: a linear field must be consumed, an
-  affine one is destroyed at the end of its variable's scope. The code that unpacks the value is responsible for
-  all of its fields; this is the way to take apart a value whose destructor forbids moving single fields out (see
-  [Partially moved objects](../hbc/destruction.md#partially-moved-objects)).
-- Every field of `S` must be visible where it is unpacked (`pub`, or unpacking in the module declaring `S`), since
-  unpacking skips the destructor; elsewhere the type's own functions take its values apart:
+- There must be one target for each field, unless there is a `..`. It can stand once, at any position.
+- Targets are single names. To take apart a field, unpack it in another statement.
+- All fields must be [visible](../items/visibility.md).
 
-  ```text
-  error: `Ticket` cannot be unpacked here: its field `id` is private
-  note: unpacking takes every field out of the value and skips its destructor, which only the module declaring
-        `Ticket` may do
-  ```
-- Patterns cannot be nested: each target is a single name (unpack the bound part in a further statement).
-- *Since 0.0.7 (D145).* If the initializer is a link `&S` or `&mut S` (`&p`, `&mut p`, `&*owner`, a link variable),
-  the targets are bound to **links to the fields**: `x, y := &p` gives `x: &T` and `y: &U`, `&mut` links through a
-  `&mut` link (which needs a mutable place, as for any `&mut`). Nothing is moved and no destructor is involved:
-  these are ordinary links, exactly like `&p.x`, and the [lifetime rules](../hbc/lifetime.md) apply to them (a link
-  used after the unpacked value is destroyed is an error or a check). `_` and `..` skip fields; the fields must be
-  visible, as for unpacking a value.
+**Move types.** The value is used up, and each new variable is responsible for its part. Skipped fields are destroyed.
+The destructor of the struct does *not* run. This is the way to take apart a value with a destructor, and the reason
+why only the module that can see all fields may do it. A field of a [linear
+type](../ownership/lifecycle.md#destructors) cannot be skipped, since it must be used up.
 
-  ```oof
-  mut q := Point(5, 6)
-  a, _ := &mut q          // a: &mut i32
-  *a = 9                  // q is Point(9, 6)
-  l := Line(Point(1, 2), Point(3, 4))
-  first, .. := &l         // first: &Point
-  fx, fy := first         // fx, fy: &i32
-  ```
+**Through a link.** If the value is a link, the new variables are links to the fields, and nothing moves:
 
 ```oof
-@copy
+# use std.io
 struct Point(i32 x, i32 y)
-@copy
-struct Vec3(f32 x, f32 y, f32 z)
 
-p := Point(23, 54)
-x, y := p                       // x = 23, y = 54
-a, _, c := Vec3(1, 2, 3)        // a = 1, c = 3
-.., mut last := Vec3(4, 5, 6)
-first, .., z := v               // v is moved-out afterwards if Vec3 is not a copy type
-a, b := Vec3(1, 2, 3)           // error: 2 targets for 3 fields
+# u8 main() {
+mut q := Point(5, 6)
+x, _ := &mut q                  // `x` is a `&mut i32`
+*x = 9
+io::println(f"{q.x} {q.y}")
+#     0
+# }
+```
+
+```text
+9 6
 ```

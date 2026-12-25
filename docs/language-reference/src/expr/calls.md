@@ -1,194 +1,231 @@
 # Calls and methods
 
-## Function calls
+A call runs a function with the given arguments. There are three forms, depending on what happens to the first value:
+
+```oof
+use std.io
+
+struct Counter(u32 n)
+
+impl Counter {
+    u32 .get() { this.n }                      // a method: reads the counter
+    u0 mut.add(u32 k) { this.n += k }          // a `mut` method: changes it
+    u32 finish(Self self) { self.n }           // takes the counter itself
+}
+
+u32 square(u32 x) { x * x }
+
+u8 main() {
+    io::println(f"{square(4)}")                // a function
+    mut c := Counter(0)
+    c.add(5)                                   // a method, with a link to `c`
+    io::println(f"{c.get()}")
+    total := c->finish()                       // a move call: `c` is used up
+    io::println(f"{total}")
+    0
+}
+```
 
 ```text
+16
+5
+5
+```
+
+## Function calls
+
+```ebnf
 call         = postfix call_args ;
 call_args    = "(" [ argument { "," argument } [ "," ] ] ")" ;
 argument     = [ identifier ":" ] expression ;
 ```
 
-The callee is one of:
+What stands before the parentheses is one of these:
 
-- a path naming a function, an associated function (`T::f`) or a method used as a function (`T::m`),
-- a path naming a struct type `T`: a call of one of its constructors, i.e. of its field-wise constructor or
-  of a user-defined constructor `Self init(..)` accessible at the call (see
-  [Structs](../items/structs.md#constructors)); `Self(..)` in an impl of `T` is always the field-wise constructor,
-- any expression of a function pointer type `fn R (A1, …, An)` (see [Function types](../types/functions.md)).
+- the name of a function: `square(4)`,
+- the name of a type, which calls its [constructor](../items/structs.md#constructors): `Counter(0)`,
+- a value of a [function type](../types/functions.md), such as a variable that holds a function.
 
-A generic function may be given explicit type arguments: `max[u32](3, 7)`; otherwise they are inferred (see
-[Type arguments](../types/generics.md#type-arguments)).
+The type arguments of a generic function are usually inferred. They can be given in brackets: `larger[u32](3, 7)`
+([Type arguments](../types/generics.md#type-arguments)).
 
 ### Arguments
 
-- Positional arguments come first and are matched to parameters in order. Named arguments `name: e` follow and
-  are matched to the parameter of that name. Each parameter must receive exactly one argument; there are no
-  default arguments.
-- Named arguments are not available for calls through function pointers.
-- Arguments are evaluated in the order in which they are written, after the callee.
+Arguments are given in the order of the parameters. Any of them can be given by name instead, after the ones without a
+name:
 
-```oof
-p := Point(x: 1, y: 2)
-draw(p, color: Color::Red, width: 3)
-draw(p, width: 3, color: Color::Red)    // same call; width is evaluated before color
-draw(width: 3, p)                       // error: positional argument after a named one
+```oof,error
+# use std.io
+u0 draw(u32 x, u32 color, u32 width) { io::println(f"{x} {color} {width}") }
+
+# u8 main() {
+draw(1, 2, 3)
+draw(1, width: 3, color: 2)          // the same call
+draw(width: 3, 1, 2)                 // error: arguments without a name come first
+#     0
+# }
 ```
+
+Every parameter gets exactly one argument; there are no default values. A call through a function pointer cannot use
+names. The arguments are evaluated in the order in which they are written.
 
 ### Argument transfer
 
-Each argument initializes the corresponding parameter of the callee, which is a local variable of the callee. This
-is a transfer in the sense of [Copy, move and clone](../ownership/copy-move.md):
+A parameter is a new variable of the function, and the argument is its initial value. So arguments behave like
+declarations:
 
-- **copy**: if the parameter type is a copy type, the argument value is copied; a place stays usable.
-- **move**: if the parameter type is a move type, a place used as argument is moved-out (an optional place becomes
-  `none`); the callee becomes responsible for destroying the value.
-- **link**: if the parameter type is a link `&T` / `&mut T` (or a slice link), the argument is a link value, created
-  explicitly with `&` / `&mut` or by an implicit conversion (an owner `*T` converts to a link to its target, an
-  array or growable array, or a link `&a` to one, to a slice). A whole array or growable array is passed as a mutable
-  slice only with `&mut a`; a range index `a[lo..hi]` is a slice already. The link is copied into the parameter; it protects its
-  target like any other link until the call returns (see [Lifetime protection](../hbc/lifetime.md)). Passing a link
-  does not reserve access to the target: the callee and the caller's other links access it one access at a time
-  (see [Links and views](../hbc/links-views.md)).
+- A value of a **copy type** is copied. The caller can go on using it.
+- A value of a **move type** moves into the function, which is then responsible for it. The caller cannot use it any
+  more.
+- If the parameter is a **link** or slice, the caller keeps the value. The link is made with `&` or `&mut`, or by a
+  conversion: an owner converts to a link to its object, and an array to a slice of its elements. For a slice through
+  which the function can change an array, write `&mut a`.
 
-The argument must have the parameter type or be implicitly convertible to it.
+```oof,error
+# use std.io
+usize count(&[[]char] names) { names.len }           // only looks at the names
+u0 store([[]char] names) { discard names }           // takes them
 
-A call is evaluated as follows: the callee, then the arguments from left to right, then the transfers into the
-parameters; then the body of the callee executes. The result is a value expression. Temporaries created for the
-arguments are destroyed at the end of the enclosing statement.
-
-### Unsafe functions
-
-A call to a function declared `unsafe` (including all `extern` functions), or through a pointer of type
-`unsafe fn R (…)`, must be in an unsafe context. The usual way is the prefix form:
-
-```oof
-usize len = unsafe strlen("hi" as #char)
+# u8 main() {
+[[]char] names = new ["Ada", "Alan"]
+n := count(&names)
+store(names)                                         // moves
+m := count(&names)                                   // error: `names` has moved
+#     io::println(f"{n} {m}")
+#     0
+# }
 ```
 
-See [Unsafe code and FFI](../unsafe.md).
+An argument that does not have the type of the parameter must [convert](../types/conversions.md) to it.
 
-### Unused results
+### Results
 
-A call whose result type is not `u0` cannot be used as an expression statement unless the callee is
-`@implicit_discardable`; use `discard f()` (see [Statements](index.md#statements)). Calls of functions that produce
-errors must be handled with `!`, `!!` or `catch` (see [Error handling](../errors.md)).
+The result of a call must be used, or dropped with `discard f()` ([Statements](index.md#statements)). If the function
+can fail, its error must be handled ([Error handling](../errors.md)). Functions declared `unsafe`, such as those from
+C, can only be called in [`unsafe` code](../unsafe.md): `unsafe strlen(text)`.
 
 ## Method calls
 
-```text
+```ebnf
 method_call = postfix "." identifier [ type_args ] call_args ;
 ```
 
-`e.m(args)` calls the method `m` with *receiver* `e`.
+`e.m(args)` calls the method `m` on `e`, its *receiver*. Inside the method, the receiver is available as `this`, a
+link. No `&` is needed at the call: the compiler makes a `&` link for a method declared with `.`, and a `&mut` link
+for one declared with `mut.`. For a `mut` method, `e` must be a [mutable place](index.md#mutable-places):
 
-**Lookup.** The type of `e` is dereferenced through owners and links, as often as necessary, until a type `S` is
-reached that has a method named `m` — first in its inherent `impl` blocks, then in the trait implementations for `S`
-of traits that are in scope. If no such type is reached, or `m` is found in several traits and not in an inherent
-impl, the call is an error (call it as `Trait::m(&e, ...)` to disambiguate).
+```oof,error
+struct Counter(u32 n)
 
-**Automatic linking of the receiver.** Inside the method, the receiver is available as `this`, a link:
+impl Counter {
+    u32 .get() { this.n }
+    u0 mut.add(u32 k) { this.n += k }
+}
 
-- a method declared `R .m(...)` receives `this` of type `&S`; the call creates `&e'`,
-- a method declared `R mut.m(...)` receives `this` of type `&mut S`; the call creates `&mut e'`, and `e'` must be a
-  mutable place,
-
-where `e'` is the place of type `S` reached by the dereferencing above. If `e` is a value expression, it is stored in a
-temporary first. The receiver link is created before the arguments are evaluated and exists until the call returns.
-
-```oof
-mut c := Counter(0)
-c.add(5)                   // Counter::add(&mut c, 5)
-mut h := new Counter(0)
-h.add(1)                   // Counter::add(&mut *h, 1)
-k := new Counter(0)
-k.add(1)                   // error: *k is not a mutable place
-n := Counter(3).get()      // receiver is a temporary
+u8 main() {
+    mut a := Counter(0)
+    a.add(5)                       // the same as `Counter::add(&mut a, 5)`
+    b := new Counter(0)
+    b.add(1)                       // through an owner `*mut Counter`
+    *Counter c = new Counter(3)
+    c.add(1)                       // error: `c` is a read-only owner
+    // also on a value that is stored nowhere
+    (a.get() + b.get() + Counter(3).get()) as u8
+}
 ```
 
-The automatic link is subject to the same restrictions as an explicit one: it must not point into the inline payload
-of an optional or enum variant.
+**Finding the method.** The compiler looks for `m` in the type of `e`. If `e` is an owner or a link, it goes on with
+the type of the target. In each type, the methods of its own `impl` blocks come first, then those of the
+[traits](../items/traits.md) it implements. If several traits have a method of that name, name the trait:
+`Shape::area(&e)`.
 
-Methods can also be called like associated functions, passing the receiver link explicitly:
-`Counter::add(&mut c, 5)`.
+The link lasts until the method returns. Like every link, it cannot point into an
+[optional](../types/optionals.md#restrictions); write `e?.m()` to call a method on the content.
 
 ## Move calls
 
-*Since 0.0.6.*
-
-```text
+```ebnf
 move_call = postfix "->" identifier [ type_args ] call_args ;
 ```
 
-`e->f(args)` calls the associated function `f` of the type `S` of `e` whose first parameter is `Self` (taken by
-value), passing `e` as that first argument: `e->f(a, b)` means `S::f(e, a, b)`. Like every argument, `e` is moved
-into the call, or copied if `S` is a copy type (see [Argument transfer](#argument-transfer)). Since methods never
-consume their receiver, `->` is the form to call a consuming function with receiver syntax; it makes the transfer
-visible where it happens.
+A method only borrows its receiver. A function that uses the value up is declared with a first parameter `Self self`
+and called with an arrow: `e->f(a)` is the same as `T::f(e, a)`. The arrow shows the reader that `e` cannot be used
+afterwards (unless its type is a copy type).
 
-**Lookup.** `f` is looked up among the associated functions of the inherent `impl` blocks of `S`, then of the traits
-in scope implemented for `S`; only functions whose first parameter has type `Self` qualify. The type of `e` is *not*
-dereferenced: `->` consumes the value before it. A future `p` is consumed by `p->join()` and `p->cancel()` (see
-[Futures](../concurrency.md#futures)); explicit destructors are called the same way, `x->drop()`,
-where they are visible (an `@implicit` destructor cannot be called).
+```oof,error
+struct Request([char] text)
 
-**Errors.** `e->f(..)` where `f` is a method is an error with the fix to write `e.f(..)`; `e.f(..)` where `f` is an
-associated function taking `Self` is an error with the fix to write `e->f(..)`. An associated function whose first
-parameter is not `Self` is called as `S::f(..)`.
-
-Move calls chain with other postfix operators, left to right: `b->build()->run().len`.
-
-```oof
-struct Tok(u32 n)
-impl Tok {
-    Tok next(Self self) { .. }
-    u32 .peek() { this.n }
+impl Request {
+    Self with(Self self, []char part) {
+        mut r := self
+        for c in part { r.text.push(c) }
+        r
+    }
+    usize send(Self self) { self.text.len }
 }
 
-t := Tok(1)
-n := t.peek()              // links: Tok::peek(&t)
-u := t->next()->next()     // moves: Tok::next(Tok::next(t)); t is moved-out afterwards
-w := thread::spawn { 40 }
-x := w->join()             // Future::join(w)
+u8 main() {
+    r := Request("GET ")
+    n := r->with("/index")->send()     // arrows can follow each other
+    r.text.len as u8                   // error: `r` has been used up
+    + n as u8
+}
 ```
+
+- `->` does not look through owners and links, since the value itself is needed.
+- `.` for a function that takes `Self`, and `->` for a method, are errors whose hint shows the right form.
+- A task's [future](../concurrency.md#futures) is used up in the same way: `t->join()`.
+- A [destructor](../ownership/lifecycle.md#destructors) that is not `@implicit` is called like this: `x->drop()`.
 
 ## Associated functions
 
-`T::f(args)` calls the associated function `f` declared in an `impl` block of type `T` (or of a trait implemented
-for `T`, written `Trait::f` if ambiguous; see [Method resolution](../items/traits.md#method-resolution)). Associated functions have no receiver and are otherwise called like free
-functions; those whose first parameter is `Self` can also be called with `->` (see [Move calls](#move-calls)). Constructors are called as `T(args)`; `new T(args)` constructs on the heap.
+A function in an `impl` block that has no receiver belongs to the type. It is called with the name of the type:
+`Stack::empty()`, `u32::parse("17")`. If the name exists in several traits, write the name of the trait instead (see
+[Method resolution](../items/traits.md#method-resolution)).
 
 ## Overload resolution
 
-Several functions in scope may have the same name if their parameter lists differ (see [Functions](../items/functions.md)).
-The same holds for methods of one type and for constructors. A call is resolved as follows:
-
-1. *Candidates* are all functions of that name visible at the call (for methods: found by the lookup above at the
-   first type that has a method of that name), whose parameters can be matched with the arguments (count and names).
-2. A candidate is *viable* if every argument has the parameter type or is implicitly convertible to it.
-3. For each argument, the conversion needed is ranked (better first):
-   1. none (identical types, including an untyped literal that takes its default type),
-   2. `&mut T` → `&T`, owner → link, array/growable array → slice link,
-   3. integer and floating point widening, typing of an untyped literal to a non-default type,
-   4. typing of an untyped integer literal to a floating point type (*since 0.0.16*: an integer parameter is
-      preferred for it),
-   5. `T` → `?T`, `none` → `?T`,
-   6. a conversion that allocates (an array or a string literal to a new growable array),
-   7. a call of an `@implicit` constructor (*since 0.0.14*, see [Implicit constructors](../types/conversions.md#implicit-constructors)).
-4. A viable candidate is *better* than another if none of its argument conversions is worse and at least one is
-   better. If there is exactly one viable candidate that is better than all others, it is called. Otherwise the call
-   is ambiguous or has no match, and it is a compile error.
+Several functions can have the same name if their parameters differ
+([Overloading](../items/functions.md#overloading)). The arguments decide which one is called:
 
 ```oof
-u0 put(u8 x)  { ... }
-u0 put(u32 x) { ... }
-u0 put(&Point p) { ... }
+use std.io
 
-put(7u8)         // put(u8)
-put(n)           // n: u16 → put(u32) (widening; u8 is not viable)
-put(7)           // error: ambiguous (the literal fits u8 and u32 equally well)
-print(7)         // print(i64 x) and print(f64 x): print(i64), an integer literal prefers an integer type
-put(&pt)         // put(&Point)
+u0 show(u8 _x) { io::println("u8") }
+u0 show(u32 _x) { io::println("u32") }
+u0 show(?u32 _x) { io::println("?u32") }
+u0 show([]char _x) { io::println("text") }
+
+u8 main() {
+    show(7u8)
+    show(7u16)              // converts to `u32`; it does not fit a `u8`
+    show("a")
+    show(none)
+    fn u0 (u8) f = show     // the expected function type selects one
+    f(1)
+    0
+}
 ```
 
-When an overloaded function is used as a value (a function pointer), the expected function pointer type selects the
-overload; without an expected type, it is an error.
+```text
+u8
+u32
+text
+?u32
+u8
+```
+
+1. Functions with other names or another number of parameters, and functions whose parameters do not accept the
+   arguments, are left out.
+2. For each argument, the necessary conversion is compared. From best to worst:
+   1. no conversion; also a literal that takes its default type (`7` as `i32`),
+   2. `&mut T` to `&T`, an owner to a link, an array to a slice,
+   3. a number to a larger type; an integer literal to another integer type,
+   4. an integer literal to a floating point type,
+   5. a value or `none` to an optional,
+   6. a conversion that allocates memory, such as text to a new `[char]`,
+   7. a call of an [`@implicit` constructor](../types/conversions.md#implicit-constructors).
+3. A function is called if it is better than every other one: at least one argument needs a better conversion, and
+   none a worse one. If there is no such function, the call is an error.
+
+With the functions above, `show(7)` is an error: the literal could be a `u8` or a `u32`. Write `show(7u32)`.

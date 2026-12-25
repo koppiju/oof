@@ -63,11 +63,7 @@ enum Coverage {
 const UNCONVERTED: &[&str] = &[
     "conditions.md",
     "errors.md",
-    "expr/blocks.md",
-    "expr/calls.md",
     "expr/control-flow.md",
-    "expr/format.md",
-    "expr/lambdas.md",
     "expr/match.md",
     "hbc/address-stability.md",
     "hbc/assume.md",
