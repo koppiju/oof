@@ -1,0 +1,27 @@
+//@ panic: runtime check A0002 in g failed
+// The two writes through `nn` name the same place, but the assignment to `n` between them lets `nn` lead to another
+// object, of which the `lock` block holds a view. So the first check does not cover the second.
+use std.io
+
+struct P(i64 v)
+
+u0 g(&mut P x, &mut P y, &mut P z) {
+    lock x.v as mut p {
+        mut n := y
+        nn := &mut n
+        nn.v = 4
+        n = z
+        nn.v = 5
+        p += 1
+    }
+}
+
+u0 call(fn u0 (&mut P, &mut P, &mut P) f, &mut P a, &mut P b) { f(a, b, a) }
+
+u8 main() {
+    x := new P(1)
+    y := new P(2)
+    call(g, &mut *x, &mut *y)
+    io::println(f"{x.v}")
+    0
+}

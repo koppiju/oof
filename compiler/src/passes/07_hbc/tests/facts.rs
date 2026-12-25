@@ -68,6 +68,76 @@ fn a_destructor_that_may_link_into_its_value_keeps_the_check() {
     }
 }
 
+/// The residual lifetime checks of `main` with the statements `change` between `assume unlinked(*n)` and `*n = S(none)`,
+/// where `n` points to `target`, a part of the variable `o`; the test of the assumption is one of them.
+fn checks_after(change: &str, target: &str) -> usize {
+    let o = run(&format!(
+        "struct C(i32 v)\nstruct S(?*mut C at)\nstruct B(S s, i32 k)\nstruct L(&mut S at)\n\
+         @tls mut ?&C LAST = none\n@tls mut i32 COUNT = 0\n\
+         u0 fill(&mut S s, *mut C c) {{ s.at = some(c) }}\nS full(*mut C c) {{ return S(some(c)) }}\n\
+         u8 main() {{ c := new C(7)\n LAST = some(&*c)\n mut k := 0\n mut p := S(none)\n mut o := B(S(none), 1)\n \
+         mut e := [S(none), S(none)]\n n := &mut {target}\n assume unlinked(*n)\n {change}\n *n = S(none)\n \
+         LAST = none\n 0 }}"
+    ));
+    residual(&o.verdicts("main", RtKind::LifetimeCheck))
+}
+
+/// Every way to change what `unlinked(*n)` is about ends the fact, also those that name neither `n` nor `*n`.
+#[test]
+fn every_write_that_reaches_the_target_ends_unlinked() {
+    let unchanged = checks_after("", "o.s");
+    for change in [
+        "o.s.at = some(c)",
+        "o.s = S(some(c))",
+        "o = B(S(some(c)), 2)",
+        "o.s = full(c)",
+        "m := &mut o.s\n m.at = some(c)",
+        "m := &mut o\n m.s = S(some(c))",
+        "l := L(&mut o.s)\n l.at.at = some(c)",
+        "fill(&mut o.s, c)",
+        "discard replace(&mut o.s.at, some(c))",
+        "p.at = some(c)\n swap(&mut o.s, &mut p)",
+    ] {
+        assert!(checks_after(change, "o.s") > unchanged, "{change}");
+    }
+    assert!(checks_after("e[0].at = some(c)", "e[0]") > checks_after("", "e[0]"), "an element of an array");
+    for harmless in ["p.at = some(c)", "k = 1", "discard o.k"] {
+        assert_eq!(checks_after(harmless, "o.s"), unchanged, "{harmless}");
+    }
+}
+
+/// `unlinked` includes the storage of the variable: a value moved into a variable that is linked itself is linked.
+#[test]
+fn a_linked_variable_does_not_take_over_unlinked() {
+    let checks = |link: &str| {
+        let o = run(&format!(
+            "struct B(i32 v)\nstruct H(?&B at)\n\
+             u0 f(&mut H h) {{ mut a := B(1)\n mut z := B(1)\n h.at = some(&{link})\n b := B(2)\n assume unlinked(b)\n \
+             a = b }}\nu8 main() {{ mut h := H(none)\n f(&mut h)\n h.at = none\n 0 }}"
+        ));
+        o.verdicts("f", RtKind::LifetimeCheck)
+    };
+    assert!(residual(&checks("a")) >= 1, "`h.at` points to `a` at the end of the scope: {:?}", checks("a"));
+}
+
+/// A variable that holds the result of a test may change through a link, also in a callee; the facts that hold under
+/// its value end then.
+#[test]
+fn a_test_result_changed_through_a_link_proves_nothing() {
+    let waits = |change: &str| {
+        let o = run(&format!(
+            "sync i64 total = 0\nu0 set(&mut u1 b) {{ *b = true }}\n\
+             u0 add_one() {{ mut u1 free = false\n p := &mut free\n free = unlocked\n {change}\n \
+             if free {{ lock total as mut t {{ t += 1 }} }} }}\nu0 apply(fn u0 () f) {{ f() }}\n\
+             u8 main() {{ sync i64 other = 0\n lock other as mut o {{ apply(add_one) }}\n 0 }}"
+        ));
+        o.verdicts("add_one", RtKind::DeadlockCheck).last().cloned()
+    };
+    for change in ["*p = true", "set(p)", "set(&mut free)"] {
+        assert!(matches!(waits(change), Some(Verdict::Residual(_))), "{change}: {:?}", waits(change));
+    }
+}
+
 #[test]
 fn a_call_ends_the_fact() {
     let src = peers("assume unlinked(b)\n link(&mut *a, &*b)\n a.peer = none");

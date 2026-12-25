@@ -1,0 +1,23 @@
+//@ panic: runtime check L0001 in f failed
+//@ warning: this `assume` always holds: `unlinked(b)`
+// Nothing links into `b`, but `h.at` points to the variable `a` that takes its value. So `a` is linked at the end of the
+// scope, and its destruction keeps its check: `h` would keep a link to a variable that is gone.
+use std.io
+
+struct B(i64 v)
+struct H(?&B at)
+
+u0 f(&mut H h) {
+    mut a := B(1)
+    h.at = some(&a)
+    b := B(2)
+    assume unlinked(b)
+    a = b
+}
+
+u8 main() {
+    h := new H(none)
+    f(&mut *h)
+    if some(b) = h.at { io::println(f"{b.v}") }
+    0
+}

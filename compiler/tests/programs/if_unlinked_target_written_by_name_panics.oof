@@ -1,0 +1,22 @@
+//@ panic: runtime check L0005 in main failed
+// The same as `assume_unlinked_target_written_by_name_panics` with a test: in the branch, the whole variable that `n`
+// points to is replaced by a value that owns a linked object.
+use std.io
+
+struct C(i64 v)
+struct S(?*mut C at)
+@tls mut ?&C LAST = none
+
+u8 main() {
+    c := new C(7)
+    LAST = some(&*c)
+    mut o := S(none)
+    n := &mut o
+    if unlinked(*n) {
+        o = S(some(c))
+        *n = S(none)
+    }
+    if some(seen) = LAST { io::println(f"{seen.v}") }
+    LAST = none
+    0
+}

@@ -59,6 +59,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A constant expression without a value is reported once, at the operation that fails, also if it stands in a global
   that a length or a discriminant reads: the error shows the reads that lead there, says which operand gives the
   operation its type, and the hint is an expression that works, e.g. `S as usize * 100`.
+- Fixed two more memory-safety holes of `unlinked`. After `n := &mut o` and `assume unlinked(*n)`, an assignment to `o`
+  itself (`o.at = some(c)` with a linked `c`) did not end what the `assume` states, so `*n = ..` destroyed the linked
+  object without a check. And a variable that a link points to took over `unlinked(b)` with the value of `b` (`a = b`),
+  so the link outlived the variable.
 - Fixed a memory-safety hole of `unlinked`: after `assume unlinked(x)` (or in the branch of `if unlinked(x)`) the
   compiler removed the check of destroying or overwriting `x` although a destructor that runs before this check may
   store a link into what `x` owns, or move a linked object into it; the link then read freed memory. The check stays

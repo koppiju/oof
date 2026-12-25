@@ -51,15 +51,26 @@
 //!
 //! **Invalidation** (D86: a fact holds until the first action that *might* invalidate it):
 //!
-//! | fact | killed by |
+//! | event | ends |
 //! |---|---|
-//! | `Unlinked(P)` | a link creation or `l` retain (anywhere), a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local, a write through a dereference, a lock acquisition or release |
-//! | `Unlocked` | a lock acquisition on shared-mutable storage |
-//! | `Unviewed(P)` | a view registration, a lock acquisition or release, a call other than printing or a length, a destruction that may run a destructor, an assignment to, move out of or the end of `P`'s local; for `P` reached through a link also a write through a dereference or to a local that a link may point into (it may redirect the link) |
-//! | `IsNone(P)` | an assignment to, move out of or the end of `P`'s local (or of an index local of `P`), a write through a dereference (it may reach `P`), a write to a local that a link may point into (for `P` found through a link), a call other than printing or a length, a destruction that may run a destructor, a lock acquisition or release; except (D188 E) writes the place cannot see and code that cannot reach it, and writes and calls that cannot change it by type (below) |
-//! | `Fresh(x)` | a link creation naming a place of `x`, a copy of `x`, a whole assignment to, move out of or the end of `x`, a lock acquisition or release |
-//! | `Points(l, P)`, `Const(c, v)` | the same as `IsNone`, for `l` / `c` and the locals `P` depends on |
-//! | `Same(a, b)` | an assignment to, move out of or the end of `a` or `b`, a write elsewhere if a link may point into the frame storage of `a` or `b`, a call other than printing or a length, a destruction that may run a destructor |
+//! | a link creation or `l` retain (anywhere) | `Unlinked`; a link through the place of `x` also `Fresh(x)` |
+//! | a view registration | `Unviewed` |
+//! | a lock acquisition | every fact |
+//! | a lock release | all but `Unlocked` |
+//! | a write by name to a local (an assignment to it or a part of it, a move out of it, its destruction, the start or end of its storage) | the facts that name the local or are conditional on it; if a link may point into the local, also `Unlinked`, `Unviewed`, `IsNone` and `Points` of a place found through a link. A write to a part of `x` or of its object leaves `Fresh(x)` |
+//! | a write behind a pointer or into a global | `Unlinked`, `IsNone`, `Points`, `Const`, `Unviewed` of a place behind a pointer; `Same(a, b)` and the facts conditional on `c`, if a link may point into `a`, `b` or `c` |
+//! | a call other than printing or a length, a destruction that may run a destructor | all but `Unlocked`, unconditional `Fresh` and some `IsNone` (below); `Unlocked` conditional on `c`, if a link may point into `c` |
+//! | a statement that may break an object invariant, a call | `Clean` (a call that is a sync point establishes it again) |
+//!
+//! `IsNone(P)` survives the writes and calls that cannot change `P` (below), and the end of a link parameter that
+//! holds the link of its argument for the whole body ends no `none` fact about its target ([`released`]).
+//! The functions behind the table ([`Facts::write`], [`Facts::outside_code`], [`about_links`], [`about_views`],
+//! [`needs_lock`], [`released`]) name every kind of fact, so that a new kind has to be decided for each event.
+//!
+//! *Linked locals.* Two facts stay behind at a local whose frame storage a link may point into
+//! ([`Aliasing::slot_linked`]). A value moved into it is not `Unlinked` there: the fact includes the frame storage,
+//! which that link points into. And its `Fresh` says nothing about the object: through that link the body may replace
+//! the object or link into it without naming the local, so nothing uses the fact, and a move does not carry it on.
 //!
 //! *Soundness.* Counts only grow by `l` retains, which follow every counted link creation in the body; a callee or
 //! destructor could create links through links it is given or holds, so calls and destructors kill the fact; other
@@ -358,11 +369,6 @@ fn kill(s: &mut State, kill: impl Fn(&Fact) -> bool) {
     s.retain(|(_, f)| !kill(f));
 }
 
-/// Removes the facts about places that depend on the local `l` and the facts conditional on it (`l` changes).
-fn written(s: &mut State, l: Local) {
-    s.retain(|(c, f)| c.is_none_or(|(x, _)| x != l) && !f.uses_local(l));
-}
-
 /// The effect of releasing the fixed link parameter `l` ([`fixed_links`]) or of the end of its storage: the variable
 /// still holds its link, so what is known about the values in the storage it points to stays; the other facts
 /// about places found through it end as at a write.
@@ -371,20 +377,40 @@ fn released(s: &mut State, l: Local) {
         let about_target = match f {
             Fact::IsNone(_) => true,
             Fact::Points(holder, _) => *holder != l,
-            _ => false,
+            Fact::Unlinked(_) | Fact::Unlocked | Fact::Unviewed(_) | Fact::Const(..) | Fact::Fresh(_) | Fact::Same(..)
+            | Fact::Clean => false,
         };
         c.is_none_or(|(x, _)| x != l) && (!f.uses_local(l) || about_target)
     });
 }
 
-fn is_unlinked(f: &Fact) -> bool {
-    matches!(f, Fact::Unlinked(_))
+/// Whether any new link may end the fact.
+fn about_links(f: &Fact) -> bool {
+    match f {
+        Fact::Unlinked(_) => true,
+        // (`Fresh` ends at links through the local it is about, see `Facts::statement`)
+        Fact::Unlocked | Fact::Unviewed(_) | Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) | Fact::Fresh(_)
+        | Fact::Same(..) | Fact::Clean => false,
+    }
 }
 
-/// The facts an unknown callee or destructor may invalidate: all but `Unlocked` (a callee releases the locks it
-/// acquires).
-fn not_unlocked(f: &Fact) -> bool {
-    *f != Fact::Unlocked
+/// Whether a new view may end the fact.
+fn about_views(f: &Fact) -> bool {
+    match f {
+        Fact::Unviewed(_) => true,
+        Fact::Unlinked(_) | Fact::Unlocked | Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) | Fact::Fresh(_)
+        | Fact::Same(..) | Fact::Clean => false,
+    }
+}
+
+/// Whether the release of a lock may end the fact: without the lock, another thread may change, link to or view the
+/// storage it is about.
+fn needs_lock(f: &Fact) -> bool {
+    match f {
+        Fact::Unlocked => false,
+        Fact::Unlinked(_) | Fact::Unviewed(_) | Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) | Fact::Fresh(_)
+        | Fact::Same(..) | Fact::Clean => true,
+    }
 }
 
 /// The locals whose owner targets are fresh in `s` (unconditionally).
@@ -425,16 +451,6 @@ impl Facts<'_> {
     /// Whether the fact `Unviewed(q)` covers an access to `p`: the same place, or places in the same frame root.
     fn same_root(&self, q: &Place, p: &Place) -> bool {
         q == p || (q.local == p.local && p.global.is_none() && !self.through_pointer(q) && !self.through_pointer(p))
-    }
-
-    /// Whether a write through a link may change what the fact says: the value of a place (also of a local a link
-    /// points into), or the root a place reached through a pointer lies in (the pointer may be overwritten).
-    fn about_values(&self, f: &Fact) -> bool {
-        match f {
-            Fact::IsNone(_) | Fact::Points(..) | Fact::Const(..) | Fact::Same(..) => true,
-            Fact::Unviewed(p) => self.through_pointer(p),
-            Fact::Unlinked(_) | Fact::Unlocked | Fact::Fresh(_) | Fact::Clean => false,
-        }
     }
 
     /// Whether a write to (or a move out of) `dest` may reach places of other locals: it goes through a pointer or
@@ -514,16 +530,15 @@ impl Facts<'_> {
         match st {
             StatementKind::Assign(dest, rv) => {
                 // the facts about a value moved into a whole local hold for the local (see `moved_facts`)
-                let moved = moved_facts(s, dest, rv);
+                let moved = self.moved_facts(s, dest, rv);
                 let mut created = created_facts(s, dest, rv);
                 if s.contains(&(None, Fact::Clean)) {
                     created.extend(self.invariant_facts(dest, rv, &created));
                 }
                 let constructed = constructed_facts(s, dest, rv);
                 let linked = link_creation(rv);
-                let through_links = self.writes_memory(dest);
-                if linked.is_some() || through_links {
-                    kill(s, is_unlinked);
+                if linked.is_some() {
+                    kill(s, about_links);
                 }
                 if let Some(p) = linked.filter(|p| p.global.is_none()) {
                     kill(s, |f| *f == Fact::Fresh(p.local));
@@ -531,7 +546,7 @@ impl Facts<'_> {
                 for o in rv.operands() {
                     self.read(s, o);
                 }
-                self.write(s, dest, through_links);
+                self.write(s, dest, self.writes_memory(dest));
                 s.extend(moved);
                 s.extend(created);
                 s.extend(constructed);
@@ -548,12 +563,12 @@ impl Facts<'_> {
                 self.disturbed(s, st);
             }
             StatementKind::StorageDead(l) if self.fixed.contains(l) => released(s, *l),
-            StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => written(s, *l),
+            StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => self.write(s, &Place::local(*l), false),
             StatementKind::Drop(p) => self.destruction(s, std::slice::from_ref(p), st),
             StatementKind::DestroyGroup { places, .. } => self.destruction(s, places, st),
-            StatementKind::Rt(op) => rt_op(s, op),
+            StatementKind::Rt(op) => self.rt_op(s, op),
             // without the lock, another thread may link to or view the storage, and an access to it fails
-            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => kill(s, not_unlocked),
+            StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => kill(s, needs_lock),
             StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
         }
     }
@@ -638,50 +653,49 @@ impl Facts<'_> {
         }
     }
 
-    /// The effect of writing the place `dest` (an assignment, a move out of it, its destruction) on the facts:
-    /// those about its local or depending on it end, except the `none` facts of places the write cannot change
-    /// ([`Aliasing::independent`], [`Facts::kept_by_write`]) and, for a part of the local, the freshness of its
-    /// target. `through_links`: the write may reach places of other locals (it goes through a dereference, or into a
-    /// global), so the facts about values end too, with the same exception. A write to a local that a link may point
-    /// into changes what is found through that link without naming it: it ends the facts about values found through
-    /// links ([`Facts::behind_link`]).
+    /// The effect of writing the place `dest` (an assignment, a move out of it, its destruction, the start or end of
+    /// its storage) on the facts. Three ways lead from the write to a fact:
+    ///
+    /// - the fact names the local of `dest`;
+    /// - `through_links`: the write may reach places of other locals (it goes through a pointer, or into a global);
+    /// - a link may point into the local of `dest`: the write changes what is found through that link without naming
+    ///   it ([`Aliasing::behind_link`]).
+    ///
+    /// The `none` facts of places the write cannot change stay ([`Aliasing::independent`], [`Facts::kept_by_write`]),
+    /// and so does, for a part of the local, the freshness of its target.
     fn write(&self, s: &mut State, dest: &Place, through_links: bool) {
         let fresh = fresh_locals(s);
         let partial = dest.whole_local().is_none();
-        let linked_local = dest.global.is_none() && self.aliasing.slot_linked(dest.local);
+        let slot_linked = |l: Local| self.aliasing.slot_linked(l);
+        let linked_local = dest.global.is_none() && slot_linked(dest.local);
         let written = self.writes.map(|_| writes::written(self.rel, self.body, &self.aliasing, dest));
-        // whether the write may change the variable a fact is conditional on
-        let changes = |x: Local| {
-            (dest.global.is_none() && x == dest.local) || (through_links && self.aliasing.slot_linked(x))
-        };
+        // whether the write may change the variable `l`
+        let changes = |l: Local| (dest.global.is_none() && l == dest.local) || (through_links && slot_linked(l));
         s.retain(|(c, f)| {
-            let conditional = c.is_some_and(|(x, _)| changes(x));
-            let in_local = dest.global.is_none() && f.uses_local(dest.local);
-            let elsewhere = self.about_values(f) && (through_links || (linked_local && self.behind_link(f)));
-            if !in_local && !elsewhere && !conditional {
-                return true;
+            if c.is_some_and(|(x, _)| changes(x)) {
+                return false;
             }
+            let in_local = dest.global.is_none() && f.uses_local(dest.local);
+            // whether the write may change the value at `p` or a pointer on the way to it
+            let reaches = |p: &Place| in_local || through_links || (linked_local && self.aliasing.behind_link(p));
             match f {
-                Fact::IsNone(q) if !conditional => {
-                    (partial && self.aliasing.independent(&fresh, dest, q))
+                Fact::Unlocked => true,
+                Fact::Unlinked(p) | Fact::Points(_, p) => !reaches(p),
+                // (the frame root of a local stays the same storage, whatever is written into it)
+                Fact::Unviewed(p) => !in_local && (!self.through_pointer(p) || !reaches(p)),
+                Fact::IsNone(q) => {
+                    !reaches(q)
+                        || (partial && self.aliasing.independent(&fresh, dest, q))
                         || self.kept_by_write(written.as_ref(), dest, q, in_local)
                 }
-                Fact::Fresh(_) => partial && !conditional,
-                // a write elsewhere changes a local only through a link into its frame storage
-                Fact::Same(a, b) => {
-                    !in_local && !conditional && !self.aliasing.slot_linked(*a) && !self.aliasing.slot_linked(*b)
-                }
-                _ => false,
+                Fact::Const(..) => !in_local && !through_links,
+                Fact::Same(a, b) => !changes(*a) && !changes(*b),
+                // (of a local that a link may point into, nothing uses it: `Aliasing::protected`, `moved_facts`)
+                Fact::Fresh(_) => !in_local || partial,
+                // (ended by `Facts::disturbed`)
+                Fact::Clean => true,
             }
         });
-    }
-
-    /// Whether the fact is about a place found through a link ([`Aliasing::behind_link`]).
-    fn behind_link(&self, f: &Fact) -> bool {
-        match f {
-            Fact::IsNone(p) | Fact::Unviewed(p) | Fact::Points(_, p) => self.aliasing.behind_link(p),
-            Fact::Unlinked(_) | Fact::Unlocked | Fact::Const(..) | Fact::Same(..) | Fact::Fresh(_) | Fact::Clean => false,
-        }
     }
 
     /// Whether the write to `dest`, which changes `written`, leaves the value at `q` what it is, by type
@@ -719,10 +733,13 @@ impl Facts<'_> {
         let unwritten =
             |q: &Place| writes.is_some_and(|w| self.aliasing.kept(q, w.linked.iter(), w.owned.iter()));
         s.retain(|(c, f)| match f {
-            Fact::Unlocked => true,
+            // (it releases the locks it acquires, but it may change a condition through a link)
+            Fact::Unlocked => c.is_none_or(|(x, _)| !self.aliasing.slot_linked(x)),
             Fact::Fresh(_) => c.is_none(),
             Fact::IsNone(q) => c.is_none() && (self.aliasing.protected(&fresh, q) || unwritten(q)),
-            _ => false,
+            Fact::Unlinked(_) | Fact::Unviewed(_) | Fact::Points(..) | Fact::Const(..) | Fact::Same(..) | Fact::Clean => {
+                false
+            }
         });
     }
 
@@ -873,6 +890,49 @@ impl Facts<'_> {
         places.iter().all(|p| stays_none(p) || stays_unlinked(p))
     }
 
+    /// The effect of a runtime operation: retains, view registrations and lock acquisitions kill facts; a check that
+    /// does not fail establishes its fact, a test establishes it under the condition of its result.
+    fn rt_op(&self, s: &mut State, op: &RtOp) {
+        match &op.kind {
+            RtOpKind::Retain { .. } | RtOpKind::Replace { .. } => kill(s, about_links),
+            RtOpKind::EnterView { .. } => kill(s, about_views),
+            RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => s.clear(),
+            _ => {}
+        }
+        if let Some(result) = &op.test {
+            self.write(s, result, self.writes_memory(result));
+        }
+        let Some(fact) = fact_of(op) else { return };
+        match &op.test {
+            Some(result) => s.extend(result.whole_local().map(|r| (Some((r, true)), fact))),
+            None => s.extend([(None, fact)]),
+        }
+    }
+
+    /// The facts `Unlinked(dest)` (for a whole local `dest`), `IsNone` and `Fresh` that the move `dest = move p` carries
+    /// over from the same facts of `p` and its parts (unconditional or under a condition): the moved value owns the same
+    /// objects, which nothing links into, and if no link may point into the storage of `dest`, nothing links into that
+    /// either; a moved `none` is `none` wherever it is stored. This keeps the fact of `assume unlinked(x)` for an
+    /// overwrite `x = ..`, which moves the old value into a temporary that is destroyed, and the fact that the old value
+    /// of an overwritten optional is `none`.
+    fn moved_facts(&self, s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Cond>, Fact)> {
+        let Rvalue::Use(Operand::Move(p)) = rv else { return Vec::new() };
+        if dest.global.is_some() {
+            return Vec::new();
+        }
+        let whole = dest.whole_local();
+        let unlinked_slot = whole.is_some_and(|d| !self.aliasing.slot_linked(d));
+        let carried = s.iter().filter_map(|(c, f)| match f {
+            Fact::Unlinked(q) if q == p && unlinked_slot => Some((*c, Fact::Unlinked(dest.clone()))),
+            Fact::Fresh(l) if p.whole_local() == Some(*l) && !self.aliasing.slot_linked(*l) => {
+                whole.map(|d| (*c, Fact::Fresh(d)))
+            }
+            _ => None,
+        });
+        let carried: Vec<_> = carried.chain(rebased(s, p, dest)).collect();
+        carried.into_iter().filter(|(c, _)| c.is_none_or(|(l, _)| !dest.uses_local(l))).collect()
+    }
+
     /// The facts leaving block `b` along its edges.
     fn edges(&self, b: usize, s: &State) -> Edges<State> {
         let mut s = s.clone();
@@ -903,27 +963,6 @@ impl Facts<'_> {
 /// analyses do not see.
 pub(crate) fn is_transparent(callee: &Callee) -> bool {
     callee.keeps_facts() || matches!(callee, Callee::Intrinsic { kind: Intrinsic::Cancelled, .. })
-}
-
-/// The facts `Unlinked(dest)` (for a whole local `dest`), `IsNone` and `Fresh` that the move `dest = move p` carries
-/// over from the same facts of `p` and its parts (unconditional or under a condition): the moved value owns the same
-/// objects, which nothing links into, and the storage of `dest` is new (a link to it would be created afterwards,
-/// which kills the fact); a moved `none` is `none` wherever it is stored. This keeps the fact of `assume
-/// unlinked(x)` for an overwrite `x = ..`, which moves the old value into a temporary that is destroyed, and the fact
-/// that the old value of an overwritten optional is `none`.
-fn moved_facts(s: &State, dest: &Place, rv: &Rvalue) -> Vec<(Option<Cond>, Fact)> {
-    let Rvalue::Use(Operand::Move(p)) = rv else { return Vec::new() };
-    if dest.global.is_some() {
-        return Vec::new();
-    }
-    let whole = dest.whole_local();
-    let carried = s.iter().filter_map(|(c, f)| match f {
-        Fact::Unlinked(q) if q == p && whole.is_some() => Some((*c, Fact::Unlinked(dest.clone()))),
-        Fact::Fresh(l) if p.whole_local() == Some(*l) => whole.map(|d| (*c, Fact::Fresh(d))),
-        _ => None,
-    });
-    let carried: Vec<_> = carried.chain(rebased(s, p, dest)).collect();
-    carried.into_iter().filter(|(c, _)| c.is_none_or(|(l, _)| !dest.uses_local(l))).collect()
 }
 
 /// The facts a constructor establishes (D188 E): the fields of a struct value built from `none` (or from values
@@ -1051,30 +1090,6 @@ fn none_places(s: &State, p: &Place) -> Vec<Place> {
     }
     out
 }
-
-/// The effect of a runtime operation: retains, view registrations and lock acquisitions kill facts; a check that
-/// does not fail establishes its fact, a test establishes it under the condition of its result.
-fn rt_op(s: &mut State, op: &RtOp) {
-    match &op.kind {
-        RtOpKind::Retain { .. } | RtOpKind::Replace { .. } => kill(s, is_unlinked),
-        RtOpKind::EnterView { .. } => kill(s, |f| matches!(f, Fact::Unviewed(_))),
-        RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => s.clear(),
-        _ => {}
-    }
-    let Some(fact) = fact_of(op) else { return };
-    match op.test.as_ref() {
-        Some(result) => {
-            if let Some(r) = result.whole_local() {
-                written(s, r);
-                s.insert((Some((r, true)), fact));
-            }
-        }
-        None => {
-            s.insert((None, fact));
-        }
-    }
-}
-
 
 #[cfg(test)]
 mod tests {

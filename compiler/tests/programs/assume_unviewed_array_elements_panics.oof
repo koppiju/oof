@@ -1,0 +1,19 @@
+//@ panic: runtime check A0008 in main failed
+//@ warning: this `assume` always holds: `unviewed(xs)`
+// `unviewed(xs)` is about the variable `xs`. Its elements are stored elsewhere, and a `lock` block holds a view of one of
+// them, so the write to that element keeps its check.
+use std.io
+
+struct P(i64 v)
+
+u8 main() {
+    mut [P] xs = [P(1), P(2)]
+    l := &mut xs[0]
+    lock l.v as mut p {
+        assume unviewed(xs)
+        xs[0].v = 5
+        p += 1
+    }
+    io::println(f"{xs[0].v}")
+    0
+}

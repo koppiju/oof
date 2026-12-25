@@ -1,0 +1,21 @@
+//@ panic: runtime check L0004 in main failed
+// `unlinked(*n)` holds when `n` points to the empty `o`. The next statement changes the target of `n` without naming the
+// link: it moves a linked object into `o`. The overwrite through `n` destroys that object, so it keeps its check.
+use std.io
+
+struct C(i64 v)
+struct S(?*mut C at)
+@tls mut ?&C LAST = none
+
+u8 main() {
+    c := new C(7)
+    LAST = some(&*c)
+    mut o := S(none)
+    n := &mut o
+    assume unlinked(*n)
+    o.at = some(c)
+    *n = S(none)
+    if some(seen) = LAST { io::println(f"{seen.v}") }
+    LAST = none
+    0
+}

@@ -188,8 +188,9 @@ After an `assume` or an `if` with a memory predicate, the check behind it is pro
 change the answer:
 
 - **`unlinked(x)`** proves the checks of destroying, overwriting and moving `x`. It ends when a link is made, a function
-  is called, something is assigned through a link, or `x` is moved or assigned again. `unlinked(x.f)` covers only the
-  field `x.f`, not `x` itself.
+  is called, something is assigned through a link, or `x` is moved or assigned again. For the target of a link,
+  `unlinked(*n)`, it also ends when something is assigned to the variable that `n` points to. `unlinked(x.f)` covers
+  only the field `x.f`, not `x` itself.
   A destruction runs its destructors first and then looks for links. So `unlinked(x)` does not prove the check if a
   destructor of `x` or of a value that `x` owns may leave a link into what `x` owns, or move something into it: the
   check stays, because the `assume` ran too early to see that link.
