@@ -1,0 +1,16 @@
+//@ warning: this code is never executed
+// Code after a `return` is checked but never runs, also if it binds a part of a value behind a link in place.
+struct Item(i64 value)
+enum Shape(Full(Item), Empty)
+
+i64 count(&Shape shape) {
+    return 1
+    match shape {
+        Shape::Full(item) => { item.value }
+        Shape::Empty => { 0 }
+    }
+}
+
+u8 main() {
+    if count(&Shape::Empty) == 1 { 0 } else { 1 }
+}

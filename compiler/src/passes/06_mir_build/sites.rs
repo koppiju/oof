@@ -111,10 +111,9 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
             beside.iter_mut().for_each(|id| id.ordinal = map[&id.ordinal]);
         }
     }
-    // the registrations of the lenders' views (none is removed: each is the registration of the binding's arm or block)
-    for id in body.lenders.values_mut() {
-        id.ordinal = map[&id.ordinal];
-    }
+    // the registrations of the lenders' views (each is that of the binding's arm or block: it is gone only if they
+    // are unreachable, and the binding with them)
+    body.lenders.retain(|_, id| renumbered(id));
     // the checks of the measures' evaluations (a check of unreachable code is gone, and no longer keeps them)
     for m in &mut body.measures {
         m.checks.retain_mut(|id| map.get(&id.ordinal).map(|o| id.ordinal = *o).is_some());

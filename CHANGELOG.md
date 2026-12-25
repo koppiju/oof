@@ -16,6 +16,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   and an index or an argument inside of a `lock` target or a link could read a `sync` variable. All of this is an error
   now, which shows the block to write: `lock s as mut v { .. }`. The compiler also checks its own code for it: every
   use of `sync` storage has to lie between taking and releasing the lock.
+- Fixed a crash of the compiler: code after a `return` that matches a value behind a link and binds a part of it stopped
+  it with "no entry found for key".
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links
   `parent` and `window` to the panel that owns it. The compiler could take the paths on which such an item exists for
   impossible, and the lifetime check of its destruction was removed although a link to it was left.
