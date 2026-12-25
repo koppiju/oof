@@ -20,6 +20,7 @@ mod mirrors;
 mod object_invariants;
 mod ownership;
 mod pins;
+mod preconditions;
 mod ranges;
 mod regions;
 mod sealed;

@@ -23,7 +23,7 @@ use self::attribution::{Call, CallGraph};
 use self::held_views::Registrations;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
-    CheckRef, Classified, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LibrarySite, LockBlock, Reason,
+    CheckRef, Classified, EntryFix, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LibrarySite, LockBlock, Reason,
     ReasonKind, Report, ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSummary, SiteRole,
     SubsumedCheck, Verdict, needed_by,
 };
@@ -31,7 +31,7 @@ use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{Body, ErrorRelease, InstrId, RtKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::pretty::instr_id;
 use crate::passes::resolver::Program;
@@ -204,7 +204,7 @@ fn table_entry(
         rt: Some(kind),
         site: (module, e.info.origin.span),
         related: [e.info.related.clone(), views.labels].concat(),
-        fixes: insertions(&reasons),
+        fixes: insertions(&reasons).into_iter().map(|i| entry_fix(program, module, i)).collect(),
         inside: None,
         called_at: Vec::new(),
         links_from,
@@ -453,12 +453,18 @@ pub(super) fn group_note(g: &groups::Group) -> Diag {
     let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
     let d = e.explanation.iter().fold(d, |d, n| d.note(n.clone()));
     let d = e.hints.iter().fold(d, |d, h| d.note(wording::how_to_remove(h)));
-    e.fixes.iter().fold(d, |d, f| d.fix(quick_fix(f)))
+    e.fixes.iter().fold(d, |d, f| d.fix(Fix::replace(f.title.clone(), Span::new(f.at, f.at), f.insert.clone())))
 }
 
 /// The insertions of the remedies among `reasons` (quick fixes).
 fn insertions(reasons: &[Reason]) -> Vec<Insertion> {
     reasons.iter().filter_map(|r| r.remedy.as_ref()?.insertion.clone()).collect()
+}
+
+/// The quick fix of an entry for an insertion into `module`, with its location.
+fn entry_fix(program: &Program, module: ModuleId, i: Insertion) -> EntryFix {
+    let (file, line, col) = short_location(program, module, i.at);
+    EntryFix { title: i.title, location: format!("{file}:{line}:{col}"), at: i.at, insert: i.text }
 }
 
 /// The quick fix of an insertion.

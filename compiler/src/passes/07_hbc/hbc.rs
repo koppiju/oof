@@ -96,6 +96,7 @@ pub(crate) mod ownership;
 pub(crate) mod pins;
 pub(crate) mod futures;
 pub(crate) mod resizes;
+pub(crate) mod preconditions;
 pub(crate) mod ranges;
 pub(crate) mod returned_links;
 pub mod stack;

@@ -212,6 +212,32 @@ fn warnings_are_published_with_their_locations_and_fixes() {
     client.shutdown();
 }
 
+/// D242: a bounds check that a precondition on a parameter would prove offers that precondition as a quick fix,
+/// which inserts it after the parameter; with it, the check is gone.
+#[test]
+fn missing_preconditions_are_quick_fixes() {
+    let main = uri(&workspace("precondition_fix").join("main.oof"));
+    let mut client = Client::start();
+    let text = "struct Player([char] name, u32 score)\n&Player best([]Player players) {\n    mut usize top = 0\n    \
+                for i in 1..players.len {\n        if players[i].score > players[top].score { top = i }\n    }\n    \
+                &players[top]\n}\nu8 main() {\n    mut players := new [Player]\n    players.push(Player(\"ada\", 12))\n    \
+                p := best(players)\n    io::println(f\"{p.name}\")\n    0\n}\nuse std.io\n";
+    client.open(&main, text);
+    let diagnostics = client.diagnostics(&main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    let at = position(text, "players[top]", 1);
+    let params = json!({ "textDocument": { "uri": main }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(actions[0]["title"], json!("Add the precondition `players.len > 0`"), "{actions:#}");
+    let edit = &actions[0]["edit"]["changes"][&main][0];
+    assert_eq!(edit["newText"], json!(": players.len > 0"));
+    assert_eq!(edit["range"]["start"], json!({ "line": 1, "character": 29 }));
+    let fixed = text.replace("[]Player players)", "[]Player players: players.len > 0)");
+    client.change(&main, 2, &fixed);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    client.shutdown();
+}
+
 #[test]
 fn remaining_runtime_checks_are_reported() {
     let main = uri(&workspace("runtime_check").join("main.oof"));

@@ -1,23 +1,22 @@
-//! What a residual bounds check lacks, as a change to the program (D87). The classes are those of the census of the
-//! residual bounds checks: an index that is a parameter (a precondition proves it), an index below a bound that is
-//! not tied to the length (iterate over the length, or test the bound), the same index expression computed twice
-//! (bind it once), and an index read from data (test it, or use `get`). A remedy is given only where the facts at
-//! the check show the cause; otherwise the report gives the generic advice of the kind.
+//! What a residual bounds check lacks, as a change to the program (D87), where no precondition proves it
+//! ([`super::preconditions`]). The classes are those of the census of the residual bounds checks: an index below a
+//! bound that is not tied to the length (iterate over the length, or test the bound), the same index expression
+//! computed twice (bind it once), and an index read from data (test it, or use `get`). Advice is given only where the
+//! facts at the check show the cause, with why the check is not proven in that case; otherwise the report gives the
+//! generic advice of the kind.
 
 use std::collections::HashMap;
 
 use super::order::Order;
+use super::preconditions::more_than;
 use super::{Bounds, Fact, State, Val};
-use crate::datastructures::instrumentation::{Insertion, Remedy};
+use crate::datastructures::instrumentation::Remedy;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{
-    Body, Callee, Local, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
-};
+use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use crate::passes::mir_build::successors;
-use crate::datastructures::types::ty::TyKind;
+use crate::passes::hbc::preconditions::{Advice, place_text};
 use crate::passes::hbc::versioning::assigned_locals;
-use crate::utils::items::item_path;
 
 /// How a local of the body gets its value: its one definition, if it has exactly one.
 #[derive(Clone)]
@@ -62,18 +61,17 @@ impl<'b, 'r> Hints<'b, 'r> {
         Hints { bounds, defs, assignments }
     }
 
-    /// The change that proves the check `index < len` at a point with the facts `s`, if the facts show what is
-    /// missing.
-    /// `block`: the block of the check.
-    pub(super) fn remedy(&self, s: &State, block: usize, index: &Val, len: &Val) -> Option<Remedy> {
+    /// Why the check `index < len` at a point with the facts `s` is not proven and the change that proves it, if
+    /// the facts show what is missing. `block`: the block of the check.
+    pub(super) fn advice(&self, s: &State, block: usize, index: &Val, len: &Val) -> Option<Advice> {
         let order = Order::new(s);
         let array = order.sequence_of(len).and_then(|p| self.source_place(p))?;
         if let Some(c) = order.constant_of(index) {
-            return Some(self.data(&c.to_string(), &array));
+            let why = format!("the index is {c}, and nothing shows that `{}` {}", array.text, more_than(c));
+            return Some(Advice { why, remedy: self.data(&c.to_string(), &array) });
         }
         let Val::L(i) = index else { return None };
-        self.parameter(&order, index, &array)
-            .or_else(|| self.repeated(s, &order, *i, len))
+        self.repeated(s, &order, *i, len)
             .or_else(|| {
                 let lost = self.length_lost_in_loop(block, &array.place);
                 self.bound(&order, index, &array).filter(|_| !lost)
@@ -81,31 +79,20 @@ impl<'b, 'r> Hints<'b, 'r> {
             .or_else(|| self.data_index(&order, *i, &array))
     }
 
-    /// The index is (a copy of) a parameter that the body never assigns, and the array is reached from a parameter:
-    /// the precondition `p < a.len` on the parameter proves the check.
-    fn parameter(&self, order: &Order, index: &Val, array: &SourcePlace) -> Option<Remedy> {
-        array.from_parameter.then_some(())?;
-        let p = self.unchanged_parameters().find(|p| order.equal(&Val::L(*p), index))?;
-        self.precondition(p, &format!("{} < {}.len", self.name(p)?, array.text))
-    }
-
-    /// The index is known to be below a named value `n` that is not known to be at most the length: a precondition
-    /// `n <= a.len` (if `n` is an unchanged parameter), or iterating over the length / testing the bound.
-    fn bound(&self, order: &Order, index: &Val, array: &SourcePlace) -> Option<Remedy> {
+    /// The index is known to be below a named local `n` that is not known to be at most the length: iterate over the
+    /// length, or test the bound. (A parameter `n` is a precondition: [`super::preconditions`].)
+    fn bound(&self, order: &Order, index: &Val, array: &SourcePlace) -> Option<Advice> {
         let named = |l: &Local| self.name(*l).is_some() && !order.equal(&Val::L(*l), index);
         let below = |l: &Local| order.holds(index, &Val::L(*l), true);
-        if array.from_parameter
-            && let Some(n) = self.unchanged_parameters().filter(named).find(below)
-        {
-            return self.precondition(n, &format!("{} <= {}.len", self.name(n)?, array.text));
-        }
         let locals = (1..self.bounds.body.locals.len()).map(|l| Local(l as u32));
         let n = locals.filter(named).find(below)?;
         let (n, a) = (self.name(n)?, &array.text);
-        Some(advice(format!(
-            "the index is below `{n}`, which is not known to be at most `{a}.len`: iterate with `for i in 0..{a}.len`, \
-             or test `{n} <= {a}.len` before the index is used."
-        )))
+        Some(Advice {
+            why: format!("the index is below `{n}`, which is not known to be at most `{a}.len`"),
+            remedy: advice(format!(
+                "iterate with `for i in 0..{a}.len`, or test `{n} <= {a}.len` before the index is used."
+            )),
+        })
     }
 
     /// Whether the length of `array` may change in a loop around `block`: it is volatile, and a block on a cycle
@@ -136,7 +123,7 @@ impl<'b, 'r> Hints<'b, 'r> {
 
     /// The index is computed by the same expression from the same values as the index of a bounds check that passed
     /// earlier (the facts relate the two only through a variable): binding the expression once proves the check.
-    fn repeated(&self, s: &State, order: &Order, i: Local, len: &Val) -> Option<Remedy> {
+    fn repeated(&self, s: &State, order: &Order, i: Local, len: &Val) -> Option<Advice> {
         let Some(Def::Rvalue(rv)) = self.defs.get(&i) else { return None };
         if !matches!(rv, Rvalue::Cast(..) | Rvalue::Binary(..)) || !rv.operands().iter().all(|o| self.stable(o)) {
             return None;
@@ -149,17 +136,23 @@ impl<'b, 'r> Hints<'b, 'r> {
         });
         checked_before.then_some(())?;
         let expr = self.text_of(i)?;
-        Some(advice(format!(
-            "bind `{expr}` to a variable once and index with it: the earlier bounds check of the same index then \
-             covers this one."
-        )))
+        Some(Advice {
+            why: format!(
+                "`{expr}` is computed again here, and the compiler does not see that it equals the index checked \
+                 before"
+            ),
+            remedy: advice(format!(
+                "bind `{expr}` to a variable once and index with it: the earlier bounds check of the same index then \
+                 covers this one."
+            )),
+        })
     }
 
     /// The index is read from memory (a field, an element, a link) or returned by a call: test it against the length
     /// before indexing, or use `get`.
-    fn data_index(&self, order: &Order, i: Local, array: &SourcePlace) -> Option<Remedy> {
+    fn data_index(&self, order: &Order, i: Local, array: &SourcePlace) -> Option<Advice> {
         let root = self.root_definition(i)?;
-        let from_data = match root {
+        let from_data = match &root {
             Def::Call => true,
             Def::Rvalue(Rvalue::Use(Operand::Copy(p) | Operand::Move(p))) => !p.projection.is_empty(),
             Def::Rvalue(Rvalue::Binary(BinOp::Rem, ..)) => true,
@@ -173,7 +166,13 @@ impl<'b, 'r> Hints<'b, 'r> {
             Some(l) => self.name(l)?,
             None => self.text_of(i)?,
         };
-        Some(self.data(&text, array))
+        let source = match root {
+            Def::Call => "returned by a call",
+            Def::Rvalue(Rvalue::Binary(BinOp::Rem, ..)) => "a remainder",
+            Def::Rvalue(_) => "read from memory",
+        };
+        let why = format!("the index `{text}` is {source}, and nothing compares it with `{}.len`", array.text);
+        Some(Advice { why, remedy: self.data(&text, array) })
     }
 
     /// The remedy for an index the program reads or computes: a test, or `get`.
@@ -192,34 +191,6 @@ impl<'b, 'r> Hints<'b, 'r> {
             "read `{index}` into a variable, then test it before indexing (`k := {index}`, \
              `if k < {a}.len {{ .. {a}[k] .. }}`), or use `{a}.get({index})`, which returns `none` instead of panicking."
         ))
-    }
-
-    /// The precondition `cond` on the parameter `p`, with the quick fix that writes it if `p` has no precondition yet;
-    /// `None` if `p` has it already (the fact is lost on the way to the check, which a precondition does not change).
-    fn precondition(&self, p: Local, cond: &str) -> Option<Remedy> {
-        let name = self.name(p).unwrap_or_default();
-        let function = item_path(self.bounds.rel.tcx.program, self.bounds.body.owner);
-        let hint = format!(
-            "add the precondition `{cond}` to the parameter `{name}` of `{function}`; the callers then show it where \
-             they call `{function}`."
-        );
-        let decl = self.bounds.body.local(p);
-        let source = self.source();
-        let rest = source.get(decl.span.hi..).unwrap_or_default();
-        let has_condition = rest.trim_start().starts_with(':');
-        let condition = rest.split([',', ')']).next().unwrap_or_default();
-        if has_condition && condition.contains(cond) {
-            return None;
-        }
-        let insertion = (!has_condition && source.get(decl.span.lo..decl.span.hi) == Some(name.as_str())).then(|| {
-            Insertion { title: format!("add the precondition `{cond}`"), at: decl.span.hi, text: format!(": {cond}") }
-        });
-        Some(Remedy { hint, insertion })
-    }
-
-    /// The parameters the body never assigns.
-    fn unchanged_parameters(&self) -> impl Iterator<Item = Local> + '_ {
-        self.bounds.body.args().filter(|p| self.assignments[p.0 as usize] == 0 && self.is_unsigned(*p))
     }
 
     /// Whether the operand has the same value wherever the body reads it: a constant, or a local assigned at most
@@ -258,26 +229,15 @@ impl<'b, 'r> Hints<'b, 'r> {
         (!text.is_empty() && !text.contains('\n') && text.len() <= 60).then_some(text)
     }
 
-    /// The array place as it is written in the source (`verts`, `this.toks`), and whether it is reached from a
-    /// parameter; `None` for places of temporaries and places with indices.
+    /// The array place as it is written in the source (`verts`, `this.toks`); `None` for places of temporaries and
+    /// places with indices.
     fn source_place(&self, p: &Place) -> Option<SourcePlace> {
-        let body = self.bounds.body;
-        if p.global.is_some() || p.projection.iter().any(|x| !matches!(x, Projection::Field(_) | Projection::Deref)) {
-            return None;
-        }
-        self.name(p.local)?;
-        let text = self.bounds.rel.tcx.place_desc(&body.locals, p);
-        let text = text.strip_prefix('*').unwrap_or(&text).to_string();
-        let from_parameter = body.args().any(|a| a == p.local) && self.assignments[p.local.0 as usize] == 0;
-        Some(SourcePlace { place: p.clone(), text, from_parameter })
+        let text = place_text(self.bounds.rel, self.bounds.body, p)?;
+        Some(SourcePlace { place: p.clone(), text })
     }
 
     fn name(&self, l: Local) -> Option<String> {
         self.bounds.body.local(l).name.clone()
-    }
-
-    fn is_unsigned(&self, l: Local) -> bool {
-        matches!(self.bounds.rel.kind(self.bounds.body.local(l).ty), TyKind::Int(i) if !i.is_signed())
     }
 
     /// The source of the module of the body.
@@ -309,8 +269,6 @@ struct SourcePlace {
     /// the place of the array
     place: Place,
     text: String,
-    /// the place is a parameter or reached through one, and the body never assigns the parameter
-    from_parameter: bool,
 }
 
 /// A remedy that is advice only (no single insertion makes it).
