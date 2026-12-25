@@ -837,10 +837,10 @@ impl<'a> Loader<'a> {
         let layer = Layer::of_module(&name).expect("a library module name");
         let d = Diag::error(module, span, format!("there is no module '{name}'"))
             .note(format!("'{}' names a module of {} shipped with the compiler", layer.root(), layer.description()));
-        let siblings = self.library.module_names().filter(|m| Layer::of_module(m) == Some(layer));
-        let d = match closest(&name, siblings) {
+        let siblings: Vec<&str> = self.library.module_names().filter(|m| Layer::of_module(m) == Some(layer)).collect();
+        let d = match closest(&name, siblings.iter().copied()) {
             Some(c) => d.hint(format!("a similar module exists: '{c}'")),
-            None => d.hint(format!("check the module name; the modules of '{}' are listed in the book", layer.root())),
+            None => d.hint(format!("check the module name; '{}' has the modules {}", layer.root(), siblings.join(", "))),
         };
         self.diags.push(d);
         None

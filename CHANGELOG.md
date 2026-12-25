@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Messages explain themselves instead of naming files of the documentation: the note of an unproven condition says
+  what the compiler proves conditions from, the error of an unknown library module lists the modules there are, and
+  hovers name the page of the reference (`Language reference: Capabilities`).
 - Options that were silently ignored now work or are errors that say why. `--warnings=error` also holds for
   `oofc test`, `poof test` and `oofc check-fn`: a program with warnings runs no test. `--time-passes` also works for
   `oofc test`, `oofc check-fn` and `oofc run --interpret`. Errors are: `--schedule-seed` without `--interpret`; `-g`,

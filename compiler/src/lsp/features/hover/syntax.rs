@@ -11,7 +11,7 @@ use crate::passes::lexer::{
 
 use super::super::capitalized;
 use super::super::semantic_tokens::attribute_span;
-use super::keywords::{AttrDoc, SyntaxDoc, attr_doc, syntax_doc};
+use super::keywords::{AttrDoc, SyntaxDoc, attr_doc, page_name, syntax_doc};
 
 /// What hover explains at a position.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +51,7 @@ impl SyntaxHover {
         if !example.is_empty() {
             out.push_str(&format!("\n\n```oof\n{example}\n```"));
         }
-        out.push_str(&format!("\n\nReference: `docs/{book}`"));
+        out.push_str(&format!("\n\n{}", page_name(book)));
         out
     }
 }
@@ -380,7 +380,7 @@ mod tests {
         );
         assert!(
             text.contains("```oof\n@nowait @nopanic @noalloc")
-                && text.ends_with("Reference: `docs/language-reference/src/items/capabilities.md`"),
+                && text.ends_with("\n\nLanguage reference: Capabilities"),
             "{text}"
         );
         let (found, _) = syntax_at("x := 1", 2).unwrap();

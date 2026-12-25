@@ -20,9 +20,10 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::items::def_module;
 
-/// Where to read how the compiler proves a condition, for the errors of the conditions it does not prove.
-const HOW_PROVEN: &str = "what the compiler proves conditions from: the language reference, `conditions.md` \
-                          (\"Preconditions\")";
+/// What the compiler proves a condition from, for the errors of the conditions it does not prove.
+const HOW_PROVEN: &str = "the compiler proves a condition from the values computed before it, from tests, `ensure` and \
+                          `assume` on the way to it, from the conditions of parameters, variables and fields, from loop \
+                          invariants, and from the postconditions of called functions";
 
 /// Why static mode reports an unproven precondition as an error (D-2026-12-22l).
 const CHECKED_OTHERWISE: &str = "without static (or strict) mode, the compiler would check this precondition at run time \

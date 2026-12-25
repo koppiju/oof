@@ -87,8 +87,8 @@ impl Checker<'_> {
         }
         let mut d = self
             .err(attr.args[0].span, format!("unknown intrinsic `{name}`"))
-            .note("`@intrinsic` names an operation the compiler implements; the language reference lists them \
-                   (`stdlib/cix.md`)");
+            .note("`@intrinsic` names an operation the compiler implements; the standard library reference \
+                   lists them under `cix`");
         d = match closest(&name, CIX.iter().map(|s| s.name)) {
             Some(near) => d.hint(format!("did you mean `{near}`?")),
             None => d.hint("name an intrinsic of the compiler's table"),

@@ -1190,7 +1190,7 @@ fn written_attributes_leave_the_other_lenses() {
     client.shutdown();
 }
 
-/// Hover over a keyword, an attribute or a sigil explains it, with an example and the section of the reference;
+/// Hover over a keyword, an attribute or a sigil explains it, with an example and the page of the reference;
 /// names keep their own hover (over `impl`, the keyword and the impl block are both shown).
 #[test]
 fn hover_explains_keywords_attributes_and_sigils() {
@@ -1206,21 +1206,21 @@ fn hover_explains_keywords_attributes_and_sigils() {
     let hover = |client: &mut Client, needle: &str| client.hover(&main, text, needle, 0).unwrap_or_default();
     let nowait = hover(&mut client, "@nowait");
     assert!(nowait.starts_with("**`@nowait`** · *attribute on functions* · *since 0.0.13 (preview)*"), "{nowait}");
-    assert!(nowait.contains("never blocks") && nowait.contains("items/capabilities.md"), "{nowait}");
+    assert!(nowait.contains("never blocks") && nowait.ends_with("Language reference: Capabilities"), "{nowait}");
     let on_error = hover(&mut client, "on_error");
     assert!(on_error.starts_with("**`@implicit(on_error)`**") && on_error.contains("only where an error exit"), "{on_error}");
-    assert!(on_error.contains("ownership/lifecycle.md#destructors"), "{on_error}");
+    assert!(on_error.contains("Language reference: "), "{on_error}");
     let lock = hover(&mut client, "lock");
     assert!(lock.contains("**`lock x as [mut] v, .. { .. }`** · *preview since 0.0.1*"), "{lock}");
-    assert!(lock.contains("```oof\nlock counter as mut c") && lock.contains("concurrency.md#lock-blocks"), "{lock}");
+    assert!(lock.contains("```oof\nlock counter as mut c") && lock.contains("Language reference: "), "{lock}");
     let r#unsafe = hover(&mut client, "unsafe malloc");
-    assert!(r#unsafe.contains("An unsafe context") && r#unsafe.contains("unsafe.md#unsafe-contexts"), "{unsafe}");
+    assert!(r#unsafe.contains("An unsafe context") && r#unsafe.contains("Language reference: "), "{unsafe}");
     let own = hover(&mut client, "own u8 p");
     assert!(own.starts_with("**`#own T`** · *since 0.0.7*") && own.contains("linear"), "{own}");
     let fallback = hover(&mut client, "else");
-    assert!(fallback.starts_with("**`e else f`** · *since 0.0.9*") && fallback.contains("operators.md#else"), "{fallback}");
+    assert!(fallback.starts_with("**`e else f`** · *since 0.0.9*") && fallback.contains("Language reference: Operators"), "{fallback}");
     let declare = hover(&mut client, ":=");
-    assert!(declare.starts_with("**`[mut|sync] x := e`**") && declare.contains("blocks.md#variable-declarations"), "{declare}");
+    assert!(declare.starts_with("**`[mut|sync] x := e`**") && declare.contains("Language reference: "), "{declare}");
     // the keyword under the symbol of an impl block: both
     let r#impl = hover(&mut client, "impl Res");
     assert!(r#impl.starts_with("**`impl [Trait for] Type { .. }`**") && r#impl.contains("*impl*"), "{impl}");
@@ -1243,7 +1243,7 @@ fn hover_explains_the_operators_on_optionals() {
     assert!(client.diagnostics(&main).is_empty());
     let hover = |client: &mut Client, needle: &str| client.hover(&main, text, needle, 0).unwrap_or_default();
     let chain = hover(&mut client, "?.");
-    assert!(chain.starts_with("**`e?.m`** · *since 0.0.9*") && chain.contains("operators.md#optional-chaining"), "{chain}");
+    assert!(chain.starts_with("**`e?.m`** · *since 0.0.9*") && chain.contains("Language reference: Operators"), "{chain}");
     let consume = hover(&mut client, "?->");
     assert!(consume.starts_with("**`e?->f(..)`**") && consume.contains("moved out"), "{consume}");
     let fallback = hover(&mut client, "else");

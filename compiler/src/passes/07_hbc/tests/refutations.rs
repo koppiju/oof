@@ -45,8 +45,8 @@ fn a_refuted_postcondition_shows_the_input() {
 }
 
 /// Without the solver nothing is refuted: the error says the postcondition is not known to hold, still at the
-/// postcondition, with the hints that establish it or check it at run time and one line pointing to how conditions
-/// are proven.
+/// postcondition, with the hints that establish it or check it at run time and one sentence that says what conditions
+/// are proven from.
 #[test]
 fn an_unknown_postcondition_keeps_its_hints() {
     let d = error(&run_solver(ADD, false), "postcondition");
@@ -56,7 +56,7 @@ fn an_unknown_postcondition_keeps_its_hints() {
     let hints = hints(&d);
     assert!(hints.iter().any(|h| h.starts_with("compute the result into a variable first")), "{hints:#?}");
     assert!(d.fixes.iter().any(|f| f.title == "check it at run time: replace `ensure` by `assume`"), "{:#?}", d.fixes);
-    assert!(d.notes.iter().any(|n| n.contains("conditions.md") && n.len() < 200), "{:#?}", d.notes);
+    assert!(d.notes.iter().any(|n| n.starts_with("the compiler proves a condition from ")), "{:#?}", d.notes);
     assert!(!d.notes.iter().any(|n| n.contains("from copies and arithmetic with constants")), "{:#?}", d.notes);
 }
 

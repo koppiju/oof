@@ -322,6 +322,14 @@ fn the_runtime_layer_lies_below_sal() {
     assert_eq!(d.errors().next().expect("an error").msg, "there is no module 'rt.probe2'");
 }
 
+/// Without a similar name, the error of an unknown library module lists the modules there are.
+#[test]
+fn an_unknown_library_module_lists_the_modules() {
+    let (_, d) = load("use rt.serialization\n");
+    let hints = d.errors().next().expect("an error").hints();
+    assert_eq!(hints, ["check the module name; 'rt' has the modules rt.decimal, rt.fmt, rt.sys, rt.text"]);
+}
+
 /// `estd` left the compiler (D237): its libraries are dependencies from their own repository now.
 #[test]
 fn estd_paths_point_to_the_repository() {

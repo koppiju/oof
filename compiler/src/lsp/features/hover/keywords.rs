@@ -46,6 +46,52 @@ pub fn attr_doc(name: &str) -> Option<&'static AttrDoc> {
     ATTRIBUTE_DOCS.iter().find(|d| d.name == name)
 }
 
+/// The page of the reference section `section` as a reader of the books finds it: `Language reference: Capabilities`.
+pub fn page_name(section: &str) -> String {
+    let file = section.split('#').next().unwrap_or(section);
+    let title = PAGES.iter().find(|(page, _)| *page == file).map_or(file, |(_, title)| title);
+    let book = if file.starts_with("compiler-reference/") { "Compiler reference" } else { "Language reference" };
+    format!("{book}: {title}")
+}
+
+/// The titles of the pages the entries refer to: the page's heading, without a list or keyword after a colon. The
+/// tests compare them with the pages, so that a renamed page cannot leave an old title here.
+const PAGES: &[(&str, &str)] = &[
+    ("compiler-reference/src/warnings.md", "Warnings"),
+    ("language-reference/src/concurrency.md", "Concurrency"),
+    ("language-reference/src/conditions.md", "Conditions"),
+    ("language-reference/src/errors.md", "Error handling"),
+    ("language-reference/src/expr/blocks.md", "Blocks and declarations"),
+    ("language-reference/src/expr/calls.md", "Calls and methods"),
+    ("language-reference/src/expr/control-flow.md", "Control flow"),
+    ("language-reference/src/expr/lambdas.md", "Lambdas"),
+    ("language-reference/src/expr/match.md", "Pattern matching"),
+    ("language-reference/src/expr/operators.md", "Operators"),
+    ("language-reference/src/hbc/assume.md", "Assumptions"),
+    ("language-reference/src/hbc/static-mode.md", "Static mode"),
+    ("language-reference/src/items/annotations.md", "Annotations in libraries"),
+    ("language-reference/src/items/capabilities.md", "Capabilities"),
+    ("language-reference/src/items/enums.md", "Enums"),
+    ("language-reference/src/items/ext.md", "`ext`"),
+    ("language-reference/src/items/extern.md", "`extern`"),
+    ("language-reference/src/items/functions.md", "Functions"),
+    ("language-reference/src/items/globals.md", "Global variables"),
+    ("language-reference/src/items/modules.md", "Modules and `use`"),
+    ("language-reference/src/items/structs.md", "Structs"),
+    ("language-reference/src/items/traits.md", "Traits and implementations"),
+    ("language-reference/src/items/visibility.md", "Visibility"),
+    ("language-reference/src/lexical/keywords.md", "Identifiers and keywords"),
+    ("language-reference/src/ownership/lifecycle.md", "Object lifecycle"),
+    ("language-reference/src/stdlib/cix.md", "Compiler intrinsics"),
+    ("language-reference/src/stdlib/index.md", "The library: liboof"),
+    ("language-reference/src/types/arrays.md", "Arrays and slices"),
+    ("language-reference/src/types/functions.md", "Function types"),
+    ("language-reference/src/types/indirection.md", "Owners, links and raw pointers"),
+    ("language-reference/src/types/optionals.md", "Optionals"),
+    ("language-reference/src/types/primitive.md", "Primitive types"),
+    ("language-reference/src/unsafe.md", "Unsafe code and FFI"),
+];
+
 /// Shorthand for the entries of [`SYNTAX`].
 const fn doc(
     key: &'static str,

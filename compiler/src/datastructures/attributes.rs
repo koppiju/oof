@@ -284,7 +284,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
             "inferred_error_set",
         ],
         optional_args: false,
-        doc: "silences the named warnings in the item (`docs/compiler-reference/src/warnings.md`)",
+        doc: "silences the named warnings in the item",
     },
 ];
 
