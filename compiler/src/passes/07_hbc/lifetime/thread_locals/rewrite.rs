@@ -171,7 +171,7 @@ impl Rewrite<'_> {
             | RtOpKind::EnterView { place, mutable: _, holder: _ }
             | RtOpKind::ExitView { place, mutable: _ } => (self.place)(place),
             RtOpKind::CheckBufferUnlinked { buffer } => (self.place)(buffer),
-            RtOpKind::CheckAccess { place, write: _, lent } => {
+            RtOpKind::CheckAccess { place, write: _, lent, beside: _ } => {
                 (self.place)(place);
                 self.lent(lent);
             }

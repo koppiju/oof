@@ -1,0 +1,25 @@
+//@ panic: access conflicts with a held view
+// Writes to other fields are allowed while an arm runs, but not to the matched field itself.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, Slot spare, ?Inventory bag, u32 gold)
+
+Player full_player() {
+    Player(Slot::Full(Inventory([1, 2, 3])), Slot::Full(Inventory([7])), none, 4)
+}
+
+u0 change(&mut Player player) {
+    if Slot::Full(inventory) = &player.slot {
+        player.gold += 1
+        player.slot = Slot::Empty
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut first := full_player()
+    change(&mut first)
+    0
+}

@@ -75,7 +75,9 @@ impl Ll<'_, '_> {
                 let (root, atomic) = self.root_and_atomic(f, place)?;
                 self.rt(&mut f.b, "oofrt_exit_view", &[root, Value::bool(*mutable), Value::bool(atomic)]);
             }
-            RtOpKind::CheckAccess { place, write, lent } => self.check_access(f, place, *write, lent, &site)?,
+            RtOpKind::CheckAccess { place, write, lent, beside } => {
+                self.check_access(f, place, *write, lent, beside.len(), &site)?
+            }
             RtOpKind::CheckNoLocksHeld => {
                 self.rt(&mut f.b, "oofrt_check_no_locks", &[site]);
             }
@@ -117,8 +119,17 @@ impl Ll<'_, '_> {
         self.call_helper(&mut f.b, &[(format!("{cty} *"), "p")], code, std::slice::from_ref(addr));
     }
 
-    /// The access check `A` of the place (with the lending flag of the link it goes through, D193).
-    fn check_access(&mut self, f: &mut FnLl, place: &Place, write: bool, lent: &Lent, site: &Value) -> Gen<()> {
+    /// The access check `A` of the place (with the lending flag of the link it goes through, D193), which leaves out
+    /// `beside` shared views.
+    fn check_access(
+        &mut self,
+        f: &mut FnLl,
+        place: &Place,
+        write: bool,
+        lent: &Lent,
+        beside: usize,
+        site: &Value,
+    ) -> Gen<()> {
         let (root, atomic) = self.root_and_atomic(f, place)?;
         let lent = match lent {
             Lent::No => None,
@@ -126,6 +137,12 @@ impl Ll<'_, '_> {
             Lent::IfLent(p) => Some(f.lending.get(p).cloned().ok_or("a lending flag of an unflagged parameter")?),
         };
         match lent {
+            _ if beside > 0 => {
+                let lent = lent.unwrap_or_else(|| Value::bool(false));
+                let own = Value::int(Scalar::I32, beside as i128);
+                let args = [root, Value::bool(write), lent, own, Value::bool(atomic), site.clone()];
+                self.rt(&mut f.b, "oofrt_check_access_beside", &args)
+            }
             None => self.rt(&mut f.b, "oofrt_check_access", &[root, Value::bool(write), Value::bool(atomic), site.clone()]),
             Some(lent) => {
                 let args = [root, Value::bool(write), lent, Value::bool(atomic), site.clone()];
@@ -199,7 +216,7 @@ impl Ll<'_, '_> {
                 let path = u64::from(self.through_counted_link(f, place)?);
                 self.check_unlinked(f, place, &quiet, path)?;
             }
-            RtOpKind::CheckAccess { place, write, .. } => self.check_access(f, place, *write, &Lent::No, &quiet)?,
+            RtOpKind::CheckAccess { place, write, .. } => self.check_access(f, place, *write, &Lent::No, 0, &quiet)?,
             RtOpKind::CheckNoLocksHeld => {
                 self.rt(&mut f.b, "oofrt_check_no_locks", &[quiet]);
             }

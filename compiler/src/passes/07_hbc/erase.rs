@@ -18,6 +18,9 @@ pub(crate) fn remove<S: BuildHasher>(body: &mut Body, ids: &HashSet<InstrId, S>)
         bb.statements.retain_mut(|st| {
             let StatementKind::Rt(op) = &mut st.kind else { return true };
             if !ids.contains(&op.id) {
+                if let RtOpKind::CheckAccess { beside, .. } = &mut op.kind {
+                    beside.retain(|view| !ids.contains(view));
+                }
                 return true;
             }
             // a `lock` block without locks stays, as the boundary of the block for the analyses

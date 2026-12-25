@@ -764,6 +764,21 @@ static inline void oofrt_check_access_lent(oofrt_header *root, bool write, bool 
     }
 }
 
+/* A beside `own` shared views on the root that arms of the accessing function hold on other fields: only the other views
+ * are checked (none of `lock` blocks and arms if `lent`, see above) */
+static inline void oofrt_check_access_beside(oofrt_header *root, bool write, bool lent, uint32_t own, bool atomic,
+                                             const oofrt_site *site) {
+    if (root) {
+        int64_t views = oofrt_load_views(root, atomic);
+        int32_t lock = lent ? 0 : oofrt_lock_views(views) - (int32_t)own;
+        views = oofrt_views(lock, oofrt_thread_views(views));
+        const char *why = views ? oofrt_access_conflict(views, write) : NULL;
+        if (why) {
+            oofrt_fail(site, why);
+        }
+    }
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* concurrency (book: `concurrency.md`)                                                          */
 /* --------------------------------------------------------------------------------------------- */

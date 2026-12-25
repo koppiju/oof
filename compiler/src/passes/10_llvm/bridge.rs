@@ -45,6 +45,7 @@ const RUNTIME: &[(&str, &str, &[&str])] = &[
     ("oofrt_check_linked_at_most_atomic", "void", &["oofrt_header *", "uint64_t", "const oofrt_site *"]),
     ("oofrt_check_access", "void", &["oofrt_header *", "bool", "bool", "const oofrt_site *"]),
     ("oofrt_check_access_lent", "void", &["oofrt_header *", "bool", "bool", "bool", "const oofrt_site *"]),
+    ("oofrt_check_access_beside", "void", &["oofrt_header *", "bool", "bool", "uint32_t", "bool", "const oofrt_site *"]),
     ("oofrt_enter_view", "void", &["oofrt_header *", "bool", "bool", "const oofrt_site *"]),
     ("oofrt_exit_view", "void", &["oofrt_header *", "bool", "bool"]),
     ("oofrt_check_no_locks", "void", &["const oofrt_site *"]),

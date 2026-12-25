@@ -62,7 +62,7 @@ fn statement_predicate(rel: &TypeRel, body: &Body, st: &Statement) -> Option<(In
             let condition = match &op.kind {
                 RtOpKind::CheckBufferUnlinked { buffer } => name(rel, body, buffer).map(|n| format!("unlinked({n})")),
                 // a lent access is made while its lender's view is held: `unviewed` would be false there
-                RtOpKind::CheckAccess { place, lent: Lent::No, .. } => {
+                RtOpKind::CheckAccess { place, lent: Lent::No, beside, .. } if beside.is_empty() => {
                     name(rel, body, place).map(|n| format!("unviewed({n})"))
                 }
                 RtOpKind::CheckNoLocksHeld | RtOpKind::CheckLockOrder { .. } => Some("unlocked".to_string()),

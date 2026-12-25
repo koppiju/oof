@@ -308,7 +308,7 @@ fn fact_of(op: &RtOp) -> Option<Fact> {
     match &op.kind {
         RtOpKind::CheckUnlinked { place } if place.global.is_none() => Some(Fact::Unlinked(place.clone())),
         RtOpKind::CheckNoLocksHeld => Some(Fact::Unlocked),
-        RtOpKind::CheckAccess { place, write: true, lent: Lent::No } if place.global.is_none() && op.test.is_some() => {
+        RtOpKind::CheckAccess { place, write: true, lent: Lent::No, .. } if place.global.is_none() && op.test.is_some() => {
             Some(Fact::Unviewed(place.clone()))
         }
         _ => None,

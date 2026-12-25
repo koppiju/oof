@@ -733,6 +733,17 @@ int main(void) {
     oofrt_check_access(h, false, false, &site);
     oofrt_exit_view(h, false, false);
     oofrt_exit_view(h, false, false);
+    /* a write beside the function's own shared view does not conflict with it, but with the view of another arm */
+    oofrt_enter_view(h, false, false, &site);
+    oofrt_check_access_beside(h, true, false, 1, false, &site);
+    oofrt_enter_view(h, false, false, &site);
+    oofrt_check_access_beside(h, false, false, 1, false, &site);
+    oofrt_check_access_beside(h, true, true, 1, false, &site);
+    ok = true;
+    oofrt_check_access_beside(h, true, false, 1, false, &test_site);
+    assert(!ok);
+    oofrt_exit_view(h, false, false);
+    oofrt_exit_view(h, false, false);
     oofrt_enter_view(h, true, false, &site);
     /* an access through a link lent by the holder of the view does not conflict with it (D193) */
     oofrt_check_access_lent(h, true, true, false, &site);

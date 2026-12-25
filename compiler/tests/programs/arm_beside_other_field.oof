@@ -1,0 +1,54 @@
+// While an arm holds a view of a matched field, the other fields of the same struct can be read and written: that does
+// not change what the bindings of the arm denote. This holds for views that write and for those that only read, through
+// a link, on a local variable and with several arms inside of each other.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, Slot spare, ?Inventory bag, u32 gold)
+
+Player full_player() {
+    Player(Slot::Full(Inventory([1, 2, 3])), Slot::Full(Inventory([7])), none, 4)
+}
+
+u0 write_beside(&mut Player player) {
+    if Slot::Full(inventory) = player.slot {
+        player.gold += 1
+        inventory.items.push(player.gold)
+        player.spare = Slot::Empty
+        player.bag = Inventory([9])
+        io::println(f"{inventory.items.len} {player.gold}")
+    }
+}
+
+u0 read_beside(&mut Player player) {
+    if Slot::Full(inventory) = &player.slot {
+        player.gold += inventory.items[0]
+        player.bag = none
+        io::println(f"{inventory.items.len} {player.gold}")
+    }
+}
+
+u0 nested(&mut Player player) {
+    if Slot::Full(inventory) = &player.slot {
+        if Slot::Full(spare) = &player.spare {
+            player.gold += inventory.items[1] + spare.items[0]
+        }
+        player.spare = Slot::Empty
+    }
+    io::println(f"{player.gold}")
+}
+
+u8 main() {
+    mut first := full_player()
+    write_beside(&mut first)
+    read_beside(&mut first)
+    mut second := full_player()
+    nested(&mut second)
+    if Slot::Full(inventory) = &mut second.slot {
+        second.gold = 0
+        inventory.items.push(5)
+        io::println(f"{inventory.items.len} {second.gold}")
+    }
+    0
+}

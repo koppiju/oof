@@ -26,7 +26,7 @@
 use super::Builder;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    BasicBlock, Callee, Lent, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement, StatementKind,
+    BasicBlock, Callee, InstrId, Lent, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -66,28 +66,63 @@ fn base_of(p: &Place) -> Place {
     Place { local: p.local, projection: Vec::new(), global: p.global }
 }
 
-/// The number of views the body holds after the statement `s`, if it holds `views` before it.
-fn views_after(s: &Statement, views: usize) -> usize {
-    match &s.kind {
-        StatementKind::Rt(RtOp { kind: RtOpKind::EnterView { .. }, .. }) => views + 1,
-        StatementKind::Rt(RtOp { kind: RtOpKind::ExitView { .. }, .. }) => views.saturating_sub(1),
-        _ => views,
+/// A view of a `lock` block or an arm that the body holds: its registration and what its release names.
+#[derive(Clone)]
+struct OpenView {
+    id: InstrId,
+    place: Place,
+    mutable: bool,
+}
+
+/// Updates the views `open` that the body holds before the statement `s` to those after it.
+fn step_views(s: &Statement, open: &mut Vec<OpenView>) {
+    let StatementKind::Rt(op) = &s.kind else { return };
+    match &op.kind {
+        RtOpKind::EnterView { place, mutable, .. } => {
+            open.push(OpenView { id: op.id, place: place.clone(), mutable: *mutable });
+        }
+        RtOpKind::ExitView { place, mutable } => {
+            if let Some(i) = open.iter().rposition(|v| v.place == *place && v.mutable == *mutable) {
+                open.remove(i);
+            }
+        }
+        _ => {}
     }
 }
 
-/// The number of views of `lock` blocks and arms the body itself holds at the start of each block. Views follow the
-/// scopes of the source, so every path to a block arrives with the same number.
-fn views_held(blocks: &[BasicBlock]) -> Vec<usize> {
+/// The views of `lock` blocks and arms the body itself holds at the start of each block. Views follow the scopes of the
+/// source, so every path to a block arrives with the same ones.
+fn views_held(blocks: &[BasicBlock]) -> Vec<Vec<OpenView>> {
     let mut held = vec![None; blocks.len()];
-    let mut work = vec![(0, 0)];
+    let mut work = vec![(0, Vec::new())];
     while let Some((b, views)) = work.pop() {
         if held[b].is_none() {
+            let mut open = views.clone();
             held[b] = Some(views);
-            let views = blocks[b].statements.iter().fold(views, |n, s| views_after(s, n));
-            work.extend(successors(&blocks[b].terminator.kind).map(|t| (t.0 as usize, views)));
+            blocks[b].statements.iter().for_each(|s| step_views(s, &mut open));
+            work.extend(successors(&blocks[b].terminator.kind).map(|t| (t.0 as usize, open.clone())));
         }
     }
-    held.into_iter().map(|views| views.unwrap_or(0)).collect()
+    held.into_iter().map(Option::unwrap_or_default).collect()
+}
+
+/// Whether `a` and `b` (with explicit dereferences) are different fields of one struct, or parts of such fields, in the
+/// same storage root. Both are reached from the same local, at most through one link that `fixed` says is not changed,
+/// and only through fields up to the one that differs.
+fn in_different_fields(a: &Place, b: &Place, fixed: bool) -> bool {
+    if (a.local, a.global) != (b.local, b.global) {
+        return false;
+    }
+    let common = a.projection.iter().zip(&b.projection).take_while(|(x, y)| x == y).count();
+    let is_field = |p: &Projection| matches!(p, Projection::Field(_));
+    let same_root = |p: &Place| match p.projection.first() {
+        Some(Projection::Deref) => fixed && !p.projection[1..].contains(&Projection::Deref),
+        _ => !p.projection.contains(&Projection::Deref),
+    };
+    let path = &a.projection[..common];
+    let fields_only = path.iter().skip(usize::from(path.first() == Some(&Projection::Deref))).all(is_field);
+    let differ = [a, b].iter().all(|p| p.projection.get(common).is_some_and(is_field));
+    fields_only && differ && same_root(a) && same_root(b)
 }
 
 impl Builder<'_, '_> {
@@ -245,23 +280,76 @@ impl Builder<'_, '_> {
         (through_owner && self.held.contexts.contains(&ty)).then_some(owning)
     }
 
-    /// The access check of `p` at `origin`, if one is needed.
-    fn access_check(&mut self, p: Place, write: bool, viewed: bool, origin: Origin) -> Option<Statement> {
-        if !self.needs_access_check(&p, viewed) {
+    /// Records what the view `id` of an arm on `root` protects: the matched values among the parts `bound`, each up to
+    /// the payload the arm binds (of a tuple, the element that is matched).
+    pub(super) fn protect_matched(&mut self, id: InstrId, root: &Place, bound: &[Place]) {
+        let in_root = root.projection.len();
+        let matched = bound.iter().map(|p| {
+            let payload = |q: &Projection| matches!(q, Projection::Payload | Projection::Downcast(_));
+            let end = p.projection[in_root..].iter().position(payload).map_or(p.projection.len(), |i| in_root + i);
+            self.linked_place(Place { projection: p.projection[..end].to_vec(), ..p.clone() })
+        });
+        self.matched_by_view.insert(id, matched.collect());
+    }
+
+    /// `p`, or if it is reached through a link in a temporary (that of a scrutinee `&x`), the place it links to.
+    fn linked_place(&self, mut p: Place) -> Place {
+        while p.projection.first() == Some(&Projection::Deref) && p.global.is_none() && self.body.local(p.local).name.is_none() {
+            let statements = self.body.blocks.iter().flat_map(|b| &b.statements);
+            let mut links = statements.filter_map(|s| match &s.kind {
+                StatementKind::Assign(dest, Rvalue::Link { place, .. }) if dest.whole_local() == Some(p.local) => Some(place),
+                _ => None,
+            });
+            let (Some(target), None) = (links.next(), links.next()) else { break };
+            let mut projection = target.projection.clone();
+            projection.extend_from_slice(&p.projection[1..]);
+            p = Place { projection, ..target.clone() };
+        }
+        self.tcx.explicit_derefs(&self.body.locals, &p)
+    }
+
+    /// The views among `open` held by arms on the root of `p` that match values in other fields than `p` (with explicit
+    /// dereferences): an access to `p` cannot change what their bindings denote.
+    fn views_beside<'v>(&self, p: &Place, open: &'v [OpenView]) -> Vec<&'v OpenView> {
+        let fixed = p.global.is_none() && !self.body.local(p.local).mutable;
+        let beside = |v: &&OpenView| {
+            let matched = self.matched_by_view.get(&v.id);
+            matched.is_some_and(|m| m.iter().all(|m| in_different_fields(p, m, fixed)))
+        };
+        open.iter().filter(beside).collect()
+    }
+
+    /// The access check of `p` at `origin`, if one is needed, while the body holds the views `open`. `part` is the part
+    /// of the root of `p` that the access goes through (with explicit dereferences).
+    ///
+    /// A view of an arm on another field of the same root does not conflict ([`Self::views_beside`]). If it is
+    /// exclusive, its registration found no other view of a `lock` block or an arm on the root, so the access is one
+    /// lent by it. If it is shared, others may hold shared views, which a write still conflicts with: only the own
+    /// ones are left out.
+    fn access_check(&mut self, p: Place, part: &Place, write: bool, open: &[OpenView], origin: Origin) -> Option<Statement> {
+        if !self.needs_access_check(&p, !open.is_empty()) {
             return None;
         }
+        let views = self.views_beside(part, open);
+        let lent = if views.iter().any(|v| v.mutable) { Lent::Yes } else { Lent::No };
+        let beside = if lent == Lent::No { views.iter().map(|v| v.id).collect() } else { Vec::new() };
         self.origin = origin;
         let what = if write { "write to" } else { "read of" };
         let id = self.site_on(RtKind::AccessCheck, &format!("access check: {what} {{}} while a view may be held"), &p);
-        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write, lent: Lent::No }, test: None }), origin })
+        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write, lent, beside }, test: None }), origin })
     }
 
     /// The checks of an access to `p`: of its root and of its owning root (see the module documentation).
-    fn access_checks_of(&mut self, p: &Place, write: bool, viewed: bool, origin: Origin, out: &mut Vec<Statement>) {
+    fn access_checks_of(&mut self, p: &Place, write: bool, open: &[OpenView], origin: Origin, out: &mut Vec<Statement>) {
+        let explicit = self.tcx.explicit_derefs(&self.body.locals, p);
         if let Some(q) = self.owning_root(p) {
-            out.extend(self.access_check(q, write, viewed, origin));
+            let in_root = q.projection.len();
+            let owner = explicit.projection[in_root..].iter().position(|s| matches!(s, Projection::Deref));
+            let end = owner.map_or(explicit.projection.len(), |i| in_root + i);
+            let part = Place { projection: explicit.projection[..end].to_vec(), ..explicit };
+            out.extend(self.access_check(q, &part, write, open, origin));
         }
-        out.extend(self.access_check(p.clone(), write, viewed, origin));
+        out.extend(self.access_check(p.clone(), &explicit, write, open, origin));
     }
 
     /// Whether creating a link to `p` counts as an access: `p` lies in a root (or the subtree of a root) of a type
@@ -281,7 +369,7 @@ impl Builder<'_, '_> {
     pub(super) fn access_checks(&mut self) {
         let mut blocks = std::mem::take(&mut self.body.blocks);
         let held = views_held(&blocks);
-        for (bb, mut views) in blocks.iter_mut().zip(held) {
+        for (bb, mut open) in blocks.iter_mut().zip(held) {
             let mut stmts = Vec::new();
             for s in std::mem::take(&mut bb.statements) {
                 if let StatementKind::Assign(dest, rv) = &s.kind {
@@ -293,20 +381,20 @@ impl Builder<'_, '_> {
                         accesses.push((place.clone(), *mutable));
                     }
                     for (p, write) in accesses {
-                        self.access_checks_of(&p, write, views > 0, s.origin, &mut stmts);
+                        self.access_checks_of(&p, write, &open, s.origin, &mut stmts);
                     }
                 }
-                views = views_after(&s, views);
+                step_views(&s, &mut open);
                 stmts.push(s);
             }
             if let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind {
                 let places: Vec<Place> = args.iter().filter_map(|a| a.place()).cloned().collect();
                 let origin = bb.terminator.origin;
                 for p in &places {
-                    self.access_checks_of(p, false, views > 0, origin, &mut stmts);
+                    self.access_checks_of(p, false, &open, origin, &mut stmts);
                 }
                 for p in call_writes(callee, &places) {
-                    self.access_checks_of(&p, true, views > 0, origin, &mut stmts);
+                    self.access_checks_of(&p, true, &open, origin, &mut stmts);
                 }
             }
             bb.statements = stmts;

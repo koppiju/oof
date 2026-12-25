@@ -20,6 +20,16 @@ pub(super) struct Bind {
     pub(super) mode: BindingMode,
 }
 
+/// A storage root that an arm views, as the pattern reached it.
+struct ViewedRoot {
+    place: Place,
+    /// whether one of the bindings writes
+    mutable: bool,
+    /// the in-place bindings on the root, and the parts they are bound from (with explicit dereferences)
+    locals: Vec<LocalId>,
+    bound: Vec<Place>,
+}
+
 /// Maximum number of links and owners dereferenced to reach the type of a pattern.
 const MAX_PATTERN_DEREFS: usize = 4;
 
@@ -202,39 +212,41 @@ impl Builder<'_, '_> {
     /// way to it: a root that may be other storage when it is evaluated again is reached through a link of the arm
     /// from here on, by the view and by the bindings (whose places are changed accordingly).
     fn hold_in_place_views(&mut self, binds: &mut [Bind], matched: ExprId) -> Vec<(LocalId, InstrId)> {
-        let mut roots: Vec<(Place, bool, Vec<LocalId>)> = Vec::new();
+        let mut roots: Vec<ViewedRoot> = Vec::new();
         for b in binds.iter() {
             let BindingMode::Link { mutable, in_place: true } = b.mode else { continue };
             // the storage root lies behind the last link the place crosses, also if it is crossed implicitly (the
             // type checker reaches an element of an array through a link to it, so a root has a type of its own)
-            let explicit = self.tcx.explicit_derefs(&self.body.locals, &b.place);
-            let last_deref = explicit.projection.iter().rposition(|p| matches!(p, Projection::Deref)).map_or(0, |i| i + 1);
-            let root = Place { projection: explicit.projection[..last_deref].to_vec(), ..explicit };
+            let bound = self.tcx.explicit_derefs(&self.body.locals, &b.place);
+            let last_deref = bound.projection.iter().rposition(|p| matches!(p, Projection::Deref)).map_or(0, |i| i + 1);
+            let place = Place { projection: bound.projection[..last_deref].to_vec(), ..bound.clone() };
             // (a view on the elements themselves would be registered on other storage than theirs)
-            assert!(matches!(self.place_ty(&root), PTy::Ty(_)), "the view of an arm on the elements of an array");
-            match roots.iter_mut().find(|(r, _, _)| *r == root) {
-                Some((_, m, locals)) => {
-                    *m |= mutable;
-                    locals.push(b.local);
+            assert!(matches!(self.place_ty(&place), PTy::Ty(_)), "the view of an arm on the elements of an array");
+            match roots.iter_mut().find(|r| r.place == place) {
+                Some(root) => {
+                    root.mutable |= mutable;
+                    root.locals.push(b.local);
+                    root.bound.push(bound);
                 }
-                None => roots.push((root, mutable, vec![b.local])),
+                None => roots.push(ViewedRoot { place, mutable, locals: vec![b.local], bound: vec![bound] }),
             }
         }
         let depth = self.scopes.len() - 1;
         let mut registrations = Vec::new();
-        for (evaluated, mutable, locals) in roots {
+        for ViewedRoot { place: evaluated, mutable, locals, bound } in roots {
             let root = self.matched_desc(&evaluated, matched);
             let place = self.saved_root(&evaluated, mutable);
             if place != evaluated {
-                for b in binds.iter_mut().filter(|b| locals.contains(&b.local)) {
-                    let bound = self.tcx.explicit_derefs(&self.body.locals, &b.place);
-                    b.place = place.project_all(&bound.projection[evaluated.projection.len()..]);
+                for (local, part) in locals.iter().zip(&bound) {
+                    let of_local = binds.iter_mut().filter(|b| b.local == *local);
+                    of_local.for_each(|b| b.place = place.project_all(&part.projection[evaluated.projection.len()..]));
                 }
             }
             let span = self.hir.local(locals[0]).span;
             let desc = format!("held view: register the view of a match arm on `{root}`");
             let enter = RtOpKind::EnterView { place: place.clone(), mutable, holder: ViewHolder::Arm };
             let id = self.explicit_rt(RtKind::ViewRegistration, enter, desc, span);
+            self.protect_matched(id, &evaluated, &bound);
             let held = format!("matched in place: the arm holds a view of `{root}` until it ends");
             self.sites.add_related(id, self.hir.expr(matched).span, held);
             for l in locals {

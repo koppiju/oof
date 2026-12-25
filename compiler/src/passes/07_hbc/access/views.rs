@@ -209,6 +209,12 @@ impl HeldAt<'_> {
     pub(crate) fn lexical_views(&self) -> impl Iterator<Item = usize> + '_ {
         self.held.lexical_views()
     }
+
+    /// How many registrations of the lexical view `v` may be open (`None`: not known, [`MAX_NESTING`] or more).
+    pub(crate) fn open_registrations(&self, v: usize) -> Option<usize> {
+        let open = self.held.lexical.get(&v).copied().unwrap_or(0);
+        (open < MAX_NESTING).then_some(open.into())
+    }
 }
 
 /// The views of one body and where they may be held.

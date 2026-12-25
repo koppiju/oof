@@ -379,7 +379,10 @@ pub(crate) fn mark_lent_accesses(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Bo
         if let StatementKind::Rt(op) = &mut bodies.get_mut(&d).expect("body").blocks[b].statements[k].kind
             && let RtOpKind::CheckAccess { lent, .. } = &mut op.kind
         {
-            *lent = how;
+            // (an access beside the exclusive view of an arm is lent already)
+            if *lent == Lent::No {
+                *lent = how;
+            }
         }
     }
     // the flags of each call, in the order of the callee's flagged parameters

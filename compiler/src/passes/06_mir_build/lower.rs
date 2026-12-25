@@ -292,6 +292,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// the bindings of `lock` blocks under a frame lock (D142) through which inner locks are taken in the side table
     /// of the root
     frames: HashMap<Local, inner_locks::InnerFrame>,
+    /// the values that the views of arms protect, by registration ([`Self::protect_matched`])
+    matched_by_view: HashMap<InstrId, Vec<Place>>,
     /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
     /// place (see `guards.rs`)
     guard_bindings: HashMap<LocalId, Place>,
@@ -368,6 +370,7 @@ pub(crate) fn lower_body(
         held,
         lock_bindings: HashSet::new(),
         frames: HashMap::new(),
+        matched_by_view: HashMap::new(),
         temp_sites: Vec::new(),
         guard_bindings: HashMap::new(),
         preplaced: HashMap::new(),

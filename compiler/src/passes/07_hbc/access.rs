@@ -199,7 +199,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
         let own_views = OwnViews::new(views);
         views.for_each_point(&mut |at, held| {
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
-            let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return };
+            let RtOpKind::CheckAccess { place, write, lent, beside } = &op.kind else { return };
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| facts.free.contains(&p)) { &none } else { under };
@@ -207,7 +207,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
             let callers_lent = own.is_some_and(|p| facts.lexically_free.contains(&p));
             let callers = callers.of(d);
             let (write, lent, through_param) = (*write, *lent, own.is_some());
-            let check = Access { id: op.id, at, place, write, lent, callers_lent, callers, through_param, monomorphic };
+            let check = Access { id: op.id, at, place, write, lent, beside, callers_lent, callers, through_param, monomorphic };
             out.insert(op.id, check.verdict(rel, body, regions, (&own_views, held), under));
         });
     }
@@ -280,6 +280,8 @@ struct Access<'b> {
     /// and match arms do not conflict with a lent access. One lent only if the caller lent the parameter
     /// (`Lent::IfLent`) is judged as not lent: the verdict must hold for both values of the flag
     lent: Lent,
+    /// the registrations of shared views of arms of the function on other fields of the root: no conflict
+    beside: &'b [InstrId],
     /// it reaches its root through the target of a lexically free parameter
     /// ([`foreign::ParamFacts::lexically_free`]): the views of `lock` blocks and match arms of the callers do not
     /// conflict with it (those of the function itself still may)
@@ -316,7 +318,13 @@ impl Access<'_> {
         let anchors = OnceCell::new();
         let anchors = || anchors.get_or_init(|| regions.private_anchors([self.id]));
         let tested = own.tested(regions, held, shared, !types.is_empty(), anchors);
-        let tested = tested.into_iter().map(|v| (&own.views.views[v], own.anchors(regions, v)));
+        // (a view on the same place may be open more often than for arms on other fields)
+        let is_beside = |v: &usize| {
+            let named = own.views.views[*v].ops.iter().filter(|(op, _)| self.beside.contains(op)).count();
+            named > 0 && held.open_registrations(*v).is_some_and(|open| open <= named)
+        };
+        let tested = tested.into_iter().filter(|v| !is_beside(v));
+        let tested = tested.map(|v| (&own.views.views[v], own.anchors(regions, v)));
         for (view, on) in tested.filter(|(v, _)| (self.write || v.exclusive) && !(lent && v.is_lexical())) {
             // (a view that can share no private root with the access, and no shared one of a common type, does not
             // conflict: its roots at the point need not be computed)
@@ -585,7 +593,7 @@ pub(crate) fn erasable_views<S: BuildHasher>(
     erased: &HashSet<InstrId, S>,
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
     let checks: Vec<ModeSite> = mode_sites(rel, bodies, &|op| match op {
-        RtOpKind::CheckAccess { place, write, lent: Lent::No | Lent::IfLent(_) } => Some((place, *write)),
+        RtOpKind::CheckAccess { place, write, lent: Lent::No | Lent::IfLent(_), .. } => Some((place, *write)),
         _ => None,
     });
     let checks: Vec<ModeSite> = checks.into_iter().filter(|c| !erased.contains(&c.site.id)).collect();

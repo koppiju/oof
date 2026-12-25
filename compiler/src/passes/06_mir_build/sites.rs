@@ -105,6 +105,12 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
             _ => {}
         }
     }
+    // the registrations an access check leaves out (none of a held view is removed)
+    for st in body.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+        if let mir::StatementKind::Rt(mir::RtOp { kind: mir::RtOpKind::CheckAccess { beside, .. }, .. }) = &mut st.kind {
+            beside.iter_mut().for_each(|id| id.ordinal = map[&id.ordinal]);
+        }
+    }
     // the registrations of the lenders' views (none is removed: each is the registration of the binding's arm or block)
     for id in body.lenders.values_mut() {
         id.ordinal = map[&id.ordinal];

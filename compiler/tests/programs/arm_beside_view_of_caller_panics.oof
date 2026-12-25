@@ -1,0 +1,29 @@
+//@ panic: access conflicts with a held view
+// The function writes a field beside its own arm, but its caller matches just that field: only the views of the
+// function's own arms are left out.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, Slot spare, ?Inventory bag, u32 gold)
+
+Player full_player() {
+    Player(Slot::Full(Inventory([1, 2, 3])), Slot::Full(Inventory([7])), none, 4)
+}
+
+u0 change(&mut Player player) {
+    if Slot::Full(spare) = &player.spare {
+        player.slot = Slot::Empty
+        io::println(f"{spare.items.len}")
+    }
+}
+
+u8 main() {
+    mut first := full_player()
+    link := &mut first
+    if Slot::Full(inventory) = &first.slot {
+        change(link)
+        io::println(f"{inventory.items.len}")
+    }
+    0
+}

@@ -148,8 +148,9 @@ impl Subsumption<'_> {
     /// otherwise a check that fails if it does not pass is added to `s` (a test does not fail, so it adds nothing).
     /// Checks of globals are never subsumed: another thread may change their views.
     fn access(&self, s: &mut State, op: &RtOp) -> Option<InstrId> {
-        let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return None };
-        if place.global.is_some() {
+        let RtOpKind::CheckAccess { place, write, lent, beside } = &op.kind else { return None };
+        // (a check that leaves views out says nothing about others)
+        if place.global.is_some() || !beside.is_empty() {
             return None;
         }
         let root = self.root(place);

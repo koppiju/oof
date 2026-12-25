@@ -1,0 +1,29 @@
+//@ panic: access conflicts with a held view
+// A function that gets the whole struct can write the matched field.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, Slot spare, ?Inventory bag, u32 gold)
+
+Player full_player() {
+    Player(Slot::Full(Inventory([1, 2, 3])), Slot::Full(Inventory([7])), none, 4)
+}
+
+u0 clear(&mut Player player) {
+    player.slot = Slot::Empty
+}
+
+u0 change(&mut Player player) {
+    if Slot::Full(inventory) = &player.slot {
+        player.gold += 1
+        clear(player)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut first := full_player()
+    change(&mut first)
+    0
+}

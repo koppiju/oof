@@ -59,7 +59,7 @@ impl<'a> Machine<'a> {
                 }
                 Ok(())
             }
-            RtOpKind::CheckAccess { place, write, lent } => match self.access_conflict(place, *write, self.lent(lent))? {
+            RtOpKind::CheckAccess { place, write, lent, beside } => match self.access_conflict(place, *write, self.lent(lent), beside.len())? {
                 Some(why) => Err(self.check_failed(site, why, span)),
                 None => Ok(()),
             },
@@ -126,7 +126,7 @@ impl<'a> Machine<'a> {
                     Err(stop) => Err(stop),
                 }
             }
-            RtOpKind::CheckAccess { place, write, .. } => Ok(self.access_conflict(place, *write, false)?.is_none()),
+            RtOpKind::CheckAccess { place, write, .. } => Ok(self.access_conflict(place, *write, false, 0)?.is_none()),
             RtOpKind::CheckNoLocksHeld => Ok(self.locks_held_conflict().is_none()),
             RtOpKind::CheckNotAncestor { owner, destination } => Ok(!self.owns_destination(owner, destination)?),
             _ => Err(self.unsupported("the test of a runtime check that has none natively")),
@@ -165,12 +165,15 @@ impl<'a> Machine<'a> {
     }
 
     /// Why an access (a write if `write`) to `place` conflicts with the views held on its root, if it does; through
-    /// a `lent` link only the views of tasks and the locks of shared-mutable storage count.
-    fn access_conflict(&mut self, place: &Place, write: bool, lent: bool) -> Run<Option<&'static str>> {
+    /// a `lent` link only the views of tasks and the locks of shared-mutable storage count, and `beside` shared views of
+    /// arms do not.
+    fn access_conflict(&mut self, place: &Place, write: bool, lent: bool, beside: usize) -> Run<Option<&'static str>> {
         let Some(root) = self.place_root(place)? else { return Ok(None) };
         let mut state = self.roots.meta(root).views;
         if lent {
             state = views::views(0, views::thread_views(state));
+        } else if beside > 0 {
+            state = views::views(views::lock_views(state) - beside as i32, views::thread_views(state));
         }
         Ok(views::access_conflict(state, write, self.task().thread, self.has_inner_writes()))
     }

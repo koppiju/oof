@@ -154,9 +154,13 @@ u8 main() {
 }
 ```
 
-An access on any *other* way to the same storage is still checked, even in the same function. A link that leads out of
-the storage root, to an element of a growable array or to the target of an owner, points to storage of its own, for
-which the view does not count.
+An access on any *other* way to the same storage is still checked, even in the same function. The other fields of a
+matched struct are the exception: while an arm works on `p.slot`, the function may read and write `p.gold`, because that
+does not change what the arm has bound. A write to `p.slot` itself or to all of `*p` is checked, and so is every access
+through another variable, such as a second link to the struct.
+
+A link that leads out of the storage root, to an element of a growable array or to the target of an owner, points to
+storage of its own, for which the view does not count.
 
 A second view on the same storage conflicts with the first one if one of them is exclusive, even if it is taken through
 the bound name.
