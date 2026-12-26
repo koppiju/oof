@@ -128,8 +128,8 @@ must then be consumed on every path:
 
 Letting a value go out of scope, `discard`, overwriting it, or destroying it as part of another value is a compile
 error, which names the consuming functions visible there (see [Destructors](../ownership/lifecycle.md#destructors)):
-outside the declaring module only the public ones, so a private destructor is never
-suggested; where no consuming function is visible, the error explains how the value can leave the scope instead.
+outside the declaring module only the public ones, so a private destructor (like the one of `std.process::Child`) is
+never suggested; where no consuming function is visible, the error explains how the value can leave the scope instead.
 
 ```oof
 @linear
@@ -187,9 +187,10 @@ fields it cannot destroy.
 
 ### Linear through a type parameter
 
-*Since 0.0.9* (Q98b). A generic wrapper is often exactly as linear as what it wraps: a buffered reader of a file
-of a socket must be consumed (it owns the socket), a buffered reader of standard input or of a file need not. `@linear(R)` declares that: the
-struct is linear for the instances whose argument for `R` is linear, and affine for the others.
+*Since 0.0.9* (Q98b). A generic wrapper is often exactly as linear as what it wraps: a buffered reader of a linear
+source must be consumed (it owns the source), a buffered reader of standard input, a file or a socket need not.
+`@linear(R)` declares that: the struct is linear for the instances whose argument for `R` is linear, and affine for
+the others.
 
 ```oof
 @linear(R)
@@ -200,8 +201,12 @@ u0 lines() {
     ..
 }
 
-TcpStream greet(TcpStream s) !IoErr {
-    mut r := BufReader(s)               // linear like the `TcpStream`: must be consumed, here by `into_inner`
+@linear
+struct Tape(..)                         // a source that must be handed back
+impl Read for Tape { .. }
+
+Tape scan(Tape t) !IoErr {
+    mut r := BufReader(t)               // linear like the `Tape`: must be consumed, here by `into_inner`
     ..
     r->into_inner()
 }
@@ -214,8 +219,8 @@ TcpStream greet(TcpStream s) !IoErr {
    field of it is: dropping it is the usual error, which names the linear value it stores and hints at a function
    that takes the wrapper by value and gives the value back.
 3. The fields that depend on the named parameters are checked for each instance; the others must be affine.
-4. At an error exit an instance is given up field by field, so a `BufReader[TcpStream]` gives up its `TcpStream` by
-   the stream's [error-path destructor](../errors.md#error-path-destructors).
+4. At an error exit an instance is given up field by field, so a `BufReader[Tape]` gives up its `Tape` by the
+   tape's [error-path destructor](../errors.md#error-path-destructors) if it has one.
 5. `@linear(R)` works for enums too.
 
 ## Affine structs

@@ -255,9 +255,10 @@ pub usize BUFFER_SIZE = 8192
 /// A reader that reads its source in large chunks into a buffer and hands the bytes out from there, so that many
 /// small reads (`read_line`, a few bytes at a time) cost few reads of the source. Implements `Read`.
 ///
-/// Linear exactly when its source is (`@linear(R)`): a reader of a socket must be consumed with `r->into_inner()`,
-/// which returns the source (bytes read ahead into the buffer and not handed out yet are lost then), while a reader
-/// of a file or of standard input may simply go out of scope (the file is closed then).
+/// Linear exactly when its source is (`@linear(R)`): a reader of a linear source must be consumed with
+/// `r->into_inner()`, which returns the source (bytes read ahead into the buffer and not handed out yet are lost
+/// then), while a reader of a file, a socket or standard input may simply go out of scope (a file or a socket is
+/// closed then).
 @linear(R)
 pub struct BufReader[R: Read](R inner, [u8] buf, usize pos, usize filled)
 

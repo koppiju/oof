@@ -183,8 +183,8 @@ u8 opt_code(Opt o) {
     }
 }
 
-/// An open socket. Linear: it must be closed with `s->try_close()`.
-@linear
+/// An open socket. Affine: it is closed when it goes out of scope, ignoring a failure to close; `s->try_close()`
+/// closes it earlier and returns that failure.
 pub struct Socket(i32 fd)
 
 /// A new socket of the family `domain` and the type `kind`; non-blocking if `nonblocking`. It is not inherited by
@@ -360,13 +360,10 @@ impl Socket {
         discard checked(unsafe sys::oofsal_net_close(fd))!
     }
 
-    /// Gives the socket up: closes it and ignores a failure. Runs by itself where an error leaves a function that
-    /// still holds the socket (`@implicit(on_error)`); call it as `s->drop()` to give one up on purpose.
+    /// Closes the socket and ignores a failure: runs by itself wherever a socket is destroyed (it goes out of scope,
+    /// is overwritten or given up with `discard s`), also where an error leaves a function.
     @nowait @nopanic @noalloc
-    @implicit(on_error) pub u0 drop(Self self) {
-        fd, .. := self
-        discard unsafe sys::oofsal_net_close(fd)
-    }
+    @implicit pub u0 drop(Self self) { discard unsafe sys::oofsal_net_close(self.fd) }
 }
 
 // The local (`peer` 0) or remote (1) address of the socket `fd`.
@@ -396,9 +393,8 @@ pub usize poll([]i32 fds, []u8 interest, []mut u8 ready, i64 timeout_ns) !NetErr
     n as usize
 }
 
-/// The addresses a host name resolved to, read one by one with `next`. Linear: it must be closed with
-/// `l->close()`.
-@linear
+/// The addresses a host name resolved to, read one by one with `next`. Affine: the list is released when it goes out
+/// of scope; `l->close()` releases it earlier.
 pub struct Lookup(#mut u8 list, #mut u8 cursor, u16 port)
 
 /// Resolves the host name or numeric address `host` for sockets of the type `kind`; the addresses carry the port
@@ -428,11 +424,8 @@ impl Lookup {
         discard unsafe sys::oofsal_net_resolve_free(list)
     }
 
-    /// Releases the list like `close`; runs by itself where an error leaves a function that still holds the
-    /// lookup (`@implicit(on_error)`).
+    /// Releases the list like `close`; runs by itself wherever a lookup is destroyed (it goes out of scope, is
+    /// overwritten or given up with `discard l`), also where an error leaves a function.
     @nowait @nopanic @noalloc
-    @implicit(on_error) pub u0 drop(Self self) {
-        list, .. := self
-        discard unsafe sys::oofsal_net_resolve_free(list)
-    }
+    @implicit pub u0 drop(Self self) { discard unsafe sys::oofsal_net_resolve_free(self.list) }
 }
