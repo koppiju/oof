@@ -147,7 +147,8 @@ be able to see that. It knows that an array is empty
 - after `pop` has returned `none`, as at the end of `while some(x) = a.pop() { .. }`,
 - after a test, as in `if a.len == 0 { .. }`,
 
-as long as the array is not changed again.
+as long as the array is not changed again. This includes the destructors that run when the array is destroyed: the
+destructor of another variable of the same scope must not be able to add an element through a link.
 
 ```oof
 use std.io

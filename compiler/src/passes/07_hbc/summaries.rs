@@ -65,6 +65,26 @@
 //! destructor ([`callees`]). Calls through function pointers and to functions without a body (`extern`) use the
 //! unknown-callee summary: every parameter retained and its metadata used, every root type destroyed.
 //!
+//! **Several destructors in one destruction.** A destruction runs the destructors of all members first, parents before
+//! the objects they own, then its check, and frees the storage last. Each destructor acts on what the ones before it
+//! left, and may leave links in, or move objects into, a value that is about to be freed. What an analysis knows
+//! before the statement is therefore not what holds when a later destructor runs or when the check runs. How the
+//! analyses of this pass treat a destruction that runs destructors:
+//!
+//! | analysis | the effects of the destructors on each other |
+//! |---|---|
+//! | link flow (`lifetime::link_flow`) | fixpoint over the destructors of all members, in any order |
+//! | region flow (`lifetime::region_flow`) | events derived from the state of that fixpoint (`during_destruction`) |
+//! | facts of a destructor's receiver (`lifetime::regions`) | judged after the steps of the destruction; no facts if a destructor that may run before it can change or link the storage, or can reach other members |
+//! | sealed regions (`lifetime::regions::sealed`) | accepted only if every destructor is inert, so none leaves anything |
+//! | derived links, owner origins, passed access checks, value conditions, array bounds | all facts that code outside the body can change end before the statement; the check of the group is not judged by them |
+//! | facts about the unlinked and the empty (`facts`) | end after the statement; the check of the group runs after the destructors, so a fact from before proves it only if they keep it |
+//! | emptiness of arrays with linear elements (`emptiness`) | an array is empty at its destruction only if no destructor of the same destruction may add elements |
+//! | fresh owners (`ownership`) | no link into a fresh object is ever stored, so no destructor reaches one |
+//! | object invariants (`object_invariants::window`) | a new window starts before the destructors; the check is judged by the invariants alone, which every destructor restores |
+//! | `destroys`, `writes`, `global_writes`, uncounted links, count fusion, pins, headers, lock orders, views | sets of types and functions, united over all destructors: the order plays no role |
+//! | teardown of globals (`teardown`) | the destructors of one global are one unit; the parts of a global are freed after the last of them (`c_parts::destruction`) |
+//!
 //! *Soundness.* The summaries are a fixpoint over the call graph, reached from "no effect": an effect is recorded as
 //! soon as one statement of the function or one callee's summary has it, and the iteration stops when no summary
 //! changes, so every finite chain of (explicit or implicit) calls that has an effect is accounted for. `lodges` is

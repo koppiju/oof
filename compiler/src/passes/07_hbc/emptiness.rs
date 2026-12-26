@@ -14,8 +14,11 @@
 //! - `LengthTest(c, P, b)`: the boolean local `c` holds whether the array at `P` is not empty (`b`: `c` is `0 < n`,
 //!   `n > 0` or `n != 0` with `LenOf(n, P)`) or is empty (`n == 0`); a branch on `c` tells on each edge.
 //!
-//! An obligation on `P` is met if `Empty(P)` holds; otherwise it is an error (which says so if `NonEmpty(P)` holds:
-//! the array definitely still holds an element). Obligations in blocks reached only if a call that cannot fail fails
+//! An obligation on `P` is met if `Empty(P)` holds and the destruction it stands before keeps the array empty: the
+//! destructors of a destruction run before anything is freed, and one of them (of another variable of the scope, say)
+//! may add elements through a link to an addressed `P` ([`Emptiness::filled_by`]). Otherwise it is an error (which
+//! says so if `NonEmpty(P)` holds: the array definitely still holds an element). Obligations in blocks reached only
+//! if a call that cannot fail fails
 //! (`feasibility`) are met. This proves the canonical pattern of spawning contexts into an array and joining them
 //! all, `while some(p) = ps.pop() { p->join() }` or `for p in ps { p->join() }` (whose
 //! consumed array forgets its elements until its length is 0), right before the array's destruction.
@@ -41,6 +44,7 @@ use std::collections::HashSet;
 
 use super::dataflow::{Edges, Visit, calls_before, forward, on_all_edges};
 use super::feasibility::feasible_blocks;
+use super::summaries::{destroyed_places, destroyed_values};
 use super::types::{Crossing, TypeRel};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
@@ -48,12 +52,12 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
-use crate::utils::items::def_module;
+use crate::utils::items::{def_module, item_path};
 
 /// An emptiness obligation: its source span (the destruction), the array and the block it is in.
 struct Obligation {
@@ -66,20 +70,25 @@ struct Obligation {
 enum Unmet {
     /// the array definitely holds an element
     Holds,
+    /// the array is empty until the destruction, whose destructors may add elements: this one, if it is known
+    Refilled(Option<DefId>),
     /// the array is not known to be empty, for the given reason
     Unknown(&'static str),
 }
 
 /// The error for the unmet obligation `ob`: at the destruction (the closing brace of the scope when it ends there),
 /// with the declaration of the array and the `push`es that may have added the remaining elements.
-fn unmet_error(module: ModuleId, rel: &TypeRel, body: &Body, ob: &Obligation, why: Unmet) -> Diag {
+fn unmet_error(program: &Program, rel: &TypeRel, body: &Body, ob: &Obligation, why: Unmet) -> Diag {
+    let module = def_module(program, body.owner);
     let desc = rel.tcx.place_desc(&body.locals, &ob.buffer);
     let decl = body.local(ob.buffer.local);
     let scope_end = ob.span.contains(decl.span);
     let span = if scope_end { ob.span.last_byte() } else { ob.span };
     let msg = match why {
         Unmet::Holds => format!("`{desc}` holds linear elements and is destroyed while it still holds an element"),
-        Unmet::Unknown(_) => format!("`{desc}` holds linear elements and may not be empty when it is destroyed"),
+        Unmet::Refilled(_) | Unmet::Unknown(_) => {
+            format!("`{desc}` holds linear elements and may not be empty when it is destroyed")
+        }
     };
     let mut d = Diag::error(module, span, msg);
     if let Some(name) = decl.name.as_deref().filter(|_| ob.buffer.projection.is_empty()) {
@@ -99,12 +108,25 @@ fn unmet_error(module: ModuleId, rel: &TypeRel, body: &Body, ob: &Obligation, wh
             d = d.local_label(span, format!("`{name}` is destroyed here, at the end of its scope"));
         }
     }
-    if let Unmet::Unknown(reason) = why {
-        d = d.note(format!("the compiler cannot prove it empty here: {reason}"));
+    let linear = "the elements are linear and cannot be destroyed implicitly, so the array must be empty when it is destroyed";
+    match why {
+        Unmet::Holds => {}
+        Unmet::Unknown(reason) => d = d.note(format!("the compiler cannot prove it empty here: {reason}")),
+        Unmet::Refilled(destructor) => {
+            if let Some(f) = destructor {
+                let (def, name) = (program.def(f), item_path(program, f));
+                d = d.label(def.module, def.span, format!("`{name}` runs before `{desc}` is destroyed and may add elements to it"));
+            }
+            return d
+                .note(
+                    "the array is empty before, but all destructors of a destruction run before anything is freed, and \
+                     this one may add elements through a link",
+                )
+                .note(linear)
+                .hint("destroy the value with this destructor first (`discard x`), then empty the array");
+        }
     }
-    d.note(
-        "the elements are linear and cannot be destroyed implicitly, so the array must be empty when it is destroyed",
-    )
+    d.note(linear)
     .hint(
         "consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`, or check it at run time \
          with `assume a.len == 0` before the destruction",
@@ -394,6 +416,26 @@ impl<'r> Emptiness<'r> {
         })))
     }
 
+    /// Whether the destruction that the obligation on the array at `p`, statement `k` of block `b`, stands before may
+    /// add elements to the array: it runs a destructor that may change the length of an array of its type, and links
+    /// to the array exist. Returns the destructor (`None`: one that is not known).
+    fn filled_by(&self, (b, k): (usize, usize), p: &Place) -> Option<Option<DefId>> {
+        if !self.addressed.contains(&p.local) {
+            return None;
+        }
+        let statements = &self.body.blocks[b].statements[k..];
+        // (only moves of overwritten values into temporaries stand between the two)
+        let destruction = statements.iter().find(|st| destroyed_places(&st.kind).is_some())?;
+        for q in destroyed_values(&destruction.kind) {
+            let Some(ty) = self.rel.place_ty(&self.body.locals, q) else { return Some(None) };
+            let fills = |d: &DefId| !self.rel.call_keeps_length(*d, false, &self.body.locals, p);
+            if let Some(d) = self.rel.destructors(ty).into_iter().find(fills) {
+                return Some(Some(d));
+            }
+        }
+        None
+    }
+
     /// The unmet obligations of the body (in the blocks marked `feasible`), with why they are not met.
     fn run(&self, feasible: &[bool]) -> Vec<(Obligation, Unmet)> {
         let join = |acc: &mut State, new: &State| {
@@ -406,9 +448,10 @@ impl<'r> Emptiness<'r> {
         let mut out = Vec::new();
         for (b, s) in ins.into_iter().enumerate() {
             let Some(mut s) = s.filter(|_| feasible[b]) else { continue };
-            for st in &self.body.blocks[b].statements {
+            for (k, st) in self.body.blocks[b].statements.iter().enumerate() {
                 if let StatementKind::EmptyObligation(buffer) = &st.kind
-                    && let Some(why) = self.unmet(&s, buffer)
+                    && let Some(why) =
+                        self.unmet(&s, buffer).or_else(|| self.filled_by((b, k), buffer).map(Unmet::Refilled))
                 {
                     out.push((Obligation { span: st.origin.span, buffer: buffer.clone(), block: b }, why));
                 }
@@ -428,10 +471,10 @@ pub(crate) fn check(
     failure_free: &FxHashSet<DefId>,
 ) -> Vec<Diag> {
     let mut diags = Vec::new();
-    for (d, body) in bodies {
+    for body in bodies.values() {
         let feasible = feasible_blocks(body, failure_free);
         for (ob, why) in Emptiness::new(rel, body).run(&feasible) {
-            diags.push(unmet_error(def_module(program, *d), rel, body, &ob, why));
+            diags.push(unmet_error(program, rel, body, &ob, why));
         }
     }
     diags.sort_by_key(|d| (d.module, d.span.lo));

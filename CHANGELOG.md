@@ -174,6 +174,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   lifetime check; now it takes what every destructor leaves for the next ones into account.
 - The destructors of a global's value all run before any part of the value is freed, as for local variables. Before, a
   destructor that followed a link to another part of the same global could read freed memory, also with `--hbc=full`.
+- An array of linear elements, such as `[Future[i32]]`, must also be empty after the destructors that run in the same
+  destruction. A destructor could add a future to the array when its scope ended, and nobody joined the task.
 - Fixed a memory-safety hole of constant indexes: an index written as a typed literal (`tab[200u8]` into a
   `[u8; 100]`) was neither rejected nor checked at run time, and neither was a plain literal into an array whose
   length is a const parameter (`xs[5]` in `u8 sixth[usize N](&[u8; N] xs)`, called with two elements); both read

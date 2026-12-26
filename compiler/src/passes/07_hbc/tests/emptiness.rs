@@ -92,3 +92,18 @@ fn obligations_are_removed_once_checked() {
     let statements = o.mir.bodies.values().flat_map(|b| b.blocks.iter()).flat_map(|bb| bb.statements.iter());
     assert!(statements.into_iter().all(|st| !matches!(st.kind, StatementKind::EmptyObligation(_))));
 }
+
+/// All destructors of a scope's end run before its values are freed, so one that may add an element to the array
+/// breaks the obligation, unless its value is destroyed before the array is emptied. One that only reads does not.
+#[test]
+fn a_destructor_of_the_same_destruction_may_fill_the_array() {
+    let late = "struct Late(&mut [Future[i32]] to)\n\
+                impl Late { @implicit pub u0 drop(Self self) { self.to.push(thread::spawn { 1 }) } }\n";
+    let quiet = "struct Quiet(&[Future[i32]] of)\n\
+                 impl Quiet { @implicit pub u0 drop(Self self) { _len := self.of.len } }\n";
+    let drain = "while some(p) = ps.pop() { i32 r = p->join() }\n assume ps.len == 0\n 0";
+    let main = |rest: &str| format!("u8 main() {{ mut ps := new [Future[i32]]\n {rest}\n {drain} }}");
+    assert_eq!(unmet(&format!("{late}{}", main("_late := Late(&mut ps)"))), [UNKNOWN]);
+    assert!(unmet(&format!("{late}{}", main("late := Late(&mut ps)\n discard late"))).is_empty());
+    assert!(unmet(&format!("{quiet}{}", main("_quiet := Quiet(&ps)"))).is_empty());
+}

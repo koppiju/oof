@@ -1,0 +1,16 @@
+//@ compile-fail: `jobs` holds linear elements and may not be empty when it is destroyed
+// The array is empty when the scope ends, but the destructor of `_late`, which is destroyed together with it, starts one
+// more task: nobody would join it.
+use std.io
+use std.thread
+
+struct Late(&mut [Future[i32]] jobs)
+impl Late { @implicit pub u0 drop(Self self) { self.jobs.push(thread::spawn { 5 }) } }
+
+u8 main() {
+    mut jobs := new [Future[i32]]
+    _late := Late(&mut jobs)
+    while some(job) = jobs.pop() { io::println(f"{Future::join(job)}") }
+    assume jobs.len == 0
+    0
+}

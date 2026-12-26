@@ -1,0 +1,20 @@
+//@ run
+// The value whose destructor starts a task is destroyed before the array is emptied.
+use std.io
+use std.thread
+
+struct Late(&mut [Future[i32]] jobs)
+impl Late { @implicit pub u0 drop(Self self) { self.jobs.push(thread::spawn { 5 }) } }
+
+struct Quiet(&[Future[i32]] jobs)
+impl Quiet { @implicit pub u0 drop(Self self) { io::println(f"{self.jobs.len} jobs") } }
+
+u8 main() {
+    mut jobs := new [Future[i32]]
+    _quiet := Quiet(&jobs)
+    late := Late(&mut jobs)
+    discard late
+    while some(job) = jobs.pop() { io::println(f"{Future::join(job)}") }
+    assume jobs.len == 0
+    0
+}
