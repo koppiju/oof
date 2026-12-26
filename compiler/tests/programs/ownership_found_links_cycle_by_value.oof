@@ -1,0 +1,21 @@
+//@ panic: runtime check O0001 in main failed: moving the owner here would make the object own itself
+// The holder is passed by value: `shuffle` still moves a child between the two places its links lead to, so
+// the trees of `v` and `d` are one region from the call on, and moving `v` below the node `lx` links to keeps
+// its ownership check.
+use std.io
+
+struct Node(i64 v, ?*mut Node next)
+
+struct Holder(&mut Node lv, &mut Node ly)
+
+u0 shuffle(Holder h) { h.lv.next = replace(&mut h.ly.next, none) }
+
+u8 main() {
+    v := new Node(1, some(new Node(2, none)))
+    d := new Node(10, some(new Node(11, none)))
+    lx := &mut *d.next?!
+    shuffle(Holder(&mut *v.next?!, &mut *d))
+    lx.next = some(v)
+    io::println("cycle made")
+    0
+}

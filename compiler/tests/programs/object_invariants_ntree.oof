@@ -1,5 +1,5 @@
 //@ run
-//@ report: 7 checks (4 ownership, 3 stack)
+//@ report: 6 checks (3 ownership, 3 stack)
 // The destructions of subtrees and of the whole tree are proven: no lifetime check, no link count.
 // ntree: an n-ary tree (a scene graph / directory tree) with a growable array of owned children and a parent link.
 // Operations: add_child, find (recursive), detach (takes a subtree out of its parent), reparent (moves a subtree
