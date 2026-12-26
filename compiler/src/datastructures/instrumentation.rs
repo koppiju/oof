@@ -260,8 +260,6 @@ pub enum ViewHolder {
     Arm,
     /// a running task that uses the storage by link, until its future is joined
     Context,
-    /// the lock of shared-mutable storage: an access through a link taken in its `lock` block must hold it
-    SyncLock,
 }
 
 impl Reason {

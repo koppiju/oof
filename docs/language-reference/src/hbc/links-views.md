@@ -108,6 +108,11 @@ and has not joined) and those its callers hold at the call.
   a task's accesses through its own link are what its view protects ([Views of
   tasks](../concurrency.md#views-of-tasks)). Functions called through pointers the compiler does not resolve, and
   destructors, have callers it does not see and keep their checks.
+- *Preview.* The lock of [`sync` storage](../concurrency.md#lock-blocks) is never checked: an access to such storage
+  is made through a link derived from the binding of a `lock` block on it, and no such link outlives the block (a
+  compile error), so the access runs while its thread holds the lock — also in a function called from the block,
+  whatever its other callers pass. A function called both inside and outside of `lock` blocks on `sync` storage has
+  no check for them.
 
 ```oof
 i64 scale(&mut Cell c, i64 by) {
@@ -148,8 +153,9 @@ target of an owner) is not lent: views on that root are other views.
 Why this is safe: a lent access concerns the root the lender's view is held on, while the view is held. Any other
 `lock` or arm view held on that root at the same time is compatible with the lender's: one that conflicts fails when
 it is registered (`a`). An exclusive lender therefore holds the root alone, and the links a shared lender lends are
-`&` links, which only read. What a lent access can still conflict with are the views of tasks and the locks of
-shared-mutable storage; where those cannot be ruled out, the access keeps a check `A` that looks at them only.
+`&` links, which only read. What a lent access can still conflict with are the views of tasks; where those cannot
+be ruled out, the access keeps a check `A` that looks at them only (and at the lock state of `sync` storage, which an
+access through a link into it always holds, see below).
 
 A function that is called with lent links by some calls and with other links by others keeps the checks of its
 accesses through the parameter, but they skip the views of `lock` blocks and match arms when the link is lent: the
