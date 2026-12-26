@@ -424,28 +424,34 @@ impl<'p> Checker<'p> {
     /// types, which of them are constant expressions and which run at run time (D103), that the constant ones do not
     /// depend on each other cyclically, and that every global can be destroyed implicitly.
     pub(super) fn check_statics(&mut self) {
-        let items: Vec<_> = self.static_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, *s)).collect();
+        // while compile-time evaluation stages, a global whose value a later stage computes is not checked (D238)
+        let consts = &self.program.consts;
+        let pending = |m: ModuleId, s: &ast::StaticItem| {
+            consts.staging && consts.pending_within(&self.program.module(m).name, s.value.span)
+        };
+        let items = self.static_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, *s));
+        let items: Vec<_> = items.filter(|(_, m, _, s)| !pending(*m, s)).collect();
+        // (first the conditions of all: an initializer may write a global that is declared after it)
+        for (def, module, _, s) in &items {
+            self.enter_module(*module);
+            if let Some(c) = s.cond.as_ref().and_then(|c| self.variable_condition(c, &s.name, self.static_tys[def])) {
+                self.static_conds.insert(*def, c);
+            }
+        }
         let mut scans = BTreeMap::new();
         for (def, module, item, s) in items {
             self.enter_module(module);
-            // while compile-time evaluation stages, a global whose value a later stage computes is not checked (D238)
-            if self.program.consts.staging && self.program.consts.pending_within(&self.program.module(module).name, s.value.span) {
-                continue;
-            }
             let ty = self.static_tys[&def];
             let mut scan = ConstScan::default();
             self.scan_const(&s.value, &mut scan);
             scans.insert(def, scan);
             self.require_destroyable_global(def, ty, item, s);
-            if let Some(c) = s.cond.as_ref().and_then(|c| self.variable_condition(c, &s.name, ty)) {
-                self.static_conds.insert(def, c);
-            }
             self.b = BodyCx::new(def, self.common.unit);
             let value = match self.computed_const(module, s.value.span) {
                 Some(ConstSite::Value(v)) => self.computed_literal(v, ty, &s.value),
                 _ => self.check_coerce(&s.value, ty),
             };
-            let body = self.finish_body(value);
+            let body = self.finish_checked_body(value);
             self.statics.insert(def, (ty, body));
         }
         let runtime = runtime_inits(&scans);
@@ -455,6 +461,16 @@ impl<'p> Checker<'p> {
         self.fold_static_consts();
         self.init_order = self.init_order(&deps, &runtime);
         self.runtime_inits = runtime;
+    }
+
+    /// The finished body with the value `value`, of a function or of the initializer of a global, after the checks that
+    /// need all of it.
+    fn finish_checked_body(&mut self, value: hir::ExprId) -> hir::Body {
+        let body = self.finish_body(value);
+        self.check_condition_writes(&body);
+        self.check_field_condition_links(&body);
+        self.check_intrinsic_uses(&body);
+        body
     }
 
     /// Checks the body of the function `def` (which has one and is not `extern`).
@@ -488,11 +504,8 @@ impl<'p> Checker<'p> {
         let value = self.check_fn_block(block, sig.ret, &f.sig);
         let post_check = self.post_check(def, &f.sig, sig.ret);
         self.b.pop_scope();
-        let mut body = self.finish_body(value);
+        let mut body = self.finish_checked_body(value);
         body.post_check = post_check;
-        self.check_condition_writes(&body);
-        self.check_field_condition_links(&body);
-        self.check_intrinsic_uses(&body);
         if f.constant {
             self.check_constant_value(&body, f.sig.span);
         }

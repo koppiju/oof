@@ -1,0 +1,14 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// The initializer of a global is checked like the body of a function.
+i64 get(&[i64; 4] xs, usize i: i < 4) { xs[i] }
+[i64; 4] data = [1, 2, 3, 4]
+
+u0 bump(&mut usize x) { *x = 100000000 }
+
+i64 first = {
+    mut usize at: at < 4 = 0
+    bump(&mut at)
+    get(&data, at)
+}
+
+u8 main() { first as u8 }

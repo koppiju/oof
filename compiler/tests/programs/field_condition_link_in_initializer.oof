@@ -1,0 +1,13 @@
+//@ compile-fail: this takes a mutable link to the field `Index.at`, which a condition reads
+// The initializer of a global is checked like the body of a function.
+struct Index(usize at: at < 4)
+
+u0 bump(&mut usize x) { *x = 100000000 }
+
+usize first = {
+    mut i := Index(0)
+    bump(&mut i.at)
+    i.at
+}
+
+u8 main() { first as u8 }

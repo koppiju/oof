@@ -1,0 +1,10 @@
+//@ compile-fail: this takes a mutable link to `at`, which has a condition
+// The global with the condition is declared after the one whose initializer writes it.
+usize first = {
+    l := &mut at
+    lock l as mut v { v = 100000000 }
+    1
+}
+sync usize at: at < 4 = 0
+
+u8 main() { first as u8 }
