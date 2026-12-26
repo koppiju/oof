@@ -29,8 +29,8 @@
 //!
 //! **Order:** the bodies of the program first (functions in `DefId` order, then global initializers), then the
 //! instances in the order they are requested. Each body is compacted afterwards, which drops the closures' leftover
-//! expressions. Finally the private functions whose uses all became uses of instances are removed, so that they are
-//! neither compiled nor reported.
+//! expressions. Finally the functions of the library and the private functions whose uses all became uses of instances
+//! are removed, so that they are neither compiled nor reported.
 
 mod escapes;
 mod instances;
@@ -45,6 +45,7 @@ use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::items::def_module;
 
 /// How deeply closures may be nested in the closures a function is specialized for (`g[f::lambda#1[main::lambda#2]]`).
 /// Deeper nesting only comes from a recursive function that wraps the closure it got in a new closure, whose
@@ -210,10 +211,11 @@ pub(super) fn specialize(program: &mut Program, typed: &mut Typed) -> Vec<Diag> 
         diags: Vec::new(),
         capped: false,
     };
-    // (public functions stay: a library's users may call them)
-    let private = |d: &DefId| !program.def(*d).is_pub;
+    // (public functions of the program stay: if it is a library, its users may call them; those of the standard
+    // library are only compiled for this program)
+    let replaceable = |d: &DefId| !program.def(*d).is_pub || program.module(def_module(program, *d)).is_library();
     let candidates: HashSet<DefId> =
-        sp.sources.keys().copied().chain(closure_functions(typed)).filter(private).collect();
+        sp.sources.keys().copied().chain(closure_functions(typed)).filter(replaceable).collect();
     let used_before = used_by_others(typed, &candidates);
     while let Some(job) = sp.queue.pop_front() {
         sp.run(program, typed, job);
@@ -243,9 +245,9 @@ fn used_by_others(typed: &Typed, candidates: &HashSet<DefId>) -> HashSet<DefId> 
     used
 }
 
-/// Removes the bodies of the (private) functions in `used_before` that the rest of the program no longer reaches: all their
-/// uses became uses of instances, so they would only be compiled (and reported) for nothing. Reachability starts at
-/// every other body, so that functions that only use each other (a recursive function and its lambda) go together.
+/// Removes the bodies of the functions in `used_before` that the rest of the program no longer reaches: all their uses
+/// became uses of instances, so they would only be compiled (and reported) for nothing. Reachability starts at every
+/// other body, so that functions that only use each other (a recursive function and its lambda) go together.
 fn drop_replaced(typed: &mut Typed, used_before: HashSet<DefId>) {
     let all = typed.bodies.keys().chain(typed.statics.keys());
     let mut stack: Vec<DefId> = all.filter(|d| !used_before.contains(d)).copied().collect();
@@ -324,5 +326,39 @@ fn put_body(typed: &mut Typed, def: DefId, body: Body) {
         None => {
             typed.bodies.insert(def, body);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::passes::mir_build::lift;
+    use crate::passes::resolver::{Library, load_source_with};
+    use crate::passes::type_checker::check_program;
+    use crate::utils::diag::Diags;
+    use crate::utils::items::item_path;
+
+    /// The functions of the library module `std.probe` that are compiled for a program with the statement `body`.
+    fn compiled(body: &str) -> Vec<String> {
+        let probe = "/// Calls `f`.\npub u32 apply(fn u32 (u32) f, u32 x) { f(x) }\n";
+        let src = format!("use std.probe::{{apply}}\nu32 twice(u32 x) {{ x *% 2 }}\nu8 main() {{ {body}; 0 }}");
+        let mut diags = Diags::default();
+        let library = Library::embedded().with_module("std.probe", probe);
+        let mut program = load_source_with(&src, &library, &mut diags);
+        let mut typed = check_program(&program, &mut diags);
+        assert!(!diags.has_errors(), "{:?}", diags.list);
+        assert!(lift(&mut program, &mut typed).is_empty());
+        let names = typed.bodies.keys().map(|d| item_path(&program, *d));
+        let mut names: Vec<String> = names.filter(|n| n.starts_with("probe::")).collect();
+        names.sort();
+        names
+    }
+
+    /// A public function of the library is dropped as well if every use became one of an instance, but not if it is
+    /// also called with a function.
+    #[test]
+    fn replaced_library_functions_are_dropped() {
+        assert_eq!(compiled("n := 2u32; discard apply(x => x *% n, 1)"), ["probe::apply[main::lambda#1]"]);
+        let both = compiled("n := 2u32; discard apply(x => x *% n, 1); discard apply(twice, 1)");
+        assert_eq!(both, ["probe::apply", "probe::apply[main::lambda#1]"]);
     }
 }
