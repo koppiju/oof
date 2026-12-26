@@ -38,6 +38,7 @@ impl Gen {
         let (thread_locals, thread_local_runs) =
             super::thread_locals::scenarios(self.seed, self.limits.thread_local_percent);
         let (frozen, frozen_runs) = super::frozen::scenarios(self.seed, self.limits.frozen_percent);
+        let (enclosing, enclosing_runs) = super::enclosing::scenarios(self.seed, self.limits.enclosing_percent);
         let structures = super::structures::scenarios(self.seed, super::structures::Mix::of(&self.limits));
         let decoys = super::structures::decoys(self.seed, self.limits.structure_pub_percent, &structures);
         let (counting_items, countings) = super::counting::scenarios(self.seed, self.limits.count_percent);
@@ -57,6 +58,7 @@ impl Gen {
             ("st_run", structures.len()),
             ("ex_run", extremes.len()),
             // last: a frozen check fails in many of them
+            ("en_run", enclosing_runs),
             ("fr_run", frozen_runs),
         ];
         let main = self.main_body(&runs);
@@ -108,6 +110,7 @@ impl Gen {
         }
         out.extend(thread_locals);
         out.extend(frozen);
+        out.extend(enclosing);
         out.extend(structure_items);
         out.extend(structures.into_iter().flatten());
         out.extend(counting_items);

@@ -62,6 +62,10 @@ struct Cli {
     /// percentage of programs with frozen-storage scenarios (destructors that change storage a walk may destroy)
     #[arg(long, default_value_t = Limits::default().frozen_percent)]
     frozen_percent: usize,
+    /// percentage of programs with enclosing-storage scenarios (destructors that change the storage around the
+    /// place they are overwritten in)
+    #[arg(long, default_value_t = Limits::default().enclosing_percent)]
+    enclosing_percent: usize,
     /// no `lock` blocks and no shared-mutable variables among the statements (with `--context-weight 0`: sequential
     /// programs)
     #[arg(long)]
@@ -156,6 +160,7 @@ fn main() -> ExitCode {
         destructor_percent: cli.destructor_percent,
         thread_local_percent: cli.thread_local_percent,
         frozen_percent: cli.frozen_percent,
+        enclosing_percent: cli.enclosing_percent,
         structure_percent: cli.structure_percent,
         structure_array_percent: cli.structure_array_percent,
         structure_keyed_percent: cli.structure_keyed_percent,
