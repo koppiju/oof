@@ -204,3 +204,51 @@ fn accesses_under_a_callers_lock_on_ordinary_storage_stay_checked() {
     assert!(!details.is_empty(), "{verdicts:?}");
     assert!(details.iter().all(|d| d.contains("in a `lock` block") && !d.contains("sync")), "{details:?}");
 }
+
+/// The shared views of match arms on a recursive type (estd json): `at` returns a link into the matched value and
+/// `count` reads through its binding, but no write check and no exclusive registration may concern the roots, so
+/// the views are erased with their releases although `total` may run inside its own arms.
+const SHARED_ARMS: &str = "enum T(Leaf(i64 v), Node([T] kids))
+impl T {
+    usize .count() { match this { T::Node(kids) => kids.len, _ => 0 } }
+    ?&T .at(usize i) { match this { T::Node(kids) => { if i < kids.len { return &kids[i] } none }
+        _ => none } }
+    usize .total() { match this { T::Node(kids) => { mut n := 0usize
+        mut i := 0usize
+        while i < kids.len { n += kids[i].total()
+            i += 1 }
+        n }
+        _ => 1 } }
+}
+";
+
+#[test]
+fn shared_views_that_only_other_shared_views_concern_are_erased() {
+    let src = format!(
+        "{SHARED_ARMS}u8 main() {{ t := T::Node(new [T::Leaf(1), T::Leaf(2)])\n k := t.at(1) else return 1\n \
+         (k.count() + t.total()) as u8 }}"
+    );
+    let o = run(&src);
+    for f in ["count", "at", "total"] {
+        assert!(o.all_proven(f, RtKind::ViewRegistration), "a shared view of `{f}` stays");
+    }
+}
+
+/// A write that may run while a shared view is held keeps the view, and so does an exclusive registration that may
+/// be entered while it is held (here in a function called from the arm); the release of every kept registration
+/// stays with it. Views that no such operation can run under are still erased: those of `total`.
+#[test]
+fn shared_views_stay_for_writes_and_exclusive_views_while_held() {
+    let write = "u0 f(&mut T t) { match &*t { T::Node(kids) => { n := kids.len\n *t = T::Leaf(n as i64) }\n _ => {} } }\n\
+                 u8 main() { mut t := T::Node(new [T::Leaf(1)])\n f(&mut t)\n t.total() as u8 }";
+    let exclusive = "u0 g(&mut T t) { match t { T::Node(kids) => kids.push(T::Leaf(1)),\n _ => {} } }\n\
+                     usize f(&T t, &mut T u) { match t { T::Node(kids) => { g(u)\n kids.len }\n _ => 0 } }\n\
+                     u8 main() { a := T::Node(new [T::Leaf(1)])\n mut b := T::Leaf(2)\n \
+                     (f(&a, &mut b) + a.total()) as u8 }";
+    for program in [write, exclusive] {
+        let o = run(&format!("{SHARED_ARMS}{program}"));
+        let kept = o.verdicts("f", RtKind::ViewRegistration);
+        assert!(kept.len() >= 2 && kept.iter().all(|v| *v != Verdict::Proven), "{program}: {kept:?}");
+        assert!(o.all_proven("total", RtKind::ViewRegistration), "{program}");
+    }
+}

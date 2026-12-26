@@ -42,11 +42,15 @@
 //! **Context views.** The view of a context start is erased like a registration if no remaining operation that runs
 //! while it is held reads it ([`erasable_context_views`], D149).
 //!
-//! **Registration.** A view registration (`enter_view`/`exit_view`) is observable by access checks on
-//! intersecting roots and by registrations on intersecting roots (a conflicting `lock` fails). It is erased if no
-//! remaining access check and no *other* registration may concern its root, and its own site cannot be entered
-//! again while the view is held: the containing function is not recursive and the program makes no indirect
+//! **Registration.** A view registration (`enter_view`/`exit_view`) is observable only by the operations that
+//! conflict with it on intersecting roots: a remaining unlent access check that writes or, if the view is exclusive,
+//! any one; another registration of which at least one of the two is exclusive (a conflicting `lock` fails) — and
+//! only if the view may be held when that operation runs (`Timing`: held by the operation's own function there, or
+//! by a caller of it). It is erased if none of them remains and, for an exclusive view, its own site cannot be
+//! entered again while the view is held: the containing function is not recursive and the program makes no indirect
 //! calls (a site re-executes only after the view of its previous execution has been released at the scope exit).
+//! Shared views never conflict with each other, so a shared registration that only reads and other shared
+//! registrations may concern is erased even in a recursive function ([`erasable_views`]).
 
 pub(crate) mod foreign;
 pub(crate) mod lending;
@@ -55,13 +59,13 @@ pub(crate) mod views;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use self::foreign::{Definitions, Param, foreign_free, through_param};
-use self::views::{BodyViews, CallerKind, Callers, Under, View, under_views};
+use self::views::{BodyViews, CallUnderViews, CallerKind, Callers, Under, View, calls_under_views, under_views};
 use super::lifetime::Location;
 use super::lifetime::regions::{Regions, ViewRoot};
 use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict, ViewHolder};
-use crate::datastructures::ir::mir::{Body, InstrId, Lent, Place, RtOpKind, StatementKind};
+use crate::datastructures::ir::mir::{Body, Callee, InstrId, Lent, Place, RtOpKind, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 
 /// Possible root types of the storage root containing `p` (empty for globals, which carry no metadata).
@@ -87,27 +91,30 @@ pub(crate) fn sites(
     bodies: &HashMap<DefId, Body>,
     pick: &dyn Fn(&RtOpKind) -> Option<&Place>,
 ) -> Vec<Site> {
+    mode_sites(rel, bodies, &|op| pick(op).map(|p| (p, false))).into_iter().map(|s| s.site).collect()
+}
+
+/// The sites of the operations `pick` selects in all bodies, with the mode `pick` reports for each.
+fn mode_sites(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    pick: &dyn Fn(&RtOpKind) -> Option<(&Place, bool)>,
+) -> Vec<ModeSite> {
     let mut out = Vec::new();
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
-        for bb in &body.blocks {
-            for st in &bb.statements {
+        for (b, bb) in body.blocks.iter().enumerate() {
+            for (k, st) in bb.statements.iter().enumerate() {
                 if let StatementKind::Rt(op) = &st.kind
-                    && let Some(p) = pick(&op.kind)
+                    && let Some((p, exclusive)) = pick(&op.kind)
                 {
-                    out.push(Site { id: op.id, roots: place_roots(rel, body, p) });
+                    let site = Site { id: op.id, roots: place_roots(rel, body, p) };
+                    out.push(ModeSite { site, exclusive, at: (b, k) });
                 }
             }
         }
     }
     out
-}
-
-pub(crate) fn enter_views(op: &RtOpKind) -> Option<&Place> {
-    match op {
-        RtOpKind::EnterView { place, .. } => Some(place),
-        _ => None,
-    }
 }
 
 /// The place of a registration of a view held by `holder`, excluding reads if `exclusive`.
@@ -118,25 +125,9 @@ fn enter_views_of(op: &RtOpKind, holder: ViewHolder, exclusive: bool) -> Option<
     }
 }
 
-pub(crate) fn exit_views(op: &RtOpKind) -> Option<&Place> {
-    match op {
-        RtOpKind::ExitView { place, .. } => Some(place),
-        _ => None,
-    }
-}
-
 pub(crate) fn access_checks(op: &RtOpKind) -> Option<&Place> {
     match op {
         RtOpKind::CheckAccess { place, .. } => Some(place),
-        _ => None,
-    }
-}
-
-/// The place of an access check that may read the views of `lock` blocks and match arms: one not made through a
-/// link that is always lent (D193).
-fn unlent_access_checks(op: &RtOpKind) -> Option<&Place> {
-    match op {
-        RtOpKind::CheckAccess { place, lent: Lent::No | Lent::IfLent(_), .. } => Some(place),
         _ => None,
     }
 }
@@ -351,47 +342,191 @@ pub(crate) fn recursive(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Option<
     Some(out)
 }
 
+/// A view registration or access check with the root types of its place and whether it excludes reads (a
+/// registration) or writes (a check): two of them conflict only if one of them does.
+struct ModeSite {
+    site: Site,
+    exclusive: bool,
+    at: Location,
+}
+
+impl ModeSite {
+    fn conflicts(&self, other: &ModeSite) -> bool {
+        (self.exclusive || other.exclusive) && self.site.roots.intersects(&other.site.roots)
+    }
+}
+
+/// When the views of `lock` blocks and match arms may be held, as far as the observers of a registration are
+/// concerned: a view may be held at an operation if the operation's function holds it there ([`BodyViews`]) or
+/// runs under it. A function runs under the registrations held at its calls (also by destructions) and those its
+/// callers run under, a least fixpoint over the call graph like [`under_views`], but per registration instead of
+/// per root type; a function whose callers are not all known (called through a pointer) runs under every view.
+struct Timing {
+    /// the registrations whose views may be held at each operation, by the function itself
+    held: HashMap<InstrId, HashSet<InstrId>>,
+    /// the registrations each function runs under (`None`: every one)
+    under: HashMap<DefId, Option<HashSet<InstrId>>>,
+}
+
+impl Timing {
+    /// The timing of the views at the operations `sites`, or `None` if the program starts tasks: a view of a task may
+    /// then be held while code of another thread runs, which the calls do not show, and every operation is taken to
+    /// run while every view is held.
+    fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sites: &[&ModeSite]) -> Option<Timing> {
+        let mut terminators = bodies.values().flat_map(|b| &b.blocks).map(|bb| &bb.terminator.kind);
+        if terminators.any(|t| matches!(t, TerminatorKind::Call { callee: Callee::Spawn(_), .. })) {
+            return None;
+        }
+        let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
+        let mut at: HashMap<(DefId, Location), Vec<InstrId>> = HashMap::new();
+        for s in sites {
+            at.entry((s.site.id.item, s.at)).or_default().push(s.site.id);
+        }
+        let mut held: HashMap<InstrId, HashSet<InstrId>> = HashMap::new();
+        for d in sorted_defs(bodies) {
+            let views = &views[&d];
+            views.for_each_point(&mut |point, here| {
+                for id in at.get(&(d, point)).into_iter().flatten() {
+                    held.entry(*id).or_default().extend(here.iter().flat_map(|v| registrations(&views.views[*v])));
+                }
+            });
+        }
+        Some(Timing { held, under: under_registrations(rel, bodies, &views) })
+    }
+
+    /// Whether the view of the registration `view` may be held while the operation `op` runs.
+    fn held_at(&self, view: &ModeSite, op: &ModeSite) -> bool {
+        let id = view.site.id;
+        self.held.get(&op.site.id).is_some_and(|h| h.contains(&id))
+            || self.under.get(&op.site.id.item).is_none_or(|u| u.as_ref().is_none_or(|u| u.contains(&id)))
+    }
+}
+
+/// The registrations of a view.
+fn registrations(view: &View) -> impl Iterator<Item = InstrId> + '_ {
+    view.ops.iter().map(|(op, _)| *op)
+}
+
+/// The registrations every function may run under (see [`Timing`]).
+fn under_registrations(
+    rel: &TypeRel,
+    bodies: &HashMap<DefId, Body>,
+    views: &HashMap<DefId, BodyViews>,
+) -> HashMap<DefId, Option<HashSet<InstrId>>> {
+    let unknown = Callers::new(rel, bodies);
+    let start = |d: &DefId| (unknown.of(*d) == CallerKind::Known).then(HashSet::new);
+    let mut under: HashMap<DefId, Option<HashSet<InstrId>>> = bodies.keys().map(|d| (*d, start(d))).collect();
+    let calls: Vec<(DefId, Vec<CallUnderViews>)> =
+        sorted_defs(bodies).into_iter().map(|d| (d, calls_under_views(rel, &views[&d]))).collect();
+    loop {
+        let mut changed = false;
+        for (caller, calls) in &calls {
+            for (callee, held) in calls {
+                // an unknown callee is one of the functions that already run under every view
+                let Some(callee) = *callee else { continue };
+                let from: Option<HashSet<InstrId>> = under[caller].clone().map(|mut u| {
+                    u.extend(held.iter().flat_map(|v| registrations(&views[caller].views[*v])));
+                    u
+                });
+                let Some(target) = under.get_mut(&callee) else { continue };
+                let before = target.as_ref().map(HashSet::len);
+                *target = match (target.take(), from) {
+                    (Some(mut t), Some(f)) => {
+                        t.extend(f);
+                        Some(t)
+                    }
+                    _ => None,
+                };
+                changed |= target.as_ref().map(HashSet::len) != before;
+            }
+        }
+        if !changed {
+            return under;
+        }
+    }
+}
+
 /// Erasable view registrations (both `enter_view` and the matching `exit_view`), with the observers of every kept
-/// one: the access checks on intersecting roots, else the other registrations on them, else the registration itself
-/// (in a function that may be re-entered while the view is held).
+/// one: the access checks that conflict with it and may run while its view is held, else the other registrations
+/// that conflict with it while one of the two views is held, else the registration itself (an exclusive one in a
+/// function that may be re-entered while the view is held).
+///
+/// A lock view is read only by remaining unlent access checks and by `enter_view` (lent checks and the views of
+/// context starts read only the thread views, `oofrt_access_conflict`), and only a conflicting one fails because of
+/// it: a write check or an exclusive registration for a shared view, any of them for an exclusive one; and only
+/// while the view is held ([`Timing`]). A registration none of whose readers can see it is unobservable. Shared
+/// views never conflict with each other, not even with another execution of the same site, so a shared
+/// registration needs no test for re-entry. The relation between registrations is symmetric (two views conflict if
+/// either is entered while the other is held), so a registration erased for that reason never was the observer
+/// that keeps another one.
 pub(crate) fn erasable_views(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
     erased: &HashSet<InstrId>,
 ) -> (HashSet<InstrId>, HashMap<InstrId, Vec<InstrId>>) {
-    let checks: Vec<Site> =
-        sites(rel, bodies, &unlent_access_checks).into_iter().filter(|s| !erased.contains(&s.id)).collect();
-    let enters = sites(rel, bodies, &enter_views);
+    let checks: Vec<ModeSite> = mode_sites(rel, bodies, &|op| match op {
+        RtOpKind::CheckAccess { place, write, lent: Lent::No | Lent::IfLent(_) } => Some((place, *write)),
+        _ => None,
+    });
+    let checks: Vec<ModeSite> = checks.into_iter().filter(|c| !erased.contains(&c.site.id)).collect();
+    let enters = mode_sites(rel, bodies, &|op| match op {
+        RtOpKind::EnterView { place, mutable, .. } => Some((place, *mutable)),
+        _ => None,
+    });
+    // the timing of the views is computed only if some registration has a conflicting reader at all
+    let conflicting = enters.iter().any(|e| {
+        checks.iter().any(|c| c.conflicts(e)) || enters.iter().any(|o| o.site.id != e.site.id && o.conflicts(e))
+    });
+    let timing = match conflicting {
+        true => Timing::new(rel, bodies, &checks.iter().chain(&enters).collect::<Vec<_>>()),
+        false => None,
+    };
+    let held_at = |view: &ModeSite, op: &ModeSite| timing.as_ref().is_none_or(|t| t.held_at(view, op));
+    let observes_check = |c: &&ModeSite, e: &ModeSite| c.conflicts(e) && held_at(e, c);
+    let observes_enter = |o: &&ModeSite, e: &ModeSite| {
+        o.site.id != e.site.id && o.conflicts(e) && (held_at(e, o) || held_at(o, e))
+    };
     let rec = recursive(rel, bodies);
     let mut out = HashSet::new();
     let mut kept = HashMap::new();
-    let mut erasable_roots: Vec<(DefId, TySet)> = Vec::new();
     for e in &enters {
-        let mut observers: Vec<InstrId> =
-            checks.iter().filter(|c| c.roots.intersects(&e.roots)).map(|c| c.id).collect();
+        let mut observers: Vec<InstrId> = checks.iter().filter(|c| observes_check(c, e)).map(|c| c.site.id).collect();
         if observers.is_empty() {
-            observers = enters.iter().filter(|o| o.id != e.id && o.roots.intersects(&e.roots)).map(|o| o.id).collect();
+            observers = enters.iter().filter(|o| observes_enter(o, e)).map(|o| o.site.id).collect();
         }
-        let reentrant = rec.as_ref().is_none_or(|r| r.contains(&e.id.item));
+        let reentrant = e.exclusive && rec.as_ref().is_none_or(|r| r.contains(&e.site.id.item));
         match observers.is_empty() {
             true if !reentrant => {
-                out.insert(e.id);
-                erasable_roots.push((e.id.item, e.roots.clone()));
+                out.insert(e.site.id);
             }
             false => {
-                kept.insert(e.id, observers);
+                kept.insert(e.site.id, observers);
             }
             true => {
-                kept.insert(e.id, vec![e.id]);
+                kept.insert(e.site.id, vec![e.site.id]);
             }
         }
     }
-    // the matching exits: same function, same roots, and no kept registration on intersecting roots there
-    for x in sites(rel, bodies, &exit_views) {
-        let kept_here =
-            enters.iter().any(|e| !out.contains(&e.id) && e.id.item == x.id.item && e.roots.intersects(&x.roots));
-        if !kept_here && erasable_roots.iter().any(|(f, r)| *f == x.id.item && r == &x.roots) {
-            out.insert(x.id);
+    // the matching exits: those of the same place and mode in the same function, if all their registrations are
+    // erased (registrations of one place and mode have the same roots, so they are erased together)
+    for d in sorted_defs(bodies) {
+        let ops = bodies[&d].blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+            StatementKind::Rt(op) => Some(op),
+            _ => None,
+        });
+        let (mut enters, mut exits): (Vec<_>, Vec<_>) = (Vec::new(), Vec::new());
+        for op in ops {
+            match &op.kind {
+                RtOpKind::EnterView { place, mutable, .. } => enters.push((op.id, (place, *mutable))),
+                RtOpKind::ExitView { place, mutable } => exits.push((op.id, (place, *mutable))),
+                _ => {}
+            }
+        }
+        for (x, key) in exits {
+            let mut same = enters.iter().filter(|(_, k)| *k == key).peekable();
+            if same.peek().is_some() && same.all(|(e, _)| out.contains(e)) {
+                out.insert(x);
+            }
         }
     }
     (out, kept)

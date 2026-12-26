@@ -325,6 +325,20 @@ Bookkeeping is reported separately from checks because it can remain even where 
 is statically known not to conflict with anything inside its own block must still be registered if an access
 elsewhere — one that is checked dynamically — may run while the view is held.
 
+*Preview.* Conversely, a view registration is removed if nothing that remains could ever see it. A held view is
+seen only by an operation that conflicts with it, at a time when it is held:
+
+- a remaining access check that writes (or, for an exclusive view, any remaining access check), or the registration
+  of another view of which at least one of the two is exclusive — two shared views never conflict, not even two
+  executions of the same match arm in a recursive function;
+- and only if the view may be held while that operation runs: the operation's function holds it at that point, or
+  the function is called (directly or through other calls, also by destructors) from a point where the view may be
+  held. A function called through a pointer runs under every view, and in a program that starts tasks every
+  operation is assumed to run while every view is held.
+
+So the shared views of match arms that only read — `match this { Node(kids) => kids.len, _ => 0 }` in a recursive
+tree — cost nothing as long as no exclusive view and no checked write of the same type can run while they are held.
+
 ### Count fusion
 
 A link count is read only by lifetime checks, relocation checks, tests of `unlinked` and the isolation check of a
