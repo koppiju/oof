@@ -1,0 +1,21 @@
+//@ run
+//@ report: 0 checks
+// A joint assignment teaches nothing about its values, but the conditions still hold before and after it: neither the
+// index with the old position nor the one with the new position is checked.
+use std.io
+
+struct Cursor([i64; 4] items, usize at, usize end: at < end && at < 4)
+
+i64 item(&[i64; 4] items, usize i: i < 4) { items[i] }
+
+i64 restart(&mut Cursor c, usize at: at < 4) {
+    old := c.at
+    c.at, c.end = at, at + 1
+    item(&c.items, old) ^ item(&c.items, c.at)
+}
+
+u8 main() {
+    c := new Cursor([1, 2, 3, 4], 3, 4)
+    io::println(f"{restart(&mut *c, 1)}")
+    0
+}

@@ -141,7 +141,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
         out[b].statements.splice(0..0, stmts);
     }
     // flag initialization on entry: the paths of parameters are initialized, all others are not
-    let entry_origin = out.first().map(|b| b.terminator.origin).unwrap_or(Origin { span: body.span, node: NodeId(0) });
+    let entry_origin = out.first().map(|b| b.terminator.origin).unwrap_or(Origin::new(body.span, NodeId(0)));
     let mut flags: Vec<(Local, bool)> =
         flag_of.iter().map(|(p, l)| (*l, cx.is_arg(cx.paths.paths[*p].local))).collect();
     flags.sort();

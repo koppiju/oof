@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn removes_statements_and_detaches_checks() {
-        let origin = Origin { span: Span::default(), node: crate::datastructures::ir::ast::NodeId(0) };
+        let origin = Origin::new(Span::default(), crate::datastructures::ir::ast::NodeId(0));
         let id = |kind, ordinal| InstrId { item: DefId(0), kind, ordinal };
         let st = |kind| Statement { kind, origin };
         let decl = LocalDecl { ty: TyId(0), mutable: true, sync: false, name: None, span: Span::default(), cond: None };
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn replaces_proven_tests_by_true() {
-        let origin = Origin { span: Span::default(), node: crate::datastructures::ir::ast::NodeId(0) };
+        let origin = Origin::new(Span::default(), crate::datastructures::ir::ast::NodeId(0));
         let id = InstrId { item: DefId(0), kind: RtKind::LifetimeCheck, ordinal: 0 };
         let test = RtOp {
             id,

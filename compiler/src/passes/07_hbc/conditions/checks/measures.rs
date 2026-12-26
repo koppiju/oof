@@ -48,7 +48,7 @@ impl<'a> Paths<'a> {
         states.into_iter().all(|mut s| {
             s.extend(joined.iter().cloned());
             for st in &cx.body.blocks[b].statements[..at] {
-                statement(cx, &mut s, &st.kind);
+                statement(cx, &mut s, st);
             }
             measure_below(cx, &s, new, old)
         })

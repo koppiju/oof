@@ -343,7 +343,7 @@ fn proven_checks(
                 None if by_paths() => proven.push(by_facts((b, i))),
                 None => {}
             }
-            statement(cx, &mut s, &st.kind);
+            statement(cx, &mut s, st);
         }
     }
     proven

@@ -13,10 +13,11 @@
 //!   local ([`copied`], [`copied_facts`]): the facts of fields in elements, which no state names.
 //!
 //! *Soundness.* A struct value satisfies its conditions at every point of the program: the obligations of a write come
-//! before it, over the written operands (and the other fields, which the write does not change), and a joint
-//! assignment establishes them before its first write and reads nothing between its writes. Writes that do not name the
-//! field are rejected by the type checker (mutable links into such fields). Unsafe code must keep the conditions: a
-//! value that breaks them is not a valid value of its type.
+//! before it, over the written operands (and the other fields, which the write does not change). A joint assignment
+//! establishes them before its first write; until its last one the struct value is half written, and no statement of the
+//! assignment learns a condition ([`super::statement`]), also not the one that moves an old value out to destroy it
+//! later. Writes that do not name the field are rejected by the type checker (mutable links into such fields). Unsafe
+//! code must keep the conditions: a value that breaks them is not a valid value of its type.
 
 use super::super::types::TypeRel;
 use super::facts::{Fact, Facts, State, Val};

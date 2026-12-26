@@ -91,7 +91,7 @@ fn open_checks<'b>(cx: &Facts<'b>) -> Vec<Open<'b>> {
                 }
             }
             if state.is_some() {
-                statement(cx, &mut s, &st.kind);
+                statement(cx, &mut s, st);
             }
         }
     }

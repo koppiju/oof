@@ -341,7 +341,7 @@ pub(crate) fn lower_body(
 ) -> (Body, Vec<Diag>) {
     let value = hir.expr(hir.value);
     let span = value.span;
-    let origin = Origin { span, node: value.origin };
+    let origin = Origin::new(span, value.origin);
     let mut locals = vec![LocalDecl { ty: ret, mutable: true, sync: false, name: None, span, cond: None }];
     let mut map = HashMap::new();
     for (i, p) in hir.params.iter().enumerate() {
@@ -613,7 +613,8 @@ impl<'a> Builder<'a, '_> {
     /// Makes `e` the origin of the emitted code; returns the previous origin (to be restored by the caller).
     fn set_origin(&mut self, e: ExprId) -> Origin {
         let ex = self.hir.expr(e);
-        std::mem::replace(&mut self.origin, Origin { span: ex.span, node: ex.origin })
+        let inside = Origin { span: ex.span, node: ex.origin, ..self.origin };
+        std::mem::replace(&mut self.origin, inside)
     }
 
     /// Runs `f` with `e` as the origin of the emitted code.

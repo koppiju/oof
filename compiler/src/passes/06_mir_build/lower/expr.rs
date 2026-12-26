@@ -117,7 +117,9 @@ impl Builder<'_, '_> {
             Joint::Last => {
                 let mut writes = std::mem::take(&mut self.joint_writes);
                 writes.push((place, value));
+                self.origin.joint_assignment = true;
                 self.joint_assign(&writes);
+                self.origin.joint_assignment = false;
             }
         }
     }

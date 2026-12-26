@@ -291,7 +291,7 @@ fn decide_body<'b>(cx: &Facts<'b>, entry: State, solver: Option<SolverSettings>)
                     }
                 }
             }
-            statement(cx, &mut s, &st.kind);
+            statement(cx, &mut s, st);
         }
     }
     decided
@@ -396,7 +396,7 @@ fn context_entries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashMap<De
             let TerminatorKind::Call { callee: Callee::Spawn(spawn), args, .. } = &bb.terminator.kind else { continue };
             let Some(mut s) = ins[b].take() else { continue };
             for st in &bb.statements {
-                statement(&cx, &mut s, &st.kind);
+                statement(&cx, &mut s, st);
             }
             let captured: Vec<(Place, Place)> = args
                 .iter()
@@ -432,7 +432,7 @@ fn transfer(cx: &Facts, b: usize, s: &State) -> Edges<State> {
     let mut s = s.clone();
     let bb = &cx.body.blocks[b];
     for st in &bb.statements {
-        statement(cx, &mut s, &st.kind);
+        statement(cx, &mut s, st);
     }
     cx.terminator(&mut s, &bb.terminator.kind);
     if let TerminatorKind::Call { callee: Callee::Fn(g), args, destination, .. } = &bb.terminator.kind {
@@ -557,11 +557,22 @@ const IMPLIED_JOINS: u32 = 8;
 /// shrinks the in-state, and the analysis ends.
 const RELATED_JOINS: u32 = 8;
 
-/// The effect of a statement: that of [`Facts::statement`], and after the obligation of a write (or a construction)
-/// the condition is a fact (unless it is refuted); the conditions of the struct fields the statement reads are facts
-/// ([`fields`]). An assumed condition ([`ObligationReason::Assumed`]) is no fact after its obligation: its checks
-/// may lie elsewhere (the head of a loop), and the branches of the checks teach their facts themselves.
-fn statement(cx: &Facts, s: &mut State, st: &StatementKind) {
+/// The effect of a statement: that of [`Facts::statement`], and what it says about declared conditions: that of a proven
+/// obligation ([`learn_obligation`]), those of the variable it writes and those of the struct fields it reads
+/// ([`fields`]).
+///
+/// The statements of a joint assignment learn no condition from what they read and write
+/// ([`Origin::joint_assignment`](crate::datastructures::ir::mir::Origin)): they may lie between its writes, where the
+/// conditions of the written places can be false.
+fn statement(cx: &Facts, s: &mut State, st: &Statement) {
+    let half_written = st.origin.joint_assignment;
+    let st = &st.kind;
+    if let StatementKind::CondObligation(o) = st {
+        learn_obligation(cx, s, o);
+    }
+    if half_written {
+        return cx.statement(s, st);
+    }
     // the condition of a variable holds until it is written: facts about the old value keep it through its copies
     if let StatementKind::Assign(dest, _) = st {
         let dest = cx.normalize(s, dest);
@@ -573,21 +584,25 @@ fn statement(cx: &Facts, s: &mut State, st: &StatementKind) {
             .collect();
         s.extend(old);
     }
-    if let StatementKind::CondObligation(o) = st
-        && !matches!(o.reason, ObligationReason::Call { .. } | ObligationReason::Assumed { .. })
-        && decide(cx, s, &o.cond, &o.written) != Truth::Fails
-    {
-        for c in o.cond.conjuncts() {
-            let facts = conjunct_facts(cx, s, c);
-            s.extend(facts);
-        }
-    }
     let read = fields::read_facts(cx, s, st);
     s.extend(read);
     let copied = fields::copied(cx, s, st);
     cx.statement(s, st);
     if let Some(copied) = copied {
         s.extend(fields::copied_facts(cx, s, &copied));
+    }
+}
+
+/// After the obligation of a write (or a construction) the condition is a fact, unless it is refuted. An assumed
+/// condition ([`ObligationReason::Assumed`]) is no fact after its obligation: its checks may lie elsewhere (the head of a
+/// loop), and the branches of the checks teach their facts themselves.
+fn learn_obligation(cx: &Facts, s: &mut State, o: &CondObligation) {
+    let reasoned = !matches!(o.reason, ObligationReason::Call { .. } | ObligationReason::Assumed { .. });
+    if reasoned && decide(cx, s, &o.cond, &o.written) != Truth::Fails {
+        for c in o.cond.conjuncts() {
+            let facts = conjunct_facts(cx, s, c);
+            s.extend(facts);
+        }
     }
 }
 

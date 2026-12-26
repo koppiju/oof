@@ -176,7 +176,7 @@ struct B {
 }
 
 fn origin(span: Span) -> Origin {
-    Origin { span, node: NodeId(0) }
+    Origin::new(span, NodeId(0))
 }
 
 impl B {

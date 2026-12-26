@@ -1,0 +1,11 @@
+//@ compile-fail: the precondition `100000000 < 4` of `get` never holds here
+// The half-written value must not make the facts after the assignment contradictory.
+i64 get(&[i64; 4] xs, usize i: i < 4) { xs[i] }
+[i64; 4] data = [1, 2, 3, 4]
+struct P(usize lo, usize hi)
+
+u8 main() {
+    mut P p: p.lo < p.hi = P(0, 1)
+    p.lo, p.hi = 5, 10
+    get(&data, 100000000) as u8
+}

@@ -85,7 +85,8 @@ impl Builder<'_, '_> {
     pub(super) fn test_pat(&mut self, pat: PatId, place: Place, fail: BlockId) -> Vec<Bind> {
         let hir = self.hir;
         let pt = hir.pat(pat);
-        let saved = std::mem::replace(&mut self.origin, Origin { span: pt.span, node: pt.origin });
+        let inside = Origin { span: pt.span, node: pt.origin, ..self.origin };
+        let saved = std::mem::replace(&mut self.origin, inside);
         let place = self.adjust(place, pt.ty);
         let mut binds = Vec::new();
         match &pt.kind {

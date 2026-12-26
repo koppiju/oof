@@ -43,6 +43,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   in which an error carries a value, and by an `@implicit` constructor.
 - A lambda that is called where it is written (`((i64 n) => n + 1)(3)`) compiles with the full instrumentation (`--hbc=full`),
   too: the code generation reported a call through a value of unknown type.
+- A needed bounds check could be removed after a joint assignment to a variable with a condition. With
+  `mut Q p: p.at < p.n` and `p.at, p.n = z, n`, the compiler compared the new `p.at` with the old `p.n`, and an index
+  proven by that read out of bounds. In a joint assignment it relies on no declared condition any more until all places
+  are written.
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links
   `parent` and `window` to the panel that owns it. The compiler could take the paths on which such an item exists for
   impossible, and the lifetime check of its destruction was removed although a link to it was left.

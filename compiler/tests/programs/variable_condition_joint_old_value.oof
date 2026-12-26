@@ -1,0 +1,20 @@
+//@ panic: index 1000000 out of range for length 1
+// `p.at, p.n = z, n` writes `at` first. While `at` is new and `n` is old, the condition `p.at < p.n` says nothing about
+// the two: `z` is not below the old `p.n`, so the check of `t[z]` stays.
+use std.io
+
+struct Q(usize at, usize n)
+
+i64 go([]i64 t, usize z, usize n: z < n) {
+    mut Q p: p.at < p.n = Q(0, 1)
+    old := p.n
+    if t.len != old { return 0 }
+    p.at, p.n = z, n
+    t[z]
+}
+
+u8 main() {
+    t := [5i64]
+    io::println(f"{go(t[..], 1000000, 1000001)}")
+    0
+}
