@@ -32,8 +32,9 @@ The methods need no `use`. They are declared for the slice types `[]T` and `[]mu
 arrays (`[T]`) have them too, because a call on an array uses the slice of its elements. Text is a slice of `char`, so
 `"hello".starts_with("he")` works as well; [`std.str`](str.md) adds methods that only make sense for text.
 
-The methods do not copy or move the elements, unless their description says so. None of them fails or panics. Only
-`map` and `filter` allocate memory, for the array they return.
+The methods do not copy or move the elements, unless their description says so. None of them fails, and only
+[`sum`](#sum) can panic, if the sum is too large. Only `map` and `filter` allocate memory, for the array they return, and
+`reduce` for the clone of an element that owns memory.
 Values to search for are passed as a link: `a.index_of(&x)`.
 
 ## Access by index
@@ -238,6 +239,61 @@ flow
 
 The key can be of any type that implements [`Ord`](cmp.md#Ord). To compare by text, return a slice of it:
 `users.max(u => u.name[..])`.
+
+### `sum` {#sum}
+
+```oof,item
+pub T .sum()
+pub K .sum[K: num](fn K (&T) key)
+```
+
+The sum of the elements, or of the results of `key` for all elements; 0 for an empty slice. The elements or keys must be
+[numbers](num.md).
+
+The sum has the same type as what is added. If an integer sum does not fit, the program panics, as with `+`, and the
+[instrumentation report](../../language-reference/book/hbc/report.html) lists the check. To exclude that in practice, add
+in a wider type:
+
+```oof
+use std.io
+
+u8 main() {
+    bytes := [200u8, 100, 50]
+    io::println(bytes.sum(b => *b as u64))
+    0
+}
+```
+
+```text
+350
+```
+
+### `fold`, `reduce` {#fold}
+
+```oof,item
+pub B .fold[B](B init, fn B (B, &T) f)
+pub ?T .reduce(fn T (T, &T) f)
+```
+
+Combine all elements into one value. `f` gets the value so far and a link to the next element, and returns the new
+value. `fold` starts with `init`, which can be of any type. `reduce` starts with a clone of the first element, and its
+result is `none` for an empty slice.
+
+```oof
+use std.io
+
+u8 main() {
+    xs := [2u64, 3, 7]
+    io::println(xs.fold(1u64, (acc, x) => acc * *x))
+    io::println(xs.reduce((acc, x) => acc.max(*x)) else 0)
+    0
+}
+```
+
+```text
+42
+7
+```
 
 ### `map` {#map}
 

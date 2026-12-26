@@ -3,7 +3,9 @@
 //! - every library module is proven entirely static: programs that use all of them get no instrumentation report
 //!   entry located in a library file (owner requirement; `--report=all`, so `lock` blocks and `assume` count too),
 //!   and no library function keeps an operation that may panic (checked arithmetic or negation, an unwrap); their
-//!   builds compile the library in `@static(all)` mode (D-2026-12-17e), which the compiler checks;
+//!   builds compile the library in `@static(all)` mode (D-2026-12-17e), which the compiler checks. The one exception
+//!   is `sum` of `std.slice`, whose overflow is checked and reported like the program's own `+` (D-2026-12-17g):
+//!   `tests/programs/slice_sum.oof`;
 //! - the parts that need the process environment (command-line arguments, environment variables, standard input)
 //!   behave as documented; `tests/programs/liboof_*.oof` cover the rest;
 //! - every public item has a doc comment, which the language server shows on hover.

@@ -8,6 +8,7 @@
 // function that is passed, so a `@pure` function may use them with a pure one.
 
 use cix.arith
+use cix.num::{num}
 
 /// Access by index that cannot fail: `none` where the index is not below the length. Indexing with `s[i]` panics there
 /// instead (and keeps a bounds check where the compiler cannot prove the index); `get` makes the test part of the
@@ -146,6 +147,48 @@ impl []T {
 impl []T {
     /// A new growable array with the result of `f` for every element, in order: `words.map(w => w.len)`.
     pub [U] .map[U](fn U (&T) f) { for &x in *this => f(x) }
+}
+
+/// Combining the elements into one value.
+impl []T {
+    /// The sum of the results of `key` for all elements, 0 for an empty slice: `items.sum(i => i.price)`. An integer
+    /// sum that does not fit in its type panics like `+`, and the instrumentation report lists that check.
+    pub K .sum[K: num](fn K (&T) key) {
+        mut K total = 0
+        for &x in *this { total += key(x) }
+        total
+    }
+
+    /// Combines all elements, starting with `init`: `f` gets the value so far and a link to the next element and returns
+    /// the new value: `xs.fold(1, (acc, x) => acc * *x)`. `init` for an empty slice.
+    pub B .fold[B](B init, fn B (B, &T) f) {
+        mut acc := init
+        for &x in *this { acc = f(acc, x) }
+        acc
+    }
+}
+
+/// Combining the elements into one of their own type.
+impl []T: Clone {
+    /// Like `fold`, starting with a clone of the first element; `none` for an empty slice:
+    /// `xs.reduce((acc, x) => acc * *x)`.
+    pub ?T .reduce(fn T (T, &T) f) {
+        if this.len == 0 { return none }
+        mut acc := this[0].clone()
+        for i in 1..this.len { acc = f(acc, &this[i]) }
+        some(acc)
+    }
+}
+
+/// Adding numbers.
+impl []T: num {
+    /// The sum of the elements, 0 for an empty slice: `[1, 2, 3].sum()` is 6. An integer sum that does not fit in `T`
+    /// panics like `+`, and the instrumentation report lists that check; `xs.sum(x => *x as u64)` adds in a wider type.
+    pub T .sum() {
+        mut T total = 0
+        for x in *this { total += x }
+        total
+    }
 }
 
 /// Selecting elements.

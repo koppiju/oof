@@ -1,7 +1,7 @@
 //@ run
 // The methods of slices that take a function (`std.slice`), with lambdas whose types are inferred: `any`, `all`, `find`,
-// `position`, `count`, `min` and `max` with a key, `map` and `filter`, on arrays, growable arrays and slices, for no
-// element, one element, equal keys, elements that are moved instead of copied, and lambdas that capture variables.
+// `position`, `count`, `min` and `max` with a key, `fold`, `reduce`, `map` and `filter`, on arrays, growable arrays and
+// slices, for no element, one element, equal keys, elements that are moved instead of copied, and lambdas that capture variables.
 // `tests/liboof.rs` checks that the methods need no runtime checks.
 use std.io
 use std.slice
@@ -60,7 +60,19 @@ u0 numbers() {
     io::println(f"{empty.map(x => *x + 1).len} {empty.any(x => *x == 0)} {empty.all(x => *x == 0)}")
 }
 
+u0 combined() {
+    xs := [2u32, 3, 7]
+    u64 product = xs.fold(1, (acc, x) => acc *% (*x as u64))
+    io::println(f"{product} {xs[..0].fold(5, (acc, x) => acc ^ *x)}")
+    io::println(f"{xs.reduce((a, x) => a.max(*x)) else 0} {xs[..1].reduce((a, x) => a ^ *x) else 0} {xs[..0].reduce((a, x) => a ^ *x) == none}")
+    // values that are moved: the text so far goes into the function and comes back
+    [[char]] ls := ["a", "bc", "d"]
+    io::println(ls.fold(new [char], (acc, w) => { mut out := acc; out.append(w[..]); out }))
+    if some(longest) = ls.reduce((a, w) => if w.len > a.len { w.clone() } else { a }) { io::println(longest) }
+}
+
 u8 main() {
+    combined()
     words()
     for n in 0..5 { players(n) }
     numbers()

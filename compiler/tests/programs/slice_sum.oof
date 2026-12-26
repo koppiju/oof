@@ -1,0 +1,18 @@
+//@ run
+//@ report: 3 checks (3 arithmetic)
+//@ report: Inside: `slice::[]Item::sum[u32]`
+// The sums of numbers and of the results of a function (`std.slice`): 0 for no element, and the overflow of an integer sum
+// is checked and reported once for each type, like `+` in the program. Sums of floating point numbers need no check.
+use std.io
+
+struct Item([char] name, u32 price)
+
+u8 main() {
+    xs := [3u32, 4, 5]
+    io::println(f"{xs.sum()} {xs[..0].sum()} {xs[1..2].sum()} {[0.5, 0.25].sum()}")
+    items := [Item("tea", 3), Item("bread", 4)]
+    io::println(items.sum(i => i.price))
+    io::println(items.sum(i => i.name.len))
+    io::println(items.sum(i => i.price as f64 / 2.0))
+    0
+}

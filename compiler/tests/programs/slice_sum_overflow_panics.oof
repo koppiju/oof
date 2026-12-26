@@ -1,0 +1,10 @@
+//@ panic: overflow
+// A sum that does not fit in the type of the elements panics like `+`; in a wider type it fits.
+use std.io
+
+u8 main() {
+    xs := [200u8, 100]
+    io::println(xs.sum(x => *x as u32))
+    io::println(xs.sum())
+    0
+}
