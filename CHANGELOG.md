@@ -74,6 +74,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The proofs about linked structures (lists, trees with parent links) had the same fault: after a store through a link that
   is replaced by the store (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), the compiler lost track of the
   object the link still led to if it was created in the same function, and could remove the lifetime check of `n`.
+- Tasks that use the object of a global without `@tls` and `sync` at the same time no longer disturb each other's
+  bookkeeping: a program that only read the object could stop with "access conflicts with a held view", and `unlinked`
+  could give a wrong answer. Link counts and views of such objects are updated atomically if the program starts a task.
 - A data race in safe code is fixed: a global variable that is neither `@tls` nor `sync` never changes, but the object it
   owns could be written through it (`*mut Stats stats = new Stats(0)`, then `stats.hits += 1` in two tasks). Everything
   reached through such a variable is read-only now. Use `*mut sync Stats` and a `lock` block, or `@tls`.

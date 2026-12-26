@@ -1,0 +1,31 @@
+// Tasks link to the object of a global at the same time: no update of its link count gets lost.
+use std.io
+use std.thread
+struct Config(i64 limit)
+struct Seen(?&Config last)
+*mut Config config = new Config(1)
+@tls mut Seen seen = Seen(none)
+
+u0 keep(&Config c) { seen.last = some(c) }
+
+i64 work() {
+    mut sum := 0i64
+    for _i in 0..200_000 {
+        keep(config)
+        if some(c) = seen.last { sum += c.limit }
+        seen.last = none
+    }
+    sum
+}
+
+u8 main() {
+    a := thread::spawn work()
+    b := thread::spawn work()
+    c := thread::spawn work()
+    io::println(f"{a->join() + b->join() + c->join()}")
+    keep(config)
+    io::println(f"{unlinked(*config)}")
+    seen.last = none
+    io::println(f"{unlinked(*config)}")
+    0
+}
