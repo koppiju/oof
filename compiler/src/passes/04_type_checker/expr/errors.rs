@@ -325,6 +325,14 @@ impl<'p> Checker<'p> {
                 let hint = format!("handle the errors in the lambda with `catch {{ .. }}`, or {allow}");
                 Some(CannotFail { error, hint, allow: Some(allow.into()) })
             }
+            None if self.in_default_value() => {
+                let error = self.err(span, format!("{action} out of a default value")).note(
+                    "a default value is an argument, computed by the caller: it can neither fail in place of the \
+                     function nor of the caller",
+                );
+                let hint = "handle the errors in the default value: `catch ..`, or `!!` to panic";
+                Some(CannotFail { error, hint: hint.into(), allow: None })
+            }
             None => {
                 let ret = self.return_type_label();
                 let error = self

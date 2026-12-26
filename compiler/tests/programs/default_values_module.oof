@@ -1,0 +1,12 @@
+//@ run
+// A default value uses the private names of the module that declares it, not those of the caller (item 535).
+use std.io
+use .modules.default_values::{advance, Label}
+
+u32 STEP = 100
+
+u8 main() {
+    l := Label(size: STEP)
+    io::println(f"{advance(1)} {l.id} {l.size}")
+    0
+}

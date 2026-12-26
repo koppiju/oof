@@ -10,6 +10,7 @@ use super::annotations::Annotations;
 use super::aliases::TypeAliases;
 use super::conditions::{Condition, Measure, ParamNames};
 use super::def::{DefId, ModuleId};
+use super::defaults::DefaultValues;
 use super::generics::GenericItems;
 use super::test_plans::{SutTarget, TestPlan};
 use super::ty::{Common, FnTy, TyId, TyKind, Types};
@@ -305,6 +306,8 @@ pub struct Typed {
     pub runtime_inits: HashSet<DefId>,
     /// type-checked function bodies
     pub bodies: HashMap<DefId, hir::Body>,
+    /// the default values of parameters and fields; the bodies contain them where calls leave arguments out
+    pub defaults: DefaultValues,
     /// the bindings of each body (generic ones included) that hold a value a pattern moved out of a place, with the
     /// span of the place (D173); the lint about lost changes reads them
     pub moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,

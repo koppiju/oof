@@ -1,0 +1,7 @@
+Point(x: 0, y: 0) Point(x: 1, y: 0) Point(x: 0, y: 2) Point(x: 3, y: 4)
+Rect(w: 1, h: 2) Rect(w: 1, h: 7)
+5 8 6 8
+111 103 14 13
+15 some(3)
+hi none
+hi some(4)

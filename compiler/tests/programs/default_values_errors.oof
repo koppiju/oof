@@ -1,0 +1,19 @@
+//@ compile-fail: the default value of `height` cannot use the parameter `width`
+// Every error about default values once, for the rendered messages (item 535).
+u32 area(u32 width, u32 height = width) { width * height }
+u32 typed(u32 a, u32 b, u32 n = "three") { a + b + n }
+@copy struct Point(u32 x, u32 y = x)
+
+trait Scale { u32 .scaled(u32 by = 2, u32 plus) }
+@copy struct A(u32 v)
+impl Scale for A { u32 .scaled(u32 by = 3, u32 plus = 1) { this.v * by + plus } }
+
+u32 again(u32 x = again()) { x }
+u32 leave(u32 x = { return 1 }) { x }
+
+u8 main() {
+    typed(c: 1)
+    typed(n: 1)
+    typed(1, b: 2, 3)
+    0
+}

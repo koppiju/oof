@@ -1,6 +1,7 @@
 //! Expressions: the dispatcher over all expression kinds, literals, names and array literals
 //! (`docs/language-reference/src/expr/index.md`). The other expression kinds are checked in the sub-modules.
 
+mod arg_matching;
 mod assume;
 mod attr_reads;
 mod bare_variants;
@@ -11,6 +12,7 @@ mod collect;
 mod collections;
 mod concurrency;
 mod control_flow;
+mod default_args;
 mod else_errors;
 mod error_traces;
 mod errors;
@@ -141,6 +143,7 @@ impl<'p> Checker<'p> {
             K::Path { path, type_args } => self.check_path_expr(path, type_args, ex, span, origin),
             K::This => match self.b.this_local {
                 Some(l) => self.local_expr(l, span, origin),
+                None if let Some(d) = self.sibling_in_default("this", span) => self.reject(d, origin),
                 None => {
                     let d = self
                         .err(span, "`this` can only be used in methods")
@@ -399,6 +402,9 @@ impl<'p> Checker<'p> {
             None => {
                 if let Some(t) = ex.ty() {
                     self.b.unresolved_names.push((span, t));
+                }
+                if let Some(d) = self.sibling_in_default(&name, span) {
+                    return self.reject(d, origin);
                 }
                 let d = self.err(span, format!("cannot find value `{}` in this scope", name));
                 let d = self.unknown_name_hint(

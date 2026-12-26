@@ -1,0 +1,5 @@
+//@ compile-fail: the field-wise constructor of `Token` is private to its module
+// A private field stays private if its argument can be left out (item 535).
+use .modules.default_values::Token
+
+u8 main() { Token().id as u8 }

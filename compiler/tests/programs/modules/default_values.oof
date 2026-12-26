@@ -1,0 +1,11 @@
+//! A default value that uses private names of its module (`default_values_module.oof`).
+
+u32 STEP = 3
+
+u32 next(u32 v) { v + STEP }
+
+pub u32 advance(u32 from, u32 to = next(STEP)) { to - from }
+
+pub struct Label(pub u32 id = next(0), pub u32 size = STEP)
+
+pub struct Token(pub u32 id = 1, u32 _secret = STEP)

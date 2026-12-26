@@ -59,6 +59,13 @@ fn const_generic_errors_are_rendered_with_their_declarations() {
     compare("const_generic_errors.errors", &errors);
 }
 
+/// The errors about default values as rendered: each explains why and labels the declaration.
+#[test]
+fn default_value_errors_are_rendered_with_their_declarations() {
+    let (_, errors) = check_output("default_values_errors.oof", &[]);
+    compare("default_values_errors.errors", &errors);
+}
+
 /// The errors of supertraits and of bounds on trait parameters as rendered: each labels the impl and the
 /// requirement in the trait's declaration, and gives a hint.
 #[test]

@@ -344,7 +344,7 @@ impl Parser {
         Ok(FnItem { sig, body, constant: false })
     }
 
-    /// `( [ [mut] T name [: cond] {, [mut] T name [: cond]} [,] ] )`
+    /// `( [ [mut] T name [: cond] [= value] {, ...} [,] ] )`
     pub(super) fn params(&mut self) -> PResult<Vec<Param>> {
         self.delimited(false, |p| p.params_inner())
     }
@@ -359,13 +359,42 @@ impl Parser {
             let ty = self.ty()?;
             let name = self.expect_ident()?;
             let cond = self.condition()?;
-            params.push(Param { id: DUMMY_ID, attrs, is_mut, ty, name, cond, span: self.span_from(lo) });
+            let default = self.default_value(cond.as_deref())?;
+            params.push(Param { id: DUMMY_ID, attrs, is_mut, ty, name, cond, default, span: self.span_from(lo) });
             if !self.eat(Punct::Comma) {
                 break;
             }
         }
         self.expect(Punct::RParen)?;
         Ok(params)
+    }
+
+    /// `[= value]` at the end of a parameter or field: its default value.
+    fn default_value(&mut self, cond: Option<&Expr>) -> PResult<Option<Box<Expr>>> {
+        if !self.eat_typed_init(cond) {
+            return Ok(None);
+        }
+        self.expr().map(|e| Some(Box::new(e)))
+    }
+
+    /// Reports the default value of a parameter that cannot have one, if there is one here, and skips it. `owner`
+    /// names what the parameter belongs to, `why` tells why it takes no default value.
+    pub(super) fn reject_default_value(&mut self, owner: &str, why: &str) -> PResult<()> {
+        let lo = self.span().lo;
+        if !self.eat_typed_init(None) {
+            return Ok(());
+        }
+        self.expr()?;
+        self.push_error(ParseError {
+            notes: vec![
+                why.to_string(),
+                "hint: remove the default value and pass the argument in every call, or declare a function with this \
+                 default value and call it by its name"
+                    .to_string(),
+            ],
+            ..ParseError::new(format!("a parameter of {owner} cannot have a default value"), self.span_from(lo))
+        });
+        Ok(())
     }
 
     /// `[ param {, param} [,] ]`, a param being a type parameter `T [: Bound {+ Bound}]` or a const parameter
@@ -567,7 +596,7 @@ impl Parser {
         Ok(StructItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, fields, opaque })
     }
 
-    /// `( [ [pub] T name [: cond] {, ...} [,] ] )`
+    /// `( [ [pub] T name [: cond] [= value] {, ...} [,] ] )`
     fn field_defs(&mut self) -> PResult<Vec<FieldDef>> {
         if self.at(Punct::LBrace) {
             let span = self.span();
@@ -591,7 +620,9 @@ impl Parser {
             let ty = self.ty()?;
             let name = self.expect_ident()?;
             let cond = self.condition()?;
-            fields.push(FieldDef { id: DUMMY_ID, attrs, is_pub, ty, name, cond, span: self.span_from(lo) });
+            let default = self.default_value(cond.as_deref())?;
+            let span = self.span_from(lo);
+            fields.push(FieldDef { id: DUMMY_ID, attrs, is_pub, ty, name, cond, default, span });
             if !self.eat(Punct::Comma) {
                 break;
             }
@@ -672,8 +703,8 @@ impl Parser {
         });
     }
 
-    /// `( T {, T} [,] )` (a tuple variant) or `( T name {, T name} [,] )` (a record variant, D68): either every
-    /// payload type is followed by a field name or none is.
+    /// `( T {, T} [,] )` (a tuple variant) or `( T name [= value] {, ...} [,] )` (a record variant, D68): either
+    /// every payload type is followed by a field name or none is.
     fn variant_payload(&mut self) -> PResult<VariantKind> {
         self.delimited(false, |p| p.variant_payload_inner())
     }
@@ -690,7 +721,9 @@ impl Parser {
             let ty = self.ty()?;
             if is_pub || self.at_ident() {
                 let name = self.expect_ident()?;
-                fields.push(FieldDef { id: DUMMY_ID, attrs: vec![], is_pub, ty, name, cond: None, span: self.span_from(field_lo) });
+                let default = self.default_value(None)?;
+                let span = self.span_from(field_lo);
+                fields.push(FieldDef { id: DUMMY_ID, attrs: vec![], is_pub, ty, name, cond: None, default, span });
             } else {
                 types.push(ty);
             }
@@ -1164,6 +1197,7 @@ fn attr_record(item: &Item) -> Option<Item> {
         ty: p.ty.clone(),
         name: p.name.clone(),
         cond: None,
+        default: None,
         span: p.span,
     };
     let record = StructItem {

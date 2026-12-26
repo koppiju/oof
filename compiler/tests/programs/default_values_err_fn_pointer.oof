@@ -1,0 +1,6 @@
+//@ compile-fail: expected 1 argument, found 0
+u8 one(u8 x = 1) { x }
+u8 main() {
+    fn u8 (u8) f = one
+    f()
+}

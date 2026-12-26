@@ -32,6 +32,9 @@ pub enum DefKind {
     UnionEnum,
     /// a primitive type (`u8`, `u1`, ...)
     Primitive,
+    /// the default value of a parameter or field (`T name = value`), named like it; its parent is the function,
+    /// struct or variant
+    Default,
 }
 
 impl DefKind {
@@ -50,6 +53,7 @@ impl DefKind {
             DefKind::Extension => "an extension type",
             DefKind::TypeAlias => "a type alias",
             DefKind::Primitive => "a primitive type",
+            DefKind::Default => "a default value",
         }
     }
 }

@@ -55,6 +55,7 @@ mod affinity;
 mod aliases;
 mod assoc_consts;
 mod body;
+mod defaults;
 mod entry_hooks;
 mod exports;
 mod moved_out;
@@ -179,6 +180,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.inherit_purity();
     cx.inherit_halts();
     cx.static_types();
+    cx.declare_defaults();
     cx.condition_sigs();
     cx.field_condition_sigs();
     cx.enum_rules();
@@ -274,6 +276,8 @@ pub(super) struct Checker<'p> {
     /// see [`Typed::runtime_inits`]
     runtime_inits: HashSet<DefId>,
     bodies: HashMap<DefId, hir::Body>,
+    /// the default values of parameters and fields (`defaults.rs`)
+    defaults: defaults::Defaults<'p>,
     /// see [`Typed::moved_out`]
     moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,
     /// see [`Typed::tests`]
@@ -406,6 +410,7 @@ impl<'p> Checker<'p> {
             init_order: Vec::new(),
             runtime_inits: HashSet::new(),
             bodies: HashMap::new(),
+            defaults: defaults::Defaults::default(),
             moved_out: HashMap::new(),
             tests: Vec::new(),
             test_plans: HashMap::new(),
@@ -536,6 +541,7 @@ impl<'p> Checker<'p> {
             cix: self.cix,
             builtin_methods: self.builtin_methods,
             bodies: self.bodies,
+            defaults: self.defaults.values,
             moved_out: self.moved_out,
             tests: self.tests,
             test_plans: self.test_plans,

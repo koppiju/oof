@@ -37,7 +37,8 @@ fn conditions_are_side_effect_free_comparisons() {
     err("u0 g(u32 a: a << 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `<<`");
     err("u0 g(u32 a: a +% 1 > 2) { }\nu8 main() { 0 }", "this part of a precondition computes with `+%`");
     err("u0 g([]u32 xs, u32 a: xs[0] > a) { }\nu8 main() { 0 }", "indexes a sequence");
-    err("u0 g(u32 a: a = 1) { }\nu8 main() { 0 }", "expected");
+    // `= 1` is the default value, so the condition is only `a`
+    err("u0 g(u32 a: a = 1) { }\nu8 main() { 0 }", "this condition is a value of type `u32`, not a `u1`");
     err("u0 g(u32 a: a) { }\nu8 main() { 0 }", "this condition is a value of type `u32`, not a `u1`");
     err("u0 g(u32 a: c > 1) { }\nu8 main() { 0 }", "cannot find `c` in this condition");
 }

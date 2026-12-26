@@ -150,8 +150,8 @@ impl Renumber<'_> {
             f.id = self.id();
             f.attrs.iter_mut().for_each(|a| self.attr(a));
             self.ty(&mut f.ty);
-            if let Some(c) = &mut f.cond {
-                self.expr(c);
+            for e in f.cond.iter_mut().chain(&mut f.default) {
+                self.expr(e);
             }
         }
     }
@@ -161,8 +161,8 @@ impl Renumber<'_> {
             p.id = self.id();
             p.attrs.iter_mut().for_each(|a| self.attr(a));
             self.ty(&mut p.ty);
-            if let Some(c) = &mut p.cond {
-                self.expr(c);
+            for e in p.cond.iter_mut().chain(&mut p.default) {
+                self.expr(e);
             }
         }
     }

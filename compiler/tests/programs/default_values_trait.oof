@@ -1,0 +1,28 @@
+//@ run
+// The default value of a trait function holds for every implementation, also through a type parameter (item 535).
+use std.io
+
+trait Scale {
+    u32 .scaled(u32 by = 2)
+    u32 .twice_scaled(u32 by = 3) { this.scaled(by) * 2 }
+}
+
+@copy struct A(u32 v)
+@copy struct B(u32 v)
+
+impl Scale for A {
+    u32 .scaled(u32 by) { this.v * by }
+}
+
+impl Scale for B {
+    u32 .scaled(u32 by) { this.v + by }
+    override u32 .twice_scaled(u32 by) { by }
+}
+
+u32 through[T: Scale](&T x) { x.scaled() }
+
+u8 main() {
+    io::println(f"{A(5).scaled()} {B(5).scaled()} {A(5).twice_scaled()} {B(5).twice_scaled()}")
+    io::println(f"{through(&A(1))} {through(&B(1))} {A(5).scaled(7)}")
+    0
+}

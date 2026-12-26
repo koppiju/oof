@@ -1,0 +1,16 @@
+//@ run
+// An overload that fits without default values is called before one that needs them (item 535).
+use std.io
+
+u0 show(u32 _a) { io::println("one") }
+u0 show(u32 _a, u32 _b = 1) { io::println("two") }
+u0 pick([]char _s, u32 _n = 0) { io::println("text") }
+u0 pick(u32 _v, u32 _n = 0) { io::println("number") }
+
+u8 main() {
+    show(1)
+    show(1, 2)
+    pick("a")
+    pick(3)
+    0
+}

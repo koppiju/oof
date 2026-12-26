@@ -12,7 +12,8 @@
 //! its field-wise constructor; `Self(..)` in an impl of `T` is always the field-wise constructor (D71).
 
 use super::memory::is_builtin_receiver;
-use super::overloads::{Cand, ResolvedCall, accepts_args, arg_count_msg};
+use super::arg_matching::{accepts_args, arg_count_msg};
+use super::overloads::{Cand, ResolvedCall};
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
@@ -259,6 +260,9 @@ impl<'p> Checker<'p> {
 
     /// Reports that the callee `path` (written at `span`) names no function, with the hint that fits it.
     fn report_unknown_function(&mut self, path: &ast::Path, span: Span) {
+        if let Some(d) = self.sibling_in_default(&path_str(path), span) {
+            return self.emit(d);
+        }
         let d = self.err(span, format!("cannot find function `{}` in this scope", path_str(path)));
         let d = match (self.type_member_of_module(path), self.retired_rename(path)) {
             (Some(member), _) => self.type_member_hint(d, path, span, member),
@@ -1037,14 +1041,14 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
-    /// The candidate for the field-wise constructor of `def`: one parameter per field.
+    /// The candidate for the field-wise constructor of `def`: one parameter per field, with its default value.
     fn field_wise_cand(&mut self, def: DefId, known: &[TyId], ex: Expect) -> Cand {
         let fields = self.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
         let g = self.generics_of(def);
         let identity = self.identity_args(&g);
         let generic_ty = self.types.intern(TyKind::Struct { def, args: identity });
         let generic = self.cand_generics(def, known, generic_ty, ex);
-        Cand { def, params: fields.iter().map(|f| (f.name.clone(), f.ty)).collect(), generic }
+        Cand { def, params: self.cand_params(def, fields.into_iter().map(|f| (f.name, f.ty))), generic }
     }
 
     /// The value built by the field-wise constructor of `def` for a resolved call; the type arguments must satisfy
@@ -1096,7 +1100,7 @@ impl<'p> Checker<'p> {
         let identity = self.identity_args(&g);
         let generic_ty = self.types.intern(TyKind::Enum { def: parent, args: identity });
         let generic = self.cand_generics(parent, &known, generic_ty, ex);
-        let cand = Cand { def, params: params.collect(), generic };
+        let cand = Cand { def, params: self.cand_params(def, params), generic };
         let Some(resolved) = self.resolve_overload(name, &[cand], args, span) else {
             return self.error_expr(span, origin);
         };

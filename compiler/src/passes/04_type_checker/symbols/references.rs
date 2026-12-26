@@ -119,7 +119,7 @@ impl<'a> Walker<'a, '_> {
             ItemKind::Ext(_) => {}
             ItemKind::Struct(s) => {
                 self.generic_bounds(&s.generics);
-                s.fields.iter().for_each(|f| self.ty(&f.ty));
+                self.fields(&s.fields);
             }
             ItemKind::Enum(e) => {
                 self.generic_bounds(&e.generics);
@@ -127,7 +127,7 @@ impl<'a> Walker<'a, '_> {
                     match &v.kind {
                         ast::VariantKind::Unit { .. } => {}
                         ast::VariantKind::Tuple(tys) => tys.iter().for_each(|t| self.ty(t)),
-                        ast::VariantKind::Record(fields) => fields.iter().for_each(|f| self.ty(&f.ty)),
+                        ast::VariantKind::Record(fields) => self.fields(fields),
                     }
                 }
             }
@@ -174,6 +174,20 @@ impl<'a> Walker<'a, '_> {
         }
     }
 
+    fn fields(&mut self, fields: &'a [ast::FieldDef]) {
+        for f in fields {
+            self.ty(&f.ty);
+            self.default_value(f.default.as_deref());
+        }
+    }
+
+    /// The names in the default value `value` of a parameter or field, which has a checked body of its own.
+    fn default_value(&mut self, value: Option<&'a ast::Expr>) {
+        if let Some(e) = value {
+            self.with_body(self.def_of(e.id), |w| w.expr(e));
+        }
+    }
+
     /// The module of a `use` item and the names it imports (with their aliases).
     fn use_item(&mut self, u: &ast::UseItem) {
         if let Some(last) = u.module.last()
@@ -213,6 +227,7 @@ impl<'a> Walker<'a, '_> {
         for p in &f.sig.params {
             self.ty(&p.ty);
             p.cond.iter().for_each(|c| self.expr(c));
+            self.default_value(p.default.as_deref());
         }
         f.sig.error_ty.iter().for_each(|t| self.ty(t));
         // a library function that the program does not reach has no checked body: its names are not recorded

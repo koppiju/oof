@@ -21,7 +21,7 @@ impl Lints<'_> {
     pub(super) fn duplicate_keys(&mut self, def: DefId, body: &hir::Body) {
         let Some(map) = self.map_type() else { return };
         let module = self.program.def(def).module;
-        for e in &body.exprs {
+        for (_, e) in body.written_exprs() {
             let ExprKind::Coerce { kind: Coercion::ImplicitInit, expr } = e.kind else { continue };
             if !matches!(self.typed.types.kind(e.ty), TyKind::Struct { def, .. } if *def == map) {
                 continue;

@@ -3,6 +3,7 @@
 //! source order (`docs/language-reference/src/expr/calls.md#overload-resolution`).
 
 use super::format::TextConversion;
+use super::arg_matching::{ArgMap, match_args};
 use super::lambda_args::as_lambda;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -11,18 +12,27 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::coerce::{RANK_LINK, RANK_WIDEN};
-use crate::passes::type_checker::{Checker, plural};
+use crate::passes::type_checker::Checker;
 use crate::utils::diag::{Diag, Label};
 
 /// A function (or constructor) that a call may resolve to.
 #[derive(Debug, Clone)]
 pub(in crate::passes::type_checker) struct Cand {
     pub(in crate::passes::type_checker) def: DefId,
-    /// names and types of the parameters (including `this` for methods called as functions); for a generic
-    /// candidate, in terms of its type parameters
-    pub(in crate::passes::type_checker) params: Vec<(String, TyId)>,
+    /// the parameters (including `this` for methods called as functions)
+    pub(in crate::passes::type_checker) params: Vec<CandParam>,
     /// the type parameters of a generic candidate
     pub(super) generic: Option<CandGenerics>,
+}
+
+/// A parameter of a candidate.
+#[derive(Debug, Clone)]
+pub(in crate::passes::type_checker) struct CandParam {
+    pub(in crate::passes::type_checker) name: String,
+    /// for a generic candidate, in terms of its type parameters
+    pub(in crate::passes::type_checker) ty: TyId,
+    /// the default value, the argument of a call that leaves the parameter out
+    pub(super) default: Option<DefId>,
 }
 
 /// The type parameters of a generic candidate (`docs/language-reference/src/types/generics.md`).
@@ -40,9 +50,10 @@ pub(super) struct CandGenerics {
 }
 
 impl Cand {
-    /// A non-generic candidate.
-    pub(super) fn plain(def: DefId, params: Vec<(String, TyId)>) -> Cand {
-        Cand { def, params, generic: None }
+    /// A built-in method with one parameter.
+    pub(super) fn built_in(param: &str, ty: TyId) -> Cand {
+        let param = CandParam { name: param.into(), ty, default: None };
+        Cand { def: DefId(u32::MAX), params: vec![param], generic: None }
     }
 }
 
@@ -50,7 +61,7 @@ impl Cand {
 pub(super) struct ResolvedCall {
     /// index of the selected candidate
     pub(super) cand: usize,
-    /// the converted arguments in parameter order
+    /// the converted arguments in parameter order, with the default values of those left out
     pub(super) args: Vec<ExprId>,
     /// statements that evaluate the arguments in source order if named arguments reorder them
     pub(super) prelude: Vec<hir::Stmt>,
@@ -61,63 +72,13 @@ pub(super) struct ResolvedCall {
 /// A candidate that accepts the arguments of a call with several candidates.
 struct Viable {
     cand: usize,
-    /// the parameter of every argument
-    map: Vec<usize>,
+    /// the parameters of the arguments
+    map: ArgMap,
     /// the rank of the conversion of every argument
     ranks: Vec<u8>,
     /// the (instantiated) parameter types and type arguments
     params: Vec<TyId>,
     ty_args: Vec<TyId>,
-}
-
-/// "expected 2 arguments, found 3"
-pub(super) fn arg_count_msg(expected: usize, found: usize) -> String {
-    format!("expected {}, found {}", plural(expected, "argument"), found)
-}
-
-/// Matches arguments to parameters: returns for every argument the index of its parameter. Positional
-/// arguments come first; named arguments may follow in any order.
-fn match_args(params: &[(String, TyId)], args: &[ast::Arg]) -> Result<Vec<usize>, String> {
-    let mut map = Vec::new();
-    let mut assigned = vec![false; params.len()];
-    let mut seen_named = false;
-    for (i, a) in args.iter().enumerate() {
-        match &a.name {
-            None => {
-                if seen_named {
-                    return Err("a positional argument cannot follow a named argument".into());
-                }
-                if i >= params.len() {
-                    return Err(arg_count_msg(params.len(), args.len()));
-                }
-                assigned[i] = true;
-                map.push(i);
-            }
-            Some(n) => {
-                seen_named = true;
-                let Some(p) = params.iter().position(|(pn, _)| *pn == n.name) else {
-                    return Err(format!("there is no parameter named `{}`", n.name));
-                };
-                if assigned[p] {
-                    return Err(format!("the parameter `{}` is given more than once", n.name));
-                }
-                assigned[p] = true;
-                map.push(p);
-            }
-        }
-    }
-    if let Some(p) = assigned.iter().position(|a| !a) {
-        if args.iter().all(|a| a.name.is_none()) {
-            return Err(arg_count_msg(params.len(), args.len()));
-        }
-        return Err(format!("missing argument for parameter `{}`", params[p].0));
-    }
-    Ok(map)
-}
-
-/// Whether candidate `c` takes the arguments `args` by number and names (whatever their types).
-pub(super) fn accepts_args(c: &Cand, args: &[ast::Arg]) -> bool {
-    match_args(&c.params, args).is_ok()
 }
 
 /// Whether the argument `e` is an f-string.
@@ -143,13 +104,19 @@ impl<'p> Checker<'p> {
         let mut params = Vec::new();
         if let (true, Some(m), Some(st)) = (with_receiver, sig.receiver, sig.self_ty) {
             let t = self.types.link(m, st);
-            params.push(("this".to_string(), t));
+            params.push(CandParam { name: "this".to_string(), ty: t, default: None });
         }
         let sig = &self.fns[&def];
-        params.extend(sig.params.iter().map(|p| (p.name.clone(), p.ty)));
+        params.extend(self.cand_params(def, sig.params.iter().map(|p| (p.name.clone(), p.ty))));
         let result = sig.result;
         let generic = self.cand_generics(def, known, result, expected);
         Cand { def, params, generic }
+    }
+
+    /// The parameters `params` (names and types) of the function, struct or variant `owner`, with their default values.
+    pub(super) fn cand_params(&self, owner: DefId, params: impl Iterator<Item = (String, TyId)>) -> Vec<CandParam> {
+        let default = |index| self.defaults.values.of(owner, index).map(|d| d.def);
+        params.enumerate().map(|(i, (name, ty))| CandParam { name, ty, default: default(i) }).collect()
     }
 
     /// The type parameters of a candidate whose type parameters are those of `owner` (`None` if it has none).
@@ -163,15 +130,20 @@ impl<'p> Checker<'p> {
         Some(CandGenerics { owner, known, result, expected: ex.ty() })
     }
 
-    /// `name(T a, U b)` for diagnostics.
-    fn sig_str(&mut self, name: &str, c: &Cand) -> String {
-        let ps: Vec<String> = c.params.iter().map(|(n, t)| format!("{} {}", self.ty_str(*t), n)).collect();
-        format!("{}({})", name, ps.join(", "))
+    /// `name(T a, U b = value)` for diagnostics.
+    pub(super) fn sig_str(&mut self, name: &str, c: &Cand) -> String {
+        let params = c.params.iter().map(|p| {
+            let default = p.default.map(|d| format!(" = {}", self.default_text(d))).unwrap_or_default();
+            format!("{} {}{default}", self.ty_str(p.ty), p.name)
+        });
+        let params: Vec<String> = params.collect();
+        format!("{}({})", name, params.join(", "))
     }
 
     /// Resolves a call among `cands` and checks its arguments. If only one candidate accepts the arguments by
     /// number and names, the arguments are checked against its parameter types. Otherwise they are checked
-    /// without expectations, and the candidate whose implicit conversions rank best (`coerce.rs`) is selected.
+    /// without expectations, and the candidate whose implicit conversions rank best (`coerce.rs`) is selected; one that
+    /// needs default values is selected only if no other fits.
     pub(super) fn resolve_overload(
         &mut self,
         name: &str,
@@ -179,14 +151,14 @@ impl<'p> Checker<'p> {
         args: &[ast::Arg],
         span: Span,
     ) -> Option<ResolvedCall> {
-        let mut errors = Vec::new();
-        let mut matching: Vec<(usize, Vec<usize>)> = cands
+        let mut mismatches = Vec::new();
+        let mut matching: Vec<(usize, ArgMap)> = cands
             .iter()
             .enumerate()
             .filter_map(|(i, c)| match match_args(&c.params, args) {
                 Ok(m) => Some((i, m)),
-                Err(e) => {
-                    errors.push(e);
+                Err(m) => {
+                    mismatches.push(m);
                     None
                 }
             })
@@ -195,14 +167,8 @@ impl<'p> Checker<'p> {
             matching.retain(|(ci, map)| self.args_may_fit(&cands[*ci], args, map));
         }
         if matching.is_empty() {
-            if cands.len() == 1 {
-                let sig = self.sig_str(name, &cands[0]);
-                let label = self.cand_label(&cands[0], format!("`{name}` is declared here: `{sig}`"));
-                let d = self
-                    .err(span, errors.remove(0))
-                    .with_label_opt(label)
-                    .hint(format!("pass one argument per parameter of `{sig}`"));
-                self.emit(d);
+            if let ([cand], Some(mismatch)) = (cands, mismatches.pop()) {
+                self.report_arg_mismatch(name, cand, args, mismatch, span);
             } else {
                 let msg = format!("no overload of `{}` takes these arguments", name);
                 self.report_candidates(msg, name, cands.iter(), span);
@@ -213,15 +179,15 @@ impl<'p> Checker<'p> {
         if let [(ci, map)] = matching.as_slice() {
             if let Some(g) = &cands[*ci].generic {
                 let (ids, ty_args) = self.check_generic_args(&cands[*ci], g, args, map, span);
-                return Some(self.reorder_args(*ci, ids, map, ty_args));
+                return Some(self.complete_args(cands, *ci, ids, map, ty_args, span));
             }
             let mut ids = Vec::new();
             for (i, a) in args.iter().enumerate() {
-                let t = cands[*ci].params[map[i]].1;
+                let t = cands[*ci].params[map[i]].ty;
                 let because = self.param_label(&cands[*ci], map[i]);
                 ids.push(self.check_coerce_because(&a.value, t, because));
             }
-            return Some(self.reorder_args(*ci, ids, map, vec![]));
+            return Some(self.complete_args(cands, *ci, ids, map, vec![], span));
         }
         // several candidates: check the arguments without expectations, instantiate the generic candidates from
         // the argument types, and rank the conversions
@@ -247,6 +213,9 @@ impl<'p> Checker<'p> {
                 None => {}
             }
         }
+        if viable.iter().any(|v| v.map.omitted.is_empty()) {
+            viable.retain(|v| v.map.omitted.is_empty());
+        }
         let best: Vec<usize> = (0..viable.len())
             .filter(|&i| (0..viable.len()).all(|j| i == j || better(&viable[i].ranks, &viable[j].ranks)))
             .collect();
@@ -263,7 +232,7 @@ impl<'p> Checker<'p> {
                     false => self.coerce_because(*id, param, because),
                 };
             }
-            return Some(self.reorder_args(v.cand, ids, &v.map, v.ty_args));
+            return Some(self.complete_args(cands, v.cand, ids, &v.map, v.ty_args, span));
         }
         let arg_tys: Vec<String> = ids
             .iter()
@@ -309,14 +278,14 @@ impl<'p> Checker<'p> {
     fn check_args_of_overloads(
         &mut self,
         cands: &[Cand],
-        matching: &[(usize, Vec<usize>)],
+        matching: &[(usize, ArgMap)],
         args: &[ast::Arg],
     ) -> Vec<ExprId> {
         let mut ids = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let is_slice = matches!(&unparen(&a.value).kind,
                 ast::ExprKind::Index { index, .. } if matches!(unparen(index).kind, ast::ExprKind::Range { .. }));
-            let params: Vec<TyId> = matching.iter().map(|(c, map)| cands[*c].params[map[i]].1).collect();
+            let params: Vec<TyId> = matching.iter().map(|(c, map)| cands[*c].params[map[i]].ty).collect();
             let all_mutable = params.iter().all(|t| matches!(self.kind_of(*t), TyKind::Slice { mutable: true, .. }));
             let expect = if is_slice && all_mutable { Expect::Hint(params[0]) } else { Expect::None };
             ids.push(match &unparen(&a.value).kind {
@@ -358,25 +327,37 @@ impl<'p> Checker<'p> {
     }
 
     /// A label at the declaration of the candidate (none for built-in functions).
-    fn cand_label(&self, c: &Cand, msg: String) -> Option<Label> {
+    pub(super) fn cand_label(&self, c: &Cand, msg: String) -> Option<Label> {
         ((c.def.0 as usize) < self.program.defs.len()).then(|| self.def_label(c.def, msg))
     }
 
-    /// Brings the arguments of candidate `cand` (in source order) into parameter order. If that changes their
-    /// order, the arguments are evaluated into temporaries first, so that they are still evaluated in source
-    /// order (`docs/language-reference/src/expr/index.md#evaluation-order`).
-    fn reorder_args(&mut self, cand: usize, ids: Vec<ExprId>, map: &[usize], ty_args: Vec<TyId>) -> ResolvedCall {
-        let identity = map.iter().enumerate().all(|(i, p)| i == *p);
-        if identity {
+    /// The arguments of the call at `span` that resolved to `cands[cand]`: the written ones `ids` (in source order) and
+    /// the default values of the parameters left out, in parameter order. If the written ones are not the first
+    /// parameters in their order, all are evaluated into temporaries first: the written ones in source order, then the
+    /// default values in the order of their declaration (`docs/language-reference/src/expr/index.md#evaluation-order`).
+    fn complete_args(
+        &mut self,
+        cands: &[Cand],
+        cand: usize,
+        mut ids: Vec<ExprId>,
+        map: &ArgMap,
+        ty_args: Vec<TyId>,
+        span: Span,
+    ) -> ResolvedCall {
+        for (p, default) in &map.omitted {
+            ids.push(self.insert_default(*default, &cands[cand].params[*p].name, &ty_args, span));
+        }
+        let params: Vec<usize> = map.params.iter().copied().chain(map.omitted.iter().map(|(p, _)| *p)).collect();
+        if params.is_sorted() {
             return ResolvedCall { cand, args: ids, prelude: vec![], ty_args };
         }
         let mut prelude = Vec::new();
-        let mut out: Vec<Option<ExprId>> = vec![None; map.len()];
-        for (i, id) in ids.into_iter().enumerate() {
+        let mut out: Vec<Option<ExprId>> = vec![None; params.len()];
+        for (id, p) in ids.into_iter().zip(params) {
             let (ty, span) = (self.ety(id), self.ex(id).span);
             let l = self.b.add_local("<arg>", ty, false, LocalKind::Var, span);
             prelude.push(hir::Stmt::Local { local: l, init: Some(id) });
-            out[map[i]] = Some(self.add_derived_expr(ExprKind::Local(l), ty, id));
+            out[p] = Some(self.add_derived_expr(ExprKind::Local(l), ty, id));
         }
         ResolvedCall { cand, args: out.into_iter().map(|x| x.unwrap()).collect(), prelude, ty_args }
     }
@@ -391,7 +372,7 @@ impl<'p> Checker<'p> {
         cand: &Cand,
         g: &CandGenerics,
         args: &[ast::Arg],
-        map: &[usize],
+        map: &ArgMap,
         span: Span,
     ) -> (Vec<ExprId>, Vec<TyId>) {
         let mut subst = g.known.clone();
@@ -399,7 +380,7 @@ impl<'p> Checker<'p> {
         let mut pending = Vec::new();
         let mut lambdas = Vec::new();
         for (i, a) in args.iter().enumerate() {
-            let pty = cand.params[map[i]].1;
+            let pty = cand.params[map[i]].ty;
             if as_lambda(&a.value).is_some() && self.fn_ty_of(pty).is_some() {
                 lambdas.push(i);
                 continue;
@@ -436,7 +417,7 @@ impl<'p> Checker<'p> {
         let ty_args = self.finish_inference(g.owner, subst, open_result, span);
         let mut ids: Vec<ExprId> = ids.into_iter().map(|id| id.expect("every argument is checked")).collect();
         for i in pending {
-            let t = self.types.subst(cand.params[map[i]].1, &ty_args);
+            let t = self.types.subst(cand.params[map[i]].ty, &ty_args);
             let because = self.param_label(cand, map[i]);
             ids[i] = self.coerce_because(ids[i], t, because);
         }
@@ -480,9 +461,9 @@ impl<'p> Checker<'p> {
         cand: &Cand,
         ids: &[ExprId],
         fstrings: &[bool],
-        map: &[usize],
+        map: &ArgMap,
     ) -> Option<(Vec<TyId>, Vec<TyId>)> {
-        let params: Vec<TyId> = cand.params.iter().map(|p| p.1).collect();
+        let params: Vec<TyId> = cand.params.iter().map(|p| p.ty).collect();
         let Some(g) = &cand.generic else { return Some((params, vec![])) };
         let mut subst = g.known.clone();
         for (i, id) in ids.iter().enumerate().filter(|(i, _)| !fstrings[*i]) {

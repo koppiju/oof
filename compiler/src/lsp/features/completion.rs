@@ -644,6 +644,6 @@ fn def_kind(kind: DefKind) -> Option<(CompletionItemKind, &'static str)> {
         DefKind::Fn | DefKind::AssocFn => (CompletionItemKind::FUNCTION, "function (implemented by the compiler)"),
         DefKind::Static => (CompletionItemKind::VARIABLE, "global variable"),
         DefKind::Trait => (CompletionItemKind::INTERFACE, "trait"),
-        DefKind::Impl => return None,
+        DefKind::Impl | DefKind::Default => return None,
     })
 }

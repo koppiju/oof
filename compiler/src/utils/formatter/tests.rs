@@ -30,6 +30,14 @@ fn prefix_operators_keep_no_space() {
 }
 
 #[test]
+fn default_values_have_spaces_around_the_equals_sign() {
+    let src = "u32 f(u32 a=1,?u32 b: b!=0=none , []char s=\",\") { a }\nstruct P(pub u32 x=0, u32 y : y>0 =1)\nenum E(R(u32 w=2), D)\n";
+    let expected = "u32 f(u32 a = 1, ?u32 b: b != 0 = none, []char s = \",\") { a }\nstruct P(pub u32 x = 0, u32 y: y > 0 = 1)\nenum E(R(u32 w = 2), D)\n";
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected);
+}
+
+#[test]
 fn keeps_method_declarations_and_postfix_operators() {
     let src = "trait Eq {\n    u1 .eq(&Self other)\n    u1 .ne(&Self other) { !this.eq(other) }\n}\n\nu8 g() !E {\n    x := f()!\n    0\n}\n";
     assert_eq!(fmt(src), src);

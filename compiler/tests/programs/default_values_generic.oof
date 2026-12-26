@@ -1,0 +1,18 @@
+//@ run
+// Default values of generic functions and structs, whose types follow from the other arguments (item 535).
+use std.io
+
+struct Box[T](T value, ?T other = none, [T] more = new [])
+
+[T] repeat[T: Copy](T x, usize n = 2, [T] into = new []) {
+    mut out := into
+    for _ in 0..n { out.push(x) }
+    out
+}
+
+u8 main() {
+    io::println(f"{repeat(7u8)} {repeat('x', 3)} {repeat(1u64, into: new [5u64])}")
+    b := Box(1u32)
+    io::println(f"{b.value} {b.other} {b.more}")
+    0
+}

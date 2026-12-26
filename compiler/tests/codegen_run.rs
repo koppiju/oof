@@ -55,6 +55,7 @@ impl World {
         let (types, common) = Types::new();
         let typed = Typed {
             aliases: Default::default(),
+            defaults: Default::default(),
             types,
             common,
             structs: FxHashMap::default(),

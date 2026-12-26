@@ -1,0 +1,3 @@
+//@ compile-fail: default value
+u8 call(fn u8 (u8 x = 1) f) { f(2) }
+u8 main() { call(x => x) }

@@ -410,14 +410,9 @@ impl<'p> Checker<'p> {
         for i in 0..self.b.exprs.len() {
             let ty = self.resolve_default(self.b.exprs[i].ty);
             self.b.exprs[i].ty = ty;
-            if let hir::ExprKind::Call { ty_args, .. } | hir::ExprKind::FnRef { ty_args, .. } = &self.b.exprs[i].kind {
-                let resolved: Vec<TyId> = ty_args.clone().into_iter().map(|t| self.resolve_default(t)).collect();
-                if let hir::ExprKind::Call { ty_args, .. } | hir::ExprKind::FnRef { ty_args, .. } =
-                    &mut self.b.exprs[i].kind
-                {
-                    *ty_args = resolved;
-                }
-            }
+            let mut kind = std::mem::replace(&mut self.b.exprs[i].kind, hir::ExprKind::Error);
+            kind.visit_types_mut(&mut |t| *t = self.resolve_default(*t));
+            self.b.exprs[i].kind = kind;
             // an integer literal that became a float (`f64 x = 1`); negative values are stored as two's complement
             if let hir::ExprKind::Lit(hir::Lit::Int(v)) = self.b.exprs[i].kind
                 && matches!(self.types.kind(ty), TyKind::Float(_))
@@ -429,10 +424,17 @@ impl<'p> Checker<'p> {
         for i in 0..self.b.locals.len() {
             let ty = self.resolve_default(self.b.locals[i].ty);
             self.b.locals[i].ty = ty;
+            if let Some(mut c) = self.b.locals[i].cond.take() {
+                c.cond.expr.map_types(&mut |t| self.resolve_default(t));
+                self.b.locals[i].cond = Some(c);
+            }
         }
         for i in 0..self.b.pats.len() {
             let ty = self.resolve_default(self.b.pats[i].ty);
             self.b.pats[i].ty = ty;
+            if let hir::PatKind::Member { member, pat } = self.b.pats[i].kind {
+                self.b.pats[i].kind = hir::PatKind::Member { member: self.resolve_default(member), pat };
+            }
         }
         self.check_open_types();
         let b = std::mem::take(&mut self.b);

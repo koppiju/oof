@@ -1,0 +1,14 @@
+//@ run
+// A function whose recursive calls pass the argument that the first call leaves out (item 535).
+use std.io
+
+u0 countdown(?u32 from = none) {
+    n := from else 3
+    io::println(f"{n}")
+    if n > 0 { countdown(n - 1) }
+}
+
+u8 main() {
+    countdown()
+    0
+}

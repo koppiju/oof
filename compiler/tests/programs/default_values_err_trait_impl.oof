@@ -1,0 +1,5 @@
+//@ compile-fail: the default value of `by` is declared by the trait `Scale`
+trait Scale { u32 .scaled(u32 by = 2) }
+@copy struct A(u32 v)
+impl Scale for A { u32 .scaled(u32 by = 3) { this.v * by } }
+u8 main() { A(1).scaled() as u8 }

@@ -443,7 +443,7 @@ impl<'p> Checker<'p> {
             self.enter_module(module);
             let ty = self.static_tys[&def];
             let mut scan = ConstScan::default();
-            self.scan_const(&s.value, &mut scan);
+            self.scan_const(module, &s.value, &mut scan);
             scans.insert(def, scan);
             self.require_destroyable_global(def, ty, item, s);
             self.b = BodyCx::new(def, self.common.unit);
@@ -463,9 +463,9 @@ impl<'p> Checker<'p> {
         self.runtime_inits = runtime;
     }
 
-    /// The finished body with the value `value`, of a function or of the initializer of a global, after the checks that
-    /// need all of it.
-    fn finish_checked_body(&mut self, value: hir::ExprId) -> hir::Body {
+    /// The finished body with the value `value`, of a function, of the initializer of a global or of a default value,
+    /// after the checks that need all of it.
+    pub(super) fn finish_checked_body(&mut self, value: hir::ExprId) -> hir::Body {
         let mut body = self.finish_body(value);
         self.check_condition_writes(&mut body);
         self.check_field_condition_links(&body);

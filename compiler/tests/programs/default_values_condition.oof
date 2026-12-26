@@ -1,0 +1,12 @@
+//@ run
+// The condition of a parameter or field is checked for a default value, too; here it is proven (item 535).
+use std.io
+
+u32 divide(u32 a, u32 by: by > 0 = 2) { a / by }
+@copy struct Span(u32 lo = 1, u32 hi: lo <= hi = 9)
+
+u8 main() {
+    s := Span()
+    io::println(f"{divide(8)} {divide(8, 4)} {s.hi - s.lo} {Span(4).lo}")
+    0
+}

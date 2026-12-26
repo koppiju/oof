@@ -316,6 +316,11 @@ impl Parser {
             let ty = self.ty()?;
             let name = if self.at_ident() { Some(self.expect_ident()?) } else { None };
             let cond = if name.is_some() { self.condition()? } else { None };
+            self.reject_default_value(
+                "a function type",
+                "a call through a function pointer passes every argument: the pointer can lead to any function of its \
+                 type, and each of them may have other default values or none",
+            )?;
             params.push(FnTypeParam { ty, name, cond });
             if !self.eat(Punct::Comma) {
                 break;

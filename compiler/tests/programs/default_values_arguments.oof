@@ -1,0 +1,22 @@
+//@ run
+// Links, owners, lambdas, futures and destructors in default values behave like in written arguments (item 535).
+use std.io
+use std.thread
+
+struct Noisy(u32 id = 1)
+impl Noisy { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+u0 take(Noisy n = Noisy(7)) { io::println(f"take {n.id}") }
+u0 look(&Noisy n = &Noisy(8)) { io::println(f"look {n.id}") }
+u0 own(*Noisy n = new Noisy(9)) { io::println(f"own {n.id}") }
+u32 apply(u32 v, fn u32 (u32) f = x => x + 1) { f(v) }
+u32 result(Future[u32] t = thread::spawn { 1u32 + 2 }) { t->join() }
+u32 sum(u32 k = { mut s := 0u32; for i in 0u32..4 { s += i }; match s { 6 => 60u32, _ => 0 } }) { k }
+
+u8 main() {
+    take()
+    look()
+    own()
+    io::println(f"{apply(1)} {apply(2)} {apply(3, x => x * 2)} {result()} {result()} {sum()} {sum()}")
+    0
+}

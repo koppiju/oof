@@ -1071,14 +1071,21 @@ impl Parser {
         Ok(params)
     }
 
-    /// `[mut] [T] name`: a name directly followed by `,` or `)` is a parameter without type.
+    /// `[mut] [T] name`: a name directly followed by `,`, `)` or a (rejected) default value is a parameter without type.
     fn lambda_param(&mut self) -> PResult<LambdaParam> {
         let lo = self.span().lo;
         let is_mut = self.eat_kw(Keyword::Mut);
-        let untyped = self.at_ident() && (self.nth_is(1, Punct::Comma) || self.nth_is(1, Punct::RParen));
+        let ends_name = [Punct::Comma, Punct::RParen, Punct::Eq, Punct::ColonEq].map(|p| self.nth_is(1, p));
+        let untyped = self.at_ident() && ends_name.contains(&true);
         let ty = if untyped { None } else { Some(self.ty()?) };
         let name = self.expect_ident()?;
-        Ok(LambdaParam { id: DUMMY_ID, is_mut, ty, name, span: self.span_from(lo) })
+        let span = self.span_from(lo);
+        self.reject_default_value(
+            "a lambda",
+            "a lambda is called through a function value, and such a call passes every argument: the function type \
+             knows no default values",
+        )?;
+        Ok(LambdaParam { id: DUMMY_ID, is_mut, ty, name, span })
     }
 
     /// `fn` starts a type, never an expression: the lambda form `fn R (params) { .. }` of 0.0.1 was replaced by

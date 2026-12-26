@@ -12,7 +12,7 @@ use crate::utils::diag::{Diag, Fix};
 impl Lints<'_> {
     pub(super) fn unreachable_code(&mut self, def: DefId, body: &hir::Body) {
         let module = self.program.def(def).module;
-        for e in &body.exprs {
+        for (_, e) in body.written_exprs() {
             let ExprKind::Block(b) = &e.kind else { continue };
             let elems: Vec<ExprId> = b.stmts.iter().filter_map(stmt_expr).chain(b.tail).collect();
             let diverging = elems.iter().position(|x| self.never_completes(body, *x));

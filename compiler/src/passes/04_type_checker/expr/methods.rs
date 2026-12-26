@@ -439,8 +439,7 @@ impl<'p> Checker<'p> {
         self.require_mutable_place(recv.place, recv.span, "cannot modify this growable array");
         let link = self.link_to(recv.place, recv.ty, true);
         if name.name == "push" {
-            // `DefId(u32::MAX)`: a pseudo candidate for the intrinsic
-            let cand = Cand::plain(DefId(u32::MAX), vec![("value".into(), elem)]);
+            let cand = Cand::built_in("value", elem);
             let Some(resolved) = self.resolve_overload("push", &[cand], args, span) else {
                 return self.error_expr(span, origin);
             };
@@ -469,7 +468,7 @@ impl<'p> Checker<'p> {
     /// returns it, `none` for `i` past the end.
     fn call_swap_remove(&mut self, link: ExprId, elem: TyId, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
         let usize = self.common.usize;
-        let cand = Cand::plain(DefId(u32::MAX), vec![("index".into(), usize)]);
+        let cand = Cand::built_in("index", usize);
         let Some(resolved) = self.resolve_overload("swap_remove", &[cand], args, span) else {
             return self.error_expr(span, origin);
         };

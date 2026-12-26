@@ -8,7 +8,7 @@
 //! span shows it. Nested expressions with other expected types have other spans, so they never show it.
 
 use super::Checker;
-use super::expr::overloads::Cand;
+use super::expr::overloads::{Cand, CandParam};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
@@ -81,7 +81,7 @@ impl<'p> Checker<'p> {
         if cand.def.0 as usize >= self.program.defs.len() {
             return None; // a built-in method such as `push`
         }
-        let (name, ty) = cand.params.get(k)?;
+        let CandParam { name, ty, .. } = cand.params.get(k)?;
         let ts = self.ty_str(*ty);
         let name = name.clone();
         if let Some(info) = self.fn_items.get(&cand.def) {

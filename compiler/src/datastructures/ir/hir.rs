@@ -110,6 +110,13 @@ impl Body {
         &self.pats[id.0 as usize]
     }
 
+    /// The expressions that are written in the body, with their ids: not those of the default values that the type
+    /// checker copied into calls, which are located at the calls.
+    pub fn written_exprs(&self) -> impl Iterator<Item = (ExprId, &Expr)> {
+        let exprs = self.exprs.iter().enumerate().map(|(i, e)| (ExprId(i as u32), e));
+        exprs.filter(|(_, e)| !e.origin.is_inserted())
+    }
+
     /// See [`called_fn`].
     pub fn called_fn(&self, e: ExprId) -> Option<DefId> {
         called_fn(&self.exprs, e)
@@ -673,6 +680,25 @@ impl ExprKind {
         }
     }
 
+    /// Calls `f` for every type the expression names besides its own type: type arguments, the operands of `sizeof`
+    /// and of const parameters, and the types in the conditions of claims and measures.
+    pub fn visit_types_mut(&mut self, f: &mut dyn FnMut(&mut TyId)) {
+        if let Some(claim) = self.claim_mut() {
+            claim.cond.expr.map_types(&mut |mut t| {
+                f(&mut t);
+                t
+            });
+        }
+        if let Some(m) = self.measure_mut() {
+            m.measure.term.visit_mut(&mut |t| t.own_types_mut().into_iter().for_each(&mut *f));
+        }
+        match self {
+            ExprKind::Call { ty_args, .. } | ExprKind::FnRef { ty_args, .. } => ty_args.iter_mut().for_each(f),
+            ExprKind::SizeOf(ty) | ExprKind::ConstArg(ty) => f(ty),
+            _ => {}
+        }
+    }
+
     /// Calls `l` for every local the expression names itself (uses, declarations, bindings and captures; not those
     /// of its sub-expressions and patterns); the callback may replace the ids.
     pub fn visit_locals_mut(&mut self, l: &mut dyn FnMut(&mut LocalId)) {
@@ -838,7 +864,7 @@ impl PatKind {
     /// Calls `p` for every sub-pattern (the callback may replace the ids).
     pub fn visit_ids_mut(&mut self, p: &mut dyn FnMut(&mut PatId)) {
         match self {
-            PatKind::Some(x) => p(x),
+            PatKind::Some(x) | PatKind::Member { pat: x, .. } => p(x),
             PatKind::Variant { fields: xs, .. } | PatKind::Tuple(xs) | PatKind::Or(xs) => xs.iter_mut().for_each(p),
             _ => {}
         }

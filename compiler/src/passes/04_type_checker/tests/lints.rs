@@ -131,8 +131,19 @@ fn lost_changes_of_values_moved_out_of_places() {
 /// Arguments out of order are held by variables of the compiler, which must not hide the names in them.
 #[test]
 fn named_arguments_use_the_names_in_them() {
-    let pair = "u32 STEP = 100\nstruct Pair(u32 id, u32 size)\nu8 main() { p := ";
+    let pair = "u32 STEP = 100\nstruct Pair(u32 id = 1, u32 size)\nu8 main() { p := ";
     clean(&format!("{pair}Pair(size: STEP, id: 1)\n(p.id + p.size) as u8 }}"));
+    clean(&format!("{pair}Pair(size: STEP)\n(p.id + p.size) as u8 }}"));
+}
+
+/// The names in a default value count as used, and its code is checked like that of a function, once.
+#[test]
+fn default_values_are_checked_where_they_are_declared() {
+    clean("u32 STEP = 3\nu32 next() { STEP }\nu32 f(u32 x = next()) { x }\nu8 main() { (f() + f()) as u8 }");
+    let unused = "u32 f(u32 x = { y := 1u32\n 2 }) { x }\nu8 main() { (f() + f()) as u8 }";
+    assert_eq!(messages(unused), ["warning: the variable `y` is never used"]);
+    let allowed = "@allow(unused_variable)\nu32 f(u32 x = { y := 1u32\n 2 }) { x }\nu8 main() { f() as u8 }";
+    clean(allowed);
 }
 
 #[test]

@@ -59,7 +59,11 @@ impl Loader<'_> {
             }
             ItemKind::Struct(s) => self.collect_struct(module, item, s),
             ItemKind::Enum(e) => self.collect_enum(module, item, e),
-            ItemKind::Fn(f) => self.declare_item(DefKind::Fn, module, item, &f.sig.name),
+            ItemKind::Fn(f) => {
+                let d = self.declare_item(DefKind::Fn, module, item, &f.sig.name);
+                self.collect_param_defaults(module, d, &f.sig.params);
+                d
+            }
             ItemKind::Static(s) => self.declare_item(DefKind::Static, module, item, &s.name),
             ItemKind::Trait(t) => self.collect_trait(module, item, t),
             ItemKind::Impl(imp) => self.collect_impl(module, item, imp),
@@ -151,9 +155,32 @@ impl Loader<'_> {
             self.program.node_defs.insert((module, f.id), fd);
             fields.push(fd);
         }
+        self.collect_field_defaults(module, d, &s.fields);
         self.program.children.insert(d, fields);
         self.declare(module, &s.name, d);
         d
+    }
+
+    /// The definitions of the default values of `fields`, the fields of the struct or variant `owner`.
+    fn collect_field_defaults(&mut self, module: ModuleId, owner: DefId, fields: &[ast::FieldDef]) {
+        for f in fields {
+            self.collect_default(module, owner, &f.name, f.default.as_deref());
+        }
+    }
+
+    /// The definitions of the default values of `params`, the parameters of the function `owner`.
+    fn collect_param_defaults(&mut self, module: ModuleId, owner: DefId, params: &[ast::Param]) {
+        for p in params {
+            self.collect_default(module, owner, &p.name, p.default.as_deref());
+        }
+    }
+
+    /// The definition of the default value `default` of the parameter or field `name` of `owner`, if it has one:
+    /// named like it, located at the value and recorded for the node of the value.
+    fn collect_default(&mut self, module: ModuleId, owner: DefId, name: &ast::Ident, default: Option<&ast::Expr>) {
+        let Some(e) = default else { return };
+        let d = self.new_def(DefKind::Default, &name.name, module, Some(owner), false, e.span);
+        self.program.node_defs.insert((module, e.id), d);
     }
 
     /// An enum and its variants, which are public if the enum is.
@@ -163,6 +190,9 @@ impl Loader<'_> {
         for v in &e.variants {
             let vd = self.new_def(DefKind::Variant, &v.name.name, module, Some(d), item.is_pub, v.name.span);
             self.program.node_defs.insert((module, v.id), vd);
+            if let ast::VariantKind::Record(fields) = &v.kind {
+                self.collect_field_defaults(module, vd, fields);
+            }
             variants.push(vd);
         }
         self.program.children.insert(d, variants);
@@ -176,7 +206,7 @@ impl Loader<'_> {
         let mut fns = Vec::new();
         for member in &t.items {
             if let ItemKind::Fn(f) = &member.kind {
-                fns.push(self.declare_assoc_fn(module, d, member, &f.sig.name, true));
+                fns.push(self.declare_assoc_fn(module, d, member, &f.sig, true));
             }
         }
         self.program.children.insert(d, fns);
@@ -190,7 +220,7 @@ impl Loader<'_> {
         let mut fns = Vec::new();
         for member in &imp.items {
             if let ItemKind::Fn(f) = &member.kind {
-                fns.push(self.declare_assoc_fn(module, d, member, &f.sig.name, member.is_pub));
+                fns.push(self.declare_assoc_fn(module, d, member, &f.sig, member.is_pub));
             } else {
                 let d = Diag::error(module, member.span, "only functions can be declared in an impl")
                     .note("an impl adds functions to a type; fields belong to the struct declaration")
@@ -203,18 +233,19 @@ impl Loader<'_> {
         d
     }
 
-    /// The definition of the function `member` (named `name`) of a trait or impl `owner`; it is not declared in the
+    /// The definition of the function `member` (declared as `sig`) of a trait or impl `owner`; it is not declared in the
     /// module namespace.
     fn declare_assoc_fn(
         &mut self,
         module: ModuleId,
         owner: DefId,
         member: &ast::Item,
-        name: &ast::Ident,
+        sig: &ast::FnSig,
         is_pub: bool,
     ) -> DefId {
-        let fd = self.new_def(DefKind::AssocFn, &name.name, module, Some(owner), is_pub, name.span);
+        let fd = self.new_def(DefKind::AssocFn, &sig.name.name, module, Some(owner), is_pub, sig.name.span);
         self.program.node_defs.insert((module, member.id), fd);
+        self.collect_param_defaults(module, fd, &sig.params);
         fd
     }
 

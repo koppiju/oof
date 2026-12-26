@@ -345,18 +345,7 @@ impl<B: Clone + PartialEq> CondExpr<B> {
 
     /// Replaces every type in the condition (those of its terms and the type arguments of its calls) by `f` of it.
     pub fn map_types(&mut self, f: &mut dyn FnMut(TyId) -> TyId) {
-        self.visit_terms_mut(&mut |t| match t {
-            Term::Call { type_args, ty, .. } => {
-                type_args.iter_mut().for_each(|a| *a = f(*a));
-                *ty = f(*ty);
-            }
-            Term::Place { ty, .. }
-            | Term::Ref { ty, .. }
-            | Term::Arith { ty, .. }
-            | Term::Int { ty, .. }
-            | Term::Float { ty, .. } => *ty = f(*ty),
-            Term::Bool(_) | Term::Char(_) => {}
-        });
+        self.visit_terms_mut(&mut |t| t.own_types_mut().into_iter().for_each(|ty| *ty = f(*ty)));
     }
 
     /// The condition with one and the same type in place of all of its types, and these types in their order: two
@@ -484,6 +473,19 @@ impl<B> Term<B> {
             Term::Call { func, args, .. } => std::iter::once(*func).chain(args.iter().flat_map(Term::called_fns)).collect(),
             Term::Arith { lhs, rhs, .. } => [lhs.called_fns(), rhs.called_fns()].concat(),
             _ => Vec::new(),
+        }
+    }
+
+    /// The types that the term names itself (not those of its parts).
+    pub fn own_types_mut(&mut self) -> Vec<&mut TyId> {
+        match self {
+            Term::Call { type_args, ty, .. } => type_args.iter_mut().chain([ty]).collect(),
+            Term::Place { ty, .. }
+            | Term::Ref { ty, .. }
+            | Term::Arith { ty, .. }
+            | Term::Int { ty, .. }
+            | Term::Float { ty, .. } => vec![ty],
+            Term::Bool(_) | Term::Char(_) => Vec::new(),
         }
     }
 

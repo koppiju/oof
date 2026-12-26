@@ -1,0 +1,4 @@
+//@ compile-fail: the arguments do not match the parameters of `small`
+@pure u1 small(u32 v, u32 limit = 10) { v < limit }
+u32 f(u32 x: small(x)) { x }
+u8 main() { f(1) as u8 }

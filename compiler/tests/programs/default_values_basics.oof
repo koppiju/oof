@@ -1,0 +1,35 @@
+//@ run
+// Default values of parameters and fields: left out, given by position and given by name (item 535).
+use std.io
+
+@impl(Fmt) @copy
+struct Point(u32 x = 0, u32 y = 0)
+
+@impl(Fmt)
+enum Shape(Rect(u32 w = 1, u32 h = 2), Dot)
+
+struct Counter(u32 n)
+
+impl Counter {
+    Self init(u32 start = 5) { Self(n: start) }
+    u32 .plus(u32 a = 1, u32 b = 2) { this.n + a + b }
+    u32 twice(u32 v = 4) { v * 2 }
+}
+
+u32 sum(u32 a, u32 b = 10, u32 c = 100) { a + b + c }
+u32 first_default(u32 a = 1, u32 b) { a * 10 + b }
+?u32 converted(?u32 v = 3) { v }
+u0 text([]char s = "hi", ?u32 n = none) { io::println(f"{s} {n}") }
+
+u8 main() {
+    p := Point()
+    io::println(f"{p} {Point(1)} {Point(y: 2)} {Point(3, 4)}")
+    io::println(f"{Shape::Rect()} {Shape::Rect(h: 7)}")
+    c := Counter()
+    io::println(f"{c.n} {c.plus()} {c.plus(b: 0)} {Counter::twice()}")
+    io::println(f"{sum(1)} {sum(1, 2)} {sum(1, c: 3)} {sum(c: 1, a: 2)}")
+    io::println(f"{first_default(b: 5)} {converted()}")
+    text()
+    text(n: 4)
+    0
+}

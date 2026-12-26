@@ -336,6 +336,13 @@ impl<'p> Checker<'p> {
                 .hint("end the block with its value instead: it becomes the value of the future");
             self.emit(d);
         }
+        if self.in_default_value() {
+            let d = self
+                .err(span, "`return` cannot be used in a default value")
+                .note("a default value is an argument, computed by the caller: it cannot return from a function")
+                .hint("end the value with its result instead: `{ ..; result }`");
+            return self.reject(d, origin);
+        }
         // in a lambda, the return type may still be unknown: then the operand decides it
         let ret = match self.b.lambda {
             Some(cx) => cx.ret,

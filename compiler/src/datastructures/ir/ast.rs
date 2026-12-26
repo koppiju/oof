@@ -9,6 +9,23 @@ use crate::datastructures::span::Span;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u32);
 
+impl NodeId {
+    /// The first id of nodes that are not written where they are (see [`Self::inserted`]).
+    const INSERTED: u32 = 1 << 31;
+
+    /// The id of the `n`th node that belongs to a copy of a default value in a call, which the type checker inserted: no
+    /// node of a module has it.
+    pub fn inserted(n: u32) -> NodeId {
+        NodeId(Self::INSERTED | n)
+    }
+
+    /// Whether the node belongs to a copied default value: it is located at the call that leaves the argument out,
+    /// but it is not written there.
+    pub fn is_inserted(self) -> bool {
+        self.0 >= Self::INSERTED && self.0 != u32::MAX
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ident {
     pub name: String,
@@ -188,6 +205,9 @@ pub struct FieldDef {
     /// `T name: cond` (a struct field, D240): the invariant every value of the struct satisfies; it may read the
     /// struct's fields (`docs/language-reference/src/conditions.md#conditions-on-struct-fields`)
     pub cond: Option<Box<Expr>>,
+    /// `T name = value`: the argument of a construction that leaves the field out
+    /// (`docs/language-reference/src/items/structs.md#default-values`)
+    pub default: Option<Box<Expr>>,
     pub span: Span,
 }
 
@@ -271,6 +291,9 @@ pub struct Param {
     pub name: Ident,
     /// `T name: cond`: the precondition every call must establish (D86, `docs/language-reference/src/conditions.md`)
     pub cond: Option<Box<Expr>>,
+    /// `T name = value`: the argument of a call that leaves the parameter out
+    /// (`docs/language-reference/src/items/functions.md#default-values`)
+    pub default: Option<Box<Expr>>,
     pub span: Span,
 }
 

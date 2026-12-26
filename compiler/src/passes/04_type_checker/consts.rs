@@ -34,11 +34,13 @@ pub(super) type InitDeps = BTreeMap<DefId, Vec<(DefId, Span)>>;
 pub(super) struct ConstScan {
     pub(super) reads: Vec<(DefId, Span)>,
     pub(super) constant: bool,
+    /// the default values around the code being scanned
+    within: Vec<DefId>,
 }
 
 impl Default for ConstScan {
     fn default() -> Self {
-        ConstScan { reads: Vec::new(), constant: true }
+        ConstScan { reads: Vec::new(), constant: true, within: Vec::new() }
     }
 }
 
@@ -490,36 +492,36 @@ impl<'p> Checker<'p> {
     }
 
     /// Collects the globals the initializer of a global variable reads and whether it is a constant expression
-    /// (`docs/language-reference/src/items/globals.md#constant-expressions`).
-    pub(super) fn scan_const(&self, e: &ast::Expr, scan: &mut ConstScan) {
+    /// (`docs/language-reference/src/items/globals.md#constant-expressions`). The names in it are those of `module`.
+    pub(super) fn scan_const(&self, module: ModuleId, e: &ast::Expr, scan: &mut ConstScan) {
         use ast::ExprKind as K;
         // computed at compile time (D238): a constant that reads no global any more
-        if matches!(self.computed_const(self.module, e.span), Some(ConstSite::Value(_))) {
+        if matches!(self.computed_const(module, e.span), Some(ConstSite::Value(_))) {
             return;
         }
         match &e.kind {
             K::Lit(_) | K::None | K::Sizeof(_) => {}
-            K::Some(x) | K::Paren(x) | K::Cast { expr: x, .. } | K::Repeat { elem: x, .. } => self.scan_const(x, scan),
+            K::Some(x) | K::Paren(x) | K::Cast { expr: x, .. } | K::Repeat { elem: x, .. } => self.scan_const(module, x, scan),
             K::Unary { op, operand } => {
                 // a dereference needs an object, which exists only at run time
                 scan.constant &= *op != ast::UnOp::Deref;
-                self.scan_const(operand, scan)
+                self.scan_const(module, operand, scan)
             }
             K::Binary { lhs, rhs, .. } => {
-                self.scan_const(lhs, scan);
-                self.scan_const(rhs, scan);
+                self.scan_const(module, lhs, scan);
+                self.scan_const(module, rhs, scan);
             }
-            K::List(xs) => xs.iter().for_each(|x| self.scan_const(x, scan)),
+            K::List(xs) => xs.iter().for_each(|x| self.scan_const(module, x, scan)),
             K::Block(b) if b.stmts.is_empty() => {
                 if let Some(t) = &b.tail {
-                    self.scan_const(t, scan)
+                    self.scan_const(module, t, scan)
                 }
             }
             K::Link { mutable: false, operand } if matches!(operand.kind, K::Path { .. }) => {
-                self.scan_const(operand, scan)
+                self.scan_const(module, operand, scan)
             }
             K::Path { path, .. } => {
-                if let Some(Binding::Def(d)) = self.program.resolve_path(self.module, path)
+                if let Some(Binding::Def(d)) = self.program.resolve_path(module, path)
                     && self.program.def(d).kind == DefKind::Static
                 {
                     // a mutable global may change after the compiler computed the constant
@@ -531,16 +533,37 @@ impl<'p> Checker<'p> {
             }
             K::Call { callee, args } => {
                 // only field-wise constructors of structs and payload-carrying enum variants
-                scan.constant &= match &callee.kind {
-                    K::Path { path, .. } => matches!(
-                        self.program.resolve_path(self.module, path),
-                        Some(Binding::Def(d)) if matches!(self.program.def(d).kind, DefKind::Struct | DefKind::Variant)
-                    ),
-                    _ => false,
+                let constructed = match &callee.kind {
+                    K::Path { path, .. } => self.program.resolve_path(module, path).and_then(|b| match b {
+                        Binding::Def(d) => Some(d),
+                        _ => None,
+                    }),
+                    _ => None,
                 };
-                args.iter().for_each(|a| self.scan_const(&a.value, scan));
+                let constructed = constructed
+                    .filter(|d| matches!(self.program.def(*d).kind, DefKind::Struct | DefKind::Variant));
+                scan.constant &= constructed.is_some();
+                args.iter().for_each(|a| self.scan_const(module, &a.value, scan));
+                if let Some(d) = constructed {
+                    self.scan_omitted_args(d, args, e.span, scan);
+                }
             }
             _ => scan.constant = false,
+        }
+    }
+
+    /// Scans the default values that the construction of `ctor` (a struct or variant) at `call` with the arguments
+    /// `args` contains. Their reads are located at the call: the values may be declared in another module.
+    fn scan_omitted_args(&self, ctor: DefId, args: &[ast::Arg], call: Span, scan: &mut ConstScan) {
+        for (default, module, value) in self.omitted_defaults(ctor, args) {
+            // a default value that contains itself is reported where it is checked
+            if scan.within.contains(&default) {
+                continue;
+            }
+            let mut inner = ConstScan { within: [scan.within.as_slice(), &[default]].concat(), ..ConstScan::default() };
+            self.scan_const(module, value, &mut inner);
+            scan.constant &= inner.constant;
+            scan.reads.extend(inner.reads.into_iter().map(|(global, _)| (global, call)));
         }
     }
 
@@ -567,7 +590,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the expression `e` of `body` is a constant expression in the sense of [`Self::check_constant_value`].
-    fn is_constant_expr(&self, body: &hir::Body, e: hir::ExprId) -> bool {
+    pub(super) fn is_constant_expr(&self, body: &hir::Body, e: hir::ExprId) -> bool {
         use hir::ExprKind as K;
         let all = |es: &[hir::ExprId]| es.iter().all(|x| self.is_constant_expr(body, *x));
         match &body.expr(e).kind {

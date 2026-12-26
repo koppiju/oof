@@ -1,0 +1,3 @@
+//@ compile-fail: the default value of `x` contains itself
+u32 f(u32 x = f()) { x }
+u8 main() { f(1) as u8 }

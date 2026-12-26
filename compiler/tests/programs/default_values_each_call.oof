@@ -1,0 +1,44 @@
+//@ run
+// A default value is evaluated at every call that leaves the argument out, after the written arguments and in the order
+// of the parameters; a value with heap memory is not shared between calls (item 535).
+use std.io
+
+@tls mut u32 NEXT = 0
+
+u32 next([]char what) {
+    NEXT += 1
+    io::println(f"{what}")
+    NEXT
+}
+
+u32 join(u32 a = next("a"), u32 b = next("b"), u32 c) { a * 100 + b * 10 + c }
+
+[u32] grow([u32] start = new [1, 2]) {
+    mut xs := start
+    xs.push(9)
+    xs
+}
+
+[u32] fill([u32] into = new [], u32 v = 7) {
+    mut xs := into
+    xs.push(v)
+    xs
+}
+
+@impl(Fmt)
+struct Bag([u32] xs = new [], [u32] ys = [])
+
+@impl(Fmt)
+enum Batch(Of([u32] xs = new []), Nothing)
+
+u8 main() {
+    x := join(c: next("c"))
+    y := join(5, c: next("c"))
+    z := join(1, 2, 3)
+    io::println(f"{x} {y} {z}")
+    a := grow()
+    b := grow()
+    io::println(f"{a} {b}")
+    io::println(f"{fill()} {fill(v: 8)} {Bag()} {Batch::Of()}")
+    0
+}

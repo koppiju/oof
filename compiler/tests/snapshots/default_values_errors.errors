@@ -1,0 +1,170 @@
+Error: the default value of `by` is declared by the trait `Scale`, not by its impls
+   ╭─[ tests/programs/default_values_errors.oof:9:41 ]
+   │
+ 7 │ trait Scale { u32 .scaled(u32 by = 2, u32 plus) }
+   │                                    ┬  
+   │                                    ╰── the trait declares the default value here
+   │ 
+ 9 │ impl Scale for A { u32 .scaled(u32 by = 3, u32 plus = 1) { this.v * by + plus } }
+   │                                         ┬  
+   │                                         ╰── the default value of `by` is declared by the trait `Scale`, not by its impls
+   │ 
+   │ Help: remove the default value here
+   │ 
+   │ Note: a call names the function of the trait, and the type of the value selects the impl: a default value holds for every impl, so it can only be written in `Scale`
+───╯
+
+Error: the default value of `plus` is declared by the trait `Scale`, not by its impls
+   ╭─[ tests/programs/default_values_errors.oof:9:55 ]
+   │
+ 7 │ trait Scale { u32 .scaled(u32 by = 2, u32 plus) }
+   │                                           ──┬─  
+   │                                             ╰─── the trait declares the parameter without one here
+   │ 
+ 9 │ impl Scale for A { u32 .scaled(u32 by = 3, u32 plus = 1) { this.v * by + plus } }
+   │                                                       ┬  
+   │                                                       ╰── the default value of `plus` is declared by the trait `Scale`, not by its impls
+   │ 
+   │ Help 1: move it into the trait, if it suits every impl: `plus = 1`
+   │ 
+   │ Help 2: remove the default value here
+   │ 
+   │ Note: a call names the function of the trait, and the type of the value selects the impl: a default value holds for every impl, so it can only be written in `Scale`
+───╯
+
+Error: the default value of `height` cannot use the parameter `width`
+   ╭─[ tests/programs/default_values_errors.oof:3:34 ]
+   │
+ 3 │ u32 area(u32 width, u32 height = width) { width * height }
+   │              ──┬──               ──┬──  
+   │                ╰──────────────────────── `width` is declared here
+   │                                    │    
+   │                                    ╰──── the default value of `height` cannot use the parameter `width`
+   │ 
+   │ Help: declare the parameter as `?u32 height = none` and choose its value in the body: `height else width`
+   │ 
+   │ Note: a default value is computed by the caller before `area` starts, where the parameters do not exist yet: the names in it are those visible where `area` is declared
+───╯
+
+Error: mismatched types: expected `u32`, found `&[char; 5]`
+   ╭─[ tests/programs/default_values_errors.oof:4:33 ]
+   │
+ 4 │ u32 typed(u32 a, u32 b, u32 n = "three") { a + b + n }
+   │                         ─┬─     ───┬───  
+   │                          ╰─────────────── the parameter `n` is declared with type `u32`
+   │                                    │     
+   │                                    ╰───── this has type `&[char; 5]`
+   │ 
+   │ Help: give the value the type `u32`, or change the declared type to `&[char; 5]`
+   │ 
+   │ Note: links are not dereferenced automatically; use `*`
+───╯
+
+Error: the default value of `y` cannot use the field `x`
+   ╭─[ tests/programs/default_values_errors.oof:5:35 ]
+   │
+ 5 │ @copy struct Point(u32 x, u32 y = x)
+   │                        ┬          ┬  
+   │                        ╰───────────── `x` is declared here
+   │                                   │  
+   │                                   ╰── the default value of `y` cannot use the field `x`
+   │ 
+   │ Help: declare a constructor that computes the field: `Self init(..) { Self(..) }`
+   │ 
+   │ Note: a default value is an argument of the constructor, computed before the `Point` exists: the names in it are those visible where `Point` is declared
+───╯
+
+Error: the default value of `x` contains itself
+    ╭─[ tests/programs/default_values_errors.oof:11:19 ]
+    │
+ 11 │ u32 again(u32 x = again()) { x }
+    │                   ───┬───  
+    │                      ╰───── the default value of `x` is declared here
+    │ 
+    │ Help: pass the argument in this call: `x: ..`
+    │ 
+    │ Note: this call leaves out `x`, so the default value stands here again: evaluating it would never end
+────╯
+
+Error: `return` cannot be used in a default value
+    ╭─[ tests/programs/default_values_errors.oof:12:21 ]
+    │
+ 12 │ u32 leave(u32 x = { return 1 }) { x }
+    │                     ────┬───  
+    │                         ╰───── `return` cannot be used in a default value
+    │ 
+    │ Help: end the value with its result instead: `{ ..; result }`
+    │ 
+    │ Note: a default value is an argument, computed by the caller: it cannot return from a function
+────╯
+
+Error: there is no parameter named `c`
+    ╭─[ tests/programs/default_values_errors.oof:15:5 ]
+    │
+  4 │ u32 typed(u32 a, u32 b, u32 n = "three") { a + b + n }
+    │     ──┬──  
+    │       ╰──── `typed` is declared here: `typed(u32 a, u32 b, u32 n = "three")`
+    │ 
+ 15 │     typed(c: 1)
+    │     ─────┬┬────  
+    │          ╰─────── there is no parameter named `c`
+    │           │      
+    │           ╰────── no parameter has this name
+    │ 
+    │ Help: a similar name exists: `a`
+────╯
+
+Error: missing arguments for the parameters `a` and `b`
+    ╭─[ tests/programs/default_values_errors.oof:16:5 ]
+    │
+  4 │ u32 typed(u32 a, u32 b, u32 n = "three") { a + b + n }
+    │     ──┬──  
+    │       ╰──── `typed` is declared here: `typed(u32 a, u32 b, u32 n = "three")`
+    │ 
+ 16 │     typed(n: 1)
+    │     ─────┬─────  
+    │          ╰─────── missing arguments for the parameters `a` and `b`
+    │ 
+    │ Help: pass `a` and `b` by name: `a: .., b: ..`
+    │ 
+    │ Note: only a parameter with a default value can be left out
+────╯
+
+Error: a positional argument cannot follow a named argument
+    ╭─[ tests/programs/default_values_errors.oof:17:5 ]
+    │
+  4 │ u32 typed(u32 a, u32 b, u32 n = "three") { a + b + n }
+    │     ──┬──  
+    │       ╰──── `typed` is declared here: `typed(u32 a, u32 b, u32 n = "three")`
+    │ 
+ 17 │     typed(1, b: 2, 3)
+    │     ────────┬───┬──┬─  
+    │             ╰────────── a positional argument cannot follow a named argument
+    │                 │  │   
+    │                 ╰────── from this argument on, the arguments are named
+    │                    │   
+    │                    ╰─── this argument has no name
+    │ 
+    │ Help: name this argument, too: `n: 3`
+    │ 
+    │ Note: positional arguments are for the parameters from the left on, so that all of them come before the named ones
+────╯
+
+Warning: the struct `A` is never used
+   ╭─[ tests/programs/default_values_errors.oof:8:14 ]
+   │
+ 8 │ @copy struct A(u32 v)
+   │ ──────────┬──┬───────  
+   │           ╰──────────── `A` is declared here without `pub`
+   │              │         
+   │              ╰───────── the struct `A` is never used
+   │ 
+   │ Help 1: declare it `pub` if other modules should use it, or start its name with `_` to keep it unused on purpose
+   │ 
+   │ Help 2: remove the struct `A`
+   │ 
+   │ Note 1: a private struct can only be used in its module, and no code of the module uses `A`
+   │ 
+   │ Note 2: `@allow(unused_item)` on the enclosing function or item silences this warning
+───╯
+

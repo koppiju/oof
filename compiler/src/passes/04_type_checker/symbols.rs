@@ -40,9 +40,10 @@ pub fn collect_symbols(program: &Program, typed: &Typed) -> SymbolTable {
     table
 }
 
-/// Every type-checked body with the definition owning it: functions (generic ones included) and global initializers.
+/// Every type-checked body with the definition owning it: functions (generic ones included), global initializers and
+/// default values.
 pub(super) fn bodies(typed: &Typed) -> impl Iterator<Item = (DefId, &hir::Body)> {
-    let fns = typed.bodies.iter().chain(&typed.generic.bodies).map(|(d, b)| (*d, b));
+    let fns = typed.bodies.iter().chain(&typed.generic.bodies).chain(&typed.defaults.bodies).map(|(d, b)| (*d, b));
     fns.chain(typed.statics.iter().map(|(d, (_, b))| (*d, b)))
 }
 

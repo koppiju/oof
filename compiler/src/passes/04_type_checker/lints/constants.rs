@@ -146,7 +146,7 @@ fn fits(it: IntTy, v: i128) -> Option<i128> {
 fn failures(lints: &Lints<'_>, body: &hir::Body) -> Vec<Failure> {
     let mut values = Values { typed: lints.typed, body, memo: vec![None; body.exprs.len()] };
     let mut found = Vec::new();
-    for (i, e) in body.exprs.iter().enumerate() {
+    for (at, e) in body.written_exprs() {
         let (op, lhs, rhs) = match e.kind {
             ExprKind::Binary { op, lhs, rhs } => (op, lhs, rhs),
             ExprKind::Assign { op: Some(op), place, value, .. } => (op, place, value),
@@ -166,7 +166,7 @@ fn failures(lints: &Lints<'_>, body: &hir::Body) -> Vec<Failure> {
             (None, _) => continue,
         };
         if !matches!(outcome, Outcome::Value(_)) {
-            found.push(Failure { at: ExprId(i as u32), op, ty, lhs: a, rhs: b, outcome });
+            found.push(Failure { at, op, ty, lhs: a, rhs: b, outcome });
         }
     }
     found

@@ -11,6 +11,7 @@
 use std::collections::BTreeSet;
 
 use super::lambdas::{LambdaRet, LambdaSig};
+use super::arg_matching::ArgMap;
 use super::overloads::{Cand, CandGenerics};
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
@@ -58,9 +59,9 @@ impl<'p> Checker<'p> {
     /// form: a lambda fits a function type with as many parameters or a type parameter, and what cannot be a function
     /// does not fit a function type. This selects between `xs.count(&x)` and `xs.count(x => ..)` before the arguments
     /// are checked, so that they are checked against the parameter types of the one that is left.
-    pub(super) fn args_may_fit(&mut self, cand: &Cand, args: &[ast::Arg], map: &[usize]) -> bool {
-        args.iter().zip(map).all(|(a, p)| {
-            let param = cand.params[*p].1;
+    pub(super) fn args_may_fit(&mut self, cand: &Cand, args: &[ast::Arg], map: &ArgMap) -> bool {
+        args.iter().zip(&map.params).all(|(a, p)| {
+            let param = cand.params[*p].ty;
             match (as_lambda(&a.value), self.fn_ty_of(param)) {
                 (Some((params, _)), Some(f)) => f.params.len() == params.len(),
                 (Some(_), None) => matches!(self.kind_of(param), TyKind::Param { .. } | TyKind::Error),
@@ -122,7 +123,7 @@ impl<'p> Checker<'p> {
         cand: &Cand,
         g: &CandGenerics,
         args: &[ast::Arg],
-        map: &[usize],
+        map: &ArgMap,
         mut lambdas: Vec<usize>,
         subst: &mut [Option<TyId>],
         ids: &mut [Option<ExprId>],
@@ -132,14 +133,14 @@ impl<'p> Checker<'p> {
         while !lambdas.is_empty() {
             let ready = lambdas
                 .iter()
-                .position(|i| self.open_lambda_params(&args[*i].value, cand.params[map[*i]].1, subst).is_empty());
+                .position(|i| self.open_lambda_params(&args[*i].value, cand.params[map[*i]].ty, subst).is_empty());
             let i = lambdas.remove(ready.unwrap_or(0));
             let arg = &args[i].value;
             if let Some(expected) = g.expected {
                 // a literal takes its type before the lambda uses it: `u64 n = xs.fold(0, (n, x) => ..)`
                 self.match_expected_result(g, expected, subst, |_| false);
             }
-            let id = match self.subst_known(cand.params[map[i]].1, subst) {
+            let id = match self.subst_known(cand.params[map[i]].ty, subst) {
                 Some(t) => {
                     let because = self.param_label(cand, map[i]);
                     self.check_coerce_because(arg, t, because)
@@ -149,7 +150,7 @@ impl<'p> Checker<'p> {
             ids[i] = Some(id);
             let result = self.fn_ty_of(self.ety(id)).map(|f| f.ret);
             failed |= result.is_none_or(|t| self.kind_of(t) == TyKind::Error);
-            if self.subst_known(cand.params[map[i]].1, subst).is_none() {
+            if self.subst_known(cand.params[map[i]].ty, subst).is_none() {
                 open_result = open_result.or(as_lambda(arg).map(|(_, body)| body.span));
             }
         }
@@ -188,7 +189,7 @@ impl<'p> Checker<'p> {
         k: usize,
         subst: &mut [Option<TyId>],
     ) -> ExprId {
-        let pattern = cand.params[k].1;
+        let pattern = cand.params[k].ty;
         let ((params, body), f) = as_lambda(arg).zip(self.fn_ty_of(pattern)).expect("a lambda for a function type");
         let written: Vec<Option<TyId>> = params.iter().map(|p| p.ty.as_ref().map(|t| self.lower_ty(t))).collect();
         for (ty, pattern) in written.iter().zip(&f.params) {
@@ -265,10 +266,10 @@ impl<'p> Checker<'p> {
         subst: &[Option<TyId>],
     ) {
         let ((params, _), generics) = (as_lambda(arg).expect("a lambda"), self.generics_of(g.owner));
-        let open = self.open_lambda_params(arg, cand.params[k].1, subst);
+        let open = self.open_lambda_params(arg, cand.params[k].ty, subst);
         let own = self.identity_args(&generics);
         let args: Vec<TyId> = subst.iter().zip(own).map(|(s, own)| s.unwrap_or(own)).collect();
-        let pattern = self.types.subst(cand.params[k].1, &args);
+        let pattern = self.types.subst(cand.params[k].ty, &args);
         let types = self.fn_ty_of(pattern).map(|f| f.params).unwrap_or_default();
         let typed: Vec<String> = params
             .iter()

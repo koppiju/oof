@@ -54,7 +54,7 @@ impl<'p> Checker<'p> {
             .iter()
             .map(|f| {
                 let mut cand = self.self_cand(*f, ty, &explicit, ex);
-                firsts.push(cand.params.remove(0).1);
+                firsts.push(cand.params.remove(0).ty);
                 cand
             })
             .collect();

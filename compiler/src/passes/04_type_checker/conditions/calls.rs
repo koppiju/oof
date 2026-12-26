@@ -200,7 +200,11 @@ impl Checker<'_> {
                 .note("a call in a condition passes its arguments as they are: their types must be the parameter \
                        types, without conversions")
                 .hint("pass values of the parameter types (a shared link `&x` where a link is expected)");
-            self.emit(d);
+            let has_defaults = callee.cands.iter().any(|(f, _)| self.defaults.values.values_of(*f).next().is_some());
+            self.emit(match has_defaults {
+                true => d.note("a call in a condition gives every argument: default values are not used there"),
+                false => d,
+            });
             return Err(Reported);
         };
         self.check_cond_callee(f, &callee.name, span, scope)?;

@@ -1,0 +1,5 @@
+//@ compile-fail: default value
+u8 main() {
+    f := (u8 x = 1) => x
+    f(2)
+}
