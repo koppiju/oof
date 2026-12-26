@@ -132,6 +132,9 @@ exists. This is the case, for example, when
 - the link is a local variable or parameter, and neither the function nor any function it calls (including the
   destructors run when values are destroyed) destroys, overwrites or relocates an object of the link's target type
   while the link exists — for example the cursor of a traversal that only reads a list;
+  a growable array that grows meanwhile does not count if it is a local array (or an array owned by a local) that
+  no link points into, whatever its type: a search may hold the slice `v.out[..]` of the edges of a vertex while it
+  pushes their targets onto a local work list `[&mut Vertex]`;
 - the link points into a global variable;
 - the link points into an object that is only destroyed at the end of a scope enclosing the whole lifetime of the link.
 - the destroyed value is an optional that is known to be `none` (after a failed `some(..)` test, `p == none` or

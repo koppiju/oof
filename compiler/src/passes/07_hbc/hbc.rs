@@ -558,7 +558,7 @@ impl Hbc<'_, '_> {
             lent.extend(found.calls.into_iter().map(|c| (*d, c)));
         }
         drop(local_links);
-        let mut uncounted = timing::time("uncounted", || uncounted::compute(rel, &mir.bodies, &summaries, &links));
+        let mut uncounted = timing::time("uncounted", || uncounted::compute(rel, &mir.bodies, &summaries, &regions, &links));
         for d in &defs {
             let body = mir.bodies.get_mut(d).expect("body");
             body.uncounted_roots = links[d].header_free.clone();

@@ -1,0 +1,25 @@
+//@ panic: runtime check R0001 in steal failed
+// NEGATIVE (a slice held while a local array of the same type grows): the local array took over the buffer the
+// slice points into, so it is no array that nothing links into, and its relocation check stays and fails.
+use std.io
+
+struct Vertex(i64 id, [&mut Vertex] out, i64 mark)
+
+// the local array takes over the buffer the slice points into: its push relocates that buffer
+i64 steal(&mut Vertex v, &mut Vertex x) {
+    s := v.out[..]
+    mut q := replace(&mut v.out, new [&mut Vertex])
+    for _ in 0..40 { q.push(x) }
+    mut i64 n = 0
+    for w in s { n += w.id }
+    v.out = q
+    n
+}
+
+u8 main() {
+    a := new Vertex(1, new [&mut Vertex], 0)
+    b := new Vertex(2, new [&mut Vertex], 0)
+    a.out.push(&mut *b)
+    io::println(f"{steal(&mut *a, &mut *b)}")
+    0
+}

@@ -49,17 +49,27 @@
 //! still holds when it is destroyed are the only other end of their contributions: destroying an uncounted
 //! container releases nothing (its storage is freed as before). The argument below applies unchanged.
 //!
+//! # Relocations nothing links into
+//!
+//! A `push` or `pop` on an array of a region that is tracked there, with no holder that may link into the region's
+//! heap storage ([`Regions::tracking`]), relocates a buffer into which no link value exists at all (the invariant
+//! of `regions`): it is no relocation of a target of any holder, whatever the types say. A slice of the edges of a
+//! vertex that is held while its targets are pushed onto a local work list of the same type stays a candidate. The
+//! region analysis looks at link values, not at counts, and runs before this one, so nothing is circular.
+//!
 //! *Soundness.* Let `h` be uncounted. Its value has no contribution (its retains are erased, it only receives
 //! values from uncounted holders), and it releases nothing, so the counts of all roots are those of the fully
 //! instrumented program minus the contributions of uncounted values while they live. Every check that reads a
 //! count (`L` when a root is destroyed, `R` when a buffer is relocated) executes during the lifetime of an
 //! uncounted value only if the function owning the holder (or one of its callees) destroys or relocates a root
-//! of that type — excluded for every possible target of the value by the candidate condition. So every check
-//! observes the same count as in the fully instrumented program.
+//! of that type — excluded for every possible target of the value by the candidate condition — or relocates a
+//! buffer that no link value points into, whose count no value contributes to. So every check observes the same
+//! count as in the fully instrumented program.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::dataflow::{forward, same_on_all_edges};
+use super::lifetime::regions::{Regions, Tracking};
 use super::lifetime::{
     LinkFlow, LocalLinks, Tgt, buffer_roots, destruction_roots, link_target_roots, owned_roots,
     unlinked_test_roots,
@@ -84,6 +94,7 @@ pub(crate) fn compute(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
     summaries: &Summaries,
+    regions: &Regions,
     links: &HashMap<DefId, LocalLinks>,
 ) -> HashMap<DefId, BTreeSet<Local>> {
     let defs = sorted_defs(bodies);
@@ -95,7 +106,7 @@ pub(crate) fn compute(
         let body = &bodies[d];
         let flow = LinkFlow::new(rel, body, summaries);
         let containers = link_containers(rel, body);
-        let exposed = exposure(rel, &flow, &containers, summaries, &links[d]);
+        let exposed = exposure(rel, &flow, &containers, (summaries, regions), &links[d]);
         let mut targets = flow.all_targets();
         let pushed = constraints(&flow, &containers, *d, bodies, &address_taken, &mut classes, &mut counted);
         // a container may hold what any holder pushed into it held
@@ -142,14 +153,14 @@ type Holding = BTreeSet<Local>;
 /// destruction groups and drops (the roots their checks inspect, [`destruction_roots`], including the counted
 /// locals of this body, and the destructors they run), the tests of `unlinked` (which inspect the same roots as a
 /// checked destruction of their place), calls (by the callee's `destroys` summary) and `push`
-/// (relocation of the buffer). A holder stops holding a value when it is moved out (in particular into a call
+/// (relocation of the buffer, unless nothing links into it: see the module documentation). A holder stops holding a value when it is moved out (in particular into a call
 /// argument: during the call, the value lives in the callee's parameter, which the callee accounts for), destroyed
 /// or dead.
 fn exposure(
     rel: &TypeRel,
     flow: &LinkFlow,
     containers: &Containers,
-    summaries: &Summaries,
+    (summaries, regions): (&Summaries, &Regions),
     links: &LocalLinks,
 ) -> HashMap<Local, TySet> {
     let body = flow.body;
@@ -226,8 +237,12 @@ fn exposure(
                 Callee::Indirect(_)
                 | Callee::Spawn(_)
                 | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => TySet::all(),
-                Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => {
-                    buffer_roots(rel, body, args.first().and_then(Operand::place))
+                Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site } => {
+                    let unlinked = site.is_some_and(|id| matches!(regions.tracking(id, 0), Tracking::Tracked(h) if h.is_empty()));
+                    match unlinked {
+                        true => TySet::default(),
+                        false => buffer_roots(rel, body, args.first().and_then(Operand::place)),
+                    }
                 }
                 Callee::Intrinsic { .. } => TySet::default(),
             };
