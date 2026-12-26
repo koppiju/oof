@@ -53,9 +53,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `impl Code[u8]` and `impl Code[u16]`, the constant `Code[u16]::ID`, the function value `Code[u16]::make`, a call in a
   condition and the constructor `Code[u16]()` could be those of `Code[u8]`. Names for an instance (`use Code[u16] as Wide`)
   name its functions too. A destructor that does not cover all instances of its type is an error: before, the program did
-  not compile, or ran it for the wrong values. A constant of a generic type may use
-  another one now (`pub usize BYTES = Self::SIZE * sizeof(T)`), and constants that need each other's values are an error;
-  the program called them without end.
+  not compile, or ran it for the wrong values. A constant of a generic type may use another one now
+  (`pub usize BYTES = Self::SIZE * sizeof(T)`), and constants that need each other's values are an error; the program
+  called them without end.
+- Conditions can compare with the constants of types: `u32 at(usize i: i < Ring[u8]::SIZE)`, `u8 n: n < u8::MAX`.
 - A read outside of an array in safe code is fixed, also in strict mode: the condition of a variable or field was
   believed although something that it reads had changed. It read an object behind an owner, which an older link can
   write (`mut W w: w.q.at <= w.kind`, `struct S(*mut Item o: value(&o) < 4)`), or a `@tls` global, which has another

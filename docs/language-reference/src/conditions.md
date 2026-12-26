@@ -178,14 +178,14 @@ length of a sequence works as well. See [The stack](hbc/stack.md#recursion-with-
 condition  = comparison | term | "!" condition | condition "&&" condition | condition "||" condition
            | "(" condition ")" ;
 comparison = term ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) term ;
-term       = literal | name { "." field } [ ".len" ] | "*" term
+term       = literal | type "::" constant | name { "." field } [ ".len" ] | "*" term
            | term ( "+" | "-" | "*" | "/" | "%" ) term | "(" term ")"
            | path "(" [ arg { "," arg } ] ")" | place "." name "(" [ arg { "," arg } ] ")" ;
 arg        = term | "&" place ;
 ```
 
-A condition compares literals, variables, their fields and lengths, joined with `&&`, `||` and `!`. Both sides of a
-comparison have the same number type, `char` or `u1`; a literal takes the type of the other side.
+A condition compares literals, constants (`u8::MAX`), variables, their fields and lengths, joined with `&&`, `||` and
+`!`. Both sides of a comparison have the same number type, `char` or `u1`; a literal takes the type of the other side.
 
 It may also calculate ([below](#arithmetic-in-preconditions)) and call functions without side effects
 ([below](#calls-of-pure-functions)). Everything else is an error, for example indexing, bit operations and wrapping

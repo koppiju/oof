@@ -285,3 +285,16 @@ fn float_literals_have_the_value_of_their_type() {
     err("u0 g(f32 a: a < 16777217) { }\nu8 main() { 0 }", "`16777217` is not exactly representable in `f32`");
     ok("u0 g(f32 a: a < 16777216, f64 b: b > -9007199254740992) { }\nu8 main() { 0 }");
 }
+
+/// A condition compares with the constants of types that are numbers, `char` or `u1`.
+#[test]
+fn conditions_compare_with_constants_of_types() {
+    ok("struct Ring[T](T x)\nimpl Ring[T] {\n pub usize SIZE = 4\n pub usize LAST = Self::SIZE - 1\n pub char SEP = '/'\n pub f32 HALF = 0.5\n}\n\
+        u0 at(usize i: i < Ring[u8]::SIZE) { }\nu0 before(usize i: i + 1 <= Ring[u8]::LAST) { }\n\
+        u0 step(u8 n: n < u8::MAX) { }\nu0 sep(char c: c == Ring[u8]::SEP) { }\nu0 half(f32 x: x <= Ring[u8]::HALF) { }\n\
+        u8 main() { at(3)\n before(2)\n step(254)\n sep('/')\n half(0.25)\n 0 }");
+    err(
+        "struct Point(u32 x)\nimpl Point { pub Point ORIGIN = Point(0) }\nu0 f(u32 n: n > Point::ORIGIN) { }\nu8 main() { 0 }",
+        "names a constant that is no number, `char` or `u1` with a known value",
+    );
+}

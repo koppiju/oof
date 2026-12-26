@@ -1,0 +1,28 @@
+// A constant of a generic type is the one of the instance that its path names, in values, lengths and conditions.
+use std.io
+
+struct Ring[T](T first)
+
+impl Ring[T] {
+    pub usize SIZE = 4
+    pub usize BYTES = Self::SIZE * sizeof(T)
+    pub usize WITH_END = Ring[T]::BYTES + 1
+
+    pub usize .bytes() { Self::BYTES }
+}
+
+struct Code[T](T x)
+
+impl Code[u8] { pub u32 ID = 1 }
+impl Code[u16] { pub u32 ID = 2 }
+
+u32 element([]u32 values: values.len == Ring[u32]::SIZE, usize i: i < Ring[u32]::SIZE) { values[i] }
+
+u8 main() {
+    io::println(f"{Ring[u32]::BYTES} {Ring[u8]::BYTES} {Ring[u16]::WITH_END} {Ring(1u64).bytes()}")
+    [u8; Ring[u16]::BYTES] buffer = [0; Ring[u16]::BYTES]
+    io::println(buffer.len)
+    io::println(f"{Code[u8]::ID} {Code[u16]::ID}")
+    io::println(element([5, 6, 7, 8], 3))
+    0
+}

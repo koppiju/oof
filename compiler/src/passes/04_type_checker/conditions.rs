@@ -97,28 +97,29 @@ pub(super) const MEASURE: &str = "a measure";
 fn fragment(scope: &CondScope) -> &'static str {
     if scope.what == MEASURE {
         "a measure is an unsigned integer computed from the variables visible where it is written (a function's: its \
-         parameters), also their fields and `.len`, and literals, with `+`, `-`, `*`, `/` and `%`; the program \
-         computes it where the compiler cannot prove that it decreases, so it must stay in this fragment"
+         parameters), also their fields and `.len`, literals and constants (`u8::MAX`), with `+`, `-`, `*`, `/` and \
+         `%`; the program computes it where the compiler cannot prove that it decreases, so it must stay in this \
+         fragment"
     } else if scope.locals.is_some() {
         "a condition proven where it is written can compare the variables visible there (also their fields and \
-         `.len`), literals, globals, results of `@pure` functions and integer values computed from them with `+`, `-`, \
-         `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; the \
-         compiler proves it without running it, so it must stay in this fragment"
+         `.len`), literals, globals, constants (`u8::MAX`), results of `@pure` functions and integer values computed \
+         from them with `+`, `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with \
+         `&&`, `||` and `!`; the compiler proves it without running it, so it must stay in this fragment"
     } else if scope.what == POSTCONDITION {
         "a postcondition can compare the result (the function's name), the parameters (also their fields and \
-         `.len`), literals, globals, results of `@pure` functions and integer values computed from them with `+`, \
-         `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; \
-         the compiler proves it at every return, so it must stay in this fragment"
+         `.len`), literals, globals, constants (`u8::MAX`), results of `@pure` functions and integer values computed \
+         from them with `+`, `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with \
+         `&&`, `||` and `!`; the compiler proves it at every return, so it must stay in this fragment"
     } else if scope.arithmetic {
-        "a precondition can compare parameters (also their fields and `.len`), literals, globals, results of `@pure` \
-         functions and integer values computed from them with `+`, `-`, `*`, `/`, `%`, using `==`, `!=`, `<`, `<=`, \
-         `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; the compiler proves it at every call, so it must \
-         stay in this fragment"
+        "a precondition can compare parameters (also their fields and `.len`), literals, globals, constants \
+         (`u8::MAX`), results of `@pure` functions and integer values computed from them with `+`, `-`, `*`, `/`, `%`, \
+         using `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!`; the compiler proves \
+         it at every call, so it must stay in this fragment"
     } else {
-        "a condition can compare variables (also their fields and `.len`), literals, globals and results of `@pure` \
-         functions with `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and `!` \
-         (arithmetic is allowed in preconditions only); the compiler proves it at every write, so it must stay in \
-         this fragment"
+        "a condition can compare variables (also their fields and `.len`), literals, globals, constants (`u8::MAX`) \
+         and results of `@pure` functions with `==`, `!=`, `<`, `<=`, `>`, `>=`, and combine comparisons with `&&`, `||` and \
+         `!` (arithmetic is allowed in preconditions only); the compiler proves it at every write, so it must stay \
+         in this fragment"
     }
 }
 

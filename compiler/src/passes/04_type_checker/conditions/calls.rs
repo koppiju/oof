@@ -18,6 +18,8 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::Checker;
+use crate::passes::type_checker::assoc_consts::ConstValue;
+use crate::passes::type_checker::consts::ConstScope;
 use crate::passes::type_checker::expr::methods::MethodLookup;
 
 /// An argument of a call in a condition: a lowered term, or a literal that takes the type of its parameter.
@@ -51,8 +53,28 @@ impl Checker<'_> {
                 let (callee, recv) = self.cond_method(receiver, name, &explicit, scope)?;
                 self.call_term(callee, vec![CondArg::Term(recv, receiver.span)], args, e.span, scope)
             }
+            K::Path { path, type_args } if let Some(constant) = self.constant_term(path, type_args, e, scope) => constant,
             _ => self.place_term(e, scope),
         }
+    }
+
+    /// The value of the associated constant that `path` names (`u8::MAX`, `Self::LIMIT`), if it names one.
+    fn constant_term(
+        &mut self,
+        path: &ast::Path,
+        type_args: &[ast::Type],
+        e: &ast::Expr,
+        scope: &CondScope,
+    ) -> Option<Lowered<Term>> {
+        let (f, args) = self.assoc_constant_in(ConstScope { module: self.module, args: &[] }, path, type_args)?;
+        let ty = self.assoc_constant_ty(f, &args);
+        Some(match (self.assoc_constant_folded(f, &args), self.kind_of(ty)) {
+            (Some(ConstValue::Int(c)), TyKind::Char) => Ok(Term::Char(c as u8)),
+            (Some(ConstValue::Int(value)), _) => Ok(Term::Int { value, ty }),
+            (Some(ConstValue::Bool(b)), _) => Ok(Term::Bool(b)),
+            (Some(ConstValue::Float(v)), _) => Ok(Term::Float { bits: v.to_bits(), ty }),
+            _ => self.not_in_fragment(e, scope, "names a constant that is no number, `char` or `u1` with a known value"),
+        })
     }
 
     /// The functions a call `path(..)` in a condition may call.
