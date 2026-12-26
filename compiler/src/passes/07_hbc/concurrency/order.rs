@@ -25,6 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::dataflow::{forward, same_on_all_edges};
+use super::super::foreign_calls::{Run, runs};
 use super::super::sorted_defs;
 use super::super::summaries::destroyed_places;
 use super::super::types::TypeRel;
@@ -32,7 +33,7 @@ use super::sites::{Location, held_lock_sites};
 use super::super::call_summaries::{self, Summary, Wording};
 use super::waits;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, LockOrder, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, InstrId, LockOrder, Place, Projection, RtOpKind, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
@@ -240,15 +241,9 @@ pub(super) fn events(rel: &TypeRel, body: &Body, order: &LockOrder, entry: Held)
             step(&mut s, &st.kind);
         }
         if let TerminatorKind::Call { callee, .. } = &bb.terminator.kind {
-            let callee = match callee {
-                Callee::Fn(f) => Some(Some(*f)),
-                Callee::Indirect(_) => Some(None),
-                Callee::Intrinsic { .. } | Callee::Spawn(_) => None,
-            };
-            if let Some(callee) = callee {
-                let at = (b, bb.statements.len());
-                out.push((s, at, Event::Call { callee, span: bb.terminator.origin.span }));
-            }
+            let (at, span) = ((b, bb.statements.len()), bb.terminator.origin.span);
+            let called = runs(rel, callee).into_iter().map(Run::named);
+            out.extend(called.map(|callee| (s.clone(), at, Event::Call { callee, span })));
         }
     }
     out

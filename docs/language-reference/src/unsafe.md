@@ -293,18 +293,19 @@ this tracking. Unsafe code must therefore maintain the following invariants:
     length and a small constant, or of two lengths, cannot overflow `usize`, so its check is removed in every mode
     except `--hbc=full`. A handle with a larger length is undefined behavior, and no mode checks for it.
 11. **What foreign code writes.** Foreign code writes a growable array or slice handle, a link, an owner or a raw
-    pointer stored in memory of the program only while a foreign function that the program called is running, and
-    only within the values whose address the program has handed out as a raw pointer (obligation 7: a pointer
-    reaches the value it was taken of, whatever type a cast gives it) and within what it reaches from there through
-    mutable pointers, mutable links, mutable slices, owners and the elements of growable arrays. It runs oof code
-    only on the thread that called it, only while a foreign function that the program called is running, and only
-    by calling function pointers that it reads from such memory: no signal handler and no thread of the foreign
-    code runs oof code between the program's own statements. Writing plain data at other times (a byte buffer
-    that the kernel fills in the background, the buffer of `setvbuf`) is not restricted by this obligation, but such
-    memory must not hold values that the program tests and relies on afterwards (a length it compared, a number
-    it checked): the compiler assumes that such values change only by the program's own writes and by calls as
-    described here. Keeping a pointer beyond the call is allowed (see
-    [`@noescape`](items/extern.md#noescape) for what that costs).
+    pointer stored in memory of the program only while a foreign function that the program called is running, and only
+    within the values whose address the program has handed out as a raw pointer (obligation 7: a pointer reaches the
+    value it was taken of, whatever type a cast gives it) and within what it reaches from there through mutable
+    pointers, mutable links, mutable slices, owners and the elements of growable arrays. It runs oof code only on the
+    thread that called it, only while a foreign function that the program called is running, and only by calling
+    function pointers that the program gave to it (in such memory, or by writing them into memory of the foreign code):
+    no signal handler and no thread of the foreign code runs oof code between the program's own statements. So a
+    function given to `atexit` may run when the program calls `exit`, but not when C ends the program after `main` has
+    returned: the globals are destroyed by then. Writing plain data at other times (a byte buffer that the kernel fills
+    in the background, the buffer of `setvbuf`) is not restricted by this obligation, but such memory must not hold
+    values that the program tests and relies on afterwards (a length it compared, a number it checked): the compiler
+    assumes that such values change only by the program's own writes and by calls as described here. Keeping a pointer
+    beyond the call is allowed (see [`@noescape`](items/extern.md#noescape) for what that costs).
 
     The compiler relies on this when it decides which facts about lengths survive a call of a foreign function: the
     length of an array or slice that lies outside this memory, and is not reached through a pointer, link or owner

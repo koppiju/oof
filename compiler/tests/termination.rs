@@ -379,6 +379,9 @@ fn a_callback_from_foreign_code_closes_a_cycle() {
     // the address is taken in another function than the one that hands it over
     let text = errors("foreign_callback_elsewhere.oof", &[]);
     assert!(text.contains("this calls the foreign function `qsort`, which may call back into this function"), "{text}");
+    // the program writes the function into a variable of the C library
+    let text = errors("foreign_callback_written.oof", &[]);
+    assert!(text.contains("this calls the foreign function `fire`, which may call back into this function"), "{text}");
 }
 
 /// The globals are initialized around the threads: the shared ones before `main`, the `@tls` ones in every thread.

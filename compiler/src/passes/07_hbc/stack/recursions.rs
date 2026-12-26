@@ -5,7 +5,8 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::measure::{self, Measured};
-use super::{Call, Edges, MAX_PROVEN_DEPTH, decreasing_parameter};
+use super::call_graph::{Call, CallGraph};
+use super::{MAX_PROVEN_DEPTH, decreasing_parameter};
 use crate::datastructures::ir::mir::{Body, Callee, Operand, TerminatorKind};
 use crate::datastructures::stack::{BoundedRecursion, MeasuredRecursion, NeedCheck, StackPlan, stack_check_id};
 use crate::datastructures::types::def::DefId;
@@ -24,24 +25,22 @@ use crate::utils::union_find::UnionFind;
 pub(super) fn bound(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
-    graph: &mut BTreeMap<DefId, Edges>,
+    graph: &mut CallGraph,
     roots: &[DefId],
     pointer_targets: &BTreeSet<DefId>,
 ) -> (Vec<BoundedRecursion>, Vec<MeasuredRecursion>) {
-    let nodes: Vec<DefId> = graph.keys().copied().collect();
-    let index = |f: &DefId| nodes.binary_search(f).expect("every callee has a node");
-    let succ: Vec<Vec<usize>> = nodes.iter().map(|f| graph[f].keys().map(index).collect()).collect();
+    let nodes: Vec<DefId> = graph.functions().copied().collect();
     let foreign: OnceCell<Writes> = OnceCell::new();
-    let prove = |funcs: &[DefId], graph: &BTreeMap<DefId, Edges>| {
+    let prove = |funcs: &[DefId], graph: &CallGraph| {
         let foreign = foreign.get_or_init(|| writes::foreign_effects(rel, bodies));
         measure::prove(rel, bodies, foreign, funcs, &entry_functions(graph, funcs, roots))
     };
     let (mut bounded, mut by_input) = (Vec::new(), Vec::new());
-    for component in graph::components(&succ) {
-        let mut funcs: Vec<DefId> = component.iter().map(|i| nodes[*i]).collect();
+    for component in graph::components(&graph.successors()) {
+        // (the nodes after the functions stand for sets of targets)
+        let mut funcs: Vec<DefId> = component.iter().filter_map(|i| nodes.get(*i).copied()).collect();
         funcs.sort();
-        let calls = inner_calls(graph, &funcs);
-        if calls.is_empty() || calls.iter().any(|c| c.through_pointer || c.destroys.is_some()) {
+        if !graph.call_by_name_only(&funcs) {
             continue;
         }
         if let [f] = funcs.as_slice()
@@ -69,19 +68,11 @@ pub(super) fn bound(
         }
     }
     for funcs in bounded.iter().map(|b| &b.funcs).chain(measured.iter().map(|m| &m.funcs)) {
-        for f in funcs {
-            graph.get_mut(f).expect("every function has a node").retain(|g, _| !funcs.contains(g));
-        }
+        graph.cut(funcs);
     }
     bounded.sort_by(|a, b| a.funcs.cmp(&b.funcs));
     measured.sort_by(|a, b| a.funcs.cmp(&b.funcs));
     (bounded, measured)
-}
-
-/// The calls among the functions `funcs`.
-fn inner_calls(graph: &BTreeMap<DefId, Edges>, funcs: &[DefId]) -> Vec<Call> {
-    let inner = |f: &DefId| graph[f].iter().filter(|(g, _)| funcs.contains(g)).map(|(_, c)| *c).collect::<Vec<_>>();
-    funcs.iter().flat_map(inner).collect()
 }
 
 /// The depth of a recursion of `n` functions measured by `m`, in rounds, if preconditions bound it and it counts as
@@ -92,9 +83,9 @@ fn constant_depth(m: &Measured, n: usize) -> Option<u64> {
 }
 
 /// The functions of `component` through which it is entered: the roots among them and those called from outside.
-fn entry_functions(graph: &BTreeMap<DefId, Edges>, component: &[DefId], roots: &[DefId]) -> Vec<DefId> {
+fn entry_functions(graph: &CallGraph, component: &[DefId], roots: &[DefId]) -> Vec<DefId> {
     let called_from_outside =
-        |f: &DefId| graph.iter().any(|(caller, edges)| !component.contains(caller) && edges.contains_key(f));
+        |f: &DefId| graph.functions().any(|caller| !component.contains(caller) && graph.call(*caller, *f).is_some());
     component.iter().filter(|f| roots.contains(f) || called_from_outside(f)).copied().collect()
 }
 
@@ -103,14 +94,14 @@ fn entry_functions(graph: &BTreeMap<DefId, Edges>, component: &[DefId], roots: &
 /// enter the joined recursion covers both. The recursions of a connected group stay apart if the measure does not
 /// bound their union ([`measure::prove`] decides on the union like on a component).
 fn merge(
-    graph: &BTreeMap<DefId, Edges>,
+    graph: &CallGraph,
     recursions: Vec<(Vec<DefId>, Measured)>,
     prove: &dyn Fn(&[DefId]) -> Option<Measured>,
 ) -> Vec<(Vec<DefId>, Measured)> {
     let mut groups: UnionFind<usize> = UnionFind::default();
     for (i, (a, _)) in recursions.iter().enumerate() {
         for (j, (b, _)) in recursions.iter().enumerate() {
-            if i != j && a.iter().any(|f| graph[f].keys().any(|g| b.contains(g))) {
+            if i != j && a.iter().any(|f| b.iter().any(|g| graph.call(*f, *g).is_some())) {
                 groups.union(i, j);
             }
         }
@@ -140,7 +131,7 @@ fn merge(
 /// by a destruction — where no check can precede the call.
 fn entered_by_calls(
     bodies: &FxHashMap<DefId, Body>,
-    graph: &BTreeMap<DefId, Edges>,
+    graph: &CallGraph,
     roots: &[DefId],
     funcs: &[DefId],
     m: &Measured,
@@ -149,12 +140,12 @@ fn entered_by_calls(
         return None;
     }
     let mut out = Vec::new();
-    for (caller, edges) in graph.iter().filter(|(caller, _)| !funcs.contains(caller)) {
-        let entering = edges.iter().filter(|(g, _)| funcs.contains(g));
-        if entering.clone().any(|(_, c)| c.through_pointer || c.destroys.is_some()) {
+    for caller in graph.functions().filter(|caller| !funcs.contains(caller)) {
+        let entering: Vec<Call> = funcs.iter().filter_map(|g| graph.call(*caller, *g)).collect();
+        if entering.iter().any(|c| c.through.is_some() || c.destroys.is_some()) {
             return None;
         }
-        if entering.count() == 0 {
+        if entering.is_empty() {
             continue;
         }
         for (b, bb) in bodies.get(caller)?.blocks.iter().enumerate() {

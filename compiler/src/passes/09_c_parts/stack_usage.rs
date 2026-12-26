@@ -14,7 +14,9 @@
 //!   a budget ([`analyze`]): per round, the frames of all the recursion's functions; once, the largest frame of a
 //!   caller and the largest need of what the recursion calls;
 //! - a function the C compiler did not compile (the C library, `extern` functions) needs the allowance
-//!   [`EXTERNAL_FRAMES`];
+//!   [`EXTERNAL_FRAMES`], and if it may call back into the program ([`Symbols::calling_back`]), the largest need of a
+//!   function it may call (a call through a pointer counts the same for the foreign functions the pointer may hold,
+//!   [`Symbols::foreign_targets`]);
 //! - every other cycle, a frame of unbounded size and a call through a pointer with unknown targets have no bound
 //!   ([`Unbounded`]): the entry points that reach them are reported as not bounded.
 //!
@@ -103,6 +105,11 @@ pub struct Symbols {
     pub recursions: Vec<(BTreeSet<String>, u64)>,
     /// the functions a call through a pointer in the program may reach
     pub pointer_targets: BTreeSet<String>,
+    /// the foreign functions among those (the runtime may define some of them)
+    pub foreign_targets: BTreeSet<String>,
+    /// the foreign functions that may call back into the program, and the functions they may call
+    pub calling_back: BTreeSet<String>,
+    pub called_back: BTreeSet<String>,
     /// the recursions bounded by the input, by their index in the stack plan
     pub measured: Vec<Measured>,
     /// the contexts: entry function, bound constant and the name shown in reports
@@ -132,6 +139,9 @@ impl Symbols {
             checked: plan.checks.iter().map(|c| body_symbol(c.func)).collect(),
             recursions: plan.bounded.iter().map(|b| (b.funcs.iter().map(|f| body_symbol(*f)).collect(), b.depth)).collect(),
             pointer_targets: plan.pointer_targets.iter().map(|f| body_symbol(*f)).collect(),
+            foreign_targets: plan.foreign_targets.clone(),
+            calling_back: plan.calling_back.clone(),
+            called_back: plan.called_back.iter().map(|f| body_symbol(*f)).collect(),
             measured: plan
                 .measured
                 .iter()
@@ -255,11 +265,19 @@ impl Frames {
         self.frames.keys().filter(|node| function_name(node) == name).collect()
     }
 
+    /// The nodes of the foreign function `name`: the name itself if the generated code does not define the function
+    /// ([`Needs::need`] then counts the allowance and what it calls back).
+    fn nodes_of(&self, name: &str) -> Vec<String> {
+        let nodes = self.named(name);
+        if nodes.is_empty() { vec![name.to_string()] } else { nodes.into_iter().cloned().collect() }
+    }
+
     /// The functions the call through a pointer in `caller` may reach, if they are known.
     fn pointer_callees(&self, caller: &str, symbols: &Symbols) -> Option<Vec<String>> {
         let name = function_name(caller);
         if name.starts_with("oof_f_") {
-            return Some(symbols.pointer_targets.iter().flat_map(|t| self.named(t)).cloned().collect());
+            let own = symbols.pointer_targets.iter().flat_map(|t| self.named(t)).cloned();
+            return Some(own.chain(symbols.foreign_targets.iter().flat_map(|t| self.nodes_of(t))).collect());
         }
         let (_, callable) = RUNTIME_CALLBACKS.iter().find(|(f, _)| *f == name)?;
         Some(self.frames.keys().filter(|node| callable(function_name(node))).cloned().collect())
@@ -275,7 +293,7 @@ struct Needs<'f> {
     done: HashMap<String, Result<u64, Unbounded>>,
 }
 
-impl Needs<'_> {
+impl<'f> Needs<'f> {
     fn checked(&self, node: &str) -> bool {
         self.symbols.checked.contains(function_name(node))
     }
@@ -358,7 +376,11 @@ impl Needs<'_> {
     fn need_on_path(&mut self, node: &str) -> Result<u64, Unbounded> {
         let frames = self.frames;
         let Some(frame) = frames.frames.get(node).filter(|f| f.bytes.is_some()) else {
-            return Ok(EXTERNAL_FRAMES);
+            let mut below = 0;
+            for callback in self.callbacks(node) {
+                below = below.max(self.call(callback)?);
+            }
+            return Ok(EXTERNAL_FRAMES.saturating_add(below));
         };
         if frame.dynamic {
             return Err(Unbounded::DynamicFrame(function_name(node).to_string()));
@@ -390,6 +412,15 @@ impl Needs<'_> {
         Ok(own.saturating_add(below))
     }
 
+    /// The functions of the program that the foreign function `node` may call.
+    fn callbacks(&self, node: &str) -> Vec<&'f String> {
+        let (frames, symbols) = (self.frames, self.symbols);
+        match symbols.calling_back.contains(function_name(node)) {
+            true => symbols.called_back.iter().flat_map(|f| frames.named(f)).collect(),
+            false => Vec::new(),
+        }
+    }
+
     /// Whether `node` reaches a function that checks the stack.
     fn reaches_check(&self, node: &str) -> bool {
         let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -401,6 +432,7 @@ impl Needs<'_> {
             if self.checked(n) || self.symbols.measured.iter().any(|m| m.callers.contains(function_name(n))) {
                 return true;
             }
+            todo.extend(self.callbacks(n).into_iter().map(String::as_str));
             let Some(frame) = self.frames.frames.get(n) else { continue };
             todo.extend(frame.callees.iter().map(String::as_str));
             if frame.callees.contains(POINTER_CALL) {
@@ -664,6 +696,30 @@ mod tests {
         assert_eq!(needs.of("oof_f_1"), Ok(48 + 400));
         assert_eq!(needs.of("oofrt_x"), Err(Unbounded::UnknownCall("oofrt_x".to_string())));
         assert_eq!(needs.of("absent"), Err(Unbounded::Missing("absent".to_string())));
+    }
+
+    #[test]
+    fn foreign_functions_need_what_they_may_call_back() {
+        let nodes = [("main", 16), ("oof_f_1", 48), ("oof_f_2", 400)];
+        let frames = call_graph(&nodes, &[("main", "oof_f_1"), ("oof_f_1", "qsort"), ("oof_f_2", "memcmp")]);
+        let mut known = Symbols::default();
+        known.called_back.insert("oof_f_2".to_string());
+        assert_eq!(StackNeeds::new(&frames, &known).of("main"), Ok(16 + 48 + EXTERNAL_FRAMES));
+        known.calling_back.insert("qsort".to_string());
+        assert_eq!(StackNeeds::new(&frames, &known).of("main"), Ok(16 + 48 + EXTERNAL_FRAMES + 400 + EXTERNAL_FRAMES));
+    }
+
+    #[test]
+    fn a_pointer_that_may_hold_a_foreign_function_needs_the_allowance_and_what_it_calls_back() {
+        let nodes = [("main", 16), ("oof_f_1", 48), ("oof_f_2", 400)];
+        let frames = call_graph(&nodes, &[("main", "oof_f_1"), ("oof_f_1", POINTER_CALL)]);
+        let mut known = Symbols::default();
+        known.foreign_targets.insert("strlen".to_string());
+        assert_eq!(StackNeeds::new(&frames, &known).of("main"), Ok(16 + 48 + EXTERNAL_FRAMES));
+        known.foreign_targets.insert("qsort".to_string());
+        known.calling_back.insert("qsort".to_string());
+        known.called_back.insert("oof_f_2".to_string());
+        assert_eq!(StackNeeds::new(&frames, &known).of("main"), Ok(16 + 48 + EXTERNAL_FRAMES + 400));
     }
 
     #[test]

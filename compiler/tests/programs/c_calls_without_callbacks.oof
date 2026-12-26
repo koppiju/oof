@@ -1,0 +1,25 @@
+//@ run
+// C gets no function of the program, so its functions call nothing back, although they are not declared `@noescape`: a
+// destructor may call them while other functions, passed to functions of the program, use destroyed globals or start tasks.
+use std.io
+use std.thread
+extern "C" { i32 abs(i32 x)
+  u0 free(#own u8 p)
+  #own u8 malloc(usize n) }
+@linear
+struct Conn(i32 id)
+@tls mut ?Conn current = none
+struct Buffer(?#own u8 p)
+impl Buffer { @implicit pub u0 drop(Self self) { if some(p) = self.p { unsafe free(p) } } }
+@tls Buffer _buffer = Buffer(some(unsafe malloc(8)))
+@tls mut [i64] log = []
+i64 note(i64 x) { log.push(x)
+  x }
+i64 beside(i64 x) { f := thread::spawn { x + 1 }
+  f->join() }
+i64 apply(fn i64 (i64) f) { f(3) }
+u8 main() {
+  io::println(f"{apply(note)} {apply(beside)} {log.len}")
+  if some(c) = replace(&mut current, none) { Conn::drop(c) }
+  (unsafe abs(-4) - 4) as u8
+}

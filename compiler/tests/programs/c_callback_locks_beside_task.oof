@@ -1,0 +1,25 @@
+//@ run
+// A callback that a C function calls takes a lock beside a task that does the same: the lock stays.
+use std.io
+use std.thread
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+struct Count(i64 n)
+sync *mut Count total = new Count(0)
+i32 tick(#u8 a, #u8 b) { lock total as mut c { c = new Count(c.n + 1) }
+  0 }
+u0 many() {
+  for _ in 0..20000 {
+    mut pair := [2, 1]
+    c := Compare(tick)
+    compare := unsafe *((&c as #Compare) as #usize)
+    unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+  }
+}
+u8 main() {
+  f := thread::spawn many()
+  many()
+  f->join()
+  lock total as c { io::println(f"{c.n}") }
+  0
+}

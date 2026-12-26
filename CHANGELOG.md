@@ -87,6 +87,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   linked to it. It happened where a function moved an entry out of a structure with an index of links (`[&mut Entry]`) and
   did something else that the compiler does not follow (a `lock` block, a write through a link to an optional value),
   and where a function put an object that is still linked to into a new one (`new Holder(node)`). The program panics now.
+- C functions that call back into the program (`qsort` with a function of the program, for example) count as calls of these
+  functions everywhere now. A lock that such a callback takes was removed beside a task, and so were the check for a lock
+  that the caller already holds and the stack check of a recursion through C; the destructor of a global could use another
+  global that was destroyed before, which is an error now. If the C function was called through a function pointer, the stack
+  of a task could be too small for the callback.
 - A use after free in safe code is fixed: the check whether an object still has links was removed although a calling function
   held one, if the call in between was one through a function pointer that the compiler cannot resolve (more than eight
   functions), or a C function that calls back into the program. It happened with links into lists and trees in a global

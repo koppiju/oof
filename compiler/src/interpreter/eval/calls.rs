@@ -230,8 +230,10 @@ impl<'a> Machine<'a> {
         }
         let task = self.current;
         self.tasks[task].nested += 1;
+        self.nested_runs += 1;
         let result = self.run_until(depth);
         self.tasks[task].nested -= 1;
+        self.nested_runs -= 1;
         result?;
         Ok(self.returned.take().expect("the frame returned"))
     }

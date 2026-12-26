@@ -17,9 +17,19 @@ use crate::utils::items;
 /// The bytes of the stack a function with a stack check needs left when it is entered.
 const RESERVE: u64 = 1 << 20;
 
+/// The bytes of the interpreter's stack that a nested run ([`Machine::call_nested`]) takes besides its frames. It runs on
+/// the host's stack, of which the thread of a test has 2 MiB: this ends a recursion through a C function or a destructor
+/// after about 250 nested runs, and one took less than 4 KiB of the host's stack when this was measured.
+const NESTED_RUN: u64 = 256 << 10;
+
 impl<'a> Machine<'a> {
-    /// The stack check of the function `def` when it is entered with its frame ending at `end`: fails if the
-    /// function checks the stack and less than [`RESERVE`] bytes would be left.
+    /// The bytes that the active nested runs take of the stack, of all tasks: they share the host's stack.
+    pub(crate) fn nested_bytes(&self) -> u64 {
+        u64::from(self.nested_runs) * NESTED_RUN
+    }
+
+    /// The stack check of the function `def` when it is entered with its frame ending at `end` (with
+    /// [`Self::nested_bytes`]): fails if the function checks the stack and less than [`RESERVE`] bytes would be left.
     pub(crate) fn check_stack_on_entry(&self, def: DefId, end: u64) -> Run<()> {
         if end.saturating_add(RESERVE) <= self.limits.stack_bytes {
             return Ok(());
@@ -46,7 +56,7 @@ impl<'a> Machine<'a> {
         let frames = funcs.iter().filter_map(|f| self.bodies.get(f)).map(|b| self.frame_layout(b).size);
         let round = frames.fold(0u64, u64::saturating_add);
         let rounds = len.saturating_sub(pos).saturating_add(1);
-        let room = self.limits.stack_bytes.saturating_sub(self.mem.stack_len());
+        let room = self.limits.stack_bytes.saturating_sub(self.mem.stack_len() + self.nested_bytes());
         if rounds.saturating_mul(round) > room {
             return Err(stack_exhausted(self, &check.id, caller, check.span));
         }

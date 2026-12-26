@@ -1,0 +1,25 @@
+//@ run
+// A C function that is called through a function pointer calls back: the stack of the task holds the callback.
+use std.io
+use std.thread
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+struct Sort(unsafe fn u0 (#mut u8, usize, usize, usize) f)
+// one element in every page of the array: enough to reach all of its stack
+usize at(usize i) { i * 4096 }
+i32 cb(#u8 a, #u8 b) { mut large := [1u8; 3000000]
+  for i in 0usize..733 { large[at(i)] = (i % 251) as u8 }
+  mut sum := 0u64
+  for i in 0usize..733 { sum += large[at(i)] as u64 }
+  io::println(f"{sum}")
+  0 }
+u0 work() { sort := Sort(qsort)
+  mut pair := [2, 1]
+  c := Compare(cb)
+  compare := unsafe *((&c as #Compare) as #usize)
+  unsafe (sort.f)(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare) }
+u8 main() {
+  f := thread::spawn work()
+  f->join()
+  0
+}

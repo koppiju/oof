@@ -157,6 +157,33 @@ pub(crate) struct Resolution {
     pub kept: usize,
 }
 
+/// What the program and the code the compiler does not see exchange through function pointers.
+#[derive(Debug, Default)]
+pub(crate) struct Exchanged {
+    /// the functions with a body whose address foreign code may get
+    pub given: HashSet<DefId>,
+    /// the signatures of the function types whose values foreign code may write
+    signatures: BTreeSet<Signature>,
+}
+
+impl Exchanged {
+    /// What `bodies` exchange: the part of [`devirtualize`]'s question that needs no solution (see "Soundness" in the
+    /// module documentation: foreign code gets a function pointer only as a value of a foreign type).
+    pub fn of(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Exchanged {
+        let mut flow = Flow::new(rel);
+        for (d, body) in bodies {
+            flow.scan_addresses(*d, body);
+        }
+        let given = flow.given(&address_taken(bodies)).filter(|f| bodies.contains_key(f)).collect();
+        Exchanged { given, signatures: flow.foreign }
+    }
+
+    /// Whether a pointer of the type `f` may hold a function that the program does not name anywhere.
+    pub fn may_be_foreign(&self, f: &FnTy) -> bool {
+        self.signatures.contains(&Signature::of(f))
+    }
+}
+
 /// The function-pointer flow of the whole program.
 struct Flow<'r> {
     rel: &'r TypeRel<'r>,
@@ -225,6 +252,11 @@ impl<'r> Flow<'r> {
                 _ => {}
             }
         }
+    }
+
+    /// The functions among `taken` (those whose address is taken) that foreign code may call: those of a foreign type.
+    fn given<'s>(&'s self, taken: &'s HashSet<DefId>) -> impl Iterator<Item = DefId> + 's {
+        taken.iter().copied().filter(|f| self.keys.get(f).is_some_and(|k| self.foreign.contains(&k.signature)))
     }
 
     /// The key of a type that holds a function pointer at its top level (possibly optional, or the success value
@@ -570,10 +602,10 @@ pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -
             res.escaping.extend(targets);
         }
     }
-    // functions of a foreign type may be called by code the compiler does not see
-    res.escaping.extend(flow.keys.iter().filter(|(_, k)| flow.foreign.contains(&k.signature)).map(|(f, _)| *f));
     let taken = address_taken(bodies);
     res.escaping.retain(|f| taken.contains(f));
+    // functions of a foreign type may be called by code the compiler does not see
+    res.escaping.extend(flow.given(&taken));
     for (def, b, targets) in rewrites {
         let body = bodies.get_mut(&def).expect("body");
         let bool_ty = rel.tcx.typed.common.bool;

@@ -1,0 +1,29 @@
+//@ panic: P0001
+// The reserve of the stack checks holds what a C function calls back that is called through a function pointer: the
+// recursion panics before the callback overflows the stack, at every depth.
+use std.io
+use std.thread
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+struct Sort(unsafe fn u0 (#mut u8, usize, usize, usize) f)
+usize at(usize i) { i * 7 % 200000 }
+i32 cb(#u8 a, #u8 b) { mut large := [1u8; 200000]
+  i := at(unsafe *a as usize)
+  large[i] = 3
+  (large[at(i + 1)] % 2) as i32 }
+u0 call() { sort := Sort(qsort)
+  mut pair := [2, 1]
+  c := Compare(cb)
+  compare := unsafe *((&c as #Compare) as #usize)
+  unsafe (sort.f)(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare) }
+i64 rec(i64 n) { mut a := [n; 16]
+  if n % 200 == 0 { call() }
+  a[at(n as usize) % 16] = rec2(n + 1)
+  a[3] + a[at(n as usize) % 16] }
+i64 rec2(i64 n) { rec(n) + 1 }
+u0 work() { io::println(f"{rec(0)}") }
+u8 main() {
+  f := thread::spawn work()
+  f->join()
+  0
+}

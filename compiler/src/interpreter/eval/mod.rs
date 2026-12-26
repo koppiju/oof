@@ -177,6 +177,8 @@ pub struct Machine<'a> {
     empty_buffer: Option<Addr>,
     /// the result of the last frame the runtime started, with the destructor arguments it ended with
     returned: Option<(super::values::Val, Option<DestructorArgs>)>,
+    /// the active nested runs of all tasks ([`Machine::call_nested`])
+    nested_runs: u32,
     /// the span of the statement or terminator being executed
     span: Span,
     /// whether the current frame executes its block's terminator (else the statement before `Frame::stmt`)
@@ -239,6 +241,7 @@ impl<'a> Machine<'a> {
             functions: FxHashMap::default(),
             empty_buffer: None,
             returned: None,
+            nested_runs: 0,
             span: Span::default(),
             at_terminator: false,
             proofs: config.proofs.clone().map(|claims| Box::new(proofs::Proofs::new(claims))),
@@ -304,8 +307,9 @@ impl<'a> Machine<'a> {
         let layout = self.frame_layout(body);
         let base = self.mem.stack_len();
         let end = base.saturating_add(layout.size);
-        self.check_stack_on_entry(body.owner, end)?;
-        if end > self.limits.stack_bytes {
+        let used = end.saturating_add(self.nested_bytes());
+        self.check_stack_on_entry(body.owner, used)?;
+        if used > self.limits.stack_bytes {
             let mib = self.limits.stack_bytes >> 20;
             return Err(Stop::Limit(format!(
                 "stopped: the interpreter's stack ({mib} MiB) is exhausted after {} nested calls",

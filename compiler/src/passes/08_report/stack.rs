@@ -4,10 +4,11 @@
 
 use crate::datastructures::instrumentation::{CheckCategory, EntryKind, ReportEntry, StaticMode};
 use crate::datastructures::stack::{
-    CycleCall, EntryStack, MeasuredRecursion, NeedCheck, STACK_CHECK_ID as CHECK_ID, StackCheck, StackPlan, StackUse,
+    CycleCall, EntryStack, MeasuredRecursion, NeedCheck, STACK_CHECK_ID as CHECK_ID, StackCheck, StackPlan, StackUse, Through,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::passes::hbc::foreign_calls::noescape_hint;
 use crate::passes::hbc::stack::MAX_PROVEN_DEPTH;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Severity};
@@ -59,7 +60,11 @@ fn step(program: &Program, call: &CycleCall, callee: DefId) -> String {
 /// "`even` calls `odd`, which calls `even` again": the cycle of `check` in words.
 fn cycle_text(program: &Program, check: &StackCheck) -> String {
     let head = name(program, check.func);
-    let how = if check.through_pointer { " (through a function pointer)" } else { "" };
+    let how = match check.through {
+        Some(Through::Pointer) => " (through a function pointer)".to_string(),
+        Some(Through::Foreign(f)) => format!(" (through the C function {})", name(program, f)),
+        None => String::new(),
+    };
     if check.cycle.len() <= 1 && !through_destruction(check) {
         return format!("{head} calls itself{how}");
     }
@@ -89,21 +94,25 @@ fn call_labels(program: &Program, check: &StackCheck) -> Vec<(ModuleId, Span, St
 
 /// Why the depth of the cycle of `check` is not proven.
 fn why_unproven(check: &StackCheck) -> &'static str {
-    match (check.through_pointer, through_destruction(check), check.cycle.len()) {
-        (true, _, _) => {
+    match (check.through, through_destruction(check), check.cycle.len()) {
+        (Some(Through::Foreign(_)), _, _) => {
+            "Why it can't be proven: the C function may call every function of the program that C code was given, also \
+             one that leads back here."
+        }
+        (Some(Through::Pointer), _, _) => {
             "Why it can't be proven: the compiler does not know which function the function pointer holds, so the \
              call may reach every function whose address is taken, also one that leads back here."
         }
-        (false, true, _) => {
+        (None, true, _) => {
             "Why it can't be proven: destroying a value runs the destructors of everything it contains, so a \
              destructor that destroys a value containing its own type runs again, as deep as such values nest in the data."
         }
-        (false, false, 0 | 1) => {
+        (None, false, 0 | 1) => {
             "Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has \
              one, and no measure with a known bound gets smaller in every recursive call: neither a parameter nor a \
              cursor over the fields behind a link (`s.toks.len - s.at`)."
         }
-        (false, false, _) => {
+        (None, false, _) => {
             "Why it can't be proven: the stack a program needs has a bound only if the depth of every recursion has \
              one, and no measure with a known bound gets smaller on every cycle of these calls (the depth of \
              mutual recursion is proven only by a cursor over the fields behind a link the functions pass on, \
@@ -113,8 +122,14 @@ fn why_unproven(check: &StackCheck) -> &'static str {
 }
 
 /// How to remove the stack check of `check`.
-fn hint(check: &StackCheck) -> &'static str {
-    if through_destruction(check) { DESTRUCTION_HINT } else { HINT }
+fn hint(program: &Program, check: &StackCheck) -> String {
+    let general = if through_destruction(check) { DESTRUCTION_HINT } else { HINT };
+    match check.through {
+        Some(Through::Foreign(f)) => {
+            noescape_hint(program, f).map_or(general.to_string(), |quiet| format!("{quiet}; else {general}"))
+        }
+        _ => general.to_string(),
+    }
 }
 
 /// The headline of the stack check `check`.
@@ -225,7 +240,7 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
             checks: Some("that enough stack remains for everything that runs before the next stack check".to_string()),
             reasons: vec![cycle_text(program, check)],
             unproven: vec!["how deep the recursion goes".to_string()],
-            hints: vec![hint(check).to_string()],
+            hints: vec![hint(program, check)],
             observed_by: Vec::new(),
             rt: None,
             site: (module, check.span),
@@ -266,7 +281,7 @@ pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPl
             .fold(diag, |d, (module, span, what)| d.label(module, span, what))
             .note(CHECKED)
             .note(why_unproven(check))
-            .hint(hint(check));
+            .hint(hint(program, check));
         Some(request.explain(diag))
     };
     let need_violation = |(k, check): (usize, &NeedCheck)| {

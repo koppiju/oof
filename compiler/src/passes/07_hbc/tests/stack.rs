@@ -1,7 +1,7 @@
 //! Stack obligations: the cycles of the call graph, the recursions with a proven depth and the stack checks.
 
 use super::*;
-use crate::datastructures::stack::MeasuredRecursion;
+use crate::datastructures::stack::{MeasuredRecursion, Through};
 
 /// The names of the functions of `o` that check the stack, with the names of the functions of their cycles.
 fn checks(o: &Out) -> Vec<(String, Vec<String>)> {
@@ -160,7 +160,7 @@ fn an_unresolved_function_pointer_may_reach_every_function_whose_address_is_take
     );
     let found = &o.hbc.stack.checks;
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].through_pointer);
+    assert_eq!(found[0].through, Some(Through::Pointer));
 }
 
 #[test]

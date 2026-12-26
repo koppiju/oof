@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::dataflow::{Edges, forward, on_all_edges};
 use super::emptiness::zero_test;
+use super::foreign_calls::{ForeignCall, Run, runs};
 use super::global_writes::{GlobalWrites, Globals, mutable_links, written_global};
 use super::summaries::destroyed_places;
 use super::types::TypeRel;
@@ -166,7 +167,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
         return Vec::new();
     }
     let writes = GlobalWrites::compute(rel, bodies);
-    let mut diags = refilled_by_destructors(rel, program, &globals, &writes);
+    let mut diags = refilled_by_destructors(rel, program, bodies, &globals, &writes);
     let is_main = |d: &DefId| program.def(*d).name == "main" && program.def(*d).module == program.root;
     let main = bodies.keys().copied().find(is_main);
     let tls: BTreeSet<DefId> = globals.iter().copied().filter(|g| typed.tls_statics.contains(g)).collect();
@@ -188,6 +189,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
 fn refilled_by_destructors(
     rel: &TypeRel,
     program: &Program,
+    bodies: &FxHashMap<DefId, Body>,
     globals: &BTreeSet<DefId>,
     writes: &GlobalWrites,
 ) -> Vec<Diag> {
@@ -208,7 +210,8 @@ fn refilled_by_destructors(
                     .label(dd.module, dd.span, format!("this destructor may write `{}`", gd.name))
                     .note("a linear global must be empty when it is destroyed; nothing can empty it after `main`")
                     .hint(format!("do not write `{}` in destructors of values held by other globals", gd.name));
-                out.push(d);
+                let foreign = ForeignCall::below(rel, bodies, [dtor]).filter(|_| writes.writes_of(dtor).all);
+                out.push(foreign.into_iter().fold(d, |d, call| call.explain(program, d)));
             }
         }
     }
@@ -437,12 +440,18 @@ impl Obligations<'_> {
         let mut emptied = None;
         let mut popped = None;
         match callee {
-            Callee::Fn(f) => self.call_effects(s, &self.writes.writes_of(*f), self.writes.may_join(*f), span),
+            Callee::Fn(_) | Callee::Indirect(_) => {
+                for run in runs(self.rel, callee) {
+                    match run.named() {
+                        Some(f) => self.call_effects(s, &self.writes.writes_of(f), self.writes.may_join(f), span),
+                        None => self.call_effects(s, &Globals { all: true, set: BTreeSet::new() }, true, span),
+                    }
+                }
+            }
             Callee::Spawn(sp) => {
                 let w = self.writes.spawn_writes(sp.func, &self.rel.tcx.typed.tls_statics);
                 self.call_effects(s, &w, false, span);
             }
-            Callee::Indirect(_) => self.call_effects(s, &Globals { all: true, set: BTreeSet::new() }, true, span),
             Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => {
                 self.call_effects(s, &Globals::default(), true, span)
             }
@@ -519,6 +528,29 @@ impl Obligations<'_> {
         on_all_edges(&bb.terminator.kind, Some(s))
     }
 
+    /// The first call of a foreign function that may call back and that the body runs at one of the `spans`.
+    fn foreign_call_at(&self, spans: &[Span]) -> Option<ForeignCall> {
+        self.body.blocks.iter().find_map(|bb| {
+            let at = bb.statements.iter().filter(|st| spans.contains(&st.origin.span));
+            let places = at.filter_map(|st| destroyed_places(&st.kind)).flat_map(|(places, _)| places);
+            let destructors = places.flat_map(|p| self.rel.place_destructors(&self.body.locals, p));
+            let mut called: Vec<DefId> = destructors.collect();
+            let (end, span) = (&bb.terminator.kind, bb.terminator.origin.span);
+            if let TerminatorKind::Call { callee, .. } = end
+                && spans.contains(&span)
+            {
+                for run in runs(self.rel, callee) {
+                    match run {
+                        Run::Foreign(callee) => return Some(ForeignCall { caller: self.body.owner, span, callee }),
+                        Run::Fn(f) => called.push(f),
+                        Run::Pointer => {}
+                    }
+                }
+            }
+            ForeignCall::below(self.rel, self.bodies, called)
+        })
+    }
+
     /// The error for the global `g` at the end of the body.
     fn error(&self, def: DefId, g: DefId, end: &State, main: bool) -> Diag {
         let module = def_module(self.program, def);
@@ -538,13 +570,16 @@ impl Obligations<'_> {
             .local_label(at, format!("`{}` must be empty at {place}", decl.name));
         let refills = end.refills.get(&g).into_iter().flatten();
         let mut joins = false;
-        for (lo, hi, joined) in refills {
+        for (lo, hi, joined) in refills.clone() {
             let label = match joined {
                 true => format!("a task may be joined here, which may have written `{}` until then", decl.name),
                 false => format!("`{}` may be refilled here", decl.name),
             };
             joins |= *joined;
             d = d.local_label(Span::new(*lo, *hi), label);
+        }
+        if let Some(call) = self.foreign_call_at(&refills.map(|(lo, hi, _)| Span::new(*lo, *hi)).collect::<Vec<_>>()) {
+            d = call.explain(self.program, d);
         }
         if joins {
             d = d.note(format!(

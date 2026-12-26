@@ -1,0 +1,18 @@
+// The program writes `again` into a variable of the C library. No call hands anything to foreign code, but `fire` calls
+// what the variable holds, so `round` calls itself.
+extern "C" {
+    #mut Hook hook()
+    u0 fire()
+}
+
+struct Hook(fn u0 () f)
+
+u0 again() { round() }
+
+@halts u0 round() { unsafe fire() }
+
+u8 main() {
+    unsafe { *hook() = Hook(again) }
+    round()
+    0
+}

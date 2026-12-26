@@ -1,0 +1,22 @@
+//@ panic: P0001
+// A recursion through a C function and its callback is a cycle of the call graph: it has a stack check.
+use std.io
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+u0 call(fn i32 (#u8, #u8) f) {
+    mut pair := [2, 1]
+    c := Compare(f)
+    compare := unsafe *((&c as #Compare) as #usize)
+    unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+}
+@tls mut u32 depth = 0
+i32 cb(#u8 a, #u8 b) { if depth > 0 { depth -= 1
+        run(0) }
+    0 }
+u0 run(u32 n) { if n > 0 { depth = n }
+    call(cb) }
+u8 main() {
+    run(1000000)
+    io::println("done")
+    0
+}

@@ -1,0 +1,24 @@
+//@ panic: D0001
+// A callback that a C function calls takes the lock its caller holds: the deadlock check stays.
+use std.io
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+struct Count(i64 n)
+sync *mut Count total = new Count(0)
+i32 tick(#u8 a, #u8 b) { lock total as mut c { c = new Count(c.n + 1) }
+  0 }
+u0 many() { lock total as mut t {
+    mut pair := [2, 1]
+    c := Compare(tick)
+    compare := unsafe *((&c as #Compare) as #usize)
+    unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+    t = new Count(t.n + 1)
+  }
+}
+u8 main() {
+
+  many()
+
+  lock total as c { io::println(f"{c.n}") }
+  0
+}

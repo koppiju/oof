@@ -37,7 +37,7 @@
 //!   whose address the program hands to foreign code, and within what it reaches from them ([`foreign_effects`],
 //!   obligation 11 of unsafe code); it runs oof code only through function pointers it finds there, so it also
 //!   calls every function that may be called through a pointer the compiler does not see
-//!   ([`TypeRel::called_indirectly`]).
+//!   ([`TypeRel::called_back`]).
 //!
 //! Summaries are a fixpoint over the call graph, from "changes nothing": they only grow, and the set of array types
 //! of the program is finite. Generic functions are monomorphized before this pass, so every instance has its own
@@ -76,7 +76,8 @@
 use std::collections::BTreeSet;
 
 use super::lengths::Lengths;
-use super::summaries::{callees, destroyed_places};
+use super::foreign_calls::Run;
+use super::summaries::{body_runs, destroyed_places};
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind};
@@ -198,8 +199,8 @@ pub(crate) type Summaries = FxHashMap<DefId, Option<Writes>>;
 pub(crate) fn summaries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summaries {
     let foreign = foreign_effects(rel, bodies);
     let mut own: FxHashMap<DefId, (Option<Writes>, Vec<Option<DefId>>)> =
-        bodies.iter().map(|(d, b)| (*d, (own_effects(rel, b, &foreign), callees(rel, b)))).collect();
-    let mut callbacks: Vec<Option<DefId>> = rel.called_indirectly(bodies).into_iter().map(Some).collect();
+        bodies.iter().map(|(d, b)| (*d, (own_effects(rel, b, &foreign), summarized_callees(rel, b)))).collect();
+    let mut callbacks: Vec<Option<DefId>> = rel.called_back(bodies).into_iter().map(Some).collect();
     callbacks.sort();
     for (f, _) in rel.tcx.typed.fns.iter().filter(|(f, sig)| sig.is_extern && !bodies.contains_key(f)) {
         own.insert(*f, (Some(foreign.clone()), callbacks.clone()));
@@ -228,6 +229,12 @@ pub(crate) fn summaries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summa
             return out;
         }
     }
+}
+
+/// The functions a body may call; `None` for one that is not known. What foreign functions call back is in their own
+/// summaries.
+fn summarized_callees(rel: &TypeRel, body: &Body) -> Vec<Option<DefId>> {
+    body_runs(rel, body).into_iter().filter(|run| !matches!(run, Run::Foreign(_))).map(Run::named).collect()
 }
 
 /// What a body itself (without its callees) may change of its callers' lengths.

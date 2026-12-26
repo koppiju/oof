@@ -173,6 +173,8 @@ pub(crate) struct TypeRel<'a> {
     /// the functions that calls through function pointers which stayed (or foreign code) may call, once the calls
     /// through pointers have been devirtualized (`targets`); `None` before
     escaping: RwLock<Option<HashSet<DefId>>>,
+    /// the function pointers that the program exchanges with foreign code; empty before they are recorded
+    exchanged: OnceLock<super::targets::Exchanged>,
     /// what each function may change of its callers' array lengths and values (`writes`); `None` before they are
     /// computed
     writes: RwLock<Option<super::writes::Summaries>>,
@@ -246,6 +248,7 @@ impl<'a> TypeRel<'a> {
             links_in_heap: Default::default(),
             owned_buffers,
             escaping: Default::default(),
+            exchanged: Default::default(),
             writes: Default::default(),
             shared_writes: Default::default(),
             param_roots: Default::default(),
@@ -262,6 +265,34 @@ impl<'a> TypeRel<'a> {
         };
         called.extend(self.tcx.typed.fns.iter().filter(|(_, s)| s.export.is_some()).map(|(f, _)| *f));
         called
+    }
+
+    /// The functions that foreign code may call while a foreign function runs ([`super::foreign_calls`]), a part of
+    /// [`Self::called_indirectly`]. (The exported functions are not among them: only the runtime calls them, by name.)
+    pub fn called_back(&self, bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
+        match self.exchanged.get() {
+            Some(exchanged) => exchanged.given.clone(),
+            None => super::targets::address_taken(bodies),
+        }
+    }
+
+    /// Whether foreign code may call any function of the program ([`Self::called_back`]).
+    pub fn gives_away_functions(&self) -> bool {
+        self.exchanged.get().is_none_or(|exchanged| !exchanged.given.is_empty())
+    }
+
+    /// Whether a function pointer of the type `ty` may hold a function that the program does not name anywhere, written
+    /// by foreign code.
+    pub fn may_hold_foreign_function(&self, ty: TyId) -> bool {
+        match (self.kind(ty), self.exchanged.get()) {
+            (TyKind::Fn(f), Some(exchanged)) => exchanged.may_be_foreign(f),
+            _ => true,
+        }
+    }
+
+    /// Records what the program `bodies` exchanges with foreign code ([`Self::called_back`]).
+    pub fn record_exchanged(&self, bodies: &FxHashMap<DefId, Body>) {
+        self.exchanged.get_or_init(|| super::targets::Exchanged::of(self, bodies));
     }
 
     /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).
@@ -618,6 +649,12 @@ impl<'a> TypeRel<'a> {
     /// (what destroying a value of an unknown type may run).
     pub fn implicit_destructors(&self) -> BTreeSet<DefId> {
         self.tcx.typed.destructors().filter(|(_, d)| d.implicit).map(|(_, d)| d.def).collect()
+    }
+
+    /// The user destructors run when the value at the place `p` is destroyed: all that destruction glue may run where its
+    /// type is not known.
+    pub fn place_destructors(&self, locals: &[LocalDecl], p: &Place) -> BTreeSet<DefId> {
+        self.place_ty(locals, p).map_or_else(|| self.implicit_destructors(), |t| self.destructors(t))
     }
 
     fn compute_destructors(&self, t: TyId) -> BTreeSet<DefId> {

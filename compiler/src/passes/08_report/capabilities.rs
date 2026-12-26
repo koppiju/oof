@@ -85,6 +85,7 @@ fn with_checks<R>(
 ) -> R {
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
+    rel.record_exchanged(bodies);
     let finder = Sites::new(&rel, hbc, bodies);
     let sites: HashMap<DefId, Vec<Site>> = bodies.iter().map(|(f, b)| (*f, finder.of(b))).collect();
     let checks: Vec<Check> = Capability::EFFECTS

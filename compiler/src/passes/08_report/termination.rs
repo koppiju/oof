@@ -76,7 +76,7 @@ pub fn json(
 use std::collections::BTreeMap;
 
 use self::calls::CallGraph;
-use self::declared::{Declared, Group};
+use self::declared::Declared;
 use self::descent::{Descent, NoDescent};
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, TerminatorKind};
@@ -88,6 +88,7 @@ use crate::passes::hbc::call_summaries::{Cause, Summary};
 use crate::utils::graph;
 use crate::passes::hbc::stack::decreasing_parameters;
 use crate::datastructures::types::sigs::Typed;
+use crate::passes::hbc::foreign_calls::may_call_back;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::hbc::writes;
 use crate::passes::mir_build::TyCx;
@@ -256,14 +257,13 @@ impl Termination {
 /// Finds the sites of every body and the functions that are not proven to halt. The waits for locks are judged on a
 /// first round in which they are taken to end ([`locks`]).
 pub(crate) fn analyse(
-    program: &Program,
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     stack: &StackPlan,
     assumptions: Assumptions,
 ) -> Termination {
     let graph = CallGraph::new(rel, bodies);
-    let Found { mut sites, mut stats, loops } = sites(program, rel, bodies, stack, assumptions, &graph);
+    let Found { mut sites, mut stats, loops } = sites(rel, bodies, stack, assumptions, &graph);
     let optimistic = may_not_halt(rel, &graph, &sites, Strictness::Always);
     for (f, waits) in locks::waits(&graph.defs, bodies, &optimistic) {
         *stats.sites.entry(wording::kind_name(Kind::LockWait).to_string()).or_default() += waits.len();
@@ -276,7 +276,6 @@ pub(crate) fn analyse(
 
 /// The sites of every body, with their counts.
 fn sites(
-    program: &Program,
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     stack: &StackPlan,
@@ -286,7 +285,7 @@ fn sites(
     let installers = descent::installers(rel, bodies);
     let mut out = Found::default();
     out.recursions(rel, bodies, stack, assumptions, &installers, graph);
-    let calls = CallSites::new(program, rel, bodies, graph);
+    let calls = CallSites::new(rel, bodies, graph);
     for (k, f) in graph.defs.iter().enumerate() {
         let descent = Descent { rel, body: &bodies[f], installers: &installers };
         let before = out.stats.loops;
@@ -394,14 +393,13 @@ struct CallSites<'a> {
 }
 
 impl<'a> CallSites<'a> {
-    fn new(program: &Program, rel: &'a TypeRel, bodies: &FxHashMap<DefId, Body>, graph: &'a CallGraph) -> Self {
+    fn new(rel: &'a TypeRel, bodies: &FxHashMap<DefId, Body>, graph: &'a CallGraph) -> Self {
         let (defs, succ) = (&graph.defs, &graph.succ);
-        let own = |f: DefId| Group::of(program, f) != Group::Std;
         CallSites {
             declared: Declared::new(rel.tcx),
             graph,
             behind_pointers: hidden::reached_from_pointers(defs, bodies, succ),
-            behind_foreign_code: hidden::reached_from_foreign_code(rel, defs, bodies, succ, own),
+            behind_foreign_code: hidden::reached_from_foreign_code(rel, defs, bodies, succ),
         }
     }
 
@@ -424,7 +422,7 @@ impl<'a> CallSites<'a> {
                 _ if hidden::is_join(callee) && hidden::joins_foreign_future(rel, body) => {
                     sites.push(Site::call(span, Kind::ForeignJoin, None));
                 }
-                Callee::Fn(g) if hidden::is_foreign(rel, *g) && self.behind_foreign_code.contains(&f) => {
+                Callee::Fn(g) if may_call_back(rel, *g) && self.behind_foreign_code.contains(&f) => {
                     sites.push(Site::call(span, Kind::ForeignCallback, Some(*g)));
                 }
                 _ => {}
@@ -610,8 +608,9 @@ impl Inferred<'_> {
     ) -> R {
         let tcx = TyCx::new(program, typed);
         let rel = TypeRel::new(&tcx);
+        rel.record_exchanged(bodies);
         rel.set_writes(writes::summaries(&rel, bodies));
-        let result = analyse(program, &rel, bodies, stack, assumptions);
+        let result = analyse(&rel, bodies, stack, assumptions);
         read(&Inferred { program, bodies, declared: Declared::new(&tcx), result })
     }
 

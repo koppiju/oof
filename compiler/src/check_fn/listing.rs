@@ -126,7 +126,7 @@ impl<'a> Context<'a> {
         sites: &'a Sites<'a>,
         assumptions: termination::Assumptions,
     ) -> Context<'a> {
-        let termination = termination::analyse(program, rel, bodies, &hbc.stack, assumptions);
+        let termination = termination::analyse(rel, bodies, &hbc.stack, assumptions);
         let summary = |cap: Capability| {
             let own = |b: &Body| sites.of(b).into_iter().filter(|s| s.cap == cap).map(|s| ((), s.span)).collect();
             let declares = |g: DefId| typed.fns.get(&g).is_some_and(|s| s.caps.caps.contains(cap));

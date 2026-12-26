@@ -13,6 +13,10 @@ use crate::datastructures::types::def::DefId;
 /// The report id of the stack check of a function (a function has at most one).
 pub const STACK_CHECK_ID: &str = "P0001";
 
+/// Stands for the symbol of a foreign function that the program does not name: a function pointer that foreign code
+/// has written may hold one.
+pub const UNNAMED_FOREIGN: &str = "<foreign function>";
+
 /// What hybrid borrow checking decides about the stack use of a program.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackPlan {
@@ -22,8 +26,15 @@ pub struct StackPlan {
     pub bounded: Vec<BoundedRecursion>,
     /// the recursions whose depth a measure bounds by the input: checked once, at the calls that enter them
     pub measured: Vec<MeasuredRecursion>,
-    /// the functions a call through a function pointer that stayed in the program may reach
+    /// the functions with a body that a call through a function pointer that stayed in the program may reach
     pub pointer_targets: BTreeSet<DefId>,
+    /// the foreign functions that such a call may reach, by their symbols ([`UNNAMED_FOREIGN`]: one that the program
+    /// does not name)
+    pub foreign_targets: BTreeSet<String>,
+    /// the foreign functions that may call back into the program, by their symbols
+    pub calling_back: BTreeSet<String>,
+    /// the functions they may call
+    pub called_back: BTreeSet<DefId>,
     /// the functions started as contexts (each runs on a stack of its own)
     pub contexts: BTreeSet<DefId>,
 }
@@ -38,8 +49,17 @@ pub struct StackCheck {
     pub cycle: Vec<DefId>,
     /// the calls of the cycle: `calls[i]` is the call of the next function of the cycle in `cycle[i]`
     pub calls: Vec<CycleCall>,
-    /// whether a call of the cycle goes through a function pointer with unknown targets
-    pub through_pointer: bool,
+    /// the first call of the cycle whose target is not known, if there is one
+    pub through: Option<Through>,
+}
+
+/// A call whose target is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Through {
+    /// a call through a function pointer
+    Pointer,
+    /// a call of this foreign function, which may call back
+    Foreign(DefId),
 }
 
 /// A call of a cycle of the call graph.

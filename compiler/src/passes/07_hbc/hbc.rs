@@ -272,6 +272,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
     timing::note(|| format!("{} functions", mir.bodies.len()));
+    timing::time("exchanged functions", || rel.record_exchanged(&mir.bodies));
     timing::time("write summaries", || rel.set_writes(writes::summaries(&rel, &mir.bodies)));
     let shared = timing::time("shared writes", || shared_writes::SharedWrites::of_program(&rel, &mir.bodies));
     rel.set_shared_writes(shared);

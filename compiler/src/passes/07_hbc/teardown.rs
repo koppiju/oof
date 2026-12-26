@@ -22,11 +22,12 @@
 //! (excluded by 1), by following a link stored before `H` was destroyed (excluded by 2, by types: the stored link
 //! points into storage of `H`, so its target type lies inline in `H` or in heap storage `H` owns), or through code
 //! it does not see (a raw pointer: unsafe code). Links that teardown code creates itself point into storage that it
-//! reaches in one of these ways. Calls through function pointers reach every function whose address is taken.
+//! reaches in one of these ways. Calls that name no function reach those of [`Unnamed`].
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::summaries::{callees, destroyed_places};
+use super::foreign_calls::{ForeignCall, Run, Unnamed, calls_back};
+use super::summaries::{body_runs, destroyed_places};
 use super::types::TypeRel;
 use crate::datastructures::ir::mir::{
     Body, Callee, Operand, Place, Statement, StatementKind, Terminator, TerminatorKind,
@@ -45,20 +46,22 @@ use crate::utils::items::{def_module, item_path};
 struct Use {
     func: DefId,
     span: Span,
+    /// the last foreign call on the way to the function, if it is reached through one
+    through: Option<ForeignCall>,
 }
 
 /// The errors of the globals whose destruction runs code that may reach destroyed globals.
 pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>) -> Vec<Diag> {
     let typed = rel.tcx.typed;
     let order = Order::of(rel);
-    let indirect: Vec<DefId> = rel.called_indirectly(bodies).into_iter().collect();
+    let unnamed = Unnamed::of(rel, bodies);
     let mut diags = Vec::new();
     for &g in &order.destroyed {
         let destructors = rel.destructors(typed.statics[&g].0);
         if destructors.is_empty() {
             continue;
         }
-        let uses = global_uses(rel, bodies, &destructors, &indirect);
+        let uses = global_uses(rel, bodies, &destructors, &unnamed);
         let before = order.before(g);
         let d = match uses.iter().find(|(h, _)| before.contains(h)) {
             Some((h, at)) => use_error(program, &order, g, *h, *at, &destructors),
@@ -138,37 +141,50 @@ impl<'r> Order<'r> {
     }
 }
 
-/// The globals that the `destructors` and the functions they call use, each with its first use (calls through
-/// function pointers reach the functions in `indirect`). A task started there has `@tls` globals of its own.
+/// The globals that the `destructors` and the functions they call use, each with its first use (`unnamed`: what
+/// the calls run that name no function). A task started there has `@tls` globals of its own.
 fn global_uses(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     destructors: &BTreeSet<DefId>,
-    indirect: &[DefId],
+    unnamed: &Unnamed,
 ) -> BTreeMap<DefId, Use> {
     let tls = &rel.tcx.typed.tls_statics;
     let mut seen: HashSet<(DefId, bool)> = HashSet::new();
-    let mut work: Vec<(DefId, bool)> = destructors.iter().map(|d| (*d, false)).collect();
+    let mut work: Vec<(DefId, bool, Option<ForeignCall>)> = destructors.iter().map(|d| (*d, false, None)).collect();
     let mut uses = BTreeMap::new();
-    while let Some((f, in_task)) = work.pop() {
+    while let Some((f, in_task, through)) = work.pop() {
         if !seen.insert((f, in_task)) {
             continue;
         }
-        let Some(body) = bodies.get(&f) else { continue };
+        let Some(body) = bodies.get(&f) else {
+            // (a foreign function reached through a pointer)
+            let back = calls_back(rel, f).map(|run| unnamed.targets(run)).unwrap_or_default();
+            work.extend(back.iter().map(|c| (*c, in_task, through)));
+            continue;
+        };
         for (g, span) in mentioned_globals(body) {
             if !(in_task && tls.contains(&g)) {
-                uses.entry(g).or_insert(Use { func: f, span });
+                uses.entry(g).or_insert(Use { func: f, span, through });
             }
         }
-        for callee in callees(rel, body) {
-            match callee {
-                Some(c) => work.push((c, in_task)),
-                None => work.extend(indirect.iter().map(|c| (*c, in_task))),
+        for run in body_runs(rel, body) {
+            match run {
+                // (what a foreign function calls back is a run of its own)
+                Run::Fn(c) if bodies.contains_key(&c) => work.push((c, in_task, through)),
+                Run::Fn(_) => {}
+                Run::Pointer => work.extend(unnamed.targets(run).iter().map(|c| {
+                    (*c, in_task, ForeignCall::through_pointer(rel, body, *c).or(through))
+                })),
+                Run::Foreign(_) => {
+                    let call = ForeignCall::below(rel, bodies, [f]);
+                    work.extend(unnamed.targets(run).iter().map(|c| (*c, in_task, call)));
+                }
             }
         }
         for bb in &body.blocks {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {
-                work.push((s.func, true));
+                work.push((s.func, true, through));
             }
         }
     }
@@ -284,6 +300,7 @@ fn use_error(program: &Program, order: &Order, g: DefId, h: DefId, at: Use, dest
         d = d.label(hd.module, hd.span, format!("`{}` is destroyed before `{}`", hd.name, gd.name));
     }
     let d = with_destructors(d, program, g, destructors).note(TEARDOWN_ORDER);
+    let d = at.through.into_iter().fold(d, |d, call| call.explain(program, d));
     match g == h {
         true => d.hint(format!("do not use `{}` in the destructors of its value", gd.name)),
         false if order.tls(h) && !order.tls(g) => d.hint(format!(
@@ -329,6 +346,8 @@ fn link_error(
         }
         None => format!("`{}`'s value", gd.name),
     };
+    let through = found.and_then(|(_, at)| at.through);
+    let d = through.into_iter().fold(d, |d, call| call.explain(program, d));
     with_destructors(d, program, g, destructors)
         .note(format!(
             "{holder} can hold links of a type that may point into the storage of `{}`; the destructors may follow \

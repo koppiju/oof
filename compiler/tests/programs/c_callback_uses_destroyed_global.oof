@@ -1,0 +1,18 @@
+//@ compile-fail: the destruction of `last` runs code that uses `name`, which is destroyed before it
+// The destructor of a global reaches another global through a C function and its callback.
+use std.io
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+struct Name(char c)
+struct Last(i64 v)
+impl Last { @implicit pub u0 drop(Self self) {
+    mut pair := [2, 1]
+    c := Compare(show)
+    compare := unsafe *((&c as #Compare) as #usize)
+    unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+} }
+@tls Last last = Last(1)
+@tls *mut Name name = new Name('x')
+i32 show(#u8 a, #u8 b) { io::println(name.c)
+    0 }
+u8 main() { 0 }

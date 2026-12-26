@@ -193,11 +193,12 @@ pub(super) fn of(kind: Kind, callee: Option<&str>) -> (String, &'static str, &'s
         ),
         Kind::ForeignCallback => (
             format!("this calls the foreign function `{callee}`, which may call back into this function"),
-            "the address of a function that reaches this function is handed to foreign code (a function pointer or \
-             a raw pointer passed to a foreign function), so a foreign call may call it, and the calls may form a \
-             cycle that nothing bounds",
-            "keep functions handed to foreign code from calling back into code that calls foreign functions, or \
-             declare this function `@diverges`",
+            "foreign code may get the address of a function that reaches this function (through a raw pointer or a \
+             variable of the C library), so a foreign call may call it, and the calls may form a cycle that nothing \
+             bounds",
+            "declare the foreign function `@noescape` if it calls no function of the program, keep functions handed \
+             to foreign code from calling back into code that calls foreign functions, or declare this function \
+             `@diverges`",
         ),
     }
 }

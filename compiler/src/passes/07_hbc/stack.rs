@@ -26,7 +26,8 @@
 //!
 //! The edges are the direct calls of the bodies. Hybrid borrow checking has replaced the calls through function
 //! pointers with known targets by direct calls (`hbc::targets`); a call through a pointer that stayed may reach
-//! every function whose address is taken ([`StackPlan::pointer_targets`]). Starting a context is not a call: the
+//! those of [`StackPlan::pointer_targets`], and a foreign function that may call back those of
+//! [`StackPlan::called_back`] ([`foreign_calls`](super::foreign_calls)). Starting a context is not a call: the
 //! context runs on a stack of its own and is an entry point ([`StackPlan::contexts`]).
 //!
 //! # Which functions check
@@ -35,8 +36,9 @@
 //! back into the path of the search. Every cycle contains such an edge, so the heads cut every cycle. The search
 //! visits functions and callees in the order of their definitions: the result does not depend on hash order.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::foreign_calls::{Run, Unnamed, may_call_back, runs};
 use super::summaries::destroyed_values;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
@@ -44,7 +46,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
-use crate::datastructures::stack::{CycleCall, StackCheck, StackPlan};
+use crate::datastructures::stack::{CycleCall, StackCheck, StackPlan, Through, UNNAMED_FOREIGN};
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
@@ -52,62 +54,41 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
+mod call_graph;
 mod measure;
 mod recursions;
+
+use self::call_graph::{Call, CallGraph};
 
 /// The deepest recursion that counts as bounded: a larger bound exists, but no stack is sized for it.
 pub const MAX_PROVEN_DEPTH: u64 = 1 << 16;
 
-/// A call of the call graph: whether it goes through a function pointer, and where (the first such call).
-#[derive(Debug, Clone, Copy)]
-struct Call {
-    through_pointer: bool,
-    span: Span,
-    /// `Some(t)`: the callee is the destructor of the struct or enum `t`, run by a destruction (see [`destroyed`])
-    destroys: Option<DefId>,
-}
-
-impl Call {
-    fn direct(span: Span) -> Call {
-        Call { through_pointer: false, span, destroys: None }
-    }
-}
-
-/// The edges of the call graph from one function: callee → the call.
-type Edges = BTreeMap<DefId, Call>;
-
 /// Decides the stack checks of the program with the bodies `bodies` (after devirtualization).
 pub(crate) fn plan(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> StackPlan {
     let (program, typed) = (rel.tcx.program, rel.tcx.typed);
-    let mut out = StackPlan {
-        pointer_targets: bodies.values().flat_map(named_functions).filter(|f| bodies.contains_key(f)).collect(),
-        ..StackPlan::default()
-    };
+    let mut out = targets_without_name(rel, bodies, &Unnamed::of(rel, bodies));
     let tcx = rel.tcx;
-    let mut graph: BTreeMap<DefId, Edges> = BTreeMap::new();
+    let mut graph = CallGraph::new([&out.pointer_targets, &out.called_back]);
     for (def, body) in bodies {
-        let edges = graph.entry(*def).or_default();
+        let node = graph.node(*def);
         for bb in &body.blocks {
             let TerminatorKind::Call { callee, .. } = &bb.terminator.kind else { continue };
             let span = bb.terminator.origin.span;
-            match callee {
-                Callee::Fn(f) if bodies.contains_key(f) => {
-                    edges.entry(*f).or_insert(Call::direct(span));
+            if let Callee::Spawn(s) = callee {
+                out.contexts.insert(s.func);
+            }
+            for run in runs(rel, callee) {
+                match run {
+                    Run::Fn(f) if bodies.contains_key(&f) => node.calls(f, span),
+                    Run::Fn(_) => {}
+                    Run::Pointer => node.calls_unnamed(Through::Pointer, span),
+                    Run::Foreign(f) => node.calls_unnamed(Through::Foreign(f), span),
                 }
-                Callee::Indirect(_) => {
-                    for f in &out.pointer_targets {
-                        edges.entry(*f).or_insert(Call::direct(span)).through_pointer = true;
-                    }
-                }
-                Callee::Spawn(s) => {
-                    out.contexts.insert(s.func);
-                }
-                Callee::Fn(_) | Callee::Intrinsic { .. } => {}
             }
         }
         for (span, ty) in destructions(tcx, body) {
             for (owner, dtor) in destroyed(tcx, ty).into_iter().filter(|(_, d)| bodies.contains_key(d)) {
-                edges.entry(dtor).or_insert(Call { through_pointer: false, span, destroys: Some(owner) });
+                node.destroys(dtor, span, owner);
             }
         }
     }
@@ -121,6 +102,37 @@ pub(crate) fn plan(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> StackPlan 
         check.span = declared.unwrap_or(bodies[&check.func].span);
     }
     out
+}
+
+/// The part of the plan that says which functions the calls run that name none.
+fn targets_without_name(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, unnamed: &Unnamed) -> StackPlan {
+    let symbol = |f: DefId| rel.tcx.program.def(f).name.clone();
+    // (what a foreign function calls back that is reached through a pointer is reached through the pointer too)
+    let reached = unnamed.targets(Run::Pointer).iter().chain(unnamed.called_back());
+    let (pointer_targets, foreign): (BTreeSet<DefId>, BTreeSet<DefId>) = reached.partition(|f| bodies.contains_key(f));
+    let mut out = StackPlan {
+        pointer_targets,
+        foreign_targets: foreign.into_iter().map(symbol).collect(),
+        calling_back: rel.tcx.typed.fns.keys().filter(|f| may_call_back(rel, **f)).map(|f| symbol(*f)).collect(),
+        called_back: unnamed.called_back().iter().copied().filter(|f| bodies.contains_key(f)).collect(),
+        ..StackPlan::default()
+    };
+    if bodies.values().any(|body| calls_unnamed_foreign(rel, body)) {
+        out.foreign_targets.insert(UNNAMED_FOREIGN.to_string());
+        out.calling_back.insert(UNNAMED_FOREIGN.to_string());
+    }
+    out
+}
+
+/// Whether the body calls through a pointer that foreign code may have written.
+fn calls_unnamed_foreign(rel: &TypeRel, body: &Body) -> bool {
+    body.blocks.iter().any(|bb| match &bb.terminator.kind {
+        TerminatorKind::Call { callee: Callee::Indirect(pointer), .. } => {
+            let ty = pointer.place().and_then(|p| rel.place_ty(&body.locals, p));
+            ty.is_none_or(|ty| rel.may_hold_foreign_function(ty))
+        }
+        _ => false,
+    })
 }
 
 /// The values `body` destroys: where, and their types. Destruction is explicit in the MIR (`Drop`, `DestroyGroup`);
@@ -154,38 +166,20 @@ fn destroyed(tcx: &TyCx, ty: TyId) -> Vec<(DefId, DefId)> {
     out
 }
 
-/// The functions whose address `body` takes (function names used as values).
-fn named_functions(body: &Body) -> Vec<DefId> {
-    let function = |op: &Operand| match op {
-        Operand::Const(Const::Fn(f)) => Some(*f),
-        _ => None,
-    };
-    let mut out = Vec::new();
-    for bb in &body.blocks {
-        for st in &bb.statements {
-            if let StatementKind::Assign(_, rvalue) = &st.kind {
-                out.extend(rvalue.operands().into_iter().filter_map(function));
-            }
-        }
-        if let TerminatorKind::Call { args, .. } = &bb.terminator.kind {
-            out.extend(args.iter().filter_map(function));
-        }
-    }
-    out
-}
-
 /// A function on the path of the depth-first search of [`cycle_heads`].
 struct Visit {
     func: DefId,
-    /// the callees still to visit, with whether the call goes through a function pointer
-    pending: Vec<(DefId, bool)>,
-    /// whether the function was reached through a function pointer
-    through_pointer: bool,
+    /// the callee visited last
+    last: Option<DefId>,
 }
 
 /// The heads of the cycles of `graph`, each with a cycle through it: the targets of the back edges of a depth-first
 /// search from `roots` and then from every other function (code no entry point reaches is still compiled).
-fn cycle_heads(graph: &BTreeMap<DefId, Edges>, roots: &[DefId]) -> Vec<StackCheck> {
+///
+/// Every caller of a function pointer may call every target of the pointers, so there can be far more edges than
+/// functions. The search follows such an edge only while its target is *open*: a function that is done, or a head
+/// already, changes nothing when it is met again.
+fn cycle_heads(graph: &CallGraph, roots: &[DefId]) -> Vec<StackCheck> {
     #[derive(Clone, Copy, PartialEq)]
     enum Mark {
         OnPath,
@@ -193,49 +187,47 @@ fn cycle_heads(graph: &BTreeMap<DefId, Edges>, roots: &[DefId]) -> Vec<StackChec
     }
     let mut marks: HashMap<DefId, Mark> = HashMap::new();
     let mut heads: BTreeMap<DefId, StackCheck> = BTreeMap::new();
-    for start in roots.iter().chain(graph.keys()) {
-        if marks.contains_key(start) || !graph.contains_key(start) {
+    let mut open = graph.targets().clone();
+    for start in roots.iter().chain(graph.functions()) {
+        if marks.contains_key(start) || !graph.contains(*start) {
             continue;
         }
-        let mut path = vec![Visit { func: *start, pending: callees(graph, *start), through_pointer: false }];
+        let mut path = vec![Visit { func: *start, last: None }];
         marks.insert(*start, Mark::OnPath);
         while let Some(visit) = path.last_mut() {
             let func = visit.func;
-            let Some((callee, pointer)) = visit.pending.pop() else {
+            let Some(callee) = graph.next_callee(func, visit.last, &open) else {
                 marks.insert(func, Mark::Done);
+                open.close(func);
                 path.pop();
                 continue;
             };
+            visit.last = Some(callee);
             match marks.get(&callee) {
                 Some(Mark::Done) => {}
+                // (one cycle for every head: a program with a table of functions has far more back edges than heads)
+                Some(Mark::OnPath) if heads.contains_key(&callee) => {}
                 Some(Mark::OnPath) => {
                     let from = path.iter().position(|v| v.func == callee).expect("the callee is on the path");
-                    let through_pointer = pointer || path[from + 1..].iter().any(|v| v.through_pointer);
                     let cycle: Vec<DefId> = path[from..].iter().map(|v| v.func).collect();
                     let next = cycle.iter().skip(1).chain([&callee]);
-                    let call = |(a, b): (&DefId, &DefId)| {
-                        let Call { span, destroys, .. } = graph[a][b];
-                        CycleCall { caller: *a, span, destroys }
-                    };
-                    let calls = cycle.iter().zip(next).map(call).collect();
+                    let edges: Vec<Call> =
+                        cycle.iter().zip(next).map(|(a, b)| graph.call(*a, *b).expect("a call of the path")).collect();
+                    let through = edges.iter().find_map(|c| c.through);
+                    let call = |(a, c): (&DefId, &Call)| CycleCall { caller: *a, span: c.span, destroys: c.destroys };
+                    let calls = cycle.iter().zip(&edges).map(call).collect();
                     let span = Span::default();
-                    let check =
-                        StackCheck { func: callee, span, cycle, calls, through_pointer };
-                    heads.entry(callee).or_insert(check);
+                    heads.insert(callee, StackCheck { func: callee, span, cycle, calls, through });
+                    open.close(callee);
                 }
                 None => {
                     marks.insert(callee, Mark::OnPath);
-                    path.push(Visit { func: callee, pending: callees(graph, callee), through_pointer: pointer });
+                    path.push(Visit { func: callee, last: None });
                 }
             }
         }
     }
     heads.into_values().collect()
-}
-
-/// The callees of `func` with whether the call goes through a pointer, last one first (the search pops them).
-fn callees(graph: &BTreeMap<DefId, Edges>, func: DefId) -> Vec<(DefId, bool)> {
-    graph.get(&func).map(|e| e.iter().rev().map(|(f, c)| (*f, c.through_pointer)).collect()).unwrap_or_default()
 }
 
 /// The parameter that bounds the recursion of the function `body`, with the largest number of nested activations:
@@ -337,18 +329,22 @@ fn upper_bound(typed: &Typed, func: DefId, index: usize) -> Option<u64> {
 mod tests {
     use super::*;
 
-    fn graph(edges: &[(u32, u32)]) -> BTreeMap<DefId, Edges> {
-        let mut g: BTreeMap<DefId, Edges> = BTreeMap::new();
+    fn graph(edges: &[(u32, u32)]) -> CallGraph {
+        let mut g = CallGraph::default();
         for (a, b) in edges {
-            g.entry(DefId(*a)).or_default().insert(DefId(*b), Call::direct(Span::default()));
-            g.entry(DefId(*b)).or_default();
+            g.node(DefId(*a)).calls(DefId(*b), Span::default());
+            g.node(DefId(*b));
         }
         g
     }
 
     fn heads(edges: &[(u32, u32)], roots: &[u32]) -> Vec<(u32, Vec<u32>)> {
         let roots: Vec<DefId> = roots.iter().map(|r| DefId(*r)).collect();
-        let checks = cycle_heads(&graph(edges), &roots);
+        found(&graph(edges), &roots)
+    }
+
+    fn found(graph: &CallGraph, roots: &[DefId]) -> Vec<(u32, Vec<u32>)> {
+        let checks = cycle_heads(graph, roots);
         checks.into_iter().map(|c| (c.func.0, c.cycle.iter().map(|f| f.0).collect())).collect()
     }
 
@@ -377,6 +373,62 @@ mod tests {
         let found: Vec<u32> = heads(&nested, &[0]).into_iter().map(|(f, _)| f).collect();
         assert!(cyclic_without(&nested, &[]));
         assert!(!cyclic_without(&nested, &found), "{found:?}");
+    }
+
+    /// The heads, the components and the edges are those of the graph with an edge from every call without a name to each
+    /// of its targets.
+    #[test]
+    fn shared_targets_stand_for_an_edge_to_each() {
+        const N: u32 = 9;
+        let mut state = 7u64;
+        let mut one_in = |n: u64| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33).is_multiple_of(n)
+        };
+        for _ in 0..500 {
+            let mut set = || (0..N).filter(|_| one_in(3)).map(DefId).collect::<BTreeSet<DefId>>();
+            let targets = [set(), set()];
+            let mut shared = CallGraph::new([&targets[0], &targets[1]]);
+            let mut edges = CallGraph::default();
+            // the pairs that a call without a name connects
+            let mut unnamed: BTreeSet<(DefId, DefId)> = BTreeSet::new();
+            for a in (0..N).map(DefId) {
+                let (shared, edges) = (shared.node(a), edges.node(a));
+                for b in (0..N).map(DefId).filter(|_| one_in(6)) {
+                    shared.calls(b, Span::default());
+                    edges.calls(b, Span::default());
+                }
+                for (through, targets) in [Through::Pointer, Through::Foreign(DefId(N))].into_iter().zip(&targets) {
+                    if one_in(3) {
+                        shared.calls_unnamed(through, Span::default());
+                        targets.iter().for_each(|b| edges.calls(*b, Span::default()));
+                        unnamed.extend(targets.iter().map(|b| (a, *b)));
+                    }
+                }
+                for b in (0..N).map(DefId).filter(|_| one_in(12)) {
+                    shared.destroys(b, Span::default(), DefId(N));
+                    edges.destroys(b, Span::default(), DefId(N));
+                }
+            }
+            assert_eq!(found(&shared, &[DefId(0)]), found(&edges, &[DefId(0)]));
+            let call = |a: DefId, b: DefId| shared.call(a, b).map(|c| (c.through.is_some(), c.destroys));
+            for (a, b) in (0..N * N).map(|i| (DefId(i / N), DefId(i % N))) {
+                assert_eq!(call(a, b), edges.call(a, b).map(|c| (unnamed.contains(&(a, b)), c.destroys)));
+            }
+            let components = |g: &CallGraph| {
+                let functions = |c: Vec<usize>| c.into_iter().filter(|i| *i < N as usize).collect::<BTreeSet<usize>>();
+                let found = crate::utils::graph::components(&g.successors()).into_iter().map(functions);
+                found.filter(|c| !c.is_empty()).collect::<BTreeSet<_>>()
+            };
+            assert_eq!(components(&shared), components(&edges));
+            for component in components(&edges) {
+                let funcs: Vec<DefId> = component.iter().map(|i| DefId(*i as u32)).collect();
+                let pairs = funcs.iter().flat_map(|a| funcs.iter().map(move |b| (*a, *b)));
+                let inner: Vec<_> = pairs.filter_map(|(a, b)| call(a, b)).collect();
+                let by_name_only = !inner.is_empty() && inner.iter().all(|edge| *edge == (false, None));
+                assert_eq!(shared.call_by_name_only(&funcs), by_name_only, "{funcs:?}");
+            }
+        }
     }
 
     #[test]

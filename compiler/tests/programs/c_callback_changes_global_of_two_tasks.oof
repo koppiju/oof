@@ -1,0 +1,21 @@
+//@ run
+// Two tasks change a `sync` global only in a callback of a C function: the lock in the callback stays, no change is lost.
+use std.io
+use std.thread
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+struct Node(i64 a, i64 b)
+sync Node n = Node(0, 0)
+i32 cb(#u8 a, #u8 b) { lock n as mut m { m.a += 1
+ m.b += 1 }
+ 0 }
+u0 work() { for _ in 0..100000 { mut pair := [2, 1]
+ c := Compare(cb)
+ compare := unsafe *((&c as #Compare) as #usize)
+ unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare) } }
+u8 main() { f := thread::spawn work()
+ g := thread::spawn work()
+ f->join()
+ g->join()
+ lock n as m { io::println(f"{m.a} {m.b}") }
+ 0 }

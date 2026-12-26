@@ -52,7 +52,14 @@ A C function might keep a pointer that it receives, and use it later. The compil
 made from a link, it therefore keeps the [runtime check](../hbc/lifetime.md) that nobody destroys the target too
 early.
 
-Most C functions use their pointers only until they return. `@noescape` says so, and the check is no longer needed:
+A C function might also call a function of the program, as `qsort` does. If the program gives C code a function anywhere,
+the compiler assumes that every C function without `@noescape` may call it, because an earlier call can have stored the
+pointer. A call of such a function then counts as a call of the functions that C code can get: locks and stack checks
+stay, and a destructor of a global may not call it if one of these functions uses a global that is destroyed already.
+A program that gives C code no function loses nothing.
+
+Most C functions use their pointers only until they return and call nothing back. `@noescape` says so, and the check is
+no longer needed:
 
 ```oof
 use std.io

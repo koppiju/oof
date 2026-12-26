@@ -1,0 +1,47 @@
+//@ panic: D0001
+// Two tasks hold the lock of an instance of the other one while a callback of a C function locks their own: the
+// deadlock check in the callback stays.
+use std.io
+use std.thread
+struct Node(i64 v)
+struct Hub(?&mut sync Node a, ?&mut sync Node b)
+sync Hub hub = Hub(none, none)
+sync i64 st = 0
+u0 wait(i64 v) { mut go := true
+ while go { lock st as s { if s >= v { go = false } } } }
+u0 add(i64 v) { lock st as mut s { s += v } }
+@tls sync Node mine = Node(0)
+?&mut sync Node ga() { mut ?&mut sync Node r = none
+ lock hub as mut h { r = replace(&mut h.a, none) }
+ r }
+?&mut sync Node gb() { mut ?&mut sync Node r = none
+ lock hub as mut h { r = replace(&mut h.b, none) }
+ r }
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+i32 cb(#u8 a, #u8 b) { lock mine as mut m { m.v += 1 }
+ 0 }
+u0 callc() { mut pair := [2, 1]
+ c := Compare(cb)
+ compare := unsafe *((&c as #Compare) as #usize)
+ unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare) }
+u0 cross(&mut sync Node o) { for _ in 0..20000 { lock *o as mut n { n.v += 1
+ callc() } } }
+u0 ta() { lock hub as mut h { h.a = some(&mut mine) }
+ add(1)
+ wait(2)
+ if some(o) = gb() { cross(o) }
+ add(1)
+ wait(4) }
+u0 tb() { lock hub as mut h { h.b = some(&mut mine) }
+ add(1)
+ wait(2)
+ if some(o) = ga() { cross(o) }
+ add(1)
+ wait(4) }
+u8 main() { f := thread::spawn ta()
+ g := thread::spawn tb()
+ f->join()
+ g->join()
+ io::println("ok")
+ 0 }

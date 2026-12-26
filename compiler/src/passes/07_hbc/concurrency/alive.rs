@@ -38,6 +38,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::dataflow::{forward, same_on_all_edges};
+use super::super::foreign_calls::{Run, runs};
 use super::super::futures::{Futures, Step};
 use super::super::local_map::LocalMap;
 use super::super::sorted_defs;
@@ -249,8 +250,9 @@ impl BodyAnalysis<'_> {
                 self.note_around(&mut facts, &s);
             }
             match &self.body.blocks[b].terminator.kind {
-                TerminatorKind::Call { callee: Callee::Fn(f), .. } => note(&mut facts, &s, Some(*f)),
-                TerminatorKind::Call { callee: Callee::Indirect(_), .. } => note(&mut facts, &s, None),
+                TerminatorKind::Call { callee: callee @ (Callee::Fn(_) | Callee::Indirect(_)), .. } => {
+                    runs(self.rel, callee).into_iter().map(Run::named).for_each(|f| note(&mut facts, &s, f));
+                }
                 TerminatorKind::Call { callee: Callee::Spawn(sp), .. } if self.surroundings => {
                     let code = task_code(self.rel, sp.func);
                     for start in s.live_starts() {

@@ -99,6 +99,7 @@ use std::collections::BTreeSet;
 mod effects;
 
 use self::effects::Effects;
+use super::foreign_calls::{Run, runs};
 use super::lifetime::regions::RegionSummary;
 use super::lifetime::{Event, LinkFlow, Tgt, buffer_roots, destruction_roots, owned_roots, unlinked_test_roots};
 use super::{callees_first, sorted_defs};
@@ -508,23 +509,30 @@ pub(crate) fn runs_destructors(rel: &TypeRel, body: &Body, st: &StatementKind) -
     places.iter().any(|p| rel.place_ty(&body.locals, p).is_none_or(|t| !rel.destructors(t).is_empty()))
 }
 
-/// The functions a body may call: explicit calls (`None` for calls through function pointers) and the user
-/// destructors run by the destruction of values (destruction groups and drops).
+/// The functions a body may call: explicit calls (`None` for the unknown functions that calls through pointers and
+/// foreign functions may run, [`Run::named`]) and the user destructors run by the destruction of values
+/// (destruction groups and drops).
 pub(crate) fn callees(rel: &TypeRel, body: &Body) -> Vec<Option<DefId>> {
+    let mut out: Vec<Option<DefId>> = body_runs(rel, body).into_iter().map(Run::named).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// What the calls and destructions of a body run, each once.
+pub(crate) fn body_runs(rel: &TypeRel, body: &Body) -> Vec<Run> {
     let mut out = Vec::new();
     for bb in &body.blocks {
         for st in &bb.statements {
             for p in destroyed_values(&st.kind) {
                 match rel.place_ty(&body.locals, p) {
-                    Some(t) => out.extend(rel.destructors(t).into_iter().map(Some)),
-                    None => out.push(None),
+                    Some(t) => out.extend(rel.destructors(t).into_iter().map(Run::Fn)),
+                    None => out.push(Run::Pointer),
                 }
             }
         }
-        match &bb.terminator.kind {
-            TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.push(Some(*f)),
-            TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.push(None),
-            _ => {}
+        if let TerminatorKind::Call { callee, .. } = &bb.terminator.kind {
+            out.extend(runs(rel, callee));
         }
     }
     out.sort();

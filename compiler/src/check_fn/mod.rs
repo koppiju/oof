@@ -126,6 +126,7 @@ pub fn check_functions(checked: &Checked, functions: &[DefId], scope: Scope) -> 
     let Checked { program, typed, mir, hbc, .. } = checked;
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
+    rel.record_exchanged(&mir.bodies);
     let sites = Sites::new(&rel, hbc, &mir.bodies);
     let cx = Context::new(program, typed, (&mir.bodies, hbc), &rel, &sites, scope.assumptions);
     let report = |f: DefId| {

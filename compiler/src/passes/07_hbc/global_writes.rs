@@ -7,7 +7,8 @@
 //! writing. Once the program exposes a shared link to unsafe code (`shared_writes`), a shared link (or slice, or
 //! raw address) into a global counts as a mutable one: a `#mut` pointer may come from it. A function *may write* a
 //! global if it writes it directly or calls, starts as a context, or destroys a value whose destructor is, a
-//! function that may write it; a call through a function pointer may write every global. A context writes its own
+//! function that may write it; a call through a function pointer, or of a foreign function that may call back
+//! ([`Run::named`](super::foreign_calls::Run::named)), may write every global. A context writes its own
 //! instances of the `@tls` globals, so its writes of them are not the starting function's. The effect is a least
 //! fixpoint over the call graph, path-insensitive like the deadlock rule's "may wait".
 //!
@@ -19,13 +20,14 @@
 //! A context's thread also runs the initializers of the `@tls` globals and the destructors of their values
 //! ([`around_tasks`]): starting a context may also write what they may write.
 //!
-//! A function *may join* a context if it calls `Future::join` or `Future::cancel`, calls through a function
-//! pointer, or calls (or runs as a destructor) a function that may join. The globals that *contexts may write* are
+//! A function *may join* a context if it calls `Future::join` or `Future::cancel`, runs unknown
+//! code, or calls (or runs as a destructor) a function that may join. The globals that *contexts may write* are
 //! those that any context body may write, transitively (its `@tls` instances aside): until it is joined, a context
 //! may have written them at any time.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use super::foreign_calls::runs;
 use super::sorted_defs;
 use super::summaries::destroyed_places;
 use super::task_code::around_tasks;
@@ -74,8 +76,8 @@ pub(crate) struct GlobalWrites {
     around_tasks: Globals,
 }
 
-/// What a body calls: functions (and destructors) it runs, functions it starts as contexts, and whether it calls
-/// through a function pointer.
+/// What a body calls: functions (and destructors) it runs, functions it starts as contexts, and whether it runs code
+/// that is not known ([`runs`]).
 #[derive(Default)]
 struct Calls {
     runs: Vec<DefId>,
@@ -171,8 +173,9 @@ impl GlobalWrites {
         &self.by_contexts
     }
 
-    /// The globals the function `f` may write. A function without body (an `extern` function) writes none: foreign
-    /// code reaches the globals of the program only through raw pointers, in `unsafe` code.
+    /// The globals the function `f` may write. A function without body (an `extern` function) writes none itself:
+    /// foreign code reaches the globals of the program only through raw pointers, in `unsafe` code. (What it may call
+    /// back counts for the function that calls it.)
     pub fn writes_of(&self, f: DefId) -> Globals {
         self.writes.get(&f).cloned().unwrap_or_default()
     }
@@ -237,14 +240,17 @@ fn calls(rel: &TypeRel, body: &Body) -> Calls {
                 }
             }
         }
-        match &bb.terminator.kind {
-            TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.runs.push(*f),
-            TerminatorKind::Call { callee: Callee::Spawn(s), .. } => out.spawns.push(s.func),
-            TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.indirect = true,
-            TerminatorKind::Call { callee: Callee::Intrinsic { kind, .. }, .. } => {
-                out.joins |= matches!(kind, Intrinsic::Join | Intrinsic::Cancel)
+        let TerminatorKind::Call { callee, .. } = &bb.terminator.kind else { continue };
+        for run in runs(rel, callee) {
+            match run.named() {
+                Some(f) => out.runs.push(f),
+                None => out.indirect = true,
             }
-            _ => {}
+        }
+        match callee {
+            Callee::Spawn(s) => out.spawns.push(s.func),
+            Callee::Intrinsic { kind, .. } => out.joins |= matches!(kind, Intrinsic::Join | Intrinsic::Cancel),
+            Callee::Fn(_) | Callee::Indirect(_) => {}
         }
     }
     out
