@@ -14,6 +14,7 @@ use crate::datastructures::dependencies::{Dependencies, package_of};
 use crate::datastructures::ir::ast::ItemKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::defaults::explain_uses;
 use crate::datastructures::instrumentation::{
     CheckCategories, CheckCategory, HbcMode, InstrTable, OwnershipRepr, Report, SolverSettings, StaticMode,
 };
@@ -302,18 +303,18 @@ fn front_end_once(
 /// Runs the passes after the front end on `program`, type-checked into `typed` without errors: monomorphization,
 /// MIR construction, hybrid borrow checking and static mode. `diags` are the diagnostics of the front end (warnings).
 /// Stops after the first pass that reports errors and returns the diagnostics of all passes then. Diagnostics in
-/// code that generators produced are shown at the `@impl(..)` that requested it (D239).
+/// code that generators produced are shown at the `@impl(..)` that requested it (D239), and those in a default value
+/// that a call contains name its declaration.
 pub fn back_end(program: &mut Program, typed: Typed, diags: Vec<Diag>, options: Options) -> Result<BackEnd, Vec<Diag>> {
+    let default_uses = typed.defaults.uses.clone();
     let result = back_end_passes(program, typed, diags, options);
-    if program.expansions.is_empty() {
-        return result;
-    }
+    let locate = |diags| program.expansions.relocate_all(explain_uses(&default_uses, &program.defs, diags), program);
     match result {
         Ok(mut back) => {
-            back.warnings = program.expansions.relocate_all(back.warnings, program);
+            back.warnings = locate(back.warnings);
             Ok(back)
         }
-        Err(diags) => Err(program.expansions.relocate_all(diags, program)),
+        Err(diags) => Err(locate(diags)),
     }
 }
 

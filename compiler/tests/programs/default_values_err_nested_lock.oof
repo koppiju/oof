@@ -1,0 +1,7 @@
+//@ compile-fail: potential deadlock: `COUNT` is locked while it is already held
+// A default value that takes a lock counts as part of the call that leaves the argument out (item 535).
+sync u32 COUNT = 3
+u32 count() { lock COUNT as c { c } }
+u32 add(u32 a, u32 b = count()) { a + b }
+
+u8 main() { (lock COUNT as c { add(c) }) as u8 }

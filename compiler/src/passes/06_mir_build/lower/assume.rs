@@ -97,8 +97,11 @@ impl Builder<'_, '_> {
         o.reason = ObligationReason::Assumed { sites };
     }
 
-    /// The source text of the expression `e` (on one line).
+    /// The source text of the expression `e` (on one line); of a default value, the text of its declaration.
     pub(super) fn source_text(&self, e: ExprId) -> String {
+        if let Some(text) = self.tcx.typed.defaults.text_of_copy(self.hir.expr(e).origin) {
+            return text.to_string();
+        }
         self.span_text(self.hir.expr(e).span).unwrap_or_default()
     }
 }

@@ -1,0 +1,13 @@
+//@ panic: the precondition `(line_length()) > 0` of `divide` does not hold
+//@ stderr: default_values_panic.oof:11
+// A default value that breaks the condition at run time stops the program at the call, with the default value in the
+// message (item 535).
+use std.io
+
+u32 line_length() { io::readln().len as u32 }
+u32 divide(u32 a, u32 by: by > 0 = line_length()) { a / by }
+
+u8 main() {
+    discard divide(8)
+    0
+}

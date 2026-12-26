@@ -1,0 +1,12 @@
+//@ compile-fail: destroying a temporary value at the end of the scope
+// The temporary object of a default value ends with the statement of the call, like that of a written argument; the
+// message shows the default value (item 535).
+struct Item(u32 v)
+struct Holder(?&Item last = none)
+u0 put(&mut Holder h, &Item i = &*new Item(42)) { h.last = some(i) }
+
+u8 main() {
+    mut h := Holder()
+    put(&mut h)
+    if some(i) = h.last { i.v as u8 } else 0
+}

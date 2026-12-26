@@ -26,6 +26,7 @@ use crate::datastructures::instrumentation::{CheckRef, HbcMode, Report, ReportEn
 use crate::datastructures::ir::mir::RtKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::defaults::explain_uses;
 use crate::datastructures::types::sigs::{StructSig, Typed};
 use crate::driver::{Lowered, Options, check_borrows, lower, requirement_violations};
 use crate::findings::Findings;
@@ -263,6 +264,7 @@ impl Copy<'_> {
         // (an error stays although it breaks its own function)
         let without = |d: &Diag| if is_error(d) { &affected } else { &left_out };
         diags.extend(late.into_iter().filter(|d| intact(d, without(d)) && intact(d, &unsettled)));
+        let diags = explain_uses(&typed.defaults.uses, &self.program.defs, diags);
         let diags = self.program.expansions.relocate_all(diags, self.program);
 
         let mut findings = Findings::of(self.program, &typed, (mir, &hbc, &impure), contents, options);
