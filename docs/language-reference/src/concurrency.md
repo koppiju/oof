@@ -570,7 +570,8 @@ Two limits:
 
 Read locks do not exclude each other: any number of threads may read at the same time. A write lock excludes all
 others. The lock is fair: waiting threads get it in the order in which they came, so nobody waits forever as long as
-the lock blocks end.
+the lock blocks end. Locks on parts of a value are not fair yet: if several tasks lock parts all the time, a task that
+wants the whole place may wait for a long time.
 
 ### Why `sync` is a modifier, not a wrapper type
 

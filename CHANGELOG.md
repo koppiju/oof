@@ -12,6 +12,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   itself or in a function it passes the part to, had no lifetime check there, although an object above the destroyed value
   could still link to the part (`v.b = some(&*v.t.part)`, then `v` is destroyed). A destructor that ran later and followed the link
   read freed memory. The check stays now (`--strict` rejects these programs).
+- Data races and accesses outside of arrays in safe code are fixed in nested inner locks. The end of an inner block also released
+  the lock of the block around it: in `lock w.items as v { for i in 0..v.len { lock v[i] as mut p { .. } } }`, another task could
+  replace the array after the first element, while the bounds check was left out as proven. The program could read or write
+  freed memory. And if the nested blocks locked parts of two different `sync` variables, a lock could stay behind for ever, so
+  that the program hung. One inner lock without another one inside of it was not affected.
 - A read outside of an array in safe code is fixed: the compiler believed that a field holds only the values that the
   program itself stores in it. The operations `add_overflow`, `sub_overflow` and `mul_overflow` of `cix.arith` (also as
   `x.overflowing_add(y)` and so on) and `compare_exchange` of `cix.atomic` return a struct that they fill themselves. If

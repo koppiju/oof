@@ -1,0 +1,43 @@
+//@ run
+// The end of an inner `lock` block releases what that block holds, and nothing of the block around it: between the two
+// inner blocks of `read_both`, no other task gets at `r.pair`, so it always sees both halves of a change.
+use std.io
+use std.thread
+
+struct Pair(u64 a, u64 b)
+struct World(Pair pair, u64 reads)
+
+u0 read_both(&mut sync World w) {
+    mut torn := 0u32
+    for _ in 0..20000 {
+        lock *w as r {
+            lock r.pair as p {
+                mut first := 0u64
+                lock p.a as mut a { first = a }
+                lock p.b as mut b { if b != first { torn += 1 } }
+            }
+        }
+    }
+    io::println(f"{torn} torn")
+}
+
+u0 change_both(&mut sync World w) {
+    for _ in 0..20000 {
+        lock *w as r {
+            lock r.pair as mut p {
+                p.a +%= 1
+                p.b +%= 1
+            }
+        }
+    }
+}
+
+u8 main() {
+    sync World world = World(Pair(0, 0), 0)
+    reader := thread::spawn read_both(&mut world)
+    writer := thread::spawn change_both(&mut world)
+    reader->join()
+    writer->join()
+    lock world as w { io::println(f"{w.pair.a} {w.pair.b}") }
+    0
+}

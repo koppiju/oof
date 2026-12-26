@@ -180,12 +180,28 @@ typedef struct {
     uint32_t *inside, *violations;
 } inner_env;
 
+/* another thread locks a part of what the nested blocks of `inner_lock_tests` hold */
+typedef struct {
+    long *cell;
+    int *entered;
+} nested_env;
+
+static void nested_other(void *p) {
+    nested_env *e = p;
+    void *addr = &e->cell[1];
+    size_t size = sizeof e->cell[1];
+    uint32_t depth = 2;
+    uint8_t x = OOFRT_INNER_X;
+    oofrt_inner_lock(e->cell, 1, &addr, &size, &depth, &x, &site);
+    __atomic_store_n(e->entered, 1, __ATOMIC_SEQ_CST);
+    oofrt_inner_exit(e->cell);
+}
+
 static void inner_writer(void *p) {
     inner_env *e = p;
     oofrt_lock_mode frame = OOFRT_LOCK_FRAME;
     for (int i = 0; i < 2000; i++) {
         oofrt_lock(&e->root, &frame, 1, NULL, &site);
-        oofrt_inner_enter();
         /* the array of players is navigated through: mark it before reading it */
         oofrt_inner_mark(e->players, e->players, 2 * sizeof(hl_player), 1, true);
         hl_player *pl = &e->players[e->player];
@@ -236,16 +252,24 @@ static void inner_lock_tests(void) {
 
     /* one thread nests inside what it holds; the release ends only the innermost block */
     long cell[2] = {0, 0};
-    oofrt_inner_enter();
     void *whole = cell, *first = &cell[0];
     size_t whole_size = sizeof cell, first_size = sizeof cell[0];
     uint32_t d1 = 1, d2 = 2;
     uint8_t x = OOFRT_INNER_X;
     oofrt_inner_lock(cell, 1, &whole, &whole_size, &d1, &x, &site);
-    oofrt_inner_enter();
     oofrt_inner_lock(cell, 1, &first, &first_size, &d2, &x, &site);
     oofrt_inner_exit(cell);
+    int entered = 0;
+    nested_env *env = oofrt_env_alloc(sizeof *env);
+    *env = (nested_env){cell, &entered};
+    oofrt_task *other = oofrt_task_new(nested_other, env, NULL);
+    oofrt_task_start(other);
+    sleep_ms(50);
+    assert(__atomic_load_n(&entered, __ATOMIC_SEQ_CST) == 0); /* the outer block still holds all of `cell` */
     oofrt_inner_exit(cell);
+    oofrt_task_join(other);
+    oofrt_task_free(other);
+    assert(entered == 1);
 }
 
 /* cancellation (D183): acquiring a lock is not a cancellation point, a join is */

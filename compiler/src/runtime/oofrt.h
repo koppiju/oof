@@ -819,16 +819,16 @@ void oofrt_unlock1(oofrt_header *root, oofrt_lock_mode mode);
  * the side table of the root (`root`: the address of its storage). A place is a byte range with its depth in the
  * root's ownership tree. A block of inner locks runs
  *
- *     oofrt_inner_enter(); oofrt_inner_mark(..)...; oofrt_inner_lock(..); <body> oofrt_inner_exit(root);
+ *     oofrt_inner_mark(..)...; oofrt_inner_lock(..); <body> oofrt_inner_exit(root);
  *
  * where the marks are the intention marks on the places the block navigates through to reach its targets (taken
  * one at a time, before reading them), and `oofrt_inner_lock` acquires all targets together. Both wait while
- * another thread holds a conflicting entry. `oofrt_inner_exit` releases everything the block acquired. */
+ * another thread holds a conflicting entry. `oofrt_inner_lock` opens the block and `oofrt_inner_exit` ends the innermost
+ * open one of the thread: it releases what that block acquired, and nothing of the blocks around it. */
 #define OOFRT_INNER_IS 0
 #define OOFRT_INNER_IX 1
 #define OOFRT_INNER_S 2
 #define OOFRT_INNER_X 3
-void oofrt_inner_enter(void);
 void oofrt_inner_mark(const void *root, const void *addr, size_t size, uint32_t depth, bool write);
 void oofrt_inner_lock(const void *root, size_t n, void *const *addrs, const size_t *sizes, const uint32_t *depths,
                       const uint8_t *modes, const oofrt_site *site);

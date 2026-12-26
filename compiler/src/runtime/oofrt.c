@@ -701,6 +701,8 @@ typedef struct oofrt_lock_key {
     uintptr_t root;
 } oofrt_lock_key;
 static OOFPORT_TLS uint32_t oofrt_held_locks;
+/* the number of blocks of inner locks (D142) the running thread is inside of */
+static OOFPORT_TLS uint32_t oofrt_inner_scope;
 static OOFPORT_TLS oofrt_lock_key oofrt_held_keys[OOFRT_MAX_HELD];
 
 static bool oofrt_key_less(oofrt_lock_key a, oofrt_lock_key b) {
@@ -713,6 +715,16 @@ static void oofrt_push_held(oofrt_lock_key key) {
         oofrt_panic("too many nested `lock` blocks", "<runtime>", 0, 0);
     }
     oofrt_held_keys[oofrt_held_locks++] = key;
+}
+
+/* the running thread leaves a `lock` block */
+static void oofrt_pop_held(void) {
+    oofrt_held_locks -= 1;
+#ifdef OOFRT_ASSERTS
+    if (oofrt_held_locks == 0 && oofrt_inner_scope != 0) {
+        oofrt_panic("runtime assertion: the last `lock` block of a thread ends before its inner ones", "<runtime>", 0, 0);
+    }
+#endif
 }
 
 /* the greatest key the thread holds ({0, 0}, less than every key, if it holds none) */
@@ -1047,7 +1059,7 @@ void oofrt_lock1(oofrt_header *root, oofrt_lock_mode mode, uint32_t level, const
 
 void oofrt_unlock1(oofrt_header *root, oofrt_lock_mode mode) {
     oofrt_release_lock(root, mode);
-    oofrt_held_locks -= 1;
+    oofrt_pop_held();
 }
 
 /* An erased block holds what the enclosing one holds, plus the keys of its erased targets (`oofrt_hold_key`): erased
@@ -1065,7 +1077,7 @@ void oofrt_hold_key(uint32_t level, oofrt_header *root) {
 }
 
 void oofrt_unhold(void) {
-    oofrt_held_locks -= 1;
+    oofrt_pop_held();
 }
 
 void oofrt_unlock(oofrt_header **roots, const oofrt_lock_mode *modes, size_t n) {
@@ -1075,7 +1087,7 @@ void oofrt_unlock(oofrt_header **roots, const oofrt_lock_mode *modes, size_t n) 
     for (size_t i = m; i-- > 0;) {
         oofrt_release_lock((oofrt_header *)order[i].root, order_modes[i]);
     }
-    oofrt_held_locks -= 1;
+    oofrt_pop_held();
 }
 
 /* Inner locks (D142, book: `concurrency.md`, "Hierarchical locks"): under a frame lock on a shared-mutable root, the
@@ -1100,7 +1112,7 @@ void oofrt_unlock(oofrt_header **roots, const oofrt_lock_mode *modes, size_t n) 
 typedef struct oofrt_inner_entry {
     uintptr_t root, lo, hi;
     uint32_t depth, tid;
-    /* the inner block of the thread that holds the entry (`oofrt_inner_scope`) */
+    /* the inner block that holds the entry: the outermost one of the thread is 1 (`oofrt_inner_scope`) */
     uint32_t scope;
     uint8_t mode;
 } oofrt_inner_entry;
@@ -1116,8 +1128,6 @@ typedef struct {
 
 #define OOFRT_INNER_STRIPES 64
 static oofrt_inner_stripe oofrt_inner_stripes[OOFRT_INNER_STRIPES];
-/* the number of inner blocks the running thread is inside of */
-static OOFPORT_TLS uint32_t oofrt_inner_scope;
 
 static oofrt_inner_stripe *oofrt_inner_stripe_of(const void *root) {
     return &oofrt_inner_stripes[((uintptr_t)root >> 4) % OOFRT_INNER_STRIPES];
@@ -1194,11 +1204,7 @@ static void oofrt_inner_add(oofrt_inner_stripe *s, const oofrt_inner_entry *e) {
 static oofrt_inner_entry oofrt_inner_entry_of(const void *root, const void *addr, size_t size, uint32_t depth,
                                               uint8_t mode) {
     return (oofrt_inner_entry){(uintptr_t)root, (uintptr_t)addr, (uintptr_t)addr + size, depth, oofrt_thread_id(),
-                               oofrt_inner_scope, mode};
-}
-
-void oofrt_inner_enter(void) {
-    oofrt_inner_scope++;
+                               oofrt_inner_scope + 1, mode};
 }
 
 void oofrt_inner_mark(const void *root, const void *addr, size_t size, uint32_t depth, bool write) {
@@ -1240,6 +1246,7 @@ void oofrt_inner_lock(const void *root, size_t n, void *const *addrs, const size
         oofrt_inner_add(s, &entries[i]);
     }
     oofrt_mutex_unlock(&s->mutex);
+    oofrt_inner_scope++; /* the block is open: its marks and locks have this number */
 }
 
 void oofrt_inner_exit(const void *root) {
@@ -1253,6 +1260,11 @@ void oofrt_inner_exit(const void *root) {
             s->items[kept++] = *e;
         }
     }
+#ifdef OOFRT_ASSERTS
+    if (oofrt_inner_scope == 0 || kept == s->len) {
+        oofrt_panic("runtime assertion: an inner `lock` block ends that holds nothing", "<runtime>", 0, 0);
+    }
+#endif
     s->len = kept;
     __atomic_add_fetch(&s->releases, 1, __ATOMIC_RELEASE);
     bool wake = s->waiting != 0;
