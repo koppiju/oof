@@ -768,6 +768,9 @@ void oofrt_check_no_locks(const oofrt_site *site);
 /* D: the running thread is about to acquire the lock of `root` with the level `level`, which must come after every
  * lock it holds in the lock order */
 void oofrt_check_lock_order(uint32_t level, oofrt_header *root, const oofrt_site *site);
+/* A: two targets of a `lock` block, of which at least one is not only read, must be different roots: a root named
+ * twice is locked once, and the block's bindings would alias */
+void oofrt_check_distinct_locks(oofrt_header *a, oofrt_header *b, const oofrt_site *site);
 
 /* A context (book: `concurrency.md`, "Context blocks") runs `run(env)` on a thread of its own; `result` points to
  * where `run` stores the context's value. `env` is allocated with `oofrt_env_alloc` and freed with the task. */

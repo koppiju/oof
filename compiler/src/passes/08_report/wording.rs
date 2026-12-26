@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use crate::datastructures::instrumentation::{
-    EntryKind, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder, is_sync_move,
+    EntryKind, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder, is_distinct_locks, is_sync_move,
 };
 use crate::datastructures::ir::mir::RtKind;
 
@@ -26,6 +26,7 @@ pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<Strin
         RtKind::RelocationCheck => {
             "that no link or slice points into the elements of the growable array when they may move"
         }
+        RtKind::AccessCheck if is_distinct_locks(operation) => DISTINCT_GOAL,
         RtKind::AccessCheck => return Some(access_goal(reasons)),
         RtKind::OwnershipCheck => "that the object does not end up owning itself (an ownership cycle)",
         RtKind::BoundsCheck => "that the index is smaller than the length",
@@ -59,6 +60,9 @@ fn or_list(names: &[&str]) -> String {
         [init @ .., last] => format!("{} or {last}", init.join(", ")),
     }
 }
+
+/// What the access check of the targets of a `lock` block verifies.
+const DISTINCT_GOAL: &str = "that the targets are different storage";
 
 /// Whether a deadlock check with these reasons is the lock-order check of a `lock` block (D142).
 fn is_order_check(reasons: &[Reason]) -> bool {
@@ -187,6 +191,7 @@ fn goal(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
     Some(match kind {
         RtKind::LifetimeCheck => "that no link still points into it",
         RtKind::RelocationCheck => "that no link or slice points into its elements",
+        RtKind::AccessCheck if is_distinct_locks(operation) => DISTINCT_GOAL,
         RtKind::AccessCheck => return Some(access_goal(reasons)),
         RtKind::OwnershipCheck => "that the object does not end up owning itself",
         RtKind::BoundsCheck => "that the index is smaller than the length",
@@ -214,6 +219,11 @@ fn checked(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> 
         RtKind::RelocationCheck => {
             "before the elements of the growable array may move, the program checks at run time that no link or \
              slice points into them; if one does, it stops with a panic instead of leaving a dangling link."
+        }
+        RtKind::AccessCheck if is_distinct_locks(operation) => {
+            "before the locks are acquired, the program checks at run time that the targets are different storage; \
+             if two are the same, it stops with a panic instead of giving the block two bindings to storage it may \
+             write."
         }
         RtKind::AccessCheck => return Some(access_checked(reasons)),
         RtKind::OwnershipCheck => {
@@ -470,6 +480,10 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
                  index or a copy of the value instead of such a link.",
             )
         }
+        RtKind::AccessCheck if is_distinct_locks(operation) => out.push(
+            "lock storage that the block names directly (`sync` variables), or lock the targets for reading only: \
+             read-only bindings may share their storage.",
+        ),
         RtKind::AccessCheck => return access_hints(reasons, bindings),
         RtKind::OwnershipCheck => {
             if has(ReasonKind::StoredLink) || has(ReasonKind::Parameter) {

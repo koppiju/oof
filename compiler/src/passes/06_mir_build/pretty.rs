@@ -229,6 +229,10 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::CheckLockOrder { targets } => {
             format!("check_lock_order({})", targets.iter().map(place).collect::<Vec<_>>().join(", "))
         }
+        RtOpKind::CheckDistinctLocks { pairs } => {
+            let pairs: Vec<String> = pairs.iter().map(|(a, b)| format!("{} != {}", place(a), place(b))).collect();
+            format!("check_distinct_locks({})", pairs.join(", "))
+        }
         RtOpKind::FailAssumption { cond, .. } => format!("fail_assumption(_{})", cond.0),
     };
     format!("rt {} {k}", instr_id(&op.id))

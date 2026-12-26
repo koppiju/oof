@@ -1,0 +1,24 @@
+//@ panic: runtime check A0001 in both failed: two targets of the `lock` block are the same storage, and the block may write it
+//@ report: A0001  check           access
+//@ report: locking `*a` and `*b` in one block
+// A read-only and a mutable binding to the same storage alias as well: a link taken through `x` would point into
+// elements that the pushes through `y` move. The targets are compared before the locks are acquired, whichever of
+// the two is named first.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+
+u0 both(&mut sync Todos a, &mut sync Todos b) {
+    lock *a as x, *b as mut y {
+        first := &x.items[0]
+        for i in 2..200 { y.items.push(Todo(i, "more".copy())) }
+        io::println(f"{first.id} {first.title}")
+    }
+}
+u8 main() {
+    sync Todos todos = Todos(new [Todo], 1)
+    lock todos as mut d { d.items.push(Todo(1, "first".copy())) }
+    both(&mut todos, &mut todos)
+    0
+}

@@ -431,6 +431,6 @@ fn projection_base(kind: &ExprKind) -> Option<ExprId> {
 }
 
 /// `t` without blanks (places compared by their source text).
-fn normalized(t: &str) -> String {
+pub(super) fn normalized(t: &str) -> String {
     t.chars().filter(|c| !c.is_whitespace()).collect()
 }

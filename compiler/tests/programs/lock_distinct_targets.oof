@@ -1,0 +1,33 @@
+//@ run
+//@ report: 0 checks
+// Targets that the compiler knows to be different storage need no check: variables named directly, links to
+// different variables, storage of different types; read-only targets may share their storage.
+use std.io
+
+struct Account(i64 balance)
+
+sync Account bank = Account(100)
+
+i64 both(&sync Account p, &sync Account q) {
+    lock *p as a, *q as b { a.balance + b.balance }
+}
+
+u8 main() {
+    sync Account x = Account(10)
+    sync Account y = Account(0)
+    sync i64 moved = 0
+    lock x as mut a, y as mut b, moved as mut m {
+        a.balance -= 3
+        b.balance += 3
+        m += 3
+    }
+    from := &mut x
+    to := &mut y
+    lock *from as mut a, *to as mut b, bank as mut c {
+        a.balance -= 1
+        b.balance += 1
+        c.balance -= 1
+    }
+    io::println(f"{both(&x, &x)} {both(&x, &y)}")
+    0
+}

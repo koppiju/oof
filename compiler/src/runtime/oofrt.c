@@ -702,6 +702,12 @@ void oofrt_check_lock_order(uint32_t level, oofrt_header *root, const oofrt_site
     }
 }
 
+void oofrt_check_distinct_locks(oofrt_header *a, oofrt_header *b, const oofrt_site *site) {
+    if (a == b) {
+        oofrt_fail(site, "two targets of the `lock` block are the same storage, and the block may write it");
+    }
+}
+
 /* Fair reader-writer locks of shared-mutable roots (D183; the abstract protocol is proven in the concurrency
  * mechanisation of the research repository, `FairLock`: exclusion, no overtaking, every waiting thread gets the lock
  * after a bounded number of releases). The lock is the thread half of the root's view word: OOFRT_SMU, then either

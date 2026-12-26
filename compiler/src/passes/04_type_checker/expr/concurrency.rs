@@ -11,7 +11,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::{Change, PlaceMut};
-use super::inner_locks::{HeldBinding, HeldBlock, HeldKind, InnerTarget};
+use super::inner_locks::{HeldBinding, HeldBlock, HeldKind, InnerTarget, normalized};
 
 /// Whether `name` is one of the associated functions that consume a future: `Future::join`, `Future::cancel`.
 pub(super) fn is_future_fn(name: &str) -> bool {
@@ -82,9 +82,49 @@ impl<'p> Checker<'p> {
         if self.b.held_locks.is_empty() {
             self.b.inner_frames.clear();
         }
+        self.check_distinct_targets(targets, &out);
         self.b.pop_scope();
         let ty = self.ety(body);
         self.add_expr(ExprKind::Lock { targets: out, body }, ty, span, origin)
+    }
+
+    /// Two targets of a `lock` block on shared-mutable storage must not name the same storage, unless the block
+    /// only reads it through both: the storage is locked once, and a binding that writes it (directly or through
+    /// inner locks) must be the only way to it inside the block. Targets that may be the same storage only at run
+    /// time (through links) are checked there (`mir::RtOpKind::CheckDistinctLocks`).
+    fn check_distinct_targets(&mut self, targets: &[ast::LockTarget], checked: &[hir::LockTarget]) {
+        let writes = |t: &hir::LockTarget| t.mutable || t.frame.is_some();
+        let named: Vec<(usize, String)> = (0..checked.len())
+            .filter(|i| checked[*i].sync && self.names_storage(checked[*i].place))
+            .map(|i| (i, normalized(&self.source_text(targets[i].place.span))))
+            .collect();
+        for (k, (j, text)) in named.iter().enumerate() {
+            let written = |i: usize| writes(&checked[i]) || writes(&checked[*j]);
+            let Some((i, _)) = named[..k].iter().find(|(i, other)| other == text && written(*i)) else { continue };
+            let (first, second) = (&targets[*i], &targets[*j]);
+            let d = self
+                .err(second.place.span, format!("`{text}` is locked twice by this `lock` block, which may write it"))
+                .local_label(first.place.span, format!("`{text}` is locked here as `{}`", first.binding.name))
+                .local_label(second.place.span, format!("and here again as `{}`", second.binding.name))
+                .note(format!(
+                    "a `lock` block locks each storage once: `{}` and `{}` would be two bindings to the same storage, \
+                     and writes through one would change what the other one reads",
+                    first.binding.name, second.binding.name
+                ))
+                .hint(format!("lock `{text}` once and use one binding for it"));
+            self.emit(d);
+            return;
+        }
+    }
+
+    /// Whether the place expression `e` names its storage by variables, fields and dereferences alone: two such
+    /// expressions with the same text are the same storage.
+    fn names_storage(&self, e: ExprId) -> bool {
+        match &self.ex(e).kind {
+            ExprKind::Local(_) | ExprKind::Static(_) => true,
+            ExprKind::Deref(base) | ExprKind::Field { base, .. } => self.names_storage(*base),
+            _ => false,
+        }
     }
 
     /// The header `lock a as x, ..` of a `lock` block at `span` with the `targets`.

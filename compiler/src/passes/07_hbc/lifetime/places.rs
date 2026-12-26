@@ -139,7 +139,7 @@ impl LinkFlow<'_> {
     }
 
     /// Whether the place lies in the region of its local now: it is reached without reading a link.
-    pub(super) fn in_own_region(&self, p: &Place) -> bool {
+    pub(crate) fn in_own_region(&self, p: &Place) -> bool {
         p.global.is_none() && super::link_flow::owned_only(&self.rel.crossings(&self.body.locals, p))
     }
 
