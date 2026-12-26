@@ -1,0 +1,68 @@
+//@ run
+//@ warning: the variable `d` is assigned but never read
+//@ warning: the variable `l` is assigned but never read
+// The old values of a joint assignment are destroyed in the order of the places, also those without a destructor: the
+// old `d` links into the object that the old `c` owns, so `c` is destroyed after it.
+use std.io
+
+struct K(i64 v)
+struct D(i64 k, ?&mut K l)
+struct H(D d, *mut K c)
+struct Row([K] items)
+
+impl D {
+    @implicit pub u0 drop(Self self) {
+        if some(l) = self.l {
+            l.v += 1
+            io::println(f"destroyed {self.k}, target {l.v}")
+        }
+    }
+}
+
+u0 variables() {
+    mut c := new K(5)
+    mut d := D(1, some(&mut *c))
+    d, c = D(2, none), new K(7)
+    io::println(f"c {c.v}")
+}
+
+u0 fields() {
+    h := new H(D(3, none), new K(10))
+    h.d.l = some(&mut *h.c)
+    h.d, h.c = D(4, none), new K(12)
+    io::println(f"c {h.c.v}")
+}
+
+u0 elements_of_a_later_array() {
+    mut r := Row(new [K(20)])
+    mut d := D(5, some(&mut r.items[0]))
+    mut n := 0
+    d, n, r.items = D(6, none), 1, new [K(22)]
+    io::println(f"item {r.items[0].v} {n}")
+}
+
+/// Two owners after it, the first of which nothing links into.
+u0 between() {
+    mut a := new K(30)
+    mut b := new K(31)
+    mut d := D(7, some(&mut *b))
+    d, a, b = D(8, none), new K(32), new K(33)
+    io::println(f"{a.v} {b.v}")
+}
+
+/// A later link into the first old value ends when it is overwritten, before the old value is destroyed.
+u0 later_link() {
+    mut owner := new D(9, none)
+    mut ?&D l = some(&*owner)
+    owner, l = new D(10, none), none
+    io::println(f"owner {owner.k}")
+}
+
+u8 main() {
+    variables()
+    fields()
+    elements_of_a_later_array()
+    between()
+    later_link()
+    0
+}

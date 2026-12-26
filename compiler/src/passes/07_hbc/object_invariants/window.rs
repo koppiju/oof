@@ -1290,7 +1290,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
-            | StatementKind::Nop => Ok(()),
+            | StatementKind::Nop | StatementKind::OverwriteEnd(_) => Ok(()),
             StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => Err(Stop::GiveUp("a lock")),
         }
     }

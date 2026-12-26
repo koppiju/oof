@@ -80,7 +80,10 @@ fn only_named_for_the_swap(body: &Body, h: Local) -> bool {
             let mentioned = names(dest) || rv.operands().into_iter().any(reads) || rv.place().is_some_and(names);
             made || !mentioned
         }
-        StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
+        StatementKind::StorageLive(_)
+        | StatementKind::StorageDead(_)
+        | StatementKind::Nop
+        | StatementKind::OverwriteEnd(_) => true,
         StatementKind::DestroyGroup { places, partial, .. } => {
             places.iter().all(|p| !names(p) || (whole(p) && partial.is_empty()))
         }

@@ -209,6 +209,22 @@ impl<'a> TyCx<'a> {
         })
     }
 
+    /// Whether a value of the type may own storage outside itself (an object, the elements of a growable array), into
+    /// which links may lead when it is destroyed. Types not known yet count as owners.
+    pub fn owns_storage(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| {
+            matches!(
+                k,
+                TyKind::Owner { .. }
+                    | TyKind::Buffer(_)
+                    | TyKind::Future(_)
+                    | TyKind::Param { .. }
+                    | TyKind::Ext { .. }
+                    | TyKind::Raw { own: true, .. }
+            )
+        })
+    }
+
     /// Whether destroying a value of the type does anything at all (destructors, links to release, heap storage
     /// to check and free), or is subject to the rules for linear types (futures and owning raw pointers; drop
     /// elaboration reports their implicit destruction).

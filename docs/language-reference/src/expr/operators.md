@@ -617,11 +617,31 @@ io::println(f"{a} {b} {list}")
 2 1 [30, 20, 10]
 ```
 
+The places are written from left to right. A place that leads through an earlier one, such as an element of an array
+that was just replaced, is found in the new value, and a later place can replace what an earlier one has written:
+
+```oof
+# use std.io
+# u8 main() {
+mut a := new [1, 2]
+a[0], a = 9, new [3, 4]          // the 9 is written first, into the array that is replaced after it
+io::println(f"{a}")
+#     0
+# }
+```
+
+```text
+[3, 4]
+```
+
+A destructor of an old value runs only after the last place is written (see
+[Overwriting](../ownership/lifecycle.md#destruction)).
+
 There is one value for each place. The places are variables, fields, targets of pointers, and elements with a variable
 or literal as index. An index that must be calculated, such as `i + 1`, is stored in a variable first.
 
-The indexes are read together with the values, before the first place is written. Each index is checked right before
-its own place is written, against the array as it is then:
+The indexes are read after all values are calculated, before the first place is written. Each index is checked right
+before its own place is written, against the array as it is then:
 
 ```oof
 # use std.io
@@ -652,6 +672,13 @@ u8 main() {
 
 If one of the places is a field with a condition, all of them must be different fields of the same value, and at most
 one of them can have a move type.
+
+**Old values.** An old value whose destruction runs a destructor is destroyed after the last value is stored, in the
+order of the places (see [Overwriting](../ownership/lifecycle.md#destruction)). Such a destructor therefore sees all
+places with their new values, and the conditions of the fields hold again. An old value without a destructor only
+gives its memory back, which nothing can observe; this happens when its own place is written, or at the end as well if
+an old value before it waits for the end. A link into it must be gone by then: `s.l, p = none, new Q(2)` is accepted,
+but `p, s.l = new Q(2), none` is not, since `s.l` still links into the old `p` when `p` is written.
 
 ## `typeof` and `sizeof`
 

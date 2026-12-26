@@ -174,6 +174,8 @@ impl Candidates {
             StatementKind::Rt(_) | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => true,
             // no code
             StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) => true,
+            // (a marker, which drop elaboration has removed)
+            StatementKind::OverwriteEnd(_) => true,
         }
     }
 

@@ -95,6 +95,13 @@ lamp 1 goes, room has lamp 2
 done
 ```
 
+A [joint assignment](../expr/operators.md#joint-assignment) `p, q = e, f` stores all new values first, and then
+destroys the old values that run a destructor, in the order of the places. No destructor runs while only some of the
+places hold their new values. An old value without a destructor gives its memory back when its place is written, or
+after the old values before it if one of them waits for the end: in `d, c = D(2, none), new K(7)`, the old `d`, whose
+destructor uses a link into the old `c`, is destroyed first. If the same place is written twice (`a[i], a[i] = x, y`), the first new value is an old value too:
+it is destroyed after the last write, and `a[i]` holds `y`.
+
 ## Destructors
 
 A destructor is a function `u0 drop(Self self)` in an `impl` block of the type. If a type has none, its fields are

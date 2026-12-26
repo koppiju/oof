@@ -1,0 +1,39 @@
+//@ run
+// Joint assignment of fields with conditions (`expr/operators.md`): the condition `pos < items.len` holds again when
+// the old array is destroyed, after both fields are written. The destructor of an old element reads `items[pos]`
+// through its link; before, it ran between the two writes and read past the end of the new array.
+use std.io
+
+struct Leaf(i64 id, ?&S up)
+struct S([Leaf] items, usize pos: pos < items.len)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) {
+        if some(s) = self.up { io::println(f"leaf {self.id} goes, current is {s.items[s.pos].id}") }
+    }
+}
+
+u0 shrink(&mut S s, [Leaf] small: small.len > 0) {
+    s.items, s.pos = small, 0
+}
+
+u0 jump(&mut S s, usize to) {
+    if to < s.items.len { s.pos = to }
+}
+
+u8 main() {
+    mut big := new [Leaf]
+    for i in 0..3000 { big.push(Leaf(i, none)) }
+    mut small := new [Leaf]
+    small.push(Leaf(-1, none))
+    if big.len > 0 {
+        s := new S(big, 0)
+        jump(&mut *s, 2999)
+        io::println(f"pos {s.pos}")
+        s.items[0].up = some(&*s)
+        if small.len > 0 { shrink(&mut *s, small) }
+        io::println(f"pos {s.pos}")
+    }
+    io::println("end")
+    0
+}

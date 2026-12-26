@@ -439,7 +439,7 @@ impl<'r> MustLinks<'r> {
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }
-            | StatementKind::Nop => true,
+            | StatementKind::Nop | StatementKind::OverwriteEnd(_) => true,
         }
     }
 
@@ -620,7 +620,7 @@ fn only_lent(body: &Body, t: Local, lends: &dyn Fn(DefId, usize) -> bool) -> boo
         StatementKind::StorageLive(_)
         | StatementKind::StorageDead(_)
         | StatementKind::Rt(_)
-        | StatementKind::Nop => true,
+        | StatementKind::Nop | StatementKind::OverwriteEnd(_) => true,
     });
     statements_ok
         && body.blocks.iter().all(|bb| match &bb.terminator.kind {

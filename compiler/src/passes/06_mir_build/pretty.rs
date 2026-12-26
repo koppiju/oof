@@ -278,6 +278,9 @@ fn statement(s: &StatementKind, ty: &dyn Fn(TyId) -> String) -> String {
         StatementKind::ReleaseLocks { targets } => format!("ReleaseLocks({})", lock_targets(targets)),
         StatementKind::ReleaseInner { root, .. } => format!("ReleaseInner({})", place(root)),
         StatementKind::Nop => "nop".into(),
+        StatementKind::OverwriteEnd(ps) => {
+            format!("OverwriteEnd({})", ps.iter().map(place).collect::<Vec<_>>().join(", "))
+        }
     }
 }
 

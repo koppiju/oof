@@ -341,7 +341,10 @@ impl<'a> Walker<'a> {
             StatementKind::DestroyGroup { places, partial, check } => self.destroy_group(loc, places, partial, check.is_some()),
             StatementKind::Rt(op) => self.runtime_op(loc, op),
             StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => self.observe(&Observed { tests: TySet::default(), exact: TySet::all() }),
-            StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
+            StatementKind::EmptyObligation(_)
+            | StatementKind::CondObligation(_)
+            | StatementKind::Nop
+            | StatementKind::OverwriteEnd(_) => {}
         }
         self.state.owned.statement(self.slots, &st.kind);
         self.finish();

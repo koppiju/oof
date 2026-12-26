@@ -812,7 +812,7 @@ impl<'r> Facts<'r> {
             StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
-            | StatementKind::Nop => {}
+            | StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
         }
     }
 

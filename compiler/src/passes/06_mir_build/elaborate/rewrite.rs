@@ -27,14 +27,11 @@ type Detach = (Vec<Statement>, Vec<Statement>);
 /// Statements destroying detached old values, each with the drop flag it is conditional on.
 type Destroys = Vec<(Option<Local>, Vec<Statement>)>;
 
-/// The old value of an overwritten place, detached before the store of the new value and destroyed after it.
+/// The old value of an overwritten place, detached before the store of the new value and destroyed at the end of
+/// the assignment.
 struct Detached {
     /// the statements destroying the detached values
     destroys: Destroys,
-    /// the flag updates of the overwrite (its `Drop` marker)
-    marker_updates: Vec<Statement>,
-    /// the flag updates of the store, once it has been emitted
-    stored: Option<Vec<Statement>>,
     origin: Origin,
 }
 
@@ -52,9 +49,17 @@ pub(super) struct Rewriter<'r, 't, 'a> {
     pub out: Vec<Option<BasicBlock>>,
     /// statements to insert at the start of a block (flag updates for call destinations)
     pub prefix: FxHashMap<usize, Vec<Statement>>,
+    /// while the destruction of a detached old value is built: copies of the drop flags it tests, taken when it was
+    /// detached (the writes of the assignment update the flags of the place before the old value is destroyed)
+    pub snapshot: FxHashMap<usize, Local>,
 }
 
 impl Rewriter<'_, '_, '_> {
+    /// The drop flag of the flagged path `p` that a destruction built now tests (see [`Self::snapshot`]).
+    fn flag(&self, p: &usize) -> Local {
+        self.snapshot.get(p).copied().unwrap_or(self.flag_of[p])
+    }
+
     fn new_block(&mut self) -> usize {
         self.out.push(None);
         self.out.len() - 1
@@ -139,7 +144,7 @@ impl Rewriter<'_, '_, '_> {
                         Availability::Available => FieldAvailability::Available,
                         Availability::MovedOut => FieldAvailability::MovedOut,
                         Availability::Flags(paths) => {
-                            FieldAvailability::Flags(paths.iter().map(|p| self.flag_of[p]).collect())
+                            FieldAvailability::Flags(paths.iter().map(|p| self.flag(p)).collect())
                         }
                     })
                     .collect(),
@@ -259,6 +264,45 @@ impl Rewriter<'_, '_, '_> {
         cont
     }
 
+    /// Detaches the old value of the overwritten place `whole` (drop plan `plan`) in block `cur`: appends the
+    /// statements moving it into temporaries to `stmts` and returns the block where they continue, with the
+    /// statements that destroy the temporaries at the end of the assignment (each with the drop flag it is
+    /// conditional on). The destructions test copies of the drop flags taken here: the writes of the assignment
+    /// update the flags of the place before its old value is destroyed.
+    fn detach(
+        &mut self,
+        cur: usize,
+        stmts: &mut Vec<Statement>,
+        plan: &Plan,
+        whole: &Place,
+        origin: Origin,
+    ) -> (usize, Destroys) {
+        let mut tested: Vec<usize> = Vec::new();
+        for a in &plan.actions {
+            tested.extend(a.flag);
+            if let Role::Destructor(fields) = &a.role {
+                for f in fields {
+                    if let Availability::Flags(paths) = f {
+                        tested.extend(paths.iter().copied());
+                    }
+                }
+            }
+        }
+        tested.sort_unstable();
+        tested.dedup();
+        let bool_ty = self.cx.tcx.typed.common.bool;
+        for p in tested {
+            let copy = self.temp(bool_ty, origin.span);
+            let read = Rvalue::Use(Operand::Copy(Place::local(self.flag_of[&p])));
+            stmts.push(Statement { kind: StatementKind::Assign(Place::local(copy), read), origin });
+            self.snapshot.insert(p, copy);
+        }
+        let cur = self.oblige_empty(cur, stmts, &plan.actions, origin);
+        let detached = self.detach_parts(cur, stmts, plan, whole, origin);
+        self.snapshot.clear();
+        detached
+    }
+
     /// The emptiness obligations of the old values of `actions`, each under its drop flag. They come before the values
     /// are moved out: what is known about the length of an array is known about its place, which holds the new value
     /// when the old one is destroyed.
@@ -273,7 +317,7 @@ impl Rewriter<'_, '_, '_> {
             let obligation = Self::empty_obligations([a], origin);
             match &a.flag {
                 Some(f) => {
-                    let flag = self.flag_of[f];
+                    let flag = self.flag(f);
                     cur = self.guarded(cur, stmts, flag, obligation, origin);
                 }
                 None => stmts.extend(obligation),
@@ -282,12 +326,10 @@ impl Rewriter<'_, '_, '_> {
         cur
     }
 
-    /// Detaches the old value of the overwritten place `whole` (drop plan `plan`) in block `cur`: appends the
-    /// statements moving it into temporaries to `stmts` and returns the block where they continue, with the
-    /// statements that destroy the temporaries once the new value is stored (each with the drop flag it is
-    /// conditional on). A plan that runs the destructor of a partially moved value (`Role::Destructor`) moves the
-    /// whole place into one temporary, so that the destructor and the destruction of the remaining fields run on it.
-    fn detach(
+    /// [`Self::detach`] after the drop flags are copied and the emptiness obligations are stated. A plan that runs the destructor of a partially moved value
+    /// (`Role::Destructor`) moves the whole place into one temporary, so that the destructor and the destruction of
+    /// the remaining fields run on it.
+    fn detach_parts(
         &mut self,
         mut cur: usize,
         stmts: &mut Vec<Statement>,
@@ -295,7 +337,6 @@ impl Rewriter<'_, '_, '_> {
         whole: &Place,
         origin: Origin,
     ) -> (usize, Destroys) {
-        cur = self.oblige_empty(cur, stmts, &plan.actions, origin);
         let mut destroys = Vec::new();
         if plan.actions.iter().any(|a| matches!(a.role, Role::Destructor(_))) {
             assert!(
@@ -318,7 +359,7 @@ impl Rewriter<'_, '_, '_> {
                 stmts.extend(detach);
                 destroys.push((None, after));
             }
-            let flag = self.flag_of[f];
+            let flag = self.flag(f);
             let (detach, after) = self.detach_and_destroy(&[action], whole, origin);
             cur = self.guarded(cur, stmts, flag, detach, origin);
             destroys.push((Some(flag), after));
@@ -357,7 +398,7 @@ impl Rewriter<'_, '_, '_> {
             if !run.is_empty() {
                 destroys.push((None, self.destroy_group(&std::mem::take(&mut run), whole, origin)));
             }
-            destroys.push((Some(self.flag_of[f]), self.destroy_group(&[action], whole, origin)));
+            destroys.push((Some(self.flag(f)), self.destroy_group(&[action], whole, origin)));
         }
         if !run.is_empty() {
             destroys.push((None, self.destroy_group(&run, whole, origin)));
@@ -372,8 +413,8 @@ impl Rewriter<'_, '_, '_> {
         vec![self.group_stmt(members, origin, Some(whole))]
     }
 
-    /// Appends the destruction of the detached old values `d` to `stmts` (in block `cur`), then the flag updates of
-    /// the overwrite and of the store; returns the block where the statements continue.
+    /// Appends the destruction of the detached old values `d` to `stmts` (in block `cur`); returns the block where the
+    /// statements continue.
     fn destroy_detached(&mut self, mut cur: usize, stmts: &mut Vec<Statement>, d: Detached) -> usize {
         for (flag, body) in d.destroys {
             match flag {
@@ -381,8 +422,6 @@ impl Rewriter<'_, '_, '_> {
                 None => stmts.extend(body),
             }
         }
-        stmts.extend(d.marker_updates);
-        stmts.extend(d.stored.unwrap_or_default());
         cur
     }
 
@@ -391,6 +430,13 @@ impl Rewriter<'_, '_, '_> {
     fn observable(&self, actions: &[Action]) -> bool {
         let tcx = &self.cx.tcx;
         actions.iter().any(|a| tcx.place_ty_id(&self.locals, &a.place).is_none_or(|t| tcx.destruction_observable(t)))
+    }
+
+    /// Whether a value of `actions` may own storage that links can lead into (`TyCx::owns_storage`); a place of
+    /// unknown type counts as an owner.
+    fn owns_storage(&self, actions: &[Action]) -> bool {
+        let tcx = &self.cx.tcx;
+        actions.iter().any(|a| tcx.place_ty_id(&self.locals, &a.place).is_none_or(|t| tcx.owns_storage(t)))
     }
 
     /// The statements destroying `members` at a drop site of kind `kind`.
@@ -476,48 +522,35 @@ impl Rewriter<'_, '_, '_> {
 
     /// Rewrites block `b`. A flagged destruction splits the block: `if flag { destroy } ` continues in a new block.
     ///
-    /// An overwrite `p = v` whose old value has an observable destruction (book: `ownership/lifecycle.md`,
-    /// "Overwriting") becomes, in this order:
-    /// 1. `t = move p`: the old value is detached into a temporary ([`Self::detach`]),
-    /// 2. the checks of the store and `p = v`,
-    /// 3. the runtime operations that follow the store (they belong to it: the parent of the new value, its links),
-    /// 4. the destruction of `t`, then the drop flag updates of the overwrite and of the store.
-    ///
-    /// Step 4 must come after step 3: a destructor may follow links to `p` and move owners there, and the checks it
-    /// meets (`O`, `L`) read the bookkeeping of the new value. The flag updates wait for step 4, whose flagged parts
-    /// still test the flags of the old value. Destroying an observable old value before the store is an internal
-    /// error (asserted below).
+    /// An assignment (single or joint) ends with a [`StatementKind::OverwriteEnd`] that names the places whose old
+    /// values its `Drop`s released ([`overwrite_ends`]). An old value whose destruction can be observed (book:
+    /// `ownership/lifecycle.md`, "Overwriting") is not destroyed at its `Drop` but detached there: `t = move p`
+    /// ([`Self::detach`]). The checks and writes of the assignment and the runtime operations of the writes (the
+    /// parents of the new values, their links) follow as lowered, and at the `OverwriteEnd` the detached values are
+    /// destroyed, in the order of the places. So no destructor runs between the first and the last write, and the
+    /// checks it meets (`O`, `L`) read the bookkeeping of the new values. Once an old value of the assignment is
+    /// detached, so are the later ones that own storage: the detached value may link into it (`d, c = .., ..` where the
+    /// old `d` links into the object of `c`), so it must be destroyed first, as the order of the places says. A later
+    /// old value that owns nothing gives up its links at its `Drop`: nothing can link into it, but it may link into a
+    /// detached value. A `Drop` that does not belong to an
+    /// assignment destroys in place; one whose old value is observable and is written again later in the block is an
+    /// internal error (asserted below).
     pub fn block(&mut self, b: usize, bb: BasicBlock, plans: &FxHashMap<(usize, usize), Plan>) {
         let mut cur = b;
         let mut stmts: Vec<Statement> = Vec::new();
         let n = bb.statements.len();
-        // the place each statement stores into, for the statements that store (runtime operations, storage markers
-        // and static obligations in between are skipped: the store is the next statement that does something else)
-        let mut stored: Vec<Option<Place>> = vec![None; bb.statements.len()];
-        let mut next: Option<Place> = None;
-        for (k, st) in bb.statements.iter().enumerate().rev() {
-            match &st.kind {
-                StatementKind::Assign(dest, _) => next = Some(dest.clone()),
-                StatementKind::Rt(_)
-                | StatementKind::StorageLive(_)
-                | StatementKind::StorageDead(_)
-                | StatementKind::CondObligation(_)
-                | StatementKind::EmptyObligation(_)
-                | StatementKind::Nop => {}
-                _ => next = None,
-            }
-            stored[k] = next.clone();
-        }
-        // the destruction of an old value detached before the statement that stores the new one
-        let mut pending: Option<Detached> = None;
-        for (k, st) in bb.statements.into_iter().enumerate() {
+        let ends = overwrite_ends(&bb.statements);
+        // the old values detached by the `Drop`s of the assignment that has not ended yet
+        let mut pending: Vec<Detached> = Vec::new();
+        let statements = bb.statements;
+        for k in 0..statements.len() {
+            let st = statements[k].clone();
             let origin = st.origin;
-            // the runtime operations right after the store belong to it (the new value's parent, its links):
-            // the old value is destroyed after them
-            if !matches!(st.kind, StatementKind::Rt(_))
-                && let Some(d) = pending.take_if(|d| d.stored.is_some())
-            {
-                cur = self.destroy_detached(cur, &mut stmts, d);
+            if let StatementKind::OverwriteEnd(_) = &st.kind {
+                for d in std::mem::take(&mut pending) {
+                    cur = self.destroy_detached(cur, &mut stmts, d);
+                }
+                continue;
             }
             if !matches!(st.kind, StatementKind::DestroyGroup { check: None, .. } | StatementKind::Drop(_)) {
                 if let StatementKind::Assign(_, rv) = &st.kind {
@@ -525,38 +558,32 @@ impl Rewriter<'_, '_, '_> {
                     stmts.extend(checks);
                 }
                 let upd = self.flag_updates(b, k, &st.kind, origin);
-                let stores = matches!(st.kind, StatementKind::Assign(..));
                 stmts.push(st);
-                match pending.as_mut().filter(|d| stores && d.stored.is_none()) {
-                    // the store's flag updates wait for the destruction, which still tests the old flags
-                    Some(d) => d.stored = Some(upd),
-                    None => stmts.extend(upd),
-                }
+                stmts.extend(upd);
                 continue;
             }
             let whole = match &st.kind {
                 StatementKind::Drop(p) => Some(p.clone()),
                 _ => None,
             };
-            if let (Some(p), Some(plan)) = (&whole, plans.get(&(b, k)))
-                && stored.get(k + 1).is_some_and(|d| d.as_ref() == Some(p))
-                && self.observable(&plan.actions)
-            {
+            let observable = plans.get(&(b, k)).is_some_and(|plan| self.observable(&plan.actions));
+            let after_detached =
+                !pending.is_empty() && plans.get(&(b, k)).is_some_and(|plan| self.owns_storage(&plan.actions));
+            let detached = (observable || after_detached) && ends.contains_key(&k);
+            if let (Some(p), Some(plan), true) = (&whole, plans.get(&(b, k)), detached) {
                 let (next, destroys) = self.detach(cur, &mut stmts, plan, p, origin);
                 cur = next;
-                let marker_updates = self.flag_updates(b, k, &st.kind, origin);
-                pending = Some(Detached { destroys, marker_updates, stored: None, origin });
+                pending.push(Detached { destroys, origin });
+                stmts.extend(self.flag_updates(b, k, &st.kind, origin));
                 continue;
             }
             if let Some(plan) = plans.get(&(b, k)) {
-                // an old value destroyed in place before the store of the new one would let a destructor see the
-                // place half destroyed (and destroy it again)
+                // an observable old value destroyed in place and then written again would let its destructor see the
+                // place half destroyed: such a `Drop` must belong to an assignment that ends in this block
                 assert!(
-                    !(matches!(plan.kind, SiteKind::Overwrite)
-                        && whole.is_some()
-                        && stored.get(k + 1).is_some_and(|d| *d == whole)
-                        && self.observable(&plan.actions)),
-                    "an observable old value must be detached before the store"
+                    !(observable
+                        && whole.as_ref().is_some_and(|p| statements[k + 1..].iter().any(|s| writes_into(s, p)))),
+                    "the old value of an assignment is released without the end of the assignment"
                 );
                 // runs of unconditional members form one group; conditional members are destroyed alone
                 let mut run: Vec<&Action> = Vec::new();
@@ -587,10 +614,7 @@ impl Rewriter<'_, '_, '_> {
             }
             stmts.extend(self.flag_updates(b, k, &st.kind, origin));
         }
-        if let Some(d) = pending {
-            debug_assert!(d.stored.is_some(), "a detached old value without the store of the new one");
-            cur = self.destroy_detached(cur, &mut stmts, d);
-        }
+        assert!(pending.is_empty(), "a detached old value is destroyed at the end of its assignment, in the same block");
         // calls: moved arguments before, the destination (and the paths it completes) at the start of the target
         if let TerminatorKind::Call { args, destination, target, callee, .. } = &bb.terminator.kind {
             let checks = self.move_checks(args, bb.terminator.origin);
@@ -622,4 +646,33 @@ impl Rewriter<'_, '_, '_> {
         let linked = destructor && self.cx.frame_links.contains_key(&receiver);
         linked.then(|| self.group_stmt(vec![(Place::local(receiver), Some(PartialMember::Storage))], origin, None))
     }
+}
+
+/// For every `Drop` of `statements` that releases the old value of an assignment, the index of the assignment's
+/// [`StatementKind::OverwriteEnd`]: the places it names are paired, from the last to the first, with the closest
+/// `Drop` of the same place before the one paired next (a place written twice, `a[i], a[i] = x, y`, is released
+/// twice).
+fn overwrite_ends(statements: &[Statement]) -> FxHashMap<usize, usize> {
+    let mut ends = FxHashMap::default();
+    for (k, st) in statements.iter().enumerate() {
+        let StatementKind::OverwriteEnd(places) = &st.kind else { continue };
+        let mut before = k;
+        for p in places.iter().rev() {
+            let released = |s: &Statement| matches!(&s.kind, StatementKind::Drop(d) if d == p);
+            let j = statements[..before]
+                .iter()
+                .rposition(released)
+                .expect("the old value of an assignment is released before its end, in the same block");
+            assert!(ends.insert(j, k).is_none(), "a release belongs to one assignment");
+            before = j;
+        }
+    }
+    ends
+}
+
+/// Whether `st` writes into `p`, a place containing it, or a place inside it.
+fn writes_into(st: &Statement, p: &Place) -> bool {
+    let StatementKind::Assign(dest, _) = &st.kind else { return false };
+    let n = dest.projection.len().min(p.projection.len());
+    dest.local == p.local && dest.global == p.global && dest.projection[..n] == p.projection[..n]
 }

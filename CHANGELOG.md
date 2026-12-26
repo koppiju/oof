@@ -393,7 +393,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   stores the new value and then destroys the old one, so its destructor sees the new value in `p` and never a half
   destroyed place. Before, the old value was destroyed first; a destructor that replaced an owner above the place
   could destroy it a second time. Old values without a destructor (and without futures) are destroyed as before, at
-  no cost (book: `ownership/lifecycle.md`, "Overwriting").
+  no cost (book: `ownership/lifecycle.md`, "Overwriting"). A joint assignment `p, q = x, y` stores all new values
+  first and then destroys the old ones, in the order of the places; before, a destructor could run between the
+  stores, see a field condition broken or free the array the next store went into.
 - Errors of conditions show a counterexample in more cases, on a line of its own directly below the code:
   "Counterexample: for `price = 401`, `count = 10` the result is 4010, and `4010 <= 4000` is false". The compiler runs
   the function with the inputs that the solver proposes and with other likely ones, so there are counterexamples now

@@ -422,7 +422,7 @@ pub(crate) fn effect_of(kind: &StatementKind) -> (Vec<Local>, Vec<Local>) {
         StatementKind::CondObligation(o) => o.places().into_iter().for_each(|p| place_locals(p, &mut used)),
         StatementKind::ReleaseLocks { targets } => targets.iter().for_each(|(p, _)| place_locals(p, &mut used)),
         StatementKind::ReleaseInner { root, .. } => place_locals(root, &mut used),
-        StatementKind::Nop => {}
+        StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
     }
     (used, defined)
 }

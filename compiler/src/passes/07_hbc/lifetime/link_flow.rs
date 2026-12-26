@@ -1802,7 +1802,7 @@ impl<'r> LinkFlow<'r> {
             | StatementKind::SetNone(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
-            | StatementKind::Nop => {}
+            | StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
         }
     }
 

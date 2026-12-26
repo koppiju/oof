@@ -7,6 +7,9 @@
 //! destruction walks must run as written. Before the check existed, a walk destroyed values twice or read freed
 //! elements, which the sanitizer reports.
 //!
+//! Joint assignments of elements (`a[i], b[j] = x, y`, also of the same element twice) destroy the old elements after
+//! the last write, so the destructors find every element written.
+//!
 //! The scenarios draw from a random stream of their own, so that the rest of a program does not depend on them.
 
 use super::script::{Script, Writes};
@@ -63,7 +66,7 @@ impl Scenario {
     /// One step: grows an array, links an element to an array, or destroys an element while its array lives on.
     fn step(&mut self) {
         let arrays = ["tree.kids", "keep", "local.kids"];
-        match self.rng.below(9) {
+        match self.rng.below(10) {
             0..=2 => {
                 let a = arrays[self.rng.below(arrays.len())];
                 let n = self.node();
@@ -92,10 +95,18 @@ impl Scenario {
                 let n = self.node();
                 self.line(format!("if {a}.len > 0 {{ {a}[0] = {n} }}"));
             }
-            _ => {
+            8 => {
                 let i = self.rng.below(3);
                 let n = self.node();
                 self.line(format!("if tree.kids.len > {i} {{ tree.kids[{i}].kids.push({n}) }}"));
+            }
+            _ => {
+                // a joint assignment of two elements (of one array or of two, possibly the same element twice): the
+                // old elements are destroyed after both are written, and their destructors may change the arrays
+                let (a, b) = (arrays[self.rng.below(arrays.len())], arrays[self.rng.below(arrays.len())]);
+                let (i, j) = (self.rng.below(2), self.rng.below(2));
+                let (x, y) = (self.node(), self.node());
+                self.line(format!("if {a}.len > {i} && {b}.len > {j} {{ {a}[{i}], {b}[{j}] = {x}, {y} }}"));
             }
         }
     }

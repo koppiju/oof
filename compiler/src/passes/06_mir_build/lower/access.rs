@@ -421,6 +421,9 @@ impl Builder<'_, '_> {
             // locked are compile errors; and heap storage that a callee destroys while a view is held on it fails
             // the callee's lifetime check (`L`).
             StatementKind::DestroyGroup { .. } => Vec::new(),
+            // the end of an assignment: the old values it destroys there were released (`Drop`, a write) before the
+            // stores, and are no longer reached through a place of the program
+            StatementKind::OverwriteEnd(_) => Vec::new(),
             // (no place of the program is accessed: storage markers, and statements that later passes insert)
             StatementKind::StorageLive(_)
             | StatementKind::StorageDead(_)

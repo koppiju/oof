@@ -147,7 +147,8 @@ impl<'r> Futures<'r> {
             StatementKind::StorageDead(l) if self.holder(*l) => {
                 vec![if self.linked.contains(l) { Step::Lost(*l) } else { Step::End(*l) }]
             }
-            StatementKind::StorageDead(_) | StatementKind::StorageLive(_) | StatementKind::Nop => Vec::new(),
+            StatementKind::StorageDead(_) | StatementKind::StorageLive(_) => Vec::new(),
+            StatementKind::Nop | StatementKind::OverwriteEnd(_) => Vec::new(),
             // no future is destroyed or forgotten (they are linear): these places hold none any more
             StatementKind::SetNone(_) | StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => Vec::new(),
             // the instrumentation and the obligations only look at values

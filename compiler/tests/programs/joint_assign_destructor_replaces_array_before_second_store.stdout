@@ -1,0 +1,8 @@
+drop leaf 1
+replacing an array of 4, items[1] is -1, items[3] is -2
+drop leaf 0
+drop leaf -1
+drop leaf 2
+drop leaf -2
+drop leaf 3
+end with 0

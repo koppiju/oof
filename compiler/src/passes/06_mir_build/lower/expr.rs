@@ -194,39 +194,46 @@ impl Builder<'_, '_> {
     }
 
     /// Moves the value at `src` (of type `ty`) to the place `p` (of the place expression `place`), after
-    /// [`Self::release`] and the obligations of the conditions of the fields `p` lies in (D240).
+    /// [`Self::release`] and the obligations of the conditions of the fields `p` lies in (D240), and ends the
+    /// assignment ([`StatementKind::OverwriteEnd`]).
     fn install(&mut self, place: ExprId, p: &Place, src: Place, ty: TyId) {
-        self.release(place, p, &src, ty);
+        let released = self.release(place, p, &src, ty);
         self.write_field_checked(p, Rvalue::Use(Operand::Move(src)), ty);
+        if released {
+            self.push(StatementKind::OverwriteEnd(vec![p.clone()]));
+        }
     }
 
     /// Prepares moving the value at `src` (of type `ty`) to the place `p` (of the place expression `place`): the old
     /// value is released (`Drop` marker), then the ownership check of the install runs. Drop elaboration moves an old
-    /// value whose destruction can be observed out of the place here and destroys it after the store (book:
-    /// `ownership/lifecycle.md`, "Overwriting"), so its destructor runs after the install and the check; owners the
-    /// destructor moves are checked where it moves them. Any other old value is destroyed here, before the check. A
-    /// place behind a raw pointer is written without destroying its old value (D139).
-    fn release(&mut self, place: ExprId, p: &Place, src: &Place, ty: TyId) {
-        if !self.behind_raw_pointer(place) {
+    /// value whose destruction can be observed out of the place here and destroys it at the end of the assignment,
+    /// after its last write ([`StatementKind::OverwriteEnd`], which the caller emits; book: `ownership/lifecycle.md`,
+    /// "Overwriting"), so its destructor runs after the install and the check; owners the destructor moves are checked
+    /// where it moves them. Any other old value is destroyed here, before the check. A place behind a raw pointer is
+    /// written without destroying its old value (D139). Returns whether the old value was released.
+    fn release(&mut self, place: ExprId, p: &Place, src: &Place, ty: TyId) -> bool {
+        let released = !self.behind_raw_pointer(place);
+        if released {
             self.push(StatementKind::Drop(p.clone()));
         }
         self.ownership_check(src, ty, p);
+        released
     }
 
     /// The writes of a joint assignment (D240): each place with the temporary holding its value (the values have been
     /// computed). The places compute nothing but read their indexes (the type checker made sure), all before the first
     /// write; the obligations of the conditions of the fields they lie in, over the new values, come there too, those
-    /// of the variables written after the last. The writes that destroy an old value come first, each released
-    /// ([`Self::release`]) right before it; if a place lies in a field with a condition, there is at most one (the type
-    /// checker made sure), released before the obligations, so no destructor runs while the struct value is half
-    /// written.
+    /// of the variables written after the last. The places are written in their order, each released
+    /// ([`Self::release`]) right before its write; the old values are destroyed together after the last write, in the
+    /// order of the places ([`StatementKind::OverwriteEnd`]), so no destructor runs while the places are half written
+    /// (book: `expr/operators.md`, "Joint assignment").
     ///
     /// The indexes of a place are checked right before its old value is released and it is written: an earlier write
     /// may have replaced the sequence the index leads into (`a, a[7] = new [1], 9`), under any name, so a check before
     /// all writes says nothing about this one. (A panic between the writes shows nobody the half-written places: it
     /// runs no destructor and ends the program.)
     fn joint_assign(&mut self, writes: &[(ExprId, ExprId)]) {
-        let mut writes: Vec<JointWrite> = writes
+        let writes: Vec<JointWrite> = writes
             .iter()
             .map(|(place, value)| {
                 let ty = self.ty(*place);
@@ -242,21 +249,26 @@ impl Builder<'_, '_> {
                 JointWrite { place: *place, written, checks, ty, destroying }
             })
             .collect();
-        writes.sort_by_key(|w| !w.destroying);
         let all: Vec<Written> = writes.iter().map(|w| w.written.clone()).collect();
+        let mut released = Vec::new();
         self.origin.joint_assignment = true;
         for (k, JointWrite { place, written: w, checks, ty, destroying }) in writes.into_iter().enumerate() {
             for mut check in checks {
                 check.origin.joint_assignment = k > 0;
                 self.index_check(check);
             }
-            if let (true, Operand::Move(src)) = (destroying, &w.value) {
-                self.release(place, &w.place, src, ty);
+            if let (true, Operand::Move(src)) = (destroying, &w.value)
+                && self.release(place, &w.place, src, ty)
+            {
+                released.push(w.place.clone());
             }
             if k == 0 {
                 self.field_obligations(&all);
             }
             self.assign(w.place, Rvalue::Use(w.value));
+        }
+        if !released.is_empty() {
+            self.push(StatementKind::OverwriteEnd(released));
         }
         let joint: Vec<Place> = all.into_iter().map(|w| w.place).collect();
         for p in &joint {

@@ -197,7 +197,10 @@ impl Subsumption<'_> {
                 }
             }
             StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => s.clear(),
-            StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
+            StatementKind::EmptyObligation(_)
+            | StatementKind::CondObligation(_)
+            | StatementKind::Nop
+            | StatementKind::OverwriteEnd(_) => {}
         }
     }
 

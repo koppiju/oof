@@ -9,6 +9,11 @@
 //! the place destroyed the old value a second time, which the sanitizer reports. A change of storage a destruction
 //! walks stops the program with the frozen check (`F`) instead.
 //!
+//! Joint assignments (`p, q = x, y`, also of the same place twice and of the fields of a struct with a field
+//! condition) store all new values before the first old value is destroyed: a destructor that reads the element the
+//! condition proves in bounds, or that replaces the array behind a place still to be written, finds every place
+//! written.
+//!
 //! The scenarios draw from a random stream of their own, so that the rest of a program does not depend on them.
 
 use super::script::{Script, Writes};
@@ -19,7 +24,8 @@ use crate::rng::Rng;
 pub(super) const ENCLOSING_HELPERS: &[&str] = &[
     "struct EnLeaf(i32 id, i32 act, ?&mut EnTop up)",
     "struct EnHolder(*mut EnLeaf leaf, [*mut EnLeaf] items)",
-    "struct EnTop(i32 n, *mut EnHolder h, EnHolder inl, ?*mut EnLeaf opt)",
+    "struct EnCur([*mut EnLeaf] items, usize pos: pos < items.len)",
+    "struct EnTop(i32 n, *mut EnHolder h, EnHolder inl, ?*mut EnLeaf opt, EnCur cur)",
     "impl EnLeaf {",
     "    @implicit pub u0 drop(Self self) {",
     "        io::println(f\"en drop {self.id}\")",
@@ -28,6 +34,16 @@ pub(super) const ENCLOSING_HELPERS: &[&str] = &[
     "}",
     "*mut EnLeaf en_leaf(i32 id, i32 act) { new EnLeaf(id, act, none) }",
     "EnHolder en_holder(i32 id) { EnHolder(en_leaf(id, 0), new [*mut EnLeaf]) }",
+    "[*mut EnLeaf] en_one(i32 id, i32 act) {",
+    "    mut a := new [*mut EnLeaf]",
+    "    a.push(en_leaf(id, act))",
+    "    a",
+    "}",
+    "EnCur en_cur(i32 id) {",
+    "    a := en_one(id, 0)",
+    "    if a.len == 0 { oof \"en_one makes one leaf\"!! }",
+    "    EnCur(a, 0)",
+    "}",
     "u0 en_act(&mut EnTop t, i32 act) {",
     "    t.n += 1",
     "    if act == 1 { t.h = new en_holder(80) }",
@@ -38,14 +54,20 @@ pub(super) const ENCLOSING_HELPERS: &[&str] = &[
     "    if act == 6 { t.opt = some(en_leaf(84, 0)) }",
     "    if act == 7 { discard t.h.items.pop() }",
     "    if act == 8 { t.inl.leaf = en_leaf(85, 0) }",
+    "    if act == 9 { t.n += t.cur.items[t.cur.pos].id }",
+    "    if act == 10 { t.cur = en_cur(86) }",
     "}",
 ];
 
 /// The number of actions of `en_act` (0: none).
-const ACTIONS: usize = 9;
+const ACTIONS: usize = 11;
 
 /// The places of a top `top` that hold a leaf, as written in a scenario.
-const LEAVES: &[&str] = &["top.h.leaf", "top.inl.leaf", "top.h.items[0]", "top.h.items[1]"];
+const LEAVES: &[&str] = &["top.h.leaf", "top.inl.leaf", "top.h.items[0]", "top.h.items[1]", "top.cur.items[0]"];
+
+/// The leaf places outside the struct with a field condition: a joint assignment may combine them freely (one that
+/// writes into a struct with a field condition writes only fields of that struct).
+const OUTSIDE: &[&str] = &["top.h.leaf", "top.inl.leaf", "top.h.items[0]", "top.h.items[1]"];
 
 /// One scenario being generated: the body of `en_run<n>`.
 struct Scenario {
@@ -80,7 +102,7 @@ impl Scenario {
     /// shrinks or clears the array of leaves.
     fn step(&mut self) {
         let place = LEAVES[self.rng.below(LEAVES.len())];
-        match self.rng.below(10) {
+        match self.rng.below(11) {
             0..=2 => {
                 let stmt = format!("{place}.up = some(&mut *top)");
                 self.line(Self::guarded(place, stmt));
@@ -107,7 +129,37 @@ impl Scenario {
                 }
             }
             8 => self.line("if some(l) = top.h.items.pop() { cs = cs + l.id }"),
+            9 => self.joint(),
             _ => self.line("top.opt = none"),
+        }
+    }
+
+    /// A joint assignment: of two leaf places (possibly the same one twice), of the owner above leaves and the
+    /// inline struct beside it, or of the array and the position of the struct with a field condition.
+    fn joint(&mut self) {
+        match self.rng.below(4) {
+            0 => {
+                let (p, q) = (OUTSIDE[self.rng.below(OUTSIDE.len())], OUTSIDE[self.rng.below(OUTSIDE.len())]);
+                let (x, y) = (self.leaf(), self.leaf());
+                let stmt = Self::guarded(q, format!("{p}, {q} = {x}, {y}"));
+                self.line(Self::guarded(p, stmt));
+            }
+            1 => {
+                let p = OUTSIDE[self.rng.below(OUTSIDE.len())];
+                let (x, y) = (self.leaf(), self.leaf());
+                self.line(Self::guarded(p, format!("{p}, {p} = {x}, {y}")));
+            }
+            2 => {
+                self.next_id += 2;
+                let id = self.next_id;
+                self.line(format!("top.h, top.inl = new en_holder({}), en_holder({id})", id - 1));
+            }
+            _ => {
+                self.next_id += 1;
+                let (id, act) = (self.next_id, self.rng.below(ACTIONS));
+                self.line(format!("a{id} := en_one({id}, {act})"));
+                self.line(format!("if a{id}.len > 0 {{ top.cur.items, top.cur.pos = a{id}, 0 }}"));
+            }
         }
     }
 }
@@ -124,7 +176,7 @@ pub(super) fn scenarios(seed: u64, percent: usize) -> (Vec<String>, usize) {
     for n in 1..=count {
         let mut s = Scenario { rng: Rng::new(rng.next_u64()), script: Script::body(), next_id: 0 };
         s.line("mut cs := 0");
-        s.line("top := new EnTop(0, new en_holder(0), en_holder(0), none)");
+        s.line("top := new EnTop(0, new en_holder(0), en_holder(0), none, en_cur(0))");
         for _ in 0..s.rng.range(3, 12) {
             s.step();
         }

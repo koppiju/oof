@@ -362,24 +362,37 @@ impl LinkFlow<'_> {
     /// `h` by owners only (the old value of an overwritten place, `t = move (*h).f; destroy t`), with the index of that
     /// move in `before`, the statements of the block before the destruction. The link in `h` points into the root
     /// containing that place or into one that owns it, so not into storage the moved value owns (ownership is acyclic):
-    /// `h` cannot make the check of the value fail. An overwrite whose old value has a destructor stores the new value
+    /// `h` cannot make the check of the value fail. An overwrite whose old value has a destructor stores the new values
     /// between the move and the destruction (`t = move (*h).f; (*h).f = v; destroy t`, book: `ownership/lifecycle.md`,
-    /// "Overwriting"); the store does not change `h`, and no statement in between may.
+    /// "Overwriting"): only the checks, writes and runtime operations of one assignment, no calls. None of them may
+    /// change `h`: neither a write to `h` itself (not through its link), nor a write through a link if a link to `h`
+    /// itself is taken anywhere in the body (it may lead to `h`).
     fn moved_out_through(&self, before: &[Statement], places: &[Place]) -> Option<(Local, usize)> {
         let [member] = places else { return None };
         member.whole_local()?;
         let j = before.iter().rposition(|st| matches!(&st.kind, StatementKind::Assign(dest, _) if dest == member))?;
         let StatementKind::Assign(_, Rvalue::Use(Operand::Move(source))) = &before[j].kind else { return None };
         let h = self.via_holder(source)?;
-        // a write to `h` itself (not through its link) in between may make it point elsewhere
+        let aliased = self.address_taken(h);
         let rebinds = |st: &Statement| match &st.kind {
             StatementKind::Assign(dest, _) => {
-                dest.local == h && dest.global.is_none() && dest.projection.first() != Some(&Projection::Deref)
+                let direct = dest.local == h && dest.global.is_none() && dest.projection.first() != Some(&Projection::Deref);
+                direct || (aliased && dest.projection.contains(&Projection::Deref))
             }
             StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => *l == h,
             _ => false,
         };
         (!before[j + 1..].iter().any(rebinds)).then_some((h, j))
+    }
+
+    /// Whether the body takes a link, slice or raw address of the local `l` itself (not of what `l` links to).
+    fn address_taken(&self, l: Local) -> bool {
+        let of_l = |p: &Place| p.local == l && p.global.is_none() && p.projection.first() != Some(&Projection::Deref);
+        self.body.blocks.iter().flat_map(|b| &b.statements).any(|st| match &st.kind {
+            StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. })
+            | StatementKind::Assign(_, Rvalue::SliceOf { place, .. }) => of_l(place),
+            _ => false,
+        })
     }
 
     /// The check of the element buffer of the growable array at `buffer`. The holder the array is reached through (by

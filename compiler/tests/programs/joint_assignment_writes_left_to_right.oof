@@ -1,0 +1,13 @@
+// The places of a joint assignment are written from left to right, also where a later value replaces the array that an
+// earlier place leads into: the element is written into the old array, which the new one then replaces.
+use std.io
+
+u8 main() {
+    mut a := new [1i64, 2]
+    a[0], a = 9, new [3i64, 4]
+    io::println(f"{a}")
+    mut b := new [1i64, 2, 3]
+    b[2], b = 9, new [3i64]         // the index 2 leads into the old array
+    io::println(f"{b}")
+    0
+}

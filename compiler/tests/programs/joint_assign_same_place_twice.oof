@@ -1,0 +1,21 @@
+//@ run
+// Joint assignment (`expr/operators.md`) of the same place twice: the place holds the last value, and the first new
+// value is an old value too. Both old values are destroyed once, after the last write, in the order of the places.
+use std.io
+
+struct Lamp(i64 id)
+
+impl Lamp {
+    @implicit pub u0 drop(Self self) { io::println(f"lamp {self.id} goes") }
+}
+
+u8 main() {
+    mut row := new [Lamp]
+    for i in 0..3 { row.push(Lamp(i)) }
+    i := 1usize
+    if row.len > i {
+        row[i], row[i] = Lamp(10), Lamp(11)
+    }
+    io::println(f"row[1] is {row[1].id}")
+    0
+}

@@ -516,7 +516,7 @@ fn misused_containers(body: &Body, containers: &Containers) -> BTreeSet<Local> {
                 | StatementKind::EmptyObligation(_)
                 | StatementKind::CondObligation(_)
                 | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }
-                | StatementKind::Nop => {}
+                | StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
             }
         }
         match &bb.terminator.kind {

@@ -506,6 +506,7 @@ impl Map {
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }
+            | StatementKind::OverwriteEnd(_)
             | StatementKind::Nop => StatementKind::Nop,
         };
         Statement { kind, origin: st.origin }

@@ -1,0 +1,31 @@
+//@ run
+// Joint assignment (`expr/operators.md`): the old values are destroyed at the end of the assignment, before the next
+// statement. Their destructors take the lock of `G`; the lock block after the assignment is no part of it, so nothing
+// holds a lock while the destructors take theirs.
+use std.io
+
+sync i64 G = 0
+
+struct Leaf(i64 id)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) {
+        lock G as mut g { g += self.id }
+        io::println(f"drop {self.id}")
+    }
+}
+
+struct Top(Leaf x, Leaf y)
+
+u0 f(&mut Top t, Leaf a, Leaf b) {
+    t.x, t.y = a, b
+    lock G as mut g { g += 100 }
+    t.x.id += 1
+}
+
+u8 main() {
+    mut top := Top(Leaf(1), Leaf(2))
+    f(&mut top, Leaf(3), Leaf(4))
+    lock G as g { io::println(f"G = {g}") }
+    0
+}

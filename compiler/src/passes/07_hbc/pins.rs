@@ -223,7 +223,7 @@ impl Planner<'_, '_> {
             | StatementKind::SetNone(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
-            | StatementKind::Nop => true,
+            | StatementKind::Nop | StatementKind::OverwriteEnd(_) => true,
             StatementKind::Rt(op) => !self.program.observers.of_runtime_op(self.rel, self.body, &op.kind).any().intersects(roots),
             StatementKind::DestroyGroup { places, .. } => {
                 !group_inspected(self.rel, self.body, places).intersects(roots)

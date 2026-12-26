@@ -128,7 +128,7 @@ impl Follower for Following<'_> {
 fn same_points(judged: &Body, run: &Body) -> Option<Vec<Vec<Option<usize>>>> {
     let changes_nothing = |st: &Statement| match st.kind {
         StatementKind::Rt(_) | StatementKind::Nop | StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) => true,
-        StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => true,
+        StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } | StatementKind::OverwriteEnd(_) => true,
         StatementKind::Assign(..)
         | StatementKind::StorageLive(_)
         | StatementKind::StorageDead(_)

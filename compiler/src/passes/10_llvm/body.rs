@@ -233,7 +233,10 @@ impl Ll<'_, '_> {
                 StatementKind::ReleaseInner { root, .. } => self.inner_unlock(f, root)?,
                 StatementKind::ReleaseLocks { targets } => self.unlock(f, targets)?,
                 // obligations are proven (and removed) by hybrid borrow checking
-                StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
+                StatementKind::EmptyObligation(_)
+                | StatementKind::CondObligation(_)
+                | StatementKind::Nop
+                | StatementKind::OverwriteEnd(_) => {}
                 StatementKind::SetNone(place) => self.set_none(f, place)?,
                 StatementKind::DestroyGroup { places, partial, check } => {
                     self.destroy_group(f, places, partial, *check, origin)?
@@ -300,7 +303,7 @@ fn addressed_locals(body: &Body) -> HashSet<Local> {
                 | StatementKind::CondObligation(_)
                 | StatementKind::ReleaseLocks { .. }
                 | StatementKind::ReleaseInner { .. }
-                | StatementKind::Nop => {}
+                | StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
             }
         }
         if let TerminatorKind::Call { callee, args, .. } = &block.terminator.kind {

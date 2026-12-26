@@ -823,7 +823,7 @@ impl<'r> Bounds<'r> {
             StatementKind::Rt(op) => self.passed(s, op),
             StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
-            | StatementKind::Nop => {}
+            | StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
         }
     }
 

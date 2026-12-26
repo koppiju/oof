@@ -1,0 +1,36 @@
+//@ run
+// Joint assignment (`expr/operators.md`): both elements are stored before the old ones are destroyed. The destructor
+// of the old `items[1]` replaces the array through its link; before, it ran between the two stores, and the second
+// store went into the freed buffer. Now it finds both new elements, and the replaced array is destroyed with them.
+use std.io
+
+struct Leaf(i64 id, ?&mut Top up, [i64] data)
+struct Top(i64 n, [Leaf] items)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop leaf {self.id}")
+        if some(t) = self.up {
+            if t.n == 0 {
+                t.n = 1
+                io::println(f"replacing an array of {t.items.len}, items[1] is {t.items[1].id}, items[3] is {t.items[3].id}")
+                t.items = new [Leaf]
+            }
+        }
+    }
+}
+
+[i64] mk(i64 v) {
+    mut d := new [i64]
+    for _ in 0..64 { d.push(v) }
+    d
+}
+
+u8 main() {
+    top := new Top(0, new [Leaf])
+    for i in 0..4 { top.items.push(Leaf(i, none, mk(i))) }
+    top.items[1].up = some(&mut *top)
+    top.items[1], top.items[3] = Leaf(-1, none, mk(-1)), Leaf(-2, none, mk(-2))
+    io::println(f"end with {top.items.len}")
+    0
+}

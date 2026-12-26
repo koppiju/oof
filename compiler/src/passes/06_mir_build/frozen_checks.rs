@@ -146,6 +146,7 @@ impl Finder<'_, '_> {
             | StatementKind::StorageLive(_)
             | StatementKind::StorageDead(_)
             | StatementKind::Nop
+            | StatementKind::OverwriteEnd(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::ReleaseLocks { .. }

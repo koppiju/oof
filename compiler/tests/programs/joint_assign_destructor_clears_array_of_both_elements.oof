@@ -1,0 +1,30 @@
+//@ run
+// Joint assignment (`expr/operators.md`): the old elements are destroyed after both stores, in the order of the
+// places. The destructor of the old `items[1]` clears the array: `clear` destroys both new elements once, and the old
+// `items[5]` is destroyed after that. Before, the second store went past the end of the cleared array: one element was
+// destroyed twice and one never.
+use std.io
+
+struct Leaf(i64 id, ?&mut Top up)
+struct Top(i64 n, [Leaf] items)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop leaf {self.id}")
+        if some(t) = self.up {
+            if t.n == 0 {
+                t.n = 1
+                t.items.clear()
+            }
+        }
+    }
+}
+
+u8 main() {
+    top := new Top(0, new [Leaf])
+    for i in 0..6 { top.items.push(Leaf(i, none)) }
+    top.items[1].up = some(&mut *top)
+    top.items[1], top.items[5] = Leaf(-1, none), Leaf(-2, none)
+    io::println(f"end with {top.items.len}")
+    0
+}

@@ -243,9 +243,11 @@ static inline oofrt_header *oofrt_slice_root(const void *ptr, uint64_t len) {
  * - A heap root (an object, the elements of a growable array) is frozen in its cell of the column `frozen` when the
  *   walk enters it, until its storage ends (the walk frees it). Every heap root is registered while frozen checks
  *   remain.
- * - A value destroyed in place (a member of a destruction group: a variable, a global, the old value of an
- *   assignment) is frozen as a *span*, its address range, for the walk of the value only: the storage lives on
- *   afterwards (a variable may be assigned again). Spans need no registration, so links into variables stay
+ * - A value destroyed in place (a member of a destruction group: a variable, a global) is frozen as a *span*, its
+ *   address range, for the walk of the value only: the storage lives on afterwards (a variable may be assigned
+ *   again). The old value of an assignment whose destruction can be observed is moved out of its place first and
+ *   destroyed after the last write of the assignment (`ownership/lifecycle.md`, "Overwriting"): its walk freezes the
+ *   temporary holding it, not the place. Spans need no registration, so links into variables stay
  *   uncounted where they were. The spans of a thread form a stack of nodes in the frames of the walks.
  *
  * A mark is the description of the walk, a static string for the panic message; 0 is "not frozen". Only one thread

@@ -1,0 +1,21 @@
+//@ run
+// The first write of a joint assignment overwrites a value with a destructor, and the destructor empties the array of
+// the second place, whose index was checked before the writes. The old values are destroyed after the last write
+// (`expr/operators.md`, "Joint assignment"), so the destructor runs on a complete assignment.
+use std.io
+@tls mut [[i64]] rows = new [[i64]]
+struct Evil(i64 id)
+impl Evil {
+    @implicit
+    pub u0 drop(Self self) {
+        io::println(f"evil {self.id}")
+        rows = new [[i64]]
+    }
+}
+u8 main() {
+    rows = [[5, 6, 7], [15, 16, 17]]
+    mut *Evil e = new Evil(1)
+    e, rows[1][2] = new Evil(2), 99
+    io::println(f"written, {rows.len} rows, {e.id}")
+    0
+}

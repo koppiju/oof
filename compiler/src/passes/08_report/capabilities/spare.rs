@@ -131,7 +131,7 @@ impl SpareFlow<'_, '_> {
                 StatementKind::Rt(_)
                 | StatementKind::EmptyObligation(_)
                 | StatementKind::CondObligation(_)
-                | StatementKind::Nop => {}
+                | StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
                 // destructors run code; after a release another thread may push
                 StatementKind::DestroyGroup { .. } | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => {
                     s.clear()

@@ -132,6 +132,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
         locals: std::mem::take(&mut body.locals),
         out: (0..blocks.len()).map(|_| None).collect(),
         prefix: FxHashMap::default(),
+        snapshot: FxHashMap::default(),
     };
     for (b, bb) in blocks.into_iter().enumerate() {
         rw.block(b, bb, &plans);

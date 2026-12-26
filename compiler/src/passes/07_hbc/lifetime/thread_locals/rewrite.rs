@@ -121,6 +121,7 @@ impl Rewrite<'_> {
             }
             StatementKind::ReleaseLocks { targets } => targets.iter_mut().for_each(|(p, _)| (self.place)(p)),
             StatementKind::ReleaseInner { root, .. } => (self.place)(root),
+            StatementKind::OverwriteEnd(places) => places.iter_mut().for_each(|p| (self.place)(p)),
             // static obligations are proven and removed before the lifetime analyses run; a condition names its
             // places inside terms, which this rewriting does not enter
             StatementKind::CondObligation(_) => *st = StatementKind::Nop,

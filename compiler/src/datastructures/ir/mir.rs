@@ -614,8 +614,14 @@ pub enum StatementKind {
     StorageDead(Local),
     /// sets an optional place to `none` without dropping (used after moving out of it)
     SetNone(Place),
-    /// destroys the value in the place (if initialized); refined by drop elaboration
+    /// destroys the value in the place (if initialized); refined by drop elaboration. A `Drop` that releases the old
+    /// value of an assignment is followed by an [`StatementKind::OverwriteEnd`] in the same block
     Drop(Place),
+    /// the end of an assignment (single or joint, book: `ownership/lifecycle.md`, "Overwriting") that released the
+    /// old values of the places listed (each by the last `Drop` of the place before this marker, in the same block),
+    /// after its last write and the runtime operations of the writes. Drop elaboration destroys here the old values
+    /// it moved out of these places, in the order of the list, and removes the marker
+    OverwriteEnd(Vec<Place>),
     /// destroys the values of several places as one destruction group (book: hbc/destruction.md):
     /// 1. user destructors of all members, 2. release of all links stored in the group,
     /// 3. lifetime check (`L`, if `check` is `Some`) on every root of the group, 4. free

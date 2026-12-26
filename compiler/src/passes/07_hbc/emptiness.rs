@@ -298,7 +298,7 @@ impl<'r> Emptiness<'r> {
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }
-            | StatementKind::Nop => {}
+            | StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
         }
     }
 

@@ -11,8 +11,8 @@
 //! same way in all of them (`p.x, p.y`, not `p.x, l.y` with a link `l` that may lead to `p`), and do not overlap (no
 //! other place may write the struct value, a link or an index it is reached by: `p, p.x`, `l, l.x`, `i, ps[i].x`,
 //! `*a, b.x` with links `a` and `b` that may be the same); and at most one of the
-//! written values is of a move type, whose old value a destructor may destroy: it is written first, while the struct
-//! value is whole.
+//! written values is of a move type. The old values are destroyed after the last write (the lowering marks the end of
+//! the assignment), so a destructor finds the conditions holding again.
 
 use super::super::Checker;
 use crate::datastructures::ir::ast;
@@ -156,8 +156,8 @@ impl Checker<'_> {
             let d = self
                 .err(places[second].span, "this joint assignment of fields with conditions writes two values of move types")
                 .local_label(places[first].span, "the first value of a move type")
-                .note("the old value of a move type is destroyed when it is overwritten, and its destructor may run \
-                       while the struct value is half written, its conditions broken")
+                .note("a joint assignment of fields with conditions can move only one value into the struct value \
+                       for now; the old values are destroyed after the last write")
                 .hint("write at most one value of a move type in a joint assignment of fields with conditions");
             self.emit(d);
         }

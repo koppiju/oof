@@ -1107,8 +1107,9 @@ extern const oofrt_buffer oofrt_empty_buffer;
 #ifndef OOFRT_HEADERS
 /* F of a change of the growable array `b` with elements of `elem_size` bytes (`hbc/destruction.md`, "Frozen
  * storage"): neither its handle nor its elements may be frozen. A walk may have frozen a single element (destroyed
- * in place, the old value of an assignment) that `pop`, `push` or the destruction of the array would move or destroy
- * as well. */
+ * in place as a member of a destruction group) that `pop`, `push` or the destruction of the array would move or
+ * destroy as well. The old value of an assignment is moved out of its place before it is destroyed, so it is never
+ * frozen in the array. */
 static inline void oofrt_check_not_frozen_buffer(const oofrt_buffer *b, size_t elem_size, const oofrt_site *site) {
     oofrt_check_not_frozen(b, site);
     const char *what = b->len && elem_size ? oofrt_frozen_range(b->data, b->len * elem_size) : NULL;

@@ -1,0 +1,9 @@
+drop leaf 1
+drop leaf -2
+drop leaf 4
+drop leaf 3
+drop leaf 2
+drop leaf -1
+drop leaf 0
+drop leaf 5
+end with 0

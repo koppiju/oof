@@ -238,7 +238,7 @@ impl Analysis<'_, '_> {
             StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }
-            | StatementKind::Nop => {}
+            | StatementKind::Nop | StatementKind::OverwriteEnd(_) => {}
         }
         out
     }

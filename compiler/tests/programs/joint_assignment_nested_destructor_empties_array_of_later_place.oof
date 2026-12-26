@@ -1,0 +1,20 @@
+//@ run
+// The same with an old value that has no destructor of its own but owns one: it is destroyed after the last write too.
+use std.io
+@tls mut [[i64]] rows = new [[i64]]
+struct Evil(i64 id)
+impl Evil {
+    @implicit
+    pub u0 drop(Self self) {
+        io::println(f"evil {self.id}")
+        rows = new [[i64]]
+    }
+}
+struct Plain(*Evil inner, i64 k)
+u8 main() {
+    rows = [[5, 6, 7], [15, 16, 17]]
+    mut Plain p = Plain(new Evil(1), 0)
+    p, rows[1][2] = Plain(new Evil(2), 1), 99
+    io::println(f"written, {rows.len} rows, {p.inner.id}")
+    0
+}

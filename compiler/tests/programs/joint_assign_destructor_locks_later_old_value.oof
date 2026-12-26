@@ -1,0 +1,27 @@
+//@ run
+//@ warning: the variable `d` is assigned but never read
+// The destructor of an old value locks the `sync` object that a later old value of the same joint assignment owns: it
+// runs before that object is destroyed.
+use std.io
+
+struct D(i64 k, ?&mut sync i64 l)
+
+impl D {
+    @implicit pub u0 drop(Self self) {
+        if some(l) = self.l {
+            lock l as mut v {
+                v += 1
+                io::println(f"{self.k} {v}")
+            }
+        }
+    }
+}
+
+u8 main() {
+    mut *mut sync i64 c = new 5i64
+    mut d := D(1, some(&mut *c))
+    mut n := 0
+    d, c, n = D(2, none), new 7i64, 1
+    io::println(f"end {n}")
+    0
+}
