@@ -1,0 +1,17 @@
+//@ panic: integer overflow
+// The constructor that makes the value of the global reads the global itself, which is still 0 then: that every `Limit`
+// the program builds holds 3 does not make `l.n - 3` safe.
+struct Limit(usize n)
+
+usize above(&Limit l) { l.n - 3 }
+
+impl Limit {
+    @implicit pub Self init(u8 _id) {
+        discard above(&LAST)
+        Self(3)
+    }
+}
+
+Limit LAST = 7u8
+
+u8 main() { above(&LAST) as u8 }

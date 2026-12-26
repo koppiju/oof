@@ -1,0 +1,12 @@
+//@ panic: integer overflow
+// `overflowing_sub` returns a struct that no code of the program built: that the program itself stores only 2 in
+// `value` does not make `r.value * 2` safe.
+use std.num::{Overflowing}
+
+usize twice(&Overflowing[usize] r) { r.value * 2 }
+
+u8 main() {
+    first := Overflowing[usize](2, true)
+    second := twice(&first).overflowing_sub(5)
+    twice(&second) as u8
+}

@@ -4,10 +4,11 @@
 //! in an interval. It rests on an inventory of the stores to the field: field assignments `p.f = e` (compound
 //! assignments are a load, an operation and such a store), call results stored in `p.f`, and the constructions of
 //! `S` values from their parts (`Rvalue::Aggregate`). Every other way a value of type `S` comes to be in a place
-//! copies or moves an existing value (assignments of whole values, `swap`, `replace`, `push`, results of calls),
-//! which keeps the invariant. Writes by callees through links to the whole value (`&mut S`) are ordinary field
-//! stores of the callee, and all bodies of the program are analysed (after monomorphization; the instances of a
-//! generic struct share their fields, which are keyed by the declaration).
+//! copies or moves an existing value (assignments of whole values, `swap`, `replace`, `push`, results of functions
+//! of the program), which keeps the invariant; `super::unstored` lists the values that come from elsewhere. Writes
+//! by callees through links to the whole value (`&mut S`) are ordinary field stores of the callee, and all bodies of
+//! the program are analysed (after monomorphization; the instances of a generic struct share their fields, which are
+//! keyed by the declaration).
 //!
 //! This module finds the fields for which that inventory is *not* complete ([`Unanalysed`]); they never get an
 //! invariant:
@@ -17,7 +18,7 @@
 //! - every field of a struct that raw pointers or foreign code may reach: a struct around a place whose raw address
 //!   is taken, or around a linked place if the program casts links to raw pointers (pointer arithmetic may reach
 //!   the rest of the object), or reachable from the target type of a cast to a raw pointer or from the signature
-//!   of an `extern` function;
+//!   of an `extern` or exported function;
 //! - every field, if the program makes a raw pointer from an integer (it may point anywhere).
 
 use std::collections::{BTreeSet, HashSet};
@@ -86,8 +87,9 @@ pub(super) struct Unanalysed {
 impl Unanalysed {
     pub fn of_program(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Unanalysed {
         let mut this = Unanalysed::default();
-        let externs = rel.tcx.typed.fns.values().filter(|sig| sig.is_extern);
-        for ty in externs.flat_map(|sig| sig.params.iter().map(|p| p.ty).chain([sig.result])) {
+        // (C calls an exported function with values of its own)
+        let foreign = rel.tcx.typed.fns.values().filter(|sig| sig.is_extern || sig.export.is_some());
+        for ty in foreign.flat_map(|sig| sig.params.iter().map(|p| p.ty).chain([sig.result])) {
             this.expose(rel, ty);
         }
         for body in bodies.values() {

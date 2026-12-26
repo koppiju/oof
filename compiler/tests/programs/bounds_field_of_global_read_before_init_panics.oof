@@ -1,0 +1,27 @@
+//@ panic: runtime check B0001 in at failed
+// The literal is converted by a constructor, whose local variable has a destructor that reads the global before it has
+// its value: the field is still 0 then, although every `Limit` that the program builds holds 3.
+struct Probe(u8 id)
+struct Limit(usize n)
+
+usize back(&Limit l) { 5 - l.n }
+
+u8 at(&Limit l) {
+    xs := [1u8, 2, 3]
+    xs[back(l)]
+}
+
+impl Probe {
+    @implicit pub u0 drop(Self self) { discard at(&LAST) }
+}
+
+impl Limit {
+    @implicit pub Self init(u8 id) {
+        _p := Probe(id)
+        Self(3)
+    }
+}
+
+Limit LAST = 7u8
+
+u8 main() { at(&LAST) }

@@ -1,0 +1,20 @@
+//@ panic: integer overflow
+// A destructor runs while the global `LAST` is initialized and reads its field, which is still 0 then: that every
+// `Limit` of the program holds 3 does not make `l.n - 3` safe.
+struct Limit(usize n)
+struct Probe(u8 id)
+
+usize above(&Limit l) { l.n - 3 }
+
+impl Probe {
+    @implicit pub u0 drop(Self self) { discard above(&LAST) }
+}
+
+Limit make() {
+    _p := Probe(1)
+    Limit(3)
+}
+
+Limit LAST = make()
+
+u8 main() { above(&LAST) as u8 }

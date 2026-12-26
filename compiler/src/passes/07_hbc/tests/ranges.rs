@@ -18,6 +18,47 @@ fn proven(src: &str) -> bool {
     run(&format!("{ANY}{src}\nu8 main() {{ 0 }}")).all_unchecked("f")
 }
 
+// ---- fields with values that no store of the program wrote ----
+
+/// The intrinsics build the struct they return: what the program itself stores in its fields says nothing about it.
+#[test]
+fn fields_of_structs_that_intrinsics_build_have_no_range() {
+    let src = |made: &str| {
+        format!(
+            "use cix.arith::{{Overflowing, add_overflow, sub_overflow, mul_overflow}}\n\
+             use cix.atomic::{{Exchange, Ordering, compare_exchange}}\n\
+             usize f(&Overflowing[usize] a, &Exchange[usize] b) {{ a.value * 2 + b.previous * 2 }}\n\
+             u0 g(usize x, &mut usize p) {{\n discard f(&Overflowing[usize](2, true), &Exchange[usize](2, true))\n\
+             {made} }}"
+        )
+    };
+    assert_eq!(checked(&src("")), []);
+    for op in ["add", "sub", "mul"] {
+        assert_eq!(checked(&src(&format!("r := {op}_overflow(x, 1usize)"))), [Mul, Add], "{op}");
+    }
+}
+
+/// A struct built by an intrinsic for another type is another struct.
+#[test]
+fn intrinsics_take_only_the_ranges_of_the_struct_they_build() {
+    let src = "use cix.arith::{Overflowing, add_overflow}\n\
+               usize f(&Overflowing[usize] a) { a.value * 2 }\n\
+               u0 g(u8 x) { discard f(&Overflowing[usize](2, true))\n r := add_overflow(x, 1u8) }";
+    assert_eq!(checked(src), []);
+}
+
+/// The storage of a global is zero until its initializer has stored the value, and a destructor that runs during the
+/// initialization can read it.
+#[test]
+fn ranges_of_the_fields_of_globals_contain_zero() {
+    let src = |global: &str| {
+        format!("struct P(usize n)\n{global}\nusize f(&P p) {{ p.n - 1 }}\nu0 g() {{ q := P(3)\n discard f(&q) }}")
+    };
+    assert_eq!(checked(&src("")), []);
+    assert_eq!(checked(&src("P START = P(3)")), [Sub]);
+    assert_eq!(checked(&src("[P; 2] START = [P(3), P(4)]")), [Sub]);
+}
+
 // ---- proven ----
 
 #[test]

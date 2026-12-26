@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A read outside of an array in safe code is fixed: the compiler believed that a field holds only the values that the
+  program itself stores in it. The operations `add_overflow`, `sub_overflow` and `mul_overflow` of `cix.arith` (also as
+  `x.overflowing_add(y)` and so on) and `compare_exchange` of `cix.atomic` return a struct that they fill themselves. If
+  the program also built such a struct, for example `Overflowing[usize](2, true)`, checks for bounds, overflow, division by
+  zero and shifts could be missing for the values of `add_overflow`. The field of a global variable was also believed to
+  hold only the values stored in it, although a destructor can read it as 0 before the global is initialized.
 - A wrong proof in safe code is fixed: taking the value of an optional leaves `none`, but the compiler still relied on the
   condition of the variable or field (`struct S(?K o: value(&o) > 0)`, then `if some(k) = s.o { .. }`). Checks were removed
   that then failed, such as the test for a division by zero. The condition must hold for `none` now, otherwise it is an error;

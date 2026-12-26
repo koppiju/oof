@@ -59,6 +59,7 @@ mod orders;
 mod reach;
 mod refined;
 mod steps;
+mod unstored;
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -70,6 +71,7 @@ use self::orders::Orders;
 use self::refined::{Intervals, Refined};
 pub(crate) use self::reach::{CallSite, Reach, reach};
 pub(crate) use self::steps::{Direction, Steps};
+use self::unstored::Unstored;
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::elements::{self, ElementResults, Elements};
 use super::known_results::{KnownResult, known_result};
@@ -269,13 +271,15 @@ impl OverflowProver {
 /// in the interval the analysis computes for the stored value, hence in the hull of these intervals over all
 /// bodies. A load of the field yields a value written by an earlier store, because the inventory of stores is
 /// complete for the fields that get an invariant ([`fields`]: stores to the field, constructions of the struct;
-/// everything else copies values that satisfy the invariant already). By induction over the steps of an execution
+/// everything else copies values that satisfy the invariant already), except for the values listed in [`unstored`]:
+/// a struct that an intrinsic builds gets no invariant, and that of a struct in a global contains the 0 its storage
+/// starts with. By induction over the steps of an execution
 /// every load yields a value in the hull.
 ///
 /// Also returns the results of the last analysis of every body. A body is analysed again in a round only if a
 /// summary entry it read changed ([`lookups`]): with the same entries it gives the same results.
 fn summaries_with_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (Summaries, HashMap<DefId, BodyResults>) {
-    let unanalysed = Unanalysed::of_program(rel, bodies);
+    let (unanalysed, unstored) = (Unanalysed::of_program(rel, bodies), Unstored::of_program(rel, bodies));
     let element_results = Rc::new(elements::element_results(rel, bodies));
     let mut summaries = Summaries { element_results: element_results.clone(), ..Summaries::default() };
     let mut results: HashMap<DefId, BodyResults> = HashMap::new();
@@ -292,9 +296,13 @@ fn summaries_with_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (Su
                 record_store(&mut next.fields, *field, *range);
             }
         }
+        for (_, range) in next.fields.iter_mut().filter(|(field, _)| unstored.is_zeroed(field.0)) {
+            *range = range.hull(Interval::point(0));
+        }
         let type_of = |field: Field| declared_int(rel, field).map(Interval::of);
         let says_more = |field: Field, range: &Interval| type_of(field).is_some_and(|all| !all.within(*range));
-        next.fields.retain(|field, range| unanalysed.is_analysed(*field) && says_more(*field, range));
+        let is_complete = |field: Field| unanalysed.is_analysed(field) && !unstored.is_made(field.0);
+        next.fields.retain(|field, range| is_complete(*field) && says_more(*field, range));
         if next == summaries {
             break;
         }

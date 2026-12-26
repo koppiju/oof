@@ -1,0 +1,13 @@
+//@ panic: integer overflow
+// `compare_exchange` returns a struct that no code of the program built: that the program itself stores only 5 in
+// `previous` does not make `r.previous + 190` safe.
+use cix.atomic::{Exchange, Ordering, compare_exchange}
+
+u8 probe(&Exchange[u8] r) { r.previous + 190 }
+
+u8 main() {
+    first := Exchange[u8](5, true)
+    mut v := probe(&first)
+    second := unsafe compare_exchange(&mut v as #mut u8, 1, 2, Ordering::SeqCst, Ordering::SeqCst)
+    probe(&second)
+}

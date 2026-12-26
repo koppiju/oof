@@ -1,0 +1,14 @@
+//@ panic: index 200002 out of range for length 3
+// The program itself builds an `Overflowing` with the value 2, and `add_overflow` one with 200002: the result of `get`
+// is not always 2, and the index needs its bounds check.
+use cix.arith::{Overflowing, add_overflow}
+
+usize get(&Overflowing[usize] r) { r.value }
+
+u8 main() {
+    xs := [1u8, 2, 3]
+    first := Overflowing[usize](2, true)
+    n := xs[get(&first)] as usize
+    second := add_overflow(n, 199999)
+    xs[get(&second)]
+}
