@@ -1,4 +1,5 @@
 //@ panic: L0001
+//@ report: declare it `@noescape`
 // A link is held further up while a C function calls back into the program and the callback destroys its target.
 use std.io
 extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }

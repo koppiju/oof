@@ -185,6 +185,7 @@ The sentences under *Why it can't be proven* are about one of these causes:
 | Cause | Meaning |
 |---|---|
 | unknown callee | a call through a function pointer or of an `extern` function, whose effects are not known |
+| unknown caller | such a call may run the destruction while a function further up still holds a link into the value |
 | stored link | a link is stored in an object, so it does not end with a scope |
 | path join | something holds on some paths to this point, but not on all |
 | loop | something holds in the first iteration, but perhaps not in later ones |

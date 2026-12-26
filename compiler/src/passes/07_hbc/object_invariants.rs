@@ -186,7 +186,7 @@ use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, InstrId, Local, LocalDecl, Operand, Place, Projection, RtKind, Rvalue, StatementKind,
     TerminatorKind,
 };
-use crate::datastructures::instrumentation::{Insertion, Remedy};
+use crate::datastructures::instrumentation::{Insertion, Reason, Remedy};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -505,6 +505,15 @@ struct Dropped {
     write: Option<(DefId, Span)>,
     /// the round of the fixpoint in which it was dropped: the later, the fewer writes break it
     round: usize,
+}
+
+/// What [`Candidates::proven_checks`] decides.
+#[derive(Debug, Default)]
+pub(crate) struct ProvenChecks {
+    /// the destruction checks that never fail
+    pub proven: Vec<InstrId>,
+    /// the checks that would be proven if no call of unknown functions could reach them, with the call
+    pub behind_unknown: Vec<(InstrId, Reason)>,
 }
 
 /// What the report says about a lifetime check that stays because a candidate does not hold ([`Candidates::advice`]).
@@ -1642,7 +1651,7 @@ impl Candidates {
     }
 
     /// The destruction checks proven by the invariants: those of the window check whose group has no heap root
-    /// that a counted link held by a local may point into ([`unbound_roots`]; `bodies` with their uncounted
+    /// that a counted link held by a local may point into ([`callers::Callers::linked`]; `bodies` with their uncounted
     /// holders decided).
     ///
     /// A destroyed variable must have no link into its own storage: none is ever taken, or it is header-free, or
@@ -1653,24 +1662,14 @@ impl Candidates {
         rel: &TypeRel,
         bodies: &FxHashMap<DefId, Body>,
         links: &HashMap<DefId, super::lifetime::LocalLinks>,
-    ) -> Vec<InstrId> {
+    ) -> ProvenChecks {
+        let mut out = ProvenChecks::default();
         if self.destructions.is_empty() {
-            return Vec::new();
+            return out;
         }
         let held_links: BTreeSet<TyId> = self.indexes.buffers.iter().copied().chain(self.indexes.bags.array_types()).collect();
         let calling = callers::Callers::new(rel, bodies, &held_links);
-        let mut unbound: FxHashMap<DefId, TySet> = FxHashMap::default();
-        let mut callers: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-        let mut holds = |id: &InstrId, p: &window::Premises| {
-            let free = p.roots.is_empty() || {
-                let unbound = unbound.entry(id.item).or_insert_with(|| calling.unbound_roots(id.item));
-                !unbound.all && p.roots.iter().all(|r| !unbound.set.contains(r))
-            };
-            // no variable of a calling function holds an object of these structs
-            let unheld = p.owners.is_empty() || {
-                    let held = callers.entry(id.item).or_insert_with(|| calling.held_by_callers(id.item));
-                    p.owners.iter().all(|s| !held.iter().any(|t| may_hold_free(rel, *t, *s)))
-                };
+        for (id, p) in &self.destructions {
             let headerless = bodies.get(&id.item).is_some_and(|b| {
                 let linked = frame_linked(rel, b);
                 let unlinked_here = |l: &Local| {
@@ -1681,17 +1680,32 @@ impl Candidates {
                 };
                 p.locals.iter().all(|l| !linked.contains(l) || b.uncounted_roots.contains(l) || unlinked_here(l))
             });
-            if trace().is_some() && !(free && unheld && headerless) {
-                let why = match (free, unheld) {
-                    (false, _) => "a counted link in a calling function",
-                    (_, false) => "an object in a variable of a calling function",
+            // a counted link into the group, or an object of these structs, in a variable of a calling function
+            let into_group = |held: &TySet| held.all || p.roots.iter().any(|r| held.set.contains(r));
+            let holds_owner = |held: &TySet| p.owners.iter().any(|s| held.set.iter().any(|t| may_hold_free(rel, *t, *s)));
+            let linked = !p.roots.is_empty() && calling.hold(calling.linked(), id.item, &into_group);
+            let owned = !p.owners.is_empty() && calling.hold(calling.values(), id.item, &holds_owner);
+            if headerless && !linked && !owned {
+                out.proven.push(*id);
+                continue;
+            }
+            if trace().is_some() {
+                let why = match (linked, owned) {
+                    (true, _) => "a counted link in a calling function",
+                    (_, true) => "an object in a variable of a calling function",
                     _ => "a destroyed variable may be linked",
                 };
                 eprintln!("destruction check {id} in {}: no stored link, but {why}", rel.tcx.program.def(id.item).name);
             }
-            free && unheld && headerless
-        };
-        self.destructions.iter().filter(|(id, p)| holds(id, p)).map(|(id, _)| *id).collect()
+            if headerless {
+                let link = linked.then(|| calling.behind_unknown(calling.linked(), id.item, &into_group));
+                let owner = owned.then(|| calling.behind_unknown(calling.values(), id.item, &holds_owner));
+                // (what a known call leaves held keeps the check, whatever the unknown calls run)
+                let calls: Option<Vec<callers::UnknownCall>> = [link, owner].into_iter().flatten().collect();
+                out.behind_unknown.extend(calls.into_iter().flatten().next().map(|call| (*id, call.reason(rel))));
+            }
+        }
+        out
     }
 
     /// The ownership checks that close no cycle, of those [`infer`] was asked about (see the module documentation,

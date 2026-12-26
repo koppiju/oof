@@ -800,9 +800,15 @@ impl Hbc<'_, '_> {
         drop(lifetime_checks);
         // destructions into whose group no stored link points, where no local holds a counted link either
         let mut by_facts = by_facts;
-        by_facts.extend(timing::time("invariant checks", || invariants.proven_checks(rel, &mir.bodies, &links)));
+        let by_invariants = timing::time("invariant checks", || invariants.proven_checks(rel, &mir.bodies, &links));
+        by_facts.extend(by_invariants.proven);
         self.prove_by_facts(&by_facts, &[RtKind::LifetimeCheck, RtKind::RelocationCheck]);
         self.explain_relinked(mir, &relinked);
+        for (id, reason) in by_invariants.behind_unknown {
+            if let Some(Verdict::Residual(reasons)) = self.verdicts.get_mut(&id) {
+                reasons.push(reason);
+            }
+        }
         // a destruction that stays checked: name the link that still points into the object, where one is known
         for (id, hint) in invariants.hints() {
             if let Some(Verdict::Residual(reasons)) = self.verdicts.get_mut(&id)

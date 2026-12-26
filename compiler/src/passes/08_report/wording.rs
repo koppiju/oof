@@ -187,6 +187,7 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
         }
         // the reason says it all
         ReasonKind::Destructor
+        | ReasonKind::UnknownCaller
         | ReasonKind::DynamicIndex
         | ReasonKind::MaybeSome
         | ReasonKind::HeldView

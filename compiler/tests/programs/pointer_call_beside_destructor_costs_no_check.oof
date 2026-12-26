@@ -1,0 +1,47 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// None of the functions behind the table runs the destructor that empties the list.
+use std.io
+struct N(i64 v, ?*mut N next)
+struct L(?*mut N head)
+impl L {
+    pub u0 mut.push(i64 v) {
+        old := replace(&mut this.head, none)
+        this.head = some(new N(v, old))
+    }
+}
+@tls mut L l = L(none)
+struct Guard(u8 x)
+impl Guard {
+    @implicit pub u0 drop(Self self) { l.head = none }
+}
+f64 g0(f64 x) { x * 0.0 }
+f64 g1(f64 x) { x * 1.0 }
+f64 g2(f64 x) { x * 2.0 }
+f64 g3(f64 x) { x * 3.0 }
+f64 g4(f64 x) { x * 4.0 }
+f64 g5(f64 x) { x * 5.0 }
+f64 g6(f64 x) { x * 6.0 }
+f64 g7(f64 x) { x * 7.0 }
+f64 g8(f64 x) { x * 8.0 }
+f64 g9(f64 x) { x * 9.0 }
+[fn f64 (f64); 10] GS = [g0, g1, g2, g3, g4, g5, g6, g7, g8, g9]
+f64 root(f64 x) { (GS[(x as usize) % 10])(x) }
+f64 sum() {
+    mut s := 0.0
+    mut c := &l.head
+    while some(n) = c {
+        s += root(n.v as f64)
+        c = &n.next
+    }
+    s
+}
+u0 work() {
+    _g := Guard(0)
+    for i in 0..5 { l.push(i) }
+    io::println(f"{sum()}")
+}
+u8 main() {
+    work()
+    0
+}

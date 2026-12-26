@@ -1,4 +1,5 @@
 //@ panic: L0001
+//@ report: the call through a function pointer in `mid` (unknown_call_keeps_link_of_caller.oof:19:32) may run any function
 // A link is held further up while a function that is not known at the call (one of eleven) destroys its target.
 use std.io
 struct N(i64 v, ?*mut N next)

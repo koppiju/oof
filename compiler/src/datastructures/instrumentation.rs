@@ -376,6 +376,10 @@ impl StaticDecl {
 pub enum ReasonKind {
     /// a call through a function pointer, to an `extern` function, or to a function whose effects are not known
     UnknownCallee,
+    /// no link points into the destroyed value but those that variables of calling functions hold, and the call in between
+    /// is one of [`ReasonKind::UnknownCallee`]: the compiler does not know that it does not lead here. The detail names
+    /// the call
+    UnknownCaller,
     /// a link is loaded from or stored into a heap object (or another place whose lifetime is not bounded by a scope)
     StoredLink,
     /// the fact holds on some control-flow paths but not on others

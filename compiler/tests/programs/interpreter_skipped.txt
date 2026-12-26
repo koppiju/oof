@@ -8,6 +8,8 @@ destroy_deep_trees
 # error: stopped after 50,000,000 steps: the program may not terminate
 float_roundtrip
 # error: stopped after 50,000,000 steps: the program may not terminate
+foreign_call_beside_destructor_costs_no_check
+# panic: cannot run in the interpreter: `cbrt` (it is foreign code; the interpreter offers only these functions of the C library: abs, labs, llabs, malloc, calloc, realloc, free, memset, memcpy, memmove, memcmp, memchr, strlen, strcmp, strncmp, strtol, strtoul, qsort, write, close)
 liboof_fs
 # panic: cannot run in the interpreter: `oofsal_hard_link` (the interpreter's file system has no links between files)
 liboof_net_poll
@@ -28,6 +30,8 @@ liboof_sal
 # panic: cannot run in the interpreter: `oofsal_hard_link` (the interpreter's file system has no links between files)
 liboof_sal_net
 # panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
+library_call_below_held_link
+# panic: cannot run in the interpreter: `atexit` (it is foreign code; the interpreter offers only these functions of the C library: abs, labs, llabs, malloc, calloc, realloc, free, memset, memcpy, memmove, memcmp, memchr, strlen, strcmp, strncmp, strtol, strtoul, qsort, write, close)
 net_and_dirs_close_themselves
 # panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 net_poll_wait_retries_interrupted

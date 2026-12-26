@@ -1,0 +1,37 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A C function that may call back does not run the destructor that empties the list: no function it may call does.
+use std.io
+extern "C" { f64 cbrt(f64 x) }
+struct N(i64 v, ?*mut N next)
+struct L(?*mut N head)
+impl L {
+    pub u0 mut.push(i64 v) {
+        old := replace(&mut this.head, none)
+        this.head = some(new N(v, old))
+    }
+}
+@tls mut L l = L(none)
+struct Guard(u8 x)
+impl Guard {
+    @implicit pub u0 drop(Self self) { l.head = none }
+}
+f64 root(f64 x) { unsafe cbrt(x) }
+f64 sum() {
+    mut s := 0.0
+    mut c := &l.head
+    while some(n) = c {
+        s += root(n.v as f64)
+        c = &n.next
+    }
+    s
+}
+u0 work() {
+    _g := Guard(0)
+    for i in 0..5 { l.push(i) }
+    io::println(f"{sum()}")
+}
+u8 main() {
+    work()
+    0
+}

@@ -1,0 +1,31 @@
+//@ run
+//@ report: How to remove it: end the uses of the link before the call.
+// `exit` runs what `atexit` registered. It is declared in the library, so the report does not ask to declare it `@noescape`.
+use std.io
+use std.process
+struct N(i64 v, ?*mut N next)
+struct L(?*mut N head)
+@tls mut L l = L(none)
+extern "C" { i32 atexit(usize f) }
+struct Z(fn u0 () f)
+u0 bye() { l.head = none }
+u0 stop(i64 k) { if k > 5 { process::exit(1) } }
+u0 top() {
+    if some(n) = &l.head {
+        stop(n.v)
+        x := new N(77, none)
+        io::println(f"{n.v} {x.v}")
+    }
+}
+// (a function of its own: the raw pointer to `z` costs the function that takes it its proofs about linked structures)
+u0 register() {
+    z := Z(bye)
+    p := unsafe *((&z as #Z) as #usize)
+    _x := unsafe atexit(p)
+}
+u8 main() {
+    register()
+    l.head = some(new N(1, none))
+    top()
+    0
+}
