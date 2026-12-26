@@ -346,6 +346,24 @@ fn libraries_are_tested_with_their_integration_tests() {
     assert!(stderr(&poof(&dir, &["check"])).contains("a library names no root file"));
 }
 
+/// The integration tests of a library may use the library's direct dependencies as well (e.g. a server of another
+/// library to test a client against).
+#[test]
+fn library_tests_use_the_dependencies_of_the_library() {
+    let dir = scratch("lib-test-deps");
+    write_files(&dir, &[
+        ("color/poof.toml", "[package]\nname = \"color\"\nkind = \"lib\"\n"),
+        ("color/src/lib.oof", "pub [char] RED = \"red\"\n"),
+        ("greet/poof.toml", &format!("{LIB_MANIFEST}\n[dependencies]\ncolor = {{ path = \"../color\" }}\n")),
+        ("greet/src/lib.oof", "use std.io\nuse dep.color\n\npub u0 hello() { io::println(color::RED) }\n"),
+        ("greet/tests/both.oof", "use std.io\nuse dep.color\nuse dep.greet\n\nu8 main() {\n    greet::hello()\n    io::println(color::RED)\n    0\n}\n"),
+        ("greet/tests/both.stdout", "red\nred\n"),
+    ]);
+    let out = poof(&dir.join("greet"), &["test"]);
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    assert!(stdout(&out).contains("test tests/both.oof ... ok"), "{}", stdout(&out));
+}
+
 /// A library `crc` wrapping zlib's `crc32`, which declares the C library in `[native]` with the poof.toml `manifest`.
 fn crc_library(dir: &Path, manifest: &str) {
     let lib = "extern \"C\" {\n    @noescape u64 crc32(u64 crc, #u8 buf, u32 len)\n}\n\n\

@@ -290,16 +290,22 @@ fn library_tests(cx: &Context, inv: &Invocation) -> i32 {
     i32::from(!failed.is_empty())
 }
 
-/// The dependencies of a library's integration tests: the library itself under its name, and its dependencies as
-/// its own.
+/// The dependencies of a library's integration tests: the library itself under its name, its dependencies as its
+/// own, and its direct dependencies also as the test's (a test may use them, e.g. a server of another library to
+/// test a client against).
 fn library_test_deps(cx: &Context) -> Result<Dependencies, String> {
     let name = &cx.project.manifest.name;
     let mut deps = Dependencies::default();
     deps.add(None, name, cx.project.absolute_dir())?;
     for spec in cx.deps.specs() {
-        // the library's own dependencies become the dependencies of the package `name`
-        let spec = if spec.split_once('=').is_some_and(|(names, _)| names.contains('/')) { spec } else { format!("{name}/{spec}") };
-        deps.add_spec(&spec)?;
+        let direct = !spec.split_once('=').is_some_and(|(names, _)| names.contains('/'));
+        if direct {
+            // a direct dependency of the library: the test's too, and the library's own
+            deps.add_spec(&spec)?;
+            deps.add_spec(&format!("{name}/{spec}"))?;
+        } else {
+            deps.add_spec(&spec)?;
+        }
     }
     Ok(deps)
 }
