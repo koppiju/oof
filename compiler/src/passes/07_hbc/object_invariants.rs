@@ -156,6 +156,15 @@
 //! (`Exec::closes_no_cycle` in [`window`]). Unlinking a node of a list and hanging a node behind the tail are of
 //! these forms. The checks of a function without a window of its own are not judged.
 //!
+//! # Reinterpreted storage
+//!
+//! An invariant speaks about the fields of a type, and the proof finds the writes that may break it by the types that
+//! name them: `TypeRel::inline_in` for a write that reaches a field through a pointer to a type around or inside it.
+//! That is only right while links to an `S` are the only links into storage of an `S`. So in a program that uses
+//! storage as a value of another type ([`super::reinterpretation`]), no invariants are inferred; in every other one,
+//! the declared types tell which storage a link points into. (What raw pointers themselves write is found by
+//! [`scan`].)
+//!
 //! # Report
 //!
 //! A lifetime check that stays names the candidate that would have proven it, with the write after which it did

@@ -470,6 +470,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Fixed (memory safety): a check on an object that unsafe code views as a value of another type (`&mut *p` for
   `p = &mut *a as #mut A as #mut B`) did not find the object's metadata if no check named the type `A`, and passed.
   Such objects keep their metadata now (preview).
+- Fixed (memory safety): a link `&*p` for `p = &*a as #A as #B` did not keep the destruction of the `A` from being
+  proven safe in optimized builds. Links into storage that unsafe code uses as another type count against that storage
+  now (preview). Using an object as a value of another type is still undefined behavior; programs without such uses,
+  and pointers that only come from foreign code (`malloc`), are not affected.
 - The language server checks an open module only with its program (preview): a module opened next to the program
   that contains it, whose file name sorts first, was checked a second time as a program of its own. The diagnostics
   after an edit of a module of a 14,000-line program arrive after about 3.0 s instead of 4.1 s.

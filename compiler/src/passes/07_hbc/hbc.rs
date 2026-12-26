@@ -294,7 +294,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut observers: FxHashMap<InstrId, Vec<InstrId>> = FxHashMap::default();
     let mut subsumed = subsumption::Subsumed::new();
     let tcx = TyCx::new(program, typed);
-    let rel = TypeRel::new(&tcx);
+    let rel = timing::time("type relations", || TypeRel::of_program(&tcx, &mir.bodies));
     timing::note(|| format!("{} functions", mir.bodies.len()));
     timing::time("exchanged functions", || rel.record_exchanged(&mir.bodies));
     timing::time("write summaries", || rel.set_writes(writes::summaries(&rel, &mir.bodies)));
@@ -492,7 +492,7 @@ pub fn ownership_plan(
     repr: OwnershipRepr,
 ) -> OwnershipPlan {
     let tcx = TyCx::new(program, typed);
-    ownership::descent::plan(&TypeRel::new(&tcx), bodies, repr)
+    ownership::descent::plan(&TypeRel::of_program(&tcx, bodies), bodies, repr)
 }
 
 /// Whether a frozen check remains in `mir` (`frozen`): every root is then registered in the metadata table.
@@ -717,11 +717,13 @@ impl Hbc<'_, '_> {
         let mut ownership: HashMap<InstrId, Verdict> = timing::time("ownership", || {
             defs.iter().flat_map(|d| ownership::Ownership::new(rel, &mir.bodies[d], &summaries).run()).collect()
         });
-        if settings.follow {
+        // (an invariant of a type speaks about storage written as that type)
+        let has_invariants = rel.reinterpreted().is_empty();
+        if settings.follow && has_invariants {
             *self.followed = object_invariants::Followed::of(rel, &mut mir.bodies).map(Box::new);
         }
         // on the full instrumentation: every retain and view registration that may kill a fact is still there
-        let invariants = match settings.object_invariants {
+        let invariants = match settings.object_invariants && has_invariants {
             true => timing::time("object invariants", || {
                 // (with the ownership checks that are left, for the window check to judge)
                 let open = ownership.iter().filter(|(_, v)| matches!(v, Verdict::Residual(_))).map(|(id, _)| *id);

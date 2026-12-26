@@ -9,6 +9,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use super::reinterpretation::Reinterpretations;
 use crate::datastructures::ir::mir::{Body, Callee, Local, LocalDecl, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::conditions::Term;
 use crate::datastructures::types::def::DefId;
@@ -149,6 +150,8 @@ pub(crate) struct TypeRel<'a> {
     generic: Vec<bool>,
     /// memo of [`TypeRel::containers`]
     containers: Memo<TyId, TySet>,
+    /// memo of [`TypeRel::reinterpreted_roots`]
+    reinterpreted_roots: Memo<TyId, TySet>,
     /// memo of [`TypeRel::owns_star`]
     owns: Memo<TyId, TySet>,
     /// memo of [`TypeRel::owned_children`]
@@ -183,6 +186,8 @@ pub(crate) struct TypeRel<'a> {
     /// the root types of the targets of link parameters, by their arguments (`access::foreign::param_roots`);
     /// empty before they are computed
     param_roots: RwLock<FxHashMap<(DefId, Local), TySet>>,
+    /// the types that the program uses storage of other types as (none for a relation that knows no bodies)
+    reinterpreted: Reinterpretations,
 }
 
 // The analyses may share the relation between threads: its memo tables and the summaries later passes record are
@@ -193,6 +198,15 @@ const _: fn() = || {
 };
 
 impl<'a> TypeRel<'a> {
+    /// The relations between the types of the program consisting of `bodies`: with the storage that its casts between
+    /// raw pointers reinterpret ([`super::reinterpretation`]).
+    pub fn of_program(tcx: &'a TyCx<'a>, bodies: &FxHashMap<DefId, Body>) -> TypeRel<'a> {
+        let mut rel = TypeRel::new(tcx);
+        rel.reinterpreted = Reinterpretations::of_program(&rel, bodies);
+        rel
+    }
+
+    /// The relations between the types as they are declared. An analysis of a program needs [`Self::of_program`].
     pub fn new(tcx: &'a TyCx<'a>) -> TypeRel<'a> {
         let n = tcx.typed.types.len();
         let mut inline = Vec::with_capacity(n);
@@ -237,6 +251,7 @@ impl<'a> TypeRel<'a> {
             inline,
             generic,
             containers: Default::default(),
+            reinterpreted_roots: Default::default(),
             owns: Default::default(),
             children: Default::default(),
             heap_roots: Default::default(),
@@ -252,7 +267,13 @@ impl<'a> TypeRel<'a> {
             writes: Default::default(),
             shared_writes: Default::default(),
             param_roots: Default::default(),
+            reinterpreted: Default::default(),
         }
+    }
+
+    /// The types that the program uses storage of other types as.
+    pub fn reinterpreted(&self) -> &Reinterpretations {
+        &self.reinterpreted
     }
 
     /// The functions that may be called other than by a direct call the analyses see: after devirtualization
@@ -497,7 +518,7 @@ impl<'a> TypeRel<'a> {
         }
     }
 
-    /// Whether a value of type `u` can be stored inline in a root of type `r`.
+    /// Whether a value of type `u` can be stored inline in a root of type `r`, by the declarations of the types.
     pub fn inline_in(&self, u: TyId, r: TyId) -> bool {
         let u = self.linked_storage(u);
         // (what `contents` collects, without building the set)
@@ -539,7 +560,8 @@ impl<'a> TypeRel<'a> {
         }
         let overlaps = |t: TyId| {
             let (inside, generic) = (&self.inline[t.0 as usize], self.generic[t.0 as usize]);
-            self.inline_in(t, w) || generic || inside.contains(&w) || self.may_be_bytes_of(t, w)
+            let same_storage = self.may_be_bytes_of(t, w) || self.share_reinterpreted(t, w);
+            self.inline_in(t, w) || generic || inside.contains(&w) || same_storage
         };
         let mut read = (first + 1..=len).filter(|k| *k == len || leaves_storage(*k));
         read.any(|k| self.place_ty(locals, &part(k)).is_none_or(overlaps))
@@ -575,7 +597,8 @@ impl<'a> TypeRel<'a> {
     }
 
     /// All root types a link to a value of type `u` may point into (for shared-mutable storage: those of the
-    /// value in it, [`Self::linked_storage`]).
+    /// value in it, [`Self::linked_storage`]): those that hold a `u` ([`Self::inline_in`]), and those that hold a type
+    /// whose storage the program uses as such a root ([`super::reinterpretation`]).
     pub fn containers(&self, u: TyId) -> TySet {
         let u = self.linked_storage(u);
         self.containers.get(u, || {
@@ -583,23 +606,71 @@ impl<'a> TypeRel<'a> {
                 return TySet::all();
             }
             // the roots `r` with `inline_in(u, r)`
-            let inverse = self.inline_inverse.get_or_init(|| InlineInverse::new(self));
-            let mut set = inverse.generic.clone();
-            set.extend(inverse.of.get(&u).into_iter().flatten().copied());
+            let inverse = self.inline_inverse();
+            let holders = inverse.generic.iter().chain(inverse.of.get(&u).into_iter().flatten());
+            let mut out = TySet { all: false, set: holders.copied().collect() };
+            if !self.reinterpreted.is_empty() {
+                out.extend(&self.reinterpreted_roots(u));
+            }
+            out
+        })
+    }
+
+    fn inline_inverse(&self) -> &InlineInverse {
+        self.inline_inverse.get_or_init(|| InlineInverse::new(self))
+    }
+
+    /// The root types a link to a value of type `u` may point into because the program uses their storage as a value of
+    /// another type: those that hold a type used as a root with a `u` in it, and so on. (Without the types with generic
+    /// contents, which no root has.)
+    fn reinterpreted_roots(&self, u: TyId) -> TySet {
+        let u = self.linked_storage(u);
+        self.reinterpreted_roots.get(u, || {
+            let inverse = self.inline_inverse();
+            let holders = |u: TyId| inverse.of.get(&u).into_iter().flatten().copied();
+            let mut set = BTreeSet::new();
+            let mut work: Vec<TyId> = holders(u).collect();
+            while let Some(root) = work.pop() {
+                let storage = self.reinterpreted.origins(root).flat_map(|s| holders(self.linked_storage(s)));
+                work.extend(storage.filter(|r| set.insert(*r)));
+            }
             TySet { all: false, set }
         })
+    }
+
+    /// Whether a link to a value of type `u` may point into a value of type `r`: a `u` lies inline in it, or the program
+    /// uses its storage as such a value ([`super::reinterpretation`]).
+    pub fn may_lie_in(&self, u: TyId, r: TyId) -> bool {
+        self.inline_in(u, r) || (!self.reinterpreted.is_empty() && self.containers(u).intersects(&TySet::one(r)))
+    }
+
+    /// Whether links to a value of type `a` and to one of type `b` may point into the same storage: one of the types
+    /// lies inline in the other, or the program uses the storage of some type as both.
+    pub fn may_share_storage(&self, a: TyId, b: TyId) -> bool {
+        self.inline_in(a, b) || self.inline_in(b, a) || self.share_reinterpreted(a, b)
+    }
+
+    /// Whether links to a value of type `a` and to one of type `b`, neither of which need hold the other, may point into
+    /// the same storage because the program uses storage as a value of another type: one of them points into a root of
+    /// the other as such a value.
+    pub fn share_reinterpreted(&self, a: TyId, b: TyId) -> bool {
+        !self.reinterpreted.is_empty()
+            && (self.reinterpreted_roots(a).intersects(&self.containers(b))
+                || self.reinterpreted_roots(b).intersects(&self.containers(a)))
     }
 
     /// The root types of the *heap* storage (heap objects and element buffers) a link to a value of type `u` may point
     /// into: [`containers`](Self::containers) without the locals that hold a growable-array handle. The root type
     /// `[E]` names both a local holding the handle and the element buffer; the element buffer stores values of the
     /// types inline in `E` only, so a link to the handle (`u = [E]`) points into the buffer's storage only if `E`
-    /// itself contains a `[E]` inline, or if `[E]` is also the type of heap objects (some owner type `*([E])`).
+    /// itself contains a `[E]` inline, or if `[E]` is also the type of heap objects (some owner type `*([E])`). (No
+    /// root is left out in a program that reinterprets storage.)
     pub fn heap_containers(&self, u: TyId) -> TySet {
         let mut s = self.containers(u);
         if let TyKind::Buffer(e) = self.kind(u)
             && !s.all
             && !self.owned_buffers.contains(&u)
+            && self.reinterpreted.is_empty()
             && !self.inline_in(u, *e)
         {
             s.set.remove(&u);

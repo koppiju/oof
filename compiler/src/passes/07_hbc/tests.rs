@@ -38,6 +38,7 @@ mod pure_calls;
 mod ranges;
 mod refutations;
 mod regions;
+mod reinterpretation;
 mod release_order;
 mod sealed;
 mod shared_writes;

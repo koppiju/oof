@@ -250,7 +250,7 @@ fn dangling_target(rel: &TypeRel, order: &Order, g: DefId, before: &BTreeSet<Def
         let ty = statics[h].0;
         let owned = rel.heap_roots_of_value(ty);
         targets.as_ref().is_none_or(|ts| {
-            ts.iter().any(|x| rel.inline_in(*x, ty) || rel.heap_containers(*x).intersects(&owned))
+            ts.iter().any(|x| rel.may_lie_in(*x, ty) || rel.heap_containers(*x).intersects(&owned))
         })
     })
 }

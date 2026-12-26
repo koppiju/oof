@@ -1,0 +1,30 @@
+//@ panic: A0001 in clear failed: access conflicts with a held view
+// A `@noescape` function keeps no pointer, but `memmove` returns its argument, here as a pointer to another type.
+use std.io
+use std.process
+
+struct Node(i64 v)
+struct W(*mut Node o, i64 pad)
+enum EA(Some(W w), Int(i64 k, i64 l))
+enum EB(Some(W w), Int(i64 k, i64 l))
+extern "C" { @noescape #mut EB memmove(#mut EA to, #mut EA from, usize n) }
+
+u0 clear(&mut EB o) { *o = EB::Int(4096, 4096) }
+
+u0 visit(&mut EB a, &mut EB b) {
+    match a {
+        Some(w) => {
+            clear(b)
+            io::println(f"{w.o.v}")
+        }
+        Int(_, _) => {}
+    }
+}
+
+u8 main() {
+    mut g := EA::Some(W(new Node(7), 0))
+    #mut EA a = &mut g as #mut EA
+    #mut EB p = unsafe memmove(a, a, 0)
+    unsafe { visit(&mut *p, &mut *p) }
+    process::exit(0)
+}

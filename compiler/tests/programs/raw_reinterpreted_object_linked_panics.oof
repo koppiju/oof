@@ -1,0 +1,20 @@
+//@ panic: L0001 in fill failed: the object is destroyed or relocated while links to it still exist
+// The object `*g` holds an `A`, and the link stored in the caller's struct is a `&B` into it: the destruction of an
+// `A` has to count the links to a `B`.
+use std.io
+struct A(i64 v, i64 w)
+struct B(i64 v, i64 w)
+struct Keep(?&B l)
+
+u0 fill(&mut Keep k) {
+    g := new A(7, 8)
+    #B p = &*g as #A as #B
+    unsafe { k.l = some(&*p) }
+}
+
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    if some(l) = k.l { io::println(f"{l.v}") }
+    0
+}

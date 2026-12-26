@@ -1,0 +1,26 @@
+//@ panic: L0001 in fill failed: the object is destroyed or relocated while links to it still exist
+// The pointer to the `B` goes through a generic function, an array, a heap object and an integer before a link is made
+// of it: it still points into the elements of an array of numbers.
+use std.io
+struct B(u64 v, u64 w)
+struct Boxed(#B p)
+struct Keep(?&B l)
+
+#U view[T, U](&T x) { x as #T as #U }
+
+#B first([#B] ps) { ps[0] }
+
+u0 fill(&mut Keep k) {
+    [u64] numbers := [1, 7, 8]
+    [#B] ps := [view[u64, B](&numbers[1])]
+    o := new Boxed(first(ps))
+    p := (o.p as usize) as #B
+    unsafe { k.l = some(&*p) }
+}
+
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    if some(l) = k.l { io::println(f"{l.v}") }
+    0
+}

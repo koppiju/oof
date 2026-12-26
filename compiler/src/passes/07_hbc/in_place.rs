@@ -412,7 +412,9 @@ impl Written {
                 || region.contains(&Tgt::Other)
                 || (pin.region.contains(&Tgt::Other) && region.iter().any(outside)));
         let holds = |ty: TyId, e: TyId| {
-            ty == e || rel.inline_in(e, ty) || (self.deep && rel.stored_in_heap(ty).contains(&e))
+            let overwrites = |ty: TyId| rel.inline_in(e, ty) || rel.share_reinterpreted(e, ty);
+            let destroys = |ty: TyId| rel.stored_in_heap(ty).into_iter().any(|x| x == e || overwrites(x));
+            ty == e || overwrites(ty) || (self.deep && destroys(ty))
         };
         let contains = match &self.types {
             None => true,

@@ -228,7 +228,7 @@ impl<'a> Slots<'a> {
     fn memory_overlap(&self, a: &Place, b: &Place) -> bool {
         let (Some((ta, pa)), Some((tb, pb))) = (self.object(a), self.object(b)) else { return true };
         if ta != tb {
-            return self.rel.inline_in(ta, tb) || self.rel.inline_in(tb, ta);
+            return self.rel.may_share_storage(ta, tb);
         }
         !part_at_fields(pa, pb)
     }
@@ -240,7 +240,7 @@ impl<'a> Slots<'a> {
             self.addressed.contains(&local)
                 && self.object(memory).is_none_or(|(t, _)| {
                     let ty = self.body.local(local).ty;
-                    t == ty || self.rel.inline_in(t, ty)
+                    t == ty || self.rel.may_lie_in(t, ty)
                 })
         };
         match (place.has_explicit_deref(), Self::in_memory(slot)) {

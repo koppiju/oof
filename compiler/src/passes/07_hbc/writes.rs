@@ -171,7 +171,7 @@ impl Writes {
             },
         };
         let overlaps = |t: TyId| {
-            let overlap = |w: TyId| w == t || rel.inline_in(t, w) || rel.inline_in(w, t) || rel.may_be_bytes_of(t, w);
+            let overlap = |w: TyId| w == t || rel.may_share_storage(t, w) || rel.may_be_bytes_of(t, w);
             self.values.iter().any(|w| overlap(*w))
         };
         let part = |k: usize| Place { projection: q.projection[..k].to_vec(), ..q.clone() };

@@ -255,6 +255,26 @@ this tracking. Unsafe code must therefore maintain the following invariants:
        if some(l) = h.link { l.value as u8 } else { n.value as u8 }
    }
    ```
+
+   A link created from a pointer that a cast gave another target type (`p as #B` for a pointer to an `A`) breaks this
+   obligation. As a safety net, the compiler follows such pointers through variables, memory, arithmetic, calls and
+   integers and lets the links count against the storage they point into (*preview*). It does **not** follow
+   - an address read from the bytes of a link or pointer (`volatile::read(&mut l as #mut &T as #mut usize)`), even if
+     it becomes a pointer to the same type again,
+   - storage of foreign code (`malloc`, a memory map, an arena of a library) that is written as one type and read as
+     another while links stored in it exist,
+   - links and pointers copied byte by byte to storage of another type (`memcpy`),
+   - an address put together from the results of comparisons of pointers.
+
+   Two more cases are not covered, not even with `--hbc=full`:
+   - a `&B` read from a field that was written as another type (a `&A`, an integer, a raw pointer): it was never
+     counted as a `&B`, and a check through it may find no metadata,
+   - an access through a `&mut B` in a program that holds views on values of type `A` only: whether an access is
+     checked at all is decided by the types that views are held on, so it gets no check.
+
+   An optimized build may then remove the check that would have failed, and the program uses freed memory. Convert a
+   link with `&*l as #T` instead of reading its bytes, and give foreign storage one type for as long as links are in
+   it.
 3. **Accesses.** A write through a raw pointer must not take place while another access to the same object is in
    progress, in particular during a held view (`lock` block) of it, and a read must not take place during a conflicting
    write access. See [Links and views](hbc/links-views.md).

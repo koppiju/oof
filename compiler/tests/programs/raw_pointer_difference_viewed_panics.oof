@@ -1,0 +1,31 @@
+//@ panic: A0001 in clear failed: access conflicts with a held view
+// The difference of two raw pointers is an address: added to a pointer made of a constant, it leads back to the
+// storage of the `EA`, now as an `EB`.
+use std.io
+use std.process
+
+struct Node(i64 v)
+struct W(*mut Node o, i64 pad)
+enum EA(Some(W w), Int(i64 k, i64 l))
+enum EB(Some(W w), Int(i64 k, i64 l))
+
+u0 clear(&mut EB o) { *o = EB::Int(4096, 4096) }
+
+u0 visit(&mut EB a, &mut EB b) {
+    match a {
+        Some(w) => {
+            clear(b)
+            io::println(f"{w.o.v}")
+        }
+        Int(_, _) => {}
+    }
+}
+
+u8 main() {
+    mut g := EA::Some(W(new Node(7), 0))
+    #mut EA zero = 0usize as #mut EA
+    isize distance = &mut g as #mut EA - zero
+    #mut EB p = (zero + distance) as #mut EB
+    unsafe { visit(&mut *p, &mut *p) }
+    process::exit(0)
+}

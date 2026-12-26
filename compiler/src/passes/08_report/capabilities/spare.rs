@@ -183,7 +183,7 @@ impl SpareFlow<'_, '_> {
         // the array lies outside the frame of its place's local: it may lie in the storage of `p`'s local
         let locals = &self.body.locals;
         match (self.rel.place_ty(locals, buffer), self.rel.place_ty(locals, &Place::local(p.local))) {
-            (Some(array), Some(written)) => array == written || self.rel.inline_in(array, written),
+            (Some(array), Some(written)) => array == written || self.rel.may_lie_in(array, written),
             _ => true,
         }
     }

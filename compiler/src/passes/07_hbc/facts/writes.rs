@@ -53,12 +53,13 @@ impl Part {
     }
 
     /// Whether the two parts may share storage, wherever their objects lie: one object may contain the other, or
-    /// they are objects of one type and the paths do not part at a field.
+    /// they are objects of one type and the paths do not part at a field (in a program that reinterprets storage, they
+    /// may also be used as the same storage).
     pub fn overlaps(&self, rel: &TypeRel, other: &Part) -> bool {
         if self.object == other.object {
             return !part_at_fields(&self.path, &other.path);
         }
-        rel.inline_in(self.object, other.object) || rel.inline_in(other.object, self.object)
+        rel.may_share_storage(self.object, other.object)
     }
 
     /// For a part of a *storage root* (the object is a whole local or a whole heap object, so it lies in no other
@@ -67,7 +68,7 @@ impl Part {
         if self.object == written.object {
             return !part_at_fields(&self.path, &written.path);
         }
-        rel.inline_in(written.object, self.object)
+        rel.may_lie_in(written.object, self.object)
     }
 }
 

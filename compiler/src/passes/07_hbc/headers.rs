@@ -88,7 +88,6 @@
 use std::collections::BTreeSet;
 
 use super::lifetime::{buffer_roots, destruction_roots, owned_roots, unlinked_test_roots};
-use super::reinterpretation::Reinterpretations;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
@@ -111,7 +110,7 @@ pub(crate) fn root_headers(
         uses.add_body(body);
     }
     if !uses.is_empty() {
-        uses.ownership.extend(&exposed_roots(rel, Reinterpretations::of_program(rel, bodies).exposed()));
+        uses.ownership.extend(&exposed_roots(rel));
     }
     let candidates = heap_root_types(rel);
     let mut out = RootHeaders::default();
@@ -129,10 +128,10 @@ pub(crate) fn root_headers(
     out
 }
 
-/// The root types of the exposed storage ([`Reinterpretations::exposed`]) and of what it points to, transitively: a link
+/// The root types of the exposed storage (`reinterpretation`) and of what it points to, transitively: a link
 /// stored in it may be used with another type, too.
-fn exposed_roots(rel: &TypeRel, exposed: &BTreeSet<TyId>) -> TySet {
-    let mut work: Vec<TyId> = exposed.iter().copied().collect();
+fn exposed_roots(rel: &TypeRel) -> TySet {
+    let mut work: Vec<TyId> = rel.reinterpreted().exposed().iter().copied().collect();
     let (mut seen, mut out) = (BTreeSet::new(), TySet::default());
     while let Some(t) = work.pop() {
         if !seen.insert(t) {

@@ -1,8 +1,9 @@
-//! Storage that unsafe code may use as a value of another type.
+//! Storage that unsafe code uses as a value of another type.
 //!
 //! The analyses find the storage a link may point into by types: a link to a `B` points into a root that holds a `B`
 //! ([`TypeRel::containers`]). A cast between raw pointers breaks that: behind `p = &a as #A as #B`, the link `&*p` is
-//! a link to a `B` that points into an `A`. This module finds the storage that may be used that way.
+//! a link to a `B` that points into an `A`. This module finds which types are used that way, so that the relations
+//! of [`TypeRel`] name the roots such links really point into.
 //!
 //! # Origins
 //!
@@ -44,8 +45,26 @@
 //! any other case it is only held in variables and in memory as a `#S`, dereferenced as an `S`, compared, or passed to
 //! foreign functions that only use it during the call. The pointers stored in exposed storage may be read with another
 //! type as well; so what an exposed type points to counts as exposed, too (`headers`).
+//!
+//! # Reinterpretations
+//!
+//! Where a pointer to a `T` with the origin `S ≠ T` is used to make a link to its target (or by a check on its
+//! target), a link to a `T` may point into storage of an `S` ([`Reinterpretations::origins`]) — unless it points to a
+//! `T` in the `S` anyway: a pointer to the first element of an array changes nothing.
+//!
+//! What the storage holds is then used with other types, too: a pointer stored in the `S` as `&A` may be read from
+//! the `T` as `&B`, and the other way round for a write. As the layouts are not compared, every pointer in an `S` is
+//! related to every one in a `T`, and so on for their targets.
+//!
+//! # Limits
+//!
+//! The language does not define what a program does that uses an object as one of another type (book: "Undefined
+//! behavior"): the reinterpretations are a safety net for link counts and access checks. They do not follow a pointer
+//! that is taken apart into bytes, or whose bytes are copied to storage of another type (`memcpy`), nor storage in
+//! memory of foreign code that is written as one type and read as another; and the analyses of values (ranges,
+//! lengths, conditions) do not use them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::types::TypeRel;
@@ -54,7 +73,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Local, Operand, Place, RtOp, RtOpKind, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::mir_build::PTy;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
@@ -64,23 +83,36 @@ const ALLOCATORS: [&str; 4] = ["malloc", "calloc", "realloc", "aligned_alloc"];
 /// What a program does with its storage through raw pointers (see the module documentation).
 #[derive(Debug, Default)]
 pub(crate) struct Reinterpretations {
+    /// by the type `t` of a link's target: the types of the storage it may point to other than by holding a `t`
+    origins: BTreeMap<TyId, BTreeSet<TyId>>,
     /// the types of the exposed storage
     exposed: BTreeSet<TyId>,
 }
 
 impl Reinterpretations {
-    /// What the program consisting of `bodies` does.
+    /// The reinterpretations in the program consisting of `bodies`. `rel` has none yet.
     pub fn of_program(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Reinterpretations {
         let mut flow = PointerFlow::new(rel, bodies);
         flow.collect();
-        flow.propagate();
-        flow.exposed()
+        flow.solve();
+        flow.expose();
+        flow.out
     }
 
     /// The types of the storage whose raw pointers do not provably stay pointers to that type (see the module
     /// documentation).
     pub fn exposed(&self) -> &BTreeSet<TyId> {
         &self.exposed
+    }
+
+    /// Whether the program reinterprets no storage.
+    pub fn is_empty(&self) -> bool {
+        self.origins.is_empty()
+    }
+
+    /// The types `s` such that a link to a `t` may point to the storage of an `s`.
+    pub fn origins(&self, t: TyId) -> impl Iterator<Item = TyId> + '_ {
+        self.origins.get(&t).into_iter().flatten().copied()
     }
 }
 
@@ -142,12 +174,19 @@ struct Use {
     ty: TyId,
     /// whether the values behind the target are used, too (a slice made of the pointer)
     sequence: bool,
+    /// whether a link to the target is made, or a check runs on it (otherwise a value is read or written)
+    linked: bool,
 }
 
 impl Use {
     /// A use of the single value at the target.
     fn new(pointer: Node, ty: TyId) -> Use {
-        Use { pointer, ty, sequence: false }
+        Use { pointer, ty, linked: false, sequence: false }
+    }
+
+    /// A link to the target, or a check on it.
+    fn link(pointer: Node, ty: TyId) -> Use {
+        Use { linked: true, ..Use::new(pointer, ty) }
     }
 }
 
@@ -158,6 +197,8 @@ struct Pointers {
     typed: BTreeSet<TyId>,
     /// the targets of the raw pointers
     raw: BTreeSet<TyId>,
+    /// whether an integer that can hold an address is stored
+    address: bool,
 }
 
 /// The flow of the raw pointers of a program.
@@ -172,6 +213,9 @@ struct PointerFlow<'r, 'a> {
     uses: FxHashSet<Use>,
     /// whether foreign code may call a function of the program with raw pointers
     calls_back: bool,
+    /// the pairs of types (storage, use) whose contents have been related
+    related: FxHashSet<(TyId, TyId)>,
+    out: Reinterpretations,
 }
 
 impl<'r, 'a> PointerFlow<'r, 'a> {
@@ -185,6 +229,8 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
             grown: Vec::new(),
             uses: FxHashSet::default(),
             calls_back: false,
+            related: FxHashSet::default(),
+            out: Reinterpretations::default(),
         }
     }
 
@@ -239,6 +285,7 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
                     TyKind::Raw { target, .. } => {
                         out.raw.insert(*target);
                     }
+                    TyKind::Int(IntTy::Usize | IntTy::Isize | IntTy::U64 | IntTy::I64) => out.address = true,
                     _ => {}
                 }
             }
@@ -305,15 +352,16 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
         operand.place().map(|p| self.nodes(def, body, p)).unwrap_or_default()
     }
 
-    /// Records the uses of the raw pointers that `place` dereferences.
-    fn uses_of(&mut self, def: DefId, body: &Body, place: &Place) {
+    /// Records the uses of the raw pointers that `place` dereferences; `linked`: a link to the place is made, or a
+    /// check runs on it.
+    fn uses_of(&mut self, def: DefId, body: &Body, place: &Place, linked: bool) {
         if place.projection.is_empty() {
             return;
         }
         let crossings = self.rel.crossings(&body.locals, place);
-        for (k, _) in crossings {
-            if let Some((pointer, ty)) = self.raw_pointer(def, body, place, k) {
-                self.uses.insert(Use::new(pointer, ty));
+        for (i, (k, _)) in crossings.iter().enumerate() {
+            if let Some((pointer, ty)) = self.raw_pointer(def, body, place, *k) {
+                self.uses.insert(Use { linked: linked && i + 1 == crossings.len(), ..Use::new(pointer, ty) });
             }
         }
     }
@@ -334,21 +382,21 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
     fn statement(&mut self, def: DefId, body: &Body, statement: &StatementKind) {
         match statement {
             StatementKind::Assign(dest, rvalue) => {
-                self.uses_of(def, body, dest);
+                self.uses_of(def, body, dest, false);
                 let inspected = match rvalue {
                     Rvalue::Len(place) | Rvalue::IsSome(place) | Rvalue::Discriminant(place) => Some(place),
                     _ => None,
                 };
                 for place in rvalue.operands().into_iter().filter_map(Operand::place).chain(inspected) {
-                    self.uses_of(def, body, place);
+                    self.uses_of(def, body, place, false);
                 }
                 self.assign(def, body, dest, rvalue);
             }
-            StatementKind::Drop(p) => self.uses_of(def, body, p),
+            StatementKind::Drop(p) => self.uses_of(def, body, p, true),
             StatementKind::DestroyGroup { places, .. } => {
-                places.iter().for_each(|p| self.uses_of(def, body, p));
+                places.iter().for_each(|p| self.uses_of(def, body, p, true));
             }
-            StatementKind::Rt(op) => checked_places(op).into_iter().for_each(|p| self.uses_of(def, body, p)),
+            StatementKind::Rt(op) => checked_places(op).into_iter().for_each(|p| self.uses_of(def, body, p, true)),
             _ => {}
         }
     }
@@ -357,7 +405,7 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
         let to = self.nodes(def, body, dest);
         match rvalue {
             Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
-                self.uses_of(def, body, place);
+                self.uses_of(def, body, place, true);
                 self.exchange_with_memory(def, body, place);
                 if matches!(rvalue, Rvalue::SliceOf { .. }) {
                     self.sequence_of(def, body, place);
@@ -447,7 +495,7 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
         if let Some((pointer, ty)) = self.raw_pointer(def, body, place, last)
             && !matches!(self.rel.kind(ty), TyKind::Array { .. })
         {
-            self.uses.insert(Use { pointer, ty, sequence: true });
+            self.uses.insert(Use { sequence: true, ..Use::link(pointer, ty) });
         }
     }
 
@@ -473,9 +521,9 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
 
     fn call(&mut self, site: (DefId, usize), body: &Body, (callee, args, dest): (&Callee, &[Operand], &Place)) {
         let def = site.0;
-        self.uses_of(def, body, dest);
+        self.uses_of(def, body, dest, false);
         for place in args.iter().filter_map(Operand::place) {
-            self.uses_of(def, body, place);
+            self.uses_of(def, body, place, false);
         }
         let to = self.nodes(def, body, dest);
         let with_body = match callee {
@@ -574,6 +622,9 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
                     self.flows(call, Node::Stored(*target));
                 }
             }
+            if !lent {
+                self.uses.extend(inner.typed.iter().map(|t| Use::link(call, *t)));
+            }
             work.extend(inner.typed.iter().chain(&inner.raw));
         }
         if lent {
@@ -583,14 +634,41 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
             self.flows(Node::Kept, call);
         }
         self.all_flow(&[call], &to);
+        if let Some(ty) = self.rel.place_ty(&body.locals, dest) {
+            let handed_out = self.pointers(ty);
+            self.uses.extend(handed_out.typed.iter().map(|t| Use::link(call, *t)));
+            if handed_out.address && !lent {
+                self.flows(call, Node::Address);
+            }
+        }
     }
 
     // --------------------------------------------------------------------------------------------
     // solving
     // --------------------------------------------------------------------------------------------
 
+    fn solve(&mut self) {
+        loop {
+            self.propagate();
+            // (relating the contents of two types adds edges, origins and uses)
+            let reinterpreted: Vec<(Origin, Use)> = self
+                .uses
+                .iter()
+                .flat_map(|u| self.origins.get(&u.pointer).into_iter().flatten().map(|s| (*s, *u)))
+                .filter(|(s, u)| s.ty != u.ty)
+                .collect();
+            let before = self.uses.len();
+            for (s, u) in reinterpreted {
+                self.reinterpret(s, &u);
+            }
+            if self.grown.is_empty() && self.uses.len() == before {
+                return;
+            }
+        }
+    }
+
     /// Collects the exposed storage from the solved flow.
-    fn exposed(&self) -> Reinterpretations {
+    fn expose(&mut self) {
         let mut exposed = BTreeSet::new();
         for (node, origins) in &self.origins {
             let leaves = |s: Origin| match node {
@@ -604,7 +682,7 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
             let origins = self.origins.get(&u.pointer).into_iter().flatten();
             exposed.extend(origins.filter(|s| !self.used_as_is(**s, u)).map(|s| s.ty));
         }
-        Reinterpretations { exposed }
+        self.out.exposed = exposed;
     }
 
     fn propagate(&mut self) {
@@ -653,6 +731,64 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
         true
     }
 
+    /// A pointer made of `s` is used by `u`: a link to `u.ty` may point to the storage, and what is stored there is
+    /// used with other types, unless the use finds the type it names.
+    fn reinterpret(&mut self, s: Origin, u: &Use) {
+        let as_is = self.used_as_is(s, u);
+        if u.linked {
+            self.linked_as(s.ty, u.ty, as_is);
+        }
+        if !as_is {
+            self.relate_contents(s.ty, u.ty);
+        }
+    }
+
+    /// Links to a `t` may point to storage of an `s`; `as_is`: only to a `t` in it.
+    fn linked_as(&mut self, s: TyId, t: TyId, as_is: bool) {
+        if s != t && !(as_is && self.rel.inline_in(t, s)) {
+            self.out.origins.entry(t).or_default().insert(s);
+        }
+    }
+
+    /// Storage of an `s` is used as a `t`, so the pointers in it are used as the pointers in a `t`.
+    fn relate_contents(&mut self, s: TyId, t: TyId) {
+        if s == t || !self.related.insert((s, t)) {
+            return;
+        }
+        let (stored, used) = (self.pointers(s), self.pointers(t));
+        for a in &stored.typed {
+            for b in used.typed.iter().filter(|b| *b != a) {
+                for (x, y) in [(*a, *b), (*b, *a)] {
+                    self.linked_as(x, y, self.starts_with(x, y));
+                    self.relate_contents(x, y);
+                }
+            }
+            used.raw.iter().for_each(|b| self.originates(Node::Stored(*b), *a));
+            if used.address {
+                self.originates(Node::Address, *a);
+            }
+        }
+        for a in &stored.raw {
+            for b in &used.raw {
+                self.flows(Node::Stored(*a), Node::Stored(*b));
+                self.flows(Node::Stored(*b), Node::Stored(*a));
+            }
+            self.link_made_of(Node::Stored(*a), &used.typed);
+            if used.address {
+                self.flows(Node::Stored(*a), Node::Address);
+            }
+        }
+        if stored.address {
+            used.raw.iter().for_each(|b| self.flows(Node::Address, Node::Stored(*b)));
+            self.link_made_of(Node::Address, &used.typed);
+        }
+    }
+
+    /// The pointers at `node` are used as links to the types `targets`.
+    fn link_made_of(&mut self, node: Node, targets: &BTreeSet<TyId>) {
+        self.uses.extend(targets.iter().map(|t| Use::link(node, *t)));
+    }
+
     /// Whether every `s` starts with a `t`: the first field or element, or the value in shared-mutable storage.
     fn starts_with(&self, mut s: TyId, t: TyId) -> bool {
         while s != t {
@@ -670,7 +806,8 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
     }
 }
 
-/// The places whose storage roots the runtime operation uses.
+/// The places whose storage roots the runtime operation uses, as the types say. (A frozen check finds the root by its
+/// address: every heap root is registered while one remains.)
 fn checked_places(op: &RtOp) -> Vec<&Place> {
     match &op.kind {
         RtOpKind::CheckUnlinked { place }

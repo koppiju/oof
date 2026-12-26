@@ -1,0 +1,35 @@
+//@ panic: A0001 in clear failed: access conflicts with a held view
+// A pointer to a `Pair` is also one to its first field; one step further it points to the second, whose link to an
+// `EB` is read as a link to an `EA`.
+use std.io
+use std.process
+
+struct Node(i64 v)
+struct W(*mut Node o, i64 pad)
+enum EA(Some(W w), Int(i64 k, i64 l))
+enum EB(Some(W w), Int(i64 k, i64 l))
+struct ToA(&mut EA l)
+struct ToB(&mut EB l)
+struct Pair(ToA a, ToB b)
+
+u0 clear(&mut EA o) { *o = EA::Int(4096, 4096) }
+
+u0 visit(&mut EA a, &mut EA b) {
+    match a {
+        Some(w) => {
+            clear(b)
+            io::println(f"{w.o.v}")
+        }
+        Int(_, _) => {}
+    }
+}
+
+u8 main() {
+    mut a := EA::Int(1, 2)
+    mut b := EB::Some(W(new Node(7), 0))
+    mut pair := Pair(ToA(&mut a), ToB(&mut b))
+    #mut ToA first = &mut pair as #mut Pair as #mut ToA
+    #mut ToA second = first + 1
+    unsafe { visit(&mut *(*second).l, &mut *(*second).l) }
+    process::exit(0)
+}
