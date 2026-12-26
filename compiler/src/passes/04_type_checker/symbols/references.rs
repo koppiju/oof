@@ -358,11 +358,12 @@ impl<'a> Walker<'a, '_> {
         })
     }
 
-    /// The local named by the HIR expression created from `node`.
+    /// The local named by the HIR expression created from `node` (not one of the compiler, which holds an argument that
+    /// is evaluated before the call, for example).
     fn local_at(&self, node: NodeId) -> Option<(DefId, hir::LocalId)> {
         let scope = self.body.as_ref()?;
         let local = scope.find(node, |k| match k {
-            hir::ExprKind::Local(l) => Some(*l),
+            hir::ExprKind::Local(l) if scope.body.local(*l).has_source_name() => Some(*l),
             _ => None,
         })?;
         Some((scope.owner, local))

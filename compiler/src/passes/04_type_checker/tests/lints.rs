@@ -128,6 +128,13 @@ fn lost_changes_of_values_moved_out_of_places() {
     clean(&src("if some(mut e) = some(Slot(1)) { e.count += 1\ndiscard e }"));
 }
 
+/// Arguments out of order are held by variables of the compiler, which must not hide the names in them.
+#[test]
+fn named_arguments_use_the_names_in_them() {
+    let pair = "u32 STEP = 100\nstruct Pair(u32 id, u32 size)\nu8 main() { p := ";
+    clean(&format!("{pair}Pair(size: STEP, id: 1)\n(p.id + p.size) as u8 }}"));
+}
+
 #[test]
 fn unused_private_items() {
     let src = "u32 helper(u32 x) { if x > 0 { helper(x - 1) } else { 0 } }\nstruct S(u32 a)\nimpl S { pub u32 .get() { this.a } }\nenum E(A, B)\nu32 G = 3\nu8 main() { 0 }\n";
