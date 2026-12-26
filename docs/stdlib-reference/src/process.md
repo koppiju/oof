@@ -114,10 +114,11 @@ Exited(code: 3)
 ### `Output` {#Output}
 
 ```oof,item
+@impl(Fmt)
 pub struct Output(pub ExitStatus status, pub [u8] stdout, pub [u8] stderr)
 ```
 
-What `output` returns.
+What `output` returns. Printed with `{o}`, it shows the bytes as numbers.
 
 ### `spawn` {#command-spawn}
 

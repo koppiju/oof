@@ -31,6 +31,11 @@ impl Code {
     }
 }
 
+/// The code as plain text (`plain`), so that a generator can put it into the message of an `error`.
+impl Fmt for Code {
+    u0 .fmt(&mut Formatter f) { f.write(this.plain()[..]) }
+}
+
 /// The code of a template `code { .. }`: `parts[0]`, the code of `holes[0]`, `parts[1]`, ... (the compiler writes
 /// the call).
 pub Code splice([[char]] parts, [Code] holes) {

@@ -49,7 +49,8 @@ pub struct Code
 ```
 
 A piece of code. Most code is written as a template, `code { .. }`, whose holes `$(x)` insert other code. Inserting
-code uses it up; insert a copy to use it twice.
+code uses it up; insert a copy to use it twice. In an f-string, `{c}` is the code as text, for the message of an
+[`error`](#error).
 
 ### `Code::empty` {#code-empty}
 

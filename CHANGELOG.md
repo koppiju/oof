@@ -94,6 +94,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   because the compiler took the branch for unreachable.
 - In conditions, a literal that is too large for `f32` or a whole number that a float cannot represent exactly is an error
   now, as it is everywhere else (`a < 1e39`, `a < 16777217`).
+- More types of the standard library can be formatted: `Instant`, `process::Output` and `Code` of `std.meta`.
 - `xs.sort_by(x => key)` sorts by a key, which is computed once per element, and `xs.keep(x => cond)` removes the other
   elements from a growable array.
 - `sum`, `fold` and `reduce` on slices: `items.sum(i => i.price)`, `xs.fold(1, (acc, x) => acc * *x)`. An integer sum

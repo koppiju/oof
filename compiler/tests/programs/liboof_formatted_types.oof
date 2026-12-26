@@ -1,0 +1,12 @@
+//@ run
+// The types of the standard library that a program may want to print have a text form: `process::Output` shows its
+// parts, a piece of code (`std.meta`) its text.
+use std.io
+use std.meta
+use std.process::{ ExitStatus, Output }
+
+u8 main() {
+    io::println(Output(ExitStatus::Exited(0), [111, 107], []))
+    io::println(meta::ident("name"))
+    0
+}

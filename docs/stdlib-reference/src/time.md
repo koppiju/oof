@@ -103,11 +103,12 @@ Stops the current thread for at least this time. Not allowed in functions declar
 ### `Instant` {#Instant}
 
 ```oof,item
-@copy @impl(Eq)
+@copy @impl(Fmt, Eq)
 pub struct Instant
 ```
 
-A point in time, for measuring. Its value means nothing by itself; ask for the time between two instants.
+A point in time, for measuring. Its value means nothing by itself; ask for the time between two instants. Printed with
+`{t}`, it looks like `Instant(ns: 8123456789)`.
 
 ### `Instant::now` {#instant-now}
 

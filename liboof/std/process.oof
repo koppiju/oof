@@ -141,7 +141,8 @@ u0 drain(fs::File f, &mut [u8] out) {
 }
 
 /// What `Command::output` collected: how the program ended and the bytes it wrote to standard output and standard
-/// error.
+/// error. Formats with the bytes as numbers: `Output(status: Exited(0), stdout: [111, 107], stderr: [])`.
+@impl(Fmt)
 pub struct Output(pub ExitStatus status, pub [u8] stdout, pub [u8] stderr)
 
 /// A started program and the parent's ends of its pipes. Linear: it must be consumed with `c->wait()`, so that no

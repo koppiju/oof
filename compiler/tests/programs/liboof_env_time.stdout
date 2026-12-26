@@ -4,6 +4,7 @@ current directory is absolute: true
 both forms agree: true
 1 s, 1500 ms, 1500000 us, 1.5
 2500 0 true
+an instant shows its nanoseconds: true
 slept at least 5 ms: true
 since a later instant: 0
 wall clock after 2020: true

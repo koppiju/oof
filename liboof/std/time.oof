@@ -54,9 +54,10 @@ impl Duration {
 }
 
 /// A point in time of the monotonic clock, for measuring durations: it never goes backwards and does not change when
-/// the system time is set. Its value has no meaning of its own; compare instants or take `elapsed`.
+/// the system time is set. Its value has no meaning of its own; compare instants or take `elapsed`. Formats as
+/// `Instant(ns: 8123456789)`, for looking at a program; for a time that people read, take the wall clock.
 @copy
-@impl(Eq)
+@impl(Fmt, Eq)
 pub struct Instant(i64 ns)
 
 impl Instant {
