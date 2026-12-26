@@ -19,6 +19,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A write outside of an array in safe code is fixed: in a joint assignment such as `a, a[7] = new [1], 9` the index was
   checked against the old array, but the element was written into the new one. Every index is checked right before its
   place is written now, against the array as it is then.
+- A joint assignment that overwrites links in fields or elements (`ls[0], ls[1] = ls[1], ls[0]`) did not release the old
+  links. A lifetime check could then fail in a right program: "the object is destroyed or relocated while links to it
+  still exist".
 - A use after free in safe code is fixed: the compiler leaves out link counts that cancel each other out, and could give
   back the count of one link for another. This happened where a link replaced the one it was stored through
   (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), and where a variable that is a link was changed through a

@@ -136,6 +136,12 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Whether an assignment to a place of type `ty` has to release its old value ([`Self::release`]): the value owns
+    /// something or counts a link.
+    fn releases_old_value(&self, ty: TyId) -> bool {
+        self.tcx.needs_destroy(ty) || self.tcx.holds_owners(ty)
+    }
+
     /// `place = value` / `place op= value` without the obligation of a variable's condition; returns the place
     /// written. Values that need destruction or hold owners are evaluated into a temporary first, then installed
     /// ([`Self::install`]).
@@ -147,7 +153,7 @@ impl Builder<'_, '_> {
             self.write_field_checked(&p, Rvalue::Binary(op, Operand::Copy(p.clone()), v), ty);
             return p;
         }
-        if !self.tcx.needs_destroy(ty) && !self.tcx.holds_owners(ty) {
+        if !self.releases_old_value(ty) {
             let rv = if self.place_writes(place) {
                 Rvalue::Use(self.value_before_place(value, place))
             } else {
@@ -222,9 +228,15 @@ impl Builder<'_, '_> {
             .iter()
             .map(|(place, value)| {
                 let ty = self.ty(*place);
-                let destroying = self.tcx.needs_destroy(ty) || self.tcx.holds_owners(ty);
+                let destroying = self.releases_old_value(ty);
                 let (target, checks) = self.place_with_checks(*place);
-                let written = Written { place: target, value: self.operand(*value) };
+                let value = match self.operand(*value) {
+                    // (moved also if the type is copyable: a link leaves its temporary, so its count moves along, and
+                    // the old link is released like the old value of a single assignment, see `Self::assign_value`)
+                    Operand::Copy(p) if destroying => Operand::Move(p),
+                    value => value,
+                };
+                let written = Written { place: target, value };
                 JointWrite { place: *place, written, checks, ty, destroying }
             })
             .collect();

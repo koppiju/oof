@@ -1,0 +1,29 @@
+//@ run
+// The links that a joint assignment overwrites end there, in variables, elements and fields: no object is taken for linked
+// when it is destroyed (with --hbc=full every destruction is checked).
+use std.io
+
+@copy struct C(i64 a, i64 b)
+@copy struct Named(&C c, i64 n)
+struct S(&C l, i64 n)
+
+u0 links([]mut &C a, usize i, usize j) { if i < a.len && j < a.len { a[i], a[j] = a[j], a[i] } }
+u0 structs([]mut Named a, usize i, usize j) { if i < a.len && j < a.len { a[i], a[j] = a[j], a[i] } }
+
+u8 main() {
+    c1 := C(5, 6)
+    c2 := C(7, 8)
+    mut a := &c1
+    mut b := &c2
+    a, b = b, a
+    mut ls := [&c1, &c2]
+    ls[0], ls[1] = ls[1], ls[0]
+    links(ls[..], 0, 1)
+    links(ls[..], 1, 0)
+    mut ns := [Named(&c1, 1), Named(&c2, 2)]
+    structs(ns[..], 0, 1)
+    mut s := S(&c1, 1)
+    s.l, s.n = &c2, 2
+    io::println(f"{a.a} {b.a} {ls[0].a} {ls[1].a} {ns[0].c.a} {ns[0].n} {s.l.a} {s.n}")
+    0
+}
