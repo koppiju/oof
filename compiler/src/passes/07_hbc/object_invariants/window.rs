@@ -22,7 +22,7 @@ mod places;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::state::{Buf, Kind, Slot, State, Sym, V, When, Within};
+use super::state::{Buf, Kind, Slot, StartPart, State, Sym, V, When, Within};
 use super::through::Through;
 use super::{
     Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, View, field_count, field_ty, is_optional, owner_fields, pointee,
@@ -288,7 +288,7 @@ impl Window<'_> {
                 }
                 return Err(TOO_MANY_PATHS);
             }
-            if !self.feasible(&st) {
+            if !self.feasible_known(&mut st) {
                 continue;
             }
             let bb = &body.blocks[b];

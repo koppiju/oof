@@ -497,6 +497,47 @@ pub(super) struct State {
     pub idents: BTreeMap<Sym, u32>,
     /// the facts about indexes the window starts with; like `assume`, until recorded
     pub assume_ix: Vec<IxFact>,
+    /// the start part of a state that was found feasible, for states that copied it (most statements leave the
+    /// start part as it is: [`StartPart`])
+    pub feasible_start: Option<Rc<StartPart>>,
+}
+
+/// What the feasibility of a state depends on (`Window::feasible`): the objects — their types, whether a variable
+/// held them, their fields at the start of the window —, the arrays of owners that were fields at the start, and
+/// the ownership facts of the start.
+#[derive(Debug)]
+pub(super) struct StartPart {
+    objs: Vec<Rc<Obj>>,
+    bufs: Vec<BufStart>,
+    within_start: Vec<Within>,
+}
+
+/// The start of an array of owners ([`Buf::start_of`], [`Buf::start`]).
+#[derive(Debug)]
+struct BufStart {
+    start_of: Option<(Sym, u32)>,
+    start: Vec<Sym>,
+}
+
+impl StartPart {
+    pub(super) fn of(st: &State) -> StartPart {
+        let bufs = st.bufs.iter().map(|b| BufStart { start_of: b.start_of, start: b.start.clone() }).collect();
+        StartPart { objs: st.objs.clone(), bufs, within_start: st.within_start.clone() }
+    }
+
+    /// Whether `st` has this start part. (An object this part shares with `st` is the same: every write to an
+    /// object copies it while another state shares it, [`State::obj_mut`].)
+    pub(super) fn matches(&self, st: &State) -> bool {
+        let same_obj = |(a, b): (&Rc<Obj>, &Rc<Obj>)| {
+            Rc::ptr_eq(a, b) || a.ty == b.ty && a.rooted == b.rooted && a.init == b.init
+        };
+        let same_buf = |(a, b): (&BufStart, &Buf)| a.start_of == b.start_of && a.start == b.start;
+        self.objs.len() == st.objs.len()
+            && self.objs.iter().zip(&st.objs).all(same_obj)
+            && self.bufs.len() == st.bufs.len()
+            && self.bufs.iter().zip(&st.bufs).all(same_buf)
+            && self.within_start == st.within_start
+    }
 }
 
 impl State {
