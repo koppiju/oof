@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Debugging: F5 without a launch.json asks for the program's arguments (remembered per file), and a stop in
+  the runtime (a panic, a failed runtime check) shows the oof line instead of the runtime's C source; the runtime's
+  frames are greyed out in the call stack. The Breakpoints view no longer offers the C++ and Objective-C
+  exception breakpoints.
 - Debugging (D245): the debug type `oof` runs programs in LLVM's `lldb-dap`. F5 in an `.oof` file builds it
   (`poof build -g` in a poof project, else `oofc build -g`) and debugs it, without a launch.json; breakpoints in
   `.oof` files, stepping, variables shown as oof values (the formatters of `oofc debug-support`), and panics and

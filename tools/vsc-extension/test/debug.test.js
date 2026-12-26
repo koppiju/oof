@@ -6,7 +6,17 @@ const assert = require("node:assert");
 const path = require("node:path");
 const { test } = require("node:test");
 
-const { adapterConfig, buildPlan, findLldbDap, findProject, packageName } = require("../debug");
+const {
+  adapterConfig,
+  buildPlan,
+  deemphasizeRuntimeFrames,
+  findLldbDap,
+  findProject,
+  isRuntimeSource,
+  packageName,
+  splitArgs,
+  withoutForeignExceptionFilters,
+} = require("../debug");
 
 const tools = { oofc: "oofc", poof: "poof" };
 
@@ -55,4 +65,38 @@ test("lldb-dap comes from the setting or the PATH", () => {
 test("the package name is read from the package table only", () => {
   assert.strictEqual(packageName('[dependencies]\nname = "x"\n[package]\nname = "p"\n'), "p");
   assert.strictEqual(packageName("[package]\n"), undefined);
+});
+
+test("the frames of the runtime and the glue are deemphasized, oof and other frames are not", () => {
+  assert.ok(isRuntimeSource("/home/u/.cache/oof/rt/506157ef/oofrt.c"));
+  assert.ok(isRuntimeSource("/p/target/dev/app.c.d/oof_bridge.c"));
+  assert.ok(!isRuntimeSource("/p/main.oof"));
+  assert.ok(!isRuntimeSource("/usr/lib/libc.so.6`__libc_start_main"));
+  assert.ok(!isRuntimeSource(undefined));
+  const body = deemphasizeRuntimeFrames({
+    stackFrames: [
+      { name: "oofrt_panic", source: { path: "/c/oof/rt/k/oofrt.c" } },
+      { name: "main", source: { path: "/p/main.oof" } },
+      { name: "__libc_start_main", source: { name: "libc", sourceReference: 2, presentationHint: "deemphasize" } },
+    ],
+  });
+  assert.deepStrictEqual(
+    body.stackFrames.map((f) => [f.presentationHint, f.source.presentationHint]),
+    [["subtle", "deemphasize"], [undefined, undefined], [undefined, "deemphasize"]],
+  );
+  assert.deepStrictEqual(deemphasizeRuntimeFrames(undefined), undefined);
+});
+
+test("arguments are split like a shell splits them", () => {
+  assert.deepStrictEqual(splitArgs(""), []);
+  assert.deepStrictEqual(splitArgs("  programs/test_1.txt  -v "), ["programs/test_1.txt", "-v"]);
+  assert.deepStrictEqual(splitArgs(`"a b" 'c "d"' e\\ f ""`), ["a b", 'c "d"', "e f", ""]);
+  assert.deepStrictEqual(splitArgs(`x"y z"`), ["xy z"]);
+});
+
+test("the exception filters of C++ and Objective-C are not offered", () => {
+  const body = { supportsConfigurationDoneRequest: true, exceptionBreakpointFilters: [{ filter: "cpp_catch" }] };
+  assert.deepStrictEqual(withoutForeignExceptionFilters(body).exceptionBreakpointFilters, []);
+  assert.strictEqual(body.supportsConfigurationDoneRequest, true);
+  assert.deepStrictEqual(withoutForeignExceptionFilters(undefined), undefined);
 });

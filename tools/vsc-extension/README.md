@@ -31,11 +31,14 @@ Language support for oof (`.oof`) files:
 - **F5** in an `.oof` file without a `launch.json` builds and debugs it: a file in a poof project (a `poof.toml` in
   its directory or above) debugs the project, built with `poof build -g`; any other file is built with
   `oofc build -g <file> -o <file without .oof>`. The build output goes to the output channel "oof debug"; a failed
-  build stops the launch.
+  build stops the launch. It first asks for the program's command line arguments (remembered per file; quotes and
+  backslashes as in a shell); a launch configuration with `args` does not ask.
 - Breakpoints in `.oof` files, stepping, the call stack, watch expressions, and the variables shown as oof values
   (`[char]` as text, `[T]` as its elements, `?T` as `none`/`some(..)`, enums as their variant, links as their
   targets, `Map` as its entries), with the formatters of `oofc debug-support`.
-- A panic or failed runtime check stops the program at the oof line of the failing operation.
+- A panic or failed runtime check stops the program at the oof line of the failing operation: the frames of the
+  runtime and the compiler's C glue stay in the call stack but are greyed out, and VS Code shows the innermost oof
+  frame.
 
 A launch configuration (Run and Debug → "create a launch.json file" → oof, or the snippets "oof: Debug the current
 file" / "oof: Debug a poof project"):

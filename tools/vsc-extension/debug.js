@@ -121,6 +121,141 @@ function findLldbDap(setting, searchPath, isExecutable) {
   return undefined;
 }
 
+/**
+ * Whether a stack frame's source belongs to the C parts the compiler adds to a program: the runtime (in the runtime
+ * cache, `<cache>/oof/rt/<key>/`) and the glue and bridge of the build (`<exe>.c.d/`).
+ * @param {string | undefined} file
+ */
+function isRuntimeSource(file) {
+  if (!file || file.endsWith(".oof")) {
+    return false;
+  }
+  const parts = file.split(/[\\/]/);
+  const rt = parts.lastIndexOf("rt");
+  return (rt > 0 && parts[rt - 1] === "oof") || parts.some((d) => d.endsWith(".c.d"));
+}
+
+/**
+ * Marks the frames of the runtime and the glue in the body of a `stackTrace` response as `subtle` with a
+ * `deemphasize`d source, so that VS Code shows the innermost frame of oof code when the program stops in the runtime
+ * (a panic or a failed runtime check); the C frames stay in the call stack.
+ * @param {{stackFrames?: {presentationHint?: string, source?: {path?: string, presentationHint?: string}}[]}} body
+ */
+function deemphasizeRuntimeFrames(body) {
+  for (const frame of (body && body.stackFrames) || []) {
+    if (frame.source && isRuntimeSource(frame.source.path)) {
+      frame.presentationHint = "subtle";
+      frame.source.presentationHint = "deemphasize";
+    }
+  }
+  return body;
+}
+
+/**
+ * Removes the exception breakpoint filters of other languages (C++ and Objective-C catch/throw) from the
+ * capabilities in the body of an `initialize` response: oof has no exceptions, and its panics and failed runtime
+ * checks always stop the program (the panic breakpoints of `oofc debug-support`).
+ * @param {{exceptionBreakpointFilters?: unknown[]}} body
+ */
+function withoutForeignExceptionFilters(body) {
+  if (body && body.exceptionBreakpointFilters) {
+    body.exceptionBreakpointFilters = [];
+  }
+  return body;
+}
+
+/**
+ * The words of a command line as a shell splits them: separated by blanks, `"..."` and `'...'` quote, a backslash
+ * escapes the next character (outside single quotes).
+ * @param {string} line
+ */
+function splitArgs(line) {
+  const args = [];
+  let word = "";
+  let inWord = false;
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === quote) {
+        quote = "";
+      } else if (c === "\\" && quote === '"' && i + 1 < line.length) {
+        word += line[++i];
+      } else {
+        word += c;
+      }
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      inWord = true;
+    } else if (c === "\\" && i + 1 < line.length) {
+      word += line[++i];
+      inWord = true;
+    } else if (/\s/.test(c)) {
+      if (inWord) {
+        args.push(word);
+      }
+      word = "";
+      inWord = false;
+    } else {
+      word += c;
+      inWord = true;
+    }
+  }
+  if (inWord) {
+    args.push(word);
+  }
+  return args;
+}
+
+/**
+ * A debug adapter that runs `lldb-dap` and passes the messages through, with the runtime frames of every
+ * `stackTrace` response deemphasized (`deemphasizeRuntimeFrames`).
+ */
+class LldbDapProxy {
+  constructor(dap, vscode) {
+    this.emitter = new vscode.EventEmitter();
+    this.onDidSendMessage = this.emitter.event;
+    this.buffer = Buffer.alloc(0);
+    this.child = childProcess.spawn(dap, [], { stdio: ["pipe", "pipe", "inherit"] });
+    this.child.stdout.on("data", (data) => this.receive(data));
+    this.child.on("exit", () => this.emitter.fire({ type: "event", event: "terminated", seq: 0 }));
+  }
+
+  /** Parses the `Content-Length` framed messages of lldb-dap and passes them on. */
+  receive(data) {
+    this.buffer = Buffer.concat([this.buffer, data]);
+    for (;;) {
+      const end = this.buffer.indexOf("\r\n\r\n");
+      if (end < 0) {
+        return;
+      }
+      const length = Number(/Content-Length: *(\d+)/i.exec(this.buffer.subarray(0, end).toString())?.[1]);
+      if (this.buffer.length < end + 4 + length) {
+        return;
+      }
+      const message = JSON.parse(this.buffer.subarray(end + 4, end + 4 + length).toString("utf8"));
+      this.buffer = this.buffer.subarray(end + 4 + length);
+      if (message.type === "response" && message.command === "stackTrace") {
+        deemphasizeRuntimeFrames(message.body);
+      }
+      if (message.type === "response" && message.command === "initialize") {
+        withoutForeignExceptionFilters(message.body);
+      }
+      this.emitter.fire(message);
+    }
+  }
+
+  handleMessage(message) {
+    const body = Buffer.from(JSON.stringify(message), "utf8");
+    this.child.stdin.write(`Content-Length: ${body.length}\r\n\r\n`);
+    this.child.stdin.write(body);
+  }
+
+  dispose() {
+    this.child.kill();
+  }
+}
+
 function isExecutable(file) {
   try {
     fs.accessSync(file, fs.constants.X_OK);
@@ -179,7 +314,21 @@ function register(context, vscode) {
         if (!editor || editor.document.languageId !== "oof") {
           return config;
         }
-        return { type: "oof", request: "launch", name: "Debug the current file", program: editor.document.fileName };
+        const program = editor.document.fileName;
+        const key = `oof.debug.args:${program}`;
+        return vscode.window
+          .showInputBox({
+            title: "oof: arguments of the program",
+            prompt: "The command line arguments of the program (empty for none; set `args` in a launch.json to skip this)",
+            value: context.workspaceState.get(key, ""),
+          })
+          .then((line) => {
+            if (line === undefined) {
+              return undefined; // cancelled: no debugging
+            }
+            context.workspaceState.update(key, line);
+            return { type: "oof", request: "launch", name: "Debug the current file", program, args: splitArgs(line) };
+          });
       }
       return config;
     },
@@ -219,7 +368,7 @@ function register(context, vscode) {
             "`oof.debug.lldbDap` to its path.",
         );
       }
-      return new vscode.DebugAdapterExecutable(dap, []);
+      return new vscode.DebugAdapterInlineImplementation(new LldbDapProxy(dap, vscode));
     },
   };
 
@@ -235,4 +384,17 @@ function register(context, vscode) {
   );
 }
 
-module.exports = { register, findProject, packageName, buildPlan, adapterConfig, findLldbDap, LLDB_DAP_NAMES };
+module.exports = {
+  register,
+  findProject,
+  packageName,
+  buildPlan,
+  adapterConfig,
+  findLldbDap,
+  isRuntimeSource,
+  deemphasizeRuntimeFrames,
+  splitArgs,
+  withoutForeignExceptionFilters,
+  LldbDapProxy,
+  LLDB_DAP_NAMES,
+};
