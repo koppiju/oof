@@ -74,6 +74,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The proofs about linked structures (lists, trees with parent links) had the same fault: after a store through a link that
   is replaced by the store (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), the compiler lost track of the
   object the link still led to if it was created in the same function, and could remove the lifetime check of `n`.
+- A data race in safe code is fixed: a global variable that is neither `@tls` nor `sync` never changes, but the object it
+  owns could be written through it (`*mut Stats stats = new Stats(0)`, then `stats.hits += 1` in two tasks). Everything
+  reached through such a variable is read-only now. Use `*mut sync Stats` and a `lock` block, or `@tls`.
 - Read-only links and slices could be used to write: `for c in s` over a `[]Cursor` copied values that store `&mut` links,
   and writing through the copy was accepted. The same held for the conversion of such an array to a growable one, and for
   a `&mut` link behind another link as an argument of `replace` and `swap`, as a slice (`fill(*a)`, `s[0..1]`) and in

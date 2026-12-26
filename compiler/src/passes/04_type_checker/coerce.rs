@@ -707,7 +707,7 @@ impl<'p> Checker<'p> {
             },
         };
         let d = Diag::error(self.module, span, msg).local_label(span, format!("this has type `{fs}`"));
-        let d = match self.ext_mismatch(d, e, from, to) {
+        let d = match self.ext_mismatch(d, e, from, to).or_else(|d| self.shared_global_mismatch(d, e, to)) {
             Ok(d) => return self.diags.push(d),
             Err(d) => d,
         };

@@ -163,7 +163,7 @@ impl Builder<'_, '_> {
     /// The payload is moved to be taken apart, so a frozen one may store mutable owners. The part at `p` leaves the
     /// frozen value as it is and must not store any, unless it is taken apart itself (`unpacking`).
     fn payload_to_take(&self, p: &Place, ty: TyId, unpacking: bool) -> Option<Place> {
-        let frozen = || self.tcx.freezing_ty(&self.body.locals, p).is_some();
+        let frozen = || self.tcx.freezer(&self.body.locals, p).is_some();
         if p.global.is_some() || (!unpacking && self.tcx.stores_mutable_handles(ty) && frozen()) {
             return None;
         }
@@ -292,7 +292,7 @@ impl Builder<'_, '_> {
             let returned = self.body.locals[p.local.0 as usize].name.is_none();
             return Err(Forbidden::new(msg, WHY_IMMUTABLE, if returned { HINT_RETURNED_LINK } else { HINT_IMMUTABLE }));
         }
-        if let Some(frozen) = self.tcx.freezing_ty(locals, p) {
+        if let Some(frozen) = self.tcx.freezer(locals, p) {
             let by = self.tcx.describe_freezer(frozen);
             if link.is_some() {
                 let msg = format!("{}: it is reached through a value frozen by {by}", what());

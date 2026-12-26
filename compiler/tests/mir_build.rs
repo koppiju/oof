@@ -842,6 +842,43 @@ fn write_access_does_not_leave_a_frozen_value() {
     }
 }
 
+/// The same for a global that is neither `@tls` nor `sync`: all threads use it, so a mutable link stored in it is not
+/// handed out.
+#[test]
+fn write_access_does_not_leave_a_shared_global() {
+    let decls = "struct Leaf([i32; 2] a)\nstruct Web([&mut Leaf; 1] links, [[]mut i32; 1] parts, *mut Leaf owner)\n\
+                 @copy struct Cell(&mut Leaf l)\nstruct Grid([Cell] cells, *mut Leaf owner)\n\
+                 Web make() { owner := new Leaf([0, 0])\n [&mut Leaf; 1] links = [&mut *owner]\n\
+                 [[]mut i32; 1] parts = [owner.a[..]]\n Web(links, parts, owner) }\nWeb web = make()\n\
+                 Grid cells() { owner := new Leaf([0, 0])\n mut cs := new [Cell]\n cs.push(Cell(&mut *owner))\n\
+                 Grid(cs, owner) }\nGrid grid = cells()\nu0 fill([]mut i32 s) { s[0] = 1 }\n";
+    let program = |body: &str| format!("{decls}u8 main() {{ {body}\n 0 }}");
+    let taken = [
+        "for c in grid.cells { c.l.a[0] = 1 }",
+        "x := for c in grid.cells { c }",
+        "x := grid.cells[0]",
+        "for x in &web.links { discard replace(*x, Leaf([1, 1])) }",
+        "for x in &web.links { mut l := Leaf([1, 1])\n swap(*x, &mut l) }",
+        "for x in &web.links { fill(x.a[..]) }",
+        "for x in &web.parts { fill(*x) }",
+        "for x in &web.parts { fill(x[0..1]) }",
+        "for x in &web.parts { for &mut y in *x { *y = 1 } }",
+    ];
+    for body in taken {
+        let errors = rejected(&program(body));
+        assert!(errors.iter().any(|e| e.contains("frozen")), "{body}: {errors:?}");
+    }
+    let reads = [
+        "mut n := 0\n for l in web.links { n += l.a[0] }",
+        "mut n := 0\n for &c in grid.cells { n += c.l.a[0] }",
+        "mut n := 0\n for &p in web.parts { for &y in *p { n += *y } }",
+    ];
+    for body in reads {
+        let errors = rejected(&program(body));
+        assert!(errors.is_empty(), "{body}: {errors:?}");
+    }
+}
+
 /// The errors of the front end and of MIR construction for `src`.
 fn rejected(src: &str) -> Vec<String> {
     let mut diags = Diags::default();

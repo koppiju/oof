@@ -404,6 +404,12 @@ impl Typed {
         self.destructors().find(|(_, d)| d.on_error == Some(f)).map(|(owner, _)| owner)
     }
 
+    /// Whether the global `d` is neither `@tls` nor `sync`: all threads use it without a lock, so nothing may be
+    /// written through it (book: `items/globals.md`).
+    pub fn is_read_only_global(&self, d: DefId) -> bool {
+        !self.tls_statics.contains(&d) && !self.sync_statics.contains(&d)
+    }
+
     /// The structs and enums with a destructor.
     pub fn destructors(&self) -> impl Iterator<Item = (DefId, Destructor)> + '_ {
         let structs = self.structs.iter().filter_map(|(d, s)| Some((*d, s.destructor?)));

@@ -111,6 +111,8 @@ pub(super) struct BodyCx {
     pub string_patterns: Vec<StringPattern>,
     /// the bindings that hold a value a pattern moved out of a place (the span of the matched place, D173)
     pub moved_out_bindings: Vec<(LocalId, Span)>,
+    /// the bindings that hold a mutable link copied out of a shared global, which only reads (`shared_globals.rs`)
+    pub shared_global_links: Vec<(LocalId, DefId)>,
     /// what the `OptBind` nodes of the optional chains being checked stand for (`expr/optionals.rs`)
     pub chain_payloads: FxHashMap<NodeId, ChainPayload>,
     /// the bindings of `catch e { .. }`: their errors have error traces whatever their type (D227)

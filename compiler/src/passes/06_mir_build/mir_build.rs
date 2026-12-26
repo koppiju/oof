@@ -100,7 +100,7 @@ pub(crate) use self::last_use::{effect_of, mentions_of_terminator};
 pub(crate) use self::open_views::{OpenView, step_views};
 pub(crate) use self::single_assignments::SingleAssignments;
 pub(crate) use self::sites::Sites;
-pub(crate) use self::ty_cx::{PTy, TyCx};
+pub(crate) use self::ty_cx::{Freezer, PTy, TyCx};
 pub(crate) use self::viewed_globals::viewed_globals;
 
 /// The MIR of a program.

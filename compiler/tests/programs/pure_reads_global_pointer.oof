@@ -1,19 +1,9 @@
 //@ compile-fail: this `@pure` function reads the global `P`, which holds `*mut B`
-// the global itself never changes, but the object it points to does: `rd(k)` could differ between two calls
+// a `@pure` function may read a global only if its value holds no memory of its own
 struct B(u32 v)
 *mut B P = new B(1)
 
 @pure
 u32 rd(u32 k) { P.v + k }
 
-u32 div(u32 a, u32 b: b > 0) { a / b }
-u0 clear() { P.v = 0 }
-
-u32 g(u32 k) {
-    if rd(k) > 0 {
-        clear()
-        div(100, rd(k))
-    } else { 0 }
-}
-
-u8 main() { g(0) as u8 }
+u8 main() { rd(0) as u8 }

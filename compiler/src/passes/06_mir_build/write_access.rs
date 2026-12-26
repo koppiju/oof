@@ -1,15 +1,16 @@
 //! Write access must not leave a frozen value (book: `types/indirection.md`, "Frozen values").
 //!
-//! Everything reached through a read-only owner, an immutable link or an immutable slice is read-only, also through the
-//! mutable links stored there. A copy of such a link, or a new mutable link to what it leads to, would be a way around
-//! that. The type checker judges the places a program writes to; what a program copies or links to is judged here, on
-//! the lowered body: every statement and every call is looked at, no matter which construct it was made for (a copying
-//! loop, a conversion to a slice, the arguments of `replace`), so no lowering can leave the rule out.
+//! Everything reached through a read-only owner, an immutable link, an immutable slice or a global variable that is
+//! neither `@tls` nor `sync` is read-only, also through the mutable links stored there. A copy of such a link, or a new
+//! mutable link to what it leads to, would be a way around that. The type checker judges the places a program writes to;
+//! what a program copies or links to is judged here, on the lowered body: every statement and every call is looked at, no
+//! matter which construct it was made for (a copying loop, a conversion to a slice, the arguments of `replace`), so no
+//! lowering can leave the rule out.
 //!
 //! Values of a move type leave a place by a move, which `lower::moves` judges (`Builder::move_kind`).
 
 use super::ty_cx::{PTy, Temporaries};
-use super::TyCx;
+use super::{Freezer, TyCx};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Operand, Origin, Place, Projection, Rvalue, StatementKind, TerminatorKind,
@@ -119,7 +120,7 @@ impl Taken<'_, '_> {
         if p.projection.is_empty() && p.global.is_none() {
             return; // the value of a variable: nothing freezes it
         }
-        let Some(freezer) = self.tcx.freezing_ty(&self.body.locals, p) else { return };
+        let Some(freezer) = self.tcx.freezer(&self.body.locals, p) else { return };
         let Some(ty) = self.tcx.place_ty_id(&self.body.locals, p) else { return };
         // what a frozen link leads to may be handed on as `&U`, and nothing is gained by a value without handles
         if !self.tcx.stores_mutable_handles(ty) || received.is_some_and(|r| !self.gives_write_access(r)) {
@@ -131,7 +132,7 @@ impl Taken<'_, '_> {
             self.tcx.temp_place_ref(&self.temps, p),
             self.tcx.describe_freezer(freezer)
         );
-        self.report(origin, msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE);
+        self.report(origin, freezer, msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE);
     }
 
     /// Whether a value of the type `ty` that is made from a mutable link or slice still allows writes: as a link, or as
@@ -157,7 +158,7 @@ impl Taken<'_, '_> {
     fn locked(&mut self, place: &Place, origin: Origin) {
         let mut at = Some(place);
         while let Some((p, outer)) = at.and_then(|p| Some((p, self.outer_binding(p)?))) {
-            if let Some(freezer) = self.tcx.freezing_ty_behind(&self.body.locals, p, 1) {
+            if let Some(freezer) = self.tcx.freezer_behind(&self.body.locals, p, 1) {
                 return self.frozen_link(place, freezer, origin);
             }
             at = Some(outer);
@@ -166,24 +167,33 @@ impl Taken<'_, '_> {
 
     /// Judges a new mutable link (or slice) to `place`.
     fn linked(&mut self, place: &Place, origin: Origin) {
-        if let Some(freezer) = self.tcx.freezing_ty(&self.body.locals, place) {
+        if let Some(freezer) = self.tcx.freezer(&self.body.locals, place) {
             self.frozen_link(place, freezer, origin);
         }
     }
 
     /// Reports a mutable link to `place`, which `freezer` freezes.
-    fn frozen_link(&mut self, place: &Place, freezer: TyId, origin: Origin) {
+    fn frozen_link(&mut self, place: &Place, freezer: Freezer, origin: Origin) {
         let msg = format!(
             "cannot link mutably to {}: it is frozen by {}",
             self.tcx.temp_place_ref(&self.temps, place),
             self.tcx.describe_freezer(freezer)
         );
-        self.report(origin, msg, WHY_LINKED, HINT_LINKED);
+        self.report(origin, freezer, msg, WHY_LINKED, HINT_LINKED);
     }
 
-    fn report(&mut self, origin: Origin, msg: String, why: &str, hint: &str) {
+    fn report(&mut self, origin: Origin, freezer: Freezer, msg: String, why: &str, hint: &str) {
         let module = self.tcx.def_module(self.body.owner);
-        self.diags.push(Diag::error(module, origin.span, msg).note(why).hint(hint));
+        let d = Diag::error(module, origin.span, msg);
+        let d = match freezer {
+            Freezer::Handle(_) => d,
+            Freezer::Global(g) => {
+                let def = self.tcx.program.def(g);
+                let label = format!("`{}` is shared by all threads, so everything reached through it is read-only", def.name);
+                d.label(def.module, def.span, label)
+            }
+        };
+        self.diags.push(d.note(why).hint(hint));
     }
 
     /// The type of the part `path` of a value of the type `ty`.

@@ -42,7 +42,38 @@ global_decl = [ "mut" | "sync" ] type identifier ( "=" | ":=" ) expression termi
    [constant expression](#constant-expressions). Otherwise it is computed when the program starts
    ([Run-time initializers](#run-time-initializers)).
 3. A global variable without `mut` or `sync` never changes. It can be read and linked to everywhere, and such a link is
-   valid for the whole run of the program.
+   valid for the whole run of the program. This includes everything that is reached through it, whatever its type says:
+   all threads use the variable without a lock, so an object it owns is read-only as well. Only a `sync` object can
+   be changed, in a `lock` block, and a `@tls` variable, which belongs to one thread:
+
+   ```oof,error
+   struct Stats(u32 hits)
+
+   *mut Stats stats = new Stats(0)
+
+   u8 main() {
+       stats.hits += 1                           // error: reached through the global variable `stats`
+       0
+   }
+   ```
+
+   ```oof
+   use std.io
+
+   struct Stats(u32 hits)
+
+   *mut sync Stats stats = new Stats(0)
+
+   u8 main() {
+       lock *stats as mut s { s.hits += 1 }      // fine
+       lock *stats as s { io::println(f"{s.hits}") }
+       0
+   }
+   ```
+
+   ```text
+   1
+   ```
 4. A plain `mut` is an error, because two threads could change the variable at the same time. A global variable that
    changes is either `@tls`, so that every thread has its own, or `sync`, so that it is only accessible in `lock` blocks
    ([Shared variables](../concurrency.md#shared-variables)):

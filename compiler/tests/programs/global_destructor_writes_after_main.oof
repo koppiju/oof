@@ -1,0 +1,21 @@
+//@ run
+// The destructor of a global may change the value it is given: every task has been joined when it runs.
+use std.io
+use std.thread
+struct Item(i64 v)
+struct Stats(i64 reads, *mut Item item)
+impl Stats {
+    @implicit pub u0 drop(Self self) {
+        self.item.v += 1
+        io::println(f"{self.reads} {self.item.v}")
+    }
+}
+*mut Stats stats = new Stats(0, new Item(5))
+i64 read() { stats.item.v }
+u8 main() {
+    pool := thread::pool(2)
+    a := pool.spawn read()
+    b := thread::spawn read()
+    io::println(f"{a->join() + b->join()}")
+    0
+}

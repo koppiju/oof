@@ -82,7 +82,7 @@ impl<'p> Checker<'p> {
             ExprKind::Static(d) => {
                 let name = self.program.def(d).name.clone();
                 let label = self.def_label(d, format!("`{name}` is declared here without `mut`"));
-                (vec![label], format!("declare the global variable `mut`: `mut .. {name} = ..`"))
+                (vec![label], self.change_global_hint(d))
             }
             ExprKind::Deref(inner) => {
                 let ity = self.ety(inner);
@@ -111,6 +111,9 @@ impl<'p> Checker<'p> {
     /// link.
     fn link_source(&mut self, link: ExprId) -> (Vec<Label>, String) {
         if let Some((field, at)) = self.frozen_link_field(link) {
+            if let Some(d) = self.frozen_global(at) {
+                return self.shared_global_source(d);
+            }
             let name = self.program.def(field).name.clone();
             let ts = self.ty_str(self.ety(at));
             let decl = self.def_label(field, format!("the field `{name}` is declared here with a mutable link type"));
@@ -118,6 +121,9 @@ impl<'p> Checker<'p> {
             let hint = "reach the value through a `*mut T` owner and mutable links (everything reached from a frozen \
                         value is read-only, also through its `&mut` fields)";
             return (vec![decl, frozen], hint.into());
+        }
+        if let Some(d) = self.binds_link_of_shared_global(link) {
+            return self.shared_global_source(d);
         }
         let ty = self.ety(link);
         let mutable = is_mutable_link(&self.kind_of(ty));
@@ -129,6 +135,9 @@ impl<'p> Checker<'p> {
 
     /// The source of the frozenness of a place reached through the read-only owner, link or slice `at`.
     pub(super) fn frozen_source(&mut self, at: ExprId) -> (Vec<Label>, String) {
+        if let Some(d) = self.frozen_global(at) {
+            return self.shared_global_source(d);
+        }
         let ty = self.ety(at);
         match self.kind_of(ty) {
             TyKind::Owner { .. } => {
@@ -214,7 +223,7 @@ impl<'p> Checker<'p> {
                     ),
                     TyKind::Raw { mutable: true, .. } => PlaceMut::Mutable,
                     TyKind::Link { mutable: false, .. } => match self.frozen_link_field(inner) {
-                        Some((field, _)) => self.frozen_link_mut_reason(field),
+                        Some((field, at)) => self.frozen_link_mut_reason(field, at),
                         None => {
                             let t = self.ty_str(ity);
                             PlaceMut::Immutable(format!("it is reached through the immutable link `{}`", t))
@@ -233,7 +242,7 @@ impl<'p> Checker<'p> {
                 match self.kind_of(bty) {
                     TyKind::Slice { mutable: true, .. } => Some(self.frozen_link_mut(base)),
                     TyKind::Slice { mutable: false, .. } => Some(match self.frozen_link_field(base) {
-                        Some((field, _)) => self.frozen_link_mut_reason(field),
+                        Some((field, at)) => self.frozen_link_mut_reason(field, at),
                         None => {
                             let t = self.ty_str(bty);
                             PlaceMut::Immutable(format!("it is reached through the immutable slice `{}`", t))
@@ -252,6 +261,9 @@ impl<'p> Checker<'p> {
     pub(super) fn owner_target_mut(&mut self, e: ExprId) -> PlaceMut {
         let ty = self.ety(e);
         if let Some(at) = self.frozen(e) {
+            if let Some(d) = self.frozen_global(at) {
+                return PlaceMut::Immutable(self.shared_global_reason(d));
+            }
             let ts = self.ty_str(self.ety(at));
             let through = match self.kind_of(self.ety(at)) {
                 TyKind::Owner { .. } => "the read-only owner",
@@ -273,6 +285,7 @@ impl<'p> Checker<'p> {
     /// frozen place (deep freeze).
     fn frozen_link_mut(&mut self, link: ExprId) -> PlaceMut {
         match self.frozen(link) {
+            Some(at) if let Some(d) = self.frozen_global(at) => PlaceMut::Immutable(self.shared_global_reason(d)),
             Some(_) => {
                 let what = self.ty_str(self.ety(link));
                 let why = format!("it is reached through the link `{what}`, which is read from a frozen value");
@@ -282,8 +295,12 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Why the target of a link read from the mutable link field `field` of a frozen value is immutable.
-    fn frozen_link_mut_reason(&mut self, field: DefId) -> PlaceMut {
+    /// Why the target of a link read from the mutable link field `field` of a frozen value is immutable;
+    /// `at` freezes the value.
+    fn frozen_link_mut_reason(&mut self, field: DefId, at: ExprId) -> PlaceMut {
+        if let Some(d) = self.frozen_global(at) {
+            return PlaceMut::Immutable(self.shared_global_reason(d));
+        }
         let name = self.program.def(field).name.clone();
         let why = format!("it is reached through the link field `{name}`, which only reads in a frozen value");
         PlaceMut::Immutable(why)
@@ -318,8 +335,9 @@ impl<'p> Checker<'p> {
     /// immutable slice `[]T` or an immutable raw pointer `#T`. Freezing is deep: the owners and the mutable links
     /// (and slices) stored in a frozen place give read-only access to their targets even if they have the type
     /// `*mut U` or `&mut U`. Only shared-mutable storage (written in `lock` blocks) and mutable raw pointers
-    /// (`unsafe`) are not frozen by the place holding them. Returns the read-only owner or link expression closest
-    /// to `e`.
+    /// (`unsafe`) are not frozen by the place holding them. A global that is neither `@tls` nor `sync` freezes what is
+    /// reached through it, too ([`Self::frozen_global`]). Returns the read-only owner or link expression, or the
+    /// global, closest to `e`.
     pub(super) fn frozen(&mut self, e: ExprId) -> Option<ExprId> {
         match self.ex(e).kind.clone() {
             ExprKind::Deref(inner) => {
@@ -341,6 +359,7 @@ impl<'p> Checker<'p> {
                     _ => self.frozen(base),
                 }
             }
+            ExprKind::Static(_) => self.frozen_global(e).map(|_| e),
             _ => None,
         }
     }
@@ -348,10 +367,12 @@ impl<'p> Checker<'p> {
     /// Whether the place `e` is frozen by a read-only owner `*T` (not only by an immutable link): parts moved out of
     /// it stay frozen.
     pub(super) fn frozen_by_owner(&mut self, e: ExprId) -> bool {
-        self.frozen(e).is_some_and(|at| {
-            let t = self.ety(at);
-            matches!(self.kind_of(t), TyKind::Owner { .. })
-        })
+        self.frozen(e).is_some_and(|at| self.is_read_only_owner(at))
+    }
+
+    /// Whether what freezes a place is the read-only owner `at` (nothing can be moved out of the others).
+    fn is_read_only_owner(&mut self, at: ExprId) -> bool {
+        self.frozen_global(at).is_none() && matches!(self.kind_of(self.ety(at)), TyKind::Owner { .. })
     }
 
     /// The type of a part of type `ty` (a field, element or payload) of the place `e`: if `e` is frozen, the
@@ -360,7 +381,7 @@ impl<'p> Checker<'p> {
     pub(super) fn part_ty(&mut self, e: ExprId, ty: TyId) -> TyId {
         match self.frozen(e) {
             Some(at) => {
-                let by_owner = matches!(self.kind_of(self.ety(at)), TyKind::Owner { .. });
+                let by_owner = self.is_read_only_owner(at);
                 self.freeze_ty(ty, by_owner)
             }
             None => ty,

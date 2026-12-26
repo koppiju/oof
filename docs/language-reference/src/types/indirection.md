@@ -90,7 +90,8 @@ u8 main() {
 }
 ```
 
-What is reached through a link `&T` or a slice `[]T` is read-only in the same way. So a `&mut` link that is stored in
+What is reached through a link `&T`, a slice `[]T` or a [global variable](../items/globals.md#rules) that is neither
+`@tls` nor `sync` is read-only in the same way. So a `&mut` link that is stored in
 such a value can only be used for reading:
 
 ```oof,error

@@ -29,6 +29,8 @@ pub(super) struct PatCtx {
     pub frozen: bool,
     /// the scrutinee is frozen by a read-only owner: owners bound by value are frozen too (`*mut U` binds as `*U`)
     pub frozen_owners: bool,
+    /// the shared global that freezes the scrutinee, if one does
+    pub frozen_global: Option<DefId>,
     /// the pattern matches a part of the payload of an enum variant or an optional
     pub in_payload: bool,
     /// the pattern matches an element of a tuple (D153)
@@ -81,6 +83,7 @@ impl<'p> Checker<'p> {
                 immovable: None,
                 frozen,
                 frozen_owners: false,
+                frozen_global: None,
                 in_payload: false,
                 in_tuple: false,
                 place: None,
@@ -96,9 +99,20 @@ impl<'p> Checker<'p> {
             Some(PlaceMut::Immutable(why)) if through_link && optional => Some(why),
             _ => None,
         };
-        let (frozen, frozen_owners) = (self.frozen(s).is_some(), self.frozen_by_owner(s));
+        let (frozen_by, frozen_owners) = (self.frozen(s), self.frozen_by_owner(s));
+        let (frozen, frozen_global) = (frozen_by.is_some(), frozen_by.and_then(|at| self.frozen_global(at)));
         let binds_links = through_link && !optional;
-        let cx = PatCtx { binds_links, mutable, immovable, frozen, frozen_owners, in_payload: false, in_tuple: false, place };
+        let cx = PatCtx {
+            binds_links,
+            mutable,
+            immovable,
+            frozen,
+            frozen_owners,
+            frozen_global,
+            in_payload: false,
+            in_tuple: false,
+            place,
+        };
         (s, cx, t)
     }
 
@@ -264,6 +278,11 @@ impl<'p> Checker<'p> {
             && !self.is_copy(lty)
         {
             self.b.moved_out_bindings.push((l, place));
+        }
+        if let (BindingMode::Value, Some(global)) = (mode, cx.frozen_global)
+            && lty != ty
+        {
+            self.b.shared_global_links.push((l, global));
         }
         if let BindingMode::Link { in_place: true, .. } = mode {
             // the binding denotes the matched part itself

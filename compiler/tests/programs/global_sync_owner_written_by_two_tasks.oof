@@ -1,0 +1,24 @@
+//@ run
+// The object of a shared global is written under its lock; its content is read by both tasks and its destructor runs
+// after `main`.
+use std.io
+use std.thread
+
+struct Stats(i64 hits)
+struct Names([[]char] list)
+
+impl Names { @implicit pub u0 drop(Self self) { io::println(f"{self.list.len} names destroyed") } }
+
+*mut sync Stats stats = new Stats(0)
+*mut Names names = new Names(["a", "bc"])
+
+u0 work() { for n in &names.list { lock *stats as mut s { s.hits += n.len as i64 } } }
+
+u8 main() {
+    a := thread::spawn work()
+    b := thread::spawn work()
+    a->join()
+    b->join()
+    lock *stats as s { io::println(f"{s.hits}") }
+    0
+}
