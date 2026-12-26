@@ -9,7 +9,7 @@
 use super::methods::MemberCall;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Handler, LocalKind};
+use crate::datastructures::ir::hir::{self, ErrorText, ExprId, ExprKind, Handler, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -371,7 +371,7 @@ impl<'p> Checker<'p> {
     pub(super) fn check_abort(&mut self, e: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let operator = Span::new(span.hi.saturating_sub(2), span.hi);
         let Some(fc) = self.check_fallible_call(e, "`!!`", Some(operator)) else { return self.error_expr(span, origin) };
-        let handler = self.abort_text(fc.error_ty, span, origin).unwrap_or(Handler::Abort);
+        let handler = self.abort_text(fc.error_ty, span, origin).map_or(Handler::Abort, Handler::AbortWithText);
         self.handled(fc, handler, span, origin)
     }
 
@@ -456,9 +456,9 @@ impl<'p> Checker<'p> {
         level.first().map(|(_, t)| *t)
     }
 
-    /// The handler of `call!!` for an error held as a value whose type implements `Fmt` (D228): the panic prints the
-    /// error's text, `error.to_str()` of a hidden binding. `None` for other errors (named by their id or type).
-    fn abort_text(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
+    /// The text a panic (`call!!`, `oof e!!`) prints for an error held as a value whose type implements `Fmt` (D228):
+    /// `error.to_str()` of a hidden binding. `None` for other errors (named by their id or type).
+    fn abort_text(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<ErrorText> {
         let fmt = self.lang.fmt?;
         if self.is_set_like(error_ty) || !self.implements(error_ty, fmt) {
             return None;
@@ -482,7 +482,7 @@ impl<'p> Checker<'p> {
         };
         let text = self.check_expr(&ast::Expr { id: origin, kind: call, span }, Expect::None);
         self.b.pop_scope();
-        Some(Handler::AbortWithText { binding, text })
+        Some(ErrorText { binding, text })
     }
 
     /// A handled call whose value on success is the call's value.
@@ -524,7 +524,13 @@ impl<'p> Checker<'p> {
         if !abort {
             self.leave_all_loops(span);
         }
-        let kind = if abort { ExprKind::PanicWithError(error) } else { ExprKind::Throw(error) };
+        let kind = match abort {
+            true => {
+                let error_ty = self.ety(error);
+                ExprKind::PanicWithError { error, text: self.abort_text(error_ty, span, origin) }
+            }
+            false => ExprKind::Throw(error),
+        };
         self.add_expr(kind, never, span, origin)
     }
 
@@ -606,7 +612,14 @@ impl<'p> Checker<'p> {
             let because = self.error_clause_label();
             return Some(self.check_coerce_because(e, own, because));
         }
-        let v = self.check_expr(e, Expect::None);
+        // a panic with a message, `oof "message"!!`, holds it as text, which it prints
+        let v = match &unparen(e).kind {
+            ast::ExprKind::Lit(ast::Lit::Str(_)) if abort => {
+                let text = self.types.intern(TyKind::Slice { mutable: false, elem: self.common.char });
+                self.check_coerce(e, text)
+            }
+            _ => self.check_expr(e, Expect::None),
+        };
         let ty = self.ety_default(v);
         match self.kind_of(ty) {
             _ if self.is_set_like(ty) => {

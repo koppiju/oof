@@ -387,8 +387,9 @@ pub enum ExprKind {
     CallValue,
     /// `oof::E` / `oof e`: the current function fails with the error `error` (a value of the error type)
     Throw(ExprId),
-    /// `oof::E!!` / `oof e!!`: a panic naming the error `error`
-    PanicWithError(ExprId),
+    /// `oof::E!!` / `oof e!!`: a panic naming the error `error`, and printing its text if it is a value whose type
+    /// implements `Fmt` (`oof "message"!!`)
+    PanicWithError { error: ExprId, text: Option<ErrorText> },
     /// `oof::NAME!!` with a name that is no variant of the function's error type (D144): a panic printing the name
     PanicNamed(String),
     Error,
@@ -447,7 +448,11 @@ impl ExprKind {
             | ExprKind::Lambda { body: x, .. }
             | ExprKind::Spawn { executor: Some(Executor { handle: x, .. }), .. }
             | ExprKind::Throw(x)
-            | ExprKind::PanicWithError(x) => e(x),
+            | ExprKind::PanicWithError { error: x, text: None } => e(x),
+            ExprKind::PanicWithError { error, text: Some(t) } => {
+                e(error);
+                e(&mut t.text)
+            }
             ExprKind::List(xs)
             | ExprKind::Tuple(xs)
             | ExprKind::Call { args: xs, .. }
@@ -518,7 +523,7 @@ impl ExprKind {
                 e(ok);
                 match handler {
                     Handler::Catch { block, .. } => e(block),
-                    Handler::AbortWithText { text: x, .. }
+                    Handler::AbortWithText(ErrorText { text: x, .. })
                     | Handler::ForwardConverted { error: x, .. }
                     | Handler::ReturnFromError { value: x, .. } => e(x),
                     Handler::Forward | Handler::Abort => {}
@@ -544,9 +549,10 @@ impl ExprKind {
             ExprKind::Lock { targets, .. } => targets.iter().map(|t| t.binding).collect(),
             ExprKind::Lambda { params, .. } => params.clone(),
             ExprKind::Handle { handler: Handler::Catch { binding: Some(b), .. }, .. } => vec![*b],
+            ExprKind::PanicWithError { text: Some(t), .. } => vec![t.binding],
             ExprKind::Handle {
                 handler:
-                    Handler::AbortWithText { binding, .. }
+                    Handler::AbortWithText(ErrorText { binding, .. })
                     | Handler::ForwardConverted { binding, .. }
                     | Handler::ReturnFromError { binding, .. },
                 ..
@@ -597,6 +603,14 @@ impl PatKind {
 }
 
 /// What happens when a handled call fails (`docs/language-reference/src/errors.md`).
+/// The text a panic prints for an error held as a value whose type implements `Fmt` (D228): the error is moved into
+/// `binding`, and `text` formats it (`binding.to_str()`, of type `[char]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ErrorText {
+    pub binding: LocalId,
+    pub text: ExprId,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handler {
     /// `call catch [e] { .. }`: the error is bound to `binding` (of the callee's error type), and `block`
@@ -606,9 +620,9 @@ pub enum Handler {
     Forward,
     /// `call!!`: a panic naming the error and the callee
     Abort,
-    /// `call!!` failing with an error held as a value whose type implements `Fmt` (D228): the error is moved into
-    /// `binding`, and the panic prints `text` (its formatted value, of type `[char]`) with its type and the callee
-    AbortWithText { binding: LocalId, text: ExprId },
+    /// `call!!` failing with an error held as a value whose type implements `Fmt` (D228): the panic prints the
+    /// error's text with its type and the callee
+    AbortWithText(ErrorText),
     /// `call!` whose error converts to the function's error type by an `@implicit` constructor (D228): the error is
     /// moved into `binding`, and the function fails with `error` (the conversion of `binding`)
     ForwardConverted { binding: LocalId, error: ExprId },

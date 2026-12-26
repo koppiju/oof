@@ -204,6 +204,10 @@ impl<'p> Checker<'p> {
             None => match self.type_path_trait_fn(path) {
                 Ok(Some((member, self_ty))) => self.call_trait_fn(member, Some(self_ty), args, ex, span, origin),
                 Ok(None) if self.reports_unknown_module(path, callee.span) => self.reject_call(args, span, origin),
+                Ok(None) if path_str(path) == "panic" => {
+                    self.report_panic_call(callee.span, args, span);
+                    self.reject_call(args, span, origin)
+                }
                 Ok(None) => {
                     self.report_unknown_function(path, callee.span);
                     self.reject_call(args, span, origin)
@@ -239,6 +243,24 @@ impl<'p> Checker<'p> {
             _ => self.call_ctor(target, known, args, Expect::None, span, origin),
         };
         self.as_ext_value(ext, v)
+    }
+
+    /// Reports a call of `panic` (the callee written at `callee`, the call at `call`), which oof does not have: a
+    /// program aborts with a message by throwing it with `!!`, `oof "msg"!!`.
+    fn report_panic_call(&mut self, callee: Span, args: &[ast::Arg], call: Span) {
+        let d = self
+            .err(callee, "cannot find function `panic`: oof aborts with `!!`")
+            .note("`oof e!!` aborts the program with the error `e` (a message, or a variant `oof::V!!`) instead of \
+                   throwing it to the caller; `f()!!` aborts when the call `f()` fails")
+            .hint("abort with a message: `oof \"message\"!!`");
+        let d = match args {
+            [arg] if arg.name.is_none() => {
+                let msg = self.source_text(arg.value.span);
+                d.fix(Fix::replace(format!("write `oof {msg}!!`"), call, format!("oof {msg}!!")))
+            }
+            _ => d,
+        };
+        self.emit(d);
     }
 
     /// Reports that the callee `path` (written at `span`) names no function, with the hint that fits it.

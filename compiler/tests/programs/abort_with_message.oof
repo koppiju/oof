@@ -1,0 +1,8 @@
+//@ panic: error of type `[]char`: no input
+// `oof "message"!!` aborts the program and prints the message (also for an error held as text).
+use std.io
+
+u8 main() {
+    io::println("start")
+    oof "no input"!!
+}

@@ -212,13 +212,24 @@ fn panicking_with_errors() {
     let t = ok(&with_sets(
         "u8 main() {\n if false { oof::MathErr::OVERFLOW!! }\n e := IoErr::DENIED\n if false { oof e!! }\n 0\n}",
     ));
-    let panics = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::PanicWithError(_))).count();
+    let panics = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::PanicWithError { .. })).count();
     assert_eq!(panics, 2);
     // an unqualified id is looked up in the function's own set
     ok(&with_sets("u32 f() !IoErr { oof::DENIED!! }\nu8 main() { 0 }"));
     // D144: another unqualified name panics with that name (see `panics_may_name_undeclared_variants`)
     ok(&with_sets("u8 main() { oof::OVERFLOW!!\n 0 }"));
     ok(&with_sets("u32 f() !IoErr { oof::OVERFLOW!! }\nu8 main() { 0 }"));
+}
+
+/// oof has no `panic` function: the error shows `oof "message"!!`, whose message is printed as text.
+#[test]
+fn panic_calls_hint_aborting_with_a_message() {
+    let src = "u8 main() {\n panic(\"bad\")\n 0\n}";
+    err(src, "hint: abort with a message: `oof \"message\"!!`");
+    assert_eq!(fixed(src, "cannot find function `panic`"), "u8 main() {\n oof \"bad\"!!\n 0\n}");
+    let t = ok("u8 main() {\n oof \"bad\"!!\n}");
+    let texts = main_body(&t).exprs.iter().filter(|e| matches!(e.kind, ExprKind::PanicWithError { text: Some(_), .. }));
+    assert_eq!(texts.count(), 1);
 }
 
 // ------------------------------------------------------------------------------------------------
