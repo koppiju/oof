@@ -224,6 +224,7 @@ impl<'r> Exec<'_, 'r> {
     pub(super) fn bag_store(&mut self, k: usize, pos: u32, v: V) -> Res<()> {
         let V::Ptr(o) = v else {
             self.st.bags[k].tainted = true;
+            self.st.escape(v);
             return Ok(());
         };
         match self.bag_slot(k, pos) {
@@ -241,6 +242,7 @@ impl<'r> Exec<'_, 'r> {
         let k = self.bag_in(place)?;
         if kind == Intrinsic::Push {
             let v = self.operand(&args[1])?;
+            self.w.lose_cells_of_elements(&mut self.st, place);
             match (k, v) {
                 (Some(k), V::Ptr(o)) => {
                     let len = self.st.bags[k].len;
@@ -249,8 +251,12 @@ impl<'r> Exec<'_, 'r> {
                     bag.stored.push((len, Some(o)));
                     bag.len = next;
                 }
-                (Some(k), _) => self.st.bags[k].tainted = true,
-                (None, v) => self.escape(v),
+                (k, v) => {
+                    if let Some(k) = k {
+                        self.st.bags[k].tainted = true;
+                    }
+                    self.st.escape(v);
+                }
             }
             return self.store(destination, V::Unknown);
         }

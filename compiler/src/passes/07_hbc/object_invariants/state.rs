@@ -828,6 +828,17 @@ pub(super) struct State {
     pub owner_stored: bool,
 }
 
+/// A write to storage that a cell ([`Rare::cells`]) may stand for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum CellWrite {
+    /// to storage of this type (`None`: of any type) that the state does not follow: it may also be an element of an
+    /// array that the state follows as the value of a cell
+    Unfollowed(Option<TyId>),
+    /// to storage of this type that is an element of an array the state follows, or a part of a value it follows as a
+    /// whole: no other array is written
+    Inside(TyId),
+}
+
 /// The parts of a [`State`] that few statements write. They are shared as one part, so that copying a state, which
 /// happens before every statement, copies one pointer for all of them; a write copies the group (pointers only) and
 /// then the part written.
@@ -851,6 +862,10 @@ pub(super) struct Rare {
     /// caller, an element, a payload). Cell `k` is modelled as a variable behind the locals of the body
     /// ([`State::cell`]); an owner it held at the start of the window was owned by no object through a field.
     pub cells: Shared<Vec<TyId>>,
+    /// The writes of the window that may have written a cell the state cannot tell. A cell named only afterwards that
+    /// one of them may have written does not hold what it held at the start of the window either
+    /// ([`Window::lose_cells`](super::window::Window::lose_cells)).
+    pub cells_lost: Shared<BTreeSet<CellWrite>>,
     /// the locals a link to which may exist that the state does not see: nothing is known about their values. At the
     /// start of a window these are the `exposed` locals and those a live holder links to (`linker`); a link that
     /// is created in the window adds its local.
@@ -1002,13 +1017,6 @@ impl State {
         State::cell(locals, self.rare.cells.len() - 1)
     }
 
-    /// A write the state does not follow may have written any cell: nothing is known about them any more.
-    pub(super) fn lose_cells(&mut self, locals: usize) {
-        for k in 0..self.rare.cells.len() {
-            self.lose(State::cell(locals, k));
-        }
-    }
-
     pub(super) fn add(&mut self, ty: TyId, kind: Kind) -> Sym {
         let obj = Obj {
             ty,
@@ -1043,29 +1051,55 @@ impl State {
         }
     }
 
-    /// A link to the slot is stored where the state does not follow it: from now on the slot may be written
-    /// without the state seeing it, so nothing is known about its value. What it holds may be read from there: an
-    /// object it points to, and the objects the links stored into an index it holds point to, escape.
-    pub(super) fn lose(&mut self, slot: Slot) {
-        match self.get(slot) {
-            Some(V::Ptr(o) | V::Agg(o)) => self.obj_mut(o).escaped = true,
-            Some(V::Ix(x)) => self.untrack_ix(x),
-            _ => {}
-        }
-        self.set(slot, V::Unknown);
-        self.rare.lost.insert(slot);
+    /// The slot may be written without the state seeing it from now on (a link to it is stored where the state does not
+    /// follow it, or it may be storage that was written under another name): nothing is known about its value. What it
+    /// held may be read from there: it escapes ([`State::escape`], whose result this has too).
+    pub(super) fn lose(&mut self, slot: Slot) -> bool {
         if let Slot::Local(l) = slot {
             self.rare.exposed.insert(l);
         }
+        if self.rare.lost.contains(&slot) {
+            return false;
+        }
+        let held = self.get(slot);
+        self.set(slot, V::Unknown);
+        self.rare.lost.insert(slot);
+        if let Some(v) = held {
+            self.escape(v);
+        }
+        true
+    }
+
+    /// The value goes where the state does not follow it, and may be read from there: what it points to, and what it
+    /// holds, may be found under names the state does not know ([`State::may_be`]). Whether that was news.
+    pub(super) fn escape(&mut self, v: V) -> bool {
+        match v {
+            V::Ptr(o) | V::Agg(o) => self.escape_all(vec![o]),
+            V::At(slot) => self.lose(slot),
+            V::Buf(k) | V::Elem(k) => self.escape_all(self.bufs[k].now.clone()),
+            V::Bag(k) => self.escape_all(self.bags[k].stored.iter().filter_map(|(_, e)| *e).collect()),
+            V::Ix(x) | V::Bucket(x, _) => self.untrack_ix(x),
+            // (what a value the state does not know may hold escaped when the state let go of it)
+            V::Unknown | V::Some | V::None | V::Bool(_) | V::Num(_) | V::SomeNum(_) => false,
+        }
+    }
+
+    fn escape_all(&mut self, objects: Vec<Sym>) -> bool {
+        let mut news = false;
+        for o in objects {
+            if !self.objs[o].escaped {
+                self.obj_mut(o).escaped = true;
+                news = true;
+            }
+        }
+        news
     }
 
     /// The links stored into index `x` in this window leave the storage the state follows (the index value is moved
     /// or reached where it is not followed): the objects they point to may be reached from there, as escaped objects
-    /// are ([`State::may_be`]).
-    pub(super) fn untrack_ix(&mut self, x: usize) {
-        for o in self.ixs[x].added.iter().map(|a| a.obj).collect::<Vec<_>>() {
-            self.obj_mut(o).escaped = true;
-        }
+    /// are ([`State::may_be`]). Whether that was news.
+    pub(super) fn untrack_ix(&mut self, x: usize) -> bool {
+        self.escape_all(self.ixs[x].added.iter().map(|a| a.obj).collect())
     }
 
     /// The value in the slot, if anything is known about it.
@@ -1096,14 +1130,8 @@ impl State {
     /// Writes the slot.
     pub(super) fn set(&mut self, slot: Slot, v: V) {
         let lost = self.rare.lost.contains(&slot);
-        // (a link that is stored in lost storage is no longer followed; an object it points to may be reached from
-        // there, as an escaped object is: [`State::may_be`])
-        match v {
-            V::At(Slot::Local(l)) if lost => {
-                self.rare.exposed.insert(l);
-            }
-            V::Ptr(o) | V::Agg(o) if lost => self.obj_mut(o).escaped = true,
-            _ => {}
+        if lost {
+            self.escape(v);
         }
         let v = if lost { V::Unknown } else { v };
         if self.rare.left.contains_key(&slot) {
@@ -1231,9 +1259,10 @@ impl State {
     ///
     /// A new object that did not escape is not among them: the state knows every place that points to it. That holds
     /// as long as storing a link to it into storage the state does not follow place by place marks it as escaped
-    /// (lost storage, [`State::set`]; an index value that leaves the state, [`State::untrack_ix`]),
-    /// or that storage names what was stored into it (the elements of an array of owners, [`Buf::now`]; the links
-    /// stored into an index, [`Ix::added`], which `Exec::read_elem` adds to these).
+    /// ([`State::escape`]), and so does reading a place the state follows under a name it does not
+    /// ([`Window::lose_held`](super::window::Window::lose_held)); or that storage names what was stored into it: the elements of an array of owners
+    /// ([`Buf::now`]) and of a bag ([`Bag::stored`]), which other names may reach as well (a link to an element), so that
+    /// they are among the objects; and the links stored into an index ([`Ix::added`]), which `Exec::read_elem` adds.
     ///
     /// A pointer of unknown origin denotes *storage*. So the storage that a value was moved out of
     /// ([`State::vacate`]) is among the objects although it holds no value: a link to it lives on while the value
@@ -1241,12 +1270,18 @@ impl State {
     /// know that nothing points there (a store may lie in a later window than the move that emptied its
     /// destination).
     pub(super) fn may_be(&self, ty: TyId, from_start: bool) -> Vec<Sym> {
-        let fits = |o: &Obj| match o.kind {
+        let fits = |s: Sym| match self.objs[s].kind {
             Kind::Old | Kind::Any => true,
-            Kind::New => !from_start && o.escaped,
+            Kind::New => !from_start && (self.objs[s].escaped || self.is_element(s)),
         };
         let storage = |o: &Obj| o.vacant || !o.dead;
-        (0..self.objs.len()).filter(|&s| self.objs[s].ty == ty && storage(&self.objs[s]) && fits(&self.objs[s])).collect()
+        (0..self.objs.len()).filter(|&s| self.objs[s].ty == ty && storage(&self.objs[s]) && fits(s)).collect()
+    }
+
+    /// Whether the object is known to be an element of an array of owners, or the target of one of a bag.
+    fn is_element(&self, o: Sym) -> bool {
+        let in_bag = |b: &Shared<Bag>| b.stored.iter().any(|(_, e)| *e == Some(o));
+        self.bufs.iter().any(|b| b.now.contains(&o)) || self.bags.iter().any(in_bag)
     }
 }
 
@@ -1740,7 +1775,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ix, IxAdd, Kind, Nums, Slot, State, V, When};
+    use super::{Buf, Ix, IxAdd, Kind, Nums, Slot, State, V, When};
     use crate::datastructures::ir::mir::Local;
     use crate::datastructures::types::ty::TyId;
 
@@ -1754,6 +1789,25 @@ mod tests {
         st.set(Slot::Local(Local(1)), V::Ptr(o));
         st.set(Slot::Field(linking, 0), V::Ptr(o));
         (st, [o, target, linking])
+    }
+
+    #[test]
+    fn a_new_object_is_found_once_an_array_holds_it_and_after_the_array_is_lost() {
+        let mut st = State::default();
+        let element = st.add(TyId(1), Kind::New);
+        let array = st.add_buf(Buf::new(TyId(1), None, true));
+        let (holder, link) = (Slot::Local(Local(1)), Slot::Local(Local(2)));
+        st.set(holder, V::Buf(array));
+        st.set(link, V::At(holder));
+        assert!(st.may_be(TyId(1), false).is_empty());
+        st.bufs[array].now.push(element);
+        // (not as the value of storage that was not written since the start of the window)
+        assert!(st.may_be(TyId(1), true).is_empty());
+        assert_eq!(st.may_be(TyId(1), false), vec![element]);
+        // who finds the link may write the array, and take the element out unseen
+        st.lose(link);
+        assert_eq!(st.get(holder), Some(V::Unknown));
+        assert!(st.objs[element].escaped);
     }
 
     #[test]

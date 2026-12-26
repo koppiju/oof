@@ -1,0 +1,23 @@
+//@ panic: runtime check L
+// The object comes from a field of another object and goes into the global by `swap` in the callee.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct B(*mut N n)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+@tls
+mut *mut N G = mk(1)
+u0 exch(&mut *mut N a, &mut *mut N b) { swap(a, b) }
+u0 f() {
+    b := new B(mk(9))
+    zl := &mut *b.n
+    exch(&mut G, &mut b.n)
+    w := &*G.kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f()
+    0
+}

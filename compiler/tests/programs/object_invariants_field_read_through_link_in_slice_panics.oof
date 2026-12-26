@@ -1,0 +1,21 @@
+//@ panic: runtime check L
+// As object_invariants_field_read_through_link_in_array_panics, with a slice.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct X(*mut N n)
+u0 f(&mut X x, []&mut *mut N ls) {
+    z := new N(9, some(new M(90, none)))
+    zl := &mut *z
+    x.n = z
+    w := &*ls[0].kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    x := new X(new N(1, none))
+    a := [&mut x.n]
+    f(&mut *x, a[..])
+    0
+}

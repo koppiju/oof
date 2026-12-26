@@ -1,0 +1,19 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// The other way round than object_invariants_written_through_link_global_panics.oof: `set` stores the node 2 into `GA` by its
+// name, and `main` reads it through a link taken before.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+u0 set(&mut N t) { GA = replace(&mut t.next, none) }
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    q := &mut GA
+    set(&mut *t)
+    w := &*(*q)?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+    0
+}

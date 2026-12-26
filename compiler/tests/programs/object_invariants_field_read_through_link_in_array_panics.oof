@@ -1,0 +1,21 @@
+//@ panic: runtime check L
+// A new object is stored in a field and read through a link to that field that lies in an array, where the check
+// does not follow it.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct X(*mut N n)
+u0 f(&mut X x, [&mut *mut N; 1] ls) {
+    z := new N(9, some(new M(90, none)))
+    zl := &mut *z
+    x.n = z
+    w := &*ls[0].kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    x := new X(new N(1, none))
+    f(&mut *x, [&mut x.n])
+    0
+}

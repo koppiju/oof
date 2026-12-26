@@ -1,0 +1,21 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// The element `q` links to is overwritten together with the whole array.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+u0 f(&mut N o) {
+    mut [?*mut N; 2] xs = [none, none]
+    q := &mut xs[0]
+    z := new N(5, some(new M(50, none)))
+    zl := &mut *z
+    xs = [some(z), none]
+    w := &*(*q)?!.kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v} {o.v}")
+}
+u8 main() {
+    o := new N(1, none)
+    f(&mut *o)
+    0
+}

@@ -1,0 +1,20 @@
+//@ panic: runtime check L
+// A new object is stored in a field and read through a link of unknown origin to that field. Another struct has a
+// field of a type that contains the field's, so the check does not follow the link: it may lead to the object.
+use std.io
+struct M(i64 v)
+struct N(i64 v, ?*mut M kid)
+struct X(*mut N n)
+struct Y(?*mut N n)
+u0 f(&mut X x, &mut *mut N l) {
+    x.n = new N(9, none)
+    w := &**l
+    x.n = new N(5, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    x := new X(new N(1, none))
+    _y := new Y(none)
+    f(&mut *x, &mut x.n)
+    0
+}

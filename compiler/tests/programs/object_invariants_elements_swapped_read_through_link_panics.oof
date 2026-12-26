@@ -1,0 +1,19 @@
+//@ panic: runtime check L0003 in f
+// The swap puts another node behind `q`, which links to one of the elements.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+u0 f(&mut [*mut N] ys, &mut *mut N q) {
+    y := &mut *ys[1]
+    *q = new N(5, some(new M(50, none)))
+    swap(&mut ys[0], &mut ys[1])
+    w := &*q.kid?!
+    y.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    mut ys := new [new N(1, some(new M(10, none))), new N(2, some(new M(20, none)))]
+    f(&mut ys, &mut ys[0])
+    0
+}

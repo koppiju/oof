@@ -1,0 +1,18 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// `exch` stores the node 2 into `GA` through a link, and `main` reads `GA` by its name: `w` links to the node 3, which
+// `g.next = none` destroys. A link of unknown origin and a global's name may stand for the same storage.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+u0 exch(&mut ?*mut N a, &mut ?*mut N b) { swap(a, b) }
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    exch(&mut GA, &mut t.next)
+    w := &*GA?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+    0
+}

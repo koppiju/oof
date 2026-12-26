@@ -1,0 +1,24 @@
+//@ panic: runtime check L
+// As callee_stores_into_global_panics, with an element of a global array.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+@tls
+mut [*mut N] G = []
+u0 set(&mut *mut N a, *mut N x) { *a = x }
+u0 f() {
+    z := mk(9)
+    zl := &mut *z
+    set(&mut G[1], z)
+    w := &*G[1].kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    G.push(mk(1))
+    G.push(mk(2))
+    f()
+    0
+}

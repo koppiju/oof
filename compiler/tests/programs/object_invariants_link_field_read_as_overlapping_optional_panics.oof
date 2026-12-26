@@ -1,0 +1,17 @@
+//@ panic: runtime check L
+// As object_invariants_field_read_as_overlapping_optional_panics, with a field that holds a link.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+struct A(i64 v, &mut N n)
+struct B(i64 v, ?&mut N n)
+u0 f(&mut A a, &mut &mut N l) {
+    z := new N(9, some(new M(90, none)))
+    a.n = &mut *z
+    w := &*l.kid?!
+    z.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() { q := mk(1); _b := new B(1, none); a := new A(1, &mut *q); f(&mut *a, &mut a.n); 0 }

@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::state::{Bag, Buf, Carried, Ix, Nums, Pending, Rare, Shared, Slot, State, Sym, V};
+use super::super::state::{Bag, Buf, Carried, CellWrite, Ix, Nums, Pending, Rare, Shared, Slot, State, Sym, V};
 use super::super::{Candidate, Fact, FieldIs, IxFact, Rel, View};
 use crate::datastructures::ir::mir::Local;
 use crate::datastructures::types::ty::TyId;
@@ -39,9 +39,9 @@ struct Blank {
 /// The rest of what a state without objects knows, compared but not hashed: what the path knows of its scalars (a
 /// length the path knew to be zero would make what follows the loop that fills the array unreachable), the arrays of
 /// owners, the bags of links and the indexes it follows, the candidates it broke for objects it cannot name, the slots
-/// and cells it lost track of, the values it stored into arrays it does not know, the structs an object of which may
-/// have left its holder unseen, the types of the owners it moved without naming them, what emptied slots still point
-/// to, and where it stands in its window.
+/// and cells it lost track of and the types of cells for which that goes once they are named, the values it stored into
+/// arrays it does not know, the structs an object of which may have left its holder unseen, the types of the owners it
+/// moved without naming them, what emptied slots still point to, and where it stands in its window.
 #[derive(PartialEq)]
 struct Known {
     nums: Nums,
@@ -51,6 +51,7 @@ struct Known {
     violated: Shared<Vec<Candidate>>,
     lost: Shared<BTreeSet<Slot>>,
     cells: Shared<Vec<TyId>>,
+    cells_lost: Shared<BTreeSet<CellWrite>>,
     blind: Shared<Vec<(TyId, V)>>,
     unseen_free: Shared<BTreeSet<TyId>>,
     moved_unnamed: Shared<BTreeSet<Option<TyId>>>,
@@ -97,6 +98,7 @@ fn parts(st: &State) -> (Blank, Known) {
         lost,
         pending,
         cells,
+        cells_lost,
         linked,
         linker,
         exposed,
@@ -138,6 +140,7 @@ fn parts(st: &State) -> (Blank, Known) {
         violated: violated.clone(),
         lost: lost.clone(),
         cells: cells.clone(),
+        cells_lost: cells_lost.clone(),
         blind: blind.clone(),
         unseen_free: unseen_free.clone(),
         moved_unnamed: moved_unnamed.clone(),

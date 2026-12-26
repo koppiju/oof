@@ -1,0 +1,22 @@
+//@ panic: runtime check L
+// As object_invariants_field_read_as_overlapping_optional_panics. The overlapping type is a fixed array of owners.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct X(*mut N n)
+struct Y([*mut N; 2] n)
+u0 f(&mut X x, &mut *mut N l) {
+    z := new N(9, some(new M(90, none)))
+    zl := &mut *z
+    x.n = z
+    w := &*l.kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    x := new X(new N(1, none))
+    _y := new Y([new N(1, none), new N(2, none)])
+    f(&mut *x, &mut x.n)
+    0
+}

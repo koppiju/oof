@@ -1,0 +1,18 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// As `object_invariants_element_stored_then_read_panics.oof`, with the node swapped in.
+use std.io
+struct N(i64 v, ?*mut N next)
+u0 f(&mut [*mut N] ys: ys.len > 0) {
+    mut y := new N(9, some(new N(90, none)))
+    yl := &mut *y
+    swap(&mut ys[0], &mut y)
+    w := &*ys[0].next?!
+    yl.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    mut ys := new [new N(1, some(new N(10, none))), new N(2, some(new N(20, none)))]
+    f(&mut ys)
+    0
+}

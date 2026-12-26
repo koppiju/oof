@@ -1,0 +1,18 @@
+//@ run
+// Swapping an element does not make the window forget the array: `a` links to another element than the node destroyed.
+use std.io
+struct N(i64 v, ?*mut N next)
+u0 f(&mut [*mut N] ys: ys.len > 1, *mut N y) {
+    mut z := y
+    swap(&mut ys[0], &mut z)
+    if some(n) = &mut z.next { n.v = 3 }
+    a := &*ys[1]
+    z.next = none
+    io::println(f"{a.v}")
+}
+u8 main() {
+    mut ys := new [new N(1, some(new N(10, none))), new N(2, some(new N(20, none)))]
+    f(&mut ys, new N(4, some(new N(40, none))))
+    io::println(f"{ys[0].v}")
+    0
+}

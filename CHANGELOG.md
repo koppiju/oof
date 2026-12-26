@@ -143,6 +143,14 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   not.
 - A link to a byte of a larger value (`x as #u32 as #u8` in unsafe code) no longer keeps what was known about the byte
   or the value when the other one is written.
+- A use after free in safe code is fixed: if a function stored a node through a link to a global or to an element of an
+  array (`exch(&mut GA, &mut t.next)`) and the caller then read that global or element by its name, or the other way
+  round, the proofs about linked structures did not take the two for the same storage. A destruction could lose its
+  lifetime check although a link still pointed into the destroyed node.
+  The same happened with a node that was stored into an array of owners and read through another name of the array,
+  after a swap of two elements, and after a fixed array was overwritten as a whole.
+  It also happened with a node stored in a field and read through a link to that field, if the link lay in an array or a
+  slice, or if another type of the program contained the type of the field (`?*mut Tree` and `[?*mut Tree; 4]`).
 - A use after free in safe code is fixed: a link stored in a `sync` variable inside of a `lock` block (`lock links as mut v
   { v.push(&*job) }`) was treated as gone when the block ended. The object it points to could then be destroyed without
   a lifetime check. The destruction is checked now, and panics if the link still exists.

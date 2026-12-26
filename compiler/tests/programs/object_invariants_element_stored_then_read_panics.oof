@@ -1,0 +1,18 @@
+//@ panic: runtime check L0003 in f
+// A node stored into an array of a caller is found again under the same name: `w` links into it.
+use std.io
+struct N(i64 v, ?*mut N next)
+u0 f(&mut [*mut N] ys, &mut *mut N q) {
+    y := new N(9, some(new N(90, none)))
+    yl := &mut *y
+    ys[0] = y
+    w := &*ys[0].next?!
+    yl.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    mut ys := new [new N(1, some(new N(10, none))), new N(2, some(new N(20, none)))]
+    f(&mut ys, &mut ys[0])
+    0
+}

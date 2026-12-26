@@ -21,6 +21,7 @@ mod bags;
 mod before;
 mod broken;
 mod carried;
+mod cells;
 mod destroy;
 mod facts;
 mod feasible;
@@ -576,6 +577,7 @@ impl Window<'_> {
             }
             let scalar = matches!(self.rel.kind(ty), TyKind::Int(_) | TyKind::Char);
             let v = if scalar { V::Num(st.nums.fresh()) } else { V::Unknown };
+            self.lose_cells_at(&mut st, Loc::Slot(Slot::Local(l)), PTy::Ty(ty));
             st.locals.insert(l, v);
         }
         st
@@ -1310,15 +1312,6 @@ impl<'w, 'r> Exec<'w, 'r> {
         Ok(v)
     }
 
-    /// A pointer to the object (or its value) is stored where the state does not follow it.
-    fn escape(&mut self, v: V) {
-        match v {
-            V::Ptr(o) | V::Agg(o) => self.st.obj_mut(o).escaped = true,
-            V::At(slot) => self.st.lose(slot),
-            _ => {}
-        }
-    }
-
     fn rvalue(&mut self, dest: &Place, rv: &Rvalue) -> Res<V> {
         let rel = self.w.rel;
         Ok(match rv {
@@ -1329,13 +1322,16 @@ impl<'w, 'r> Exec<'w, 'r> {
                 v @ (V::Ptr(_) | V::At(_)) if !self.nested_optional(dest) => v,
                 V::Num(n) => V::SomeNum(n),
                 v => {
-                    self.escape(v);
+                    self.st.escape(v);
                     V::Some
                 }
             },
             Rvalue::New(o) => match self.operand(o)? {
                 V::Agg(obj) => V::Ptr(obj),
-                _ => V::Some,
+                v => {
+                    self.st.escape(v);
+                    V::Some
+                }
             },
             // a link to the target of an optional pointer is `none` if the pointer is
             Rvalue::Link { place, .. } if self.optional_pointer(place).is_some() => {
@@ -1451,7 +1447,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     _ => V::Some,
                 };
                 if matches!(rv, Rvalue::RawAddr { .. }) {
-                    self.escape(v);
+                    self.st.escape(v);
                 }
                 v
             }
@@ -1470,7 +1466,9 @@ impl<'w, 'r> Exec<'w, 'r> {
                         V::Agg(o)
                     }
                     None => {
-                        values.into_iter().for_each(|v| self.escape(v));
+                        for v in values {
+                            self.st.escape(v);
+                        }
                         V::Unknown
                     }
                 }
@@ -1498,7 +1496,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             _ => {
                 for o in rv.operands() {
                     let v = self.operand(o)?;
-                    self.escape(v);
+                    self.st.escape(v);
                 }
                 V::Unknown
             }
@@ -1513,6 +1511,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     /// Writes `v` to the place.
     fn store(&mut self, dest: &Place, v: V) -> Res<()> {
         let (loc, ty) = self.resolve(dest)?;
+        self.w.lose_cells_at(&mut self.st, loc, ty);
         match loc {
             Loc::Slot(s) => {
                 // the struct in the slot: a value that is overwritten, or the storage a value left
@@ -1525,6 +1524,9 @@ impl<'w, 'r> Exec<'w, 'r> {
                         self.st.occupy(q);
                     }
                     Slot::Local(l) if self.is_cell(l) => {
+                        // The cell may be storage the program also names in a way the state does not follow: a global,
+                        // an element, a payload. What is stored in it can be read there ([`Exec::found`]).
+                        self.st.escape(v);
                         // (the cell may be an element of an array in a field)
                         if let Some(t) = self.blind_element(PTy::Ty(self.local_ty(l))) {
                             self.st.rare.blind.push((t, v));
@@ -1567,7 +1569,10 @@ impl<'w, 'r> Exec<'w, 'r> {
             // a bucket (a flat index) is replaced only by an empty array ([`super::index`])
             Loc::Ix(x, Part::Bucket(b)) => self.ix_empty(x, b),
             Loc::Ix(x, Part::Elem(b, pos)) if self.owning_ix(x) => self.ix_put_in_place(x, b, pos, v)?,
-            Loc::Ix(x, _) => self.st.ixs[x].tainted = true,
+            Loc::Ix(x, _) => {
+                self.st.ixs[x].tainted = true;
+                self.st.escape(v);
+            }
             Loc::Obj(o) => self.fill(o, v)?,
             Loc::Unmodeled => {
                 self.unfollowed(dest)?;
@@ -1576,7 +1581,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 if let Some(t) = ty.and_then(|ty| self.blind_element(ty)) {
                     self.st.rare.blind.push((t, v));
                 }
-                self.escape(v);
+                self.st.escape(v);
             }
         }
         Ok(())

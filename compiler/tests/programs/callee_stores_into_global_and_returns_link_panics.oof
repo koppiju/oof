@@ -1,0 +1,22 @@
+//@ panic: runtime check L
+// The callee stores the object into the global and returns a link to it.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+@tls
+mut *mut N G = mk(1)
+&mut N put(&mut *mut N a, *mut N x) { *a = x
+    &mut **a }
+u0 f() {
+    z := mk(9)
+    zl := put(&mut G, z)
+    w := &*G.kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f()
+    0
+}

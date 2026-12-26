@@ -5,7 +5,8 @@
 //! - **One slot** (both links resolve to the same storage): nothing changes.
 //! - **Two elements of one array of owners** (possibly the same element): the array holds the same objects, as
 //!   many as before, and the same object owns each of them. Only what the path knew of positions is forgotten.
-//!   No object is marked as moved: the ownership forest is the same, and no invariant names a position.
+//!   No object is marked as moved: the ownership forest is the same, and no invariant names a position. A cell that
+//!   may be one of the elements holds another object now.
 //! - **An element and a cell**: a cell may be an element of that array, so the two may be one slot or two, and no
 //!   case split tells. The body is given up.
 //! - **Two different places** (fields, variables a link was taken of, cells, elements of two arrays): the four
@@ -40,13 +41,14 @@ impl Exec<'_, '_> {
     /// not hold before: the slots lie in two holders (anything but one slot, two elements of one array, two fields
     /// of one object, or two variables of the function).
     pub(super) fn swap(&mut self, a: &Place, b: &Place) -> Res<bool> {
-        let (at_a, _) = self.resolve(a)?;
+        let (at_a, ty) = self.resolve(a)?;
         let (at_b, _) = self.resolve(b)?;
         let variable = |x: &Self, l: Local| !x.is_cell(l);
         match (at_a, at_b) {
             (Loc::Slot(x), Loc::Slot(y)) if x == y => Ok(false),
             (Loc::Elem(k, _), Loc::Elem(m, _)) if k == m => {
                 self.st.bufs[k].permuted();
+                self.w.lose_cells_at(&mut self.st, at_a, ty);
                 Ok(false)
             }
             (Loc::Elem(..), Loc::Slot(Slot::Local(l))) | (Loc::Slot(Slot::Local(l)), Loc::Elem(..)) if self.is_cell(l) => {

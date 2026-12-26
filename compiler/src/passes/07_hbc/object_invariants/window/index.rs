@@ -660,7 +660,7 @@ impl<'r> Exec<'_, 'r> {
         let V::Ptr(o) = v else {
             self.note_ix_write(x, IxWrite::Stores(b, None));
             self.st.ixs[x].tainted = true;
-            self.escape(v);
+            self.st.escape(v);
             return None;
         };
         let (holder, k) = (self.st.ixs[x].holder, self.st.ixs[x].field);

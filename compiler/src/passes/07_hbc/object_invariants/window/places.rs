@@ -1,7 +1,7 @@
 //! Places of the symbolic state: where a MIR place lies, the case splits that name what is found there, and the
 //! cut of ownership facts at a write to an owner field.
 
-use super::super::state::Op;
+use super::super::state::{CellWrite, Op};
 use super::*;
 use crate::datastructures::ir::hir::Intrinsic;
 
@@ -175,7 +175,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     pub(super) fn split_slot<T>(&self, slot: Slot, target: TyId) -> Res<T> {
         let (pre, inv) = (self.before(slot)?, self.w.inv);
         // (the same for a cell or a linked variable of a type that overlaps with the target's)
-        let overlaps = |t: TyId| t != target && (self.part_of(t, target) || self.part_of(target, t));
+        let overlaps = |t: TyId| t != target && self.w.overlap(t, target);
         let linked = pre.rare.linked.iter().map(|l| self.w.body.locals[l.0 as usize].ty);
         if pre.rare.cells.iter().copied().chain(linked).any(overlaps) {
             return Err(Stop::GiveUp("links to storage of overlapping types"));
@@ -208,6 +208,9 @@ impl<'w, 'r> Exec<'w, 'r> {
         }
         let mut s = pre.clone();
         let cell = s.add_cell(locals, target);
+        if pre.rare.cells_lost.iter().any(|write| self.w.may_write_cell(*write, target)) {
+            s.lose(cell);
+        }
         alternative(s, V::At(cell));
         Err(Stop::Fork(states))
     }
@@ -335,6 +338,20 @@ impl<'w, 'r> Exec<'w, 'r> {
         }
     }
 
+    /// [`Window::lose_held`] for a statement that reaches storage of type `ty`. The case splits of the statement start
+    /// from the state before it, so what escapes has to escape there: the statement is executed again from that state. (That
+    /// ends: nothing an execution lets escape is taken back, and the state before has finitely many values.)
+    fn lose_held(&mut self, ty: PTy) -> Res<()> {
+        let mut before = self.pre.state([])?.clone();
+        if self.w.lose_held(&mut before, ty) {
+            return Err(Stop::Fork(vec![before]));
+        }
+        if self.w.lose_held(&mut self.st, ty) {
+            return Err(Stop::GiveUp("a value stored and found again by one statement"));
+        }
+        Ok(())
+    }
+
     /// The target of the pointer at `loc`.
     pub(super) fn deref(&mut self, loc: Loc, ty: PTy) -> Res<(Loc, PTy)> {
         let rel = self.w.rel;
@@ -354,7 +371,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 (PTy::Ty(p), PTy::Ty(t)) if matches!(rel.kind(p), TyKind::Link { .. }) && !holds_struct(t) => Some(t),
                 _ => None,
             };
-            return Ok(match loc {
+            let reached = match loc {
                 Loc::Slot(s) => match (self.st.get(s), target) {
                     (Some(V::At(Slot::Field(o, i))), _) => (self.field_loc(o, i), after),
                     (Some(V::At(to)), _) => (Loc::Slot(to), after),
@@ -372,7 +389,11 @@ impl<'w, 'r> Exec<'w, 'r> {
                     _ => (Loc::Unmodeled, after),
                 },
                 _ => (Loc::Unmodeled, after),
-            });
+            };
+            if matches!(reached.0, Loc::Unmodeled) {
+                self.lose_held(after)?;
+            }
+            return Ok(reached);
         };
         let loc = match loc {
             Loc::Slot(s) => match self.st.get(s) {
@@ -537,14 +558,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     /// Whether a field of a struct of the program has a type that contains storage of type `t` or is a part of it
     /// (and is not `t`).
     pub(super) fn overlaps_field(&self, t: TyId) -> bool {
-        self.w.inv.slots.keys().any(|f| *f != t && (self.part_of(t, *f) || self.part_of(*f, t)))
-    }
-
-    /// Whether storage of type `part` may be a part of storage of type `whole`. (The handle of a growable array has
-    /// no parts: its elements are stored elsewhere.)
-    fn part_of(&self, part: TyId, whole: TyId) -> bool {
-        let rel = self.w.rel;
-        !matches!(rel.kind(whole), TyKind::Buffer(_)) && rel.inline_in(part, whole)
+        self.w.inv.slots.keys().any(|f| *f != t && self.w.overlap(t, *f))
     }
 
     /// The struct `T` if the type is a growable array of owners of struct objects (`[*mut T]`).
@@ -764,7 +778,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 let buf = &mut self.st.bufs[k];
                 buf.tainted = true;
                 buf.len = None;
-                self.escape(v);
+                self.st.escape(v);
             }
         }
         Ok(())
@@ -801,13 +815,14 @@ impl<'w, 'r> Exec<'w, 'r> {
         let blind = !in_variable && self.w.inv.in_arrays(self.w.rel, elem);
         if kind == Intrinsic::Push {
             let v = self.operand(&args[1])?;
+            self.w.lose_cells_of_elements(&mut self.st, &place);
             match buf {
                 Some(k) => self.push(k, v, true)?,
                 None => {
                     if blind {
                         self.st.rare.blind.push((elem, v));
                     }
-                    self.escape(v);
+                    self.st.escape(v);
                 }
             }
             return self.store(destination, V::Unknown);
@@ -879,7 +894,9 @@ impl<'w, 'r> Exec<'w, 'r> {
             return Err(Stop::GiveUp("a write the check does not follow"));
         }
         // an element or a payload that is written may be a cell
-        self.st.lose_cells(self.w.body.locals.len());
+        let locals = &self.w.body.locals;
+        let ty = if rel.through_raw_pointer(locals, place) { None } else { rel.place_ty(locals, place) };
+        self.w.lose_cells(&mut self.st, CellWrite::Unfollowed(ty));
         // (a write through a link to a scalar may be a write to a scalar field)
         self.st.forget_scalars();
         Ok(())

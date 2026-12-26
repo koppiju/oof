@@ -1,0 +1,15 @@
+//@ panic: runtime check L
+// As object_invariants_field_read_as_overlapping_optional_panics: a tree, and an array of trees elsewhere in the program.
+use std.io
+struct Tree(i64 v, ?*mut Tree left, ?*mut Tree right)
+struct Forest([?*mut Tree; 4] roots)
+u0 rot(&mut Tree t, &mut ?*mut Tree l) {
+    k := new Tree(5, some(new Tree(6, none, none)), none)
+    kl := &mut *k
+    t.left = some(k)
+    w := &*(*l)?!.left?!
+    kl.left = none
+    _x := new Tree(77, none, none)
+    io::println(f"{w.v}")
+}
+u8 main() { q := new Forest([none, none, none, none]); io::println(f"{q.roots[0] == none}"); t := new Tree(1, none, none); tl := &mut *t; rot(tl, &mut tl.left); 0 }

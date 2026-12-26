@@ -1,0 +1,22 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// The write to `GX` makes the window forget the array `ys`, but not that it holds the node stored before.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut [i64] GX = []
+u0 f(&mut [*mut N] ys) {
+    y := new N(9, some(new N(90, none)))
+    yl := &mut *y
+    ys[0] = y
+    GX[0] = 4
+    w := &*ys[0].next?!
+    yl.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    GX.push(3)
+    mut ys := new [new N(1, some(new N(10, none))), new N(2, some(new N(20, none)))]
+    f(&mut ys)
+    0
+}

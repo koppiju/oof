@@ -1,0 +1,18 @@
+//@ compile-fail: overwriting `g.next` destroys the `N` it holds, but `w` may still link into it and is used afterwards
+// As object_invariants_written_through_link_global_panics.oof, with an element of an array in place of the global. The array
+// is a variable, so the destruction is an error of the compiler as soon as the check cannot be removed.
+use std.io
+struct N(i64 v, ?*mut N next)
+u0 exch(&mut ?*mut N a, &mut ?*mut N b) { swap(a, b) }
+u8 main() {
+    mut ys := new [?*mut N]
+    ys.push(none)
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    exch(&mut ys[0], &mut t.next)
+    w := &*ys[0]?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+    0
+}

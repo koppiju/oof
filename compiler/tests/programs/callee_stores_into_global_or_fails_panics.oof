@@ -1,0 +1,21 @@
+//@ panic: runtime check L
+// As callee_stores_into_global_panics, with a callee that may fail.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+@tls
+mut *mut N G = mk(1)
+enum Er(Bad)
+i64 put(&mut *mut N a, *mut N x) !Er { *a = x
+    3 }
+u0 f() {
+    z := mk(9)
+    zl := &mut *z
+    _r := put(&mut G, z) catch { 0 }
+    w := &*G.kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() { f(); 0 }

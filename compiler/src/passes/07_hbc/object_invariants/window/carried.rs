@@ -219,8 +219,8 @@ impl<'r> Exec<'_, 'r> {
     pub(super) fn compare(&mut self, equal: bool, a: &Operand, b: &Operand) -> Res<V> {
         let (x, y) = (self.operand(a)?, self.operand(b)?);
         let (Some(m), Some(n)) = (self.scalar(a, x), self.scalar(b, y)) else {
-            self.escape(x);
-            self.escape(y);
+            self.st.escape(x);
+            self.st.escape(y);
             return Ok(V::Unknown);
         };
         if let Some(same) = self.st.nums.equal(m, n) {

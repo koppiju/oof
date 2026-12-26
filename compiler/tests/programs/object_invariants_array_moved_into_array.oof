@@ -1,0 +1,17 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// The node goes into the element of an array inside an array.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+u0 f(&mut [[*mut N]] ys) {
+    z := mk(9)
+    zl := &mut *z
+    a := new [z]
+    ys[0] = a
+    w := &*ys[0][0].kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() { mut a := new [new [mk(1)]]; f(&mut a); 0 }
