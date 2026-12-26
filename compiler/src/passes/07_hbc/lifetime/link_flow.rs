@@ -62,8 +62,8 @@ use super::places::Pos;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind,
-    Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
+    BasicBlock, BlockId, Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE,
+    RtOpKind, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -1412,7 +1412,14 @@ impl<'r> LinkFlow<'r> {
         let transfer = |b: usize, s: &Pts| {
             let mut s = s.clone();
             self.block(b, &mut s, &mut |_| {});
-            same_on_all_edges(self.body, b, Some(s))
+            let mut edges = same_on_all_edges(self.body, b, Some(s));
+            // where the test of an optional holder failed, the holder is `none`: it contains no link
+            if let Some((h, absent)) = tested_optional(&self.body.blocks[b]) {
+                for (_, s) in edges.iter_mut().filter(|(succ, _)| *succ == absent) {
+                    s.iter_mut().for_each(|s| Self::clear(s, h));
+                }
+            }
+            edges
         };
         forward(self.body, self.entry(), &join, &transfer)
     }
@@ -1443,6 +1450,18 @@ impl<'r> LinkFlow<'r> {
             self.terminator(&mut s, &bb.terminator.kind, &mut |e| ev(at.at, e));
         }
     }
+}
+
+/// The local whose test `is_some(h)` the block ends with, and the successor taken when it is `none`: the block
+/// branches on the result of the test, which is its last statement, so nothing runs between the test and the
+/// branch. (A block whose two edges lead to the same successor says nothing.)
+fn tested_optional(bb: &BasicBlock) -> Option<(Local, BlockId)> {
+    let TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), then, else_ } = &bb.terminator.kind else {
+        return None;
+    };
+    let StatementKind::Assign(dest, Rvalue::IsSome(tested)) = &bb.statements.last()?.kind else { return None };
+    let h = tested.whole_local()?;
+    (then != else_ && dest == c && dest.whole_local().is_some_and(|d| d != h)).then_some((h, *else_))
 }
 
 /// The links an argument gives a callee.

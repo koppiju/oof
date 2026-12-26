@@ -1,0 +1,33 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A link variable that failed its `some(..)` test holds no link on that path: `value` returns from the `else`
+// branch while `fields` is alive, and destroying `fields` there needs no check although `find` returned a link
+// into it on the other path.
+use std.io
+
+?[]char find([]([char], [char]) pairs, []char name) {
+    for &p in pairs {
+        if p.0 == name { return p.1[..] }
+    }
+    none
+}
+
+[([char], [char])] form() {
+    mut ps := new [([char], [char])]
+    ps.push(("name".copy(), "oof".copy()))
+    ps.push(("kind".copy(), "language".copy()))
+    ps
+}
+
+?[char] value([]char name) {
+    fields := form()
+    found := find(fields[..], name) else return none
+    found.copy()
+}
+
+u8 main() {
+    for name in ["kind", "size", "name"] {
+        if some(v) = value(name) { io::println(f"{name}: {v}") } else { io::println(f"{name}: -") }
+    }
+    0
+}
