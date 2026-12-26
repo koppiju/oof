@@ -248,6 +248,12 @@ fn run_program(path: &Path, lowering: Lowering) -> Result<(), String> {
         if !stderr.contains(text.as_str()) {
             return Err(format!("expected a panic containing `{text}`, stderr was:\n{stderr}"));
         }
+        // a panicking program may name the output it gives before the panic
+        if let Ok(expected) = std::fs::read_to_string(path.with_extension("stdout"))
+            && stdout != expected
+        {
+            return Err(format!("stdout before the panic differs\n--- expected\n{expected}--- actual\n{stdout}"));
+        }
         return Ok(());
     }
     let expected_exit = d.exit.unwrap_or(0);
