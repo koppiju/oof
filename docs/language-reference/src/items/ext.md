@@ -91,7 +91,7 @@ Let `N` be the new type and `S` the type it is made from.
    implements. In the signatures of these functions, `Self` still means `S`: `Stamp::now()` gives an `Instant`.
 5. **More functions.** The module can write `impl` blocks for `N`. If it implements a trait that `S` implements too, as
    `Fmt` above, its own implementation is used for `N`. A constructor `init` is not possible; use an associated
-   function.
+   function. Neither is a destructor `drop`: a value of `N` ends with the destructor of `S`.
 6. **Operators.** If `S` is a primitive type, its operators work on two values of `N` and give an `N`; comparisons
    give a `u1`. Literals can be used as values of `N`.
 

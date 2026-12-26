@@ -1,0 +1,11 @@
+//@ compile-fail: cannot have a destructor of its own
+// The destructor in the impl of an `ext` type was accepted and never ran.
+use std.io
+struct Q(*u64 x)
+ext Q as X
+impl X { @implicit pub u0 drop(Self self) { io::println("X") } }
+u8 main() {
+    a := X(new 1)
+    io::println("end")
+    0
+}

@@ -1,0 +1,11 @@
+//@ compile-fail: takes 2 type arguments but 1 given
+// `P[u8]` names no instance of `P`: the `u8` was taken for `T`, and the function of `P[u16, u8]` was called.
+use std.io
+struct P[A, B](A a, B b)
+impl P[u16, T] {
+    pub u32 id() { 7 }
+}
+u8 main() {
+    io::println(f"{P[u8]::id()}")
+    0
+}

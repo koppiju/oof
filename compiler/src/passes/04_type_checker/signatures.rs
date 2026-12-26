@@ -8,7 +8,7 @@ use super::Checker;
 use crate::datastructures::ir::ast;
 use crate::datastructures::capabilities::{CapDecl, Capability};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, ParamSig, StructSig, VariantSig};
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
@@ -286,7 +286,9 @@ impl<'p> Checker<'p> {
         let is_ctor = inherent && sig.name.name == super::ctors::CTOR_NAME;
         let on_error_candidate = inherent && !is_ctor && super::on_error::marked_on_error(&item.attrs);
         self.check_destructor_attrs(&item.attrs, is_destructor || is_ctor || on_error_candidate);
-        if let (Some(sd), Some(st), true) = (self_def, self_ty, is_destructor) {
+        if let (Some(sd), true) = (self_def.filter(|d| self.program.def(*d).kind == DefKind::Extension), is_destructor) {
+            self.report_ext_destructor(sd, sig.name.span);
+        } else if let (Some(sd), Some(st), true) = (self_def, self_ty, is_destructor) {
             let well_formed = receiver.is_none() && params.len() == 1 && params[0].ty == st && ret == self.common.unit;
             if self.check_destructor_sig(sig, well_formed, error_ty.is_some()) {
                 let kind = self.implicit_kind(&item.attrs);

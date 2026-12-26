@@ -6,8 +6,8 @@
 
 use std::collections::HashSet;
 
-use super::Checker;
 use super::ctors::CTOR_NAME;
+use super::{Checker, plural};
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
@@ -55,7 +55,8 @@ impl<'p> Checker<'p> {
 
     /// The leading type arguments `known` of a call `T::f[..](..)` or `T[..]::f(..)` (the type's arguments first,
     /// then the function's own) as the type arguments of `f`: the type's are replaced by those of `f`'s impl. `None`
-    /// if the impl does not cover the instance. Without arguments for the type they are inferred.
+    /// if the impl does not cover the instance, or if `known` has too few arguments to name one. Without arguments for the
+    /// type they are inferred.
     pub(super) fn path_type_args(&mut self, f: DefId, known: &[TyId]) -> Option<Vec<TyId>> {
         let inherent = self.fn_items.get(&f).is_some_and(|i| i.trait_impl.is_none());
         let pattern = self.fns.get(&f).filter(|_| inherent).and_then(|s| s.self_ty);
@@ -66,8 +67,11 @@ impl<'p> Checker<'p> {
             _ => return Some(known.to_vec()),
         };
         let n = self.generics_of(def).len();
-        if n == 0 || known.len() < n {
+        if n == 0 || known.is_empty() {
             return Some(known.to_vec());
+        }
+        if known.len() < n {
+            return None;
         }
         let args = known[..n].to_vec();
         let instance = self.types.intern(if is_enum { TyKind::Enum { def, args } } else { TyKind::Struct { def, args } });
@@ -137,10 +141,34 @@ impl<'p> Checker<'p> {
     pub(super) fn fns_of_instance(&mut self, name: &str, fs: &[DefId], known: &[TyId], span: Span) -> Vec<(DefId, Vec<TyId>)> {
         let found: Vec<_> = fs.iter().filter_map(|f| Some((*f, self.path_type_args(*f, known)?))).collect();
         if let (true, Some(first)) = (found.is_empty(), fs.first()) {
-            let instance = self.instance_of_path(*first, known);
-            self.report_uncovered_instance(name.rsplit("::").next().unwrap_or(name), instance, fs, span);
+            let name = name.rsplit("::").next().unwrap_or(name);
+            if !self.report_missing_type_args(name, *first, known, span) {
+                let instance = self.instance_of_path(*first, known);
+                self.report_uncovered_instance(name, instance, fs, span);
+            }
         }
         found
+    }
+
+    /// Reports a path to the member `name` (declared as `f`) that gives its type some of its type arguments only, `known`:
+    /// they name no instance. Returns whether it is one.
+    fn report_missing_type_args(&mut self, name: &str, f: DefId, known: &[TyId], span: Span) -> bool {
+        let Some(def) = self.fn_items.get(&f).and_then(|i| i.self_def) else { return false };
+        let params: Vec<String> = self.generics_of(def).params.iter().map(|p| p.name.clone()).collect();
+        if known.len() >= params.len() {
+            return false;
+        }
+        let ty = self.program.def(def).name.clone();
+        let d = self
+            .err(span, format!("`{ty}` takes {} but {} given", plural(params.len(), "type argument"), known.len()))
+            .with_label(self.def_label(def, format!("`{ty}` is declared here")))
+            .note(format!(
+                "which `{name}` is meant depends on the instance of `{ty}`, and only all of its type arguments `{}` name one",
+                params.join("`, `")
+            ))
+            .hint(format!("give all of them: `{ty}[{}]::{name}`, or none to infer them: `{ty}::{name}`", params.join(", ")));
+        self.emit(d);
+        true
     }
 
     /// Whether the functions `f` and `g` are declared in inherent impls of different instances of a type.
@@ -154,14 +182,18 @@ impl<'p> Checker<'p> {
     pub(super) fn check_destructor_covers(&mut self, def: DefId, dtor: DefId, self_ty: TyId) {
         let (declared, own) = (self.generics_of(def), self.generics_of(dtor));
         let mut seen = HashSet::new();
-        let covers = self.type_args_of(self_ty).into_iter().zip(&declared.params).all(|(arg, param)| {
+        let params = self.types.identity_args(&declared);
+        // what the bounds on the declaration of the type imply for its type parameters holds for all instances
+        let outer = std::mem::replace(&mut self.generics, declared.clone());
+        let covers = self.type_args_of(self_ty).into_iter().zip(params).all(|(arg, param)| {
             let index = match self.kind_of(arg) {
                 TyKind::Param { index, .. } => index,
                 _ => return false,
             };
-            let bounds = own.params.get(index as usize).map(|p| p.bounds.as_slice()).unwrap_or_default();
-            seen.insert(index) && bounds.iter().all(|b| param.bounds.contains(b))
+            let bounds = own.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
+            seen.insert(index) && bounds.into_iter().all(|b| self.implements(param, b))
         });
+        self.generics = outer;
         if covers {
             return;
         }
@@ -186,6 +218,25 @@ impl<'p> Checker<'p> {
                      can be a trait bound on the declaration of `{name}`"
                 ),
             });
+        self.emit(d);
+    }
+
+    /// Reports the destructor at `span` in an impl of the `ext` type `def`: a value of it is destroyed as the value of the
+    /// type that it is made from.
+    pub(super) fn report_ext_destructor(&mut self, def: DefId, span: Span) {
+        let name = self.program.def(def).name.clone();
+        let label = self.def_label(def, format!("`{name}` is declared here as an `ext` type"));
+        let d = self
+            .err(span, format!("the `ext` type `{name}` cannot have a destructor of its own"))
+            .with_label(label)
+            .note(format!(
+                "a value of `{name}` is a value of the type that `{name}` is made from and ends with the destructor of \
+                 that type: this function would never run"
+            ))
+            .hint(format!(
+                "declare `drop` in an impl of the type that `{name}` is made from, or make `{name}` a struct that holds \
+                 the value"
+            ));
         self.emit(d);
     }
 

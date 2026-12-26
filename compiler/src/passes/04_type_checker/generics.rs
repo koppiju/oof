@@ -414,6 +414,10 @@ impl<'p> Checker<'p> {
                 if let Some(class) = lang.num.class_of(tr) {
                     return self.implements_marker(ty, class);
                 }
+                // so is every type with an implicit destructor, the copy types included
+                if Some(tr) == lang.affine && self.is_affine(ty) {
+                    return true;
+                }
                 return bounds.contains(&tr) || implied || self.marker_implies(ty, tr);
             }
             TyKind::IntVar(_) | TyKind::FloatVar(_) if !self.is_lang_trait(tr) => {

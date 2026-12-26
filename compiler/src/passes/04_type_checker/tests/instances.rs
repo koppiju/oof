@@ -197,6 +197,16 @@ fn a_literal_that_occurs_twice_takes_one_type() {
     err(&program("P[u8, u64]"), "mismatched types");
 }
 
+/// A path that gives some of the type arguments of a type names no instance of it.
+#[test]
+fn paths_give_all_type_arguments_or_none() {
+    let decl = "struct P[A, B](A a, B b)\nimpl P[u16, T] { pub u32 id() { 7 }\n pub usize N = 1 }\n";
+    for use_ in ["a := P[u8]::id()", "f := P[u8]::id", "a := P[u8]::N", "a := P::id[u8]()"] {
+        err(&format!("{decl}u8 main() {{ {use_}\n 0 }}"), "`P` takes 2 type arguments but 1 given");
+    }
+    ok(&format!("{decl}u8 main() {{ a := P[u16, u8]::id()\n b := P[u16, u8]::N\n 0 }}"));
+}
+
 /// A type has one destructor, for all its instances: an impl of some instances cannot declare it.
 #[test]
 fn destructors_belong_to_all_instances() {
@@ -207,8 +217,26 @@ fn destructors_belong_to_all_instances() {
     for (head, name) in [("Plain[u8]", "Plain"), ("Plain[T: Name]", "Plain"), ("Buf[4]", "Buf")] {
         err(&program(&format!("impl {head} {drop}")), &format!("the destructor of `{name}` is declared for some of its instances only"));
     }
+    // bounds that those on the declaration imply hold for all instances
+    let bounded = |decl: &str, imp: &str| {
+        ok(&format!("use std.num::{{ num }}\ntrait M {{ }}\ntrait N: M {{ }}\nstruct P[A: {decl}](A a)\nimpl P[A: {imp}] {drop}\nu8 main() {{ 0 }}"))
+    };
+    for (decl, imp) in [("num", "num + Fmt"), ("num", "num + Copy + Affine"), ("Copy", "Copy + Affine + Clone"), ("N", "M + N")] {
+        bounded(decl, imp);
+    }
     err(
         &program("impl Line[u8] { @implicit(on_error) u0 undo(Self self) { self->drop() } }"),
         "the destructor of `Line` is declared for some of its instances only",
+    );
+}
+
+/// A value of an `ext` type ends with the destructor of the type it is made from: it cannot declare one of its own.
+#[test]
+fn ext_types_have_no_destructor_of_their_own() {
+    let drop = "{ @implicit pub u0 drop(Self self) { } }";
+    err(&format!("struct Q(*u64 x)\next Q as X\nimpl X {drop}\nu8 main() {{ 0 }}"), "the `ext` type `X` cannot have a destructor of its own");
+    err(
+        &format!("struct Q[T](T x)\next Q[T] as X[T]\nimpl X[u8] {drop}\nu8 main() {{ 0 }}"),
+        "the `ext` type `X` cannot have a destructor of its own",
     );
 }
