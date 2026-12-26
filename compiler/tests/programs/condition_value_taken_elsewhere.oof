@@ -1,0 +1,33 @@
+//@ run
+// Taking a value is no change of a condition that does not read it, and a match on a link takes nothing.
+use std.io
+struct K(usize n)
+@pure usize value(&?K k) { if some(it) = k { it.n } else { 0 } }
+u32 share(u32 a, usize b: b > 0) { a / b as u32 }
+?K made() ensure value(&made) > 0 {
+    k := some(K(3))
+    assume value(&k) > 0
+    k
+}
+struct Slot(?K o, ?K other, usize n)
+struct Pair(usize a: a < 4, ?K k)
+u0 take(?K o: value(&o) > 0) { if some(k) = o { io::println(k.n) } }
+
+u8 main() {
+    ?K o: value(&o) > 0 = made()
+    if some(k) = &o { io::println(k.n) }
+    io::println(share(100, value(&o)))
+    Slot s: s.n < 9 && value(&s.o) > 0 = Slot(made(), made(), 1)
+    if some(k) = s.other { io::println(k.n) }
+    io::println(share(100, value(&s.o)))
+    Slot moved: value(&moved.o) > 0 = Slot(made(), made(), 1)
+    part := () => {
+        if some(k) = moved.other { io::println(k.n) }
+        share(100, value(&moved.o))
+    }
+    io::println(part())
+    p := Pair(1, made())
+    if some(k) = p.k { io::println(k.n) }
+    take(made())
+    0
+}

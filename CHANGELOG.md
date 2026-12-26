@@ -8,6 +8,11 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A wrong proof in safe code is fixed: taking the value of an optional leaves `none`, but the compiler still relied on the
+  condition of the variable or field (`struct S(?K o: value(&o) > 0)`, then `if some(k) = s.o { .. }`). Checks were removed
+  that then failed, such as the test for a division by zero. The condition must hold for `none` now, otherwise it is an error;
+  match a link (`if some(k) = &s.o`) to leave the value in place. Known gap: if the condition of a field passes a value to a
+  function (`struct S(P p: top(&p) < 4)`), a change further inside of it (`s.p.a = 9`) is not checked yet.
 - A write outside of an array in safe code is fixed: a joint assignment in a `lock` block, such as
   `v.at, t[z], v.n = z, 5, n` with `sync Q s: s.at < s.n`, had no bounds check for `t[z]`, because the compiler relied on the
   condition of `s` between the two writes that change it.

@@ -13,7 +13,7 @@ use super::entail::Truth;
 use super::{Failed, OpenCondition, UnprovenPrecondition};
 use crate::datastructures::instrumentation::{Insertion, Reason, ReasonKind, Remedy, StaticMode};
 use crate::datastructures::ir::mir::{
-    Body, CondObligation, InvariantSite, ObligationReason, Place, TerminatorKind,
+    Body, Change, CondObligation, InvariantSite, ObligationReason, Place, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CondExpr, Term};
@@ -262,8 +262,11 @@ fn owner_name(program: &Program, owner: DefId) -> String {
 fn site_words(reason: &ObligationReason) -> &'static str {
     match reason {
         ObligationReason::Call { .. } | ObligationReason::Ensure | ObligationReason::Assumed { .. } => "here",
-        ObligationReason::Field { construction: true, .. } => "here",
-        ObligationReason::Write { .. } | ObligationReason::Field { .. } => "after this assignment",
+        ObligationReason::Write { change, .. } | ObligationReason::Field { change, .. } => match change {
+            Change::Construction => "here",
+            Change::Assignment => "after this assignment",
+            Change::Take => "after the value is taken here, which leaves `none`",
+        },
         ObligationReason::Return { .. } => "",
         ObligationReason::Invariant { site, .. } => invariant_site(*site).0,
     }
@@ -289,6 +292,11 @@ fn invariant_label(site: InvariantSite) -> &'static str {
     }
 }
 
+/// The hint of a condition that may not hold for the `none` that taking a value leaves.
+const HINT_TAKE: &str = "match a link to the optional, which leaves the value in place (`if some(v) = &o { .. }`), take \
+                         the value of a clone (`.clone()`, if the type implements `Clone`), or declare a condition that \
+                         `none` satisfies";
+
 /// The hint of a refuted condition: change the code or the condition (`assume` would only fail at run time).
 /// `inputs`: it depends on the inputs of the function whether the condition fails.
 fn refuted_hint(reason: &ObligationReason, owner: String, inputs: bool) -> String {
@@ -297,10 +305,15 @@ fn refuted_hint(reason: &ObligationReason, owner: String, inputs: bool) -> Strin
             format!("pass values that satisfy the condition, or add it to the preconditions of `{owner}`")
         }
         ObligationReason::Call { .. } => "pass values that satisfy the condition".into(),
-        ObligationReason::Field { construction: true, .. } if inputs => {
+        ObligationReason::Write { change: Change::Take, .. } | ObligationReason::Field { change: Change::Take, .. } => {
+            HINT_TAKE.into()
+        }
+        ObligationReason::Field { change: Change::Construction, .. } if inputs => {
             format!("construct it from values that satisfy the condition, or add it to the preconditions of `{owner}`")
         }
-        ObligationReason::Field { construction: true, .. } => "construct it from values that satisfy the condition".into(),
+        ObligationReason::Field { change: Change::Construction, .. } => {
+            "construct it from values that satisfy the condition".into()
+        }
         ObligationReason::Write { .. } | ObligationReason::Field { .. } => "assign a value that satisfies the condition".into(),
         ObligationReason::Return { .. } => "weaken the postcondition, or strengthen the preconditions so that every input \
                                             they admit gives a result that satisfies it"
@@ -332,10 +345,13 @@ fn unknown_hints(rel: &TypeRel, program: &Program, owner: DefId, failed: &Failed
     match &o.reason {
         ObligationReason::Ensure => ensure_hints(d, source, span, text, static_mode),
         ObligationReason::Invariant { site, declared } => with_fix(invariant_hints(d, *site, static_mode), clause_fix(*declared)),
-        ObligationReason::Field { field, construction, .. } => {
+        ObligationReason::Write { change: Change::Take, .. } | ObligationReason::Field { change: Change::Take, .. } => {
+            d.hint(HINT_TAKE)
+        }
+        ObligationReason::Field { field, change, .. } => {
             let mut places = o.places();
             places.dedup();
-            d.hint(field_hint(field, *construction, places.len() > 1, static_mode))
+            d.hint(field_hint(field, *change == Change::Construction, places.len() > 1, static_mode))
         }
         ObligationReason::Return { func, declared } => {
             let d = match destructors {

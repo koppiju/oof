@@ -9,7 +9,8 @@
 //! - an assignment to a field or a part of it (`p.x = v`, `p.x += 1`, `l.x = v` through a link, `ps[i].x = v`, `v.x`
 //!   in a `lock` block): every condition that reads the field, of every struct value on the way to the written place
 //!   (`o.inner.v = 1` establishes those of `o.inner` and those of `o` that read `inner`); a joint assignment
-//!   `p.x, p.y = a, b` establishes them for all of its writes together.
+//!   `p.x, p.y = a, b` establishes them for all of its writes together;
+//! - taking the value of an optional field or of an optional in it, which leaves `none` there (`if some(v) = p.x`).
 //!
 //! The obligations of a write come right before it, over the struct values as they are after the write: they read
 //! the written operand instead of the written place. So a struct value never breaks its conditions, not even between
@@ -20,7 +21,9 @@
 //! the conditions already.
 
 use super::Builder;
-use crate::datastructures::ir::mir::{CondObligation, ObligationReason, Operand, Place, Projection, Rvalue, StatementKind};
+use crate::datastructures::ir::mir::{
+    Change, CondObligation, Const, ObligationReason, Operand, Place, Projection, Rvalue, StatementKind,
+};
 use crate::datastructures::types::conditions::{CondExpr, Condition, Term, TermBase, TermStep};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
@@ -44,6 +47,23 @@ impl Builder<'_, '_> {
     /// operands instead of the places (the other fields of the struct values do not change by the writes, the type
     /// checker made sure that nothing runs between the obligations and the writes).
     pub(super) fn field_obligations(&mut self, writes: &[Written]) {
+        self.changed_fields(writes, Change::Assignment);
+    }
+
+    /// The obligations of the conditions that read the fields the optional `place` lies in, before it is set to `none`
+    /// because its value was taken.
+    pub(super) fn field_obligations_of_take(&mut self, place: &Place) {
+        if !self.in_field_with_condition(place) {
+            return;
+        }
+        let ty = self.place_ty_id(place);
+        let none = Place::local(self.temp(ty));
+        self.assign(none.clone(), Rvalue::Use(Operand::Const(Const::None { ty })));
+        self.changed_fields(&[Written { place: place.clone(), value: Operand::Copy(none) }], Change::Take);
+    }
+
+    /// The obligations of the conditions that read the fields the places of `writes` lie in, after `change`.
+    fn changed_fields(&mut self, writes: &[Written], change: Change) {
         let mut concerned: Vec<(Place, DefId, usize)> = Vec::new();
         for w in writes {
             for (base, def, index) in self.constrained_bases(&w.place) {
@@ -61,7 +81,7 @@ impl Builder<'_, '_> {
         for (base, def, i) in concerned {
             let c = self.tcx.typed.structs[&def].fields[i].cond.clone().expect("a field with a condition");
             let cond = instantiate_at(&c.expr, &base, writes);
-            self.field_obligation(def, i, &c, cond, false);
+            self.field_obligation(def, i, &c, cond, change);
         }
     }
 
@@ -108,17 +128,17 @@ impl Builder<'_, '_> {
                 let steps = if base == &TermBase::Var { &path[1..] } else { path };
                 Term::Place { base: place, path: steps.to_vec(), ty }
             });
-            self.field_obligation(def, i, &c, cond, true);
+            self.field_obligation(def, i, &c, cond, Change::Construction);
         }
     }
 
-    /// Pushes the obligation `cond` of the condition `c` of the field `i` of the struct `def`, of a write or a
-    /// construction.
-    fn field_obligation(&mut self, def: DefId, i: usize, c: &Condition, cond: CondExpr<Place>, construction: bool) {
+    /// Pushes the obligation `cond` of the condition `c` of the field `i` of the struct `def`, for a value
+    /// that came about by `change`.
+    fn field_obligation(&mut self, def: DefId, i: usize, c: &Condition, cond: CondExpr<Place>, change: Change) {
         let item = self.tcx.typed.generic_of.get(&def).copied().unwrap_or(def);
         let field = format!("{}.{}", self.tcx.program.def(item).name, self.tcx.typed.structs[&def].fields[i].name);
         let declared = (self.tcx.def_module(item), c.span);
-        let reason = ObligationReason::Field { field, declared, construction };
+        let reason = ObligationReason::Field { field, declared, change };
         let o = CondObligation { cond, text: c.text.clone(), reason, written: Vec::new() };
         self.push(StatementKind::CondObligation(Box::new(o)));
     }

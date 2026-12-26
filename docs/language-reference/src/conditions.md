@@ -563,6 +563,10 @@ change it there and assign it back. `lock x as mut v { .. }` is allowed, and ass
 lambda that captures `v`. A `lock` of a part that the condition reads (`lock v.at as mut a` inside the block) is an error:
 nothing would check the assignments to `a`.
 
+Taking the value of an optional leaves `none`, which is a change too. With `?Key k: size(&k) > 0`, `if some(x) = k { .. }`
+is an error if the condition is not known to hold for `none`. Match a link instead (`if some(x) = &k { .. }`), which leaves
+the value in place.
+
 The same holds for a `sync` variable with a condition: `&mut x`, a link of the type `&mut sync T`, is an error, because
 whoever locks the link does not know the condition. `&x`, which only lends the variable for reading, is allowed.
 
@@ -584,7 +588,9 @@ u0 grow(&mut Span s) {
 ```
 
 - **Creating** a value must fulfil the conditions: `Span(1, 5)` is fine, `Span(5, 1)` is an error.
-- **Writing** a field must keep all conditions that speak about it.
+- **Writing** a field must keep all conditions that speak about it. Taking the value of an optional field writes `none`.
+  Not checked yet: a change further inside a field that a condition passes to a function (`s.p.a = 9` with
+  `P p: top(&p) < 4`).
 - **Reading** a field may rely on them.
 
 Fields that depend on each other often change together. Assign the whole value (`s = Span(3, 4)`), or write several

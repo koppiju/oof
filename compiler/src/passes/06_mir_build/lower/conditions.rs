@@ -26,7 +26,7 @@ use super::Builder;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::{self, ExprId};
 use crate::datastructures::ir::mir::{
-    CondObligation, Const, Local, ObligationReason, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
+    Change, CondObligation, Const, Local, ObligationReason, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, PartStep, Term, TermBase, TermStep, VarCond};
 use crate::datastructures::types::def::DefId;
@@ -154,22 +154,34 @@ impl Builder<'_, '_> {
 
     /// The obligation of the condition of the variable that contains `place`, which was just written.
     pub(super) fn written(&mut self, place: &Place) {
-        self.written_jointly(place, std::slice::from_ref(place));
+        self.changed(place, std::slice::from_ref(place), Change::Assignment);
     }
 
     /// The obligation of the condition of the variable that contains `place`, which was just written together with
-    /// the places `joint` (`place` among them). None if the variable is reached through links and the condition reads none
-    /// of these places: it holds as before. (A variable that is named directly may not have all of its value yet.)
+    /// the places `joint` (`place` among them).
     pub(super) fn written_jointly(&mut self, place: &Place, joint: &[Place]) {
+        self.changed(place, joint, Change::Assignment);
+    }
+
+    /// The obligation of the condition of the variable that contains the optional `place`, whose value was just taken.
+    pub(super) fn taken(&mut self, place: &Place) {
+        self.changed(place, std::slice::from_ref(place), Change::Take);
+    }
+
+    /// The obligation of the condition of the variable that contains `place`, which just changed together with the
+    /// places `joint` (`place` among them). None if the condition reads none of these places, since it holds as before.
+    /// (Except after an assignment to a variable that is named directly: that may be the one that completes its value.)
+    fn changed(&mut self, place: &Place, joint: &[Place], change: Change) {
         let Some((var, vc)) = self.constrained(place) else { return };
         let is_read = |part: Vec<PartStep>| vc.cond.expr.reads(&TermBase::Var, &part);
-        if vc.derefs > 0 && !joint.iter().filter_map(|p| p.part_of(&var)).any(is_read) {
+        let completes = vc.derefs == 0 && change == Change::Assignment;
+        if !completes && !joint.iter().filter_map(|p| p.part_of(&var)).any(is_read) {
             return;
         }
         let name = vc.name.clone();
         let cond = instantiate_var(&vc.cond.expr, &var);
         let text = vc.cond.text.clone();
-        let reason = ObligationReason::Write { var: name, declared: (vc.module, vc.cond.span) };
+        let reason = ObligationReason::Write { var: name, declared: (vc.module, vc.cond.span), change };
         let o = CondObligation { cond: cond.clone(), text, reason, written: joint.to_vec() };
         self.push(StatementKind::CondObligation(Box::new(o)));
         if var.global.is_none() && vc.derefs == 0 {
@@ -192,7 +204,7 @@ impl Builder<'_, '_> {
         let Some(c) = self.tcx.typed.static_conds.get(&self.owner) else { return };
         let name = self.tcx.program.def(self.owner).name.clone();
         let declared = (self.tcx.def_module(self.owner), c.span);
-        let reason = ObligationReason::Write { var: name, declared };
+        let reason = ObligationReason::Write { var: name, declared, change: Change::Assignment };
         let cond = instantiate_var(&c.expr, value);
         let o = CondObligation { cond, text: c.text.clone(), reason, written: vec![value.clone()] };
         self.push(StatementKind::CondObligation(Box::new(o)));

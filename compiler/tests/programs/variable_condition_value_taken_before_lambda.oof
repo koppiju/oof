@@ -1,0 +1,18 @@
+//@ compile-fail: the condition `value(&o) > 0` of `o` is not known to hold after the value is taken here, which leaves `none`
+// The lambda believes the condition of the variable it captures.
+struct K(usize n)
+@pure usize value(&?K k) { if some(it) = k { it.n } else { 0 } }
+u32 share(u32 a, usize b: b > 0) { a / b as u32 }
+?K made() ensure value(&made) > 0 {
+    k := some(K(3))
+    assume value(&k) > 0
+    k
+}
+
+u8 main() {
+    ?K o: value(&o) > 0 = made()
+    part := () => { share(100, value(&o)) }
+    if some(k) = o { discard k }
+    discard part()
+    0
+}

@@ -146,7 +146,9 @@ impl Builder<'_, '_> {
                 if matches!(optional.projection.last(), Some(Projection::Payload)) {
                     optional.projection.pop();
                 }
-                self.push(StatementKind::SetNone(optional));
+                self.field_obligations_of_take(&optional);
+                self.push(StatementKind::SetNone(optional.clone()));
+                self.taken(&optional);
                 Operand::Move(Place::local(t))
             }
         }

@@ -665,11 +665,11 @@ pub enum ObligationReason {
     /// precondition check `check` right after the obligation where it is not proven (D-2026-12-22l,
     /// `hbc::precondition_checks`; `None` once the check is gone with unreachable code)
     Call { callee: String, param: String, declared: Option<(ModuleId, Span)>, check: Option<InstrId> },
-    /// the condition of the variable `var`, declared at `declared`, after a write to it
-    Write { var: String, declared: (ModuleId, Span) },
+    /// the condition of the variable `var`, declared at `declared`, after a change of it
+    Write { var: String, declared: (ModuleId, Span), change: Change },
     /// the condition of a field of a struct (D240, declared at `declared`) that reads the field `field` (`Point.x`):
-    /// after a write of the field, or at a construction of the struct if `construction`
-    Field { field: String, declared: (ModuleId, Span), construction: bool },
+    /// after a change of the field, or at a construction of the struct
+    Field { field: String, declared: (ModuleId, Span), change: Change },
     /// the postcondition of the function `func` (D214), declared at `declared`, at a normal return
     Return { func: String, declared: (ModuleId, Span) },
     /// the condition of the statement `ensure` (D215) where it is written
@@ -680,6 +680,17 @@ pub enum ObligationReason {
     /// right after the obligation: never an error, only tried, so that the checks can go and the `assume` be
     /// suggested as `ensure` where all obligations naming a site are proven (`hbc::assumptions`)
     Assumed { sites: Vec<InstrId> },
+}
+
+/// How the value came about that a condition of a variable or field has to hold for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// a struct value is constructed
+    Construction,
+    /// an assignment writes it
+    Assignment,
+    /// the value of an optional is taken out, which leaves `none`
+    Take,
 }
 
 /// Where a loop invariant is an obligation (D215). Together the sites `Entry` and `Iteration` cover every edge into the

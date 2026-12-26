@@ -1,0 +1,19 @@
+//@ compile-fail: the condition `value(&o) > 0` of `o` is not known to hold after the value is taken here, which leaves `none`
+// The condition of `o` was still believed after its value was taken, and the check of the division left out.
+struct K(usize n)
+@pure usize value(&?K k) { if some(it) = k { it.n } else { 0 } }
+u32 share(u32 a, usize b: b > 0) { a / b as u32 }
+?K made() ensure value(&made) > 0 {
+    k := some(K(3))
+    assume value(&k) > 0
+    k
+}
+
+u8 main() {
+    mut ?K o: value(&o) > 0 = made()
+    if some(k) = o { discard k }
+    old := value(&o)
+    o = made()
+    discard share(100, old)
+    0
+}
