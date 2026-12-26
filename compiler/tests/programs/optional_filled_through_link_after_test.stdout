@@ -1,0 +1,5 @@
+the first scope ends
+destroyed 1
+filled
+the second scope ends
+destroyed 2

@@ -1,0 +1,32 @@
+//@ run
+// An optional tested to be `none` is filled through a link afterwards: its value is destroyed at the end of the scope,
+// once.
+use std.io
+
+struct Noisy(i64 id)
+impl Noisy { @implicit pub u0 drop(Self self) { io::println(f"destroyed {self.id}") } }
+
+u0 filled_after_the_test() {
+    mut ?*Noisy x = none
+    l := &mut x
+    if x == none { *l = some(new Noisy(1)) }
+    io::println("the first scope ends")
+}
+
+u0 filled_while_testing() {
+    mut ?*Noisy x = none
+    l := &mut x
+    if x == none && fill(l, 2) { io::println("filled") }
+    io::println("the second scope ends")
+}
+
+u1 fill(&mut ?*Noisy l, i64 id) {
+    *l = some(new Noisy(id))
+    true
+}
+
+u8 main() {
+    filled_after_the_test()
+    filled_while_testing()
+    0
+}

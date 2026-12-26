@@ -90,7 +90,8 @@ impl Builder<'_, '_> {
         t
     }
 
-    /// `u1` operand telling whether the optional place `p` holds `some`.
+    /// `u1` operand telling whether the optional place `p` holds `some`: a new temporary that nothing links to, which the
+    /// initialization analysis relies on where a branch tests it (`Analysis::none_on_false_edge`).
     pub(super) fn is_some(&mut self, p: &Place) -> Operand {
         let t = Place::local(self.temp(self.tcx.typed.common.bool));
         self.push(StatementKind::Assign(t.clone(), Rvalue::IsSome(p.clone())));

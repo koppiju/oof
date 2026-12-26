@@ -377,7 +377,10 @@ impl Analysis<'_, '_> {
     }
 
     /// The path of the optional that is `none` on the `false` edge of the branch ending `bb`: the branch is on a
-    /// local last assigned `is_some(p)` in the block, and neither `p` nor a path containing it changes after that.
+    /// local last assigned `is_some(p)` in the block, and neither `p` nor a path containing it changes after that by
+    /// name. A write through a link after the test (`*l = some(..)`) is not looked for here: [`Self::clear_some`] ignores
+    /// every optional that a mutable link may reach. The tested local itself is a temporary nothing links to
+    /// (`Builder::is_some`).
     fn none_on_false_edge(&self, locals: &[LocalDecl], bb: &BasicBlock) -> Option<usize> {
         let TerminatorKind::If { cond: Operand::Copy(c) | Operand::Move(c), .. } = &bb.terminator.kind else {
             return None;
