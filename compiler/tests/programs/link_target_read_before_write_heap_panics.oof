@@ -1,0 +1,16 @@
+//@ panic: runtime check B0001 in put failed
+// The same with a write into the array: it must not leave the allocation.
+use std.io
+use std.env
+u0 put(&mut [u64] a, usize k) {
+  mut l := k
+  p := &mut l
+  l = *p + 1
+  if l <= a.len { a[*p] = 7 }
+}
+u8 main() {
+  mut x := new [1u64, 2, 3, 4, 5, 6, 7, 8]
+  put(&mut x, env::args().len + 6)
+  io::println(f"{x.len}")
+  0
+}

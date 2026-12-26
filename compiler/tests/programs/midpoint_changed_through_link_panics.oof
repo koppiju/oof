@@ -1,0 +1,20 @@
+//@ panic: runtime check B0001 in at failed
+// `lo` changes through a link between the difference and the sum: `mid` is no midpoint.
+use std.io
+use std.env
+u8 at([]u8 a, usize j) {
+  mut lo := 0 as usize
+  hi := a.len
+  p := &mut lo
+  t := hi - lo
+  h := t / 2
+  *p = j
+  mid := lo + h
+  if mid >= 1 { return a[mid - 1] }
+  0
+}
+u8 main() {
+  x := new [1u8, 2, 3]
+  io::println(f"{at(x[..], env::args().len + 5)}")
+  0
+}

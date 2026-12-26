@@ -1,0 +1,21 @@
+//@ panic: the precondition `(value(p)) > 0.0` of `inverse` does not hold
+// `value(p)` is known for the variable that holds the result, until the next write to it
+use std.io
+
+@pure f64 value(&f64 v) { *v }
+f64 inverse(f64 x: x > 0.0) { 100.0 / x }
+f64 keep(&f64 a) ensure value(&keep) > 0.0 {
+    x := *a
+    assume value(&x) > 0.0
+    x
+}
+
+u8 main() {
+    mut a := 1.0
+    p := &a
+    a = keep(p)
+    io::println(inverse(value(p)))
+    a = keep(p) - 1.0
+    io::println(inverse(value(p)))
+    0
+}

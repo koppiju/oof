@@ -868,3 +868,39 @@ fn constants_are_not_below_the_values_of_places() {
     assert_eq!(subtractions(&run(&src("*l == *r"))), vec![true]);
     assert_eq!(subtractions(&run(&src("2 <= *r"))), vec![false]);
 }
+
+/// The value read before a write may be changed by the write itself: after `l = *p + 1` with `p` linking to `l`, `*p` is
+/// the new `l`, not a value below it.
+#[test]
+fn an_assignment_to_a_linked_local_gives_no_fact_about_the_link_target() {
+    let kept = |body: &str| {
+        let src = format!("struct S(&mut usize at)\nu8 f([]u8 a, usize k) {{ mut l := k\n p := &mut l\n {body}\n 0 }}\nu8 main() {{ 0 }}");
+        run(&src).reasons("f", RtKind::BoundsCheck).len()
+    };
+    assert_eq!(kept("l = *p + 1\n if l <= a.len { r := a[*p]\n *p = 0\n return r }"), 1);
+    assert_eq!(kept("l = *p - 1\n if *p <= a.len { r := a[l]\n *p = 0\n return r }"), 1);
+    // (in bounds, since `*p` is `l` after the write; but `l <= *p` was computed from the old `*p` and is no reason)
+    assert_eq!(kept("l = *p / 2\n if *p < a.len { r := a[l]\n *p = 0\n return r }"), 1);
+    assert_eq!(kept("l = *p + 1\n e := *p + 1\n if l <= a.len { r := a[e - 1]\n *p = 0\n return r }"), 1);
+    // the link in a struct, in a loop, and in a compound assignment
+    assert_eq!(kept("s := S(p)\n l = *s.at + 1\n if l <= a.len { r := a[*s.at]\n *s.at = 0\n return r }"), 1);
+    assert_eq!(kept("mut h := 0u8\n for q in 0..2 { l = *p + 1\n if l <= a.len { h = a[*p] } }\n *p = 0\n return h"), 1);
+    // the write does not change `i`, so `i < l` holds after it
+    assert_eq!(kept("i := *p\n l = i + 1\n if l <= a.len { r := a[i]\n *p = 0\n return r }"), 0);
+}
+
+/// A midpoint is none if one of the values it is computed from changes in between through a link.
+#[test]
+fn a_midpoint_ends_at_a_write_through_a_link() {
+    let kept = |linked: &str, write: &str| {
+        let src = format!(
+            "u8 f([]u8 a, usize j) {{ mut lo := 0usize\n mut hi := a.len\n mut t := 0usize\n mut h := 0usize\n \
+             p := &mut {linked}\n t = hi - lo\n h = t / 2\n {write}\n mid := lo + h\n \
+             if mid >= 1 {{ r := a[mid - 1]\n *p = 0\n return r }}\n 0 }}\nu8 main() {{ 0 }}"
+        );
+        run(&src).reasons("f", RtKind::BoundsCheck).len()
+    };
+    for linked in ["lo", "h"] {
+        assert_eq!(kept(linked, "*p = j"), 1, "{linked}");
+    }
+}

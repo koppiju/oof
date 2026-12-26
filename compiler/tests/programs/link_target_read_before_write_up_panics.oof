@@ -1,0 +1,18 @@
+//@ panic: runtime check B0001 in at failed
+// `l = *p + 1` with `p` linking to `l`: after the write `*p` is `l`, not a value below it.
+use std.io
+use std.env
+u8 at([]u8 a, usize k) {
+  mut l := k
+  p := &mut l
+  l = *p + 1
+  if l <= a.len { r := a[*p]
+    *p = 0
+    return r }
+  0
+}
+u8 main() {
+  x := new [1u8, 2, 3]
+  io::println(f"{at(x[..], env::args().len + 1)}")
+  0
+}

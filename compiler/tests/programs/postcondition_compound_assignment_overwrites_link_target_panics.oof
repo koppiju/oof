@@ -1,0 +1,15 @@
+//@ panic: the precondition `(*p) > 0` of `pos` does not hold
+// the result is subtracted from the variable that `p` links to: the postcondition compares it with the old `*p`
+use std.io
+use std.env
+
+usize pos(usize x: x > 0) { 100 / x }
+usize dec(&usize a, usize k: *a > k) ensure dec < *a { *a - 1 - k }
+
+u8 main() {
+    mut a := env::args().len + 1
+    p := &a
+    a -= dec(p, 0) + 1
+    io::println(pos(*p))
+    0
+}

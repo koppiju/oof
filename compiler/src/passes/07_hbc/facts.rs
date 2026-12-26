@@ -555,6 +555,7 @@ impl Facts<'_> {
                     self.read(s, o);
                 }
                 self.write(s, dest, self.writes_memory(dest));
+                created.retain(|(_, f)| !self.changed_target(dest, f));
                 s.extend(moved);
                 s.extend(created);
                 s.extend(constructed);
@@ -579,6 +580,14 @@ impl Facts<'_> {
             StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => kill(s, needs_lock),
             StatementKind::EmptyObligation(_) | StatementKind::CondObligation(_) | StatementKind::Nop => {}
         }
+    }
+
+    /// Whether `f`, established by the assignment to `dest`, says that a link points to a place which the write itself
+    /// may have changed: after `l = &mut (**pp).next`, where `pp` may link to `l`, `**pp` is the new target of `l`.
+    /// (The other facts about `dest` name no place outside the value it receives, or none that a `u1` can change.)
+    fn changed_target(&self, dest: &Place, f: &Fact) -> bool {
+        let linked = dest.global.is_none() && self.aliasing.slot_linked(dest.local);
+        linked && matches!(f, Fact::Points(_, p) if self.aliasing.behind_link(p))
     }
 
     /// `Same(a, b)` for a copy `a = b` of one integer local into another: indexing with `a` then names the element

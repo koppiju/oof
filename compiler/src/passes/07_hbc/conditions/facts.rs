@@ -58,6 +58,7 @@
 
 pub(crate) mod linear;
 mod relations;
+mod result_writes;
 mod weakening;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -644,21 +645,7 @@ impl<'r> Facts<'r> {
 
     /// Whether a value of type `t` reaches memory outside itself.
     fn has_indirection(&self, t: TyId) -> bool {
-        let indirect = |k: &TyKind| {
-            matches!(
-                k,
-                TyKind::Link { .. }
-                    | TyKind::Slice { .. }
-                    | TyKind::Owner { .. }
-                    | TyKind::Buffer(_)
-                    | TyKind::Raw { .. }
-                    | TyKind::Fn(_)
-                    | TyKind::Sync { .. }
-                    | TyKind::Future(_)
-                    | TyKind::Param { .. }
-            )
-        };
-        self.rel.tcx.reaches(t, true, &indirect)
+        self.rel.tcx.reaches(t, true, &|k| result_writes::is_foreign_pointer(k) || result_writes::is_owning_pointer(k))
     }
 
     /// Kills the deep `@pure` calls ([`Facts::deep`]): an event that may write any memory reached through links.
@@ -832,15 +819,9 @@ impl<'r> Facts<'r> {
     /// the write, without those that also mention a value the write may change (other than the parts of `target`
     /// itself): they speak of its old value. (`b = *l + 1` where `l` may point to `b`: `*l` is the new `b`, not the
     /// old one; `Same` facts are renamed to a value that stays where they can, as in [`kill`].)
-    fn about_new_value(&self, target: &Place, generated: Vec<Fact>) -> Vec<Fact> {
-        if generated.is_empty() {
-            return generated;
-        }
+    pub fn about_new_value(&self, target: &Place, generated: Vec<Fact>) -> Vec<Fact> {
         let changed = self.changed_by_write(target);
-        let dead = |v: &Val| !v.place().is_some_and(|q| q.starts_with(target)) && changed(v);
-        let mut facts: State = generated.into_iter().collect();
-        kill(&mut facts, &dead, &|_| false);
-        facts.into_iter().collect()
+        without(generated, &|v| !v.place().is_some_and(|q| q.starts_with(target)) && changed(v))
     }
 
     /// `k` if `rv` is `target + k` or `target - k` (integers; `x += 1`, `p.n = p.n - 2`).
@@ -1247,7 +1228,8 @@ impl<'r> Facts<'r> {
             return;
         }
         if let Some(d) = self.place_val(s, dest) {
-            s.insert(Fact::same(d, r));
+            // (the call may also read `dest` through a link that is not known to lead there: `n = next(p)`)
+            s.extend(self.about_new_value(&target, vec![Fact::same(d, r)]));
         }
     }
 
@@ -1480,6 +1462,16 @@ fn axioms(rel: &TypeRel, body: &Body) -> Vec<(Place, CondExpr<Place>)> {
 fn overlaps_storage(q: &Place, p: &Place) -> bool {
     let rest = p.projection.get(q.projection.len()..).unwrap_or_default();
     q.may_overlap(p) && !rest.contains(&Projection::Deref)
+}
+
+/// The facts without those about values that `dead` selects, as [`kill`] leaves them.
+fn without(facts: Vec<Fact>, dead: &dyn Fn(&Val) -> bool) -> Vec<Fact> {
+    if facts.is_empty() {
+        return facts;
+    }
+    let mut facts: State = facts.into_iter().collect();
+    kill(&mut facts, dead, &|_| false);
+    facts.into_iter().collect()
 }
 
 /// Kills the facts about the values that may change (`dead`) and those depending on the locals that may change

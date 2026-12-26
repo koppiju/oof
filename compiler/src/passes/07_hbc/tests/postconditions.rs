@@ -94,6 +94,28 @@ fn callers_know_postconditions() {
     proven(&program("", "u32 f(u32 n) ensure f >= 1 { if n == 0 { return 1 }\n f(n - 1) }"));
 }
 
+/// A `@pure` call in a postcondition reads the result, not what the write of the result overwrites: the fact stays, also
+/// where links to the variable are taken.
+#[test]
+fn callers_know_pure_calls_about_the_result() {
+    let decls = "struct K(usize n)\n@pure usize size(&?K k) { if some(it) = k { it.n } else { 0 } }\n\
+                 usize pos(usize x: x > 0) { x }\n\
+                 ?K made(usize n) ensure size(&made) > 0 { k := some(K(n))\n assume size(&k) > 0\n k }\n";
+    proven(&program(decls, "usize f() { k := made(1)\n pos(size(&k)) }"));
+    proven(&program(decls, "usize f() { mut k := made(1)\n p := &k\n k = made(size(p))\n pos(size(&k)) }"));
+}
+
+/// The fact ends where the function may read the variable through a link in the result: `k` links to itself after the
+/// assignment, and `size(&k)` is 0.
+#[test]
+fn a_result_that_links_to_its_variable_is_not_known() {
+    let decls = "struct K(usize n, ?&K up)\n@pure usize size(&K k) { if some(u) = k.up { u.n } else { k.n } }\n\
+                 usize pos(usize x: x > 0) { x }\nK made(K k: size(&k) > 0) ensure size(&made) > 0 { k }\n";
+    proven(&program(decls, ""));
+    let unproven = "of `pos` is not known to hold";
+    rejected(&program(decls, "usize f() { mut k := K(1, none)\n k = made(K(0, some(&k)))\n pos(size(&k)) }"), unproven);
+}
+
 const RESERVE: &str = "u32 reserve(u32 free, u32 count: count <= free) ensure reserve == free - count { free - count }\n";
 const TAKE: &str = "u32 take(u32 free, u32 count: count <= free) ensure take + count == free { free - count }\n";
 

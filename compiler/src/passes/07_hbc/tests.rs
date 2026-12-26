@@ -114,7 +114,7 @@ fn run_pipeline(src: &str, settings: super::Settings, monomorphize: bool) -> Out
 }
 
 /// Compiles `src` to MIR, fully instrumented, as hybrid borrow checking receives it.
-fn build_mir(src: &str, monomorphize: bool) -> (Program, Typed, MirOutput) {
+pub(super) fn build_mir(src: &str, monomorphize: bool) -> (Program, Typed, MirOutput) {
     let mut diags = Diags::default();
     let mut program = load_source(&with_thread_import(src), &mut diags);
     let mut typed = check_program(&program, &mut diags);

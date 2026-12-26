@@ -563,12 +563,9 @@ impl<'r> Bounds<'r> {
     /// What a write to `p` ends besides the lengths of the sequences it replaces: the values of the places it may
     /// change, and the facts a write through a link may invalidate.
     fn overwrite_values(&self, s: &mut State, p: &Place) {
-        // a write that may reach a value loaded through a link or from a global: any write through a link or a slice,
-        // into a global or into a local a link or slice may point into
-        let indirect = self.lengths.through_pointer(p);
-        let aliasing = indirect || p.global.is_some() || self.lengths.addressed().contains(&p.local);
-        s.retain(|f| !value_places(f).into_iter().any(|q| replaces(p, q) || aliasing && self.volatile_value(q)));
-        if indirect {
+        let changed = self.changed_values(p);
+        s.retain(|f| !value_places(f).into_iter().any(&changed));
+        if self.lengths.through_pointer(p) {
             // a value without sequences, links or owners in it cannot change a length elsewhere when it is
             // overwritten (`v[i] = 0` through a link), but it may be a local that a link points to; one with links
             // or owners but no sequence (`heap.items[i] = item`) changes only what stored pointers lead to
@@ -577,14 +574,31 @@ impl<'r> Bounds<'r> {
                 Overwrite::Pointers => self.kill_reached(s, |q| self.lengths.through_stored_pointer(q)),
                 Overwrite::Sequences => self.kill_aliased(s),
             }
-        } else if aliasing {
-            // a direct write to storage that links may point to may replace a sequence a link with an unknown
-            // target reaches (`r := id(&mut v)`, then `v = [7]`: `r.len` is the new length), or a link or owner on
-            // the way to one
-            let w = self.rel.place_ty(&self.body.locals, p);
-            let reached = |q: &Place| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w));
-            s.retain(|f| !len_fact(f).is_some_and(reached));
+        } else {
+            let changed = self.changed_lengths(p);
+            s.retain(|f| !len_fact(f).is_some_and(&changed));
         }
+    }
+
+    /// The places whose value a write to `p` may change: those in `p` and around it, and for a write that may reach a
+    /// value loaded through a link or from a global (any write through a link or a slice, into a global or into a local
+    /// a link or slice may point into) the volatile ones ([`Self::volatile_value`]).
+    fn changed_values(&self, p: &Place) -> impl Fn(&Place) -> bool {
+        let aliasing = self.lengths.through_pointer(p) || self.linkable(p);
+        move |q| replaces(p, q) || aliasing && self.volatile_value(q)
+    }
+
+    /// The sequences elsewhere whose length a direct write to `p` (not through a pointer) may change: a write to storage
+    /// that links may point to may replace a sequence a link with an unknown target reaches (`r := id(&mut v)`, then
+    /// `v = [7]`: `r.len` is the new length), or a link or owner on the way to one.
+    fn changed_lengths(&self, p: &Place) -> impl Fn(&Place) -> bool {
+        let written = self.linkable(p).then(|| self.rel.place_ty(&self.body.locals, p));
+        move |q| written.is_some_and(|w| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w)))
+    }
+
+    /// Whether links or slices may point into the storage of `p` itself: a global, or a local whose address is taken.
+    fn linkable(&self, p: &Place) -> bool {
+        p.global.is_some() || self.lengths.addressed().contains(&p.local)
     }
 
     /// The facts a call of `callee` may invalidate: those of [`Self::kill_aliased`], except the lengths and values the
@@ -666,13 +680,32 @@ impl<'r> Bounds<'r> {
             return;
         };
         // facts derived from the old value of `d` are computed before `d` is killed
-        let generated = self.assigned_facts(s, d, rv);
-        let counted = counted_up(s, d, rv);
-        let ordered = if self.int_ty(d).is_some() { self.integer_facts(s, d, rv) } else { Vec::new() };
+        let mut new: State = self.assigned_facts(s, d, rv).into_iter().collect();
+        new.extend(counted_up(s, d, rv));
+        if self.int_ty(d).is_some() {
+            new.extend(self.integer_facts(s, d, rv));
+        }
         Self::kill_local(s, d);
-        // (the value of a place indexed by `d` computed from the old value is that of another place now)
-        let stale = |f: &Fact| value_places(f).into_iter().any(|q| place_mentions(q, d));
-        s.extend(generated.into_iter().chain(counted).chain(ordered).filter(|f| !stale(f)));
+        self.keep_unwritten(&mut new, d);
+        s.extend(new);
+    }
+
+    /// Of the facts `new` about the new value of the whole local `d`, computed from the state before the write to `d`,
+    /// keeps those that hold after it. In them `d` stands for the new value, and everything else has to be a value the
+    /// write leaves as it is: `l = *p + 1` gives `*p < l` for the value `*p` had before, and if `p` links to `l`, the
+    /// write has just changed it. So the facts end that a write to `d` ends ([`Self::changed_values`],
+    /// [`Self::changed_lengths`]), and those about a place indexed by `d`, which is another place now.
+    ///
+    /// Every rule that generates facts for an assignment has to pass its facts through here.
+    fn keep_unwritten(&self, new: &mut State, d: Local) {
+        let written = Place::local(d);
+        let (values, lengths) = (self.changed_values(&written), self.changed_lengths(&written));
+        new.retain(|f| {
+            let value_changed = value_places(f).into_iter().any(|q| place_mentions(q, d) || values(q));
+            // (the length of `d` itself is that of the new value: `d = new [..]`)
+            let length_changed = len_fact(f).is_some_and(|q| *q != written && (place_mentions(q, d) || lengths(q)));
+            !value_changed && !length_changed
+        });
     }
 
     /// The facts `d = rv` establishes about the new value of the whole local `d`, computed from the facts about the

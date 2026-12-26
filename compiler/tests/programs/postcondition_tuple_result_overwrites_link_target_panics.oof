@@ -1,0 +1,15 @@
+//@ panic: the precondition `(*p) > 0` of `pos` does not hold
+// the postcondition compares a part of the result with the old value of `*p`; the write of the tuple changes `*p`
+use std.io
+
+usize pos(usize x: x > 0) { 100 / x }
+(usize, usize) step(&usize a: *a > 0) ensure step.0 < *a && step.1 >= *a { (*a - 1, *a) }
+
+u8 main() {
+    mut t := (1 as usize, 5 as usize)
+    p := &t.0
+    t = step(p)
+    io::println(pos(t.1))
+    io::println(pos(*p))
+    0
+}

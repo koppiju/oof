@@ -54,6 +54,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A joint assignment that overwrites links in fields or elements (`ls[0], ls[1] = ls[1], ls[0]`) did not release the old
   links. A lifetime check could then fail in a right program: "the object is destroyed or relocated while links to it
   still exist".
+- Reads and writes past the end of an array in safe code are fixed. After `p := &mut l` and `l = *p + 1` the compiler still
+  took `*p` for the value before the write, one below `l`, and removed the bounds check of `a[*p]` after a test of `l`.
+  The same happened to a midpoint `lo + (hi - lo) / 2` computed in several statements if one of its parts was changed
+  through a link in between.
 - A use after free in safe code is fixed: the compiler leaves out link counts that cancel each other out, and could give
   back the count of one link for another. This happened where a link replaced the one it was stored through
   (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), and where a variable that is a link was changed through a

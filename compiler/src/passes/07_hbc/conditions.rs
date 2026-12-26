@@ -462,7 +462,8 @@ fn transfer(cx: &Facts, b: usize, s: &State) -> Edges<State> {
 /// global or calls a function is left out as well (see the module documentation). The arithmetic of a postcondition
 /// that holds is defined — a proof showed it ([`terms::resolve`]), and the check of one written with `assume`
 /// computes with overflow checks — so its conjuncts with arithmetic are facts as well
-/// ([`terms::defined_arithmetic_facts`]).
+/// ([`terms::defined_arithmetic_facts`]). A fact about a value the write of the result may change is dropped: the
+/// postcondition speaks of the value at the return (`l = dec(p)` where `p` may point to `l`).
 fn postcondition_facts(cx: &Facts, s: &State, g: DefId, args: &[Operand], destination: &Place) -> Vec<facts::Fact> {
     let Some(sig) = cx.rel.tcx.typed.fns.get(&g) else { return Vec::new() };
     let Some(post) = sig.postcondition.as_ref().filter(|_| sig.error_ty.is_none()) else { return Vec::new() };
@@ -502,7 +503,7 @@ fn postcondition_facts(cx: &Facts, s: &State, g: DefId, args: &[Operand], destin
             out.extend(conjunct_facts(cx, s, &c));
         }
     }
-    out
+    cx.about_result(&written, out)
 }
 
 /// The term `path` (of type `ty`) of the argument `a` after the call: a constant, or a place that the call can

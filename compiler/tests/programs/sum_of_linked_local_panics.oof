@@ -1,0 +1,21 @@
+//@ panic: index 4 out of range for length 4
+// `*qs[k]` is `l` itself, found through a link in an array that moved: the assignment changes both sides of `*qs[k] < l`.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+u8 main() {
+    a := [1u8, 2, 3, 4]
+    mut l := op(3)
+    mut ps := new [&mut usize]
+    ps.push(&mut l)
+    qs := ps
+    k := op(0)
+    if k < qs.len {
+        l = *qs[k] + 1
+        if l <= a.len { io::println(a[*qs[k]]) }
+    }
+    0
+}

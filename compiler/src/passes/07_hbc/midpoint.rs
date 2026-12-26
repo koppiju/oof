@@ -8,13 +8,16 @@
 //! - `lo + (hi - lo) / 2`: `hi - lo` did not panic, so `lo <= hi`, and `lo <= mid <= hi`; if `lo < hi`, `mid < hi`;
 //! - `(lo + hi) / 2`: if `lo <= hi`, `lo <= mid <= hi`; if `lo < hi`, `mid < hi`.
 //!
+//! In between, `lo`, `hi`, `t`, `h` and `s` must keep their values: nothing may assign them, nor write through a link that may lead to
+//! them.
+//!
 //! (Mechanized as `halved_between`, `halved_below`, `averaged_between` and `averaged_below` of the bounds model.)
 
 use std::collections::HashMap;
 
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::mir::{Body, Const, Local, Operand, Rvalue, Statement, StatementKind};
+use crate::datastructures::ir::mir::{Body, Const, Local, Operand, RtOpKind, Rvalue, Statement, StatementKind};
 use crate::datastructures::types::ty::TyKind;
 
 /// How a midpoint is computed.
@@ -105,20 +108,32 @@ fn defined(before: &[Statement], t: Local, op: BinOp) -> Option<(usize, (Local, 
     }
 }
 
-/// The last assignment to the whole local `l` among `before`, if nothing assigns it after.
+/// The last assignment to the whole local `l` among `before`, if `l` keeps its value from there on ([`assigns`]).
 fn last_assignment(before: &[Statement], l: Local) -> Option<(usize, &Rvalue)> {
-    before.iter().enumerate().rev().find_map(|(i, st)| match &st.kind {
+    let (at, rv) = before.iter().enumerate().rev().find_map(|(i, st)| match &st.kind {
         StatementKind::Assign(dest, rv) if dest.whole_local() == Some(l) => Some((i, rv)),
         _ => None,
-    })
+    })?;
+    (!assigns(&before[at + 1..], &[l])).then_some((at, rv))
 }
 
-/// Whether one of the statements assigns one of the locals (or ends or starts its storage).
+/// Whether one of the statements may change one of the locals (or ends or starts its storage). A local may also change
+/// without being named, by a write through a link to it (`*p = 9`) or by a destructor, so only statements that change
+/// nothing but the local they name are followed.
 fn assigns(statements: &[Statement], locals: &[Local]) -> bool {
     statements.iter().any(|st| match &st.kind {
-        StatementKind::Assign(dest, _) => dest.global.is_none() && locals.contains(&dest.local),
+        StatementKind::Assign(dest, _) => match dest.whole_local() {
+            Some(l) => locals.contains(&l),
+            None => true,
+        },
         StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => locals.contains(l),
-        _ => false,
+        StatementKind::Nop | StatementKind::CondObligation(_) | StatementKind::EmptyObligation(_) => false,
+        // a check changes nothing but the local its result is stored in; other threads may write while a lock is waited for
+        StatementKind::Rt(op) => {
+            let locks = matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. });
+            locks || op.test.as_ref().is_some_and(|p| p.whole_local().is_none_or(|l| locals.contains(&l)))
+        }
+        _ => true,
     })
 }
 

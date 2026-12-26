@@ -1,0 +1,14 @@
+//@ panic: the precondition `(*p) > 0` of `pos` does not hold
+// as with a comparison alone: a disjunction (`!down || step < *a`) speaks of the old `*p`, too
+use std.io
+
+usize pos(usize x: x > 0) { 100 / x }
+usize step(&usize a, u1 down: *a > 0) ensure !down || step < *a { if down { *a - 1 } else { *a } }
+
+u8 main() {
+    mut a := 1 as usize
+    p := &a
+    a = step(p, true)
+    io::println(pos(*p))
+    0
+}

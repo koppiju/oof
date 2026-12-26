@@ -1,0 +1,21 @@
+//@ panic: the precondition `(*p) > 0` of `pos` does not hold
+// the result is written to two variables, one of which `p` links to
+use std.io
+use std.env
+
+struct Step(usize next, usize last)
+
+usize pos(usize x: x > 0) { 100 / x }
+Step step(&usize a: *a > 0) ensure step.next < *a && step.last >= *a { Step(*a - 1, *a) }
+
+u8 main() {
+    mut a := env::args().len
+    mut b := 4 as usize
+    p := &a
+    q := &b
+    s := step(p)
+    a, b = s.next, s.last
+    io::println(pos(*q))
+    io::println(pos(*p))
+    0
+}
