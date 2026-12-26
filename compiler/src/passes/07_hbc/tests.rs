@@ -161,5 +161,15 @@ impl Out {
     }
 }
 
+/// A `main` for the tests of a function `f` of the type `ty` whose callers are not known: its address is taken, and
+/// memory is reinterpreted as a pointer to a function of its type, so code the compiler does not see may call it
+/// with any arguments. (A function no call reaches is never run: everything holds of its parameters.)
+fn exposing_main(f: &str, ty: &str) -> String {
+    format!(
+        "extern \"C\" {{ #mut u8 malloc(usize n) }}\n\
+         u8 main() {{ discard {f}\n discard unsafe malloc(8) as #mut {ty}\n 0 }}"
+    )
+}
+
 /// A list node type used by several tests.
 const NODE: &str = "struct Node(i32 v, ?*mut Node next)\n";

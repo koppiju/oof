@@ -323,3 +323,27 @@ fn ownership_swap_with_a_call_between_the_links_stays() {
     ));
     assert!(!o.reasons("odd", RtKind::OwnershipCheck).is_empty());
 }
+
+/// A tree whose nodes own their members, as a document model builds it.
+const DOCUMENT: &str = "struct Member(i64 key, Tree value)\nenum Tree(Leaf(i64), List([Tree]), Obj(*mut Node))\n\
+                    struct Node([Member] members)\n";
+
+/// `replace` moves the old value out of the place it is given and installs the new one there: putting the old
+/// value back into the place it came from is an installation into its place of origin, whatever the callers pass.
+/// A value that received owners from elsewhere in between says nothing.
+#[test]
+fn ownership_put_back_after_replace() {
+    let main = exposing_main("touch", "fn u0 (&mut Tree)");
+    let o = run(&format!(
+        "{DOCUMENT}u0 touch(&mut Tree t) {{\n match replace(t, Tree::Leaf(0)) {{\n \
+         Tree::Leaf(v) => {{ *t = Tree::Leaf(v + 1) }}\n other => {{ *t = other }}\n }}\n}}\n{main}"
+    ));
+    assert!(o.all_proven("touch", RtKind::OwnershipCheck), "{:?}", o.reasons("touch", RtKind::OwnershipCheck));
+    let main = exposing_main("graft", "fn u0 (&mut Tree, &mut Tree)");
+    let o = run(&format!(
+        "{DOCUMENT}u0 graft(&mut Tree t, &mut Tree from) {{\n match replace(t, Tree::Leaf(0)) {{\n \
+         Tree::List(mut items) => {{ items.push(replace(from, Tree::Leaf(1)))\n *t = Tree::List(items) }}\n \
+         other => {{ *t = other }}\n }}\n}}\n{main}"
+    ));
+    assert!(!o.reasons("graft", RtKind::OwnershipCheck).is_empty());
+}
