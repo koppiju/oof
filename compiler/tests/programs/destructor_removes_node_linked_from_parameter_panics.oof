@@ -1,0 +1,42 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// Like destructor_removes_node_linked_from_other_member_panics, with the two values in the parameters of a function.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+}
+
+struct Tree(*mut Node root)
+
+impl Tree {
+    @implicit pub u0 drop(Self self) { drop_first(&mut *self.root) }
+}
+
+u0 drop_first(&mut Node n) {
+    if n.kids.len > 0 { discard n.kids.swap_remove(0) }
+}
+
+Tree build() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    t.root.add(2)
+    if t.root.kids.len > 0 { t.root.kids[0].add(3) }
+    t
+}
+
+/// Takes node 3 out of the tree. Its `parent` still links to node 2.
+?*mut Node take_grandchild(&mut Tree t) {
+    if t.root.kids.len == 0 { return none }
+    if t.root.kids[0].kids.len == 0 { return none }
+    t.root.kids[0].kids.swap_remove(0)
+}
+
+u0 sink(Tree t, ?*mut Node held) { io::println("sink") }
+
+u8 main() {
+    mut t := build()
+    held := take_grandchild(&mut t)
+    sink(t, held)
+    0
+}

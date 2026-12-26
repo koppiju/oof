@@ -1,0 +1,33 @@
+//@ run
+//@ report: 1 check (1 ownership)
+// The destructor removes a node that nothing else links to: no lifetime check is needed.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+}
+
+struct Tree(*mut Node root)
+
+impl Tree {
+    @implicit pub u0 drop(Self self) { drop_first(&mut *self.root) }
+}
+
+u0 drop_first(&mut Node n) {
+    if n.kids.len > 0 { discard n.kids.swap_remove(0) }
+}
+
+Tree build() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    t.root.add(2)
+    if t.root.kids.len > 0 { t.root.kids[0].add(3) }
+    t
+}
+
+u8 main() {
+    t := build()
+    io::println(f"{t.root.kids.len}")
+    0
+}

@@ -13,13 +13,16 @@ use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, Statem
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::hbc::foreign_calls::may_call_back;
-use crate::passes::hbc::summaries::callees;
+use crate::passes::hbc::summaries::{callees, destroyed_values, ended_locals};
 use crate::passes::hbc::types::{TySet, TypeRel};
 use crate::utils::fx_hash::FxHashMap;
 
 /// The holders at the calls of a body: for every call (and destructor run), the function called and the locals
 /// that may hold a value meanwhile ([`holders_across_calls`]).
-type CallHolders = Vec<(Option<DefId>, BTreeSet<Local>)>;
+type CallHolders = Vec<(Option<DefId>, Held)>;
+
+/// The locals of a body that may hold a value.
+type Held = BTreeSet<Local>;
 
 /// The call graph backwards.
 struct CallGraph {
@@ -166,8 +169,7 @@ fn holders_across_calls(
     rel: &TypeRel,
     body: &Body,
     wanted: &dyn Fn(Local) -> bool,
-) -> Vec<(Option<DefId>, BTreeSet<Local>)> {
-    type Held = BTreeSet<Local>;
+) -> CallHolders {
     let linkish = wanted;
     let read = |held: &mut Held, o: &Operand| {
         if let Operand::Move(p) = o
@@ -184,32 +186,27 @@ fn holders_across_calls(
             held.insert(dest.local);
         }
     };
-    // the effect of a statement; `Some` with the holders at a destruction that runs user code
-    let statement = |held: &mut Held, st: &StatementKind| -> Option<Held> {
+    let statement = |held: &mut Held, st: &StatementKind| {
         match st {
             StatementKind::Assign(dest, rv) => {
                 rv.operands().into_iter().for_each(|o| read(held, o));
                 write(held, dest);
-                None
             }
             StatementKind::SetNone(p) => {
                 if let Some(l) = p.whole_local() {
                     held.remove(&l);
                 }
-                None
             }
             StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
                 held.remove(l);
-                None
             }
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
                 // (a local of which a part outlives the group still holds it)
-                crate::passes::hbc::summaries::ended_locals(body, st).into_iter().for_each(|l| {
+                for l in ended_locals(body, st) {
                     held.remove(&l);
-                });
-                crate::passes::hbc::summaries::runs_destructors(rel, body, st).then(|| held.clone())
+                }
             }
-            _ => None,
+            _ => {}
         }
     };
     // (intrinsics that run no code of the program: no function is called from them)
@@ -253,18 +250,26 @@ fn holders_across_calls(
         let Some(mut held) = s else { continue };
         let bb = &body.blocks[b];
         for st in &bb.statements {
-            if let Some(during) = statement(&mut held, &st.kind) {
-                // the destructors of the types of the destroyed values
-                let places = crate::passes::hbc::summaries::destroyed_places(&st.kind).map_or(&[][..], |(places, _)| places);
-                for p in places {
-                    match rel.place_ty(&body.locals, p) {
-                        Some(t) => out.extend(rel.destructors(t).into_iter().map(|d| (Some(d), during.clone()))),
-                        None => out.push((None, during.clone())),
-                    }
-                }
-            }
+            out.extend(holders_across_destructors(rel, body, &st.kind, &held));
+            statement(&mut held, &st.kind);
         }
         out.extend(terminator(&mut held, &bb.terminator.kind));
+    }
+    out
+}
+
+/// The destructors that the statement `st` runs, with the holders meanwhile, where `held` are those before it.
+///
+/// The destructors of a destruction group run one after the other before anything of the group is freed. So while
+/// one of them runs, all members still hold their values, also the other parts of its own member: with
+/// `struct Pair(Tree t, ?*mut Node n)`, the destructor of `t` can meet links that are stored in what `n` owns.
+fn holders_across_destructors(rel: &TypeRel, body: &Body, st: &StatementKind, held: &Held) -> CallHolders {
+    let mut out = CallHolders::new();
+    for p in destroyed_values(st) {
+        match rel.place_ty(&body.locals, p) {
+            Some(t) => out.extend(rel.destructors(t).into_iter().map(|d| (Some(d), held.clone()))),
+            None => out.push((None, held.clone())),
+        }
     }
     out
 }

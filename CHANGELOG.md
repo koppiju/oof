@@ -329,6 +329,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`if early { take(p.x) }`) lost the links in its other fields for the analysis when its destructor ran, although the
   fields are destroyed later. A value between the two that `p.y` still linked to was destroyed without a check, even
   with `--strict`. The links now count until the last part of the struct is destroyed.
+- Fixed (memory safety): a destructor that removes elements through a helper function could free an object that another
+  variable of the same scope still linked to, for example a node taken out of the tree before. The variables that end
+  together counted as gone before their destructors ran. They count until the last destructor ran now, and the lifetime
+  check in the helper function stops the program.
 - Fixed (memory safety): a destructor that left a link into storage its value owns in the value itself
   (`self.own.at = some(&*self.r)`), which a destructor running after it in the same destruction moved on
   (`self.out.at = self.at`), left a dangling link without a check: the destruction gave every destructor the links

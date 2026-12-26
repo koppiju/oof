@@ -1,0 +1,45 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `_held` and `t` end in one destruction group. The destructor of `t` removes node 2 through a helper function while
+// `_held` still owns node 3, which links to it: the variables of the group hold their values until its destructors ran.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids, ?&mut Node parent)
+
+impl Node {
+    u0 mut.add(i64 id) { this.kids.push(new Node(id, new [*mut Node], this)) }
+}
+
+struct Tree(*mut Node root)
+
+impl Tree {
+    @implicit pub u0 drop(Self self) { drop_first(&mut *self.root) }
+}
+
+u0 drop_first(&mut Node n) {
+    if n.kids.len > 0 { discard n.kids.swap_remove(0) }
+}
+
+Tree build() {
+    t := Tree(new Node(1, new [*mut Node], none))
+    t.root.add(2)
+    if t.root.kids.len > 0 { t.root.kids[0].add(3) }
+    t
+}
+
+/// Takes node 3 out of the tree. Its `parent` still links to node 2.
+?*mut Node take_grandchild(&mut Tree t) {
+    if t.root.kids.len == 0 { return none }
+    if t.root.kids[0].kids.len == 0 { return none }
+    t.root.kids[0].kids.swap_remove(0)
+}
+
+u0 work() {
+    mut t := build()
+    _held := take_grandchild(&mut t)
+    io::println("end")
+}
+
+u8 main() {
+    work()
+    0
+}
