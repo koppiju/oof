@@ -391,6 +391,30 @@ u8 main() {
 }
 
 #[test]
+fn an_element_access_past_the_length_is_a_fault() {
+    // the bounds check of `a[i]` is removed, as if a wrong proof or a check made before the `clear` had let it pass
+    let src = "use std.io\n\nu8 main() {\n    mut a := new [i64]\n    for i in 0..4 { a.push(i as i64) }\n\
+               \x20   p := &mut a as #mut [i64]\n    i := 2usize\n    if i < a.len {\n\
+               \x20       unsafe { (*p).clear() }\n        a[i] = 7\n    }\n    io::println(f\"{a.len}\")\n    0\n}\n";
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("interpreter-len-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the test");
+    let path = dir.join("past_len.oof");
+    std::fs::write(&path, src).expect("the source");
+    let mut checked = check(&path, &Dependencies::default(), &DiskSources, Options::default()).expect("compiles");
+    let mut removed = 0;
+    for st in checked.mir.bodies.values_mut().flat_map(|b| b.blocks.iter_mut()).flat_map(|b| b.statements.iter_mut()) {
+        if matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckBounds { .. })) {
+            st.kind = StatementKind::Nop;
+            removed += 1;
+        }
+    }
+    assert_eq!(removed, 1, "the program has one bounds check");
+    let outcome = interpreter::run(&checked, &Config::default(), &mut Captured::default());
+    let expected = "access to element 2 of a growable array of length 0";
+    assert!(matches!(&outcome.result, Err(Stop::Fault(m)) if m.contains(expected)), "{:?}", outcome.result);
+}
+
+#[test]
 fn a_runaway_loop_stops_at_the_step_limit() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("interpreter-limit-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory for the test");

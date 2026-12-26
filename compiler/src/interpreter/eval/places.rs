@@ -7,7 +7,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::layout::Member;
 use crate::interpreter::limits::Run;
-use crate::interpreter::memory::Addr;
+use crate::interpreter::memory::{Addr, Fault};
 use crate::passes::c_parts::OptRepr;
 
 /// The type of a place: a sized type, or the unsized target of a slice or growable array, or a variant of an enum.
@@ -85,6 +85,18 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Faults unless `index` lies below the current length of the slice or growable array at `addr` (of type `ty`,
+    /// named `what`). The compiler checks every index before the access (or proves it in bounds), but a check made
+    /// before a destructor or another write changed the length would let a native build read or write past the
+    /// elements, or into storage the elements left: the interpreter reports that as undefined behaviour.
+    fn within_len(&mut self, index: u64, addr: Addr, ty: TyId, what: &str) -> Run<()> {
+        let len = self.read_member_u64(addr, ty, Member::Len)?;
+        if index < len {
+            return Ok(());
+        }
+        Err(self.fault(Fault(format!("access to element {index} of a {what} of length {len}"))))
+    }
+
     /// The `usize` value of the local `l`.
     pub(crate) fn read_usize(&mut self, l: Local) -> Run<u64> {
         let addr = self.local_addr(l);
@@ -129,12 +141,14 @@ impl<'a> Machine<'a> {
             },
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::SliceTarget { slice, elem, fat }) => {
                 let index = self.index(proj)?;
+                self.within_len(index, fat, slice, "slice")?;
                 let data = self.read_member_addr(fat, slice, Member::Ptr)?;
                 let size = self.layouts.size(elem);
                 Ok(PlaceRef { addr: data.offset_by(index.wrapping_mul(size)), ty: PlaceTy::Ty(elem) })
             }
             (Projection::Index(_) | Projection::ConstIndex(_), PlaceTy::BufferTarget { buffer, elem, buf }) => {
                 let index = self.index(proj)?;
+                self.within_len(index, buf, buffer, "growable array")?;
                 let data = self.read_member_addr(buf, buffer, Member::Data)?;
                 let size = self.layouts.size(elem);
                 Ok(PlaceRef { addr: data.offset_by(index.wrapping_mul(size)), ty: PlaceTy::Ty(elem) })
