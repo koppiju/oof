@@ -310,10 +310,12 @@ impl<'p> Checker<'p> {
 
     /// The value of the associated constant `path` (D201) for the type of the path (`Pair[u8]::ZERO`, `Self::ZERO`
     /// in a generic impl, `u32::MAX` with the type `ty` of a built-in type): the value itself if it folds
-    /// (`assoc_consts`), otherwise its function called without arguments.
+    /// (`assoc_consts`), otherwise its function called without arguments. `explicit`: the type arguments of the path.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn assoc_constant_value(
         &mut self,
         path: &ast::Path,
+        explicit: &[TyId],
         fs: &[DefId],
         ty: Option<TyId>,
         ex: Expect,
@@ -323,10 +325,14 @@ impl<'p> Checker<'p> {
         let known = match (ty, path.segments[0].name.as_str(), self.self_ty) {
             (Some(t), _, _) => fs.first().and_then(|f| self.impl_args_for(*f, t)).unwrap_or_default(),
             (None, "Self", Some(st)) => self.type_args_of(st),
-            _ => vec![],
+            _ => explicit.to_vec(),
         };
-        if let Some(&f) = fs.first()
-            && let Some(value) = self.folded_constant_expr(f, &known, span, origin)
+        let covering = match ty {
+            Some(_) => fs.first().map(|f| (*f, known.clone())),
+            None => self.covering_constant(fs, &known),
+        };
+        if let Some((f, args)) = covering
+            && let Some(value) = self.folded_constant_expr(f, &args, span, origin)
         {
             return value;
         }

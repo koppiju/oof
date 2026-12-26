@@ -7,7 +7,8 @@
 //! type to `lints::constants::evaluate`, which the checks of function bodies use as well: a constant has one value,
 //! whoever computes it. Why an expression has none: `const_errors.rs`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use super::assoc_consts::ConstValue;
 use super::coerce::int_widens;
@@ -243,7 +244,7 @@ impl<'p> Checker<'p> {
                     }
                 }
             }
-            K::Path { path, .. } if let Some((v, _)) = self.assoc_constant_int(scope, path, e.span) => v,
+            K::Path { path, type_args } if let Some((v, _)) = self.assoc_constant_int(scope, path, type_args, e.span) => v,
             K::Call { callee, args } if args.is_empty() => {
                 self.type_query_int(scope, callee).map(|(v, _)| v).ok_or_else(not_constant)
             }
@@ -346,7 +347,7 @@ impl<'p> Checker<'p> {
                 int_ty_of(&self.types, t)
             }
             K::Sizeof(_) => Some(IntTy::Usize),
-            K::Path { path, .. } if let Some((_, ty)) = self.assoc_constant_int(scope, path, e.span) => ty,
+            K::Path { path, type_args } if let Some((_, ty)) = self.assoc_constant_int(scope, path, type_args, e.span) => ty,
             K::Call { callee, args } if args.is_empty() => self.type_query_int(scope, callee).map(|(_, ty)| ty),
             K::Path { path, .. } => match self.program.resolve_path(scope.module, path) {
                 Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Static => self.static_int_ty(d),
@@ -380,7 +381,7 @@ impl<'p> Checker<'p> {
 
     /// The result of `f` without the diagnostics it reports: for a second look at something that is reported when
     /// it is checked.
-    fn silently<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn silently<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let reported = self.diags.list.len();
         let r = f(self);
         self.diags.list.truncate(reported);
@@ -393,13 +394,10 @@ impl<'p> Checker<'p> {
         &mut self,
         scope: ConstScope<'_>,
         path: &ast::Path,
+        type_args: &[ast::Type],
         span: Span,
     ) -> Option<(Result<i128, ConstError>, Option<IntTy>)> {
-        let saved = std::mem::replace(&mut self.module, scope.module);
-        let found = self.assoc_constant_of_path(path);
-        self.module = saved;
-        let (f, args) = found?;
-        let args: Vec<TyId> = args.into_iter().map(|t| self.types.subst(t, scope.args)).collect();
+        let (f, args) = self.assoc_constant_in(scope, path, type_args)?;
         let value = match self.assoc_constant_folded(f, &args) {
             Some(ConstValue::Int(v)) => Ok(v),
             _ => {
@@ -586,6 +584,71 @@ impl<'p> Checker<'p> {
             }
             K::Block(b) => b.stmts.is_empty() && b.tail.is_some_and(|t| self.is_constant_expr(body, t)),
             _ => false,
+        }
+    }
+
+    /// Reports every cycle of constants of types that need each other's values (`A = Self::B`, `B = Self::A`, also by way
+    /// of globals) once. The constants that have values are literals in the checked bodies, so only the uses of those
+    /// without one are left there.
+    pub(super) fn report_constant_cycles(&mut self) {
+        let mut constants: Vec<DefId> = self.bodies.keys().copied().filter(|f| self.is_assoc_constant(*f)).collect();
+        constants.sort();
+        let mut reported = HashSet::new();
+        for start in constants {
+            if reported.contains(&start) {
+                continue;
+            }
+            let Some(cycle) = self.constant_cycle(start) else { continue };
+            reported.extend(cycle.iter().map(|(d, _)| *d));
+            let names: Vec<String> = cycle.iter().map(|(d, _)| self.constant_name(*d)).collect();
+            let def = self.program.def(start);
+            let mut d = const_errors::constant_cycle(def.module, def.span, &names);
+            for (i, (reader, at)) in cycle.iter().enumerate() {
+                let read = &names[(i + 1) % names.len()];
+                d = d.label(self.program.def(*reader).module, *at, format!("the value of `{read}` is needed here"));
+            }
+            self.emit(d);
+        }
+    }
+
+    /// The shortest cycle of constants and globals from the constant `start` back to it, each with the place where it
+    /// reads the next one.
+    fn constant_cycle(&self, start: DefId) -> Option<Vec<(DefId, Span)>> {
+        let mut read_by: BTreeMap<DefId, (DefId, Span)> = BTreeMap::new();
+        let mut queue = VecDeque::from([start]);
+        while let Some(reader) = queue.pop_front() {
+            for (read, at) in self.constants_read(reader) {
+                if let Entry::Vacant(first) = read_by.entry(read) {
+                    first.insert((reader, at));
+                    queue.push_back(read);
+                }
+            }
+        }
+        let mut cycle = vec![*read_by.get(&start)?];
+        while let Some((reader, _)) = cycle.last().filter(|(d, _)| *d != start) {
+            cycle.push(read_by[reader]);
+        }
+        cycle.reverse();
+        Some(cycle)
+    }
+
+    /// The constants without a value and the globals that the value of the constant or global `d` reads.
+    fn constants_read(&self, d: DefId) -> Vec<(DefId, Span)> {
+        let Some(body) = self.bodies.get(&d).or_else(|| self.statics.get(&d).map(|(_, body)| body)) else { return Vec::new() };
+        let read = |e: &hir::Expr| match &e.kind {
+            hir::ExprKind::Call { callee, .. } if self.is_assoc_constant(*callee) => Some((*callee, e.span)),
+            hir::ExprKind::Static(global) => Some((*global, e.span)),
+            _ => None,
+        };
+        body.exprs.iter().filter_map(read).collect()
+    }
+
+    /// The constant or global `d` as it is named: a constant with its type (`Point::ORIGIN`).
+    fn constant_name(&self, d: DefId) -> String {
+        let name = &self.program.def(d).name;
+        match self.fn_items.get(&d).and_then(|info| info.self_def) {
+            Some(ty) => format!("{}::{name}", self.program.def(ty).name),
+            None => name.clone(),
         }
     }
 

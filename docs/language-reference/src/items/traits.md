@@ -188,7 +188,9 @@ u8 main() {
 ```
 
 - The value must be a [constant expression](globals.md#constant-expressions). In an `impl` block of a generic type it is
-  computed for each type that the parameters stand for.
+  computed for each type that the parameters stand for. Outside of it, the path names the type with its arguments:
+  `Ring[u16]::SIZE`.
+- Constants may use each other in any order, but a constant whose value needs itself is an error.
 - The constant is named through the type, without parentheses. In generic code it can be named through a type
   parameter: `T::MAX`.
 - Traits and `extern` blocks cannot contain constants, and a constant cannot be `mut` or `sync`.

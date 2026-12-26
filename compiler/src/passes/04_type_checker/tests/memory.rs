@@ -306,6 +306,42 @@ fn associated_constants_compute_in_their_types() {
     assert_eq!(local_ty(&t, "c"), "[u8; 44]");
 }
 
+/// A constant of a generic type is the one of the instance that its path names: with the type arguments of the path, of the
+/// impl that covers them, through `Self::`, the name of the type and several other constants.
+#[test]
+fn constants_of_generic_types_belong_to_an_instance() {
+    let t = ok("struct Pair[A, B](A a, B b)\n\
+                impl Pair[T, u8] {\n pub usize SIZE = sizeof(T)\n pub usize TWICE = Self::SIZE * 2\n \
+                pub usize MORE = Pair[T, u8]::TWICE + 1\n pub usize OTHER = Pair[u8, u16]::SIZE\n}\n\
+                impl Pair[u8, u16] {\n pub usize SIZE = 7\n}\n\
+                u8 main() {\n a := [0u8; Pair[u32, u8]::SIZE]\n b := [0u8; Pair[u16, u8]::TWICE]\n \
+                c := [0u8; Pair[u32, u8]::MORE]\n d := [0u8; Pair[u8, u16]::SIZE]\n e := [0u8; Pair[u32, u8]::OTHER]\n 0 }");
+    for (name, len) in [("a", 4), ("b", 4), ("c", 9), ("d", 7), ("e", 7)] {
+        assert_eq!(local_ty(&t, name), format!("[u8; {len}]"), "{name}");
+    }
+    // a value that is no number is computed by a function, which gets the type arguments as well
+    ok("struct Point(u32 x)\nstruct Set[T](T x)\nimpl Set[T] {\n pub Point ORIGIN = Point(1)\n pub Point START = Self::ORIGIN\n}\n\
+        u8 main() { p := Set[u8]::START\n p.x as u8 }");
+    err("struct Set[T](T x)\nimpl Set[u8] { pub u32 A = 1 }\nu8 main() { Set[u16]::A as u8 }", "`A` is not defined for `Set[u16]`");
+}
+
+/// Constants that need each other's values are reported once, with the places where they do.
+#[test]
+fn cycles_of_constants_are_reported() {
+    let src = "struct P(u8 x)\nimpl P {\n pub u32 A = Self::B + 1\n pub u32 B = P::C\n pub u32 C = Self::A\n pub u32 D = Self::A\n}\n\
+               u8 main() { 0 }";
+    let (msg, _, labels) = only_error(src);
+    assert_eq!(msg, "the values of the constants `P::A`, `P::B`, `P::C` need each other");
+    let needed = ["3: the value of `P::B` is needed here", "4: the value of `P::C` is needed here", "5: the value of `P::A` is needed here"];
+    assert_eq!(labels, needed);
+    let (msg, ..) = only_error("struct S[T](T x)\nimpl S[T] { pub u32 A = Self::A }\nu8 main() { 0 }");
+    assert_eq!(msg, "the value of the constant `S::A` needs itself");
+    let (msg, ..) = only_error("struct P(u8 x)\nimpl P { pub u32 A = G }\nu32 G = P::A\nu8 main() { 0 }");
+    assert_eq!(msg, "the values of the constants `P::A`, `G` need each other");
+    // constants of two instances are two constants
+    ok("struct S[T](T x)\nimpl S[u8] { pub u32 A = S[u16]::A }\nimpl S[u16] { pub u32 A = 1 }\nu8 main() { S[u8]::A as u8 }");
+}
+
 /// A discriminant has no declared type: `~0` is -1, as in `x := ~0`.
 #[test]
 fn discriminants_compute_with_default_types() {

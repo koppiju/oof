@@ -189,6 +189,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.resolve_test_suts();
     drop(signatures);
     timing::time("bodies", || cx.check_fn_bodies(library));
+    cx.report_constant_cycles();
     cx.check_test_fns();
     cx.check_main();
     let typed = cx.finish();

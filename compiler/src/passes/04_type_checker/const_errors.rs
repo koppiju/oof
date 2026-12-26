@@ -207,6 +207,20 @@ pub(super) fn cycle(module: ModuleId, span: Span, names: &[&str]) -> Diag {
         .hint("break the cycle: initialize one of the globals without the others")
 }
 
+/// The error of the constants of types with the `names`, the first one declared at `span`, that need each other's values.
+pub(super) fn constant_cycle(module: ModuleId, span: Span, names: &[String]) -> Diag {
+    let msg = match names {
+        [name] => format!("the value of the constant `{name}` needs itself"),
+        names => {
+            let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+            format!("the values of the constants {} need each other", names.join(", "))
+        }
+    };
+    Diag::error(module, span, msg)
+        .note("a constant is computed from the values it names, so none of a cycle has a value")
+        .hint("break the cycle: write the value of one of them without the others")
+}
+
 /// The error of reading the global `name` at `span` of `module`, whose value has the error `error`: a failed
 /// computation is reported where it is, with the read as a further location; a global that is no constant is wrong
 /// only here.

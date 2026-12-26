@@ -45,9 +45,9 @@ impl ConstValue {
 }
 
 impl Checker<'_> {
-    /// The associated constant that `path` names in the current context (`u32::MAX`, `T::BITS`, `Self::LIMIT`,
-    /// `Point::ORIGIN`) and the type arguments of its impl, if it names one.
-    pub(super) fn assoc_constant_of_path(&mut self, path: &ast::Path) -> Option<(DefId, Vec<TyId>)> {
+    /// The associated constant that `path` with the type arguments `explicit` names in the current context (`u32::MAX`,
+    /// `T::BITS`, `Self::LIMIT`, `Point::ORIGIN`, `Pair[u8]::ZERO`) and the type arguments of its impl, if it names one.
+    pub(super) fn assoc_constant_of_path(&mut self, path: &ast::Path, explicit: &[TyId]) -> Option<(DefId, Vec<TyId>)> {
         if let [ty, name] = path.segments.as_slice()
             && let Some(ty) = self.builtin_type_named(&ty.name)
         {
@@ -60,15 +60,33 @@ impl Checker<'_> {
                 _ => return None,
             },
         };
-        let [f] = fs.as_slice() else { return None };
-        if !self.is_assoc_constant(*f) {
-            return None;
-        }
-        let args = match (path.segments[0].name.as_str(), self.self_ty) {
+        let known = match (path.segments[0].name.as_str(), self.self_ty) {
             ("Self", Some(st)) => self.type_args_of(st),
-            _ => vec![],
+            _ => explicit.to_vec(),
         };
-        Some((*f, args))
+        self.covering_constant(&fs, &known)
+    }
+
+    /// The first of the associated constants `fs` (of one name and type) whose impl covers the type with the arguments
+    /// `known`, with the type arguments of the impl: of `impl Pair[u8]` and `impl Pair[u16]` the second one for
+    /// `Pair[u16]`. Without `known` the type arguments are left open; a value that does not depend on them exists then.
+    pub(super) fn covering_constant(&mut self, fs: &[DefId], known: &[TyId]) -> Option<(DefId, Vec<TyId>)> {
+        let constants: Vec<DefId> = fs.iter().copied().filter(|f| self.is_assoc_constant(*f)).collect();
+        if known.is_empty() {
+            return match constants.as_slice() {
+                [f] => Some((*f, Vec::new())),
+                _ => None,
+            };
+        }
+        constants.into_iter().find_map(|f| {
+            let instance = match self.kind_of(self.fn_items.get(&f)?.self_ty?) {
+                TyKind::Struct { def, args } if args.len() == known.len() => TyKind::Struct { def, args: known.to_vec() },
+                TyKind::Enum { def, args } if args.len() == known.len() => TyKind::Enum { def, args: known.to_vec() },
+                _ => return None,
+            };
+            let instance = self.types.intern(instance);
+            Some((f, self.constant_impl_args(f, instance)?))
+        })
     }
 
     /// The built-in type a path names before `::` (`u32`, a type parameter, `Self` in an impl of a built-in type).
@@ -195,9 +213,8 @@ impl Checker<'_> {
                     Bool(_) => return None,
                 }
             }
-            K::Path { path, .. } => {
-                let (f, inner) = self.assoc_constant_of_path(path)?;
-                let inner: Vec<TyId> = inner.into_iter().map(|t| self.types.subst(t, args)).collect();
+            K::Path { path, type_args } => {
+                let (f, inner) = self.assoc_constant_in(scope, path, type_args)?;
                 self.assoc_constant_folded(f, &inner)?
             }
             K::Call { callee, args: call_args } if call_args.is_empty() => {
@@ -206,6 +223,22 @@ impl Checker<'_> {
             }
             _ => return None,
         })
+    }
+
+    /// The associated constant that `path` with the type arguments `type_args` names in `scope`, with the type arguments
+    /// of its impl. (What is wrong with the type arguments is reported where the expression is checked.)
+    pub(super) fn assoc_constant_in(
+        &mut self,
+        scope: ConstScope<'_>,
+        path: &ast::Path,
+        type_args: &[ast::Type],
+    ) -> Option<(DefId, Vec<TyId>)> {
+        let saved = std::mem::replace(&mut self.module, scope.module);
+        let explicit: Vec<TyId> = self.silently(|this| type_args.iter().map(|t| this.lower_ty(t)).collect());
+        let found = self.assoc_constant_of_path(path, &explicit);
+        self.module = saved;
+        let (f, inner) = found?;
+        Some((f, inner.into_iter().map(|t| self.types.subst(t, scope.args)).collect()))
     }
 
     /// The type query of `cix.num` that the callee `bits[T]` of a call in `scope` names, with the integer type it is

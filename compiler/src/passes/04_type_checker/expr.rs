@@ -386,7 +386,7 @@ impl<'p> Checker<'p> {
         }
         if let Some((ty, fs)) = self.primitive_assoc_fns(path) {
             if fs.iter().all(|f| self.is_assoc_constant(*f)) {
-                return self.assoc_constant_value(path, &fs, Some(ty), ex, span, origin);
+                return self.assoc_constant_value(path, &explicit, &fs, Some(ty), ex, span, origin);
             }
             let d = self
                 .err(span, format!("`{name}` is a function, not a value"))
@@ -415,7 +415,7 @@ impl<'p> Checker<'p> {
             }
             Some(Binding::Fns(fs)) if self.reject_ctor_path(path, &fs, span) => self.error_expr(span, origin),
             Some(Binding::Fns(fs)) if fs.iter().all(|f| self.is_assoc_constant(*f)) => {
-                self.assoc_constant_value(path, &fs, None, ex, span, origin)
+                self.assoc_constant_value(path, &explicit, &fs, None, ex, span, origin)
             }
             Some(Binding::Fns(fs)) => self.fn_ref(&name, &fs, &explicit, ex, span, origin),
             Some(Binding::Def(d)) => match self.program.def(d).kind {
