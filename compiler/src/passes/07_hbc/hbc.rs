@@ -120,6 +120,7 @@ pub(crate) mod writes;
 pub(crate) mod precondition_checks;
 pub(crate) mod preconditions;
 pub(crate) mod ranges;
+pub(crate) mod reinterpretation;
 pub(crate) mod release_order;
 pub(crate) mod returned_links;
 pub(crate) mod shared_writes;

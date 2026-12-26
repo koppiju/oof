@@ -38,3 +38,5 @@ net_and_dirs_close_themselves
 # panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 net_poll_wait_retries_interrupted
 # panic: cannot run in the interpreter: `dlsym` (it is foreign code; the interpreter offers only these functions of the C library: abs, labs, llabs, malloc, calloc, realloc, free, memset, memcpy, memmove, memcmp, memchr, strlen, strcmp, strncmp, strtol, strtoul, qsort, write, close)
+raw_pointer_kept_by_foreign_code_viewed_panics
+# panic: cannot run in the interpreter: `pthread_key_create` (it is foreign code; the interpreter offers only these functions of the C library: abs, labs, llabs, malloc, calloc, realloc, free, memset, memcpy, memmove, memcmp, memchr, strlen, strcmp, strncmp, strtol, strtoul, qsort, write, close)

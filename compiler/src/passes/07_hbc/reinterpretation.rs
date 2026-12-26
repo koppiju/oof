@@ -1,0 +1,693 @@
+//! Storage that unsafe code may use as a value of another type.
+//!
+//! The analyses find the storage a link may point into by types: a link to a `B` points into a root that holds a `B`
+//! ([`TypeRel::containers`]). A cast between raw pointers breaks that: behind `p = &a as #A as #B`, the link `&*p` is
+//! a link to a `B` that points into an `A`. This module finds the storage that may be used that way.
+//!
+//! # Origins
+//!
+//! The *origins* of a raw pointer are the types of the places it may have been made of: `T` for `&t as #T` and
+//! `&raw t`. They are computed for the whole program, without regard to the order of the statements, by the flow of
+//! raw pointers through
+//!
+//! - the variables (one set per variable; the parameters and results of functions with a body are variables),
+//! - memory (one set per target type of the pointers stored: [`Node::Stored`]). A variable a link or address is
+//!   taken of exchanges its pointers with memory,
+//! - integers (one set: an address converted back to a pointer may be any that was converted to an integer),
+//! - foreign code: what a call returns or stores behind its arguments may be any pointer the call is given, or
+//!   reaches from there, or one that another call let foreign code keep. The allocation functions of C return memory
+//!   of no other origin.
+//!
+//! A pointer that only comes from foreign code has no origin: it points into no root, whatever it is cast to.
+//!
+//! A call of a function declared `@readonly` ends the flow: it neither keeps nor hands out a pointer. One declared
+//! `@noescape` keeps none, but what it is given may reach its result, if that holds pointers (`strchr`), and the
+//! parameters of the functions foreign code may call back (`qsort`).
+//!
+//! An origin says that the pointer points to the *start* of a value of the type, unless it may have *moved*: by
+//! arithmetic (in steps of another type than the origin), through an integer or in foreign code ([`Origin::moved`]).
+//! The difference of two pointers is an integer that holds an address, and adding an integer to a pointer may give
+//! any address that was converted.
+//!
+//! # Exposed storage
+//!
+//! Which roots need metadata is decided by the types that the remaining operations name (`headers`). For the storage
+//! of an `S` this is only right as long as a pointer made of it is a pointer to an `S`. So the question is not in which
+//! ways a pointer can come back with another type, but whether it provably stays what it is: the storage of an `S` is
+//! *exposed* ([`Reinterpretations::exposed`]) if a pointer with this origin reaches
+//!
+//! - an integer, or foreign code that may keep it or hand it out,
+//! - memory where it is stored as a pointer to another type, or
+//! - a use of its target as another type,
+//!
+//! other than the type every `S` starts with (the first field or element), as long as the pointer has not moved. In
+//! any other case it is only held in variables and in memory as a `#S`, dereferenced as an `S`, compared, or passed to
+//! foreign functions that only use it during the call. The pointers stored in exposed storage may be read with another
+//! type as well; so what an exposed type points to counts as exposed, too (`headers`).
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use super::types::TypeRel;
+use crate::datastructures::ir::ast::BinOp;
+use crate::datastructures::ir::mir::{
+    Body, Callee, Local, Operand, Place, RtOp, RtOpKind, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::mir_build::PTy;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
+
+/// The foreign functions whose result is new memory (for `realloc`: or the block it is given, which was new memory).
+const ALLOCATORS: [&str; 4] = ["malloc", "calloc", "realloc", "aligned_alloc"];
+
+/// What a program does with its storage through raw pointers (see the module documentation).
+#[derive(Debug, Default)]
+pub(crate) struct Reinterpretations {
+    /// the types of the exposed storage
+    exposed: BTreeSet<TyId>,
+}
+
+impl Reinterpretations {
+    /// What the program consisting of `bodies` does.
+    pub fn of_program(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Reinterpretations {
+        let mut flow = PointerFlow::new(rel, bodies);
+        flow.collect();
+        flow.propagate();
+        flow.exposed()
+    }
+
+    /// The types of the storage whose raw pointers do not provably stay pointers to that type (see the module
+    /// documentation).
+    pub fn exposed(&self) -> &BTreeSet<TyId> {
+        &self.exposed
+    }
+}
+
+/// Something that raw pointers flow through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Node {
+    /// a variable of a function: all raw pointers in its own storage
+    Variable(DefId, Local),
+    /// the raw pointers to the type in any other storage
+    Stored(TyId),
+    /// what the foreign function called at the end of the block hands out
+    Foreign(DefId, usize),
+    /// what the foreign function called at the end of the block, which keeps no pointer, is given
+    Lent(DefId, usize),
+    /// the pointers that foreign code which keeps none may pass to the functions it calls back
+    CalledBack,
+    /// the pointers foreign code may keep
+    Kept,
+    /// the integers
+    Address,
+}
+
+impl Node {
+    /// Whether pointers may come back from the node with another address than the one they had: those that are
+    /// integers or in foreign code.
+    fn moves_pointers(self) -> bool {
+        match self {
+            Node::Kept | Node::Address | Node::Foreign(..) | Node::Lent(..) | Node::CalledBack => true,
+            Node::Variable(..) | Node::Stored(_) => false,
+        }
+    }
+}
+
+/// A place a raw pointer may have been made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct Origin {
+    /// the type of the value at the place
+    ty: TyId,
+    /// whether the pointer may point to another address in the value than its start
+    moved: bool,
+}
+
+/// What happens to a raw pointer on its way from one node to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Movement {
+    /// it stays at its address
+    None,
+    /// it is moved by a number of values of the type
+    Steps(TyId),
+    /// it may be moved to any address in the value it points into
+    Anywhere,
+}
+
+/// A use of the target of a raw pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Use {
+    pointer: Node,
+    /// the type the target is used as
+    ty: TyId,
+    /// whether the values behind the target are used, too (a slice made of the pointer)
+    sequence: bool,
+}
+
+impl Use {
+    /// A use of the single value at the target.
+    fn new(pointer: Node, ty: TyId) -> Use {
+        Use { pointer, ty, sequence: false }
+    }
+}
+
+/// The pointers stored inline in the values of a type.
+#[derive(Debug, Default)]
+struct Pointers {
+    /// the targets of the owners, links, slices and growable arrays
+    typed: BTreeSet<TyId>,
+    /// the targets of the raw pointers
+    raw: BTreeSet<TyId>,
+}
+
+/// The flow of the raw pointers of a program.
+struct PointerFlow<'r, 'a> {
+    rel: &'r TypeRel<'a>,
+    bodies: &'r FxHashMap<DefId, Body>,
+    pointers: FxHashMap<TyId, Rc<Pointers>>,
+    edges: FxHashMap<Node, FxHashSet<(Node, Movement)>>,
+    origins: FxHashMap<Node, BTreeSet<Origin>>,
+    /// the nodes whose origins have grown since they were propagated
+    grown: Vec<Node>,
+    uses: FxHashSet<Use>,
+    /// whether foreign code may call a function of the program with raw pointers
+    calls_back: bool,
+}
+
+impl<'r, 'a> PointerFlow<'r, 'a> {
+    fn new(rel: &'r TypeRel<'a>, bodies: &'r FxHashMap<DefId, Body>) -> Self {
+        PointerFlow {
+            rel,
+            bodies,
+            pointers: FxHashMap::default(),
+            edges: FxHashMap::default(),
+            origins: FxHashMap::default(),
+            grown: Vec::new(),
+            uses: FxHashSet::default(),
+            calls_back: false,
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // the graph
+    // --------------------------------------------------------------------------------------------
+
+    fn flows(&mut self, from: Node, to: Node) {
+        self.flows_moved(from, to, Movement::None);
+    }
+
+    fn flows_moved(&mut self, from: Node, to: Node, movement: Movement) {
+        let movement = if to.moves_pointers() { Movement::Anywhere } else { movement };
+        if from == to && movement == Movement::None {
+            return;
+        }
+        if self.edges.entry(from).or_default().insert((to, movement)) && self.origins.contains_key(&from) {
+            self.grown.push(from);
+        }
+    }
+
+    fn all_flow(&mut self, from: &[Node], to: &[Node]) {
+        for f in from {
+            for t in to {
+                // a value moved in memory keeps the types of its pointers
+                if !matches!((f, t), (Node::Stored(a), Node::Stored(b)) if a != b) {
+                    self.flows(*f, *t);
+                }
+            }
+        }
+    }
+
+    fn originates(&mut self, node: Node, ty: TyId) {
+        if self.origins.entry(node).or_default().insert(Origin { ty, moved: node.moves_pointers() }) {
+            self.grown.push(node);
+        }
+    }
+
+    /// The pointers in the values of type `t`.
+    fn pointers(&mut self, t: TyId) -> Rc<Pointers> {
+        let rel = self.rel;
+        let found = self.pointers.entry(t).or_insert_with(|| {
+            let mut out = Pointers::default();
+            for x in rel.value_types(t) {
+                match rel.kind(*x) {
+                    TyKind::Owner { target, .. } | TyKind::Link { target, .. } => {
+                        out.typed.insert(*target);
+                    }
+                    TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => {
+                        out.typed.insert(*elem);
+                    }
+                    TyKind::Raw { target, .. } => {
+                        out.raw.insert(*target);
+                    }
+                    _ => {}
+                }
+            }
+            out.into()
+        });
+        found.clone()
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // collecting the flow from the bodies
+    // --------------------------------------------------------------------------------------------
+
+    fn collect(&mut self) {
+        let indirect = self.rel.called_indirectly(self.bodies);
+        let parameters = |d| self.bodies.get(d).into_iter().flat_map(|b: &Body| b.args().map(|a| b.local(a).ty));
+        let parameters: BTreeSet<TyId> = indirect.iter().flat_map(parameters).collect();
+        self.calls_back = parameters.into_iter().any(|t| !self.pointers(t).raw.is_empty());
+        for (def, body) in self.bodies {
+            if indirect.contains(def) {
+                self.called_from_anywhere(*def, body);
+            }
+            for (b, bb) in body.blocks.iter().enumerate() {
+                for st in &bb.statements {
+                    self.statement(*def, body, &st.kind);
+                }
+                if let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind {
+                    self.call((*def, b), body, (callee, args, destination));
+                }
+            }
+        }
+    }
+
+    /// The callers of the function `def` are not known: it is given raw pointers from memory and from foreign code (which
+    /// cannot be given a function with links as parameters).
+    fn called_from_anywhere(&mut self, def: DefId, body: &Body) {
+        for local in body.args().chain([RETURN_PLACE]) {
+            for target in self.pointers(body.local(local).ty).raw.iter() {
+                let (memory, variable) = (Node::Stored(*target), Node::Variable(def, local));
+                if local == RETURN_PLACE {
+                    self.flows(variable, memory);
+                } else {
+                    self.flows(memory, variable);
+                    self.flows(Node::Kept, variable);
+                    self.flows(Node::CalledBack, variable);
+                }
+            }
+        }
+    }
+
+    /// Where the raw pointers in the value at `place` are.
+    fn nodes(&mut self, def: DefId, body: &Body, place: &Place) -> Vec<Node> {
+        let Some(ty) = self.rel.place_ty(&body.locals, place) else { return Vec::new() };
+        let pointers = self.pointers(ty);
+        if pointers.raw.is_empty() {
+            Vec::new()
+        } else if place.global.is_none() && self.rel.crossings(&body.locals, place).is_empty() {
+            vec![Node::Variable(def, place.local)]
+        } else {
+            pointers.raw.iter().map(|t| Node::Stored(*t)).collect()
+        }
+    }
+
+    fn operand_nodes(&mut self, def: DefId, body: &Body, operand: &Operand) -> Vec<Node> {
+        operand.place().map(|p| self.nodes(def, body, p)).unwrap_or_default()
+    }
+
+    /// Records the uses of the raw pointers that `place` dereferences.
+    fn uses_of(&mut self, def: DefId, body: &Body, place: &Place) {
+        if place.projection.is_empty() {
+            return;
+        }
+        let crossings = self.rel.crossings(&body.locals, place);
+        for (k, _) in crossings {
+            if let Some((pointer, ty)) = self.raw_pointer(def, body, place, k) {
+                self.uses.insert(Use::new(pointer, ty));
+            }
+        }
+    }
+
+    /// The raw pointer that the projection `k` of `place` dereferences, with its target type.
+    fn raw_pointer(&mut self, def: DefId, body: &Body, place: &Place, k: usize) -> Option<(Node, TyId)> {
+        let pointer = Place { local: place.local, projection: place.projection[..k].to_vec(), global: place.global };
+        let ty = self.rel.place_ty(&body.locals, &pointer)?;
+        let ty = match self.rel.kind(ty) {
+            TyKind::Optional(inner) => *inner,
+            _ => ty,
+        };
+        let TyKind::Raw { target, .. } = self.rel.kind(ty) else { return None };
+        let own = pointer.global.is_none() && self.rel.crossings(&body.locals, &pointer).is_empty();
+        Some((if own { Node::Variable(def, pointer.local) } else { Node::Stored(*target) }, *target))
+    }
+
+    fn statement(&mut self, def: DefId, body: &Body, statement: &StatementKind) {
+        match statement {
+            StatementKind::Assign(dest, rvalue) => {
+                self.uses_of(def, body, dest);
+                let inspected = match rvalue {
+                    Rvalue::Len(place) | Rvalue::IsSome(place) | Rvalue::Discriminant(place) => Some(place),
+                    _ => None,
+                };
+                for place in rvalue.operands().into_iter().filter_map(Operand::place).chain(inspected) {
+                    self.uses_of(def, body, place);
+                }
+                self.assign(def, body, dest, rvalue);
+            }
+            StatementKind::Drop(p) => self.uses_of(def, body, p),
+            StatementKind::DestroyGroup { places, .. } => {
+                places.iter().for_each(|p| self.uses_of(def, body, p));
+            }
+            StatementKind::Rt(op) => checked_places(op).into_iter().for_each(|p| self.uses_of(def, body, p)),
+            _ => {}
+        }
+    }
+
+    fn assign(&mut self, def: DefId, body: &Body, dest: &Place, rvalue: &Rvalue) {
+        let to = self.nodes(def, body, dest);
+        match rvalue {
+            Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
+                self.uses_of(def, body, place);
+                self.exchange_with_memory(def, body, place);
+                if matches!(rvalue, Rvalue::SliceOf { .. }) {
+                    self.sequence_of(def, body, place);
+                }
+            }
+            Rvalue::RawAddr { place, .. } => {
+                self.exchange_with_memory(def, body, place);
+                let ty = match self.rel.tcx.place_ty(&body.locals, place) {
+                    PTy::Ty(t) | PTy::Unsized { elem: t } => Some(t),
+                    PTy::Variant { .. } => None,
+                };
+                // the address of a part of what `p` points to has the origins of `p`, too
+                let base = self.rel.crossings(&body.locals, place).last().map(|(k, _)| *k);
+                let base = base.and_then(|k| self.raw_pointer(def, body, place, k));
+                for node in &to {
+                    ty.iter().for_each(|t| self.originates(*node, *t));
+                    base.iter().for_each(|(pointer, _)| self.flows(*pointer, *node));
+                }
+            }
+            Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b) | Rvalue::Overflows(op, a, b) => {
+                self.arithmetic(def, body, (*op, a, b), &to);
+            }
+            Rvalue::Cast(value, target) => {
+                let Some(from) = value.place() else {
+                    // (a constant address, from which arithmetic reaches any other)
+                    to.iter().for_each(|node| self.flows(Node::Address, *node));
+                    return;
+                };
+                let ty = self.rel.place_ty(&body.locals, from);
+                match (ty.map(|t| self.rel.kind(t)), self.rel.kind(*target)) {
+                    (Some(TyKind::Link { target: t, .. } | TyKind::Slice { elem: t, .. }), _) => {
+                        to.iter().for_each(|node| self.originates(*node, *t));
+                    }
+                    (Some(TyKind::Int(_)), _) => to.iter().for_each(|node| self.flows(Node::Address, *node)),
+                    (_, TyKind::Int(_)) => {
+                        let from = self.nodes(def, body, from);
+                        self.all_flow(&from, &[Node::Address]);
+                    }
+                    _ => {
+                        let from = self.nodes(def, body, from);
+                        // (between the types of two pointers: not a value moved in memory)
+                        from.iter().for_each(|f| to.iter().for_each(|t| self.flows(*f, *t)));
+                    }
+                }
+            }
+            _ => {
+                for operand in rvalue.operands() {
+                    let from = self.operand_nodes(def, body, operand);
+                    self.all_flow(&from, &to);
+                    // the value of a new heap object or element
+                    if to.is_empty() {
+                        self.store(body, operand, &from);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The operation `a op b`, whose result is at `to`: a pointer moved by an integer, or the difference of two
+    /// pointers. (A comparison only yields a truth value; an address put together from the results of comparisons is
+    /// not followed.)
+    fn arithmetic(&mut self, def: DefId, body: &Body, (op, a, b): (BinOp, &Operand, &Operand), to: &[Node]) {
+        if !matches!(op, BinOp::Add | BinOp::Sub) {
+            return;
+        }
+        let pointers = [a, b].into_iter().filter_map(|o| self.pointer_operand(def, body, o)).collect::<Vec<_>>();
+        if let [(pointer, target)] = &pointers[..] {
+            for node in to {
+                pointer.iter().for_each(|p| self.flows_moved(*p, *node, Movement::Steps(*target)));
+                self.flows(Node::Address, *node);
+            }
+        } else {
+            pointers.iter().for_each(|(pointer, _)| self.all_flow(pointer, &[Node::Address]));
+        }
+    }
+
+    /// Where the raw pointer `operand` is, with its target type; `None` if it is no raw pointer.
+    fn pointer_operand(&mut self, def: DefId, body: &Body, operand: &Operand) -> Option<(Vec<Node>, TyId)> {
+        let place = operand.place()?;
+        let TyKind::Raw { target, .. } = self.rel.kind(self.rel.place_ty(&body.locals, place)?) else { return None };
+        Some((self.nodes(def, body, place), *target))
+    }
+
+    /// A slice is made of `place`: if that is the target of a raw pointer, the values behind it are used as well.
+    fn sequence_of(&mut self, def: DefId, body: &Body, place: &Place) {
+        let Some(last) = place.projection.len().checked_sub(1) else { return };
+        if let Some((pointer, ty)) = self.raw_pointer(def, body, place, last)
+            && !matches!(self.rel.kind(ty), TyKind::Array { .. })
+        {
+            self.uses.insert(Use { pointer, ty, sequence: true });
+        }
+    }
+
+    /// The value of `operand`, whose raw pointers are at `from`, is stored in memory.
+    fn store(&mut self, body: &Body, operand: &Operand, from: &[Node]) {
+        let Some(ty) = operand.place().and_then(|p| self.rel.place_ty(&body.locals, p)) else { return };
+        for target in self.pointers(ty).raw.iter() {
+            self.all_flow(from, &[Node::Stored(*target)]);
+        }
+    }
+
+    /// A link or address is taken of `place`: the raw pointers in it are read and written as those in memory.
+    fn exchange_with_memory(&mut self, def: DefId, body: &Body, place: &Place) {
+        for node in self.nodes(def, body, place) {
+            if let Node::Variable(_, local) = node {
+                for target in self.pointers(body.local(local).ty).raw.iter() {
+                    self.flows(node, Node::Stored(*target));
+                    self.flows(Node::Stored(*target), node);
+                }
+            }
+        }
+    }
+
+    fn call(&mut self, site: (DefId, usize), body: &Body, (callee, args, dest): (&Callee, &[Operand], &Place)) {
+        let def = site.0;
+        self.uses_of(def, body, dest);
+        for place in args.iter().filter_map(Operand::place) {
+            self.uses_of(def, body, place);
+        }
+        let to = self.nodes(def, body, dest);
+        let with_body = match callee {
+            Callee::Fn(f) => Some(*f),
+            Callee::Spawn(spawn) => Some(spawn.func),
+            Callee::Indirect(_) | Callee::Intrinsic { .. } => None,
+        };
+        if let Some((f, target)) = with_body.and_then(|f| Some((f, self.bodies.get(&f)?))) {
+            for (arg, param) in args.iter().zip(target.args()) {
+                let from = self.operand_nodes(def, body, arg);
+                self.all_flow(&from, &[Node::Variable(f, param)]);
+            }
+            let result = Node::Variable(f, RETURN_PLACE);
+            match callee {
+                Callee::Spawn(_) => {
+                    let ty = target.local(RETURN_PLACE).ty;
+                    self.pointers(ty).raw.iter().for_each(|t| self.flows(result, Node::Stored(*t)));
+                }
+                _ => self.all_flow(&[result], &to),
+            }
+            return;
+        }
+        match callee {
+            Callee::Fn(f) => self.foreign_call(*f, site, body, (args, dest)),
+            _ => self.call_through_memory(def, body, callee, (args, dest)),
+        }
+    }
+
+    /// A call whose arguments and result go through memory: of an intrinsic (the join of a task, `push` and `pop`, a
+    /// load or store through a raw pointer) or through a function pointer.
+    fn call_through_memory(&mut self, def: DefId, body: &Body, callee: &Callee, (args, dest): (&[Operand], &Place)) {
+        let unknown = matches!(callee, Callee::Indirect(_));
+        let to = self.nodes(def, body, dest);
+        for place in args.iter().filter_map(Operand::place) {
+            let from = self.nodes(def, body, place);
+            if from.is_empty() {
+                continue;
+            }
+            self.all_flow(&from, &to);
+            let Some(ty) = self.rel.place_ty(&body.locals, place) else { continue };
+            let targets = self.pointers(ty);
+            for target in &targets.raw {
+                from.iter().for_each(|f| self.flows(*f, Node::Stored(*target)));
+                // an intrinsic reads or writes what the pointer points to
+                self.uses.extend(from.iter().map(|f| Use::new(*f, *target)));
+            }
+            if unknown {
+                self.all_flow(&from, &[Node::Kept]);
+            }
+        }
+        if let Some(ty) = self.rel.place_ty(&body.locals, dest) {
+            for target in self.pointers(ty).raw.iter() {
+                to.iter().for_each(|t| self.flows(Node::Stored(*target), *t));
+            }
+        }
+        if unknown {
+            self.all_flow(&[Node::Kept], &to);
+        }
+    }
+
+    /// A call of the foreign function `f`: what it hands out may be anything it is given or reaches from there, or
+    /// that foreign code kept. A function that keeps nothing (`@noescape`) may still return a pointer made of
+    /// one it is given, or pass it to a function of the program.
+    fn foreign_call(&mut self, f: DefId, site: (DefId, usize), body: &Body, (args, dest): (&[Operand], &Place)) {
+        let def = site.0;
+        let to = self.nodes(def, body, dest);
+        let sig = self.rel.tcx.typed.fns.get(&f);
+        let lent = sig.is_some_and(|s| s.noescape);
+        if sig.is_some_and(|s| s.readonly) || lent && to.is_empty() && !self.calls_back {
+            return;
+        }
+        let allocates = ALLOCATORS.contains(&self.rel.tcx.program.def(f).name.as_str());
+        let call = if lent { Node::Lent(site.0, site.1) } else { Node::Foreign(site.0, site.1) };
+        let mut given = BTreeSet::new();
+        for place in args.iter().filter_map(Operand::place) {
+            for node in self.nodes(def, body, place) {
+                self.flows(node, call);
+            }
+            let Some(ty) = self.rel.place_ty(&body.locals, place) else { continue };
+            let pointers = self.pointers(ty);
+            pointers.typed.iter().for_each(|t| self.originates(call, *t));
+            given.extend(pointers.typed.iter().chain(&pointers.raw).copied());
+        }
+        // what the arguments lead to: foreign code may hand it out, and may store pointers there
+        let mut reached = BTreeSet::new();
+        let mut work: Vec<TyId> = given.into_iter().collect();
+        while let Some(t) = work.pop() {
+            if !reached.insert(t) {
+                continue;
+            }
+            let inner = self.pointers(t);
+            inner.typed.iter().for_each(|t| self.originates(call, *t));
+            for target in &inner.raw {
+                self.flows(Node::Stored(*target), call);
+                if !lent {
+                    self.flows(call, Node::Stored(*target));
+                }
+            }
+            work.extend(inner.typed.iter().chain(&inner.raw));
+        }
+        if lent {
+            self.flows(call, Node::CalledBack);
+        } else if !allocates {
+            self.flows(call, Node::Kept);
+            self.flows(Node::Kept, call);
+        }
+        self.all_flow(&[call], &to);
+    }
+
+    // --------------------------------------------------------------------------------------------
+    // solving
+    // --------------------------------------------------------------------------------------------
+
+    /// Collects the exposed storage from the solved flow.
+    fn exposed(&self) -> Reinterpretations {
+        let mut exposed = BTreeSet::new();
+        for (node, origins) in &self.origins {
+            let leaves = |s: Origin| match node {
+                Node::Kept | Node::Address | Node::Foreign(..) => true,
+                Node::Stored(t) => !self.points_to(s, *t),
+                Node::Variable(..) | Node::Lent(..) | Node::CalledBack => false,
+            };
+            exposed.extend(origins.iter().filter(|s| leaves(**s)).map(|s| s.ty));
+        }
+        for u in &self.uses {
+            let origins = self.origins.get(&u.pointer).into_iter().flatten();
+            exposed.extend(origins.filter(|s| !self.used_as_is(**s, u)).map(|s| s.ty));
+        }
+        Reinterpretations { exposed }
+    }
+
+    fn propagate(&mut self) {
+        while let Some(node) = self.grown.pop() {
+            let Some(targets) = self.edges.get(&node) else { continue };
+            let origins = self.origins.get(&node).cloned().unwrap_or_default();
+            for (target, movement) in targets {
+                let arriving = origins.iter().map(|s| self.moved(*s, *movement)).collect::<Vec<_>>();
+                let known = self.origins.entry(*target).or_default();
+                let before = known.len();
+                known.extend(arriving);
+                if known.len() != before {
+                    self.grown.push(*target);
+                }
+            }
+        }
+    }
+
+    /// The origin of a pointer made of `s` after the movement.
+    fn moved(&self, s: Origin, movement: Movement) -> Origin {
+        let leaves_start = match movement {
+            Movement::None => false,
+            Movement::Steps(t) => !self.is_row_of(s.ty, t),
+            Movement::Anywhere => true,
+        };
+        Origin { moved: s.moved || leaves_start, ..s }
+    }
+
+    /// Whether a pointer made of `s` points to a `t` that every value at `s` has there.
+    fn points_to(&self, s: Origin, t: TyId) -> bool {
+        s.ty == t || !s.moved && self.starts_with(s.ty, t)
+    }
+
+    /// Whether the use `u` of a pointer made of `s` finds the type that is stored there.
+    fn used_as_is(&self, s: Origin, u: &Use) -> bool {
+        self.points_to(s, u.ty) && (!u.sequence || self.is_row_of(s.ty, u.ty))
+    }
+
+    /// Whether an `s` consists of values of type `t` one after the other: a `t`, or an array of them (of any
+    /// dimension).
+    fn is_row_of(&self, mut s: TyId, t: TyId) -> bool {
+        while s != t {
+            let TyKind::Array { elem, .. } = self.rel.kind(s) else { return false };
+            s = *elem;
+        }
+        true
+    }
+
+    /// Whether every `s` starts with a `t`: the first field or element, or the value in shared-mutable storage.
+    fn starts_with(&self, mut s: TyId, t: TyId) -> bool {
+        while s != t {
+            s = match self.rel.kind(s) {
+                TyKind::Array { elem, .. } => *elem,
+                TyKind::Sync { inner, .. } => *inner,
+                TyKind::Struct { .. } => match self.rel.tcx.struct_fields(s).first() {
+                    Some(first) => *first,
+                    None => return false,
+                },
+                _ => return false,
+            };
+        }
+        true
+    }
+}
+
+/// The places whose storage roots the runtime operation uses.
+fn checked_places(op: &RtOp) -> Vec<&Place> {
+    match &op.kind {
+        RtOpKind::CheckUnlinked { place }
+        | RtOpKind::CheckIsolated { place }
+        | RtOpKind::CheckBufferUnlinked { buffer: place }
+        | RtOpKind::EnterView { place, .. }
+        | RtOpKind::ExitView { place, .. }
+        | RtOpKind::CheckAccess { place, .. } => vec![place],
+        RtOpKind::Retain { link } | RtOpKind::Release { link } => vec![link],
+        RtOpKind::Replace { new, old } => vec![new, old],
+        RtOpKind::SetParent { owner, parent_place } => [owner].into_iter().chain(parent_place).collect(),
+        RtOpKind::CheckNotAncestor { owner, destination } => vec![owner, destination],
+        RtOpKind::AcquireLocks { targets } => targets.iter().map(|(p, _)| p).collect(),
+        RtOpKind::InnerMark { root, place, .. } => vec![root, place],
+        RtOpKind::InnerLock { root, targets, .. } => {
+            [root].into_iter().chain(targets.iter().map(|t| &t.place)).collect()
+        }
+        _ => Vec::new(),
+    }
+}

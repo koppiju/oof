@@ -2337,7 +2337,8 @@ pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
 ///
 /// - a whole operand of a comparison (D163), which yields only a truth value,
 /// - an argument of a call of a foreign function declared `@noescape`, which uses the pointer only during the
-///   call and neither keeps nor returns it (the obligation its declaration takes on),
+///   call and does not keep it (the obligation its declaration takes on), if it has no function of the program to
+///   pass it to and returns no pointer or one that is contained itself ([`TypeRel::uses_pointers_only_itself`]),
 /// - a pointer operand of an integer-only `cix` intrinsic (atomic and volatile accesses, `prefetch`), which reads
 ///   and writes the integer at the address and never makes a link from it,
 /// - an operand of the statement that defines another contained value as a whole: a conversion
@@ -2375,7 +2376,7 @@ pub(super) fn contained_pointers(rel: &TypeRel, body: &Body) -> BTreeSet<Local> 
                     out.remove(&l);
                 }
             }
-            for l in escaping_terminator_uses(rel, body, &bb.terminator, &revealing) {
+            for l in escaping_terminator_uses(rel, body, &bb.terminator, (&out, &revealing)) {
                 out.remove(&l);
             }
         }
@@ -2402,8 +2403,9 @@ fn pointer_data(rel: &TypeRel, ty: TyId) -> bool {
 }
 
 /// The pointers among `contained` that may address storage holding a pointer ([`TypeRel::holds_indirection`]): they
-/// are converted from a link or pointer to such storage, or copied or converted from one of these. The type of the
-/// pointer itself says nothing, as `as` converts between all raw pointer types.
+/// are converted from a link or pointer to such storage, copied or converted from one of these, or returned by a
+/// function that is given one (`strchr`). The type of the pointer itself says nothing, as `as` converts between all
+/// raw pointer types.
 fn addressing_pointers(rel: &TypeRel, body: &Body, contained: &BTreeSet<Local>) -> BTreeSet<Local> {
     let to_pointers = |p: &Place| match rel.tcx.place_ty_id(&body.locals, p).map(|t| rel.kind(t)) {
         Some(TyKind::Link { target, .. } | TyKind::Owner { target, .. } | TyKind::Raw { target, .. }) => {
@@ -2413,20 +2415,30 @@ fn addressing_pointers(rel: &TypeRel, body: &Body, contained: &BTreeSet<Local>) 
         Some(k) => !plain_number_kind(k),
         None => true,
     };
+    let assigned = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+        StatementKind::Assign(dest, rv) => Some((dest, rv.operands().iter().collect::<Vec<_>>())),
+        _ => None,
+    });
+    let returned = body.blocks.iter().filter_map(|bb| match &bb.terminator.kind {
+        TerminatorKind::Call { args, destination, .. } => Some((destination, args.iter().collect())),
+        _ => None,
+    });
+    let made: Vec<(Local, Vec<&Operand>)> = assigned
+        .chain(returned)
+        .filter_map(|(dest, from)| Some((dest.whole_local().filter(|d| contained.contains(d))?, from)))
+        .collect();
     let mut out = BTreeSet::new();
     loop {
         let before = out.len();
-        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
-            let StatementKind::Assign(dest, rv) = &st.kind else { continue };
-            let Some(d) = dest.whole_local().filter(|d| contained.contains(d)) else { continue };
-            let from = |o: &Operand| {
+        for (d, from) in &made {
+            let addresses_pointer = |o: &&Operand| {
                 o.place().is_some_and(|p| match value_read(o).filter(|l| contained.contains(l)) {
                     Some(l) => out.contains(&l),
                     None => to_pointers(p),
                 })
             };
-            if rv.operands().into_iter().any(from) {
-                out.insert(d);
+            if from.iter().any(addresses_pointer) {
+                out.insert(*d);
             }
         }
         if out.len() == before {
@@ -2487,14 +2499,21 @@ fn escaping_uses(rel: &TypeRel, body: &Body, st: &StatementKind, contained: &BTr
 }
 
 /// The locals that the terminator `t` uses other than as a raw pointer or number argument (the whole local or a
-/// field of it) of a call of a `@noescape` foreign function or of an integer-only `cix` intrinsic; the intrinsic
-/// may not be given one of the pointers `revealing`, which may address a pointer whose bits it would read.
-fn escaping_terminator_uses(rel: &TypeRel, body: &Body, t: &Terminator, revealing: &BTreeSet<Local>) -> Vec<Local> {
+/// field of it) of a call of a `@noescape` foreign function or of an integer-only `cix` intrinsic, given the pointers
+/// `contained` so far; the intrinsic may not be given one of those that are `revealing`: they may address a pointer,
+/// whose bits it would read.
+fn escaping_terminator_uses(
+    rel: &TypeRel,
+    body: &Body,
+    t: &Terminator,
+    (contained, revealing): (&BTreeSet<Local>, &BTreeSet<Local>),
+) -> Vec<Local> {
     let mut used = mentions_of_terminator(t);
     // (a `@noescape` function promises not to keep the pointer or anything read through it)
     let (contains, reads_bits) = match &t.kind {
-        TerminatorKind::Call { callee: Callee::Fn(f), .. } => {
-            (rel.tcx.typed.fns.get(f).is_some_and(|sig| sig.noescape), false)
+        TerminatorKind::Call { callee: Callee::Fn(f), destination, .. } => {
+            let result_used = destination.whole_local().is_none_or(|l| !contained.contains(&l));
+            (rel.uses_pointers_only_itself(*f, result_used), false)
         }
         TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Cix(call), .. }, .. } => {
             (call.op.accesses_integers_only(), true)

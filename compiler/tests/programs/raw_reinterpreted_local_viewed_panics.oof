@@ -1,0 +1,29 @@
+//@ panic: A0001 in clear failed: access conflicts with a held view
+//@ metadata: table
+// Like `raw_reinterpreted_object_viewed_panics.oof` for a local variable. `main` never reaches the end of its scope,
+// where the destruction of `g` would name the variable: only links to a `B` are left that can use its metadata.
+use std.io
+use std.process
+struct Node(i64 v)
+struct Boxed(*mut Node o, i64 pad)
+enum A(Some(Boxed b), Int(i64 k, i64 l))
+enum B(Some(Boxed b), Int(i64 k, i64 l))
+
+u0 clear(&mut B x) { *x = B::Int(4096, 4096) }
+
+u0 visit(&mut B x, &mut B y) {
+    match x {
+        Some(b) => {
+            clear(y)
+            io::println(f"{b.o.v}")
+        }
+        Int(_, _) => {}
+    }
+}
+
+u8 main() {
+    mut g := A::Some(Boxed(new Node(7), 0))
+    #mut B p = &mut g as #mut A as #mut B
+    unsafe { visit(&mut *p, &mut *p) }
+    process::exit(0)
+}

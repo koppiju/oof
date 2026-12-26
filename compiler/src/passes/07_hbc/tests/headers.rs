@@ -129,6 +129,57 @@ fn shared_mutable_objects_keep_the_full_header() {
     assert_eq!(layout(&o, "Counter"), Full, "{:?}", layouts(&o));
 }
 
+/// A program whose only object is an `A`, handed to a function that views a `B` by `reinterpret` (statements that make a
+/// `#mut B p` of the `#mut A a`).
+fn reinterpreting(reinterpret: &str) -> Out {
+    run(&format!(
+        "struct A(i64 v)\nstruct B(i64 v)\nextern \"C\" {{ #mut B as_b(#mut A a)\n u0 keep(#mut A a)\n \
+         #mut B kept()\n usize kept_address()\n #mut u8 malloc(usize n)\n \
+         @noescape u0 look(#mut A a)\n @noescape #mut B find(#mut A a) }}\n\
+         struct Number(usize a)\nstruct Pointer(#mut B p)\n\
+         u0 back(#mut B p) {{ unsafe (*p).v = 1 }}\n\
+         u0 touch(&mut B m) {{ m.v += 1 }}\n\
+         u0 f(&mut B n, &mut B m) {{ lock *n as mut x {{ touch(m)\n x.v += 1 }} }}\n\
+         u8 main() {{ mut o := new A(1)\n mut b := B(1)\n mut a := &mut *o as #mut A\n {reinterpret}\n\
+         unsafe {{ f(&mut *p, &mut *p) }}\n 0 }}"
+    ))
+}
+
+#[test]
+fn storage_that_unsafe_code_reinterprets_keeps_its_header() {
+    for reinterpret in [
+        "#mut B p = a as #mut B",
+        "#mut u8 bytes = a as #mut u8\n #mut B p = bytes as #mut B",
+        "usize address = a as usize\n #mut B p = address as #mut B",
+        "#mut #mut B q = &mut a as #mut #mut A as #mut #mut B\n #mut B p = unsafe *q",
+        "#mut B p = unsafe as_b(a)",
+        "unsafe keep(a)\n #mut B p = unsafe kept()",
+        "unsafe keep(a)\n #mut B p = unsafe kept_address() as #mut B",
+        "#mut A zero = 0usize as #mut A\n isize d = a - zero\n #mut B p = (zero + d) as #mut B",
+        "#mut i64 first = a as #mut i64\n unsafe *(first + 0) = 1\n #mut B p = &mut b as #mut B",
+        "#mut B p = unsafe find(a)",
+        "discard unsafe malloc(8) as #mut fn u0 (#mut B)\n discard back\n unsafe look(a)\n \
+         #mut B p = &mut b as #mut B",
+        "mut n := Number(a as usize)\n q := &mut n as #mut Number as #mut Pointer\n #mut B p = unsafe (*q).p",
+    ] {
+        let o = reinterpreting(reinterpret);
+        assert_eq!(layout(&o, "A"), Full, "{reinterpret}: {:?}", layouts(&o));
+    }
+}
+
+#[test]
+fn storage_whose_raw_pointers_keep_their_type_loses_its_header() {
+    for harmless in [
+        "unsafe look(a)",
+        "q := a\n discard q == a\n unsafe (*q).v = 3",
+        "unsafe *(a as #mut i64) = 1",
+        "unsafe (*(a + 0)).v = 1",
+    ] {
+        let o = reinterpreting(&format!("{harmless}\n #mut B p = &mut b as #mut B"));
+        assert!(has(&o, "A"), "{harmless}: {:?}", layouts(&o));
+    }
+}
+
 /// The names of the start root types.
 fn start_roots(o: &Out) -> Vec<String> {
     let tcx = TyCx::new(&o.program, &o.typed);

@@ -40,6 +40,12 @@
 //!   set is closed under "may own" in both directions ([`HeaderUses::close_ownership`]): if one type takes part in
 //!   the ownership forest, so does every type that can be in the same ownership tree.
 //!
+//! Unsafe code may view the storage of a root as a type that the root does not hold (`&mut *p` for a pointer
+//! `p = &mut x as #mut A as #mut B`), and an operation reached through such a link names the roots that hold a `B`.
+//! So the roots of *exposed* storage, a raw pointer to which does not provably stay a pointer to its type
+//! (`reinterpretation`), and of what it points to count as used by every kind of operation, unless no operation is
+//! left at all.
+//!
 //! A type gets the shortest layout that holds every field collected for it; none if there is no such field.
 //! Shared-mutable targets (`sync T`) always keep the full header (its view state is the lock). All headers are full
 //!
@@ -55,7 +61,9 @@
 //!
 //! *Every access stays inside the header.* The sets over-approximate, by type, the roots an operation may touch
 //! (the type relations of `types`, shared with the other analyses; for a place reached through a link these are
-//! all root types that can contain a value of the link's target type). So an operation on the view state runs
+//! all root types that can contain a value of the link's target type, and those of exposed storage: a link has a target
+//! type its storage does not hold only if a raw pointer or an address was made of that storage and did not stay a
+//! pointer to its type). So an operation on the view state runs
 //! only on roots whose type is in the views set. For the ownership
 //! parent, by the closure, the types of all objects of an ownership tree are either all in the set or none is
 //! touched by any `o`/`O`: the walks of these operations (ancestors, holders of element storage, subtrees) stay
@@ -80,6 +88,7 @@
 use std::collections::BTreeSet;
 
 use super::lifetime::{buffer_roots, destruction_roots, owned_roots, unlinked_test_roots};
+use super::reinterpretation::Reinterpretations;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
@@ -101,6 +110,9 @@ pub(crate) fn root_headers(
     for body in bodies.values() {
         uses.add_body(body);
     }
+    if !uses.is_empty() {
+        uses.ownership.extend(&exposed_roots(rel, Reinterpretations::of_program(rel, bodies).exposed()));
+    }
     let candidates = heap_root_types(rel);
     let mut out = RootHeaders::default();
     if !uses.close(&candidates.all()) {
@@ -112,6 +124,24 @@ pub(crate) fn root_headers(
     for t in &candidates.buffers {
         if let TyKind::Buffer(elem) = rel.kind(*t) {
             out.set_buffer(*elem, uses.layout(*t));
+        }
+    }
+    out
+}
+
+/// The root types of the exposed storage ([`Reinterpretations::exposed`]) and of what it points to, transitively: a link
+/// stored in it may be used with another type, too.
+fn exposed_roots(rel: &TypeRel, exposed: &BTreeSet<TyId>) -> TySet {
+    let mut work: Vec<TyId> = exposed.iter().copied().collect();
+    let (mut seen, mut out) = (BTreeSet::new(), TySet::default());
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        out.extend(&rel.containers(t));
+        match rel.pointees(t) {
+            Some(pointees) => work.extend(pointees),
+            None => return TySet::all(),
         }
     }
     out
@@ -297,6 +327,11 @@ impl<'a> HeaderUses<'a> {
         if let Some(c) = container {
             self.ownership.extend(&place_roots(self.rel, body, c));
         }
+    }
+
+    /// Whether no operation uses any field.
+    fn is_empty(&self) -> bool {
+        [&self.count, &self.views, &self.ownership].iter().all(|s| s.is_empty())
     }
 
     /// Completes the sets for the root types `candidates` (the ownership closure). Returns `false` if the uses

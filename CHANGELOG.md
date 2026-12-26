@@ -467,6 +467,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   Plain `@strict` and `--strict` are unchanged. Declarations of a function, its `impl` block, its module and the
   flags combine: the strictest mode applies, and the categories add up. The error offers the missing precondition
   and, where the condition can be written, the `assume` (`assume i < xs.len`, `assume d != 0`), which editors insert.
+- Fixed (memory safety): a check on an object that unsafe code views as a value of another type (`&mut *p` for
+  `p = &mut *a as #mut A as #mut B`) did not find the object's metadata if no check named the type `A`, and passed.
+  Such objects keep their metadata now (preview).
 - The language server checks an open module only with its program (preview): a module opened next to the program
   that contains it, whose file name sorts first, was checked a second time as a program of its own. The diagnostics
   after an edit of a module of a 14,000-line program arrive after about 3.0 s instead of 4.1 s.

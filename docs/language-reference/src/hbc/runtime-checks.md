@@ -220,6 +220,12 @@ remains keeps its metadata in the table anyway: the check finds the root of an a
 
   Link counting alone does not give a root metadata: a count that no check reads is not maintained.
 
+  Unsafe code may use the storage of a root as a type that the root does not hold (`&mut x as #mut A as #mut B`). If
+  any check is left in the program, a root keeps all its metadata (*preview*) once a raw pointer to it, or to a part
+  of it, may become a pointer to another type: when it is cast to one and used as such, converted to an integer, or
+  passed to a foreign function that is not declared [`@noescape`](../items/extern.md#noescape). So the checks on a
+  `&mut B` made of the pointer find the metadata.
+
 If no link of a target type `T` can point into a root with metadata — anywhere in the program — no operation is
 generated for links `&T` / `&mut T` at all, and destroying a value releases nothing for them, so values that store
 only such links have no destruction-time walk over them. Links of a type are always treated as

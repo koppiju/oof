@@ -477,6 +477,22 @@ fn addresses_passed_to_noescape_functions_do_not_escape() {
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
 
+/// The pointer that a `@noescape` foreign function returns may be made of its argument (`strchr`): the link to `x`
+/// escapes if the program uses the result, not if it is dropped or only compared.
+#[test]
+fn addresses_that_noescape_functions_may_return_escape_with_the_result() {
+    let proven = |result: &str| {
+        let o = run(&format!(
+            "extern \"C\" {{\n @noescape #mut u8 find(#mut u8 p, usize n)\n}}\n\
+             u8 main() {{\n mut i64 x = 0\n r := unsafe find((&mut x as #mut i64) as #mut u8, 8)\n {result}\n 0\n}}"
+        ));
+        o.all_proven("main", RtKind::LifetimeCheck)
+    };
+    assert!(proven("discard r"));
+    assert!(proven("discard r == 0usize as #mut u8"));
+    assert!(!proven("mut u8 b = 0\n mut kept := &mut b\n kept = unsafe &mut *r\n discard *kept"));
+}
+
 /// Without `@noescape` the foreign function may keep the pointer, so the link to `x` escapes and its check stays.
 #[test]
 fn addresses_passed_to_other_foreign_functions_escape() {

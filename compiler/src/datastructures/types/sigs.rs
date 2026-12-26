@@ -160,7 +160,8 @@ pub struct FnSig {
     pub noescape: bool,
     /// a foreign function of the language runtime or a SAL port declared `@readonly` (liboof only): it only reads
     /// through its `#T` arguments, during the call, and neither keeps them nor hands them back by any means, so a
-    /// `#T` made of a shared link and passed to it does not expose the link (`passes::hbc::shared_writes`)
+    /// `#T` made of a shared link and passed to it does not expose the link (`passes::hbc::shared_writes`); a pointer it
+    /// returns is made of none of its arguments
     pub readonly: bool,
     /// declared `@entry_hook` in a SAL module: called before `main` in programs that use the module
     /// (`passes::type_checker::entry_hooks`)

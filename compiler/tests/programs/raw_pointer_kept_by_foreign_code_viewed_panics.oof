@@ -1,0 +1,34 @@
+//@ panic: A0001 in clear failed: access conflicts with a held view
+//@ metadata: table
+// Foreign code keeps the address of `g`, which holds an `EA`, and another call returns it as a `#mut EB`: `g` must keep
+// the metadata in which the view of the arm is recorded.
+use std.io
+use std.process
+struct W(i64 o, i64 pad)
+enum EA(Some(W w), Int(i64 k, i64 l))
+enum EB(Some(W w), Int(i64 k, i64 l))
+extern "C" {
+    i32 pthread_key_create(#mut u32 key, usize destructor)
+    i32 pthread_setspecific(u32 key, #mut EA value)
+    #mut EB pthread_getspecific(u32 key)
+}
+u0 clear(&mut EB o) { *o = EB::Int(4096, 4096) }
+u0 visit(&mut EB a, &mut EB b) {
+    match a {
+        Some(w) => {
+            clear(b)
+            io::println(f"{w.o}")
+        }
+        Int(_, _) => {}
+    }
+}
+u8 main() {
+    mut g := EA::Some(W(7, 0))
+    mut u32 key = 0
+    unsafe { discard pthread_key_create(&mut key as #mut u32, 0)
+      discard pthread_setspecific(key, &mut g as #mut EA) }
+    #mut EB p = unsafe pthread_getspecific(key)
+    unsafe { visit(&mut *p, &mut *p) }
+    // (at the end of `main`, a check would name the type of `g`)
+    process::exit(0)
+}

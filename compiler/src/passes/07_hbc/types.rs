@@ -295,6 +295,20 @@ impl<'a> TypeRel<'a> {
         self.exchanged.get_or_init(|| super::targets::Exchanged::of(self, bodies));
     }
 
+    /// Whether the function `f` is foreign and passes on no raw pointer it is given: it is declared `@readonly`, or it is
+    /// declared `@noescape` and there is no function of the program that it could call with a pointer (as `qsort` does).
+    /// `result_used`: whether the program may get at the target of a raw pointer in the result, which may be made of one
+    /// that `f` is given (as by `strchr`).
+    pub fn uses_pointers_only_itself(&self, f: DefId, result_used: bool) -> bool {
+        let fns = &self.tcx.typed.fns;
+        let holds_pointer = |t: TyId| self.value_types(t).iter().any(|x| matches!(self.kind(*x), TyKind::Raw { .. }));
+        let takes_pointer = |g: &DefId| fns.get(g).is_none_or(|s| s.params.iter().any(|p| holds_pointer(p.ty)));
+        let Some(sig) = fns.get(&f) else { return false };
+        let handed_out = || result_used && holds_pointer(sig.ret);
+        let called_back = || read(&self.escaping).iter().flatten().any(takes_pointer);
+        sig.readonly || sig.noescape && !handed_out() && !called_back()
+    }
+
     /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).
     pub fn set_escaping(&self, escaping: HashSet<DefId>) {
         *write(&self.escaping) = Some(escaping);
@@ -462,6 +476,12 @@ impl<'a> TypeRel<'a> {
     /// of generic contents.
     pub fn inline_types(&self, r: TyId) -> BTreeSet<TyId> {
         self.contents(r).0
+    }
+
+    /// The types stored inline in a value of type `t`, with `t` itself (for `[E]`: only the handle), without the "any
+    /// type" of generic contents.
+    pub fn value_types(&self, t: TyId) -> &BTreeSet<TyId> {
+        &self.inline[t.0 as usize]
     }
 
     /// The type of the storage that a link with target type `u` points to: `T` for `sync T` and `mut sync T`.
@@ -876,6 +896,19 @@ impl<'a> TypeRel<'a> {
             _ => None,
         };
         Some(types.iter().filter_map(target).collect())
+    }
+
+    /// The types of the values that a value of type `t` (or an element of the growable array type `t`) points to: the
+    /// targets of the owners, links, slices, growable arrays and raw pointers stored inline in it. `None` if they are
+    /// not known.
+    pub fn pointees(&self, t: TyId) -> Option<BTreeSet<TyId>> {
+        let (contents, generic) = self.contents(t);
+        let target = |x: &TyId| match self.kind(*x) {
+            TyKind::Owner { target, .. } | TyKind::Link { target, .. } | TyKind::Raw { target, .. } => Some(*target),
+            TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => Some(*elem),
+            _ => None,
+        };
+        (!generic).then(|| contents.iter().filter_map(target).collect())
     }
 
     /// Whether values of the type are links (or slices), possibly optional, or the result of a fallible call

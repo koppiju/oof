@@ -1,0 +1,31 @@
+//@ panic: A0001 in clear failed: access conflicts with a held view
+//@ metadata: table
+// Like `raw_reinterpreted_object_viewed_panics.oof` for a global that is linked in a callee.
+use std.io
+struct Node(i64 v)
+struct Boxed(*mut Node o, i64 pad)
+enum A(Some(Boxed b), Int(i64 k, i64 l))
+enum B(Some(Boxed b), Int(i64 k, i64 l))
+@tls mut A G = A::Some(Boxed(new Node(7), 0))
+
+u0 clear(&mut B x) { *x = B::Int(4096, 4096) }
+
+u0 visit(&mut B x, &mut B y) {
+    match x {
+        Some(b) => {
+            clear(y)
+            io::println(f"{b.o.v}")
+        }
+        Int(_, _) => {}
+    }
+}
+
+u0 visit_as_b(&mut A a) {
+    #mut B p = a as #mut A as #mut B
+    unsafe { visit(&mut *p, &mut *p) }
+}
+
+u8 main() {
+    visit_as_b(&mut G)
+    0
+}

@@ -76,7 +76,7 @@ extern "C" {
 
     @nowait @nopanic @noalloc pub u0 oofsal_set_args(i32 argc, #mut #mut char argv)
     @nowait @nopanic @noalloc pub usize oofsal_arg_count()
-    @nowait @nopanic @noalloc @noescape pub #char oofsal_arg(usize i, #mut usize len)
+    @readonly @nowait @nopanic @noalloc @noescape pub #char oofsal_arg(usize i, #mut usize len)
     @readonly @nowait @nopanic @noalloc @noescape pub #char oofsal_var(#char name, usize name_len, #mut usize len)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_current_dir(#mut u8 buf, usize cap)
 

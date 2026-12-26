@@ -85,20 +85,32 @@ true false
 `@noescape` is a promise that the compiler cannot check. The function must not
 
 - keep a pointer argument, or a pointer made from it, after it returns,
-- return such a pointer,
+- store such a pointer in memory that another argument points to,
+- return its argument as a number,
 - copy an address out of the storage behind the argument to a place where the program can read it,
-- call oof code.
+- call a function of the program.
 
-So it is wrong for `strchr`, which returns a pointer into its argument, for `pthread_create`, which gives its argument
-to another thread, and for `qsort`, which calls a function of the program. On a function written in oof the attribute is
-an error.
+So `@noescape` is wrong for
 
-The third point concerns storage that holds a link, an owner or another pointer. `memcpy` must not be `@noescape` if it
-copies such storage: the program could make a second link from the copied bits, and nothing would count it.
+- `pthread_create`, which gives its argument to another thread,
+- `strtol(#char s, #mut #char end, i32 base)`, which stores a pointer into `s` where `end` points,
+- `memcpy`, if it copies storage that holds a link, an owner or another pointer: the program could make a second link
+  from the copied bits, and nothing would count it,
+- `qsort`, which calls a function of the program.
 
-The promise helps only if the pointer is used for nothing else. It may be compared, converted to another raw pointer
-type, copied into a variable or put into a tuple on its way to the call. If it is dereferenced or passed to an oof
-function, the link counts as kept.
+On a function written in oof the attribute is an error.
+
+The function may return a pointer made from an argument, as `strchr` does (*preview*): if the result is or contains a raw
+pointer, the compiler assumes that it was made from the arguments.
+
+The promise saves the check only if the program uses the pointer, and a result with raw pointers, for nothing else. They may
+be compared, converted to another raw pointer type, copied into a variable or put into a tuple, and a result may be
+discarded. If one of them is dereferenced or passed to an oof function, the link counts as kept.
+
+A program may contain a function with raw pointer parameters that C code could call. The links passed to `@noescape`
+functions then count as kept too (*preview*). This is only a precaution: a function that calls back must still not be
+declared `@noescape`, because the compiler assumes that the call runs no code of the program and destroys none of its
+objects.
 
 ## FFI-safe types
 
