@@ -167,6 +167,24 @@ impl Analysis {
     }
 }
 
+/// A front-end analysis with the texts of the open documents it was made from and their generation (the server
+/// counts the edits).
+#[derive(Debug, Default)]
+pub struct Snapshot {
+    pub analysis: Analysis,
+    pub sources: Overlay,
+    pub generation: u64,
+}
+
+impl Snapshot {
+    /// Runs the front end on the programs rooted at the open documents `roots` with the texts `sources` of the
+    /// generation `generation` (see [`analyse`]).
+    pub fn analyse(generation: u64, roots: &[PathBuf], sources: Overlay) -> Snapshot {
+        let analysis = analyse(roots.iter().map(PathBuf::as_path), &sources);
+        Snapshot { analysis, sources, generation }
+    }
+}
+
 /// The back end of one program: a copy of its front end output.
 struct BackEndInput {
     /// the program in the [`Analysis`]
@@ -224,7 +242,7 @@ impl BackEndInput {
 /// library files are not roots: they are answered by the programs that use their modules, which then check all
 /// library function bodies (otherwise only those the program reaches, as the compiler does). Unlike the compiler,
 /// the language server loads every module of the prelude: completion offers all of their names and methods.
-pub fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay) -> Analysis {
+fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay) -> Analysis {
     let roots: Vec<&Path> = roots.into_iter().collect();
     let library = match roots.iter().any(|r| is_library_file(r)) {
         true => LibraryFns::All,

@@ -153,6 +153,13 @@
           "type": "boolean",
           "default": false,
           "description": "Show the calls of `@implicit` constructors as inlay hints around the converted value (`Celsius(` … `)`). Off: hovering the value names the conversion."
+        },
+        "oof.diagnostics.delay": {
+          "type": "integer",
+          "default": 200,
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "How many milliseconds the files must stay unchanged after an edit before the language server checks them for diagnostics, so that a burst of keystrokes is checked once. Hover, completion and go to definition never wait for it."
         }
       }
     }
