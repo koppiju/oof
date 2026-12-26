@@ -1,3 +1,21 @@
+[dora, bo, cy, al, eve] 0
+[dora, bo, cy, al, eve]
+[ann, bo, cy]
+[dora, bo, cy, al, eve] 1
+[dora, bo, cy, al, eve]
+[ann, bo, cy]
+[bo, dora, cy, al, eve] 2
+[bo, dora, cy, al, eve]
+[ann, bo, cy]
+[bo, dora, cy, al, eve] 3
+[bo, cy, dora, al, eve]
+[ann, cy]
+[bo, al, dora, cy, eve] 4
+[al, bo, cy, dora, eve]
+[ann, cy]
+[eve, bo, al, dora, cy] 5
+[al, bo, cy, dora, eve]
+[ann]
 42 5
 7 2 true
 abcd

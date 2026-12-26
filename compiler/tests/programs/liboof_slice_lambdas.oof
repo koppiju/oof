@@ -1,7 +1,8 @@
 //@ run
 // The methods of slices that take a function (`std.slice`), with lambdas whose types are inferred: `any`, `all`, `find`,
-// `position`, `count`, `min` and `max` with a key, `fold`, `reduce`, `map` and `filter`, on arrays, growable arrays and
-// slices, for no element, one element, equal keys, elements that are moved instead of copied, and lambdas that capture variables.
+// `position`, `count`, `min` and `max` with a key, `fold`, `reduce`, `map`, `filter`,
+// `sort_by` and `keep`, on arrays, growable arrays and slices, for no element, one element, equal keys, elements that are
+// moved instead of copied, and lambdas that capture variables.
 // `tests/liboof.rs` checks that the methods need no runtime checks.
 use std.io
 use std.slice
@@ -71,7 +72,23 @@ u0 combined() {
     if some(longest) = ls.reduce((a, w) => if w.len > a.len { w.clone() } else { a }) { io::println(longest) }
 }
 
+u0 rearranged(usize n) {
+    mut all := [Player("dora", 7), Player("bo", 3), Player("cy", 7), Player("al", 3), Player("eve", 1)]
+    // equal keys keep their order, and every key is computed once
+    mut calls := 0u32
+    mut []mut Player front = all[..n]
+    front.sort_by(p => { calls +%= 1; p.points })
+    io::println(f"{all.map(p => p.name.clone())} {calls}")
+    mut []mut Player again = all[..n]
+    again.sort_by(p => p.name[..])
+    io::println(all.map(p => p.name.clone()))
+    mut [Player] some_of = [Player("ann", 7), Player("bo", 3), Player("cy", 5)]
+    some_of.keep(p => p.points as usize > n)
+    io::println(some_of.map(p => p.name.clone()))
+}
+
 u8 main() {
+    for n in 0..6 { rearranged(n) }
     combined()
     words()
     for n in 0..5 { players(n) }

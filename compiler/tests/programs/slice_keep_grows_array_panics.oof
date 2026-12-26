@@ -1,0 +1,13 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: the lambda passed to `keep` removes elements of the array that `keep` walks through, which links to them.
+use std.io
+
+u8 main() {
+    mut [[char]] xs = ["a", "b", "c"]
+    xs.keep(x => {
+        discard xs.pop()
+        x.len > 0
+    })
+    io::println(xs.len)
+    0
+}

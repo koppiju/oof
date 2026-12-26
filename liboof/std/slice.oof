@@ -1,7 +1,7 @@
 // Algorithms on slices (`docs/stdlib-reference/src/slice.md`): access by index without a panic (`s.get(i)`),
 // searching, reversing and sorting in place, as methods of the slice types (`s.index_of(&x)`, `a.sort()`), which
-// arrays and growable arrays have too. Nothing fails, and only `map` and `filter` allocate, for their results. The
-// prelude loads this module, so the methods need no `use`.
+// arrays and growable arrays have too. Nothing fails. Only `map` and `filter` (their results), `reduce` (clones) and
+// `sort_by` (the keys) allocate. The prelude loads this module, so the methods need no `use`.
 //
 // The methods that take a function (`xs.any(x => *x > 3)`) call it once per element, in order, with a link to the
 // element. They have no `@pure`, because the function may have side effects; the compiler follows the calls for each
@@ -218,6 +218,23 @@ impl []mut T {
     pub u0 mut.reverse() { reverse(*this) }
 }
 
+/// Sorting by a key.
+impl []mut T {
+    /// Sorts the elements in ascending order of their keys, stable: `users.sort_by(u => u.age)`. Every key is computed
+    /// once, before the first element moves; the keys and the new order are kept in two temporary arrays. Insertion
+    /// sort like `sort`: quadratic, so meant for short or nearly sorted slices.
+    pub u0 mut.sort_by[K: Ord](fn K (&T) key) { arrange(*this, sorted_positions(this.map(key))) }
+}
+
+/// Removing elements.
+impl [T] {
+    /// Keeps the elements for which `pred` holds, in order, and drops the others: `xs.keep(x => *x > 0)`.
+    pub u0 mut.keep(fn u1 (&T) pred) {
+        kept := gather(&mut *this, pred)
+        while this.len > kept { discard this.pop() }
+    }
+}
+
 /// Sorting in place. The elements are exchanged, never copied, so any ordered element type can be sorted: numbers,
 /// text slices (`[]char`) and owned text (`[char]`) alike.
 impl []mut T: Ord {
@@ -319,6 +336,49 @@ u0 sort[T: Ord]([]mut T s) {
             j = k
         }
     }
+}
+
+/// The positions of `keys` in ascending order of the keys, those of equal keys in ascending order: the first one is the
+/// index of the smallest key.
+[usize] sorted_positions[K: Ord]([]K keys) {
+    mut [usize] order = for i in 0..keys.len => i
+    for i in 1..order.len {
+        // moves `order[i]` down while its key is smaller than that of its left neighbour
+        mut j := i
+        while j > 0 {
+            k := arith::sub_wrap(j, 1)
+            // both are positions of `order`, which the analysis does not see in the inner loop
+            if j >= order.len || k >= order.len || !less_at(keys, order[j], order[k]) { break }
+            swap_at(&mut order, j, k)
+            j = k
+        }
+    }
+    order
+}
+
+/// Brings the elements of `s` into the order `order`, a permutation of the positions of `s`: `s[i]` becomes the former
+/// `s[order[i]]`.
+u0 arrange[T]([]mut T s, []usize order) {
+    for i in 0..order.len {
+        // the places before `i` are done: an element that was there has moved to where its place was filled from
+        mut from := order[i]
+        while from < i && from < order.len { from = order[from] }
+        swap_at(s, i, from)
+    }
+}
+
+/// Moves the elements for which `pred` holds to the front, in order, and returns their number. The others follow in any
+/// order.
+usize gather[T]([]mut T s, fn u1 (&T) pred) {
+    mut usize kept = 0
+    for i in 0..s.len {
+        if pred(&s[i]) {
+            swap_at(s, kept, i)
+            // at most `s.len` elements are kept, so this never wraps
+            kept = arith::add_wrap(kept, 1)
+        }
+    }
+    kept
 }
 
 /// The index of an element equal to `x` in the ascending slice `s`, or `none`. If several elements are equal, any of

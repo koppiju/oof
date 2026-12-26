@@ -33,8 +33,8 @@ arrays (`[T]`) have them too, because a call on an array uses the slice of its e
 `"hello".starts_with("he")` works as well; [`std.str`](str.md) adds methods that only make sense for text.
 
 The methods do not copy or move the elements, unless their description says so. None of them fails, and only
-[`sum`](#sum) can panic, if the sum is too large. Only `map` and `filter` allocate memory, for the array they return, and
-`reduce` for the clone of an element that owns memory.
+[`sum`](#sum) can panic, if the sum is too large. Only `map` and `filter` allocate memory, for the array they return,
+`reduce` for the clone of an element that owns memory, and `sort_by` for the keys.
 Values to search for are passed as a link: `a.index_of(&x)`.
 
 ## Access by index
@@ -311,6 +311,27 @@ pub [T] .filter(fn u1 (&T) pred)
 
 A new growable array with clones of the elements for which `pred` holds: `xs.filter(x => *x > 0)`. The elements must
 implement [`Clone`](../../language-reference/book/items/traits.html#clone). The original array stays as it is.
+
+### `sort_by` {#sort_by}
+
+```oof,item
+pub u0 mut.sort_by[K: Ord](fn K (&T) key)
+```
+
+Sorts the elements in ascending order of their keys: `users.sort_by(u => u.age)`. The receiver must be mutable. Elements
+with equal keys keep their order. To sort by text, return a slice of it: `users.sort_by(u => u.name[..])`.
+
+`key` is called once per element, before any element moves. The method needs memory for the keys and the new order. As
+with [`sort`](#sort), the running time grows with the square of the length.
+
+### `keep` {#keep}
+
+```oof,item
+pub u0 mut.keep(fn u1 (&T) pred)
+```
+
+Keeps the elements for which `pred` holds, in their order, and destroys the others: `xs.keep(x => *x > 0)`. It changes the
+array itself, while [`filter`](#filter) makes a new one. Only growable arrays have this method.
 
 ## Reversing
 
