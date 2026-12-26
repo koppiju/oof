@@ -105,6 +105,7 @@ pub mod stack;
 pub(crate) mod start_roots;
 pub(crate) mod subsumption;
 pub(crate) mod summaries;
+pub(crate) mod sync_moves;
 pub(crate) mod targets;
 pub(crate) mod types;
 pub(crate) mod uncounted;
@@ -227,13 +228,18 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
     let mut diags = timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free));
     diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
+    let mut sync_moves;
     {
-        // both read the call summaries of the bodies as they are now
+        // all read the call summaries of the bodies as they are now
         let sums = summaries::Shared::new(&rel, &mir.bodies);
         diags.extend(timing::time("in place", || in_place::check(&rel, program, &mir.bodies, &sums)));
         diags.extend(timing::time("lock links", || lock_links::check(&rel, program, &mir.bodies, &sums)));
         diags.extend(timing::time("returned links", || returned_links::check(&rel, program, &mir.bodies, &sums)));
+        sync_moves = timing::time("moves into sync storage", || sync_moves::plan(&rel, program, &mir.bodies, &sums));
     }
+    // the isolation checks of the values that move into `sync` storage are sites of every mode
+    diags.append(&mut sync_moves.diags);
+    sync_moves.insert(mir);
     diags.extend(timing::time("conditions", || conditions::check(&rel, program, &mir.bodies)));
     emptiness::remove_obligations(&mut mir.bodies);
     conditions::remove_obligations(&mut mir.bodies);

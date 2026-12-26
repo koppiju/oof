@@ -1,0 +1,16 @@
+//@ compile-fail: moving `y` into the `sync` storage locked as `d`, but `l` may still link into it and is used afterwards
+// A value that moves into `sync` storage belongs to that storage from then on: other threads read and write it
+// under the lock. `l` links into the elements of `y` and is read after the block, outside of any lock: a data race.
+use std.io
+
+struct Data([i64] items)
+
+sync Data shared = Data(new [i64])
+
+u8 main() {
+    [i64] y = [1, 2, 3]
+    l := &y[0]
+    lock shared as mut d { d.items = y }
+    io::println(f"{*l}")
+    0
+}

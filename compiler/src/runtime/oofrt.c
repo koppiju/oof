@@ -1551,7 +1551,10 @@ static void oofrt_push_header(oofrt_header ***v, size_t *n, size_t *cap, oofrt_h
 }
 
 void oofrt_iso_root(oofrt_iso *iso, oofrt_header *root) {
-    oofrt_push_header(&iso->roots, &iso->nroots, &iso->cap_roots, root);
+    /* a root without metadata has no counted links */
+    if (root) {
+        oofrt_push_header(&iso->roots, &iso->nroots, &iso->cap_roots, root);
+    }
 }
 
 void oofrt_iso_link(oofrt_iso *iso, oofrt_header *root) {

@@ -1,0 +1,20 @@
+//@ panic: runtime check T0001 in store failed: the value is not isolated: a link from outside points into it
+//@ report: T0001  check           isolation
+//@ report: moving `items` into the `sync` storage locked as `d`
+// `store` cannot know whether its callers still link into the array they give it: the isolation check stays, and
+// it fails here, where `first` points into the elements that become part of the `sync` storage.
+use std.io
+
+struct Data([i64] items)
+
+i64 store(&mut sync Data shared, [i64] items, &i64 first) {
+    lock *shared as mut d { d.items = items }
+    *first
+}
+
+u8 main() {
+    sync Data shared = Data(new [i64])
+    [i64] y = [1, 2, 3]
+    io::println(f"{store(&mut shared, y, &y[0])}")
+    0
+}

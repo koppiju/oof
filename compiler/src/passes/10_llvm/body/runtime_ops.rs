@@ -58,6 +58,7 @@ impl Ll<'_, '_> {
             RtOpKind::Replace { new, old } => self.replace_link(f, new, old)?,
             RtOpKind::Expose { link, .. } => self.expose(f, link)?,
             RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &site, 0)?,
+            RtOpKind::CheckIsolated { place } => self.check_isolated(f, place, &site)?,
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 f.last_r_site = Some(site_name);
                 let p = self.place(f, buffer)?;
@@ -231,6 +232,19 @@ impl Ll<'_, '_> {
                     self.rt(&mut f.b, &format!("oofrt_check_linked_at_most{sfx}"), &args)
                 }
             };
+        }
+        Ok(())
+    }
+
+    /// The isolation check `T` of the value at `place`, which moves into shared-mutable storage (`check_isolated`).
+    fn check_isolated(&mut self, f: &mut FnLl, place: &Place, site: &Value) -> Gen<()> {
+        let p = self.place(f, place)?;
+        let Some(ty) = p.sized() else { return Ok(()) };
+        let walk = self.cx.isolation_walk(ty, "p", "&iso");
+        if !walk.is_empty() {
+            let code = format!("oofrt_iso iso = {{.self = NULL}}; {walk} oofrt_iso_finish(&iso, site);");
+            let params = [(format!("{} *", self.cx.cty(ty)), "p"), ("const oofrt_site *".to_string(), "site")];
+            self.call_helper(&mut f.b, &params, &code, &[p.addr.clone(), site.clone()]);
         }
         Ok(())
     }

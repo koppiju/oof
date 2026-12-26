@@ -29,6 +29,7 @@ mod regions;
 mod sealed;
 mod stack;
 mod subsumption;
+mod sync_moves;
 mod targets;
 mod thread_locals;
 mod types;

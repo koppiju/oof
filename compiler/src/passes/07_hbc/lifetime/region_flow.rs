@@ -221,6 +221,8 @@ impl LinkFlow<'_> {
             }
             StatementKind::Rt(op) => match &op.kind {
                 RtOpKind::CheckUnlinked { place } => self.region_check(s, op.id, member(place), None, ev),
+                // only what the value owns is inspected: a place behind a link lies in the regions of its targets
+                RtOpKind::CheckIsolated { place } => self.region_check(s, op.id, self.place_reach(s, place), None, ev),
                 RtOpKind::CheckBufferUnlinked { buffer } => self.relocation_check(s, op.id, buffer, point, ev),
                 RtOpKind::CheckNotAncestor { owner, destination } => {
                     let (from, into) = (self.place_reach(s, owner), self.place_reach(s, destination));

@@ -79,7 +79,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::lifetime::{buffer_roots, destruction_roots, unlinked_test_roots};
+use super::lifetime::{buffer_roots, destruction_roots, owned_roots, unlinked_test_roots};
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
@@ -213,6 +213,9 @@ impl<'a> HeaderUses<'a> {
             RtOpKind::CheckUnlinked { place } => {
                 let inspected = unlinked_test_roots(self.rel, body, place, &|_| false);
                 self.count.extend(&inspected.intersection(self.counted));
+            }
+            RtOpKind::CheckIsolated { place } => {
+                self.count.extend(&owned_roots(self.rel, body, place).intersection(self.counted));
             }
             RtOpKind::CheckBufferUnlinked { buffer } => self.add_relocation_check(body, Some(buffer)),
             RtOpKind::EnterView { place, .. }

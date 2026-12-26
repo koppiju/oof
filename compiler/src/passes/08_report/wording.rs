@@ -7,7 +7,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::datastructures::instrumentation::{EntryKind, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder};
+use crate::datastructures::instrumentation::{
+    EntryKind, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder, is_sync_move,
+};
 use crate::datastructures::ir::mir::RtKind;
 
 /// The note of a check that states an invariant of the program's data structure (D187).
@@ -18,7 +20,7 @@ const INVARIANT: &str = "What kind of check: an invariant of your data structure
 
 /// What a check (or the test of a memory predicate) of kind `kind` with these reasons verifies at run time; `None`
 /// for bookkeeping and blocking operations.
-pub fn checks(kind: RtKind, reasons: &[Reason]) -> Option<String> {
+pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
     Some(match kind {
         RtKind::LifetimeCheck => "that no link still points into the value when it is destroyed",
         RtKind::RelocationCheck => {
@@ -27,6 +29,9 @@ pub fn checks(kind: RtKind, reasons: &[Reason]) -> Option<String> {
         RtKind::AccessCheck => return Some(access_goal(reasons)),
         RtKind::OwnershipCheck => "that the object does not end up owning itself (an ownership cycle)",
         RtKind::BoundsCheck => "that the index is smaller than the length",
+        RtKind::IsolationCheck if is_sync_move(operation) => {
+            "that no link points into the value when it moves into `sync` storage"
+        }
         RtKind::IsolationCheck => "that nothing outside the task links into the value the task uses",
         RtKind::DeadlockCheck if is_order_check(reasons) => {
             "that the lock comes after every lock the thread holds in the lock order"
@@ -129,7 +134,7 @@ pub fn reasons(reasons: &[Reason]) -> Vec<String> {
 /// What the compiler does not know, so that it could not prove a check of kind `kind` with these reasons (one text
 /// per kind of reason).
 pub fn unproven(kind: RtKind, reasons: &[Reason]) -> Vec<String> {
-    if checks(kind, reasons).is_none() {
+    if checks(kind, "", reasons).is_none() {
         return Vec::new();
     }
     let facts = reasons.iter().filter(|r| r.kind == ReasonKind::MaybeSome).map(|r| r.detail.clone());
@@ -178,13 +183,14 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
 
 /// The property a check of kind `kind` with these reasons needs, as the end of the headline "..., and the compiler
 /// cannot prove ...".
-fn goal(kind: RtKind, reasons: &[Reason]) -> Option<String> {
+fn goal(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
     Some(match kind {
         RtKind::LifetimeCheck => "that no link still points into it",
         RtKind::RelocationCheck => "that no link or slice points into its elements",
         RtKind::AccessCheck => return Some(access_goal(reasons)),
         RtKind::OwnershipCheck => "that the object does not end up owning itself",
         RtKind::BoundsCheck => "that the index is smaller than the length",
+        RtKind::IsolationCheck if is_sync_move(operation) => "that no link points into it",
         RtKind::IsolationCheck => "that nothing outside the task links into it",
         RtKind::DeadlockCheck if is_order_check(reasons) => "that it comes after every lock the thread holds",
         RtKind::DeadlockCheck => "that the thread holds no lock there",
@@ -199,7 +205,7 @@ fn goal(kind: RtKind, reasons: &[Reason]) -> Option<String> {
 
 /// What a check of kind `kind` with these reasons does at run time and what happens if it fails, as the sentence of
 /// "What is checked:".
-fn checked(kind: RtKind, reasons: &[Reason]) -> Option<String> {
+fn checked(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
     Some(match kind {
         RtKind::LifetimeCheck => {
             "before the value is destroyed, the program checks at run time that no link still points into it; if one \
@@ -217,6 +223,11 @@ fn checked(kind: RtKind, reasons: &[Reason]) -> Option<String> {
         RtKind::BoundsCheck => {
             "before the element is accessed, the program checks at run time that the index is smaller than the \
              length; if it is not, it stops with a panic instead of accessing memory outside the array."
+        }
+        RtKind::IsolationCheck if is_sync_move(operation) => {
+            "before the value becomes part of the `sync` storage, the program checks at run time that no link points \
+             into it; if one does, it stops with a panic instead of letting the link reach the storage without its \
+             lock."
         }
         RtKind::IsolationCheck => {
             "before the task starts, the program checks at run time that nothing outside the task links into \
@@ -264,7 +275,7 @@ pub fn message(entry: EntryKind, kind: Option<RtKind>, operation: &str, reasons:
         (EntryKind::Check | EntryKind::InvariantCheck, Some(RtKind::LifetimeCheck)) if operation.contains("`, `") => {
             format!("{operation}, and the compiler cannot prove that no link still points into them")
         }
-        (EntryKind::Check | EntryKind::InvariantCheck, Some(k)) => match goal(k, reasons) {
+        (EntryKind::Check | EntryKind::InvariantCheck, Some(k)) => match goal(k, operation, reasons) {
             Some(goal) => format!("{operation}, and the compiler cannot prove {goal}"),
             None => operation.to_string(),
         },
@@ -275,7 +286,7 @@ pub fn message(entry: EntryKind, kind: Option<RtKind>, operation: &str, reasons:
 /// The explanation of an entry, as complete sentences in the order "What is checked", "Why it can't be proven" (one
 /// sentence per reason, the reasons of one kind followed by what the compiler is missing for them), "Why the old
 /// value may not be `none`" (D132); for bookkeeping and blocking operations "Why it is needed" / "Why it may wait".
-pub fn explanation(entry: EntryKind, kind: RtKind, reasons: &[Reason]) -> Vec<String> {
+pub fn explanation(entry: EntryKind, kind: RtKind, operation: &str, reasons: &[Reason]) -> Vec<String> {
     let mut out = Vec::new();
     match entry {
         EntryKind::Test => out.push(
@@ -283,7 +294,7 @@ pub fn explanation(entry: EntryKind, kind: RtKind, reasons: &[Reason]) -> Vec<St
              it keeps."
                 .to_string(),
         ),
-        _ => out.extend(checked(kind, reasons).map(|c| format!("What is checked: {c}"))),
+        _ => out.extend(checked(kind, operation, reasons).map(|c| format!("What is checked: {c}"))),
     }
     if entry == EntryKind::InvariantCheck {
         out.push(INVARIANT.to_string());
@@ -412,7 +423,7 @@ pub fn how_to_remove(h: &str) -> String {
 
 /// Suggested changes after which an entry may disappear, as sentences that continue "How to remove it: ".
 /// `bindings`: for an access check, the in-place bindings of the match arms whose views it conflicts with.
-pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<String> {
+pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[String]) -> Vec<String> {
     let has = |k: ReasonKind| reasons.iter().any(|r| r.kind == k);
     let mut out: Vec<&str> = Vec::new();
     match kind {
@@ -484,6 +495,10 @@ pub fn hints(kind: RtKind, reasons: &[Reason], bindings: &[String]) -> Vec<Strin
         RtKind::LinkCount | RtKind::ParentUpdate | RtKind::ViewRegistration => {
             out.push("make the checks that need it static: it disappears together with them.")
         }
+        RtKind::IsolationCheck if is_sync_move(operation) => out.push(
+            "use the links into the value only before it moves into the `sync` storage, or move in a value that is \
+             built in this function and never linked.",
+        ),
         RtKind::IsolationCheck => out.push(
             "move values whose types contain no links, or that are built in this function and never linked.",
         ),

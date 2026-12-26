@@ -148,6 +148,7 @@ impl Cx<'_> {
             RtOpKind::Replace { new, old } => format!("{} /* {site} */", self.replace_link(f, new, old)),
             RtOpKind::Expose { link, .. } => self.expose(f, link, &site),
             RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &format!("&{site}"), 0),
+            RtOpKind::CheckIsolated { place } => self.check_isolated(f, place, &site),
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 f.last_r_site = Some(site.clone());
                 let pc = self.place(f, buffer);
@@ -303,6 +304,19 @@ impl Cx<'_> {
             }
         }
         out
+    }
+
+    /// The isolation check `T` of the value at `place`, which moves into shared-mutable storage: the isolation walk
+    /// of a value given to a context, without a frame root of its own. No counted link points into the heap roots
+    /// the value owns; shared-mutable objects it owns are not entered, since links to them need their lock.
+    fn check_isolated(&mut self, f: &FnCx, place: &Place, site: &str) -> String {
+        let pc = self.place(f, place);
+        let Some(ty) = self.place_ty(&pc) else { return String::new() };
+        let walk = self.isolation_walk(ty, &format!("&{}", pc.expr), "&iso");
+        if walk.is_empty() {
+            return String::new();
+        }
+        format!("{{ oofrt_iso iso = {{.self = NULL}}; {walk} oofrt_iso_finish(&iso, &{site}); }}")
     }
 
     /// Whether `place` is reached through a counted link: its last dereference is of a link (in a place other than
