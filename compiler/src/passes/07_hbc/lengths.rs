@@ -11,16 +11,20 @@
 //!   reached through a dereference, is a global, or is a growable array or a slice in a local whose own storage is
 //!   linked. The handle of a growable array in a local that no link points into changes only by writes to the local,
 //!   and the length of a slice is part of its value, which changes only by writes to the slice: through the local,
-//!   or through a link to it ([`Lengths::volatile`]).
+//!   or through a link to it ([`Lengths::volatile`]). An array in the elements of another one (`w[1]`) goes with the
+//!   value of the outer one when it moves: links may lead to it that were taken of the local it was in before, or by
+//!   the code it came from ([`super::element_origins`]).
 //! - `push` and `pop` run no code of the program and change the length of their own array only; through a link (or in
 //!   a global), that array may be any volatile one of the same type ([`Resize`]). A push to a local array, even one
 //!   whose address is taken, names that array: no other place is it.
 
 use std::collections::HashSet;
 
+use super::element_origins::ElementOrigins;
 use super::types::{Crossing, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, Projection, Rvalue, StatementKind};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// The length rules over one body.
@@ -32,11 +36,21 @@ pub(crate) struct Lengths<'r> {
     /// the addressed locals with a link to storage that holds a growable array or a slice: the lengths of the
     /// sequences in them may change through links ([`Lengths::links_sequence`])
     resizable: HashSet<Local>,
+    /// the locals with elements that links may lead to which were not taken of them
+    origins: ElementOrigins,
 }
 
 impl<'r> Lengths<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Lengths<'r> {
-        let mut lengths = Lengths { rel, body, addressed: HashSet::new(), resizable: HashSet::new() };
+        Self::without_transient(rel, body, &HashSet::new())
+    }
+
+    /// The rules with the `transient` locals counted as locals whose storage no link points into: only statements
+    /// that name them change them. Sound only for an analysis that applies, at each call given one of their links,
+    /// what that call may change ([`super::transient_links`]).
+    pub fn without_transient(rel: &'r TypeRel<'r>, body: &'r Body, transient: &HashSet<Local>) -> Lengths<'r> {
+        let (addressed, resizable) = (HashSet::new(), HashSet::new());
+        let mut lengths = Lengths { rel, body, addressed, resizable, origins: ElementOrigins::default() };
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             let Some(place) = linked_in_place(rel, body, &st.kind) else { continue };
             lengths.addressed.insert(place.local);
@@ -44,6 +58,10 @@ impl<'r> Lengths<'r> {
                 lengths.resizable.insert(place.local);
             }
         }
+        let lent = lengths.addressed.clone();
+        lengths.addressed.retain(|l| !transient.contains(l));
+        lengths.resizable.retain(|l| !transient.contains(l));
+        lengths.origins = ElementOrigins::of(rel, body, &lengths.addressed, &lent);
         lengths
     }
 
@@ -66,20 +84,34 @@ impl<'r> Lengths<'r> {
         &self.addressed
     }
 
-    /// The rules with the `transient` locals counted as locals whose storage no link points into: only statements
-    /// that name them change them. Sound only for an analysis that applies, at each call given one of their links,
-    /// what that call may change ([`super::transient_links`]).
-    pub fn without_transient(mut self, transient: &HashSet<Local>) -> Lengths<'r> {
-        self.addressed.retain(|l| !transient.contains(l));
-        self.resizable.retain(|l| !transient.contains(l));
-        self
+    /// Whether `p` lies in the elements of a growable array stored in a local, into which links may lead that were
+    /// not taken of that local: the elements came to it with a value from elsewhere ([`ElementOrigins`]).
+    pub fn in_linked_elements(&self, p: &Place) -> bool {
+        self.origins.are_linked(self.rel, self.body, p)
+    }
+
+    /// Whether a link that the body may use leads to `p`, or `p` is reached by one itself: a write to `p` may change
+    /// what is read through a link.
+    pub fn may_be_linked(&self, p: &Place) -> bool {
+        self.through_pointer(p)
+            || p.global.is_some()
+            || self.addressed.contains(&p.local)
+            || self.in_linked_elements(p)
+    }
+
+    /// Whether other code than the body's may hold links to `p`: it is reached through a pointer, lies in a global,
+    /// or in elements of a growable array that came from outside of the body ([`ElementOrigins::are_from_outside`]).
+    pub fn reachable_from_outside(&self, p: &Place) -> bool {
+        self.through_pointer(p) || p.global.is_some() || self.origins.are_from_outside(self.rel, self.body, p)
     }
 
     /// Whether the length of the sequence at `p` may change through aliases (calls, writes through links). The
     /// length of an array is part of its type: it never changes.
     pub fn volatile(&self, p: &Place) -> bool {
         let resizable = || self.place_kind(p).is_none_or(|k| matches!(k, TyKind::Buffer(_) | TyKind::Slice { .. }));
-        p.global.is_some() || self.through_pointer(p) || (self.resizable.contains(&p.local) && resizable())
+        p.global.is_some()
+            || self.through_pointer(p)
+            || resizable() && (self.resizable.contains(&p.local) || self.in_linked_elements(p))
     }
 
     /// Whether the length of the sequence at `q` survives a call of `callee`: by the length summary of a function
@@ -87,9 +119,15 @@ impl<'r> Lengths<'r> {
     /// change any volatile length.
     pub fn survives_call(&self, callee: &Callee, q: &Place) -> bool {
         match callee {
-            Callee::Fn(f) => self.rel.call_keeps_length(*f, self.through_pointer(q), &self.body.locals, q),
+            Callee::Fn(f) => self.survives_function(*f, q),
             _ => callee.is_pure_intrinsic(),
         }
+    }
+
+    /// Whether the length of the sequence at `q` survives a call (or run) of the function `f`, by its length summary.
+    pub fn survives_function(&self, f: DefId, q: &Place) -> bool {
+        let linked = self.through_pointer(q) || self.in_linked_elements(q);
+        self.rel.call_keeps_length(f, linked, &self.body.locals, q)
     }
 
     /// Whether overwriting the value at `p` may change the length of a sequence reached through another place.
@@ -128,12 +166,17 @@ impl<'r> Lengths<'r> {
     }
 
     /// Whether the sequence at `q` is found through a link, owner or raw pointer that is stored where a write
-    /// through a link may reach it: behind another dereference, in a global, or in a local whose storage is linked.
+    /// through a link may reach it: behind another dereference, in a global, in a local whose storage is linked, or in
+    /// elements that are linked ([`Self::in_linked_elements`]).
     /// (The first dereference of a place rooted in another local reads the pointer from that local, which only an
     /// assignment to the local changes.)
     pub fn through_stored_pointer(&self, q: &Place) -> bool {
         let dereferences = self.pointer_steps(q);
-        dereferences >= 2 || (dereferences == 1 && (q.global.is_some() || self.addressed.contains(&q.local)))
+        let first = || (0..q.projection.len()).find(|k| self.pointer_step(q, *k)).unwrap_or_default();
+        let holder = || Place { projection: q.projection[..first()].to_vec(), ..q.clone() };
+        dereferences >= 2
+            || dereferences == 1
+                && (q.global.is_some() || self.addressed.contains(&q.local) || self.in_linked_elements(&holder()))
     }
 
     /// Whether the place is reached through a pointer: a dereference, or an element of a slice. Other places may
@@ -161,10 +204,21 @@ impl<'r> Lengths<'r> {
         }
     }
 
-    /// Whether the value at `q`, a place reached through a pointer or in a global, survives a call of `callee`: by
-    /// the write summary of a function ([`super::writes::Writes::keeps_value`]); printing, lengths and the pure
-    /// `cix` operations change no value; any other call (through a pointer, a context start, another intrinsic)
-    /// may change it. A place in (or reached through a link held by) a local whose storage is linked, or in a
+    /// Whether the projection `k` of the place leads into storage that links from elsewhere may lead to: it follows a
+    /// pointer, or enters linked elements ([`Self::in_linked_elements`]), which are reached like the target of one.
+    fn linked_step(&self, p: &Place, k: usize) -> bool {
+        self.pointer_step(p, k) || {
+            let part = |n: usize| Place { projection: p.projection[..n].to_vec(), ..p.clone() };
+            matches!(p.projection[k], Projection::Index(_) | Projection::ConstIndex(_))
+                && matches!(self.place_kind(&part(k)), Some(TyKind::Buffer(_)))
+                && self.in_linked_elements(&part(k + 1))
+        }
+    }
+
+    /// Whether the value at `q`, a place reached through a pointer, in linked elements or in a global, survives a call
+    /// of `callee`: by the write summary of a function ([`super::writes::Writes::keeps_value`]); printing, lengths and
+    /// the pure `cix` operations change no value; any other call (through a pointer, a context start, another
+    /// intrinsic) may change it. A place in (or reached through a link held by) a local whose storage is linked, or in a
     /// shared-mutable local, never survives: the callee may write the local through a link, which the summary does
     /// not tell apart from the caller's other storage of the same types.
     pub fn value_survives_call(&self, callee: &Callee, q: &Place) -> bool {
@@ -173,7 +227,7 @@ impl<'r> Lengths<'r> {
             return false;
         }
         match callee {
-            Callee::Fn(f) => self.rel.call_keeps_value(*f, &self.body.locals, q, &|k| self.pointer_step(q, k)),
+            Callee::Fn(f) => self.rel.call_keeps_value(*f, &self.body.locals, q, &|k| self.linked_step(q, k)),
             _ => callee.keeps_facts(),
         }
     }
@@ -191,7 +245,7 @@ impl<'r> Lengths<'r> {
         let buffer = if through_link { arg.project(Projection::Deref) } else { arg.clone() };
         let ty = self.rel.place_ty(&self.body.locals, &buffer);
         let aliased = self.through_pointer(&buffer) || buffer.global.is_some();
-        let linked = !aliased && self.addressed.contains(&buffer.local);
+        let linked = !aliased && (self.addressed.contains(&buffer.local) || self.in_linked_elements(&buffer));
         Some(Resize { buffer: Some(buffer), ty, aliased, linked })
     }
 
@@ -237,8 +291,8 @@ pub(crate) enum Overwrite {
 }
 
 /// A `push` or `pop`: the array it resizes (`None`: not known) with its type, whether another place may name that
-/// array (it is reached through a link or is a global), and whether it lies in a local that links point into (a
-/// place reached through a link may name it).
+/// array (it is reached through a link or is a global), and whether it lies in a local that links point into or in
+/// linked elements (a place reached through a link may name it).
 pub(crate) struct Resize {
     buffer: Option<Place>,
     ty: Option<TyId>,
@@ -257,7 +311,8 @@ impl Resize {
         self.aliased
     }
 
-    /// Whether the array lies in a local that links point into: a place reached through a link may name it.
+    /// Whether the array lies in a local that links point into, or in elements they lead to: a place reached through a
+    /// link may name it.
     pub fn is_linked(&self) -> bool {
         self.linked
     }

@@ -471,7 +471,7 @@ impl<'a> TypeRel<'a> {
     /// parts of the base (or of the elements of its growable arrays, which only a place of the same base names),
     /// which the write changes only if it overlaps them as a place (the caller's check). Unknown types may be
     /// reached, and so may every place read through a raw pointer ([`Self::through_raw_pointer`]): its type says
-    /// nothing about the storage it lies in.
+    /// nothing about the storage it lies in. Bytes may be those of a value of any type ([`Self::may_be_bytes_of`]).
     pub fn write_may_reach(&self, locals: &[LocalDecl], q: &Place, w: TyId) -> bool {
         let len = q.projection.len();
         let part = |k: usize| Place { projection: q.projection[..k].to_vec(), ..q.clone() };
@@ -488,10 +488,27 @@ impl<'a> TypeRel<'a> {
         }
         let overlaps = |t: TyId| {
             let (inside, generic) = (&self.inline[t.0 as usize], self.generic[t.0 as usize]);
-            self.inline_in(t, w) || generic || inside.contains(&w)
+            self.inline_in(t, w) || generic || inside.contains(&w) || self.may_be_bytes_of(t, w)
         };
         let mut read = (first + 1..=len).filter(|k| *k == len || leaves_storage(*k));
         read.any(|k| self.place_ty(locals, &part(k)).is_none_or(overlaps))
+    }
+
+    /// Whether one of the types may name bytes of a value of the other: a link or slice of bytes (`u8`, `i8`, `char`,
+    /// `u1`, or arrays of them) may view storage of any type (unsafe code makes such views, `p as #u8`, and hands
+    /// them to safe code as links), and storage of bytes may be viewed as a value of any type. No other type tells
+    /// more about where a link leads than its own.
+    pub fn may_be_bytes_of(&self, t: TyId, w: TyId) -> bool {
+        t != w && (self.is_bytes(t) || self.is_bytes(w))
+    }
+
+    fn is_bytes(&self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Bool | TyKind::Char => true,
+            TyKind::Int(i) => i.bits() == 8,
+            TyKind::Array { elem, .. } => self.is_bytes(*elem),
+            _ => false,
+        }
     }
 
     /// Whether the place `p` is reached through a dereference of a raw pointer. The type of such a place need not be

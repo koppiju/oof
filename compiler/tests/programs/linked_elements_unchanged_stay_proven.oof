@@ -1,0 +1,24 @@
+//@ run
+// Nothing writes the element or the local between the test and the access: no check is needed.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+u8 main() {
+    a := [1u8, 2, 3, 4]
+    mut v := new [usize]
+    v.push(op(2))
+    p := &v[0]
+    w := v
+    k := op(0)
+    mut l := op(0)
+    if k < w.len && w[k] < a.len {
+        l = w[k]
+        io::println(a[l])
+        io::println(a[w[k]])
+    }
+    io::println(*p)
+    0
+}

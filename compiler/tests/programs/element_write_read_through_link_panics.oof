@@ -1,0 +1,23 @@
+//@ panic: index 9 out of range for length 4
+// The write names the element of the moved array, the test and the access read it through the older link.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+u8 main() {
+    a := [1u8, 2, 3, 4]
+    mut v := new [usize]
+    v.push(op(1))
+    p := &mut v[0]
+    mut w := v
+    k := op(0)
+    mut n := op(0)
+    if k < w.len && *p < a.len {
+        n = *p + 1
+        w[k] = op(9)
+        if n <= a.len { io::println(a[*p]) }
+    }
+    0
+}

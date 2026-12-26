@@ -1,0 +1,23 @@
+//@ panic: index 9 out of range for length 4
+// `l` is above the old `w[k]`, which a link taken before the move of the array changes.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+u8 main() {
+    a := [1u8, 2, 3, 4]
+    mut v := new [usize]
+    v.push(op(3))
+    p := &mut v[0]
+    w := v
+    k := op(0)
+    if k < w.len {
+        mut l := op(0)
+        l = w[k] + 1
+        *p = op(9)
+        if l <= a.len { io::println(a[w[k]]) }
+    }
+    0
+}

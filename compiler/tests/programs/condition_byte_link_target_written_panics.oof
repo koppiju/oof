@@ -1,0 +1,14 @@
+//@ panic: the precondition `b == 7` of `need` does not hold
+// The link to a byte leads into `x`, whose type is another one: the write to `x` ends what is known behind `b`.
+use std.io
+use std.env
+usize argc() { env::args().len }
+u32 op(u32 n) { if argc() > 100 { 0 } else { n } }
+&u8 low(&u32 x) { unsafe { p := x as #u32 as #u8
+    &*p } }
+u0 need(&u8 b: *b == 7) { io::println(if *b == op(7) as u8 { "ok" } else { "BROKEN" }) }
+u8 main() { mut x := 7u32
+    b := low(&x)
+    if *b == 7 { x = 1
+      need(b) }
+    0 }

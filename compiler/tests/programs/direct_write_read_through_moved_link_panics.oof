@@ -1,0 +1,21 @@
+//@ panic: index 8 out of range for length 4
+// The test reads `l` through a link in an array that moved, the write names `l`.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+u8 main() {
+    a := [1u8, 2, 3, 4]
+    mut l := op(1)
+    mut ps := new [&mut usize]
+    ps.push(&mut l)
+    qs := ps
+    k := op(0)
+    if k < qs.len && *qs[k] < a.len {
+        l = l + 7
+        io::println(a[*qs[k]])
+    }
+    0
+}

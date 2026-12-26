@@ -1,0 +1,18 @@
+//@ compile-fail: moving out of `v` while links may reach it
+// While `read` can run, nobody else may move the value out of the variable: `read` relies on the condition.
+use std.io
+
+u32 last([]u32 xs: xs.len > 0) { xs[xs.len - 1] }
+
+u8 main() {
+    mut [u32] v: v.len > 0 = [1, 2]
+    read := () => last(v[..])
+    between := () => {
+        w := v
+        io::println(w.len)
+        io::println(read())
+        v = [3]
+    }
+    between()
+    0
+}

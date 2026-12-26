@@ -29,6 +29,7 @@
 //! | [`midpoint`] | midpoints `lo + (hi - lo) / 2` and `(lo + hi) / 2` of unsigned values (for `bounds`, `conditions`) |
 //! | [`writes`] | write summaries: the array types each function may resize and the value types it may overwrite for its callers |
 //! | [`lengths`] | what may change the length of a sequence (shared by `bounds` and `conditions`) |
+//! | [`element_origins`] | the locals with elements of growable arrays that links from elsewhere may lead to (for `lengths`) |
 //! | [`shared_writes`] | the functions that may write through shared links (exposed to unsafe code as raw pointers) |
 //! | [`bounds`] | `B` (constant indices, loops over the length of the indexed sequence, an earlier check of the same values) |
 //! | [`transient_links`] | locals linked only by the arguments of single calls whose callees keep nothing (for `bounds`) |
@@ -87,6 +88,7 @@ pub(crate) mod conditions;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
 pub(crate) mod elements;
+pub(crate) mod element_origins;
 pub(crate) mod emptiness;
 pub(crate) mod erase;
 pub(crate) mod facts;

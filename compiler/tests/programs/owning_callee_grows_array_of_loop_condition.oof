@@ -1,0 +1,22 @@
+//@ compile-fail: `f` is declared `@halts`, but it is not proven to halt
+// `grow` gets the array by value and makes its element longer, whose length the loop condition compares with: `i`
+// never reaches it.
+use std.io
+struct S([[usize]] a)
+S grow(mut S s) {
+    s.a[0].push(1)
+    s
+}
+@halts usize f(mut S s) {
+    p := &s.a[0]
+    mut i := 0usize
+    while i < p.len {
+        s = grow(s)
+        i += 1
+    }
+    i
+}
+u8 main() {
+    io::println(f"{f(S([[1, 2, 3]]))}")
+    0
+}

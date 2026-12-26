@@ -9,7 +9,9 @@
 //!
 //! - a `push` or `pop` on an array reached through a dereference or in a global resizes arrays of that array's type
 //!   (and a `pop` replaces its last element, as a write would: see below); one on an array in a local of the function
-//!   (or a field of one) resizes that array only, which is the function's own;
+//!   (or a field of one) resizes that array only, which is the function's own. An array in the elements of a growable
+//!   array the function was given by value (`w[0]` of a parameter `[[u8]] w`) is not its own: the caller may have a
+//!   link to it, and get the outer array back ([`Lengths::reachable_from_outside`], for writes too);
 //! - a write (assignment, `none`, move out of, destruction) through a dereference or into a global of a value that
 //!   contains arrays or slices replaces arrays and slices of those types (also those in the elements of a contained
 //!   array; the length of a slice is part of its value), and one of a value that contains links, owners, raw
@@ -43,31 +45,33 @@
 //!
 //! **Values.** The same summary also collects the types of the values a function may overwrite in its callers'
 //! storage (`values`): the type of every place it writes (assigns, sets to `none`, moves out of, destroys, or
-//! receives a call result in) through a dereference or in a global, the types of the arrays it pushes onto or pops
-//! from there (their handles change), the types of the values foreign code may replace, and every type at all
+//! receives a call result in) through a dereference, in a global or in the elements of a growable array it was given
+//! by value, the types of the arrays it pushes onto or pops from there (their handles change), the types of the values
+//! foreign code may replace, and every type at all
 //! (`values_any`) for a write of a value of unknown type. A fact about the value of a caller's place reached through
 //! a pointer or in a global survives the call if no written type can overlap the place or a pointer on the way to it
 //! ([`Writes::keeps_value`]).
 //!
 //! *Soundness.* A length of a caller's array changes only by a `push`/`pop` on it, by a write of a value containing it
 //! (the handle), or by a write that makes a place of the caller name another array; the callee and everything it runs
-//! see the caller's arrays only through dereferences (the caller's locals are reachable only through links), so each
-//! such operation is one of the cases above, at the type of the array (an array of another type is another array). A
+//! see the caller's arrays only through dereferences (the caller's locals are reachable only through links) or in the
+//! elements of growable arrays that came to them by value ([`super::element_origins`]), so each such operation is one
+//! of the cases above, at the type of the array (an array of another type is another array). A
 //! place of the caller names another array only if a pointer (link, owner, raw pointer) on its path, or a slice it
 //! indexes, is overwritten: a value of that type, which is in `redirects` (or its type is unknown, `redirects_any`).
 //! Types are those of the values written, except through raw pointers, whose target type a cast may have changed: such
 //! a write, and every write of foreign code, is accounted for by the types of the values the program hands out as raw
 //! pointers (obligations 7 and 11 of unsafe code), which [`foreign_effects`] collects. Slices are values: their length
-//! changes only by a write of the slice, which for a caller's slice is a write through a dereference (a replacement of
-//! its type); a slice in a local no link points into cannot change by a call at all, which
+//! changes only by a write of the slice, which for a caller's slice is a write of such a place (a replacement of its
+//! type); a slice in a local no link points into cannot change by a call at all, which
 //! [`super::lengths::Lengths::volatile`] says. For values the argument is the same: the callee reaches a caller's
-//! storage only through dereferences and globals, every write it (or a function it runs) makes there is a write of a
-//! place of a known type (raw pointers aside, accounted for as above), and a write changes the value at a caller's
-//! place only if the two places overlap, which for places of well-typed storage means that the type of one is stored
-//! inline in the type of the other, or if it replaces a growable array the place is an element of, which overlaps the
-//! array's handle the same way (elements are not stored inline in it); and it makes the caller's place name other
-//! storage only if it overwrites a link, owner, raw pointer or slice on the way to it, which overlaps that pointer the
-//! same way.
+//! storage only through dereferences and globals and in those elements, every write it (or a function it runs) makes
+//! there is a write of a place of a known type (raw pointers aside, accounted for as above), and a write changes the
+//! value at a caller's place only if the two places overlap, which for places of well-typed storage means that the type
+//! of one is stored inline in the type of the other, or if it replaces a growable array the place is an element of,
+//! which overlaps the array's handle the same way (elements are not stored inline in it); and it makes the caller's
+//! place name other storage only if it overwrites a link, owner, raw pointer or slice on the way to it, which overlaps
+//! that pointer the same way.
 
 use std::collections::BTreeSet;
 
@@ -92,8 +96,8 @@ pub(crate) struct Writes {
     /// it may overwrite an indirection of a type it does not know (a type parameter): every place reached through a
     /// dereference may be redirected
     pub redirects_any: bool,
-    /// the types of the places reachable from its callers (through a dereference, or in a global) that it may
-    /// overwrite, set to `none`, move out of or destroy
+    /// the types of the places reachable from its callers (through a dereference, in a global, or in the elements of
+    /// an array it was given by value) that it may overwrite, set to `none`, move out of or destroy
     pub values: BTreeSet<TyId>,
     /// it may overwrite such a place of a type it does not know: every value of its callers' storage may change
     pub values_any: bool,
@@ -137,8 +141,9 @@ impl Writes {
     /// links may point into, the caller's analyses end the facts at every call.)
     ///
     /// The value changes if a written place overlaps `q` (a written type contains the type of `q`, or is part of
-    /// it), or overlaps a pointer on the way to `q` after the first one (a write that redirects the place), or the
-    /// handle of a growable array `q` lies in an element of. Overlap is inline containment, which stops at a handle:
+    /// it, or one of the two may be bytes of the other: [`TypeRel::may_be_bytes_of`]), or overlaps a pointer on the
+    /// way to `q` after the first one (a write that redirects the place), or the handle of a growable array `q` lies
+    /// in an element of. Overlap is inline containment, which stops at a handle:
     /// the elements live in storage of their own (a `[usize]` in a struct `W` holds no `usize` inline), so a write
     /// of a `W` or of a `[[usize]]` replaces the elements of the arrays in it without overlapping them; it overlaps
     /// the handle on the way. The first pointer is held by a local of the caller, which the callee cannot write; in
@@ -164,7 +169,10 @@ impl Writes {
                 None => return false,
             },
         };
-        let overlaps = |t: TyId| self.values.iter().any(|w| *w == t || rel.inline_in(t, *w) || rel.inline_in(*w, t));
+        let overlaps = |t: TyId| {
+            let overlap = |w: TyId| w == t || rel.inline_in(t, w) || rel.inline_in(w, t) || rel.may_be_bytes_of(t, w);
+            self.values.iter().any(|w| overlap(*w))
+        };
         let part = |k: usize| Place { projection: q.projection[..k].to_vec(), ..q.clone() };
         let into_array = |k: usize| {
             matches!(q.projection[k], Projection::Index(_) | Projection::ConstIndex(_))
@@ -252,13 +260,13 @@ pub(crate) fn effects_except(
                 StatementKind::SetNone(p) => vec![p],
                 _ => destroyed_places(&st.kind).map(|(ps, _)| ps.iter().collect()).unwrap_or_default(),
             };
-            let reaches_caller = |p: &&Place| (lengths.through_pointer(p) || p.global.is_some()) && !skip(p);
+            let reaches_caller = |p: &&Place| lengths.reachable_from_outside(p) && !skip(p);
             for p in written.into_iter().filter(reaches_caller) {
                 written_through_link(rel, body, &lengths, foreign, p, &mut out)?;
             }
         }
         let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
-        if (lengths.through_pointer(destination) || destination.global.is_some()) && !skip(destination) {
+        if lengths.reachable_from_outside(destination) && !skip(destination) {
             written_through_link(rel, body, &lengths, foreign, destination, &mut out)?;
         }
         match callee {
@@ -266,7 +274,7 @@ pub(crate) fn effects_except(
             Callee::Intrinsic { kind: kind @ (Intrinsic::Push | Intrinsic::Pop), .. } => {
                 let resize = lengths.resize(callee, args)?;
                 let buffer = resize.buffer()?;
-                if (lengths.through_pointer(buffer) || buffer.global.is_some()) && !skip(buffer) {
+                if lengths.reachable_from_outside(buffer) && !skip(buffer) {
                     let ty = rel.place_ty(&body.locals, buffer)?;
                     // a push keeps the elements there are (but may move them: the array's handle changes); after
                     // a pop, a push puts another element (with other arrays and pointers in it) where the last one was

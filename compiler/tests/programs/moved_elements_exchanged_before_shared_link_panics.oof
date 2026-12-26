@@ -1,0 +1,31 @@
+//@ panic: index 2 out of range for length 2
+// `exchange` swaps two arrays, one of them behind a struct whose second field is a shared link to such an array.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+struct Pair(&mut [[usize]] b, &[[usize]] a)
+
+u0 exchange(Pair p, &mut [[usize]] c) {
+    old := replace(p.b, new [[usize]])
+    *p.b = replace(c, old)
+}
+
+u8 main() {
+    mut v := new [[usize]]
+    v.push([op(4), 5, 6])
+    mut w := new [[usize]]
+    w.push([1])
+    other := new [[usize]]
+    l := &mut v[0]
+    exchange(Pair(&mut v, &other), &mut w)
+    i := op(2)
+    k := op(0)
+    if k < w.len && i < w[k].len {
+        discard l.pop()
+        io::println(w[k][i])
+    }
+    0
+}

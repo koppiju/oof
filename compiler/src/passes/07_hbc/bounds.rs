@@ -64,7 +64,8 @@
 //! may invalidate them: an assignment to a local kills all facts mentioning it; a length fact is killed by writes to
 //! places that may contain its sequence (not by writes to its elements, nor by its destruction: a destroyed place is
 //! not read before it is assigned again, which kills the fact), by moves out of them and — for *volatile* sequences
-//! (reached through a dereference, globals, growable arrays and slices in locals whose address is taken) — by every
+//! (reached through a dereference, globals, growable arrays and slices in locals whose address is taken or in the
+//! elements of an array that came from such a local or from outside, [`super::element_origins`]) — by every
 //! call (other than printing; user destructors run by destructions count as calls) and every write through a
 //! dereference of a value that may contain a sequence (overwriting a number cannot change a length; overwriting a link
 //! or an owner changes no sequence, only which one a place found through a stored link or owner names). A fact about
@@ -503,9 +504,8 @@ impl<'r> Bounds<'r> {
     /// calls ([`Self::transient_call`]) and by statements naming it, not by other calls or writes through links
     /// ([`super::transient_links`]).
     pub fn with_summaries(rel: &'r TypeRel<'r>, body: &'r Body, summaries: &Summaries) -> Bounds<'r> {
-        let lengths = Lengths::new(rel, body);
         let transient = TransientLinks::find(rel, body, summaries);
-        let lengths = lengths.without_transient(&transient.locals());
+        let lengths = Lengths::without_transient(rel, body, &transient.locals());
         let (midpoints, orders) = (Midpoints::new(rel, body), RecentOrders::default());
         Bounds { rel, body, lengths, midpoints, holds: holds(body), transient, orders }
     }
@@ -539,9 +539,14 @@ impl<'r> Bounds<'r> {
     }
 
     /// Whether the value at `q` may change through aliases (calls, writes through links or into globals): it is
-    /// reached through a pointer (a dereference, an element of a slice: [`Lengths::through_pointer`]) or lies in a
-    /// global.
+    /// reached through a pointer (a dereference, an element of a slice: [`Lengths::through_pointer`]), lies in a
+    /// global or in elements that links from elsewhere lead to ([`Lengths::in_linked_elements`]).
     fn volatile_value(&self, q: &Place) -> bool {
+        self.found_by_pointer(q) || self.lengths.in_linked_elements(q)
+    }
+
+    /// Whether `q` is reached through a pointer or lies in a global: it may be any linked storage of the body.
+    fn found_by_pointer(&self, q: &Place) -> bool {
         q.global.is_some() || self.lengths.through_pointer(q)
     }
 
@@ -581,24 +586,24 @@ impl<'r> Bounds<'r> {
     }
 
     /// The places whose value a write to `p` may change: those in `p` and around it, and for a write that may reach a
-    /// value loaded through a link or from a global (any write through a link or a slice, into a global or into a local
-    /// a link or slice may point into) the volatile ones ([`Self::volatile_value`]).
+    /// value loaded through a link or from a global the volatile ones ([`Self::volatile_value`]). That is any write
+    /// through a link or a slice, into a global, into a local a link or slice may point into or into elements that are
+    /// linked. Only the first may change elements that are linked but named by a local (they are the storage of no
+    /// other local).
     fn changed_values(&self, p: &Place) -> impl Fn(&Place) -> bool {
-        let aliasing = self.lengths.through_pointer(p) || self.linkable(p);
-        move |q| replaces(p, q) || aliasing && self.volatile_value(q)
+        let indirect = self.lengths.through_pointer(p);
+        let aliasing = self.lengths.may_be_linked(p);
+        let reached =
+            move |q: &Place| if indirect { self.volatile_value(q) } else { aliasing && self.found_by_pointer(q) };
+        move |q| replaces(p, q) || reached(q)
     }
 
     /// The sequences elsewhere whose length a direct write to `p` (not through a pointer) may change: a write to storage
     /// that links may point to may replace a sequence a link with an unknown target reaches (`r := id(&mut v)`, then
     /// `v = [7]`: `r.len` is the new length), or a link or owner on the way to one.
     fn changed_lengths(&self, p: &Place) -> impl Fn(&Place) -> bool {
-        let written = self.linkable(p).then(|| self.rel.place_ty(&self.body.locals, p));
+        let written = self.lengths.may_be_linked(p).then(|| self.rel.place_ty(&self.body.locals, p));
         move |q| written.is_some_and(|w| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w)))
-    }
-
-    /// Whether links or slices may point into the storage of `p` itself: a global, or a local whose address is taken.
-    fn linkable(&self, p: &Place) -> bool {
-        p.global.is_some() || self.lengths.addressed().contains(&p.local)
     }
 
     /// The facts a call of `callee` may invalidate: those of [`Self::kill_aliased`], except the lengths and values the

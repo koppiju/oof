@@ -25,7 +25,9 @@ enum LengthChange {
     /// a call of the function, or of code the compiler does not see (`None`: a function pointer, a context, ..)
     Call(Option<DefId>),
     /// a write through a link
-    Write,
+    ThroughLink,
+    /// a write to elements of a growable array in a local that links from elsewhere may lead to
+    LinkedElements,
 }
 
 /// How a local of the body gets its value: its one definition, if it has exactly one.
@@ -95,7 +97,8 @@ impl<'b, 'r> Hints<'b, 'r> {
         let what = match change {
             LengthChange::Call(Some(f)) => format!("the loop calls `{}`", item_path(self.bounds.rel.tcx.program, f)),
             LengthChange::Call(None) => "the loop calls code the compiler does not see".to_string(),
-            LengthChange::Write => "the loop writes through a link".to_string(),
+            LengthChange::ThroughLink => "the loop writes through a link".to_string(),
+            LengthChange::LinkedElements => "the loop writes elements that links may lead to".to_string(),
         };
         Advice {
             why: format!(
@@ -131,7 +134,7 @@ impl<'b, 'r> Hints<'b, 'r> {
 
     /// What may change the length of `array` in a loop around `block`, if anything: the length is volatile, and a
     /// block on a cycle through `block` calls code that may resize arrays, or writes something that may hold a length
-    /// through a link. A test of the bound before the loop would not reach the check then.
+    /// where links may lead to. A test of the bound before the loop would not reach the check then.
     fn length_change_in_loop(&self, block: usize, array: &Place) -> Option<LengthChange> {
         let lengths = &self.bounds.lengths;
         if !lengths.volatile(array) {
@@ -141,9 +144,14 @@ impl<'b, 'r> Hints<'b, 'r> {
         let around = blocks_on_cycles_through(body, block);
         around.into_iter().find_map(|b| {
             let bb = &body.blocks[b];
-            let write = bb.statements.iter().any(|st| match &st.kind {
-                StatementKind::Assign(dest, _) => lengths.through_pointer(dest) && lengths.write_may_resize(dest),
-                _ => false,
+            let write = bb.statements.iter().find_map(|st| match &st.kind {
+                StatementKind::Assign(dest, _) if lengths.may_be_linked(dest) && lengths.write_may_resize(dest) => {
+                    Some(match lengths.through_pointer(dest) {
+                        true => LengthChange::ThroughLink,
+                        false => LengthChange::LinkedElements,
+                    })
+                }
+                _ => None,
             });
             match &bb.terminator.kind {
                 TerminatorKind::Call { callee, .. }
@@ -155,8 +163,7 @@ impl<'b, 'r> Hints<'b, 'r> {
                     };
                     Some(LengthChange::Call(f))
                 }
-                _ if write => Some(LengthChange::Write),
-                _ => None,
+                _ => write,
             }
         })
     }

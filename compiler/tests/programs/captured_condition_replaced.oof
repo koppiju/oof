@@ -1,0 +1,13 @@
+//@ compile-fail: this takes a mutable link to `v`, which has a condition
+// `replace` writes through a link, where the condition could not be checked: also in a closure.
+use std.io
+
+u8 main() {
+    mut [u32] v: v.len > 0 = [1, 2]
+    f := () => {
+        w := replace(&mut v, new [u32])
+        w.len
+    }
+    io::println(f())
+    0
+}

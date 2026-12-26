@@ -1,0 +1,12 @@
+//@ compile-fail: this takes a mutable link to `n`, which has a condition
+// The binding of a `lock` carries the condition only of a variable that is locked by its name. A link that may lead to
+// one of two variables knows neither condition, so it cannot be made.
+use std.env
+
+u8 main() {
+    sync [u32] n: n.len > 0 = [1, 2]
+    sync [u32] m: m.len > 0 = [3]
+    l := if env::args().len > 50 { &mut n } else { &mut m }
+    lock *l as mut v { v = new [u32] }
+    0
+}

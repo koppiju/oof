@@ -1,0 +1,27 @@
+//@ panic: index 2 out of range for length 2
+// `rows` returns the array of a struct that also has a shared link to a parent with the same type of array.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+struct Parent([[usize]] rows)
+struct Child(&Parent up, [[usize]] rows)
+
+[[usize]] rows(Child c) { c.rows }
+
+u8 main() {
+    mut v := new [[usize]]
+    v.push([op(4), 5, 6])
+    l := &mut v[0]
+    parent := Parent(new [[usize]])
+    w := rows(Child(&parent, v))
+    i := op(2)
+    k := op(0)
+    if k < w.len && i < w[k].len {
+        discard l.pop()
+        io::println(w[k][i])
+    }
+    0
+}

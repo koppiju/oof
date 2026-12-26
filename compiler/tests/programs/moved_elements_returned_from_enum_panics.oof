@@ -1,0 +1,30 @@
+//@ panic: index 2 out of range for length 2
+// `owned` returns the array of an enum whose first variant is a shared link to the same type of array.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+enum Rows(Lent(&[[usize]]), Owned([[usize]]))
+
+[[usize]] owned(Rows r) {
+    match r {
+        Rows::Owned(x) => x,
+        Rows::Lent(_) => new [[usize]],
+    }
+}
+
+u8 main() {
+    mut v := new [[usize]]
+    v.push([op(4), 5, 6])
+    l := &mut v[0]
+    w := owned(Rows::Owned(v))
+    i := op(2)
+    k := op(0)
+    if k < w.len && i < w[k].len {
+        discard l.pop()
+        io::println(w[k][i])
+    }
+    0
+}

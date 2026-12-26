@@ -1,0 +1,25 @@
+//@ panic: index 8 out of range for length 4
+// A joint assignment writes a local that an array of links leads to, and an element of an array that moved.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+u8 main() {
+    a := [1u8, 2, 3, 4]
+    mut l := op(3)
+    mut ps := new [&mut usize]
+    ps.push(&mut l)
+    qs := ps
+    mut v := new [usize]
+    v.push(op(0))
+    p := &mut v[0]
+    mut w := v
+    k := op(0)
+    if k < qs.len && k < w.len {
+        l, w[k] = *qs[k] + 1, l + 5
+        if l <= a.len { io::println(a[*p]) }
+    }
+    0
+}

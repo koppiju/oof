@@ -21,7 +21,8 @@
 //!
 //! **No growth.** A link is `Below` by the heap of the moment it was made. The proof needs that no allocation gains
 //! anything below it between the entry of an activation and the recursive calls it makes. An *install* is a write of
-//! a value that holds owners into storage reached through a pointer or into a global (an assignment, a `push`,
+//! a value that holds owners into storage reached through a pointer, into a global or into the elements of a growable
+//! array that came from outside of the function (the descent may follow a link into them; an assignment, a `push`,
 //! `swap`, `replace`), a call of a function that may install, a call through a pointer or a task start. Either the
 //! function installs nothing at all (also not through what it calls), or no install can run before a recursive call
 //! of the same activation and no two recursive calls can run in one activation: then nothing was installed while the
@@ -66,8 +67,8 @@ pub(crate) enum NoDescent {
     MeasureBypassed,
 }
 
-/// The functions that may install an owner into storage reached through a pointer or into a global, themselves or
-/// through the functions they call.
+/// The functions that may install an owner into storage reached through a pointer, into a global or into elements
+/// that came from outside, themselves or through the functions they call.
 pub(super) fn installers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashSet<DefId> {
     let mut out: FxHashSet<DefId> = bodies
         .iter()
@@ -91,11 +92,10 @@ pub(super) fn installers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHa
     }
 }
 
-/// Whether a write to `dest` installs an owner: the place is reached through a pointer or lies in a global, and its
-/// value may hold owners.
+/// Whether a write to `dest` installs an owner: the place is reached through a pointer, lies in a global or in
+/// elements that came from outside ([`Lengths::reachable_from_outside`]), and its value may hold owners.
 fn is_install(rel: &TypeRel, lengths: &Lengths, body: &Body, dest: &Place) -> bool {
-    let outside = dest.global.is_some() || lengths.through_pointer(dest);
-    outside && rel.place_ty(&body.locals, dest).is_none_or(|t| rel.has_owners(t))
+    lengths.reachable_from_outside(dest) && rel.place_ty(&body.locals, dest).is_none_or(|t| rel.has_owners(t))
 }
 
 /// Whether the statements of the block `k` or its call itself (not the function it calls, not its result) install.

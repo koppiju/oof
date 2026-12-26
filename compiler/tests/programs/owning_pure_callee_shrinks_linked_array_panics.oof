@@ -1,0 +1,22 @@
+//@ panic: index 2 out of range for length 0
+// As owning_callee_shrinks_linked_array_panics.oof with a `@pure` callee: it changes only what it was given, but `p`
+// leads there.
+use std.io
+struct S([[usize]] a)
+@pure
+S change(mut S s) {
+    s.a[0] = []
+    s
+}
+usize f(S s) {
+    p := &s.a[0]
+    if p.len > 2 {
+        t := change(s)
+        return (*p)[2] + t.a.len
+    }
+    0
+}
+u8 main() {
+    io::println(f"{f(S([[1, 2, 3]]))}")
+    0
+}

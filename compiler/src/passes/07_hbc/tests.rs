@@ -11,6 +11,7 @@ mod conditions;
 mod concurrency;
 mod descent;
 mod distinct_locks;
+mod element_moves;
 mod emptiness;
 mod facts;
 mod field_conds;

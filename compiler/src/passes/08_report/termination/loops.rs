@@ -547,7 +547,8 @@ impl Cx<'_> {
             Operand::Const(_) => return true,
             Operand::Copy(p) | Operand::Move(p) => p,
         };
-        if place.global.is_some() || !self.private(place.local) || self.lengths.through_pointer(place) {
+        let reached = || self.lengths.through_pointer(place) || self.lengths.in_linked_elements(place);
+        if place.global.is_some() || !self.private(place.local) || reached() {
             return false;
         }
         let mut writes = self.writes_to(blocks, place.local);
@@ -593,8 +594,7 @@ impl Cx<'_> {
         // a write to `p`: it replaces the sequence, or it may resize or redirect a sequence that others can reach
         let changed_by_write = |p: &Place| {
             let names_changed = p.global.is_none() && p.projection.is_empty() && names.contains(&p.local);
-            let through = lengths.through_pointer(p) || p.global.is_some();
-            let elsewhere = through
+            let elsewhere = lengths.may_be_linked(p)
                 && match lengths.overwrite(p) {
                     Overwrite::Nothing => false,
                     Overwrite::Pointers => lengths.through_stored_pointer(q),
@@ -602,7 +602,7 @@ impl Cx<'_> {
                 };
             names_changed || replaces(p, q) || elsewhere
         };
-        let keeps = |f| rel.call_keeps_length(f, lengths.through_pointer(q), locals, q);
+        let keeps = |f| lengths.survives_function(f, q);
         blocks.iter().all(|b| {
             let bb = &self.body.blocks[*b];
             let mut statements = bb.statements.iter();

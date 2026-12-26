@@ -1,0 +1,24 @@
+//@ run
+// Tests on moved arrays still prove accesses when nothing changes the elements in between.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+struct Table([[usize]] rows, usize n)
+
+u8 main() {
+    mut v := new [[usize]]
+    v.push([op(4), 5, 6])
+    l := &v[0]
+    mut t := Table(v, 1)
+    k := op(0)
+    i := op(2)
+    if k < t.rows.len && i < t.rows[k].len { io::println(t.rows[k][i]) }
+    t.rows[0][1] = op(9)
+    io::println(l[1])
+    w := t.rows
+    if i < w[0].len { io::println(w[0][i]) }
+    0
+}

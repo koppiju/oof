@@ -111,6 +111,17 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   and writing through the copy was accepted. The same held for the conversion of such an array to a growable one, and for
   a `&mut` link behind another link as an argument of `replace` and `swap`, as a slice (`fill(*a)`, `s[0..1]`) and in
   `for &mut x in *a`. All of these are errors now; `for l in s` over a `[]&mut T` gives a `&T`.
+- Out-of-bounds accesses in safe code are fixed: a link to an element of an array (`l := &mut v[0]`) still leads to that
+  element after the array has moved (`w := v`, into a struct or another array, or through a function), but the compiler
+  only watched links taken of `w` itself. After a test like `i < w[k].len` a change through `l` could go unnoticed, and
+  the bounds check of `w[k][i]` was removed. Preconditions that call a function on a slice of the array were kept in the
+  same way. Arrays that a function receives as a parameter or as a result count as linked from elsewhere now.
+- Wrong proofs of `@halts` and wrong bounds of the stack are fixed: a function that changes the elements of an array it
+  is given by value counted as changing nothing its caller can see. A loop that compares with the length of such an
+  element, or a recursion whose measure lies in one or that follows its owners, could be proven to end although it does
+  not.
+- A link to a byte of a larger value (`x as #u32 as #u8` in unsafe code) no longer keeps what was known about the byte
+  or the value when the other one is written.
 - A use after free in safe code is fixed: a link stored in a `sync` variable inside of a `lock` block (`lock links as mut v
   { v.push(&*job) }`) was treated as gone when the block ended. The object it points to could then be destroyed without
   a lifetime check. The destruction is checked now, and panics if the link still exists.

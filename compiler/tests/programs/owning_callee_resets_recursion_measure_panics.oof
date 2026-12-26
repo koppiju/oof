@@ -1,0 +1,21 @@
+//@ panic: the stack is exhausted
+// `back` gets the array by value and sets the position back that `p` leads to: `p.seq.len - p.pos` does not decrease
+// with every call, so it bounds no depth.
+use std.io
+struct P(usize pos, [u8] seq)
+struct S([P] a)
+S back(mut S s) {
+    s.a[0].pos = 0
+    s
+}
+u64 walk(&mut P p, S s) {
+    if p.pos >= p.seq.len { return 0 }
+    p.pos += 1
+    1 + walk(p, back(s))
+}
+u8 main() {
+    mut s := S([P(0, [1, 2, 3])])
+    p := &mut s.a[0]
+    io::println(f"{walk(p, s)}")
+    0
+}

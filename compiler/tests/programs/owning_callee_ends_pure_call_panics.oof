@@ -1,0 +1,35 @@
+//@ panic: the precondition `small(p.pos)` of `need` does not hold
+// The result of a `@pure` call on a value read through a link into an array: `step` writes the element of the array it
+// is given, so the call is not known to give the same result afterwards.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+struct P(usize pos)
+
+@pure
+u1 small(usize x) { x < 10 }
+usize need(usize x: small(x)) { x }
+
+[[P]] step([[P]] a, usize pos) {
+    mut b := a
+    b[0][0].pos = pos
+    b
+}
+
+usize rd(&P p, [[P]] a, usize pos) {
+    if small(p.pos) {
+        t := step(a, pos)
+        return need(p.pos) + t.len
+    }
+    0
+}
+
+u8 main() {
+    mut a := new [[P]]
+    a.push([P(op(1))])
+    io::println(rd(&a[0][0], a, op(77)))
+    0
+}

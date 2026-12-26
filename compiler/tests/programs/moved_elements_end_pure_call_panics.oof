@@ -1,0 +1,21 @@
+//@ panic: the precondition `opaque(s)` of `ocall` does not hold
+// `v` moves to `w` while `s` is a slice of it: the write to `w[0]` changes what `opaque(s)` read.
+use std.io
+use std.env
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+@pure
+u1 opaque([]usize p) { mut r := false
+    mut k := 0usize
+    for x in p { if k == 0 { r = x == 7 }
+        k += 1 }
+    r }
+u0 ocall([]usize xs: opaque(xs)) { io::println(if xs[0] == op(7) { "ok" } else { "BROKEN" }) }
+u8 main() { mut v := new [usize]
+    v.push(7); v.push(8)
+    []usize s = v[..]
+    if opaque(s) {
+        mut w := v
+        w[0] = 1
+        ocall(s) }
+    0 }

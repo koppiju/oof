@@ -1,0 +1,18 @@
+//@ report-all: the loop writes elements that links may lead to
+// The report of the check of `l[i]` names the write to `w[0]`: `w` came by value, so `l` may lead into it.
+use std.io
+
+usize sum(&[usize] l, mut [[usize]] w, usize n) {
+    mut s := 0usize
+    for i in 0..n {
+        s = s +% l[i]
+        w[0] = [1, 2]
+    }
+    s
+}
+
+u8 main() {
+    [usize] v = [1, 2, 3]
+    io::println(sum(&v, [[4, 5]], 3))
+    0
+}

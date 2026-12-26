@@ -1,0 +1,18 @@
+//@ compile-fail: `walk` is declared `@halts`, but it is not proven to halt
+// The recursion follows the owners below `n`, but the array taken out of `n` grows below the link it follows.
+struct Node([[Node]] children, usize n)
+
+@halts
+usize walk(&mut Node n) {
+    next := &mut n.children[0][0]
+    mut taken := n.children.pop()?!
+    taken[0].children.push([Node(new [[Node]], n.n + 1)])
+    r := walk(next)
+    r + taken.len
+}
+
+u8 main() {
+    mut root := Node([[Node(new [[Node]], 1)]], 0)
+    discard walk(&mut root)
+    0
+}

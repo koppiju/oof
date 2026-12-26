@@ -1,0 +1,21 @@
+//@ panic: index 2 out of range for length 0
+// `change` gets the array by value and replaces its element, into which `p` links: the caller may use `p` afterwards,
+// so the write is an effect of `change`, and the length tested before the call ends there.
+use std.io
+struct S([[usize]] a)
+S change(mut S s) {
+    s.a[0] = []
+    s
+}
+usize f(S s) {
+    p := &s.a[0]
+    if p.len > 2 {
+        t := change(s)
+        return (*p)[2] + t.a.len
+    }
+    0
+}
+u8 main() {
+    io::println(f"{f(S([[1, 2, 3]]))}")
+    0
+}

@@ -1,0 +1,54 @@
+// The condition of a captured variable ends when the closure moves the value out, and holds again after the variable
+// got a new value: also on one of two paths and in a loop. A value moved out by name ends it in the same way for the
+// closures that are called after the new value.
+use std.env
+use std.io
+
+u32 last([]u32 xs: xs.len > 0) { xs[xs.len - 1] }
+u0 empty(&mut [u32] v) { while v.len > 0 { discard v.pop() } }
+
+u32 on_one_path() {
+    mut [u32] v: v.len > 0 = [1, 2]
+    f := () => {
+        if env::args().len < 50 {
+            mut w := v
+            empty(&mut w)
+            v = [6]
+        }
+        last(v[..])
+    }
+    f()
+}
+
+u32 in_a_loop() {
+    mut [u32] v: v.len > 0 = [1, 2]
+    f := () => {
+        mut u32 last_values = 0
+        mut u32 i = 0
+        while i < 3 {
+            last_values = last(v[..])
+            mut w := v
+            empty(&mut w)
+            v = [i]
+            i += 1
+        }
+        last_values
+    }
+    f()
+}
+
+u32 by_name() {
+    mut [u32] v: v.len > 0 = [1, 2]
+    f := () => last(v[..])
+    mut w := v
+    empty(&mut w)
+    v = [7]
+    f()
+}
+
+u8 main() {
+    io::println(on_one_path())
+    io::println(in_a_loop())
+    io::println(by_name())
+    0
+}
