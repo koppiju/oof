@@ -149,9 +149,12 @@
       ]
     },
     "fstrings": {
-      "begin": "\\bf\"",
+      "begin": "\\b(f)(\")",
       "beginCaptures": {
-        "0": {
+        "1": {
+          "name": "storage.modifier.format.oof"
+        },
+        "2": {
           "name": "string.quoted.double.format.oof punctuation.definition.string.begin.oof"
         }
       },

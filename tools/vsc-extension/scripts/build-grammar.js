@@ -9,6 +9,7 @@
 // The token set follows the compiler: the keywords of the lexer (compiler/src/passes/01_lexer), the contextual words
 // of the parser (`sync`, `spawn`), and the productions in docs/language-reference/src/appendix/grammar.md.
 // The regular expressions use Oniguruma syntax (the engine of VS Code): `\g<ty>` calls the named group `ty`.
+// Required as a module (test/grammar.test.js), the script exports the grammar instead of writing it.
 
 'use strict';
 
@@ -122,11 +123,15 @@ const repository = {
         patterns: [{ include: '#escapes' }],
     },
     // f-strings (0.0.7): `{{` and `}}` are braces, a hole `{expr}` / `{expr:spec}` is code
-    // The string scope covers the text, the quotes and the escapes of an f-string, but not its holes: a name in a
-    // hole would take the colour of the string in themes that colour no plain names.
+    // The prefix `f` is a modifier of the literal, coloured like `mut`; the rest is a string: the string scope covers
+    // the quotes, the text and the escapes of an f-string, but not its holes: a name in a hole would take the colour
+    // of the string in themes that colour no plain names.
     fstrings: {
-        begin: '\\bf"',
-        beginCaptures: { 0: { name: 'string.quoted.double.format.oof punctuation.definition.string.begin.oof' } },
+        begin: '\\b(f)(")',
+        beginCaptures: {
+            1: { name: 'storage.modifier.format.oof' },
+            2: { name: 'string.quoted.double.format.oof punctuation.definition.string.begin.oof' },
+        },
         end: '"|$',
         endCaptures: { 0: { name: 'string.quoted.double.format.oof punctuation.definition.string.end.oof' } },
         patterns: [
@@ -510,5 +515,13 @@ const grammar = {
     repository,
 };
 
-const out = path.join(__dirname, '..', 'syntaxes', 'oof.tmLanguage.json');
-fs.writeFileSync(out, JSON.stringify(grammar, null, 2) + '\n');
+/** The generated file. */
+const OUT = path.join(__dirname, '..', 'syntaxes', 'oof.tmLanguage.json');
+/** The text of the generated file. */
+const text = () => JSON.stringify(grammar, null, 2) + '\n';
+
+if (require.main === module) {
+    fs.writeFileSync(OUT, text());
+} else {
+    module.exports = { grammar, OUT, text };
+}

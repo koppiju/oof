@@ -84,6 +84,7 @@ change when the server starts. In VS Code's default dark themes (Dark Modern, Da
 | `Result` `Fallible` `FromError`, `Ok(..)` `Err(..)` (the prelude's error handling) | `support.type.result.oof`, `support.constant.result.oof` | none (grammar only; the server classifies them as types and variants) | as the theme colours these scopes |
 | `new` `typeof` `sizeof`, `this`, `Self` | `keyword.operator.*`, `variable.language.this`, `entity.name.type.self` | none (grammar only) | as the theme colours these scopes |
 | attributes with their arguments: `@tls`, `@impl(Clone, Fmt)`, `@!static(bounds)` | `entity.other.attribute-name.oof` (one token) | `attribute` (one token) | violet `#B180D7`, bold (a default of the extension) |
+| the prefix `f` of an f-string `f"..."` | `storage.modifier.format.oof` | none (grammar only) | blue `#569CD6`, like `mut` |
 | f-string holes `f"x = {x:>8}"` | `meta.embedded.line.oof` (code), `constant.other.placeholder.oof` (`:>8`) | the words in the hole | as code |
 
 The colours come from the theme files of VS Code (`theme-defaults/themes/dark_vs.json`, included by
