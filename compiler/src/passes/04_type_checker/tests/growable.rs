@@ -87,3 +87,13 @@ fn fstrings_without_a_text_type_are_errors_with_the_reason() {
     );
     err("&[char] name(u32 n) { return f\"n{n}\" }\nu8 main() { 0 }", "declare the return type as `[char]`");
 }
+
+/// `[T]()` is a list literal called like a constructor: the error points to `new [T]`.
+#[test]
+fn called_array_types_hint_new() {
+    err("u8 main() { xs := [u32](); 0 }", "create an empty growable array with `new [u32]`");
+    assert_eq!(fixed("u8 main() { xs := [u32](); 0 }", "`[u32]` cannot be called"), "u8 main() { xs := new [u32]; 0 }");
+    // with arguments there is no fix, and a list of a value is no type
+    assert!(error_with("u8 main() { xs := [u32](4); 0 }", "cannot be called").fixes.is_empty());
+    err("u8 main() { n := 1; xs := [n](); 0 }", "a value of type `[i32; 1]` cannot be called");
+}
