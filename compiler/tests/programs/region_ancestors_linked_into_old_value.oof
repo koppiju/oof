@@ -1,0 +1,46 @@
+//@ compile-fail: overwriting `b.kid` destroys the `T` it holds, but `b` may still link into it and is used afterwards
+//@ compile-fail: overwriting `h.kid` destroys the `T` it holds, but `p` may still link into it and is used afterwards
+//@ compile-fail: overwriting `g.kid` destroys the `T` it holds, but `q` may still link into it and is used afterwards
+// As region_ancestor_linked_into_old_value.oof: the link gets its target through a copy that is one of the values, and
+// while a second old value waits for its destruction, which a drop flag may decide.
+use std.io
+
+struct T(i64 v, ?*mut T kid)
+impl T {
+    @implicit pub u0 drop(Self self) { io::println(f"T {self.v}") }
+}
+
+u0 rewritten_itself(&mut T m) {
+    mut &mut T a = &mut *m
+    mut &mut T b = &mut *a
+    if some(k) = &mut a.kid { b.kid, a.v, b = none, 7, k }
+    io::println(f"b {b.v}")
+}
+
+u0 two_old_values(&mut T m, &mut T q) {
+    mut &mut T p = &mut *m
+    &mut T h = &mut *p
+    &mut T g = &mut *q
+    if some(k) = &mut h.kid { h.kid, g.kid, p.v, p = none, none, 5, k }
+    io::println(f"p {p.v}")
+}
+
+u0 give(*mut T x) { io::println(f"given {x.v}") }
+
+u0 conditional_old_value(&mut T m, u1 gone) {
+    mut a := new T(5, none)
+    if gone { give(a) }
+    mut &mut T q = &mut *m
+    &mut T g = &mut *q
+    if some(k) = &mut g.kid { g.kid, q.v, q, a = none, 5, k, new T(6, none) }
+    io::println(f"q {q.v}")
+}
+
+u8 main() {
+    mut m := new T(1, some(new T(2, none)))
+    mut q := new T(3, some(new T(4, none)))
+    rewritten_itself(&mut *m)
+    two_old_values(&mut *m, &mut *q)
+    conditional_old_value(&mut *m, true)
+    0
+}

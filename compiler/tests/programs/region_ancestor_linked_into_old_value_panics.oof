@@ -1,0 +1,18 @@
+//@ panic: L0002
+//@ hbc: full
+// The program of region_ancestor_linked_into_old_value.oof, stopped by the lifetime check.
+use std.io
+
+struct T(i64 v, ?*mut T kid)
+impl T {
+    @implicit pub u0 drop(Self self) { io::println(f"T {self.v}") }
+}
+
+u8 main() {
+    m := new T(1, some(new T(2, none)))
+    mut &mut T p = &mut *m
+    &mut T h = &mut *p
+    if some(k) = &mut h.kid { h.kid, p.v, p = none, 5, k }
+    io::println(f"p {p.v}")
+    0
+}

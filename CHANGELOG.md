@@ -204,6 +204,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   in which an error carries a value, and by an `@implicit` constructor.
 - A lambda that is called where it is written (`((i64 n) => n + 1)(3)`) compiles with the full instrumentation (`--hbc=full`),
   too: the code generation reported a call through a value of unknown type.
+- A use after free in safe code is fixed for joint assignments that also change a link they go through. With
+  `p := &mut *m`, `h := &mut *p` and `h.kid, p.v, p = none, 5, k`, where `k` links to the object in `h.kid`, `p` was still
+  taken for a link to the owner of the object when that was destroyed, and the lifetime check was removed. This is an
+  error now.
 - A needed bounds check could be removed after a joint assignment to a variable with a condition. With
   `mut Q p: p.at < p.n` and `p.at, p.n = z, n`, the compiler compared the new `p.at` with the old `p.n`, and an index
   proven by that read out of bounds. In a joint assignment it relies on no declared condition any more until all places

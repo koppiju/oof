@@ -1,0 +1,18 @@
+//@ compile-fail: overwriting `h.kid` destroys the `T` it holds, but `p` may still link into it and is used afterwards
+// When the old value of `h.kid` leaves its place, `p` is an ancestor of `h` and cannot link into it. The same joint
+// assignment then lets `p` link into that value, before it is destroyed.
+use std.io
+
+struct T(i64 v, ?*mut T kid)
+impl T {
+    @implicit pub u0 drop(Self self) { io::println(f"T {self.v}") }
+}
+
+u8 main() {
+    mut m := new T(1, some(new T(2, none)))
+    mut &mut T p = &mut *m
+    &mut T h = &mut *p
+    if some(k) = &mut h.kid { h.kid, p.v, p = none, 5, k }
+    io::println(f"p {p.v}")
+    0
+}

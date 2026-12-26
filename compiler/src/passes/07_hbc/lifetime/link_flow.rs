@@ -451,6 +451,9 @@ pub(crate) enum Event {
     /// behind one of them (the same parameter or another one): between two places that are no regions of this
     /// function, but may lie in two regions of a caller
     Shuffles(BTreeSet<u32>),
+    /// a value that may own heap storage is stored into a place that a link or a global leads to: what the place
+    /// reaches
+    OwnerStored(Reach),
     /// storage of these regions may become linked or changed in ways the analysis does not see (an unknown callee
     /// or a user destructor is given access to it, a value produced by another thread is stored into it)
     Opens(BTreeSet<Root>),
@@ -518,9 +521,10 @@ pub(crate) struct RegionCheck {
     pub places: Vec<Reach>,
     /// the holders that may contain a link into heap storage of a region when the check runs, with that region
     pub holders: Vec<(Local, Root)>,
-    /// the holder the checked storage is reached through, and the point at which it was: its link points at storage
-    /// that contains or owns the checked storage, so it cannot point into it; the same holds for the holders its
-    /// link is derived from at that point (`derived`)
+    /// the holder the checked storage is reached through, and the point at which it was (in the block of the check):
+    /// its link points there at storage that contains or owns the checked storage, so it cannot point into it; the
+    /// same holds for the holders its link is derived from at that point (`derived`), and at the check for those of
+    /// them that nothing in between lets link into it (`outside`)
     pub through: Option<(Local, Location)>,
     /// the check runs after other effects of its statement (a destruction runs the user destructors first);
     /// otherwise it is the first thing its statement or call does

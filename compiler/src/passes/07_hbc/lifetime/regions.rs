@@ -146,6 +146,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use self::steps::Steps;
 use super::derived::Derived;
+use super::outside::Outside;
 use super::lock_regions::LockRegions;
 use super::link_flow::{
     ArgReach, CallSite, Escape, Event, Install, LinkFlow, Location, Reach, RegionCheck, Root, Tgt, addressed_locals,
@@ -612,8 +613,9 @@ fn state_at(steps: &Steps, ins: &[Option<State>], at: Location, after: bool) -> 
     state
 }
 
-/// A check with the holders that cannot make it fail (`RegionCheck::through` and what its link is derived from).
-type JudgedCheck = (Location, RegionCheck, BTreeSet<Local>);
+/// A check with the holders that cannot make it fail (`RegionCheck::through` and what its link is derived from), as
+/// far as the regions confirm it ([`FnRegions::harmless`]).
+type JudgedCheck = (Location, RegionCheck, Outside);
 /// A call with, for every argument, the holders that do not disturb the callee (`ArgReach::copied_from` and what
 /// its link is derived from).
 type JudgedCall = (Location, CallSite, Vec<BTreeSet<Local>>);
@@ -639,6 +641,8 @@ struct FnRegions {
     /// the installations guarded by ownership checks; `true`: a link to the frame storage of the local the value
     /// is taken from is created somewhere in the body
     installs: Vec<(Location, Install, bool)>,
+    /// what the places reach into which owning values are stored through a link or in a global
+    owner_stores: FxHashMap<Location, Reach>,
     /// the ends of the blocks of the lock values of an owning body (`lock_regions`), with the regions some holder
     /// or carrier is labelled with there
     lock_ends: Vec<(Location, Local, BTreeSet<Root>)>,
@@ -848,6 +852,7 @@ impl FnRegions {
         let (mut checks, mut calls, mut installs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut lock_ends, mut lock_targets) = (Vec::new(), BTreeSet::new());
         let mut destructions = Vec::new();
+        let mut owner_stores = FxHashMap::default();
         // shared-mutable storage is reachable from other threads. The heap storage of a `sync` local of a clean type
         // is not, before a link to the local leaves the holders of the body (where it opens like any region): other
         // threads reach it only through such a link, and only in `lock` blocks, whose links into it end with them.
@@ -907,6 +912,9 @@ impl FnRegions {
             Event::HeapLink(roots) => heap_linked.extend(roots),
             Event::RegionCheck(c) => checks.push((at, c)),
             Event::Install(i) => installs.push((at, i)),
+            Event::OwnerStored(into) => {
+                owner_stores.insert(at, into);
+            }
             Event::CallSite(c) => calls.push((at, c)),
             Event::DestructorSite(c) => destructions.push((at, c)),
             Event::ViewPlace { op, targets } => {
@@ -942,12 +950,17 @@ impl FnRegions {
             Some((h, at)) => derived.ancestors(h, at),
             None => BTreeSet::new(),
         };
-        let harmless: Vec<BTreeSet<Local>> = checks.iter().map(|(_, c)| ancestors(c.through)).collect();
+        // (between the move of an old value out of its place and its destruction, a holder may get a link into it)
+        let outside = |((b, k), c): &(Location, RegionCheck)| {
+            let since = c.through.map_or(*k, |(_, (_, moved))| (moved + 1).min(*k));
+            flow.still_outside(ancestors(c.through), &body.blocks[*b].statements[since..*k], since)
+        };
+        let outside: Vec<Outside> = checks.iter().map(outside).collect();
         let undisturbing: Vec<Vec<BTreeSet<Local>>> = calls
             .iter()
             .map(|(at, call)| call.args.iter().map(|a| ancestors(a.copied_from.map(|h| (h, *at)))).collect())
             .collect();
-        let checks = checks.into_iter().zip(harmless).map(|((at, c), h)| (at, c, h)).collect();
+        let checks = checks.into_iter().zip(outside).map(|((at, c), h)| (at, c, h)).collect();
         let calls = calls.into_iter().zip(undisturbing).map(|((at, c), h)| (at, c, h)).collect();
         let params = slots(flow).into_iter().take(body.arg_count).collect();
         // (most bodies install nothing: the links of the body are only looked at for those that do)
@@ -967,6 +980,7 @@ impl FnRegions {
             calls,
             destructions,
             installs,
+            owner_stores,
             lock_ends,
             lock_targets,
             future_holders: (0..body.locals.len() as u32).map(Local).filter(|l| flow.future_holder(*l)).collect(),
@@ -985,6 +999,22 @@ impl FnRegions {
             }
         };
         Point { state, unknown_params }
+    }
+
+    /// The holders that cannot make the check `c` in block `b` fail: those `outside` the checked storage, if the
+    /// regions rule out that something stored since its move out of its place made it own what they link to
+    /// (`outside`). `entry`: what is known about the parameters.
+    fn harmless<'o>(&self, b: usize, c: &RegionCheck, outside: &'o Outside, entry: OnEntry) -> &'o BTreeSet<Local> {
+        static NONE: BTreeSet<Local> = BTreeSet::new();
+        let checked: BTreeSet<Root> = c.places.iter().flat_map(|p| p.roots.iter().copied()).collect();
+        let elsewhere = |k: &usize| {
+            let state = self.point((b, *k), false, entry).state;
+            let apart = |into: &Reach| state.classes_of(&into.roots).is_disjoint(&state.classes_of(&checked));
+            self.owner_stores.get(&(b, *k)).is_some_and(|into| !into.foreign && apart(into))
+        };
+        let tracked = |k: &usize| self.point((b, *k), false, entry).all_tracked(&checked);
+        let mut judged = outside.stores.iter().chain(&outside.user_code);
+        if judged.all(tracked) && outside.stores.iter().all(elsewhere) { &outside.holders } else { &NONE }
     }
 
     /// Whether the region of `r` is tracked before the statement (or terminator) at `at`, with no fact about the
@@ -1191,8 +1221,10 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries:
     let plain = defs.iter().map(|d| (&analyses[d], false));
     for (regions, owning) in plain.chain(judged.owning.values().map(|r| (r, true))) {
         let closed = &facts[&regions.owner];
-        for (at, c, harmless) in &regions.checks {
-            let point = regions.point(*at, c.after_effects, OnEntry::Closed(closed));
+        for (at, c, outside) in &regions.checks {
+            let entry = OnEntry::Closed(closed);
+            let point = regions.point(*at, c.after_effects, entry);
+            let harmless = regions.harmless(at.0, c, outside, entry);
             let tracking: Vec<Tracking> = c.places.iter().map(|p| point.tracking(p, c, harmless)).collect();
             let only = match &c.places[..] {
                 [p] => point.only_lent(p, c, harmless, &regions.future_holders),
@@ -1255,8 +1287,10 @@ fn second_look(cx: &SecondLook, clean_sync: &dyn Fn(TyId) -> bool, checks: &mut 
             continue;
         }
         let regions = FnRegions::new(&flow.with_typed_params(), clean_sync);
-        for (at, c, harmless) in &regions.checks {
-            let point = regions.point(*at, c.after_effects, OnEntry::Closed(&cx.facts[&d]));
+        for (at, c, outside) in &regions.checks {
+            let entry = OnEntry::Closed(&cx.facts[&d]);
+            let point = regions.point(*at, c.after_effects, entry);
+            let harmless = regions.harmless(at.0, c, outside, entry);
             let Some(known) = checks.get_mut(&c.check) else { continue };
             for (old, place) in known.iter_mut().zip(&c.places) {
                 let new = point.tracking(place, c, harmless);

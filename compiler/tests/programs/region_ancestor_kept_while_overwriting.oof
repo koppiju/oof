@@ -1,0 +1,45 @@
+//@ run
+//@ report: 0 checks
+// The links to the owner of an overwritten place cannot reach its old value, also not at the end of a joint assignment
+// that does not write them: the lifetime check of the old value stays proven. A joint assignment may also change
+// another structure, which its links show, and destroy more than one old value.
+use std.io
+
+struct T(i64 v, ?*mut T kid)
+impl T {
+    @implicit pub u0 drop(Self self) { io::println(f"T {self.v}") }
+}
+
+u0 plain(&mut T m) {
+    &mut T p = &mut *m
+    &mut T h = &mut *p
+    h.kid, h.v = some(new T(4, none)), 5
+    io::println(f"p {p.v}")
+}
+
+u0 owner_stored(&mut T m) {
+    &mut T p = &mut *m
+    &mut T h = &mut *p
+    a := new T(6, none)
+    h.kid, p.v = some(a), 7
+    io::println(f"p {p.v}")
+}
+
+u0 two_structures(&mut T m, &mut T o) {
+    &mut T p = &mut *m
+    &mut T h = &mut *p
+    a := new T(8, none)
+    h.kid, o.kid = none, some(a)
+    io::println(f"p {p.v} h {h.v} o {o.v}")
+    h.kid, o.kid, p.v = some(new T(10, none)), some(new T(11, none)), 12
+    io::println(f"p {p.v} h {h.v} o {o.v}")
+}
+
+u8 main() {
+    o := new T(9, some(new T(13, none)))
+    m := new T(1, some(new T(2, some(new T(3, none)))))
+    plain(&mut *m)
+    owner_stored(&mut *m)
+    two_structures(&mut *m, &mut *o)
+    0
+}

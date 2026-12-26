@@ -169,6 +169,7 @@ impl Effects {
             | Event::LockTarget(_)
             | Event::LockEnd { .. }
             | Event::OwnersOut(_)
+            | Event::OwnerStored(_)
             | Event::Leaves { .. } => {}
         }
     }

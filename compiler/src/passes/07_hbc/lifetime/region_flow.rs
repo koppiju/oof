@@ -227,6 +227,9 @@ impl LinkFlow<'_> {
                 from.extend(&self.owner_source(s, o));
             }
             self.owners_into(s, dest, from, ev);
+            if !self.owned_by_local(dest) {
+                ev(Event::OwnerStored(self.place_reach(s, dest)));
+            }
         }
         if let StatementKind::Assign(dest, Rvalue::Link { place, .. }) = st
             && let Some(binding) = dest.whole_local()
@@ -359,40 +362,22 @@ impl LinkFlow<'_> {
     }
 
     /// The holder `h` if the value of the only member of a destruction group was moved out of a place reached through
-    /// `h` by owners only (the old value of an overwritten place, `t = move (*h).f; destroy t`), with the index of that
-    /// move in `before`, the statements of the block before the destruction. The link in `h` points into the root
-    /// containing that place or into one that owns it, so not into storage the moved value owns (ownership is acyclic):
-    /// `h` cannot make the check of the value fail. An overwrite whose old value has a destructor stores the new values
-    /// between the move and the destruction (`t = move (*h).f; (*h).f = v; destroy t`, book: `ownership/lifecycle.md`,
-    /// "Overwriting"): only the checks, writes and runtime operations of one assignment, no calls. None of them may
-    /// change `h`: neither a write to `h` itself (not through its link), nor a write through a link if a link to `h`
-    /// itself is taken anywhere in the body (it may lead to `h`).
+    /// `h` by owners only (the old value of an overwritten place, `t = move (*h).f; destroy t`), with the index of
+    /// that move in `before`, the statements of the block before the destruction. At the move the link in `h` points
+    /// into the root containing that place or into one that owns it, so not into storage the moved value owns
+    /// (ownership is acyclic). An overwrite whose old value has a destructor stores the new values between the move
+    /// and the destruction (`t = move (*h).f; (*h).f = v; destroy t`, book: `ownership/lifecycle.md`, "Overwriting"),
+    /// so what holds at the move need not hold at the destruction: see `outside`.
     fn moved_out_through(&self, before: &[Statement], places: &[Place]) -> Option<(Local, usize)> {
         let [member] = places else { return None };
-        member.whole_local()?;
-        let j = before.iter().rposition(|st| matches!(&st.kind, StatementKind::Assign(dest, _) if dest == member))?;
-        let StatementKind::Assign(_, Rvalue::Use(Operand::Move(source))) = &before[j].kind else { return None };
-        let h = self.via_holder(source)?;
-        let aliased = self.address_taken(h);
-        let rebinds = |st: &Statement| match &st.kind {
-            StatementKind::Assign(dest, _) => {
-                let direct = dest.local == h && dest.global.is_none() && dest.projection.first() != Some(&Projection::Deref);
-                direct || (aliased && dest.projection.contains(&Projection::Deref))
-            }
-            StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => *l == h,
+        let old = member.whole_local()?;
+        let writes_old = |st: &Statement| match &st.kind {
+            StatementKind::Assign(dest, _) => dest.global.is_none() && dest.local == old,
             _ => false,
         };
-        (!before[j + 1..].iter().any(rebinds)).then_some((h, j))
-    }
-
-    /// Whether the body takes a link, slice or raw address of the local `l` itself (not of what `l` links to).
-    fn address_taken(&self, l: Local) -> bool {
-        let of_l = |p: &Place| p.local == l && p.global.is_none() && p.projection.first() != Some(&Projection::Deref);
-        self.body.blocks.iter().flat_map(|b| &b.statements).any(|st| match &st.kind {
-            StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. })
-            | StatementKind::Assign(_, Rvalue::SliceOf { place, .. }) => of_l(place),
-            _ => false,
-        })
+        let j = before.iter().rposition(writes_old)?;
+        let StatementKind::Assign(dest, Rvalue::Use(Operand::Move(source))) = &before[j].kind else { return None };
+        (dest == member).then(|| self.via_holder(source))?.map(|h| (h, j))
     }
 
     /// The check of the element buffer of the growable array at `buffer`. The holder the array is reached through (by

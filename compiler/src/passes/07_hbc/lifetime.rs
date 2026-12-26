@@ -128,6 +128,7 @@
 //! - `parked.rs`: links a callee stores behind one parameter and may read back through another one,
 //! - `header_free.rs`: header-free locals,
 //! - `derived.rs`: holders whose links are derived from one another (which cannot point below one another),
+//! - `outside.rs`: which of these holders still cannot link into an old value when it is destroyed,
 //! - `region_flow.rs`, `regions.rs`: links into heap storage owned by locals (regions), their summaries and the
 //!   tracking of the places inspected by checks,
 //! - `thread_locals.rs`: thread-local globals as regions (the program with every such global handed down as a link
@@ -151,6 +152,7 @@ mod link_flow;
 mod marks;
 mod linkable;
 mod lock_regions;
+mod outside;
 mod parked;
 mod places;
 mod refutation;
