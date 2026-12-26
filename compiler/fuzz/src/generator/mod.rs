@@ -10,7 +10,8 @@
 //! functions and constructors, [`lending`] links lent by match arms and `lock` blocks to helpers (D193),
 //! [`mirrors`] structures whose links can be mirrored, [`payloads`] links into enum payloads that leave their
 //! match arm, [`destructors`] explicit and error-path destructors run by named calls, error exits and function
-//! pointers, [`thread_locals`] links into the storage of `@tls` globals held over calls that grow it, and
+//! pointers, [`thread_locals`] links into the storage of `@tls` globals held over calls that grow it, [`frozen`]
+//! destructors that change the ownership of storage a destruction may be walking, and
 //! [`structures`] intrusive lists and trees used through their operations, with rare writes that break their
 //! invariants, [`counting`] the structures the counting rules are made for (intrusive lists, parent links, local
 //! worklists, objects owned by locals), and [`errors`] chains of fallible functions whose errors are values (text,
@@ -41,6 +42,7 @@ mod payloads;
 mod scope;
 mod script;
 mod stmt;
+mod frozen;
 mod thread_locals;
 mod structures;
 mod tuples;
@@ -78,6 +80,8 @@ pub struct Limits {
     pub destructor_percent: usize,
     /// the percentage of programs with thread-local scenarios ([`thread_locals`])
     pub thread_local_percent: usize,
+    /// the percentage of programs with frozen-storage scenarios ([`frozen`])
+    pub frozen_percent: usize,
     /// the percentage of programs with structure scenarios ([`structures`])
     pub structure_percent: usize,
     /// the percentage of the structure scenarios that work on structures with arrays of owners (an n-ary tree, a
@@ -127,6 +131,7 @@ impl Default for Limits {
             payload_percent: 20,
             destructor_percent: 20,
             thread_local_percent: 20,
+            frozen_percent: 10,
             structure_percent: 20,
             structure_array_percent: 40,
             structure_keyed_percent: 15,

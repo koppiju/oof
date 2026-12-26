@@ -59,6 +59,9 @@ struct Cli {
     /// percentage of programs with thread-local scenarios (links into the storage of `@tls` globals)
     #[arg(long, default_value_t = Limits::default().thread_local_percent)]
     thread_local_percent: usize,
+    /// percentage of programs with frozen-storage scenarios (destructors that change storage a walk may destroy)
+    #[arg(long, default_value_t = Limits::default().frozen_percent)]
+    frozen_percent: usize,
     /// no `lock` blocks and no shared-mutable variables among the statements (with `--context-weight 0`: sequential
     /// programs)
     #[arg(long)]
@@ -152,6 +155,7 @@ fn main() -> ExitCode {
         payload_percent: cli.payload_percent,
         destructor_percent: cli.destructor_percent,
         thread_local_percent: cli.thread_local_percent,
+        frozen_percent: cli.frozen_percent,
         structure_percent: cli.structure_percent,
         structure_array_percent: cli.structure_array_percent,
         structure_keyed_percent: cli.structure_keyed_percent,
