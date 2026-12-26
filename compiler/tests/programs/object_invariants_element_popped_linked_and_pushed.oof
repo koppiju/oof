@@ -1,0 +1,24 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// The element is pushed again after a link to `e` was stored in an array, so the check does not know what `e` holds.
+// The element read may be the one that was popped, although it was in the array from the start.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+u0 f(&mut [*mut N] x) {
+    mut e := x.pop()?!
+    el := &mut *e
+    if true {
+        a := [&mut e]
+        io::println(f"{a.len}")
+    }
+    x.push(e)
+    w := &*x[0].kid?!
+    el.kid = none
+    _y := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    mut x := new [new N(1, some(new M(10, none)))]
+    f(&mut x)
+    0
+}

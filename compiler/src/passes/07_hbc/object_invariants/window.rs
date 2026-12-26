@@ -8,6 +8,12 @@
 //! be stored inside the other: [`overlap`].) A struct value that is moved as a whole keeps its symbol; the storage it
 //! leaves, which pointers may still refer to, gets a symbol of its own ([`State::vacate`]).
 //!
+//! The names are only worth something while they are complete. A body that puts a pointer where the state has no name
+//! for it, or that reaches a named place through storage without a name, is given up as a whole ([`State::escape`],
+//! [`State::lose`], [`State::store_unnamed`]): it proves nothing, and what it could break is dropped. A store into a
+//! cell is the one exception. The cell has a name, but not the only one, so the body is given up only if a later case split
+//! of the window asks what a place holds ([`Exec::names_complete`]).
+//!
 //! A body with too many paths for that is executed in pieces: its windows also end where paths join
 //! ([`Window::cut`]).
 //!
@@ -17,6 +23,7 @@
 //! end of a window, [`feasible`] the pruning of impossible states, [`destroy`] the destruction checks.
 
 mod above;
+mod answer;
 mod bags;
 mod before;
 mod broken;
@@ -36,7 +43,7 @@ mod swap;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::state::{Buf, Contents, Kind, Obj, Slot, StartPart, State, Sym, V, When, Within};
+use super::state::{Buf, Content, Contents, Kind, Obj, Open, Slot, StartPart, State, Sym, V, When, Within, is_plain};
 use super::through::Through;
 use super::{
     Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, Slots, View, field_count, field_ty, inline_fields,
@@ -46,12 +53,13 @@ use before::{Before, Name};
 use index::Part;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
-    AggregateKind, Body, Callee, Const, InstrId, Local, Operand, PartialMember, Place, RETURN_PLACE, RtOpKind, Projection, Rvalue, StatementKind, TerminatorKind,
+    AggregateKind, Body, Callee, Const, InstrId, Local, Operand, PartialMember, Place, RETURN_PLACE, RtOp, RtOpKind, Projection, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::facts::is_transparent;
 use crate::passes::hbc::summaries::{destroyed_places, runs_destructors};
+use crate::passes::hbc::transient_links::{statement_mentions, terminator_mentions};
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::PTy;
 
@@ -68,6 +76,8 @@ const MAX_STEPS_LOOPS: usize = 20_000;
 
 /// Why a body that exceeds the limits is given up.
 pub(super) const TOO_MANY_PATHS: &str = "too many paths";
+/// Why a body is given up that lets go of a pointer ([`State::escape`], [`State::lose`], [`State::store_unnamed`]).
+const LET_GO: &str = "a pointer is stored where the compiler does not follow it";
 
 /// The states that may wait to be executed, and the objects a state may name; a body that needs more is given up.
 const MAX_PENDING: usize = 4_000;
@@ -110,7 +120,8 @@ enum Loc {
     Ix(usize, Part),
     /// the element of a bag ([`State::bags`]) at a position (a scalar)
     Bag(usize, u32),
-    Unmodeled,
+    /// storage the state does not model: made by [`Exec::unmodeled`]
+    Unmodeled(Open),
 }
 
 /// What the window check finds in one body.
@@ -133,6 +144,8 @@ pub(super) struct Outcome {
     pub exploded: bool,
     /// the body was given up, for whatever reason
     pub given_up: bool,
+    /// the body was given up because this statement lets go of a pointer ([`LET_GO`])
+    pub let_go: Option<Span>,
     /// the body has a return, but no path reached one: its start is infeasible under the candidates, and what the
     /// window shows of them is vacuous (the trace reports it, [`super::report_vacuous`])
     pub vacuous: bool,
@@ -219,17 +232,18 @@ impl Gap {
 /// A destruction check on one path: the premises if no stored link points into its group, else why not.
 type Proof = Result<Premises, Gap>;
 
-/// Whether the body may write a field a candidate of `c` speaks about (by a statement, a call or a `swap` of two
-/// slots), or move elements of arrays that an `Up` candidate of `c` may depend on.
+/// Whether the body may break a candidate of `c`: some statement or call is not shown to leave them all alone
+/// ([`super::untouched`]), or a variable holds something about which a candidate says more than about fields.
 fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
     // (a body that may hold an object with a `Detached` candidate in a variable has to show its link `none` at
     // its sync points)
     let passes = !c.detached.is_empty() && body.locals.iter().any(|l| !c.detached_free(rel, l.ty).is_empty());
-    passes || c.touches_elements(body) || c.touches_keyed(body) || c.touches_bags(rel, body) || c.swaps_slots(rel, body) || body.blocks.iter().any(|bb| {
-        bb.statements.iter().any(|st| c.disturbs(rel, body, &st.kind))
-            || matches!(&bb.terminator.kind, TerminatorKind::Call { destination, args, .. }
-                if c.call_disturbs(rel, body, destination, args))
-    })
+    let disturbed = || {
+        body.blocks.iter().any(|bb| {
+            bb.statements.iter().any(|st| c.disturbs(rel, body, &st.kind)) || c.terminator_disturbs(rel, body, &bb.terminator)
+        })
+    };
+    passes || c.touches_bags(rel, body) || disturbed()
 }
 
 /// The outcome for a body that is not followed: every candidate it may break fails, and every fact it had to
@@ -237,7 +251,7 @@ fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
 pub(super) fn given_up(rel: &TypeRel, body: &Body, inv: &Candidates, why: &str) -> Outcome {
     let alone = |c: &Candidate| Candidates { indexes: inv.indexes.clone(), ..Candidates::new(rel, [*c].into_iter().collect(), &inv.holder_fields) };
     let broken = inv.set.iter().filter(|c| disturbs(rel, body, &alone(c)));
-    let failed = broken.map(|c| (*c, format!("{why} in {}", rel.tcx.program.def(body.owner).name))).collect();
+    let failed = broken.map(|c| (*c, format!("{why} in `{}`", rel.tcx.program.def(body.owner).name))).collect();
     Outcome { failed, failed_facts: inv.contracts.established_by(body), given_up: true, ..Outcome::default() }
 }
 
@@ -252,32 +266,14 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
     if inv.is_empty() || !(disturbs(inv) || checks || inv.contracts.concern(body) || asked()) {
         return Outcome::default();
     }
-    let mut window = Window {
-        rel,
-        body,
-        calls: &through.calls,
-        heads: through.heads(),
-        quiet: through.quiet_loops(rel),
-        loop_copies: through.has_loops(),
-        copied_from: &through.copied_from,
-        current: std::cell::Cell::new(0),
-        copied: BTreeMap::new(),
-        windowless: BTreeMap::new(),
-        inv,
-        failed: BTreeMap::new(),
-        failed_at: BTreeMap::new(),
-        proofs: BTreeMap::new(),
-        failed_facts: BTreeSet::new(),
-        viewed_facts: BTreeSet::new(),
-        viewed_views: BTreeSet::new(),
-        viewed_candidates: BTreeMap::new(),
-        head_facts: BTreeMap::new(),
-        links: std::cell::OnceCell::new(),
-        joins: if through.in_pieces() { through.joins(rel) } else { Vec::new() },
-    };
+    let mut window = Window::new(rel, through, inv);
     let vacuous = match window.run() {
         Ok(vacuous) => vacuous,
-        Err(why) => return Outcome { exploded: why == TOO_MANY_PATHS, ..given_up(rel, body, inv, why) },
+        Err(GaveUp { why, let_go }) => {
+            let outcome = given_up(rel, body, inv, why);
+            let failed_at = let_go.iter().flat_map(|at| outcome.failed.iter().map(|(c, _)| (*c, *at))).collect();
+            return Outcome { exploded: why == TOO_MANY_PATHS, let_go, failed_at, ..outcome };
+        }
     };
     let viewed = Viewed {
         facts: window.viewed_facts.into_iter().collect(),
@@ -304,6 +300,53 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         }
     }
     out
+}
+
+/// Why [`Window::run`] gave the body up.
+struct GaveUp {
+    why: &'static str,
+    /// for [`LET_GO`]: the statement that let go of a pointer
+    let_go: Option<Span>,
+}
+
+impl GaveUp {
+    /// The reason `why`, met in `st` or in a statement that started in it.
+    fn new(why: &'static str, st: &State) -> GaveUp {
+        let let_go = (why == LET_GO).then(|| st.rare.let_go.or(st.rare.in_cell).unwrap_or(st.at));
+        GaveUp { why, let_go }
+    }
+}
+
+/// A point of a path: where it is in the body, and what it knows there.
+#[derive(Debug, Clone)]
+struct Point {
+    block: usize,
+    /// the statement, or the terminator behind the last one
+    statement: usize,
+    /// the path arrives at the block (it is not there again after a case split)
+    arrives: bool,
+    st: Box<State>,
+}
+
+impl Point {
+    /// The points at which the path goes on after `stop` (none if it is impossible), arriving there again if
+    /// `arrives`. `Err` if the body is given up.
+    fn stopped(&self, stop: Stop, arrives: bool) -> Result<Vec<Point>, GaveUp> {
+        match stop {
+            Stop::Fork(states) => Ok(states.into_iter().map(|s| Point { arrives, st: Box::new(s), ..*self }).collect()),
+            Stop::Infeasible => Ok(Vec::new()),
+            Stop::GiveUp(why) => Err(GaveUp::new(why, &self.st)),
+        }
+    }
+}
+
+/// What becomes of a path that arrives at a block ([`Window::arrive`]).
+enum Arrival {
+    GoesOn,
+    /// it says nothing new, or its assumptions have failed
+    Ends,
+    /// a case split
+    Forks(Vec<Point>),
 }
 
 struct Window<'r> {
@@ -345,6 +388,8 @@ struct Window<'r> {
     /// the joins of a body that is executed in pieces ([`Through::joins`]), at which its windows end
     /// ([`Window::cut`]); empty for a body that is executed whole
     joins: Vec<bool>,
+    /// how many paths have reached a return
+    returned: usize,
 }
 
 /// The assumed facts of a loop head: about owners, fields and indexes, and those that speak about locals the body
@@ -356,218 +401,282 @@ struct HeadFacts {
     outside: Vec<Fact>,
 }
 
+impl<'r> Window<'r> {
+    /// The check of the body `through` against the candidates `inv`, before its first step.
+    fn new(rel: &'r TypeRel<'r>, through: &'r Through, inv: &'r Candidates) -> Window<'r> {
+        Window {
+            rel,
+            body: &through.body,
+            calls: &through.calls,
+            heads: through.heads(),
+            quiet: through.quiet_loops(rel),
+            loop_copies: through.has_loops(),
+            copied_from: &through.copied_from,
+            current: std::cell::Cell::new(0),
+            copied: BTreeMap::new(),
+            windowless: BTreeMap::new(),
+            inv,
+            failed: BTreeMap::new(),
+            failed_at: BTreeMap::new(),
+            proofs: BTreeMap::new(),
+            failed_facts: BTreeSet::new(),
+            viewed_facts: BTreeSet::new(),
+            viewed_views: BTreeSet::new(),
+            viewed_candidates: BTreeMap::new(),
+            head_facts: BTreeMap::new(),
+            links: std::cell::OnceCell::new(),
+            joins: if through.in_pieces() { through.joins(rel) } else { Vec::new() },
+            returned: 0,
+        }
+    }
+}
+
 impl Window<'_> {
-    /// Executes all paths: whether the run is vacuous ([`Outcome::vacuous`]). `Err` if the body is given up.
-    fn run(&mut self) -> Result<bool, &'static str> {
+    /// The state in which the body starts.
+    fn entry(&self) -> State {
         let body = self.body;
-        let (heads, quiet) = (self.heads, self.quiet);
-        // the states without objects that have entered each block
-        let mut seen = seen::Seen::default();
         let params = (1..=body.arg_count).map(|i| Local(i as u32)).collect();
         let mut entry = State::start(params, BTreeSet::new());
         entry.rare.pending.assume = self.inv.contracts.at_entry(body.owner);
         entry.rare.pending.assume_none = self.inv.contracts.none_at_entry(body.owner);
         entry.rare.pending.assume_transit = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| self.passes_detached(*l)).collect();
-        // a point of a path: the block, the statement, and whether the path arrives at the block (it is not there
-        // again after a case split)
-        let mut work: Vec<(usize, usize, bool, Box<State>)> = vec![(0, 0, true, Box::new(entry))];
+        entry
+    }
+
+    /// Executes all paths: whether the run is vacuous ([`Outcome::vacuous`]). `Err` if the body is given up.
+    fn run(&mut self) -> Result<bool, GaveUp> {
+        let body = self.body;
+        // the states without objects that have entered each block
+        let mut seen = seen::Seen::default();
+        let mut work = vec![Point { block: 0, statement: 0, arrives: true, st: Box::new(self.entry()) }];
         let mut steps = 0;
-        // (the paths that reached a return)
-        let mut returned = 0;
-        while let Some((b, i, arrives, mut st)) = work.pop() {
+        let max_steps = match (self.calls.is_empty(), self.loop_copies) {
+            (true, _) => MAX_STEPS,
+            (false, true) => MAX_STEPS_LOOPS,
+            (false, false) => MAX_STEPS_THROUGH,
+        };
+        while let Some(mut at) = work.pop() {
             steps += 1;
-            let max_steps = match (self.calls.is_empty(), self.loop_copies) {
-                (true, _) => MAX_STEPS,
-                (false, true) => MAX_STEPS_LOOPS,
-                (false, false) => MAX_STEPS_THROUGH,
-            };
-            if steps > max_steps || work.len() > MAX_PENDING || st.objs.len() > MAX_OBJECTS {
+            let objects = at.st.objs.len();
+            if steps > max_steps || work.len() > MAX_PENDING || objects > MAX_OBJECTS {
                 if super::trace().is_some() {
-                    eprintln!("{}: gave up after {steps} steps, {} pending, {} objects", self.rel.tcx.program.def(body.owner).name, work.len(), st.objs.len());
+                    eprintln!("{}: gave up after {steps} steps, {} pending, {objects} objects", self.rel.tcx.program.def(body.owner).name, work.len());
                 }
-                return Err(TOO_MANY_PATHS);
+                return Err(GaveUp::new(TOO_MANY_PATHS, &at.st));
             }
-            if !self.feasible_known(&mut st) {
+            if !self.starts(&mut at)? {
                 continue;
             }
-            let bb = &body.blocks[b];
-            self.current.set(b);
-            let retry = |states: Vec<State>, arrives: bool| states.into_iter().map(move |s| (b, i, arrives, Box::new(s)));
-            if arrives {
-                if let Some(blocks) = quiet.get(&b) {
-                    // a quiet loop head is no sync point: its facts hold on every way in, and the path goes on
-                    // with the state it entered the loop with, what the loop assigns forgotten
-                    let (facts, fields, ix_facts) = self.head_facts(b, &st);
-                    let mut exec = Exec::new(self, &st, None);
-                    let proven = (|| Ok((exec.prove(&facts)?, exec.prove_fields(&fields)?, exec.prove_ix(&ix_facts)?)))();
-                    let (failed, failed_fields, failed_ix) = match proven {
-                        Ok(failed) => failed,
-                        Err(Stop::Fork(states)) => {
-                            work.extend(retry(states, true));
-                            continue;
-                        }
-                        Err(Stop::Infeasible) => continue,
-                        Err(Stop::GiveUp(why)) => return Err(why),
-                    };
-                    let seen_as = exec.done().0;
-                    for r in failed {
-                        self.fail_fact(Fact::Head(body.owner, b, r), &st);
-                    }
-                    for r in failed_fields {
-                        self.fail_fact(Fact::HeadField(body.owner, b, r), &st);
-                    }
-                    for r in failed_ix {
-                        if super::trace() == Some(4) {
-                            eprintln!("-- {r:?} fails at the quiet loop head {b}\n{seen_as:#?}");
-                        }
-                        self.fail_fact(Fact::HeadIx(body.owner, b, r), &st);
-                    }
-                    if super::trace() == Some(5) {
-                        eprintln!("quiet head {b} from {:?} (loop {blocks:?}), {} objects", st.came_from, st.objs.len());
-                    }
-                    if st.came_from.is_some_and(|p| blocks.contains(&p)) {
-                        // (a way round: the state is one the state of the entry describes)
+            if at.arrives {
+                match self.arrive(&mut at)? {
+                    Arrival::GoesOn => {}
+                    Arrival::Ends => continue,
+                    Arrival::Forks(points) => {
+                        work.extend(points);
                         continue;
                     }
-                    // (what the facts about owners say holds now, not at the start of the window: they are not
-                    // recorded as ownership facts of the start)
-                    let _ = facts;
-                    *st = self.widen(*seen_as, blocks);
-                    st.rare.pending.assume_fields = fields;
-                    st.rare.pending.assume_ix = ix_facts;
-                } else if heads[b] {
-                    // the facts of the loop head hold when it is reached, and are all that is known in the loop;
-                    // with a view, they hold of the heap the view describes
-                    let (facts, fields, ix_facts) = self.head_facts(b, &st);
-                    let view = self.inv.contracts.view_at(body.owner, b).filter(|v| self.local_in_body(v.obj) && self.local_in_body(v.value));
-                    let mut exec = Exec::new(self, &st, None);
-                    let entered = match view {
-                        Some(v) => exec.enter_view(v),
-                        None => Ok(true),
-                    };
-                    let proven = entered.and_then(|ok| Ok((ok, exec.prove(&facts)?, exec.prove_fields(&fields)?, exec.prove_ix(&ix_facts)?)));
-                    let (seen_as, failed, failed_fields, failed_ix) = match proven {
-                        Ok((true, failed, failed_fields, failed_ix)) => (exec.done().0, failed, failed_fields, failed_ix),
-                        Ok((false, ..)) => {
-                            // the path ends here: the view is dropped before anything behind it is judged
-                            if super::trace().is_some() {
-                                eprintln!("the state at the loop head does not fit {view:?}");
-                            }
-                            self.viewed_views.extend(view.map(|v| Fact::View(body.owner, b, v)));
-                            continue;
-                        }
-                        Err(Stop::Fork(states)) => {
-                            work.extend(retry(states, true));
-                            continue;
-                        }
-                        Err(Stop::Infeasible) => continue,
-                        Err(Stop::GiveUp(why)) => return Err(why),
-                    };
-                    for r in failed {
-                        self.fail_fact(Fact::Head(body.owner, b, r), &st);
-                    }
-                    for r in failed_fields {
-                        if super::trace() == Some(4) {
-                            eprintln!("-- {r:?} fails at the loop head {b}\n{seen_as:#?}");
-                        }
-                        self.fail_fact(Fact::HeadField(body.owner, b, r), &st);
-                    }
-                    for r in failed_ix {
-                        if super::trace() == Some(4) {
-                            eprintln!("-- {r:?} fails at the loop head {b}\n{seen_as:#?}");
-                        }
-                        self.fail_fact(Fact::HeadIx(body.owner, b, r), &st);
-                    }
-                    let viewed = view.map(|v| Fact::View(body.owner, b, v)).or(st.viewed);
-                    self.sync(&State { viewed, ..self.unnamed_passed(*seen_as) }, "at a loop head");
-                    *st = st.next_window(self.body.locals.len());
-                    st.rare.pending.assume = facts;
-                    st.rare.pending.assume_fields = fields;
-                    st.rare.pending.assume_ix = ix_facts;
-                    st.rare.pending.assume_view = view;
-                    st.viewed = viewed;
-                } else if self.joins.get(b) == Some(&true) {
-                    self.cut(&mut st);
                 }
-                if !seen.arrives(b, &st) {
+                if !seen.arrives(at.block, &at.st) {
                     continue;
                 }
             }
-            if !st.rare.pending.is_empty() {
-                // what is assumed at the start of the window
-                let mut exec = Exec::new(self, &st, None);
-                match exec.assume() {
-                    Ok(()) => work.push((b, i, false, exec.done().0)),
-                    Err(Stop::Fork(states)) => work.extend(retry(states, false)),
-                    Err(Stop::Infeasible) => {}
-                    Err(Stop::GiveUp(why)) => return Err(why),
-                }
-                continue;
-            }
-            let step = if let Some(stmt) = bb.statements.get(i) {
-                // (a group that only gives up the storage of emptied objects destroys no value)
-                let only_storage = matches!(&stmt.kind, StatementKind::DestroyGroup { places, partial, .. }
-                    if partial.len() == places.len()
-                        && partial.iter().all(|m| matches!(m.1, PartialMember::Shell | PartialMember::Storage)));
-                if runs_destructors(self.rel, body, &stmt.kind) && !only_storage && st.synced_at != Some((b, i)) {
-                    // (nothing runs where every destroyed value is known to be `none`)
-                    let places = destroyed_places(&stmt.kind).map_or(&[][..], |(places, _)| places);
-                    let mut exec = Exec::new(self, &st, None);
-                    match exec.all_none(places) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            self.sync(&st, "before a destructor runs");
-                            *st = st.next_window(self.body.locals.len());
-                            st.synced_at = Some((b, i));
-                        }
-                        Err(Stop::Fork(states)) => {
-                            work.extend(retry(states, false));
-                            continue;
-                        }
-                        Err(Stop::Infeasible) => continue,
-                        Err(Stop::GiveUp(why)) => return Err(why),
-                    }
-                }
-                let mut exec = Exec::new(self, &st, Some(stmt.origin.span));
-                exec.st.started = true;
-                exec.st.owner_stored |= self.stores_owner(&stmt.kind);
-                let done = exec.statement(&stmt.kind).map(|()| exec.done());
-                done.map(|(next, proofs)| {
-                    for (id, proof) in proofs {
-                        self.record(id, proof);
-                    }
-                    work.push((b, i + 1, false, next));
-                })
-            } else {
-                // (a call that ends the window starts the next one without the mark)
-                st.owner_stored |= self.call_stores_owner(&bb.terminator.kind);
-                let returns = matches!(bb.terminator.kind, TerminatorKind::Return);
-                self.terminator(b, &st).map(|next| {
-                    returned += usize::from(returns);
-                    work.extend(next.into_iter().map(|(t, mut s)| {
-                        s.came_from = Some(b);
-                        s.started = true;
-                        (t, 0, true, Box::new(s))
-                    }));
-                })
-            };
-            match step {
-                Ok(()) => {}
-                Err(Stop::Fork(states)) => work.extend(retry(states, false)),
-                Err(Stop::Infeasible) => {}
-                Err(Stop::GiveUp(why)) => return Err(why),
-            }
+            work.extend(self.advance(at)?);
         }
         if super::trace() == Some(5) {
             eprintln!("{}: {steps} steps", self.rel.tcx.program.def(body.owner).name);
         }
         let has_return = body.blocks.iter().any(|bb| matches!(bb.terminator.kind, TerminatorKind::Return));
-        Ok(returned == 0 && has_return && self.joins.is_empty())
+        Ok(self.returned == 0 && has_return && self.joins.is_empty())
+    }
+
+    /// Whether the path can be at the point: the first thing that is asked there.
+    fn starts(&mut self, at: &mut Point) -> Result<bool, GaveUp> {
+        if !self.feasible_known(&mut at.st) {
+            return Ok(false);
+        }
+        if at.st.rare.let_go.is_some() {
+            return Err(GaveUp::new(LET_GO, &at.st));
+        }
+        self.current.set(at.block);
+        let bb = &self.body.blocks[at.block];
+        at.st.at = bb.statements.get(at.statement).map_or(bb.terminator.origin.span, |stmt| stmt.origin.span);
+        Ok(true)
+    }
+
+    /// The path arrives at the block of `at`: a loop head or a join may end the window there.
+    fn arrive(&mut self, at: &mut Point) -> Result<Arrival, GaveUp> {
+        if let Some(blocks) = self.quiet.get(&at.block) {
+            self.arrive_at_quiet_head(at, blocks)
+        } else if self.heads[at.block] {
+            self.arrive_at_head(at)
+        } else {
+            if self.joins.get(at.block) == Some(&true) {
+                self.cut(&mut at.st);
+            }
+            Ok(Arrival::GoesOn)
+        }
+    }
+
+    /// A quiet loop head is no sync point: its facts hold on every way in, and the path goes on with the state it
+    /// entered the loop (of the blocks `blocks`) with, what the loop assigns forgotten.
+    fn arrive_at_quiet_head(&mut self, at: &mut Point, blocks: &[usize]) -> Result<Arrival, GaveUp> {
+        let b = at.block;
+        let st = &mut at.st;
+        let (facts, fields, ix_facts) = self.head_facts(b, st);
+        let mut exec = Exec::new(self, st, None);
+        let proven = (|| Ok((exec.prove(&facts)?, exec.prove_fields(&fields)?, exec.prove_ix(&ix_facts)?)))();
+        let (failed, failed_fields, failed_ix) = match proven {
+            Ok(failed) => failed,
+            Err(stop) => return at.stopped(stop, true).map(Arrival::Forks),
+        };
+        let seen_as = exec.done().0;
+        for r in failed {
+            self.fail_fact(Fact::Head(self.body.owner, b, r), st);
+        }
+        for r in failed_fields {
+            self.fail_fact(Fact::HeadField(self.body.owner, b, r), st);
+        }
+        for r in failed_ix {
+            if super::trace() == Some(4) {
+                eprintln!("-- {r:?} fails at the quiet loop head {b}\n{seen_as:#?}");
+            }
+            self.fail_fact(Fact::HeadIx(self.body.owner, b, r), st);
+        }
+        if super::trace() == Some(5) {
+            eprintln!("quiet head {b} from {:?} (loop {blocks:?}), {} objects", st.came_from, st.objs.len());
+        }
+        if st.came_from.is_some_and(|p| blocks.contains(&p)) {
+            // (a way round: the state is one the state of the entry describes)
+            return Ok(Arrival::Ends);
+        }
+        // (what the facts about owners say holds now, not at the start of the window: they are not recorded as
+        // ownership facts of the start)
+        **st = self.widen(*seen_as, blocks);
+        st.rare.pending.assume_fields = fields;
+        st.rare.pending.assume_ix = ix_facts;
+        Ok(Arrival::GoesOn)
+    }
+
+    /// The facts of the loop head hold when it is reached, and are all that is known in the loop; with a view, they
+    /// hold of the heap the view describes.
+    fn arrive_at_head(&mut self, at: &mut Point) -> Result<Arrival, GaveUp> {
+        let b = at.block;
+        let st = &mut at.st;
+        let (facts, fields, ix_facts) = self.head_facts(b, st);
+        let view = self.inv.contracts.view_at(self.body.owner, b).filter(|v| self.local_in_body(v.obj) && self.local_in_body(v.value));
+        let mut exec = Exec::new(self, st, None);
+        let entered = match view {
+            Some(v) => exec.enter_view(v),
+            None => Ok(true),
+        };
+        let proven = entered.and_then(|ok| Ok((ok, exec.prove(&facts)?, exec.prove_fields(&fields)?, exec.prove_ix(&ix_facts)?)));
+        let (seen_as, failed, failed_fields, failed_ix) = match proven {
+            Ok((true, failed, failed_fields, failed_ix)) => (exec.done().0, failed, failed_fields, failed_ix),
+            Ok((false, ..)) => {
+                // the path ends here: the view is dropped before anything behind it is judged
+                if super::trace().is_some() {
+                    eprintln!("the state at the loop head does not fit {view:?}");
+                }
+                self.viewed_views.extend(view.map(|v| Fact::View(self.body.owner, b, v)));
+                return Ok(Arrival::Ends);
+            }
+            Err(stop) => return at.stopped(stop, true).map(Arrival::Forks),
+        };
+        for r in failed {
+            self.fail_fact(Fact::Head(self.body.owner, b, r), st);
+        }
+        for r in failed_fields {
+            if super::trace() == Some(4) {
+                eprintln!("-- {r:?} fails at the loop head {b}\n{seen_as:#?}");
+            }
+            self.fail_fact(Fact::HeadField(self.body.owner, b, r), st);
+        }
+        for r in failed_ix {
+            if super::trace() == Some(4) {
+                eprintln!("-- {r:?} fails at the loop head {b}\n{seen_as:#?}");
+            }
+            self.fail_fact(Fact::HeadIx(self.body.owner, b, r), st);
+        }
+        let viewed = view.map(|v| Fact::View(self.body.owner, b, v)).or(st.viewed);
+        self.sync(&State { viewed, ..self.unnamed_passed(*seen_as) }, "at a loop head");
+        **st = st.next_window(self.body.locals.len());
+        st.rare.pending.assume = facts;
+        st.rare.pending.assume_fields = fields;
+        st.rare.pending.assume_ix = ix_facts;
+        st.rare.pending.assume_view = view;
+        st.viewed = viewed;
+        Ok(Arrival::GoesOn)
+    }
+
+    /// The points behind `at`: those behind its statement or terminator, or `at` itself in the states of a case
+    /// split, or once what is assumed at the start of its window is recorded.
+    fn advance(&mut self, mut at: Point) -> Result<Vec<Point>, GaveUp> {
+        let (b, i, body) = (at.block, at.statement, self.body);
+        if !at.st.rare.pending.is_empty() {
+            // what is assumed at the start of the window
+            let mut exec = Exec::new(self, &at.st, None);
+            return match exec.assume() {
+                Ok(()) => Ok(vec![Point { arrives: false, st: exec.done().0, ..at }]),
+                Err(stop) => at.stopped(stop, false),
+            };
+        }
+        let bb = &body.blocks[b];
+        let Some(stmt) = bb.statements.get(i) else {
+            // (a call that ends the window starts the next one without the mark)
+            at.st.owner_stored |= self.call_stores_owner(&bb.terminator.kind);
+            let returns = matches!(bb.terminator.kind, TerminatorKind::Return);
+            return match self.terminator(b, &at.st) {
+                Ok(next) => {
+                    self.returned += usize::from(returns);
+                    Ok(next
+                    .into_iter()
+                    .map(|(t, mut s)| {
+                        s.came_from = Some(b);
+                        s.started = true;
+                        Point { block: t, statement: 0, arrives: true, st: Box::new(s) }
+                    })
+                    .collect())
+                }
+                Err(stop) => at.stopped(stop, false),
+            };
+        };
+        // (a group that only gives up the storage of emptied objects destroys no value)
+        let only_storage = matches!(&stmt.kind, StatementKind::DestroyGroup { places, partial, .. }
+            if partial.len() == places.len()
+                && partial.iter().all(|m| matches!(m.1, PartialMember::Shell | PartialMember::Storage)));
+        if runs_destructors(self.rel, body, &stmt.kind) && !only_storage && at.st.synced_at != Some((b, i)) {
+            // (nothing runs where every destroyed value is known to be `none`)
+            let places = destroyed_places(&stmt.kind).map_or(&[][..], |(places, _)| places);
+            let mut exec = Exec::new(self, &at.st, None);
+            match exec.all_none(places) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.sync(&at.st, "before a destructor runs");
+                    *at.st = at.st.next_window(body.locals.len());
+                    at.st.synced_at = Some((b, i));
+                }
+                Err(stop) => return at.stopped(stop, false),
+            }
+        }
+        let mut exec = Exec::new(self, &at.st, Some(stmt.origin.span));
+        exec.st.started = true;
+        exec.st.owner_stored |= self.stores_owner(&stmt.kind);
+        match exec.statement(&stmt.kind).map(|()| exec.done()) {
+            Ok((next, proofs)) => {
+                for (id, proof) in proofs {
+                    self.record(id, proof);
+                }
+                Ok(vec![Point { statement: i + 1, arrives: false, st: next, ..at }])
+            }
+            Err(stop) => at.stopped(stop, false),
+        }
     }
 
     /// The state in which a path goes on behind the entry of a quiet loop (with head `blocks[..]`'s blocks): what
     /// the loop's statements assign holds anything — a scalar a new named scalar — and the rest is as it was.
     fn widen(&self, mut st: State, blocks: &[usize]) -> State {
+        // (a link the loop assigns may point to anything its statements can reach)
+        let new = self.new_in_reach(&st, blocks);
         for l in super::through::assigned_in(self.body, blocks) {
             let ty = self.body.locals[l.0 as usize].ty;
             // (the loop's statements are not executed before the state leaves it: what they may store counts here)
@@ -576,11 +685,34 @@ impl Window<'_> {
                 st.rare.moved_unnamed.insert(Some(ty));
             }
             let scalar = matches!(self.rel.kind(ty), TyKind::Int(_) | TyKind::Char);
-            let v = if scalar { V::Num(st.nums.fresh()) } else { V::Unknown };
+            let v = if scalar {
+                V::Num(st.nums.fresh())
+            } else if is_plain(self.rel, ty) {
+                st.unnamed(Content::Nothing)
+            } else {
+                st.unnamed(Content::Of(new.clone()))
+            };
             self.lose_cells_at(&mut st, Loc::Slot(Slot::Local(l)), PTy::Ty(ty));
             st.locals.insert(l, v);
         }
         st
+    }
+
+    /// Pointers to the new objects that a statement of the loop of `blocks` may reach when a path enters it in `st`: from
+    /// the locals it mentions, from cells, or from an object that is not new (the loop may get to any of those).
+    fn new_in_reach(&self, st: &State, blocks: &[usize]) -> Vec<V> {
+        let mentioned = blocks.iter().flat_map(|b| {
+            let bb = &self.body.blocks[*b];
+            bb.statements.iter().flat_map(|s| statement_mentions(&s.kind)).chain(terminator_mentions(&bb.terminator))
+        });
+        let locals = mentioned.chain((0..st.rare.cells.len()).map(|k| Local((self.body.locals.len() + k) as u32)));
+        let mut open: Vec<V> = locals.filter_map(|l| st.locals.get(&l).copied()).collect();
+        open.extend(st.objs.iter().filter(|o| o.kind != Kind::New && !o.dead).flat_map(|o| o.cur.values().copied()));
+        let mut new = Vec::new();
+        for v in open {
+            new.extend(st.behind(v).into_iter().filter(|o| st.objs[*o].kind == Kind::New).map(V::Ptr));
+        }
+        new
     }
 
     /// The state as a sync point inside the body judges it: a value that was passed to the window and is not named
@@ -739,7 +871,7 @@ impl Window<'_> {
                     let mut exec = Exec::new(self, st, span);
                     let other_holder = exec.swap(&one, &other)?;
                     exec.st.owner_stored |= owners && other_holder;
-                    exec.store(destination, V::Unknown)?;
+                    exec.store_result(destination)?;
                     return Ok(vec![(target.0 as usize, *exec.done().0)]);
                 }
                 let quiet = is_transparent(callee)
@@ -881,7 +1013,7 @@ impl Window<'_> {
                             exec.st.rare.pending.assume_transit.push(result);
                         }
                     }
-                    _ => exec.store(destination, V::Unknown)?,
+                    _ => exec.store_result(destination)?,
                 }
                 // a result that the state cannot name may be an object that no object holds, with any link
                 if !quiet {
@@ -1144,19 +1276,6 @@ impl<'w, 'r> Exec<'w, 'r> {
                 }
                 Ok(())
             }
-            // a value is moved out of an object: links into the object would dangle
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckUnlinked { .. }) && op.test.is_none() && self.w.judges_checks() => {
-                let RtOpKind::CheckUnlinked { place } = &op.kind else { unreachable!() };
-                let at = self.resolve(place)?;
-                self.sharpen();
-                let proof = self.unlinked(&[at], Some(&[PartialMember::Storage]));
-                self.retry_with_wanted(&proof)?;
-                if proof.is_err() && super::trace() == Some(3) {
-                    eprintln!("-- no proof for {} at {at:?}: {proof:?}\n{:#?}", op.id, self.st);
-                }
-                self.proofs.push((op.id, proof));
-                Ok(())
-            }
             // an owner is moved into an object: it must not come to own itself
             StatementKind::Rt(op) if op.test.is_none() && self.w.asks_ownership(op.id) => {
                 if let RtOpKind::CheckNotAncestor { owner, destination } = &op.kind {
@@ -1165,6 +1284,8 @@ impl<'w, 'r> Exec<'w, 'r> {
                 }
                 Ok(())
             }
+            // the test of a memory predicate stores whether its check would succeed
+            StatementKind::Rt(RtOp { test: Some(result), .. }) => self.store_result(result),
             StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
@@ -1193,7 +1314,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             Operand::Const(Const::Bool(b)) => return Ok(V::Bool(*b)),
             // (an integer is a named scalar)
             Operand::Const(Const::Int { value, .. }) => return Ok(V::Num(self.st.nums.constant(*value))),
-            Operand::Const(_) => return Ok(V::Unknown),
+            Operand::Const(_) => return Ok(self.st.unnamed(Content::Nothing)),
             Operand::Copy(p) => (p, false),
             Operand::Move(p) => (p, true),
         };
@@ -1205,7 +1326,8 @@ impl<'w, 'r> Exec<'w, 'r> {
             && let Some(V::SomeNum(n)) = self.st.get(s)
         {
             if moved {
-                self.st.set(s, V::Unknown);
+                let emptied = self.st.unnamed(Content::Nothing);
+                self.st.set(s, emptied);
             }
             return Ok(V::Num(n));
         }
@@ -1218,15 +1340,15 @@ impl<'w, 'r> Exec<'w, 'r> {
             // (an owner moved out of an owning index, to be destroyed and replaced at once)
             (Loc::Ix(x, Part::Elem(b, pos)), _) if self.owning_ix(x) => V::Ptr(self.ix_take_in_place(x, b, pos)?),
             (Loc::Ix(x, Part::Bucket(b)), _) if moved => {
+                let v = self.st.unnamed(Content::of(V::Bucket(x, b)));
                 self.ix_empty(x, b);
-                V::Unknown
+                v
             }
             (Loc::Ix(x, _), _) => {
                 if moved {
                     self.st.ixs[x].tainted = true;
-                    self.st.untrack_ix(x);
                 }
-                V::Unknown
+                self.unnamed(ty, Content::of(V::Ix(x)))
             }
             (Loc::Obj(o), _) if moved => {
                 self.vacate(o)?;
@@ -1234,21 +1356,23 @@ impl<'w, 'r> Exec<'w, 'r> {
             }
             (Loc::Bag(k, pos), _) => {
                 let e = if moved { self.bag_take(k, pos)? } else { self.bag_read(k, pos)? };
-                e.map_or(V::Unknown, V::Ptr)
+                match e {
+                    Some(e) => V::Ptr(e),
+                    None => self.st.unnamed(Content::of(V::Bag(k))),
+                }
             }
             (Loc::Elem(k, pos), _) => match self.elem(k, pos, moved, false)? {
                 Some(e) => V::Ptr(e),
-                None => V::Unknown,
+                None => self.st.unnamed(Content::of(V::Buf(k))),
             },
             // an owner that is moved out of an element of an array the state does not know
-            (Loc::Unmodeled, _) if moved && self.blind_element(ty).is_some() => {
+            (Loc::Unmodeled(_), _) if moved && self.blind_element(ty).is_some() => {
                 let e = self.found(self.blind_element(ty).expect("checked by the guard"))?;
                 V::Ptr(e)
             }
             (Loc::Slot(_), PTy::Ty(t)) if matches!(rel.kind(t), TyKind::Struct { .. }) => {
-                // a copy of a struct value is another object, about which nothing is known ([`super::scan`])
                 if !moved {
-                    V::Unknown
+                    self.copied(place, loc, t)?
                 } else {
                     let o = self.object_at(loc, t)?;
                     // (storage that nothing can refer to needs no symbol once its value is gone)
@@ -1260,20 +1384,27 @@ impl<'w, 'r> Exec<'w, 'r> {
             }
             (Loc::Slot(s), PTy::Ty(t)) => match (pointee(rel, t), self.st.get(s)) {
                 (Some(_), Some(v @ (V::Ptr(_) | V::None))) => v,
-                (Some(_), Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_))) => V::Unknown,
-                (Some(_), _) if self.st.rare.lost.contains(&s) => V::Unknown,
+                (Some(_), Some(v @ (V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)))) => self.st.unnamed(Content::of(v)),
+                (Some(_), Some(v)) if self.st.rare.lost.contains(&s) => v,
                 (Some(target), _) => return self.split_pointer(s, target, is_optional(rel, t)),
                 // an array of owners moves with what the state knows of its elements; it is not copied
-                (None, _) if moved && self.tracked_array(ty).is_some() => self.buf_at(s, ty).map_or(V::Unknown, V::Buf),
+                (None, _) if moved && self.tracked_array(ty).is_some() => match self.buf_at(s, ty) {
+                    Some(k) => V::Buf(k),
+                    None => self.st.unnamed(Content::Slot(s)),
+                },
                 // a link to a bucket the window has not seen yet
-                (None, None | Some(V::Unknown)) if !self.st.rare.lost.contains(&s) && self.bucket_link(t).is_some() => {
+                (None, None | Some(V::Unknown(_))) if !self.st.rare.lost.contains(&s) && self.bucket_link(t).is_some() => {
                     return self.split_bucket(s, self.bucket_link(t).expect("checked by the guard"));
                 }
-                (None, Some(V::Buf(_))) => V::Unknown,
-                (None, None | Some(V::Unknown)) if self.names_scalar(s, t) => self.name_scalar(s),
-                (None, v) => v.unwrap_or(V::Unknown),
+                (None, Some(v @ V::Buf(_))) => self.st.unnamed(Content::of(v)),
+                (None, None | Some(V::Unknown(_))) if self.names_scalar(s, t) => self.name_scalar(s),
+                (None, Some(v)) => v,
+                (None, None) => self.st.unnamed(Content::Slot(s)),
             },
-            _ => V::Unknown,
+            (Loc::Obj(_), PTy::Ty(t)) if matches!(rel.kind(t), TyKind::Struct { .. }) => self.copied(place, loc, t)?,
+            (Loc::Obj(o), _) => self.unnamed(ty, Content::of(V::Agg(o))),
+            (Loc::Slot(s), _) => self.unnamed(ty, Content::Slot(s)),
+            (Loc::Unmodeled(_), _) => self.st.unnamed(Content::Unfollowed),
         };
         if moved
             && owned
@@ -1284,7 +1415,7 @@ impl<'w, 'r> Exec<'w, 'r> {
         if moved {
             self.lose_arrays_at(loc, ty);
         }
-        if moved && matches!(loc, Loc::Unmodeled) {
+        if moved && matches!(loc, Loc::Unmodeled(_)) {
             self.unfollowed(place)?;
         }
         // an owner that leaves storage which may be a holder, and is not followed: an object nobody names is in a
@@ -1309,7 +1440,11 @@ impl<'w, 'r> Exec<'w, 'r> {
                     self.st.holding.remove(&l);
                 }
             }
-            self.st.set(s, emptied.map_or(V::Unknown, V::Agg));
+            let left = match emptied {
+                Some(shell) => V::Agg(shell),
+                None => self.st.unnamed(Content::Nothing),
+            };
+            self.st.set(s, left);
             self.st.leave(s, v);
         }
         Ok(v)
@@ -1324,34 +1459,31 @@ impl<'w, 'r> Exec<'w, 'r> {
             Rvalue::Some(o) => match self.operand(o)? {
                 v @ (V::Ptr(_) | V::At(_)) if !self.nested_optional(dest) => v,
                 V::Num(n) => V::SomeNum(n),
-                v => {
-                    self.st.escape(v);
-                    V::Some
-                }
+                v => self.st.unnamed_some(self.built_of(vec![v])),
             },
             Rvalue::New(o) => match self.operand(o)? {
                 V::Agg(obj) => V::Ptr(obj),
-                v => {
-                    self.st.escape(v);
-                    V::Some
-                }
+                v => self.st.unnamed_some(Content::of(v)),
             },
             // a link to the target of an optional pointer is `none` if the pointer is
             Rvalue::Link { place, .. } if self.optional_pointer(place).is_some() => {
                 let target = self.optional_pointer(place).expect("checked by the guard");
                 let pointer = Place { projection: place.projection[..place.projection.len() - 1].to_vec(), ..place.clone() };
                 match (self.resolve(&pointer)?.0, target) {
-                    (Loc::Slot(s), _) if self.st.rare.lost.contains(&s) => V::Unknown,
+                    (Loc::Slot(s), _) if self.st.rare.lost.contains(&s) => self.st.unnamed(Content::Slot(s)),
                     (Loc::Slot(s), Some(target)) => match self.st.get(s) {
                         Some(v @ (V::Ptr(_) | V::None)) => v,
-                        Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => V::Unknown,
+                        Some(v @ (V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_))) => self.st.unnamed(Content::of(v)),
                         _ => return self.split_pointer(s, target, true),
                     },
                     (Loc::Slot(s), None) => match self.st.get(s) {
                         Some(v @ (V::At(_) | V::None)) => v,
-                        _ => V::Unknown,
+                        _ => self.st.unnamed(Content::Slot(s)),
                     },
-                    _ => V::Unknown,
+                    (loc, _) => {
+                        let content = self.content_at(loc);
+                        self.st.unnamed(content)
+                    }
                 }
             }
             Rvalue::NewBuffer => {
@@ -1363,7 +1495,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     Some(ty) => {
                         V::Buf(self.st.add_buf(Buf::new(ty, None, true)))
                     }
-                    None => V::Unknown,
+                    None => self.st.unnamed(Content::Nothing),
                 }
             }
             // a slice of a bucket of an index, and its length
@@ -1373,7 +1505,10 @@ impl<'w, 'r> Exec<'w, 'r> {
                 }
                 match self.resolve(place)?.0 {
                     Loc::Ix(x, Part::Bucket(b)) => V::Bucket(x, b),
-                    _ => V::Unknown,
+                    loc => {
+                        let content = self.content_at(loc);
+                        self.st.unnamed(content)
+                    }
                 }
             }
             Rvalue::Len(place)
@@ -1385,16 +1520,16 @@ impl<'w, 'r> Exec<'w, 'r> {
                     Loc::Ix(x, part @ (Part::Whole | Part::Bucket(_))) => V::Num(self.ix_len(x, part)),
                     Loc::Slot(s) => match self.st.get(s) {
                         Some(V::Bucket(x, b)) => V::Num(self.ix_len(x, Part::Bucket(b))),
-                        _ => V::Unknown,
+                        _ => self.number(),
                     },
-                    _ => V::Unknown,
+                    _ => self.number(),
                 }
             }
             // the length of a bag
             Rvalue::Len(place) if rel.place_ty(&self.w.body.locals, place).is_some_and(|t| self.w.inv.indexes.bags.of_type(t).is_some()) => {
                 match self.bag_in(place)? {
                     Some(k) => V::Num(self.bag_len(k)),
-                    None => V::Unknown,
+                    None => self.number(),
                 }
             }
             // the length of an array of owners
@@ -1404,17 +1539,17 @@ impl<'w, 'r> Exec<'w, 'r> {
                         Some(V::Buf(k)) => V::Num(self.buf_len(k)),
                         _ => match self.buf_at(s, PTy::Ty(rel.place_ty(&self.w.body.locals, place).expect("checked by the guard"))) {
                             Some(k) => V::Num(self.buf_len(k)),
-                            None => V::Unknown,
+                            None => self.number(),
                         },
                     },
-                    _ => V::Unknown,
+                    _ => self.number(),
                 }
             }
             Rvalue::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), a, b) => self.order_cmp(*op, a, b)?,
             Rvalue::Binary(BinOp::Add, a, Operand::Const(Const::Int { value: 1, .. }))
             | Rvalue::UncheckedBinary(BinOp::Add, a, Operand::Const(Const::Int { value: 1, .. })) => match self.operand(a)? {
                 V::Num(n) => V::Num(self.st.nums.term(super::state::Op::Succ, vec![n])),
-                _ => V::Unknown,
+                _ => self.number(),
             },
             // a slice of an array of owners is a link to its elements
             Rvalue::SliceOf { place, .. } if self.slice_of_owners(dest) => {
@@ -1425,9 +1560,12 @@ impl<'w, 'r> Exec<'w, 'r> {
                     Loc::Elem(k, _) => V::Elem(k),
                     Loc::Slot(s) => match self.st.get(s) {
                         Some(V::Buf(k) | V::Elem(k)) => V::Elem(k),
-                        _ => V::Unknown,
+                        _ => self.st.unnamed(Content::Slot(s)),
                     },
-                    _ => V::Unknown,
+                    loc => {
+                        let content = self.content_at(loc);
+                        self.st.unnamed(content)
+                    }
                 }
             }
             Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } => {
@@ -1436,7 +1574,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     (Loc::Obj(o), _) => V::Ptr(o),
                     (Loc::Ix(x, Part::Bucket(None)), _) => V::At(self.bucket_storage(x)),
                     (Loc::Ix(x, Part::Bucket(b)), _) => V::Bucket(x, b),
-                    (Loc::Ix(..), _) => V::Some,
+                    (Loc::Ix(x, _), _) => self.st.unnamed_some(Content::of(V::Ix(x))),
                     (Loc::Elem(k, _), None) => V::Elem(k),
                     (Loc::Slot(_), Some(t)) => V::Ptr(self.object_at(loc, t)?),
                     (Loc::Slot(s), None) => {
@@ -1447,7 +1585,10 @@ impl<'w, 'r> Exec<'w, 'r> {
                         }
                         V::At(s)
                     }
-                    _ => V::Some,
+                    (loc, _) => {
+                        let content = self.content_at(loc);
+                        self.st.unnamed_some(content)
+                    }
                 };
                 if matches!(rv, Rvalue::RawAddr { .. }) {
                     self.st.escape(v);
@@ -1468,12 +1609,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                         }
                         V::Agg(o)
                     }
-                    None => {
-                        for v in values {
-                            self.st.escape(v);
-                        }
-                        V::Unknown
-                    }
+                    None => self.st.unnamed(self.built_of(values)),
                 }
             }
             Rvalue::IsSome(place) => {
@@ -1482,28 +1618,117 @@ impl<'w, 'r> Exec<'w, 'r> {
                     (Loc::Slot(s), PTy::Ty(t)) => match self.st.get(s) {
                         Some(V::None) => V::Bool(false),
                         Some(v) if v.is_some() => V::Bool(true),
-                        _ if self.st.rare.lost.contains(&s) => V::Unknown,
+                        _ if self.st.rare.lost.contains(&s) => self.number(),
                         _ => match pointee(rel, t) {
                             Some(target) => return self.split_pointer(s, target, true),
                             None => return self.split_some(s),
                         },
                     },
-                    _ => V::Unknown,
+                    _ => self.number(),
                 }
             }
             Rvalue::Binary(op @ (BinOp::Eq | BinOp::Ne), a, b) => self.compare(*op == BinOp::Eq, a, b)?,
             Rvalue::Unary(UnOp::Not, o) => match self.operand(o)? {
                 V::Bool(b) => V::Bool(!b),
-                _ => V::Unknown,
+                _ => self.number(),
             },
             _ => {
-                for o in rv.operands() {
-                    let v = self.operand(o)?;
-                    self.st.escape(v);
-                }
-                V::Unknown
+                let values = rv.operands().into_iter().map(|o| self.operand(o)).collect::<Res<Vec<V>>>()?;
+                self.st.unnamed(self.built_of(values))
             }
         })
+    }
+
+    /// What a value without a name holds that is built of `values`.
+    fn built_of(&self, values: Vec<V>) -> Content {
+        Content::Of(values.into_iter().filter(|v| !self.leaves_nothing(*v)).collect())
+    }
+
+    /// Whether a struct value that goes to storage without a name can do so like a copy of it ([`Exec::copied`]): it
+    /// holds nothing that points anywhere, and nothing refers to the storage it leaves.
+    fn leaves_nothing(&self, v: V) -> bool {
+        matches!(v, V::Agg(o) if !self.w.rel.holds_indirection(self.st.objs[o].ty) && !self.st.referable(o))
+    }
+
+    /// A value of type `ty` without a name, with `content` in it (a number, whatever it is read from, holds nothing).
+    fn unnamed(&mut self, ty: PTy, content: Content) -> V {
+        let plain = matches!(ty, PTy::Ty(t) if is_plain(self.w.rel, t));
+        self.st.unnamed(if plain { Content::Nothing } else { content })
+    }
+
+    /// A number or a boolean of which nothing is known.
+    fn number(&mut self) -> V {
+        self.st.unnamed(Content::Nothing)
+    }
+
+    /// What is in the storage at `loc`, for a value that is read from it without a name.
+    fn content_at(&self, loc: Loc) -> Content {
+        match loc {
+            Loc::Slot(s) => Content::Slot(s),
+            Loc::Obj(o) => Content::of(V::Agg(o)),
+            Loc::Elem(k, _) => Content::of(V::Buf(k)),
+            Loc::Ix(x, _) => Content::of(V::Ix(x)),
+            Loc::Bag(k, _) => Content::of(V::Bag(k)),
+            Loc::Unmodeled(_) => Content::Unfollowed,
+        }
+    }
+
+    /// Storage the state does not model, reached through `loc`: a part of it that has no place of its own. What is known
+    /// of `loc` can be found there under another name.
+    fn unmodeled(&mut self, loc: Loc) -> Loc {
+        let values = match loc {
+            Loc::Slot(s) => self.st.get(s).into_iter().collect(),
+            Loc::Obj(o) => vec![V::Agg(o)],
+            Loc::Elem(k, _) => vec![V::Buf(k)],
+            Loc::Ix(x, _) => vec![V::Ix(x)],
+            Loc::Bag(k, _) => vec![V::Bag(k)],
+            Loc::Unmodeled(_) => return loc,
+        };
+        Loc::Unmodeled(self.st.hidden(values))
+    }
+
+    /// Stores the result of an operation whose value the state does not know: of a call that has ended the window (so
+    /// that no new object is in it), or of an operation that returns nothing or a number.
+    fn store_result(&mut self, destination: &Place) -> Res<()> {
+        let plain = self.w.rel.place_ty(&self.w.body.locals, destination).is_some_and(|t| is_plain(self.w.rel, t));
+        if !plain && self.st.objs.iter().any(|o| o.kind == Kind::New) {
+            return Err(Stop::GiveUp("the result of an operation that may hold a new object"));
+        }
+        let v = self.st.unnamed(Content::Unfollowed);
+        self.store(destination, v)
+    }
+
+    /// A copy of the struct value of type `strukt` at `place`, which lies at `loc`: another object, with the same values
+    /// in its fields. (No invariant is about a struct that is copied, [`super::scan`], but what the copy links to matters.)
+    fn copied(&mut self, place: &Place, loc: Loc, strukt: TyId) -> Res<V> {
+        let slot = match loc {
+            Loc::Slot(s) => self.st.get(s),
+            _ => None,
+        };
+        let from_start = matches!(loc, Loc::Slot(_)) && slot.is_none();
+        if let Some(v) = slot.filter(|v| v.is_open()) {
+            return Ok(v);
+        }
+        if from_start || !self.w.rel.holds_indirection(strukt) {
+            return Ok(self.st.unnamed(Content::Unfollowed));
+        }
+        let field = |i: u32| Operand::Copy(place.clone().project(Projection::Field(i)));
+        let values = (0..field_count(self.w.rel, strukt)).map(|i| self.read(&field(i))).collect::<Res<Vec<V>>>()?;
+        self.note_write(strukt, u32::MAX);
+        let o = self.st.add(strukt, Kind::New);
+        self.st.obj_mut(o).cur = (0..).zip(values).collect();
+        Ok(V::Agg(o))
+    }
+
+    /// The value of field `i` in the struct value `v` that is stored in the storage `into`.
+    fn part_of(&mut self, v: V, into: Sym, i: u32) -> V {
+        match v {
+            V::Agg(n) if n != into => match self.st.val(n, i) {
+                Some(field) => field,
+                None => self.st.unnamed(Content::Slot(Slot::Field(n, i))),
+            },
+            _ => v.part().unwrap_or_else(|| self.st.unnamed(Content::of(v))),
+        }
     }
 
     /// The bucket type (a flat array of index links) the type links to, if it is a link to a bucket.
@@ -1515,7 +1740,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     /// followed as one, the arrays it may lie in are lost ([`Window::lose_arrays`]).
     fn lose_arrays_at(&mut self, loc: Loc, ty: PTy) {
         let unfollowed = match loc {
-            Loc::Unmodeled => true,
+            Loc::Unmodeled(_) => true,
             Loc::Slot(Slot::Local(l)) => self.is_cell(l),
             _ => false,
         };
@@ -1544,9 +1769,9 @@ impl<'w, 'r> Exec<'w, 'r> {
                         self.st.occupy(q);
                     }
                     Slot::Local(l) if self.is_cell(l) => {
-                        // The cell may be storage the program also names in a way the state does not follow: a global,
-                        // an element, a payload. What is stored in it can be read there ([`Exec::found`]).
-                        self.st.escape(v);
+                        if !self.w.is_scalar(self.local_ty(l)) {
+                            self.st.put_in_cell(v);
+                        }
                         // (the cell may be an element of an array in a field)
                         if let Some(t) = self.blind_element(PTy::Ty(self.local_ty(l))) {
                             self.st.rare.blind.push((t, v));
@@ -1591,7 +1816,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             Loc::Ix(x, Part::Elem(b, pos)) if self.owning_ix(x) => self.ix_put_in_place(x, b, pos, v)?,
             Loc::Ix(x, _) => self.st.store_unnamed(Contents::Index(x), v),
             Loc::Obj(o) => self.fill(o, v)?,
-            Loc::Unmodeled => {
+            Loc::Unmodeled(_) => {
                 self.unfollowed(dest)?;
                 self.overwrites_unnamed(ty, false)?;
                 let ty = self.rel().place_ty(&self.w.body.locals, dest).map(PTy::Ty);
@@ -1619,10 +1844,7 @@ impl<'w, 'r> Exec<'w, 'r> {
         (obj.vacant, obj.dead) = (false, false);
         let unseen = self.st.objs[o].kind != Kind::New || self.st.objs[o].escaped;
         for i in 0..field_count(self.rel(), ty) {
-            let field = match v {
-                V::Agg(n) if n != o => self.st.val(n, i).unwrap_or(V::Unknown),
-                _ => V::Unknown,
-            };
+            let field = self.part_of(v, o, i);
             match (self.st.val(o, i), field) {
                 (Some(V::Agg(part)), _) if field != V::Agg(part) && self.st.referable(part) => {
                     self.fill(part, field)?;
@@ -1639,10 +1861,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     self.st.ixs[x].holder = o;
                     field
                 }
-                V::Ix(x) => {
-                    self.st.untrack_ix(x);
-                    V::Unknown
-                }
+                V::Ix(_) => self.st.unnamed(Content::of(field)),
                 other => other,
             };
             self.st.obj_mut(o).cur.insert(i, field);

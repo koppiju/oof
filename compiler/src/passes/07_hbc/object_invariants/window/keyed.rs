@@ -126,6 +126,9 @@ impl Window<'_> {
         if st.rare.blind.iter().any(|(ty, _)| *ty == t || *ty == u) || st.rare.unseen_free.contains(&u) {
             return Some("an owner is stored into, or taken out of, an array the state does not know");
         }
+        if self.has_unfollowed_index(st, index) {
+            return Some("the index is written in a way that is not followed");
+        }
         let s = array.strukt;
         let in_into = |h: Sym, y: Sym| self.in_array(st, h, into.field, y);
         for ix in st.ixs.iter().filter(|ix| ix.field == k && !st.objs[ix.holder].dead) {
@@ -188,6 +191,9 @@ impl Window<'_> {
     fn broken_mirror(&self, st: &State, fwd: FieldRef, back: FieldRef) -> Option<&'static str> {
         let indexes = &self.inv.indexes;
         let (Some(kf), Some(kg)) = (indexes.of_field(fwd), indexes.of_field(back)) else { return Some("the fields are not followed") };
+        if self.has_unfollowed_index(st, fwd) || self.has_unfollowed_index(st, back) {
+            return Some("an index is written in a way that is not followed");
+        }
         for ix in st.ixs.iter().filter(|ix| (ix.field == kf || ix.field == kg) && !st.objs[ix.holder].dead) {
             if !self.intact(st, ix) {
                 return Some("an index is written in a way that is not followed");

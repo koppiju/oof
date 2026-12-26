@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Body, Callee, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue,
+    BasicBlock, BlockId, Body, Callee, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, Rvalue,
     Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -314,7 +314,8 @@ fn quiet_loops(rel: &TypeRel, body: &Body, entries: &[usize], heads: &[bool]) ->
                 }
         }
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
-        StatementKind::Rt(op) => !matches!(op.kind, RtOpKind::CheckUnlinked { .. }),
+        // (a test stores its result)
+        StatementKind::Rt(op) => op.test.is_none(),
         // (a destructor is a call: it may change anything it reaches, through a global too)
         StatementKind::Drop(p) => no_heap(p) && !runs_destructors(rel, body, &st.kind),
         StatementKind::DestroyGroup { places, partial, check: None } => {
@@ -500,7 +501,7 @@ impl Map {
                 // (judged in the copy if the callee has no window of its own, [`Through::copied_from`])
                 check: *check,
             },
-            StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckUnlinked { .. }) => StatementKind::Rt(op.clone()),
+            // (the result of a test goes to a variable of the callee that has no value yet: it has none in the copy)
             StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)

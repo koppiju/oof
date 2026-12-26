@@ -1,0 +1,21 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// A link to the field `b.n` is stored in an array. The object found behind that link may be the one that `b` holds.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct Z(*mut N n)
+u0 f() {
+    z := new N(9, some(new M(90, none)))
+    zl := &mut *z
+    mut b := Z(z)
+    a := [&mut b.n]
+    l := a[0]
+    w := &*l.kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f()
+    0
+}

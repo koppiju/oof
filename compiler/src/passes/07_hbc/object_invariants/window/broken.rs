@@ -1,6 +1,7 @@
 //! The end of a window: whether the named objects of a state satisfy a candidate again, with the frame arguments
 //! for the objects the path has not named.
 
+use super::answer::Link;
 use super::*;
 
 impl Window<'_> {
@@ -8,7 +9,7 @@ impl Window<'_> {
     pub(super) fn broken(&self, st: &State, c: &Candidate) -> Option<&'static str> {
         let live = |ty: TyId| (0..st.objs.len()).filter(move |&o| st.objs[o].ty == ty && !st.objs[o].dead);
         // whether the field was written in this window (a new object is written as a whole)
-        let written = |o: Sym, f: u32| st.objs[o].kind == Kind::New || st.objs[o].cur.contains_key(&f);
+        let written = |o: Sym, f: u32| Self::is_written(st, o, f);
         let some_at_start = |o: Sym, f: u32| st.objs[o].init.get(&f).is_some_and(|v| v.is_some());
         match *c {
             Candidate::NoneTogether { strukt, when, then } => {
@@ -20,14 +21,15 @@ impl Window<'_> {
             Candidate::End { holder, target } => {
                 let g = target.field;
                 for x in live(holder.strukt) {
-                    let ok = match (written(x, holder.field), st.val(x, holder.field)) {
-                        (true, Some(V::None)) => true,
-                        (true, Some(V::Ptr(p))) => st.val(p, g) == Some(V::None),
-                        (true, _) => false,
-                        (false, Some(V::Ptr(p))) => st.objs[p].cur.get(&g).is_none_or(|v| *v == V::None),
-                        (false, _) => true,
+                    let link = Self::link(st, x, holder.field);
+                    let fits = |p: Sym| match Self::link(st, p, g) {
+                        Link::None => true,
+                        // (the target of the start, whose field was `none` then)
+                        Link::Unread => !written(x, holder.field),
+                        Link::To(_) | Link::Unnamed => false,
                     };
-                    if !ok {
+                    // (an unread link points where it did: the objects whose field is filled are judged below)
+                    if !link.is_none_or(fits).unless(link == Link::Unread).holds() {
                         return Some("the field of the target may not be none");
                     }
                 }
@@ -36,16 +38,13 @@ impl Window<'_> {
                 // holder is named says nothing about where a link of it points that the path has not read)
                 let unique = self.inv.contains(&Candidate::Unique(holder));
                 let filled = |p: Sym| st.objs[p].cur.get(&g).is_some_and(|v| *v != V::None);
+                // with `Owned`, the holder of a link to `p` owned `p` at the start: the loop above has judged it if it is
+                // named and its link is known
                 let owner = |ty: TyId, i: u32| self.owner(ty, i);
-                let known_link = |x: Sym| matches!(st.val(x, holder.field), Some(V::None | V::Ptr(_)));
-                // with `Owned`, the holder of a link to `p` owned `p` at the start: nobody, if a variable held it;
-                // else the object of the holder's type above it. One that is named is the only one, for `Owned` is never
-                // proposed for a struct that can own objects of its own type (`owns_by_fields`)
                 let owned = self.inv.contains(&Candidate::Owned(holder));
-                let holder_judged = |p: Sym| {
-                    let above = st.above_at_start(&owner, p);
-                    let mut holders = above.into_iter().filter(|x| st.objs[*x].ty == holder.strukt).peekable();
-                    st.objs[p].rooted || (holders.peek().is_some() && holders.all(|x| st.objs[x].dead || known_link(x)))
+                let known_link = |x: Sym| Self::link(st, x, holder.field).is_known();
+                let holders_known = |p: Sym| {
+                    self.holders_at_start(st, p, holder.strukt).is_some_and(|(xs, _)| xs.into_iter().all(known_link))
                 };
                 // a holder field that owns: the one object that held `p` in it owned `p`; nothing did if a variable
                 // held `p`, and the owner the state knows is named
@@ -61,7 +60,7 @@ impl Window<'_> {
                     st.objs[p].kind == Kind::New
                         || some_at_start(p, g)
                         || (unique && st.holds_at_start(holder, p))
-                        || (owned && holder_judged(p))
+                        || (owned && holders_known(p))
                         || (owning && (st.objs[p].rooted || st.parent(&owner, p, When::Start).is_some()))
                         || index_named(p)
                 };
@@ -76,21 +75,18 @@ impl Window<'_> {
             Candidate::Unique(f) if self.inv.set.iter().any(|c| matches!(c, Candidate::Mirror { back, .. } if *back == f)) => None,
             Candidate::Unique(f) => {
                 for x in live(f.strukt).filter(|x| written(*x, f.field)) {
-                    let ok = match st.val(x, f.field) {
-                        Some(V::None) => true,
-                        Some(V::Ptr(p)) => {
-                            let shared = live(f.strukt).any(|y| y != x && st.val(y, f.field) == Some(V::Ptr(p)));
-                            let ends = self.inv.end_fields(f);
-                            let free = st.objs[p].kind == Kind::New
-                                || st.holds_at_start(f, p)
-                                || ends.iter().any(|g| some_at_start(p, *g))
-                                || (self.inv.contains(&Candidate::Owned(f)) && st.objs[p].rooted)
-                                || self.linked_in_own(st, f, x, p);
-                            !shared && free
-                        }
-                        _ => false,
+                    let alone = |p: Sym| {
+                        let shared = live(f.strukt).any(|y| y != x && Self::link(st, y, f.field) == Link::To(p));
+                        let ends = self.inv.end_fields(f);
+                        // (no object whose link the path has not read points to `p`)
+                        let free = st.objs[p].kind == Kind::New
+                            || st.holds_at_start(f, p)
+                            || ends.iter().any(|g| some_at_start(p, *g))
+                            || (self.inv.contains(&Candidate::Owned(f)) && st.objs[p].rooted)
+                            || self.linked_in_own(st, f, x, p);
+                        !shared && free
                     };
-                    if !ok {
+                    if !Self::link(st, x, f.field).is_none_or(alone).holds() {
                         return Some("the stored pointer may be held by another object");
                     }
                 }
@@ -99,14 +95,15 @@ impl Window<'_> {
             Candidate::Mirror { back, forward } => {
                 let (b, n) = (back.field, forward.field);
                 for m in live(back.strukt) {
-                    let ok = match (written(m, b), st.val(m, b)) {
-                        (true, Some(V::None)) => true,
-                        (true, Some(V::Ptr(p))) => st.val(p, n) == Some(V::Ptr(m)),
-                        (true, _) => false,
-                        (false, Some(V::Ptr(p))) => st.objs[p].cur.get(&n).is_none_or(|v| *v == V::Ptr(m)),
-                        (false, _) => true,
+                    let link = Self::link(st, m, b);
+                    let fits = |p: Sym| match Self::link(st, p, n) {
+                        Link::To(x) => x == m,
+                        // (the target of the start, which pointed back then)
+                        Link::Unread => !written(m, b),
+                        Link::None | Link::Unnamed => false,
                     };
-                    if !ok {
+                    // (an unread link points where it did: the objects whose forward field was written are judged below)
+                    if !link.is_none_or(fits).unless(link == Link::Unread).holds() {
                         return Some("the forward field of the target may not point back");
                     }
                 }
@@ -127,20 +124,16 @@ impl Window<'_> {
                     Some(Some(q).filter(|q| st.started_with(*q, back, p)))
                 };
                 for p in live(forward.strukt).filter(|p| st.objs[*p].cur.contains_key(&n)) {
-                    let pointed_to = start_owner(p).or(match st.objs[p].init.get(&n) {
-                        Some(V::Ptr(m0)) => Some(Some(*m0)),
-                        Some(V::None) => Some(None),
-                        _ => None,
+                    let pointed_to = start_owner(p).or(match Self::link_at_start(st, p, n) {
+                        Link::To(m0) => Some(Some(m0)),
+                        Link::None => Some(None),
+                        Link::Unread | Link::Unnamed => None,
                     });
                     let ok = match (st.objs[p].kind, pointed_to) {
                         (Kind::New, _) | (_, Some(None)) => true,
                         (_, Some(Some(m0))) => {
-                            st.objs[m0].dead
-                                || match st.val(m0, b) {
-                                    Some(V::None) => true,
-                                    Some(V::Ptr(q)) => q != p || st.val(p, n) == Some(V::Ptr(m0)),
-                                    _ => false,
-                                }
+                            let elsewhere = |q: Sym| q != p || Self::link(st, p, n) == Link::To(m0);
+                            st.objs[m0].dead || Self::link(st, m0, b).is_none_or(elsewhere).holds()
                         }
                         _ => false,
                     };
@@ -161,16 +154,12 @@ impl Window<'_> {
                         })
                 };
                 for m in live(back.strukt) {
-                    let ok = match (written(m, b), st.val(m, b)) {
-                        (true, Some(V::None)) => true,
-                        (true, Some(V::Ptr(p))) => points_back(p, m),
-                        (true, _) => false,
-                        // (the field that pointed back at the start is not among the written ones if each of those
-                        // is known to have held something else)
-                        (false, Some(V::Ptr(p))) => !forward_written(p) || points_back(p, m) || elsewhere_at_start(p, m),
-                        (false, _) => true,
-                    };
-                    if !ok {
+                    let link = Self::link(st, m, b);
+                    // (the field that pointed back at the start is not among the written ones if each of those is
+                    // known to have held something else)
+                    let as_at_start = |p: Sym| !written(m, b) && (!forward_written(p) || elsewhere_at_start(p, m));
+                    // (an unread link points where it did: the objects with a written forward field are judged below)
+                    if !link.is_none_or(|p| points_back(p, m) || as_at_start(p)).unless(link == Link::Unread).holds() {
                         return Some("no forward field of the target may point back");
                     }
                 }
@@ -179,19 +168,10 @@ impl Window<'_> {
                 // not to (or be held by a forward field still)
                 for p in live(forward).filter(|p| st.objs[*p].kind != Kind::New) {
                     for n in super::super::field_set(fields).filter(|n| st.objs[p].cur.contains_key(n)) {
-                        let ok = match st.objs[p].init.get(&n) {
-                            Some(V::None) => true,
-                            Some(V::Ptr(m0)) => {
-                                st.objs[*m0].dead
-                                    || match st.val(*m0, b) {
-                                        Some(V::None) => true,
-                                        Some(V::Ptr(q)) => q != p || points_back(p, *m0),
-                                        _ => false,
-                                    }
-                            }
-                            _ => false,
+                        let no_longer = |m0: Sym| {
+                            st.objs[m0].dead || Self::link(st, m0, b).is_none_or(|q| q != p || points_back(p, m0)).holds()
                         };
-                        if !ok {
+                        if !Self::link_at_start(st, p, n).is_none_or(no_longer).holds() {
                             return Some("a forward field is written while a back field may still point to its object");
                         }
                     }
@@ -262,22 +242,17 @@ impl Window<'_> {
             }
             Candidate::Beside { link, holder: index, slots: Slots::Index, .. } => self.broken_sibling(st, link, index),
             Candidate::OwnedIn { link, index } => {
-                let ok = |x: Sym| match (written(x, link.field), st.val(x, link.field)) {
-                    (_, Some(V::None)) => true,
-                    (_, Some(V::Ptr(p))) => self.in_own_index(st, x, index, p),
-                    // (an unread link of the start still points into the index if nothing left it)
-                    (false, _) => self.kept_target(st, x, link, index),
-                    (true, _) => false,
+                let ok = |x: Sym| {
+                    let at = Self::link(st, x, link.field);
+                    // (an unread link still points into the index if nothing left it)
+                    let kept = at == Link::Unread && self.kept_target(st, x, link, index);
+                    at.is_none_or(|p| self.in_own_index(st, x, index, p)).unless(kept).holds()
                 };
                 live(link.strukt).any(|x| !ok(x)).then_some("the link may point to an object that is no element of its holder's index")
             }
             Candidate::Owned(f) => {
                 let owner = |ty: TyId, i: u32| self.owner(ty, i);
-                let ok = |x: Sym| match st.val(x, f.field) {
-                    Some(V::None) => true,
-                    Some(V::Ptr(p)) => st.owned_by(&owner, p, x),
-                    _ => false,
-                };
+                let ok = |x: Sym| Self::link(st, x, f.field).is_none_or(|p| st.owned_by(&owner, p, x)).holds();
                 live(f.strukt)
                     .any(|x| (written(x, f.field) || st.rare.moved_below.contains(&(x, f.field))) && !ok(x))
                     .then_some("the target of the link may not be owned by the object that holds it")
@@ -352,18 +327,18 @@ impl Window<'_> {
             return Some("an object may have left its holder unseen");
         }
         let live = |ty: TyId| (0..st.objs.len()).filter(move |&x| st.objs[x].ty == ty && !st.objs[x].dead);
-        let written = |x: Sym, i: u32| st.objs[x].kind == Kind::New || st.objs[x].cur.contains_key(&i);
+        let written = |x: Sym, i: u32| Self::is_written(st, x, i);
         // the holder of `h` now, in the holder field
         let holder_of = |h: Sym| live(holder.strukt).find(|e| st.val(*e, o) == Some(V::Ptr(h)));
         for h in live(link.strukt) {
-            let ok = match st.val(h, f) {
-                Some(V::None) => true,
-                Some(V::Ptr(p)) if written(h, f) => holder_of(h).is_some_and(|e| st.val(e, g) == Some(V::Ptr(p))),
-                _ if written(h, f) => false,
+            let ok = match Self::link(st, h, f) {
+                Link::None => true,
+                Link::To(p) if written(h, f) => holder_of(h).is_some_and(|e| Self::link(st, e, g) == Link::To(p)),
+                Link::Unnamed => false,
                 // an unwritten link: nothing held `h` at the start if a variable did, so its link was `none` then.
                 // Else, if no owner of `h` was moved, what held it then holds it still (a holder field written with
                 // a link to it names it), and that holder's fields are unwritten if the state names it
-                _ => {
+                Link::To(_) | Link::Unread => {
                     let obj = &st.objs[h];
                     let unchanged = |e: &Sym| st.is_unwritten(Slot::Field(*e, o)) && st.is_unwritten(Slot::Field(*e, g));
                     (obj.rooted || obj.home.is_some()) || (!obj.moved && live(holder.strukt).filter(|e| st.val(*e, o) == Some(V::Ptr(h))).all(|e| unchanged(&e)))
@@ -375,16 +350,8 @@ impl Window<'_> {
         }
         // a holder whose holder field or target field was written: the object it holds has a fitting link
         for e in live(holder.strukt).filter(|e| written(*e, o) || written(*e, g)) {
-            let ok = match st.val(e, o) {
-                Some(V::None) => true,
-                Some(V::Ptr(h)) => match st.val(h, f) {
-                    Some(V::None) => true,
-                    Some(V::Ptr(p)) => st.val(e, g) == Some(V::Ptr(p)),
-                    _ => false,
-                },
-                _ => false,
-            };
-            if !ok {
+            let fits = |h: Sym| Self::link(st, h, f).is_none_or(|p| Self::link(st, e, g) == Link::To(p)).holds();
+            if !Self::link(st, e, o).is_none_or(fits).holds() {
                 return Some("the holder's objects are changed while a link may point to the old one");
             }
         }

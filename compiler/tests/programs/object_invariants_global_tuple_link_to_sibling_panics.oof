@@ -1,0 +1,27 @@
+//@ panic: L0001
+// A list in a tuple in a global, filled by the initializer: `a.r` leads back to the node that `cut` destroys. The program must
+// stop there instead of reading the node.
+use std.io
+struct N(i64 v, ?*mut N l, ?*mut N r, ?&mut N up)
+*mut N make() {
+    a := new N(1, none, none, none)
+    x := new N(2, none, none, none)
+    y := new N(3, none, none, some(&mut *x))
+    a.l = some(x)
+    a.r = some(y)
+    a
+}
+u0 cut(&mut N a) { a.l = none }
+?&mut N part(&mut N a) { if some(n) = &mut a.r { return n.up }
+    none }
+u0 use_it(&mut N a) {
+    cut(a)
+    x := new N(77, none, none, none)
+    if some(p) = part(a) { io::println(f"{p.v}") }
+    io::println(f"{x.v}")
+}
+@tls mut (i64, *mut N) g = (1, make())
+u8 main() { use_it(&mut *g.1)
+    io::println("end")
+    0
+}

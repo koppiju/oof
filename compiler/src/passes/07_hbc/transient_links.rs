@@ -148,7 +148,7 @@ impl Mentions {
 /// The locals a statement reads or assigns, each once. Ending a local (its storage, its destruction, alone or in a
 /// group) and updating the link count of the link a local holds do not read the link's target, so they are no
 /// mentions of it.
-fn statement_mentions(st: &StatementKind) -> Vec<Local> {
+pub(super) fn statement_mentions(st: &StatementKind) -> Vec<Local> {
     let (used, _) = effect_of(st);
     let count_update = match st {
         StatementKind::Rt(op) if op.test.is_none() => match &op.kind {
@@ -168,7 +168,7 @@ fn statement_mentions(st: &StatementKind) -> Vec<Local> {
 }
 
 /// The locals a terminator mentions (also as the destination of a call), each once.
-fn terminator_mentions(term: &Terminator) -> Vec<Local> {
+pub(super) fn terminator_mentions(term: &Terminator) -> Vec<Local> {
     let mut mentioned = mentions_of_terminator(term);
     if let TerminatorKind::Call { destination, .. } = &term.kind
         && destination.global.is_none()

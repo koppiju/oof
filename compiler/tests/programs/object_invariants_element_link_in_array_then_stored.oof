@@ -1,0 +1,22 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// A link to an element of a local array is stored in another array, and the element is overwritten through it.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+u0 f() {
+    z := new N(9, some(new M(90, none)))
+    zl := &mut *z
+    mut b := new [mk(3)]
+    a := [&mut b[0]]
+    l := a[0]
+    *l = z
+    w := &*b[0].kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f()
+    0
+}

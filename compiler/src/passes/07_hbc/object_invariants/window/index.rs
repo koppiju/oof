@@ -82,8 +82,8 @@ impl Window<'_> {
         let Some(k) = self.inv.indexes.of_field(index) else { return false };
         let at_start = || st.objs[holder].kind != Kind::New && self.members_at_start(st, holder, index).contains(&p);
         let Some(x) = st.ix_of(holder, k) else {
-            // (the index is as it was at the start)
-            return at_start();
+            // (nothing is known of an index that was written and is not followed)
+            return st.is_unwritten(Slot::Field(holder, index.field)) && at_start();
         };
         let ix = &st.ixs[x];
         if ix.tainted || !ix.emptied.is_empty() || ix.emptied_below.is_some() {
@@ -125,7 +125,8 @@ impl Window<'_> {
         let live = |ty: TyId| (0..st.objs.len()).filter(move |&o| st.objs[o].ty == ty && !st.objs[o].dead);
         let written = |o: Sym| st.objs[o].kind == Kind::New || st.objs[o].cur.contains_key(&link.field);
         let ixs: Vec<&Ix> = st.ixs.iter().filter(|ix| ix.field == k && !st.objs[ix.holder].dead).map(|ix| &**ix).collect();
-        if ixs.iter().any(|ix| ix.tainted || !ix.emptied.is_empty() || ix.emptied_below.is_some()) {
+        let changed = |ix: &&Ix| ix.tainted || !ix.emptied.is_empty() || ix.emptied_below.is_some();
+        if self.has_unfollowed_index(st, index) || ixs.iter().any(changed) {
             return Some("the index is written in a way that is not followed");
         }
         // (an object that is in no index: new and never stored, or taken out and not stored again)
@@ -135,14 +136,8 @@ impl Window<'_> {
         };
         let holders: Vec<Sym> = live(index.strukt).collect();
         for e in live(link.strukt).filter(|e| written(*e)) {
-            let ok = match st.val(e, link.field) {
-                Some(V::None) => true,
-                Some(V::Ptr(p)) => {
-                    in_none(e) || holders.iter().any(|x| self.in_own_index(st, *x, index, e) && self.in_own_index(st, *x, index, p))
-                }
-                _ => false,
-            };
-            if !ok {
+            let fits = |p: Sym| in_none(e) || holders.iter().any(|x| self.in_own_index(st, *x, index, e) && self.in_own_index(st, *x, index, p));
+            if !Self::link(st, e, link.field).is_none_or(fits).holds() {
                 return Some("a link of an element may point out of its index");
             }
         }
@@ -156,12 +151,8 @@ impl Window<'_> {
             let moved_within = |e: Sym| count(e).0 == count(e).1;
             for &(_, r) in ix.removed.iter().filter(|(_, r)| !moved_within(*r)) {
                 let Some(g) = mirror else { return Some("an element leaves the index while other elements may link to it") };
-                let ok = match st.objs[r].init.get(&g) {
-                    Some(V::None) => true,
-                    Some(V::Ptr(q)) => st.objs[*q].dead || written(*q),
-                    _ => false,
-                };
-                if !ok {
+                let known = Self::link_at_start(st, r, g).is_none_or(|q| st.objs[q].dead || written(q));
+                if !known.holds() {
                     return Some("an element leaves the index while an element may still link to it");
                 }
             }
@@ -188,16 +179,15 @@ impl Window<'_> {
                 _ => None,
             })
             .collect();
-        let other = |r: Sym| ends.iter().any(|g| matches!(st.objs[r].init.get(g), Some(V::Ptr(_) | V::Some)));
+        let other = |r: Sym| ends.iter().any(|g| matches!(st.objs[r].init.get(g), Some(V::Ptr(_) | V::Some(_))));
         let Some(k) = self.inv.indexes.of_field(index) else { return false };
-        st.ix_of(holder, k).is_none_or(|x| {
-            let ix = &st.ixs[x];
-            // (an element taken out and stored again in the same index is held)
-            let count = |r: Sym| (ix.added.iter().filter(|a| a.obj == r).count(), ix.removed.iter().filter(|(_, e)| *e == r).count());
-            let stored = |r: Sym| count(r).0 >= count(r).1;
-            let kept = ix.removed.iter().all(|(_, r)| stored(*r) || other(*r));
-            ix.from_start && !ix.tainted && kept && ix.emptied.is_empty() && ix.emptied_below.is_none()
-        })
+        let Some(x) = st.ix_of(holder, k) else { return st.is_unwritten(Slot::Field(holder, index.field)) };
+        let ix = &st.ixs[x];
+        // (an element taken out and stored again in the same index is held)
+        let count = |r: Sym| (ix.added.iter().filter(|a| a.obj == r).count(), ix.removed.iter().filter(|(_, e)| *e == r).count());
+        let stored = |r: Sym| count(r).0 >= count(r).1;
+        let kept = ix.removed.iter().all(|(_, r)| stored(*r) || other(*r));
+        ix.from_start && !ix.tainted && kept && ix.emptied.is_empty() && ix.emptied_below.is_none()
     }
 
     /// Whether the two buckets are the same, if the path knows.
@@ -320,10 +310,8 @@ impl Window<'_> {
         };
         let Some(k) = self.inv.indexes.of_field(field) else { return Some("the field is no index the check follows") };
         let live = st.ixs.iter().filter(|ix| ix.field == k && !st.objs[ix.holder].dead);
-        for ix in live.clone() {
-            if ix.tainted {
-                return Some("the index is written in a way that is not followed");
-            }
+        if self.has_unfollowed_index(st, field) || live.clone().any(|ix| ix.tainted) {
+            return Some("the index is written in a way that is not followed");
         }
         let owner = |ty: TyId, i: u32| self.owner(ty, i);
         match *c {
@@ -396,7 +384,7 @@ impl<'r> Exec<'_, 'r> {
         let slot = Slot::Field(o, i);
         let mut ix = Ix::new(k, o, self.st.objs[o].kind != Kind::New);
         // (a field that was written with something else than an index value is not followed)
-        ix.tainted = self.st.rare.lost.contains(&slot) || !self.st.is_unwritten(slot) || matches!(self.st.val(o, i), Some(v) if v != V::Unknown);
+        ix.tainted = self.st.rare.lost.contains(&slot) || !self.st.is_unwritten(slot) || matches!(self.st.val(o, i), Some(v) if !matches!(v, V::Unknown(_)));
         self.st.ixs.push(ix.into());
         let x = self.st.ixs.len() - 1;
         if !self.st.rare.lost.contains(&slot) {
@@ -1310,7 +1298,7 @@ impl Window<'_> {
                 if *kind == Intrinsic::Push {
                     let v = exec.operand(&args[1])?;
                     exec.ix_push(x, b, v)?;
-                    exec.store(destination, V::Unknown)?;
+                    exec.store_result(destination)?;
                 } else {
                     let v = exec.ix_pop(x, b)?;
                     exec.store(destination, v)?;

@@ -127,10 +127,7 @@ impl Exec<'_, '_> {
         let rel = self.w.rel;
         let strukt = self.st.objs[o].ty;
         for i in 0..field_count(rel, strukt) {
-            let part = match v {
-                V::Agg(n) => self.st.val(n, i).unwrap_or(V::Unknown),
-                _ => V::Unknown,
-            };
+            let part = self.part_of(v, o, i);
             if let Some(t) = field_ty(rel, strukt, i) {
                 self.overwritten(Slot::Field(o, i), PTy::Ty(t), part)?;
             }

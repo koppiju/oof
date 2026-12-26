@@ -108,10 +108,9 @@ impl Window<'_> {
     ///   an object that it owns now or that no object holds.
     fn cut_repaired(&self, st: &State, f: FieldRef, t: TyId, q: Sym, p: Sym) -> bool {
         let owner = |ty: TyId, i: u32| self.owner(ty, i);
-        let settled = |x: Sym| match st.val(x, f.field) {
-            Some(V::None) => true,
-            Some(V::Ptr(o)) => st.objs[o].dead || st.owned_by(&owner, o, x) || self.free_now(st, o),
-            _ => false,
+        let settled = |x: Sym| {
+            let fits = |o: Sym| st.objs[o].dead || st.owned_by(&owner, o, x) || self.free_now(st, o);
+            Self::link(st, x, f.field).is_none_or(fits).holds()
         };
         let (above, below) = (st.objs[q].ty, st.objs[p].ty);
         let concerned = (above == f.strukt || self.inv.may_hold(f.strukt, above)) && (below == t || self.inv.may_hold(below, t));
@@ -131,12 +130,8 @@ impl Window<'_> {
         let live = |ty: TyId| (0..st.objs.len()).filter(move |&o| st.objs[o].ty == ty && !st.objs[o].dead);
         // the links written in this window
         for x in live(f.strukt).filter(|x| st.objs[*x].kind == Kind::New || st.objs[*x].cur.contains_key(&f.field)) {
-            let ok = match st.val(x, f.field) {
-                Some(V::None) => true,
-                Some(V::Ptr(p)) => st.owned_by(&owner, p, x) || self.free_now(st, p) || st.transit_out.contains(&p),
-                _ => false,
-            };
-            if !ok {
+            let fits = |p: Sym| st.owned_by(&owner, p, x) || self.free_now(st, p) || st.transit_out.contains(&p);
+            if !Self::link(st, x, f.field).is_none_or(fits).holds() {
                 return Some("the target of the written link may be held by an object that is not below the link's holder");
             }
         }
@@ -222,7 +217,7 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
             // the owner in the field is named first
-            None | Some(V::Some) if !self.st.rare.lost.contains(&slot) && self.w.owner(above, i) => {
+            None | Some(V::Some(_)) if !self.st.rare.lost.contains(&slot) && self.w.owner(above, i) => {
                 let optional = field_ty(rel, above, i).is_some_and(|t| is_optional(rel, t));
                 return self.split_pointer(slot, held, optional);
             }

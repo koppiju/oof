@@ -1,0 +1,29 @@
+//@ panic: runtime check L0001 in drop_next failed
+// The test stores its result through a link, in a variable of the caller that held `true`.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make(i64 v) {
+    b := new N(v + 1, none, none)
+    a := new N(v, some(b), none)
+    if some(n) = &mut a.next { n.prev = some(&mut *a) }
+    a
+}
+u0 put(&mut u1 r, &N a) { *r = unlinked(*a) }
+u0 step(&mut N a, &mut N c) {
+    mut u1 ok = true
+    put(&mut ok, a)
+    if !ok {
+        if some(n) = &mut a.next { n.prev = some(c) }
+    }
+}
+u0 drop_next(&mut N a) { a.next = none }
+u8 main() {
+    a := make(1)
+    top := make(10)
+    if some(c) = &mut top.next { step(&mut *a, c) }
+    drop_next(&mut *top)
+    x := new N(77, none, none)
+    if some(n) = a.next { if some(p) = n.prev { io::println(f"{p.v}") } }
+    io::println(f"{x.v}")
+    0
+}

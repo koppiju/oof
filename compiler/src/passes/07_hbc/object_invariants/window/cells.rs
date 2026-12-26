@@ -30,7 +30,7 @@ impl Window<'_> {
                     self.lose_cells(st, CellWrite::Inside(part));
                 }
             }
-            Loc::Unmodeled => {}
+            Loc::Unmodeled(_) => {}
         }
     }
 
@@ -58,6 +58,11 @@ impl Window<'_> {
         st.rare.cells_lost.insert(write);
     }
 
+    /// Whether values of the type are plain numbers, characters or booleans.
+    pub(super) fn is_scalar(&self, t: TyId) -> bool {
+        matches!(self.rel.kind(t), TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_))
+    }
+
     /// Storage of type `ty` is reached through a link the state does not follow. It may be a slot the state follows, a
     /// part of one, or an element of an array in one: what those slots hold can be found there, and escapes. Whether
     /// that was news.
@@ -66,8 +71,7 @@ impl Window<'_> {
             PTy::Ty(t) | PTy::Unsized { elem: t } => Some(t),
             PTy::Variant { .. } => None,
         };
-        let scalar = |t: TyId| matches!(self.rel.kind(t), TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_));
-        if reached.is_some_and(scalar) {
+        if reached.is_some_and(|t| self.is_scalar(t)) {
             return false;
         }
         let mut held = Vec::new();
@@ -98,9 +102,9 @@ impl Window<'_> {
             if let Some(V::Buf(k)) = st.get(slot)
                 && st.bufs[k].ty == target
             {
-                st.escape(V::Buf(k));
+                let v = st.unnamed(Content::of(V::Buf(k)));
                 st.bufs[k].lose();
-                st.set(slot, V::Unknown);
+                st.set(slot, v);
             }
         }
     }

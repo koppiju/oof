@@ -1,0 +1,19 @@
+//@ compile-fail: `w` may still link into it and is used afterwards
+// A struct that is stored in an array keeps its links. The link `w` goes
+// into the object that is destroyed below.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid, usize slot)
+@copy
+struct L(&N a)
+u8 main() {
+    n := new N(9, some(new M(90, none)), 0)
+    nl := &mut *n
+    a := L(&*n)
+    g := [a]
+    w := &*g[0].a.kid?!
+    nl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+    0
+}

@@ -1,0 +1,22 @@
+//@ compile-fail: `w` may still link into it and is used afterwards
+// The element at an unknown index is still an element after the array has changed. The link `w` goes
+// into the object that is destroyed below.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid, usize slot)
+u0 f(usize i) {
+    mut bag := new [&mut N]
+    n := new N(9, some(new M(90, none)), 0)
+    o := new N(8, some(new M(80, none)), 0)
+    bag.push(&mut *n)
+    p := bag[i]
+    bag[0] = &mut *o
+    w := &*p.kid?!
+    n.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f(0)
+    0
+}

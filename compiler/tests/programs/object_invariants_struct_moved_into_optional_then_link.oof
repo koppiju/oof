@@ -1,0 +1,19 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// As object_invariants_struct_moved_into_optional, with the link taken in the new place.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct Y(?*mut N n)
+u0 f(&mut Y y) {
+    m := new M(90, none)
+    w := &*m
+    t := N(9, some(m))
+    mut o := some(t)
+    o?!.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+    y.n = none
+}
+u8 main() { y := new Y(none)
+    f(&mut *y)
+    0 }

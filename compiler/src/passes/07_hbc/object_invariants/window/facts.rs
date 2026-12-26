@@ -169,7 +169,8 @@ impl<'r> Exec<'_, 'r> {
         };
         self.st.set(Slot::Field(x, view.field), v);
         self.st.holding.remove(&view.value);
-        self.st.set(Slot::Local(view.value), V::Unknown);
+        let emptied = self.st.unnamed(Content::Nothing);
+        self.st.set(Slot::Local(view.value), emptied);
         self.emptied = Some(view.value);
         Ok(true)
     }

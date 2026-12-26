@@ -554,6 +554,26 @@ fn a_dropped_invariant_is_named_with_the_write_that_breaks_it() {
     assert!(hints.iter().any(|h| h.contains("`assume t.next == none`")), "{hints:?}");
 }
 
+/// The report of a check in a function that stores a pointer where the compiler does not follow it names that statement:
+/// in the function itself, and where an invariant falls because of it.
+#[test]
+fn a_store_without_a_name_is_named_as_the_reason() {
+    let give = "struct Other(i64 v)\n\
+        u0 give([&mut [*mut Other]; 1] all, *mut Other n, *mut List _gone) {\n    all[0].push(n)\n}";
+    let main = "g := new List(none, none)\nfor i in 0..3 { g.push(i) }\nmut others := new [*mut Other]\n\
+        give([&mut others], new Other(9), g)";
+    let o = run(&format!("{give}\n{}", list("", main)));
+    let details = |f: &str| -> Vec<String> {
+        let verdicts = o.verdicts(f, RtKind::LifetimeCheck).into_iter();
+        let residual = verdicts.flat_map(|v| if let Verdict::Residual(reasons) = v { reasons } else { Vec::new() });
+        residual.map(|r| r.detail).collect()
+    };
+    let (in_give, in_push) = (details("give"), details("push"));
+    assert!(in_give.iter().any(|d| d.contains("not used in `give`") && d.contains("in `give`")), "{in_give:?}");
+    let named = "a pointer is stored where the compiler does not follow it";
+    assert!(in_push.iter().any(|d| d.contains(named) && d.contains("in `main` breaks it")), "{in_push:?}");
+}
+
 /// A tree whose nodes own their children in a growable array and link to their parent. `helpers` are further
 /// functions, `main` the statements of `main` after the tree `1 → [2 → [4], 3]` is built.
 fn kids_tree(helpers: &str, main: &str) -> String {

@@ -1,0 +1,19 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// A struct value is moved into an optional. The object it holds is found in its new place, not in the variable it left.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct Y(?*mut N n)
+u0 f() {
+    z := new N(1, some(new M(10, none)))
+    w := &*z.kid?!
+    t := Y(some(z))
+    u := some(t)
+    u?!.n?!.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f()
+    0
+}

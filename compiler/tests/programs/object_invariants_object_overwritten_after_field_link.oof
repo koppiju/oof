@@ -1,0 +1,23 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// The whole object is overwritten while an array holds a link to its field: the new node lies in a field that can be
+// read through the link.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+struct Z(*mut N n)
+u0 f() {
+    z := new N(9, some(new M(90, none)))
+    zl := &mut *z
+    b := new Z(mk(3))
+    _a := [&mut b.n]
+    *b = Z(z)
+    w := &*b.n.kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f()
+    0
+}

@@ -1,0 +1,22 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// As object_invariants_element_link_in_array_then_stored, with `replace`.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+u0 f() {
+    z := new N(9, some(new M(90, none)))
+    zl := &mut *z
+    mut b := new [mk(3)]
+    a := [&mut b[0]]
+    q := replace(&mut *a[0], z)
+    w := &*b[0].kid?!
+    io::println(f"{q.v}")
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f()
+    0
+}

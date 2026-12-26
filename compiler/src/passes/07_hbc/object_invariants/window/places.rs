@@ -113,10 +113,21 @@ impl<'w, 'r> Exec<'w, 'r> {
         super::super::is_owner(self.rel(), Some(t))
     }
 
+    /// Gives the body up if a pointer was stored in a cell in this window. Every case split on what a place holds asks
+    /// first: which objects it offers follows from where they were before, and the cell may be storage that one of
+    /// them was in.
+    fn names_complete(&self) -> Res<()> {
+        match self.st.rare.in_cell {
+            Some(_) => Err(Stop::GiveUp(LET_GO)),
+            None => Ok(()),
+        }
+    }
+
     /// The state before the statement, for a case split on the value in `slot` that starts from it: the statement has
     /// not changed the value. (The storage may also be new, a field of an object the statement itself has added: the
     /// storage a struct value was moved out of by an earlier operand.)
     pub(super) fn before(&self, slot: Slot) -> Res<&'w State> {
+        self.names_complete()?;
         let pre = self.pre.state(Name::of_slot(slot))?;
         if pre.get(slot) == self.st.get(slot) && pre.is_unwritten(slot) == self.st.is_unwritten(slot) {
             return Ok(pre);
@@ -151,7 +162,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 states.push(s);
             }
         };
-        if optional && pre.get(slot) != Some(V::Some) {
+        if optional && !matches!(pre.get(slot), Some(V::Some(_))) {
             alternative(pre.clone(), V::None);
         }
         let known = pre.may_be(target, from_start);
@@ -291,6 +302,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             self.cursor += 1;
             return Ok(*s);
         }
+        self.names_complete()?;
         let pre = self.pre.state([])?;
         let mut states: Vec<State> = Vec::new();
         for e in pre.may_be(ty, false) {
@@ -334,7 +346,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 _ if self.st.rare.lost.contains(&s) => self.found(ty),
                 _ => self.split_value(s, ty),
             },
-            Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) | Loc::Bag(..) => self.found(ty),
+            Loc::Unmodeled(_) | Loc::Elem(..) | Loc::Ix(..) | Loc::Bag(..) => self.found(ty),
         }
     }
 
@@ -378,19 +390,19 @@ impl<'w, 'r> Exec<'w, 'r> {
                     (Some(V::Bucket(x, b)), _) => (Loc::Ix(x, Part::Bucket(b)), after),
                     (Some(V::Elem(k)), _) => (Loc::Elem(k, None), after),
                     (Some(V::None), _) => return Err(Stop::Infeasible),
-                    (None | Some(V::Unknown), Some(t)) if !self.st.rare.lost.contains(&s) && self.w.inv.indexes.buffers.contains(&t) => {
+                    (None | Some(V::Unknown(_)), Some(t)) if !self.st.rare.lost.contains(&s) && self.w.inv.indexes.buffers.contains(&t) => {
                         return self.split_bucket(s, t);
                     }
                     // (storage of a type that contains a field's type, or is a part of one, is not followed: a link
                     // to it and a link to that field could name the same storage twice)
-                    (None | Some(V::Unknown | V::Some), Some(t)) if !self.st.rare.lost.contains(&s) && !self.overlaps_field(t) => {
+                    (None | Some(V::Unknown(_) | V::Some(_)), Some(t)) if !self.st.rare.lost.contains(&s) && !self.overlaps_field(t) => {
                         return self.split_slot(s, t);
                     }
-                    _ => (Loc::Unmodeled, after),
+                    _ => (self.unmodeled(loc), after),
                 },
-                _ => (Loc::Unmodeled, after),
+                _ => (self.unmodeled(loc), after),
             };
-            if matches!(reached.0, Loc::Unmodeled) {
+            if matches!(reached.0, Loc::Unmodeled(_)) {
                 self.lose_held(after)?;
             }
             return Ok(reached);
@@ -404,7 +416,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 _ => return self.split_pointer(s, target, false),
             },
             Loc::Obj(_) => return Err(Stop::GiveUp("a pointer is expected")),
-            Loc::Ix(..) => Loc::Unmodeled,
+            Loc::Ix(..) => self.unmodeled(loc),
             Loc::Bag(k, pos) => match self.bag_read(k, pos)? {
                 Some(e) => Loc::Obj(e),
                 None => Loc::Obj(self.found(target)?),
@@ -413,7 +425,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 Some(e) => Loc::Obj(e),
                 None => return Err(Stop::Infeasible),
             },
-            Loc::Unmodeled => Loc::Obj(self.found(target)?),
+            Loc::Unmodeled(_) => Loc::Obj(self.found(target)?),
         };
         Ok((loc, after))
     }
@@ -435,7 +447,7 @@ impl<'w, 'r> Exec<'w, 'r> {
         let rel = self.w.rel;
         let tcx = rel.tcx;
         let mut ty = PTy::Ty(tcx.base_ty(&self.w.body.locals, place));
-        let mut loc = if place.global.is_some() { Loc::Unmodeled } else { Loc::Slot(Slot::Local(place.local)) };
+        let mut loc = if place.global.is_some() { Loc::Unmodeled(self.st.hidden(Vec::new())) } else { Loc::Slot(Slot::Local(place.local)) };
         for p in &place.projection {
             match p {
                 // the storage of a bucket of an index is the bucket
@@ -446,7 +458,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 Projection::Deref if self.tracked_array(ty).is_some() => {
                     loc = match loc {
                         Loc::Slot(s) if self.buf_at(s, ty).is_some() => loc,
-                        _ => Loc::Unmodeled,
+                        _ => self.unmodeled(loc),
                     };
                     ty = tcx.project_ty(ty, p);
                 }
@@ -460,7 +472,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     ty = tcx.project_ty(ty, p);
                     // (the value in the slot says whether the outer optional is `none`, nothing about the inner one)
                     if matches!(ty, PTy::Ty(t) if is_optional(rel, t)) {
-                        loc = Loc::Unmodeled;
+                        loc = self.unmodeled(loc);
                     }
                 }
                 Projection::Field(i) => {
@@ -479,7 +491,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                             self.st.occupy(o);
                             self.field_loc(o, *i)
                         }
-                        None => Loc::Unmodeled,
+                        None => self.unmodeled(loc),
                     };
                     ty = tcx.project_ty(ty, p);
                 }
@@ -487,7 +499,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     loc = match loc {
                         Loc::Ix(x, Part::Whole) => Loc::Ix(x, Part::Bucket(Some(self.position(p)))),
                         Loc::Ix(x, Part::Bucket(b)) => Loc::Ix(x, Part::Elem(b, self.position(p))),
-                        Loc::Ix(..) => Loc::Unmodeled,
+                        Loc::Ix(..) => self.unmodeled(loc),
                         Loc::Slot(s) if matches!(self.st.get(s), Some(V::Bucket(..))) => {
                             let Some(V::Bucket(x, b)) = self.st.get(s) else { unreachable!() };
                             Loc::Ix(x, Part::Elem(b, self.position(p)))
@@ -498,7 +510,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                             let PTy::Ty(t) = ty else { unreachable!() };
                             match self.bag_at(s, t)? {
                                 Some(k) => Loc::Bag(k, self.position(p)),
-                                None => Loc::Unmodeled,
+                                None => self.unmodeled(loc),
                             }
                         }
                         // (an element of a slice of the array: its position in the array is not known)
@@ -507,15 +519,15 @@ impl<'w, 'r> Exec<'w, 'r> {
                             Some(V::Buf(k)) => Loc::Elem(k, Some(self.position(p))),
                             _ => match self.buf_at(s, ty) {
                                 Some(k) => Loc::Elem(k, Some(self.position(p))),
-                                None => Loc::Unmodeled,
+                                None => self.unmodeled(loc),
                             },
                         },
-                        _ => Loc::Unmodeled,
+                        _ => self.unmodeled(loc),
                     };
                     ty = tcx.project_ty(ty, p);
                 }
                 Projection::Downcast(_) | Projection::ErrorValue => {
-                    loc = Loc::Unmodeled;
+                    loc = self.unmodeled(loc);
                     ty = tcx.project_ty(ty, p);
                 }
             }
@@ -548,7 +560,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     /// A case split on whether the optional in `slot` (which holds no pointer to a struct) is `none`.
     pub(super) fn split_some<T>(&self, slot: Slot) -> Res<T> {
         let pre = self.before(slot)?;
-        let states = [V::None, V::Some].into_iter().filter_map(|v| {
+        let states = [V::None, pre.not_none(slot)].into_iter().filter_map(|v| {
             let mut s = pre.clone();
             s.refine(self.w.inv, slot, v).then_some(s)
         });
@@ -624,6 +636,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             self.cursor += 1;
             return Ok(Some(*s).filter(|s| *s != usize::MAX));
         }
+        self.names_complete()?;
         // (the scratch list keeps the numbers of the objects while the statement is executed again)
         let pre = self.pre.state(named.iter().map(|e| Name::Object(*e)))?;
         let mut states: Vec<State> = Vec::new();
@@ -821,7 +834,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     self.w.lose_arrays(&mut self.st, elem);
                 }
             }
-            return self.store(destination, V::Unknown);
+            return self.store_result(destination);
         }
         let v = match buf {
             Some(k) => self.pop_last(k)?,
@@ -837,7 +850,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             }
             None => {
                 self.moved_unnamed(Some(elem));
-                V::Unknown
+                self.st.unnamed(Content::Unfollowed)
             }
         };
         if buf.is_none() {

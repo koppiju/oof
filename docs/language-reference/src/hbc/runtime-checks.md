@@ -589,6 +589,11 @@ rotations) through the fields and variables the link may point to. A `replace` o
 the new one into it. A lifetime check that stays because an invariant does not hold is reported with the invariant
 that would have proven it and the write that breaks it ([the instrumentation report](report.md#object-invariants)).
 
+The compiler follows a pointer only while it knows every place that holds it. If a function stores an owner or a link where
+the compiler can't tell the place (an element reached through a link to an array, a struct inside an enum value, a value
+of a type that may contain the field), it uses no object invariant in this whole function, and drops those that the
+function could break. The program stays correct: its destructions are checked at run time. The report names the statement.
+
 A link that only *observes* a structure — the task a scheduler ran last — gets a weaker invariant: its target is
 owned by the object that holds the link, *or no object holds it* (it was just taken out of the structure and is in
 a variable). An object that is destroyed can then be linked only by the observers of the structure it was taken

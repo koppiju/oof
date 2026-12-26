@@ -114,14 +114,18 @@ impl<'a> Machine<'a> {
     /// sync point: its entry facts and the invariants. Only for a call of the program.
     pub(crate) fn proofs_at_entry(&mut self, body: &'a Body) -> Run<()> {
         let f = body.owner;
-        let Some(heap) = self.sync_point(body, |c| c.entered_synced.contains(&f), body.args().collect()) else {
-            return Ok(());
-        };
+        // (a claimed fact holds at every entry, also of a function whose calls are no sync points: a fact that no
+        // call establishes shows here)
         let facts = self.proofs.as_ref().and_then(|p| p.entry_facts.get(&f).cloned()).unwrap_or_default();
-        for fact in facts {
-            self.entry_fact(body, &heap, fact)?;
+        let tested = |c: &ProofAssertions| !facts.is_empty() || c.entered_synced.contains(&f);
+        let Some(heap) = self.sync_point(body, tested, body.args().collect()) else { return Ok(()) };
+        for fact in &facts {
+            self.entry_fact(body, &heap, *fact)?;
         }
-        self.invariants_hold(At::Entry(f), &heap)
+        match &self.proofs {
+            Some(p) if p.claims.entered_synced.contains(&f) => self.invariants_hold(At::Entry(f), &heap),
+            _ => Ok(()),
+        }
     }
 
     /// The claims at a return of the function of `body`, before its frame is gone, if its return is a sync point:

@@ -1,8 +1,12 @@
 //! The symbolic state of one window of the invariant check ([`super::window`]): the objects the path has named, what
 //! is known about their fields at the start of the window and now, and the values of the locals.
 
+mod open;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+pub(super) use self::open::{Content, Open, is_plain};
 
 use super::{Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, View};
 use crate::datastructures::ir::mir::Local;
@@ -147,12 +151,12 @@ pub(super) type Sym = usize;
 /// needs [`V::None`] or [`V::Ptr`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum V {
-    /// anything
-    Unknown,
+    /// anything ([`open`])
+    Unknown(Open),
     /// the optional is `none`
     None,
     /// not `none`; what it holds is not followed
-    Some,
+    Some(Open),
     /// a link or owner of the object (also as the payload of an optional)
     Ptr(Sym),
     /// the struct value that is the object
@@ -181,14 +185,24 @@ pub(super) enum V {
 }
 
 impl V {
+    /// Whether the value is, or contains, a pointer the state follows.
+    fn is_followed_pointer(self) -> bool {
+        matches!(self, V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..) | V::Bag(_))
+    }
+
+    /// Whether the value may be, or contain, a pointer.
+    fn may_point(self) -> bool {
+        self.is_followed_pointer() || self.is_open()
+    }
+
     /// Whether the value is known not to be `none`.
     pub(super) fn is_some(self) -> bool {
-        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..) | V::SomeNum(_) | V::Bag(_))
+        matches!(self, V::Some(_) | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..) | V::SomeNum(_) | V::Bag(_))
     }
 
     /// Whether the value may be a pointer to the object: it is one, or its target is open.
     pub(super) fn may_point_to(self, o: Sym) -> bool {
-        matches!(self, V::Unknown | V::Some) || self == V::Ptr(o)
+        self.is_open() || self == V::Ptr(o)
     }
 }
 
@@ -847,6 +861,8 @@ pub(super) struct State {
     /// where an owner is stored. The proof of an ownership check rests on that ([`super::window`],
     /// `Exec::closes_no_cycle`).
     pub owner_stored: bool,
+    /// the statement that is executed (for [`Rare::let_go`] and [`Rare::in_cell`])
+    pub at: Span,
 }
 
 /// An array whose contents the state follows.
@@ -884,6 +900,14 @@ pub(super) struct Rare {
     pub violated: Shared<Vec<Candidate>>,
     /// slots a link to which was stored where the state does not follow it ([`State::lose`])
     pub lost: Shared<BTreeSet<Slot>>,
+    /// The first statement on the path that let go of a pointer: that put one where the state has no name for it, or
+    /// a link to a place the state follows ([`State::let_go`]). The body is given up then, so this is never set in a
+    /// state that is executed further.
+    pub let_go: Option<Span>,
+    /// The first statement of the window that stored a pointer in a cell. The cell has a name, but other names may
+    /// lead to the same storage: the body is given up at the next case split of the window that asks what a place
+    /// holds (`Exec::names_complete`).
+    pub in_cell: Option<Span>,
     /// what is assumed at the start of the window and not recorded yet
     pub pending: Shared<Pending>,
     /// The *cells* of the window, by the type of what they hold: storage without a struct that a link of unknown
@@ -1032,6 +1056,7 @@ impl State {
         let mut next = State { viewed: self.viewed, ..State::start((*self.holding).clone(), linked) };
         let rare = &mut *next.rare;
         (rare.linker, rare.exposed) = (linker.into(), exposed.into());
+        rare.let_go = self.rare.let_go;
         next
     }
 
@@ -1074,7 +1099,7 @@ impl State {
             if !named.is_empty() {
                 let obj = Rc::make_mut(obj);
                 for i in named {
-                    obj.cur.insert(i, V::Unknown);
+                    obj.cur.insert(i, open::NUMBER);
                 }
             }
         }
@@ -1084,32 +1109,77 @@ impl State {
     /// follow it, or it may be storage that was written under another name): nothing is known about its value. What it
     /// held may be read from there: it escapes ([`State::escape`], whose result this has too).
     pub(super) fn lose(&mut self, slot: Slot) -> bool {
+        let news = self.mark_lost(slot);
+        if news {
+            self.let_go();
+        }
+        news
+    }
+
+    /// Marks the slot as lost, and what it holds as escaped. Whether that was news.
+    fn mark_lost(&mut self, slot: Slot) -> bool {
         if let Slot::Local(l) = slot {
             self.rare.exposed.insert(l);
         }
         if self.rare.lost.contains(&slot) {
             return false;
         }
-        let held = self.get(slot);
-        self.set(slot, V::Unknown);
+        self.forget(slot);
         self.rare.lost.insert(slot);
-        if let Some(v) = held {
-            self.escape(v);
-        }
         true
     }
 
     /// The value goes where the state does not follow it, and may be read from there: what it points to, and what it
     /// holds, may be found under names the state does not know ([`State::may_be`]). Whether that was news.
     pub(super) fn escape(&mut self, v: V) -> bool {
+        let news = self.mark_escaped(v);
+        // (what was stored in a cell before has its mark already)
+        if news || self.rare.in_cell.is_some() && v.is_followed_pointer() {
+            self.let_go();
+        }
+        news
+    }
+
+    /// The path has let go of a pointer. What the state says about places from here on rests on knowing every name the
+    /// pointer has, so the body is given up (`Window::run`), instead of asking at each later use which of the names
+    /// may matter.
+    fn let_go(&mut self) {
+        if self.rare.let_go.is_none() {
+            self.rare.let_go = Some(self.at);
+        }
+    }
+
+    /// `v` is stored in a cell. The cell may be storage the program also names in a way the state does not follow (a
+    /// global, an element, a payload), so what is stored in it can be read there.
+    pub(super) fn put_in_cell(&mut self, v: V) {
+        self.mark_escaped(v);
+        if v.may_point() && self.rare.in_cell.is_none() {
+            self.rare.in_cell = Some(self.at);
+        }
+    }
+
+    /// Marks what `v` points to, and what it holds, as escaped. Whether that was news.
+    fn mark_escaped(&mut self, v: V) -> bool {
         match v {
             V::Ptr(o) | V::Agg(o) => self.escape_all(vec![o]),
-            V::At(slot) => self.lose(slot),
+            V::At(slot) => self.mark_lost(slot),
             V::Buf(k) | V::Elem(k) => self.escape_all(self.bufs[k].now.clone()),
             V::Bag(k) => self.escape_all(self.bags[k].stored.iter().filter_map(|(_, e)| *e).collect()),
             V::Ix(x) | V::Bucket(x, _) => self.untrack_ix(x),
             // (what a value the state does not know may hold escaped when the state let go of it)
-            V::Unknown | V::Some | V::None | V::Bool(_) | V::Num(_) | V::SomeNum(_) => false,
+            V::Unknown(_) | V::Some(_) | V::None | V::Bool(_) | V::Num(_) | V::SomeNum(_) => false,
+        }
+    }
+
+    /// The objects that `v` points to or holds itself: what a statement that reads `v` gets to at once.
+    pub(super) fn behind(&self, v: V) -> Vec<Sym> {
+        match v {
+            V::Ptr(o) | V::Agg(o) | V::At(Slot::Field(o, _)) => vec![o],
+            V::At(slot) => self.get(slot).map_or_else(Vec::new, |v| self.behind(v)),
+            V::Buf(k) | V::Elem(k) => self.bufs[k].now.clone(),
+            V::Bag(k) => self.bags[k].stored.iter().filter_map(|(_, e)| *e).collect(),
+            V::Ix(x) | V::Bucket(x, _) => self.ixs[x].added.iter().map(|a| a.obj).collect(),
+            V::Unknown(_) | V::Some(_) | V::None | V::Bool(_) | V::Num(_) | V::SomeNum(_) => Vec::new(),
         }
     }
 
@@ -1122,7 +1192,8 @@ impl State {
             Contents::Bag(k) => self.bags[k].tainted = true,
             Contents::Index(x) => self.ixs[x].tainted = true,
         }
-        self.escape(v);
+        self.mark_escaped(v);
+        self.let_go();
     }
 
     fn escape_all(&mut self, objects: Vec<Sym>) -> bool {
@@ -1139,19 +1210,8 @@ impl State {
     /// The links stored into index `x` in this window leave the storage the state follows (the index value is moved
     /// or reached where it is not followed): the objects they point to may be reached from there, as escaped objects
     /// are ([`State::may_be`]). Whether that was news.
-    pub(super) fn untrack_ix(&mut self, x: usize) -> bool {
+    fn untrack_ix(&mut self, x: usize) -> bool {
         self.escape_all(self.ixs[x].added.iter().map(|a| a.obj).collect())
-    }
-
-    /// The value in the slot, if anything is known about it.
-    pub(super) fn get(&self, slot: Slot) -> Option<V> {
-        if self.rare.lost.contains(&slot) {
-            return Some(V::Unknown);
-        }
-        match slot {
-            Slot::Local(l) => self.locals.get(&l).copied(),
-            Slot::Field(o, i) => self.val(o, i),
-        }
     }
 
     /// The value of a field now: what was written, else what it held at the start.
@@ -1170,11 +1230,7 @@ impl State {
 
     /// Writes the slot.
     pub(super) fn set(&mut self, slot: Slot, v: V) {
-        let lost = self.rare.lost.contains(&slot);
-        if lost {
-            self.escape(v);
-        }
-        let v = if lost { V::Unknown } else { v };
+        let v = if self.rare.lost.contains(&slot) { self.unnamed(Content::of(v)) } else { v };
         if self.rare.left.contains_key(&slot) {
             self.rare.left.remove(&slot);
         }
@@ -1226,7 +1282,7 @@ impl State {
             (Some(V::Num(a)), V::Num(b)) => return self.nums.equate(a, b),
             _ => {}
         }
-        if matches!(v, V::Unknown | V::Bool(_)) {
+        if matches!(v, V::Unknown(_) | V::Bool(_)) {
             return true;
         }
         self.obj_mut(o).init.insert(i, v);
@@ -1237,7 +1293,7 @@ impl State {
                     self.set_init(inv, o, then, V::None)
                 }
                 Candidate::NoneTogether { when, then, .. } if then == i && v.is_some() => {
-                    self.set_init(inv, o, when, V::Some)
+                    self.set_init(inv, o, when, V::SOME_AT_START)
                 }
                 Candidate::End { holder, target } if holder == field => match v {
                     V::Ptr(p) => self.set_init(inv, p, target.field, V::None),
@@ -1464,6 +1520,7 @@ impl State {
             || self.locals.values().any(pointer)
             || self.objs.iter().any(|q| q.init.values().chain(q.cur.values()).any(pointer))
             || self.ixs.iter().any(|ix| ix.links_to(o))
+            || self.bags.iter().any(|bag| bag.stored.iter().any(|(_, e)| *e == Some(o)))
     }
 
     /// Everything that points to the storage of `from` ([`State::referring`]) points to that of `to` from now on:
@@ -1535,7 +1592,7 @@ impl State {
             dead: true,
             vacant: true,
             init: Shared::default(),
-            cur: (0..fields).map(|i| (i, V::Unknown)).collect(),
+            cur: (0..fields).map(|i| (i, open::EMPTIED)).collect(),
             ..(**value).clone()
         };
         self.objs.push(Rc::new(storage));
@@ -1610,7 +1667,7 @@ impl State {
     pub(super) fn spend(&mut self, n: Sym, fields: u32) {
         let obj = self.obj_mut(n);
         obj.dead = true;
-        obj.cur.extend((0..fields).map(|i| (i, V::Unknown)));
+        obj.cur.extend((0..fields).map(|i| (i, open::EMPTIED)));
         let ty = obj.ty;
         self.rare.moved_unnamed.insert(Some(ty));
     }
@@ -1847,7 +1904,7 @@ mod tests {
         assert_eq!(st.may_be(TyId(1), false), vec![element]);
         // who finds the link may write the array, and take the element out unseen
         st.lose(link);
-        assert_eq!(st.get(holder), Some(V::Unknown));
+        assert!(matches!(st.get(holder), Some(V::Unknown(_))));
         assert!(st.objs[element].escaped);
     }
 
@@ -1862,7 +1919,7 @@ mod tests {
         assert_eq!(st.may_be(TyId(1), true), vec![o, target, linking, shell]);
         // the storage: no value, and what pointed to it still does
         assert!(st.objs[shell].dead && st.objs[shell].vacant && st.objs[shell].kind == Kind::Old);
-        assert_eq!((st.val(shell, 0), st.val(shell, 1)), (Some(V::Unknown), Some(V::Unknown)));
+        assert!(matches!((st.val(shell, 0), st.val(shell, 1)), (Some(V::Unknown(_)), Some(V::Unknown(_)))));
         assert_eq!(st.get(Slot::Local(Local(1))), Some(V::Ptr(shell)));
         assert_eq!(st.val(linking, 0), Some(V::Ptr(shell)));
         // the variable the value lay in holds the emptied storage
@@ -1883,7 +1940,7 @@ mod tests {
         assert!(st.may_be(TyId(1), false).is_empty());
         st.lose(Slot::Local(Local(1)));
         st.set(Slot::Local(Local(1)), V::Ptr(fresh));
-        assert_eq!(st.get(Slot::Local(Local(1))), Some(V::Unknown));
+        assert!(matches!(st.get(Slot::Local(Local(1))), Some(V::Unknown(_))));
         assert_eq!(st.may_be(TyId(1), false), vec![fresh]);
     }
 

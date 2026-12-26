@@ -244,7 +244,7 @@ impl<'r> Exec<'_, 'r> {
             self.w.lose_cells_of_elements(&mut self.st, place);
             let Some(k) = k else {
                 self.st.escape(v);
-                return self.store(destination, V::Unknown);
+                return self.store_result(destination);
             };
             let len = self.st.bags[k].len;
             self.st.bags[k].len = self.st.nums.term(Op::Succ, vec![len]);
@@ -253,11 +253,11 @@ impl<'r> Exec<'_, 'r> {
             } else {
                 self.st.store_unnamed(Contents::Bag(k), v);
             }
-            return self.store(destination, V::Unknown);
+            return self.store_result(destination);
         }
         let v = match k {
             Some(k) => self.bag_pop(k)?,
-            None => V::Unknown,
+            None => self.st.unnamed(Content::Unfollowed),
         };
         self.store(destination, v)
     }
@@ -302,7 +302,7 @@ impl<'r> Exec<'_, 'r> {
             Some(e) => V::Ptr(e),
             None => {
                 bag.tainted = true;
-                V::Unknown
+                self.st.unnamed(Content::of(V::Bag(k)))
             }
         })
     }

@@ -83,6 +83,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   value in a task. Such conditions now read only what lies in the value itself: nothing behind a link or an owner, no
   elements of a growable array and no `@tls` global, also not in the functions they call. Declare the condition on a
   field of the object instead, or on a parameter.
+- A use after free in safe code is fixed: the proofs about linked structures lost track of a link when the struct, tuple or
+  array element that holds it was copied (`b = a`, `g := [a]`), and of an element read from an array of links at a position
+  that is not known. A destruction could lose its lifetime check although such a link was used afterwards. Programs that
+  use the link after the destruction are rejected now, as elsewhere.
+- A use after free in safe code is fixed: "the last node of a list has no successor" was taken for proven for a cursor field
+  (`?&mut Node cur`) although a function had made a node with a successor its target. The program panics now.
 - A use after free in safe code is fixed: an object could be destroyed without a lifetime check although a data structure still
   linked to it. It happened where a function moved an entry out of a structure with an index of links (`[&mut Entry]`) and
   did something else that the compiler does not follow (a `lock` block, a write through a link to an optional value),
@@ -151,6 +157,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   after a swap of two elements, and after a fixed array was overwritten as a whole.
   It also happened with a node stored in a field and read through a link to that field, if the link lay in an array or a
   slice, or if another type of the program contained the type of the field (`?*mut Tree` and `[?*mut Tree; 4]`).
+  A function that stores an owner or a link where the compiler can't tell the place (an element reached through a link to an
+  array, a field whose link was put into an array or an enum value) now uses no proofs about linked structures at all: its
+  destructions are checked at run time, and the report names the statement.
 - A use after free in safe code is fixed: the proofs about linked structures took the contents of an array of owners for
   completely known although an element had been stored that they could not name: one from a variable to which a link had
   been stored, or one stored through another name of the array. A read could then not find that element, and a destruction

@@ -1,0 +1,28 @@
+//@ panic: runtime check L
+// As object_invariants_element_popped_linked_and_pushed, with the element pushed on only one of two ways. The function
+// proves nothing about its destructions, so the program stops at the check instead of reading the destroyed `M`.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct X([*mut N] n)
+struct Z(*mut N n)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+@tls
+mut *mut Z _G = new Z(new N(1, some(new M(2, none))))
+u0 f(&mut Z b, &mut Z _c, &mut X x, &mut X _y, i64 k) {
+    mut e := x.n.pop() else return
+    el := &mut *e
+    if true {
+        _a := [&mut e]
+    }
+    if k == 3 { x.n.push(e) } else { b.n = e }
+    w := &*x.n[0].kid?!
+    el.kid = none
+    io::println(f"{w.v}")
+}
+u8 main() {
+    b := new Z(mk(3))
+    x := new X([mk(4)])
+    f(&mut *b, &mut *b, &mut *x, &mut *x, 3)
+    0
+}

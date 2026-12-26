@@ -1,0 +1,37 @@
+//@ panic: runtime check L
+// NEGATIVE: a struct without pointers is moved into an optional field of a new node. A link into it is a link into the
+// node: the list can't be destroyed while the link is used.
+use std.io
+
+struct Mark(i64 row, u1 set)
+struct Node(?Mark mark, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+
+impl List {
+    u0 mut.push(i64 row) {
+        n := new Node(some(Mark(row, true)), none, none)
+        if some(old) = this.head {
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }
+        this.head = some(n)
+    }
+    u0 mut.clear() { this.head = none }
+}
+
+u0 clear_beside(&mut List l, &mut Node at) {
+    if some(m) = &mut at.mark {
+        l.clear()
+        n := new Node(some(Mark(77, true)), none, none)
+        io::println(f"{m.row}")
+        if some(k) = n.mark { io::println(f"{k.row}") }
+    }
+}
+
+u8 main() {
+    mut l := List(none)
+    for i in 0..3 { l.push(i) }
+    ?&mut Node first = l.head
+    if some(at) = first { clear_beside(&mut l, at) }
+    0
+}

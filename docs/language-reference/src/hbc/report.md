@@ -253,6 +253,18 @@ rule. If you know for another reason that the field is `none`, an [`assume`](ass
 
 If no such rule would be enough, the report says at which point the proof ends.
 
+A function that stores a pointer where the compiler does not follow it can't use these rules, and breaks those it might
+change. The report names that statement in both cases:
+
+```text
+... the invariants of the data structures are not used in `give`, because it stores a pointer where the compiler does not
+follow it, at shop.oof:19:5 in `give`
+... (it does not: a pointer is stored where the compiler does not follow it in main; the write at shop.oof:28:10 in `main`
+breaks it)
+```
+
+If you move the statement to a function of its own that does not touch the structure, the rules hold for the rest.
+
 ## Lifetime checks of live link variables
 
 If a link in a local variable makes a lifetime check fail, and the variable is used afterwards, the program is rejected

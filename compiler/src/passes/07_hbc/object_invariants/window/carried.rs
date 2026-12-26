@@ -219,9 +219,8 @@ impl<'r> Exec<'_, 'r> {
     pub(super) fn compare(&mut self, equal: bool, a: &Operand, b: &Operand) -> Res<V> {
         let (x, y) = (self.operand(a)?, self.operand(b)?);
         let (Some(m), Some(n)) = (self.scalar(a, x), self.scalar(b, y)) else {
-            self.st.escape(x);
-            self.st.escape(y);
-            return Ok(V::Unknown);
+            // (a comparison of pointers stores nothing)
+            return Ok(self.number());
         };
         if let Some(same) = self.st.nums.equal(m, n) {
             return Ok(V::Bool(same == equal));
@@ -242,11 +241,11 @@ impl<'r> Exec<'_, 'r> {
         if !(unsigned(a) && unsigned(b)) || matches!((a, b), (Operand::Const(_), Operand::Const(_))) {
             self.operand(a)?;
             self.operand(b)?;
-            return Ok(V::Unknown);
+            return Ok(self.number());
         }
         let (x, y) = (self.operand(a)?, self.operand(b)?);
         let (Some(m), Some(n)) = (self.scalar(a, x), self.scalar(b, y)) else {
-            return Ok(V::Unknown);
+            return Ok(self.number());
         };
         // as `p < q`, possibly negated
         let (p, q, negated) = match op {

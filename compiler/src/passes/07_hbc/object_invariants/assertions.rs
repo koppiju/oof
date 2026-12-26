@@ -22,10 +22,6 @@ impl Candidates {
         if placed {
             out.unevaluated.push("the placement of index elements (`ElemPlaced`): it calls the placement function".into());
         }
-        // (without invariants the window check does nothing: it neither assumes nor establishes facts)
-        if self.is_empty() {
-            return out;
-        }
         // (a call of a stable function, or of `swap_remove` on an index, is a statement of the caller's window: the
         // caller establishes nothing for it)
         let statement = |f: &DefId| self.indexes.stable.contains(f) || self.indexes.swap_remove.contains(f);

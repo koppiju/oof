@@ -1,0 +1,31 @@
+//@ panic: L0001
+// The initializer of a global runs the function that keeps a link to a node in an object of its own while `cut` destroys the
+// node. The check has to know that the function is entered from there.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    b := new N(2, none, none)
+    a := new N(1, some(b), none)
+    if some(n) = &mut a.next { n.prev = some(&mut *a) }
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+?&mut N part(&mut N a) { if some(n) = &mut a.next { return some(&mut *n) }
+    none }
+u0 use_it(&mut N a) {
+    if some(q) = part(a) {
+        h := new q
+        cut(a)
+        x := new N(77, none, none)
+        w := *h
+        io::println(f"{w.v} {x.v}")
+    }
+}
+i64 whole() { g := make()
+    use_it(&mut *g)
+    1 }
+@tls mut i64 k = whole()
+u8 main() { io::println(f"{k}")
+    io::println("end")
+    0
+}

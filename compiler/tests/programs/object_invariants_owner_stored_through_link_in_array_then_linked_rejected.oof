@@ -1,0 +1,29 @@
+//@ compile-fail: `w` may still link into it and is used afterwards
+// The owner is stored through a link to the element of another array. The link `w` goes
+// into the object that is destroyed below.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+*mut N mk(i64 v) { new N(v, some(new M(v * 10, none))) }
+[*mut N] mka() { mut a := new [*mut N]
+    a.push(mk(1))
+    a.push(mk(2))
+    a }
+u0 f() {
+    z := mk(9)
+    zl := &mut *z
+    if some(k) = &zl.kid { if k.v < 0 { return } }
+    mut b := mka()
+    a := [&mut b[0]]
+    if some(k) = &b[0].kid { if k.v < 0 { return } }
+    l := a[0]
+    *l = z
+    w := &*b[0].kid?!
+    zl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    f()
+    0
+}

@@ -10,7 +10,7 @@
 //!
 //! One function says which calls are followed ([`followed`]), from the types of the arguments and from what their
 //! links were taken of. The scan, the window check and the question whether a body has to be executed at all
-//! ([`Candidates::swaps_slots`](super::Candidates)) all ask it, so that none of them relies on another one
+//! ([`super::untouched`]) all ask it, so that none of them relies on another one
 //! following a call it does not.
 
 use super::pointee;

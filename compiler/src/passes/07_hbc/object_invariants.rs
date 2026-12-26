@@ -48,6 +48,7 @@
 //!   So the end of a window asks the state who holds an object, never which field was written. Which
 //!   places the state follows is decided by one function (`followed`): an object stored in any other place is marked
 //!   as escaped, and its struct is in `held_elsewhere`. The rules rely on it, the state does not notice if it is missed.
+//!   A body that stores a pointer where the state has no name for the place is given up ([`window`]).
 //! - *An object is left out of a sync point only if it is passed on there*: `Detached` and `OwnedOrFree` make an
 //!   exception for an object that a variable holds and gives to a call or returns (`State::transit_out`), for no
 //!   object holds it on either side. A link that is passed on hands over nothing: its target stays where it is
@@ -163,7 +164,7 @@
 //! # Use
 //!
 //! The facts analysis ([`super::facts`]) holds the fact `Clean` from a sync point until the first statement for
-//! which [`Candidates::disturbs`] holds; while it does, the invariants are true of every object the body names.
+//! which [`Candidates::disturbs`] holds ([`untouched`]); while it does, the invariants are true of every object the body names.
 
 mod assertions;
 mod callers;
@@ -175,6 +176,7 @@ mod scan;
 mod state;
 mod swap;
 mod through;
+mod untouched;
 mod window;
 mod writes;
 
@@ -338,21 +340,6 @@ impl Candidate {
         }
     }
 
-    /// Whether the candidate speaks about the elements of arrays (of links or of owners, [`index`]).
-    fn is_about_elements(&self) -> bool {
-        matches!(
-            self,
-            Candidate::ElemOwned(_)
-                | Candidate::ElemPlaced { .. }
-                | Candidate::ElemDistinct { .. }
-                | Candidate::ArrDistinct { .. }
-                | Candidate::ElemIn { .. }
-                | Candidate::ElemMirror { .. }
-                | Candidate::OwnedIn { .. }
-                | Candidate::Beside { slots: Slots::Index, .. }
-        )
-    }
-
     /// Whether the candidate speaks about the elements of an array of owners: their keys, or the links between them.
     fn about_owned_elements(&self) -> bool {
         matches!(self, Candidate::ArrDistinct { .. } | Candidate::ElemIn { .. } | Candidate::ElemMirror { .. })
@@ -426,9 +413,6 @@ const _: fn() = || {
 pub(crate) struct Candidates {
     set: BTreeSet<Candidate>,
     by_field: FxHashMap<FieldRef, Vec<Candidate>>,
-    /// the structs of which a new object may break a candidate: those it quantifies over, and those that may come to
-    /// hold an object it speaks about
-    holders: BTreeSet<TyId>,
     /// the owner fields a write of which may change what the objects of a struct with an `Owned` candidate own
     paths: BTreeSet<FieldRef>,
     /// the destruction checks into whose group no stored link points, as the window check has shown, each with the
@@ -436,21 +420,22 @@ pub(crate) struct Candidates {
     destructions: Vec<(InstrId, window::Premises)>,
     /// for destruction checks that are not proven: why not ([`window::Gap`])
     gaps: FxHashMap<InstrId, window::Gap>,
+    /// the functions whose checks are not judged because they let go of a pointer, with the function and the statement
+    /// that does (it may be in a callee that is executed through; [`window::Outcome::let_go`])
+    let_go: FxHashMap<DefId, (DefId, Span)>,
     /// the candidates that do not hold, for the report ([`Candidates::advice`])
     dropped: Vec<Dropped>,
     /// where the program stores links
     links: LinkClasses,
     /// the fields of all structs of the program by their type: what a link to storage of that type may point to
     slots: std::sync::Arc<FxHashMap<TyId, Vec<FieldRef>>>,
-    /// the types of the fields the candidates speak about
-    slot_types: BTreeSet<TyId>,
+    /// the types of storage and of new objects that concern the candidates
+    concerned: untouched::Concerned,
     types: std::sync::Arc<TypeMemo>,
     /// the assumed facts about locals
     contracts: Contracts,
     /// the fields that hold objects of each struct ([`holder_fields`])
     holder_fields: std::sync::Arc<Holders>,
-    /// the structs with an `Up` or a `Detached` candidate
-    up: BTreeSet<TyId>,
     /// the structs with a `Detached` candidate
     detached: BTreeSet<TyId>,
     /// the candidates by the structs that a state must name for a window to break them ([`Candidates::may_break`])
@@ -473,8 +458,6 @@ pub(crate) struct Candidates {
     /// (`ArrDistinct`, `ElemMirror`), in the order of the set: if there are any, whether a state is possible depends
     /// on more than its start part
     keyed: Vec<Candidate>,
-    /// whether a candidate speaks about the elements of arrays ([`Candidate::is_about_elements`])
-    about_elements: bool,
     /// the functions every call of which is executed through ([`inlined_callees`]): their return is no sync point
     inlined: std::sync::Arc<BTreeSet<DefId>>,
     /// the functions among `inlined` that have no window of their own: their calls are no sync points either, and
@@ -763,6 +746,20 @@ impl Contracts {
         self.of(f).filter_map(|x| match x { Fact::ReturnIx(_, r) => Some(*r), _ => None }).collect()
     }
 
+    /// Removes the facts that no body has established, so that every fact of a solution is true (`--assert-proofs` tests
+    /// them wherever the function is entered). Nothing was concluded from them: without a candidate (`unjudged`)
+    /// no body is judged at all, and a `windowless` function has no window that assumes something at its entry.
+    fn keep_established(&mut self, unjudged: bool, windowless: &BTreeSet<DefId>) {
+        if unjudged {
+            self.facts.clear();
+        }
+        for f in windowless {
+            if let Some(facts) = self.facts.get_mut(f) {
+                std::sync::Arc::make_mut(facts).retain(|x| !matches!(x, Fact::Entry(..) | Fact::EntryNone(..)));
+            }
+        }
+    }
+
     /// The functions the body calls directly.
     fn callees(body: &Body) -> impl Iterator<Item = DefId> + '_ {
         body.blocks.iter().filter_map(|bb| match &bb.terminator.kind {
@@ -956,6 +953,9 @@ impl Contracts {
             let enums = typed.enums.values().filter_map(|e| e.destructor.as_ref());
             structs.chain(enums).map(|d| d.def).collect()
         };
+        // (their calls are statements of the window, so no call would establish what they assume)
+        let indexes = &invariants.indexes;
+        let as_statement = |d: &DefId| indexes.stable.contains(d) || indexes.swap_remove.contains(d);
         for (def, body) in bodies.iter().filter(|(d, _)| runs(d)) {
             let ty = |l: Local| body.locals[l.0 as usize].ty;
             let link_to = |l: Local| pointee(rel, ty(l)).filter(|_| rel.is_linkish(ty(l)));
@@ -1013,7 +1013,7 @@ impl Contracts {
                 let fields = target.into_iter().flat_map(|t| (0..field_count(rel, t)).map(move |g| (t, g)));
                 fields.filter(|(t, g)| field_ty(rel, *t, *g).is_some_and(|f| is_optional(rel, f))).map(|(_, g)| g)
             };
-            if called.contains(def) && !indirect.contains(def) && !destructors.contains(def) {
+            if called.contains(def) && !indirect.contains(def) && !destructors.contains(def) && !as_statement(def) {
                 for below in params() {
                     let holders = params().filter(|h| fits(below, *h));
                     facts.extend(holders.map(|holder| Fact::Entry(*def, Rel { below, holder })));
@@ -1397,48 +1397,20 @@ impl Candidates {
     fn new(rel: &TypeRel, set: BTreeSet<Candidate>, holder_fields: &std::sync::Arc<Holders>) -> Candidates {
         let mut by_field: FxHashMap<FieldRef, Vec<Candidate>> = FxHashMap::default();
         let mut paths = BTreeSet::new();
-        let mut holders: BTreeSet<TyId> = set.iter().map(Candidate::holder).collect();
         for c in &set {
             let mut fields = c.fields();
-            if let Candidate::Owned(f) | Candidate::ElemOwned(f) = c {
-                // the owner fields below the holder, and the fields that store a struct inline: a write to one of
-                // them moves what the holder owns
-                let structs = owned_structs(rel, f.strukt).into_iter().chain([f.strukt]);
-                let fields_of = |s: TyId| [owner_fields(rel, s), inline_fields(rel, s)].concat();
-                let below: Vec<FieldRef> = structs.flat_map(fields_of).collect();
-                if matches!(c, Candidate::Owned(_)) {
-                    paths.extend(below.iter().copied());
-                }
-                fields.extend(below);
+            let holding = c.holding(rel, holder_fields);
+            if matches!(c, Candidate::Owned(_)) {
+                paths.extend(holding.iter().copied());
             }
-            if let Candidate::Up(f) | Candidate::Detached(f) = c {
-                // what holds the objects: a write there changes which object the link may point to, and so does a
-                // new object that is built around one of them
-                let holding = holder_fields.get(&f.strukt).into_iter().flatten().copied();
-                holders.extend(holding.clone().map(|g| g.strukt));
-                fields.extend(holding);
-            }
-            if let Candidate::OwnedOrFree(f) = c
-                && let Some(target) = field_ty(rel, f.strukt, f.field).and_then(|t| pointee(rel, t))
-            {
-                // what holds the target and the objects above it: a write there changes what owns the target, and so
-                // does a new object that is built around one of them
-                let above = held_by(holder_fields, target);
-                let holding = above.iter().chain([&target]).flat_map(|s| holder_fields.get(s).into_iter().flatten());
-                fields.extend(holding.copied());
-                holders.extend(&above);
-            }
+            fields.extend(holding);
             fields.sort();
             fields.dedup();
             for f in fields {
                 by_field.entry(f).or_default().push(*c);
             }
         }
-        let mut slot_types: BTreeSet<TyId> = by_field.keys().filter_map(|f| field_ty(rel, f.strukt, f.field)).collect();
-        // (an element of an array of owners is storage of the owner's type)
-        let elements: Vec<TyId> = slot_types.iter().filter_map(|t| owner_array(rel, *t).map(|(elem, _)| elem)).collect();
-        slot_types.extend(elements);
-        let up = set.iter().filter_map(|c| match c { Candidate::Up(f) | Candidate::Detached(f) => Some(f.strukt), _ => None }).collect();
+        let concerned = untouched::Concerned::new(rel, &set, holder_fields, by_field.keys());
         let holder_fields = holder_fields.clone();
         let detached = set.iter().filter_map(|c| match c { Candidate::Detached(f) => Some(f.strukt), _ => None }).collect();
         let (mut by_struct, mut everywhere) = (FxHashMap::<TyId, Vec<Candidate>>::default(), Vec::new());
@@ -1484,11 +1456,9 @@ impl Candidates {
         let keyed = keyed.copied().collect();
         Candidates {
             by_field,
-            holders,
             paths,
-            slot_types,
+            concerned,
             holder_fields,
-            up,
             detached,
             by_struct,
             everywhere,
@@ -1498,7 +1468,6 @@ impl Candidates {
             owned_fields,
             owned_or_free_fields,
             keyed,
-            about_elements: set.iter().any(Candidate::is_about_elements),
             set,
             ..Candidates::default()
         }
@@ -1585,6 +1554,18 @@ impl Candidates {
             .collect();
         let classes: BTreeSet<FieldRef> =
             roots.iter().flat_map(|r| self.links.fields.get(r).into_iter().flatten().copied()).collect();
+        // (without a link class no candidate would have been needed)
+        if let Some((f, span)) = self.let_go.get(&body.owner)
+            && !classes.is_empty()
+        {
+            let detail = format!(
+                "the invariants of the data structures are not used in `{}`, because it stores a pointer where the \
+                 compiler does not follow it, at {}",
+                tcx.program.def(body.owner).name,
+                statement_in(rel, *f, *span)
+            );
+            return Some(Advice { detail, remedy: None });
+        }
         let empties = |c: &Candidate| match (*c, field) {
             (Candidate::NoneTogether { strukt, then, .. }, Some(f)) => strukt == f.strukt && then == f.field,
             (Candidate::End { target, .. }, Some(f)) => target == f,
@@ -1627,8 +1608,7 @@ impl Candidates {
         // the candidate may have fallen because one it rests on fell before: that one is what a write breaks
         let cause = self.cause(dropped);
         let write = cause.write.map(|(f, span)| {
-            let (file, line, column) = items::short_location(tcx.program, tcx.def_module(f), span.lo);
-            format!("; the write at {file}:{line}:{column} in `{}` breaks it", tcx.program.def(f).name)
+            format!("; the write at {} breaks it", statement_in(rel, f, span))
         });
         let rests_on = match cause.candidate == dropped.candidate {
             true => String::new(),
@@ -1762,62 +1742,6 @@ impl Candidates {
         fields.into_iter().any(|f| field_ty(rel, f.strukt, f.field).is_some_and(|t| owner_array(rel, t).is_some()))
     }
 
-    /// Whether the body may change the contents of an index field or of an array of owners that a candidate about
-    /// elements speaks about ([`index`]): it pushes, pops, replaces, swaps, calls `swap_remove`, or writes an indexed
-    /// place.
-    fn touches_keyed(&self, body: &Body) -> bool {
-        use crate::datastructures::ir::hir::Intrinsic;
-        if !self.about_elements {
-            return false;
-        }
-        let indexed = |p: &Place| p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_)));
-        body.blocks.iter().any(|bb| {
-            let writes = bb.statements.iter().any(|st| matches!(&st.kind, StatementKind::Assign(dest, _) | StatementKind::SetNone(dest) if indexed(dest)));
-            let calls = match &bb.terminator.kind {
-                TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap, .. }, .. } => true,
-                TerminatorKind::Call { callee: Callee::Fn(f), .. } => self.indexes.swap_remove.contains(f),
-                _ => false,
-            };
-            writes || calls
-        })
-    }
-
-    /// Whether the body has a `swap` the window check follows ([`swap`]) on slots of the type of a field an invariant
-    /// speaks about, or of the elements of such a field: the call writes such slots without a statement that names
-    /// them.
-    fn swaps_slots(&self, rel: &TypeRel, body: &Body) -> bool {
-        if self.is_empty() || !body.blocks.iter().any(|bb| swap::swap_args(&bb.terminator.kind).is_some()) {
-            return false;
-        }
-        let links = scan::Links::of(rel, body);
-        let swapped = |bb: &crate::datastructures::ir::mir::BasicBlock| {
-            swap::swap_args(&bb.terminator.kind).and_then(|args| swap::followed(rel, &body.locals, &links, args))
-        };
-        body.blocks.iter().filter_map(swapped).any(|slot| self.slot_types.contains(&slot))
-    }
-
-    /// Whether the body works on elements of arrays in a way an `Up` candidate may depend on: it pushes, pops,
-    /// replaces or swaps, or writes or moves an indexed place.
-    fn touches_elements(&self, body: &Body) -> bool {
-        use crate::datastructures::ir::hir::Intrinsic;
-        if self.up.is_empty() {
-            return false;
-        }
-        let indexed = |p: &Place| p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_)));
-        let moves = |o: &Operand| matches!(o, Operand::Move(p) if indexed(p));
-        body.blocks.iter().any(|bb| {
-            let statements = bb.statements.iter().any(|st| match &st.kind {
-                StatementKind::Assign(dest, rv) => indexed(dest) || rv.operands().into_iter().any(moves),
-                StatementKind::SetNone(p) => indexed(p),
-                _ => false,
-            });
-            statements
-                || matches!(&bb.terminator.kind, TerminatorKind::Call {
-                    callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap, .. }, ..
-                })
-        })
-    }
-
     /// Whether the body holds a bag or a link to one ([`bags`]) of a type with a `BackIndex` candidate: it may
     /// change the bag's elements.
     fn touches_bags(&self, rel: &TypeRel, body: &Body) -> bool {
@@ -1871,49 +1795,12 @@ impl Candidates {
             .collect()
     }
 
-    /// Whether the statement may leave an object that breaks an invariant: it writes (or moves out of) a field an
-    /// invariant speaks about, or builds a value of a struct an invariant quantifies over. (Writes that reach such
-    /// a field without naming it do not occur in a program with invariants about it: [`scan`].)
-    pub(crate) fn disturbs(&self, rel: &TypeRel, body: &Body, st: &StatementKind) -> bool {
-        if self.is_empty() {
-            return false;
-        }
-        let writes = |p: &Place| self.may_write(rel, body, p);
-        let moves = |rv: &Rvalue| rv.operands().into_iter().any(|o| matches!(o, Operand::Move(p) if writes(p)));
-        match st {
-            StatementKind::Assign(dest, rv) => {
-                let builds = matches!(rv, Rvalue::Aggregate(AggregateKind::Struct(_), _))
-                    && rel.place_ty(&body.locals, dest).is_none_or(|t| self.holders.contains(&t));
-                builds || writes(dest) || moves(rv)
-            }
-            StatementKind::SetNone(p) => writes(p),
-            _ => false,
-        }
-    }
-
-    /// Whether a write to the place may write a field an invariant speaks about: it names one, or it writes the
-    /// target of a link to storage of the type of one. (Other writes that reach such a field without naming it do
-    /// not occur in a program with invariants about it: [`scan`].)
-    fn may_write(&self, rel: &TypeRel, body: &Body, place: &Place) -> bool {
-        match written(rel, &body.locals, place) {
-            Written::Field(f) => self.tracked(f),
-            Written::Target(Some(t)) => self.slot_types.contains(&t),
-            _ => false,
-        }
-    }
-
     /// The field of a struct the place names (possibly its payload), if an invariant speaks about it.
     pub(crate) fn field_at(&self, rel: &TypeRel, body: &Body, place: &Place) -> Option<FieldRef> {
         match written(rel, &body.locals, place) {
             Written::Field(f) if self.tracked(f) => Some(f),
             _ => None,
         }
-    }
-
-    /// Like [`Self::disturbs`], for the destination and the moved arguments of a call.
-    pub(crate) fn call_disturbs(&self, rel: &TypeRel, body: &Body, dest: &Place, args: &[Operand]) -> bool {
-        let writes = |p: &Place| self.may_write(rel, body, p);
-        !self.is_empty() && (writes(dest) || args.iter().any(|o| matches!(o, Operand::Move(p) if writes(p))))
     }
 }
 
@@ -2367,6 +2254,9 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
         parallel::map(&defs, |d| window::check(rel, &solved.executed[d], proven))
     };
     for (d, outcome) in defs.iter().zip(outcomes) {
+        if let Some(at) = outcome.let_go {
+            proven.let_go.insert(*d, (written_in(bodies, *d, at), at));
+        }
         let is_ownership = |id: &InstrId| id.kind == RtKind::OwnershipCheck;
         let (ownership, destructions): (Vec<_>, Vec<_>) = outcome.proven.into_iter().partition(|(id, _)| is_ownership(id));
         proven.ownership.extend(ownership.into_iter().map(|(id, _)| id));
@@ -2410,13 +2300,12 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
     }
 }
 
-/// The destruction checks of a body (and the checks of moves out of an object).
+/// The destruction checks of a body.
 fn check_ids(body: &Body) -> Vec<InstrId> {
     let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
     statements
         .filter_map(|st| match &st.kind {
             StatementKind::DestroyGroup { check: Some(id), .. } => Some(*id),
-            StatementKind::Rt(op) if matches!(op.kind, crate::datastructures::ir::mir::RtOpKind::CheckUnlinked { .. }) => Some(op.id),
             _ => None,
         })
         .collect()
@@ -2455,6 +2344,7 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
     };
     let Fixpoint { dropped, executed, exploded, rounds, windowless_wanted, .. } = fixpoint;
     proven.dropped = dropped;
+    proven.contracts.keep_established(proven.set.is_empty(), &proven.windowless);
     Some(Solved { proven, executed, exploded, rounds, windowless_wanted })
 }
 
@@ -2881,6 +2771,12 @@ fn drop_failed(
             dropped.push(Dropped { candidate, why, write: at.get(&candidate).copied(), round });
         }
     }
+}
+
+/// Where the statement at `span` of the function `f` is, for a report.
+fn statement_in(rel: &TypeRel, f: DefId, span: Span) -> String {
+    let (file, line, column) = items::short_location(rel.tcx.program, rel.tcx.def_module(f), span.lo);
+    format!("{file}:{line}:{column} in `{}`", rel.tcx.program.def(f).name)
 }
 
 /// The function a write at `span` belongs to, found while the body of `d` was executed: `d`, or the callee that was

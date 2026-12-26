@@ -49,6 +49,7 @@ struct Known {
     bags: Shared<Vec<Shared<Bag>>>,
     ixs: Shared<Vec<Shared<Ix>>>,
     violated: Shared<Vec<Candidate>>,
+    in_cell: bool,
     lost: Shared<BTreeSet<Slot>>,
     cells: Shared<Vec<TyId>>,
     cells_lost: Shared<BTreeSet<CellWrite>>,
@@ -89,6 +90,8 @@ fn parts(st: &State) -> (Blank, Known) {
         came_from: _,
         started,
         owner_stored,
+        // (the statement being executed)
+        at: _,
     } = st;
     let Rare {
         within,
@@ -96,6 +99,9 @@ fn parts(st: &State) -> (Blank, Known) {
         moved_below,
         violated,
         lost,
+        // (a path that has let go of a pointer goes no further)
+        let_go: _,
+        in_cell,
         pending,
         cells,
         cells_lost,
@@ -139,6 +145,7 @@ fn parts(st: &State) -> (Blank, Known) {
         ixs: ixs.clone(),
         violated: violated.clone(),
         lost: lost.clone(),
+        in_cell: in_cell.is_some(),
         cells: cells.clone(),
         cells_lost: cells_lost.clone(),
         blind: blind.clone(),

@@ -39,7 +39,7 @@ impl<'r> Exec<'_, 'r> {
                 _ => {}
             },
             Loc::Obj(o) => self.kill(o),
-            Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) | Loc::Bag(..) => {}
+            Loc::Unmodeled(_) | Loc::Elem(..) | Loc::Ix(..) | Loc::Bag(..) => {}
         }
     }
 
@@ -47,7 +47,7 @@ impl<'r> Exec<'_, 'r> {
     /// known yet.
     pub(super) fn want(&self, slot: Slot) {
         let Slot::Field(o, i) = slot else { return };
-        let unknown = self.st.get(slot).is_none_or(|v| v == V::Some) && self.st.is_unwritten(slot);
+        let unknown = self.st.get(slot).is_none_or(|v| matches!(v, V::Some(_))) && self.st.is_unwritten(slot);
         let pointer = field_ty(self.w.rel, self.st.objs[o].ty, i).is_some_and(|t| pointee(self.w.rel, t).is_some());
         if unknown && pointer && !self.st.rare.lost.contains(&slot) {
             self.wanted.set(Some(slot));

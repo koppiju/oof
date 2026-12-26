@@ -1,0 +1,26 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// As object_invariants_field_link_in_array_then_read, with the link in an enum value.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct Z(*mut N n)
+enum EL(A(&mut *mut N), B)
+u0 f() {
+    z := new N(9, some(new M(90, none)))
+    zl := &mut *z
+    b := new Z(z)
+    e := EL::A(&mut b.n)
+    match e {
+        A(q) => {
+            w := &*q.kid?!
+            zl.kid = none
+            _x := new M(77, none)
+            io::println(f"{w.v}")
+        }
+        B => {}
+    }
+}
+u8 main() {
+    f()
+    0
+}

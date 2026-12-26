@@ -46,6 +46,7 @@ version and compares it with what the first one claims:
 - Every *object invariant* is examined, a rule that the compiler found for all objects of a type, such as "a parent link leads
   to the owner".
 - Every fact that the compiler assumes when a function is called or returns is examined, such as "this field is `none`".
+  This includes facts the compiler draws no conclusion from.
 
 If a claim is wrong, the run stops with `error: wrong static proof: …` and exit code 123, and the message names the claim, the
 function and the place.

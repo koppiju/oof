@@ -108,14 +108,13 @@ pub struct ProofAssertions {
     pub proven: BTreeSet<InstrId>,
     /// the object invariants the analysis proved
     pub invariants: Vec<Invariant>,
-    /// the functions whose entry is a sync point: the invariants and the entry facts hold when they are entered
+    /// the functions whose entry is a sync point: the invariants hold when they are entered
     pub entered_synced: BTreeSet<DefId>,
     /// the functions whose return is a sync point: the invariants and the return facts hold when they return
     /// (a function that every caller executes through is none: no window starts behind its calls, and the analysis
     /// neither assumes nor establishes its return facts)
     pub returned_synced: BTreeSet<DefId>,
-    /// the facts of functions at their entries (of the functions in `entered_synced` only: elsewhere the analysis
-    /// does not assume them)
+    /// the facts of functions, true wherever they are entered
     pub entry_facts: Vec<(DefId, EntryFact)>,
     /// the facts of functions at their returns (likewise of the functions in `returned_synced` only)
     pub return_facts: Vec<(DefId, ReturnFact)>,

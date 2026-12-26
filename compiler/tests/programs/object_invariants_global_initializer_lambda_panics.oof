@@ -1,0 +1,38 @@
+//@ panic: L0001
+// As object_invariants_global_initializer_keeps_link_panics, with the list built in a lambda the initializer passes on, and
+// the link kept in a tuple in a global.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    c := new N(3, none, none)
+    lc := &mut *c
+    b := new N(2, some(c), none)
+    lb := &mut *b
+    lc.prev = some(lb)
+    a := new N(1, some(b), none)
+    lb.prev = some(&mut *a)
+    a.prev = some(lc)
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+?&mut N part(&mut N a) { a.prev }
+@tls mut (i64, ?&mut N) held = (1, none)
+u0 use_it(&mut N a) {
+    held.1 = part(a)
+    cut(a)
+    x := new N(77, none, none)
+    if some(p) = held.1 { io::println(f"{p.v}") }
+    io::println(f"{x.v}")
+    held.1 = none
+}
+i64 app(fn i64 (i64) f) { f(1) }
+i64 start() { mut i64 s = 5
+    app(x => { h := make()
+        use_it(&mut *h)
+        s += x
+        s }) }
+@tls mut i64 k = start()
+u8 main() { io::println(f"{k}")
+    io::println("end")
+    0
+}
