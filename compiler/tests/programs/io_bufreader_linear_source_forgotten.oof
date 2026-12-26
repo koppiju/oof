@@ -1,11 +1,11 @@
 //@ compile-fail: hint: consume `r` with a function of `BufReader` that takes it by value (like `into_inner`)
-// A `BufReader` of a file is linear like the file: it must be consumed, and `into_inner` gives the file back.
-use std.fs::{ File, Path }
+// A `BufReader` of a socket is linear like the socket: it must be consumed, and `into_inner` gives the socket back.
+// (A reader of a file is affine like the file, `io_bufreader_affine_source`.)
 use std.io::{ BufReader }
+use std.net::{ TcpStream }
 
 u8 main() {
-    Path p = "never-read.txt"
-    mut r := BufReader(File::open(p)!!)
+    mut r := BufReader(TcpStream::connect("localhost", 7)!!)
     mut line := new [char]
     discard r.read_line(&mut line)!!
     0

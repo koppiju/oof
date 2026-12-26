@@ -13,8 +13,9 @@ use std.process::{ Command, ExitStatus }
 A started program is a `Child`, which is *linear*: it must be consumed with `child->wait()`, so a program can never
 leave a process behind unnoticed (as a zombie) by forgetting it. `wait` closes the pipes the program still holds
 and returns how it ended. The pipe ends taken from a `Child` (`take_stdin`, `take_stdout`, `take_stderr`) are
-[`fs::File`](fs.md)s, linear too: the caller must close them. Closing the pipe to the program's standard input is
-how it sees the end of its input.
+[`fs::File`](fs.md)s, which close themselves where they are destroyed (*since 0.0.9*; linear before, they had to
+be closed). Closing the pipe to the program's standard input, or letting it go out of scope, is how the program sees
+the end of its input.
 
 Standard output is flushed before a program starts, so that the program's output follows what was printed before.
 A program's standard streams are inherited from this process unless the command connects them to pipes.
@@ -82,7 +83,7 @@ A started program with the parent's ends of its pipes.
 | Method | Description |
 |---|---|
 | `pub u32 .pid()` | The id of the process. |
-| `pub ?fs::File mut.take_stdin()` | The pipe to the program's standard input, if the command connected it and it was not taken before. The caller owns it and must close it. |
+| `pub ?fs::File mut.take_stdin()` | The pipe to the program's standard input, if the command connected it and it was not taken before. The caller owns it; closing it (or letting it go out of scope) ends the program's input. |
 | `pub ?fs::File mut.take_stdout()` | The pipe from the program's standard output, likewise. |
 | `pub ?fs::File mut.take_stderr()` | The pipe from the program's standard error, likewise. |
 | `pub ExitStatus wait(Self c)` | `c->wait()`: closes the pipes that were not taken (standard input first, so that the program sees its end), waits for the program to end and returns how it ended. Consumes the child. An interruption by a signal is retried; any other failure (rare: the process was waited for by other means) panics (*since 0.0.9*, D218). |
@@ -136,13 +137,11 @@ u8 main() {
     if some(input) = child.take_stdin() {
         mut f := input
         discard f.write("through two pipes\n") catch { 0 }
-        f->drop()
-    }
+    }                                    // `f` is closed here: `cat` sees the end of its input
     if some(output) = child.take_stdout() {
         mut f := output
         mut [char; 64] buf = ['\0'; 64]
         n := f.read(&mut buf) catch { 0 }
-        f->drop()
         if n <= buf.len { io::print(buf[..n]) }
     }
     io::println(child->wait())

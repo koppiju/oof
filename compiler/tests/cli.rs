@@ -91,6 +91,18 @@ fn static_mode_errors_name_the_attribute_and_the_reason() {
     assert!(stderr.contains("note: hint: clear the links into the object"), "{stderr}");
 }
 
+/// Calling the implicit destructor of a library type by name (`f->drop()` of a `File`) is an error whose hint is
+/// `discard`: removing `@implicit` is no option outside the declaring module.
+#[test]
+fn implicit_library_destructors_are_not_called_by_name() {
+    let file = std::path::Path::new("tests/programs/fs_file_drop_call.oof");
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("error: the destructor `File::drop` cannot be called explicitly\n"), "{stderr}");
+    assert!(stderr.contains("note: hint: destroy the value early with `discard x`\n"), "{stderr}");
+    assert!(!stderr.contains("remove `@implicit`"), "{stderr}");
+}
+
 /// The error for an unconsumed linear value suggests only the consumers that can be called where it is reported: a
 /// private destructor of the library or of another module is never suggested, and without any visible consumer the
 /// error explains how the value can leave the scope instead.
@@ -99,12 +111,13 @@ fn linear_errors_suggest_only_visible_consumers() {
     let file = std::path::Path::new("tests/programs/linear_library_handle_forgotten.oof");
     let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
     assert_eq!(code, Some(1));
-    // `File::drop` is the public error-path destructor: it may be called to give a file up
-    let msg = "error: value of linear type `File` must be consumed: call `File::close`, `File::drop` or `File::try_close`\n";
+    // `TcpListener::drop` is the public error-path destructor: it may be called to give a listener up
+    let msg = "error: value of linear type `TcpListener` must be consumed: call `TcpListener::close`, \
+               `TcpListener::drop`, `TcpListener::into_fd` or `TcpListener::try_close`\n";
     assert!(stderr.contains(msg), "{stderr}");
-    assert!(stderr.contains("note: `File::close` consumes values of `File`\n"), "{stderr}");
-    assert!(stderr.contains("`File::drop` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
-    assert!(stderr.contains("  note: hint: consume `f` with `f->close()`\n"), "{stderr}");
+    assert!(stderr.contains("note: `TcpListener::close` consumes values of `TcpListener`\n"), "{stderr}");
+    assert!(stderr.contains("`TcpListener::drop` is `@implicit(on_error)`: it runs implicitly only where"), "{stderr}");
+    assert!(stderr.contains("  note: hint: consume `l` with `l->close()`\n"), "{stderr}");
     assert!(!stderr.contains("@linear` from") && !stderr.contains("error-path destructor,"), "{stderr}");
 
     let file = std::path::Path::new("tests/programs/linear_private_drop_other_module_forgotten.oof");

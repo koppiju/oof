@@ -453,7 +453,6 @@ u64 copy(Path from, Path to) !FsErr {
     m := src.metadata()!
     mut dst := fs::OpenOptions().write().create().truncate().mode(m.permissions).open(to)!
     n := copy_rest(&mut src, &mut dst, m.permissions)!
-    src->drop()
     dst->try_close()!
     n
 }

@@ -12,8 +12,9 @@ Conventions:
   (`[]u8`).
 - Failures are variants of small error enums without payloads, one per module (`FsErr`, `ConsoleErr`, …). The port
   maps the system's error codes to them; codes without a portable meaning become `Other`.
-- Handles (`fs::File`, `fs::Dir`, `net::Socket`) are [linear](../items/structs.md#linear-structs): forgetting to
-  close one is a compile error.
+- Handles (`fs::Dir`, `net::Socket`) are [linear](../items/structs.md#linear-structs): forgetting to close one is a
+  compile error. A file (`fs::File`) is [affine](../items/structs.md#affine-structs) (*since 0.0.9*): its
+  destructor closes it, ignoring a failure, and `try_close` reports one.
 - Functions that cannot be made safe at this level (`sal.heap`) are `unsafe`.
 - Every function is proven statically: using `sal` adds no entry to the
   [instrumentation report](../hbc/report.md).
@@ -29,7 +30,7 @@ behaviour are listed in the
 
 The interface of every SAL module is fixed by liboof, in *reference modules* (`liboof/sal/api/x.oof` for
 `sal.x`, *since 0.0.8*): declarations only, functions without bodies, and handle types without fields
-(`@linear pub struct File`), whose fields each port supplies. When a program uses a SAL module, the compiler
+(`@linear pub struct Dir`), whose fields each port supplies. When a program uses a SAL module, the compiler
 checks the port's module against its reference module: it must declare exactly the public items of the interface,
 with the same signatures and attributes (compared as written, ignoring layout and comments). A mismatch is reported
 at the port's module:

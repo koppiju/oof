@@ -1,0 +1,10 @@
+//@ compile-fail: the destructor `File::drop` cannot be called explicitly
+// A file is affine: its destructor closes it wherever it is destroyed and cannot be called by name. `discard f`
+// closes a file early.
+use std.fs::{ File }
+
+u8 main() {
+    f := File::open("fs_file_drop_call.oof") catch { return 1 }
+    f->drop()
+    0
+}

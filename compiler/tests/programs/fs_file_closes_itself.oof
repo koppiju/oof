@@ -1,0 +1,64 @@
+//@ run
+// A `File` is affine: it is closed where it is destroyed, ignoring a failure to close. Files that go out of scope,
+// are overwritten, given up with `discard`, held by a growable array or by a struct, or left behind by an error exit
+// are all closed: opening far more files than a process may hold at once (usually 1024) succeeds. A buffered reader
+// of a file is affine like the file.
+use std.fs::{ File, FsErr, Path }
+use std.io
+use std.io::{ BufReader }
+
+// A struct holding a file is affine too: the file is closed with it.
+struct Log(File file, u32 lines)
+
+// Opens `p` `n` times and lets each file go out of scope at the end of the loop body.
+u0 open_often(Path p, u32 n) !FsErr {
+    for _ in 0..n {
+        mut f := File::open(p)!
+        discard f.read_text()
+    }
+}
+
+// Overwrites one variable with new files: each assignment closes the file it replaces.
+u0 reopen(Path p, u32 n) !FsErr {
+    mut f := File::open(p)!
+    for _ in 0..n { f = File::open(p)! }
+    discard f
+}
+
+// Fills a growable array with files and drops it: every element is closed.
+u0 collect(Path p, u32 n) !FsErr {
+    mut files := new [File]
+    for _ in 0..n { files.push(File::open(p)!) }
+    io::println(f"held at once: {files.len}")
+}
+
+// Leaves through an error while holding a file: the file is closed on the error path.
+u0 fail_holding(Path p) !FsErr {
+    _held := File::open(p)!
+    discard File::open("fs_file_closes_itself.missing")!
+}
+
+u8 main() {
+    Path p = "fs_file_closes_itself.txt"
+    mut w := File::create(p)!!
+    w.write_text("written, then closed at the end of the scope\n")
+    discard w
+    mut log := Log(File::append(p)!!, 0)
+    log.file.write_text("appended through a struct\n")
+    log.lines += 1
+    discard log
+    mut r := BufReader(File::open(p)!!)
+    mut line := new [char]
+    discard r.read_line(&mut line)!!
+    io::println(f"first line: {line}")
+    mut f := File::open(p)!!
+    io::print(f.read_text())
+    for _ in 0..3000 { fail_holding(p) catch {} }
+    open_often(p, 3000) catch e { io::println(f"open_often: {e}") }
+    reopen(p, 3000) catch e { io::println(f"reopen: {e}") }
+    collect(p, 100) catch e { io::println(f"collect: {e}") }
+    collect(p, 100) catch e { io::println(f"collect again: {e}") }
+    io::println("every file was closed")
+    p.remove_file()!!
+    0
+}

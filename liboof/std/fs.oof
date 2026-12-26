@@ -4,8 +4,8 @@
 // everything else with a path (`p.exists()`, `p.copy(to)`, `p.parent()`, `p.read_dir()`, ...); a path never reads or
 // writes contents itself (D219): a file must be opened for that.
 //
-// A `File` is linear: every file must be closed, with `f->close()`, which panics on the rare failure of closing, or
-// `f->try_close()`, which returns it. It implements `std.io`'s `Read` and `Write` (`f.read_to_end(&mut out)`,
+// A `File` is affine: it is closed when it goes out of scope, ignoring the rare failure of closing (like a file
+// object in Python); `f->close()` closes it earlier and panics on that failure, `f->try_close()` returns it. It implements `std.io`'s `Read` and `Write` (`f.read_to_end(&mut out)`,
 // `f.write_all(bytes)`).
 
 use sal.fs
@@ -31,19 +31,19 @@ u32 DEFAULT_MODE = 0o666
 /// `File::append(p)` to add to its end; `OpenOptions` for any other combination. `File` is a type of `sal.fs`;
 /// these functions are declared here because they take a `Path` (`docs/language-reference/src/items/traits.md`).
 impl File {
-    /// Opens the existing file `p` for reading. The caller owns the file and must close it with `f->close()`.
+    /// Opens the existing file `p` for reading. The caller owns the file, which is closed when it goes out of scope.
     ///
     /// Errors: `NotFound`, `Denied`, `IsDir`, `TooMany`, `Invalid`, `Other`.
     pub File open(Path p) !FsErr { OpenOptions().read().open(p)! }
 
-    /// Opens the file `p` for writing: creates it if it does not exist and empties it if it does. The caller must
-    /// close it.
+    /// Opens the file `p` for writing: creates it if it does not exist and empties it if it does. Close it with
+    /// `f->close()` (or `f->try_close()`) to learn whether the written data reached the file system.
     ///
     /// Errors: `NotFound` (missing parent directory), `Denied`, `IsDir`, `NoSpace`, `Other`.
     pub File create(Path p) !FsErr { OpenOptions().write().create().truncate().open(p)! }
 
-    /// Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. The caller
-    /// must close it.
+    /// Opens the file `p` for appending: creates it if it does not exist; every write goes to its end. Close it like
+    /// a file of `create`.
     ///
     /// Errors: those of `create`.
     pub File append(Path p) !FsErr { OpenOptions().append().create().open(p)! }
@@ -54,15 +54,14 @@ impl File {
 /// (`try_read_text`, D218):
 ///
 ///     mut f := File::open(p)!
-///     text := f.read_text()
-///     f->close()
+///     text := f.read_text()       // `f` is closed at the end of its scope
 impl File {
     /// Closes the file: `f->close()`. Consumes the handle, which is released also when closing fails. Panics if
     /// closing fails, which rarely happens but means that written data may be lost (`try_close` returns the
-    /// error instead; `drop` ignores it).
+    /// error instead; the implicit close at the end of the scope ignores it).
     pub u0 close(Self f) { f->try_close()!! }
 
-    /// A second handle to the same open file, which must be closed as well: both share the position and the open
+    /// A second handle to the same open file, which is closed separately: both share the position and the open
     /// flags, and the file stays open until both are closed. Not the `Clone` trait: the handle is not an independent
     /// copy, and `File` does not implement `Clone`. Panics if the system has no descriptor left (`try_clone` returns
     /// the error instead).
@@ -194,7 +193,7 @@ impl OpenOptions {
         OpenOptions(f)
     }
 
-    /// Opens the file `p` with these options. The caller owns the file and must close it with `f->close()`.
+    /// Opens the file `p` with these options. The caller owns the file, which is closed when it goes out of scope.
     ///
     /// Errors: `NotFound`, `Denied`, `Exists` (`create_new`), `IsDir` (a directory opened for writing), `NotDir`,
     /// `TooMany`, `NoSpace`, `Invalid` (`truncate` without writing on some systems, a path too long or containing a

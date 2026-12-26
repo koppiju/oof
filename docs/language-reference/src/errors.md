@@ -337,12 +337,12 @@ u32 broken([]char path) !ParseErr {
 
 *Since 0.0.9.* Values of [linear types](ownership/lifecycle.md#destructors) are never destroyed implicitly, and an
 error exit — the failure of a forwarded call `f()!`, or a throw `oof::V` / `oof e`, also inside a `catch` block —
-destroys the live values of the function (rule 3 above). Without more, every `!` while a file or socket is open is
+destroys the live values of the function (rule 3 above). Without more, every `!` while a socket is open is
 an error, and the code has to catch the error, give the handle up and throw again.
 
 The author of a linear type can mark its destructor, or another method that consumes the value, `@implicit(on_error)`:
 it then runs where an error exit gives a value up, and nowhere else. On every other path the type stays linear: a function that succeeds must still consume
-the value explicitly (`f->try_close()!`, which reports a failed close, or `f->close()`, which panics on it), and
+the value explicitly (`c->try_close()!`, which reports a failed close, or `c->close()`, which panics on it), and
 forgetting that is still a compile error.
 
 ```oof
@@ -412,12 +412,13 @@ u0 transfer(&mut Db db, u64 amount) !DbErr {
 }
 ```
 
-The standard library's handles have error-path destructors: `File`, `Dir`, `DirHandle` (`std.fs`), the sockets of
-`std.net` and `sal.net` and `Lookup`. They close the handle and ignore a failure. `Child` and `Future` have none:
+The standard library's linear handles have error-path destructors: `Dir`, `DirHandle` (`sal.fs`), the sockets of
+`std.net` and `sal.net` and `Lookup`. They close the handle and ignore a failure. A `File` needs none: it is affine
+(*since 0.0.9*), and its implicit destructor closes it on every path, error exits included. `Child` and `Future` have none:
 giving them up would have to wait for another process or thread.
 
 An error-path destructor is a hidden call, though no runtime check: it does not appear in the text report. The
-editor shows an inlay hint after every exit that gives something up with the calls it makes (`on error: f->drop(),
+editor shows an inlay hint after every exit that gives something up with the calls it makes (`on error: s->drop(),
 tx->abort()`; the hover lists the methods), `--report=json` lists the exits under `error_releases` (each entry with
 the method, `"destructor": "Tx::abort"`, and the call, `"call": "tx->abort()"`), and `--report=waits|panics|allocs` attribute
 what the destructor does to the exit.

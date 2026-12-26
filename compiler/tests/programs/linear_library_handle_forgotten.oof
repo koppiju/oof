@@ -1,9 +1,9 @@
-//@ compile-fail: value of linear type `File` must be consumed: call `File::close`
-// A file of the standard library is linear; its destructor is private to the library, so the error suggests only
-// the public `File::close`.
-use std.fs::{ File }
+//@ compile-fail: value of linear type `TcpListener` must be consumed: call `TcpListener::close`
+// A socket of the standard library is linear; its destructor is private to the library, so the error suggests only
+// the public consuming functions.
+use std.net::{ Ipv4Addr, SocketAddr, TcpListener }
 
 u8 main() {
-    f := File::open("linear_library_handle_forgotten.oof") catch { return 1 }
+    l := TcpListener::bind(SocketAddr(Ipv4Addr::localhost(), 0)) catch { return 1 }
     0
 }

@@ -65,9 +65,6 @@ pub struct Pipes(pub u1 stdin, pub u1 stdout, pub u1 stderr)
 /// Errors: `NotFound`, `Denied`, `TooMany`, `Invalid`, `Other`.
 pub Spawned spawn([]char argv, usize argc, Pipes pipes) !ProcessErr
 
-/// Closes `f` if there is one; errors are ignored (the descriptor is released anyway).
-pub u0 close(?fs::File f)
-
 impl Child {
     /// The id of the process.
     pub u32 .pid()
