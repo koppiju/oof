@@ -2,6 +2,7 @@
 //! is known about their fields at the start of the window and now, and the values of the locals.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::{Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, View};
 use crate::datastructures::ir::mir::Local;
@@ -406,7 +407,8 @@ pub(super) enum Slot {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct State {
-    pub objs: Vec<Obj>,
+    /// (shared with the states the path was copied from until written: [`State::obj_mut`])
+    pub objs: Vec<Rc<Obj>>,
     /// the values of the locals; a local without an entry holds what it held at the start of the window
     pub locals: BTreeMap<Local, V>,
     /// the objects found in unmodelled storage by the statement being executed, in the order of their use (a
@@ -570,7 +572,7 @@ impl State {
             init: BTreeMap::new(),
             cur: BTreeMap::new(),
         };
-        self.objs.push(obj);
+        self.objs.push(Rc::new(obj));
         self.objs.len() - 1
     }
 
@@ -579,8 +581,11 @@ impl State {
     pub(super) fn forget_scalars(&mut self) {
         for obj in &mut self.objs {
             let named: Vec<u32> = obj.init.iter().chain(&obj.cur).filter(|(_, v)| matches!(v, V::Num(_))).map(|(i, _)| *i).collect();
-            for i in named {
-                obj.cur.insert(i, V::Unknown);
+            if !named.is_empty() {
+                let obj = Rc::make_mut(obj);
+                for i in named {
+                    obj.cur.insert(i, V::Unknown);
+                }
             }
         }
     }
@@ -633,7 +638,7 @@ impl State {
                 self.locals.insert(l, v);
             }
             Slot::Field(o, i) => {
-                self.objs[o].cur.insert(i, v);
+                self.obj_mut(o).cur.insert(i, v);
             }
         }
     }
@@ -650,7 +655,7 @@ impl State {
                 true
             }
             Slot::Field(o, i) if self.objs[o].cur.contains_key(&i) => {
-                self.objs[o].cur.insert(i, v);
+                self.obj_mut(o).cur.insert(i, v);
                 true
             }
             Slot::Field(o, i) => self.set_init(inv, o, i, v),
@@ -672,7 +677,7 @@ impl State {
         if matches!(v, V::Unknown | V::Bool(_)) {
             return true;
         }
-        self.objs[o].init.insert(i, v);
+        self.obj_mut(o).init.insert(i, v);
         let field = FieldRef { strukt: self.objs[o].ty, field: i };
         for c in inv.about(field) {
             let ok = match *c {
@@ -795,6 +800,12 @@ impl State {
         })
     }
 
+    /// The object `o`, to be written: copied first if another state shares it (every statement is executed on a
+    /// copy of the state before it).
+    pub(super) fn obj_mut(&mut self, o: Sym) -> &mut Obj {
+        Rc::make_mut(&mut self.objs[o])
+    }
+
     /// The scalar that stands for the object as an argument of a term.
     pub(super) fn ident(&mut self, o: Sym) -> u32 {
         if let Some(n) = self.idents.get(&o) {
@@ -819,7 +830,7 @@ impl State {
     /// An owner of the object was moved: it is an element of no array any more, and what held it at the start may
     /// no longer hold it.
     pub(super) fn moved(&mut self, o: Sym) {
-        self.objs[o].moved = true;
+        self.obj_mut(o).moved = true;
         for buf in &mut self.bufs {
             buf.now.retain(|e| *e != o);
         }

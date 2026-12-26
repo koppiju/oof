@@ -831,7 +831,7 @@ impl<'r> Exec<'_, 'r> {
                     return Ok(());
                 }
                 if let Some(V::Agg(o)) = self.st.locals.remove(l) {
-                    self.st.objs[o].dead = true;
+                    self.st.obj_mut(o).dead = true;
                 }
                 Ok(())
             }
@@ -993,7 +993,7 @@ impl<'r> Exec<'_, 'r> {
     /// A pointer to the object (or its value) is stored where the state does not follow it.
     fn escape(&mut self, v: V) {
         match v {
-            V::Ptr(o) | V::Agg(o) => self.st.objs[o].escaped = true,
+            V::Ptr(o) | V::Agg(o) => self.st.obj_mut(o).escaped = true,
             V::At(slot) => self.st.lose(slot),
             _ => {}
         }
@@ -1110,11 +1110,11 @@ impl<'r> Exec<'_, 'r> {
                     Some(ty) => {
                         self.note_write(ty, u32::MAX);
                         let o = self.st.add(ty, Kind::New);
-                        self.st.objs[o].cur = values.into_iter().enumerate().map(|(i, v)| (i as u32, v)).collect();
+                        self.st.obj_mut(o).cur = values.into_iter().enumerate().map(|(i, v)| (i as u32, v)).collect();
                         // (an index field is built from an array without links)
                         for i in (0..field_count(rel, ty)).filter(|i| self.w.inv.indexes.of_field(FieldRef { strukt: ty, field: *i }).is_some()) {
                             let v = self.new_index(o, i);
-                            self.st.objs[o].cur.insert(i, v);
+                            self.st.obj_mut(o).cur.insert(i, v);
                         }
                         V::Agg(o)
                     }
@@ -1162,7 +1162,7 @@ impl<'r> Exec<'_, 'r> {
                 if let Some(V::Agg(old)) = self.st.get(s)
                     && v != V::Agg(old)
                 {
-                    self.st.objs[old].dead = true;
+                    self.st.obj_mut(old).dead = true;
                 }
                 match s {
                     Slot::Field(q, i) => {
@@ -1181,7 +1181,7 @@ impl<'r> Exec<'_, 'r> {
                         if let V::Agg(o) = v
                             && (self.st.objs[o].home.is_some() || self.st.objs[o].kind == Kind::New)
                         {
-                            self.st.objs[o].home = Some(l);
+                            self.st.obj_mut(o).home = Some(l);
                         }
                     }
                 }
@@ -1214,12 +1214,12 @@ impl<'r> Exec<'_, 'r> {
                         V::Ix(_) => V::Unknown,
                         other => other,
                     };
-                    self.st.objs[o].cur.insert(i, field);
+                    self.st.obj_mut(o).cur.insert(i, field);
                 }
                 if let V::Agg(n) = v
                     && n != o
                 {
-                    self.st.objs[n].dead = true;
+                    self.st.obj_mut(n).dead = true;
                 }
             }
             Loc::Unmodeled => {

@@ -113,7 +113,7 @@ impl<'r> Exec<'_, 'r> {
         });
         let mut alternative = |mut s: State, v: V| {
             if let V::Ptr(o) = v {
-                s.objs[o].rooted |= rooted;
+                s.obj_mut(o).rooted |= rooted;
                 if rooted && !transit && !detached(s.objs[o].ty).collect::<Vec<u32>>().into_iter().all(|b| s.refine(inv, Slot::Field(o, b), V::None)) {
                     return;
                 }
@@ -130,7 +130,7 @@ impl<'r> Exec<'_, 'r> {
         }
         let mut s = pre.clone();
         let n = s.add(target, if from_start { Kind::Old } else { Kind::Any });
-        s.objs[n].name = self.slot_name(slot);
+        s.obj_mut(n).name = self.slot_name(slot);
         alternative(s, V::Ptr(n));
         Err(Stop::Fork(states))
     }
@@ -192,9 +192,10 @@ impl<'r> Exec<'_, 'r> {
         let known = pre.may_be(ty, from_start).into_iter().filter(|e| home.is_none() || pre.objs[*e].home.is_none());
         let mut s = pre.clone();
         let n = s.add(ty, if from_start { Kind::Old } else { Kind::Any });
-        s.objs[n].name = self.slot_name(slot);
+        s.obj_mut(n).name = self.slot_name(slot);
         for (mut s, e) in known.map(|e| (pre.clone(), e)).chain([(s, n)]) {
-            s.objs[e].home = s.objs[e].home.or(home);
+            let obj = s.obj_mut(e);
+            obj.home = obj.home.or(home);
             if s.refine(inv, slot, V::Agg(e)) {
                 states.push(s);
             }
