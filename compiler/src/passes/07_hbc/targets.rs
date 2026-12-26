@@ -59,7 +59,7 @@ use crate::utils::fx_hash::FxHashMap;
 
 /// The message of the panic after the last comparison of a devirtualized call: unreachable if the target sets are
 /// sound (so the capability `@nopanic` does not count it).
-pub(crate) const OUTSIDE_TARGET_SET: &str = "call through a function pointer outside its target set";
+pub const OUTSIDE_TARGET_SET: &str = "call through a function pointer outside its target set";
 
 /// The most targets a devirtualized call may have; larger sets keep the call through the pointer.
 const MAX_TARGETS: usize = 8;

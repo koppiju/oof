@@ -1,0 +1,10 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+// The element of a list of lists with the smallest length: the lambda needs no types, and nothing is checked at run time.
+use std.io
+
+u8 main() {
+    [[char]] ls := ["flower", "flow", "flight"]
+    if some(m) = ls.min((e) => e.len) { io::println(m) }
+    0
+}

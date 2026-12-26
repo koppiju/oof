@@ -1900,6 +1900,9 @@ fn completion_offers_the_methods_of_built_in_and_ext_types() {
     let items = labels(&mut client, &text, "a.");
     assert!(items.contains(&"len".to_string()) && items.contains(&"sort".to_string()), "{items:?}");
     assert!(items.contains(&"index_of".to_string()) && !items.contains(&"try_add".to_string()), "{items:?}");
+    for method in ["min", "max", "any", "all", "find", "position", "count", "map", "filter"] {
+        assert!(items.contains(&method.to_string()), "{method}: {items:?}");
+    }
     let text = format!("{program}    p.\n}}\n");
     client.change(&main, 3, &text);
     let items = labels(&mut client, &text, "p.");

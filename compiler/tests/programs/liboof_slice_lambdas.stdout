@@ -1,0 +1,41 @@
+flow
+flower
+flow
+4
+[6, 4, 6] [flower, flight]
+true false
+1 2
+fewest: none
+most: none
+first above: none
+last name: none
+0 99 false true
+[] 0
+fewest: ann 7
+most: ann 7
+first above: ann 7
+last name: ann 7
+1 99 true true
+[3] 1
+fewest: bo 3
+most: ann 7
+first above: ann 7
+last name: bo 3
+1 1 true false
+[3, 2] 2
+fewest: bo 3
+most: ann 7
+first above: ann 7
+last name: cy 7
+2 1 true false
+[3, 2, 2] 3
+fewest: bo 3
+most: ann 7
+first above: ann 7
+last name: di 3
+2 1 true false
+[3, 2, 2, 2] 4
+-2 after 4 calls
+[4000, -2000, 9000, -7000] [4, 9] -7 9
+4
+0 false true

@@ -1,0 +1,68 @@
+//@ run
+// The methods of slices that take a function (`std.slice`), with lambdas whose types are inferred: `any`, `all`, `find`,
+// `position`, `count`, `min` and `max` with a key, `map` and `filter`, on arrays, growable arrays and slices, for no
+// element, one element, equal keys, elements that are moved instead of copied, and lambdas that capture variables.
+// `tests/liboof.rs` checks that the methods need no runtime checks.
+use std.io
+use std.slice
+
+struct Player([char] name, u32 points)
+
+u0 show([]char what, ?&Player p) {
+    match p {
+        some(player) => io::println(f"{what}: {player.name} {player.points}"),
+        none => io::println(f"{what}: none"),
+    }
+}
+
+// a `@pure` function may use the methods with a lambda that has no side effects
+@pure
+u1 has_longer([][char] texts, usize n) { texts.any(w => w.len > n) }
+
+u0 words() {
+    [[char]] ls := ["flower", "flow", "flight"]
+    if some(w) = ls.min((e) => e.len) { io::println(w) }
+    if some(w) = ls.max(e => e.len) { io::println(w) }
+    if some(w) = ls[1..].max(e => e[..]) { io::println(w) }
+    if some(n) = ls.map(e => e.len).min() { io::println(n) }
+    io::println(f"{ls.map(e => e.len)} {ls.filter(e => e.len > 4)}")
+    io::println(f"{has_longer(ls, 5)} {has_longer(ls, 6)}")
+    // `count` with an element and with a function
+    [char] flow = "flow"
+    io::println(f"{ls.count(&flow)} {ls.count(e => e.len == 6)}")
+}
+
+u0 players(usize n) {
+    all := [Player("ann", 7), Player("bo", 3), Player("cy", 7), Player("di", 3)]
+    some_of := all[..n]
+    show("fewest", some_of.min(p => p.points))
+    show("most", some_of.max(p => p.points))
+    limit := 3u32
+    show("first above", some_of.find(p => p.points > limit))
+    show("last name", some_of.max(p => p.name[..]))
+    above := some_of.count(p => p.points > limit)
+    at := some_of.position(p => p.points <= limit) else 99
+    io::println(f"{above} {at} {some_of.any(p => p.points > limit)} {some_of.all(p => p.points > limit)}")
+    io::println(f"{some_of.map(p => p.name.len)} {some_of.map(p => (p.points, true)).len}")
+}
+
+u0 numbers() {
+    xs := [4i32, -2, 9, -7]
+    // the key is computed once per element
+    mut calls := 0u32
+    if some(x) = xs.min(x => { calls += 1; *x * *x }) { io::println(f"{*x} after {calls} calls") }
+    [i64] wide = xs.map(x => *x as i64 * 1000)
+    io::println(f"{wide} {xs.filter(x => *x > 0)} {xs.min() else 0} {xs.max() else 0}")
+    // the result of `map` can link to the elements
+    links := xs.map(x => x)
+    if some(first) = links.get(0) { io::println(**first) }
+    [i32] empty = []
+    io::println(f"{empty.map(x => *x + 1).len} {empty.any(x => *x == 0)} {empty.all(x => *x == 0)}")
+}
+
+u8 main() {
+    words()
+    for n in 0..5 { players(n) }
+    numbers()
+    0
+}

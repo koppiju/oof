@@ -24,6 +24,7 @@ use oof::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
 use oof::datastructures::types::def::DefId;
 use oof::datastructures::types::ty::TyKind;
 use oof::driver::{Checked, Options, check, compile, front_end};
+use oof::passes::hbc::OUTSIDE_TARGET_SET;
 use oof::passes::mir_build;
 use oof::passes::report::static_mode::Requirements;
 use oof::datastructures::library::{LibraryFns, PreludeModules};
@@ -163,6 +164,7 @@ fn the_runtime_layer_is_always_static_and_counted() {
 /// No library function reached by the test programs keeps an operation that may panic: integer arithmetic whose
 /// overflow, division or shift check hybrid borrow checking could not remove, a slice with checked bounds, or a
 /// panic (a failed unwrap). Such operations are runtime checks too, even though the report does not list them.
+/// The unreachable panic of a devirtualized call ([`OUTSIDE_TARGET_SET`]) is none, as for `@nopanic`.
 #[test]
 fn library_functions_cannot_panic() {
     let mut findings = Vec::new();
@@ -291,7 +293,9 @@ fn panicking_operations(c: &Checked) -> Vec<String> {
                     _ => {}
                 }
             }
-            if let TerminatorKind::Panic(why) = &bb.terminator.kind {
+            if let TerminatorKind::Panic(why) = &bb.terminator.kind
+                && why != OUTSIDE_TARGET_SET
+            {
                 out.push(format!("panic ({why}) in {}", at(bb.terminator.origin.span)));
             }
         }

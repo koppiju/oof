@@ -1,7 +1,11 @@
 // Algorithms on slices (`docs/stdlib-reference/src/slice.md`): access by index without a panic (`s.get(i)`),
 // searching, reversing and sorting in place, as methods of the slice types (`s.index_of(&x)`, `a.sort()`), which
-// arrays and growable arrays have too. Nothing allocates and nothing fails. The prelude loads this module, so the
-// methods need no `use`.
+// arrays and growable arrays have too. Nothing fails, and only `map` and `filter` allocate, for their results. The
+// prelude loads this module, so the methods need no `use`.
+//
+// The methods that take a function (`xs.any(x => *x > 3)`) call it once per element, in order, with a link to the
+// element. They have no `@pure`, because the function may have side effects; the compiler follows the calls for each
+// function that is passed, so a `@pure` function may use them with a pure one.
 
 use cix.arith
 
@@ -63,6 +67,95 @@ impl []T: Ord {
     /// unsorted slice the result is unspecified.
     @pure
     pub ?usize .binary_search(&T x) { binary_search(*this, x) }
+}
+
+/// Asking a function about the elements.
+impl []T {
+    /// Whether `pred` holds for an element; `false` for an empty slice. Stops at the first one: `xs.any(x => *x < 0)`.
+    pub u1 .any(fn u1 (&T) pred) {
+        for &x in *this { if pred(x) { return true } }
+        false
+    }
+
+    /// Whether `pred` holds for every element; `true` for an empty slice. Stops at the first one for which it does
+    /// not: `names.all(n => n.len > 0)`.
+    pub u1 .all(fn u1 (&T) pred) {
+        for &x in *this { if !pred(x) { return false } }
+        true
+    }
+
+    /// A link to the first element for which `pred` holds, or `none`: `users.find(u => u.id == 7)`.
+    pub ?&T .find(fn u1 (&T) pred) {
+        for &x in *this { if pred(x) { return some(x) } }
+        none
+    }
+
+    /// The index of the first element for which `pred` holds, or `none`: `xs.position(x => *x == 0)`.
+    pub ?usize .position(fn u1 (&T) pred) {
+        for i in 0..this.len { if pred(&this[i]) { return i } }
+        none
+    }
+
+    /// The number of elements for which `pred` holds: `words.count(w => w.len > 4)`.
+    pub usize .count(fn u1 (&T) pred) {
+        mut usize n = 0
+        // at most `this.len` elements are counted, so this never wraps
+        for &x in *this { if pred(x) { n = arith::add_wrap(n, 1) } }
+        n
+    }
+}
+
+/// The elements with the extreme keys: `key` computes what is compared.
+impl []T {
+    /// A link to the element with the smallest key, the first one if several have it; `none` for an empty slice:
+    /// `words.min(w => w.len)` is the shortest word, `words.min(w => w.len)?.len` its length.
+    pub ?&T .min[K: Ord](fn K (&T) key) {
+        if this.len == 0 { return none }
+        mut best := &this[0]
+        mut least := key(best)
+        for i in 1..this.len {
+            x := &this[i]
+            k := key(x)
+            if k < least {
+                best = x
+                least = k
+            }
+        }
+        some(best)
+    }
+
+    /// A link to the element with the largest key, the first one if several have it; `none` for an empty slice:
+    /// `words.max(w => w.len)` is the longest word.
+    pub ?&T .max[K: Ord](fn K (&T) key) {
+        if this.len == 0 { return none }
+        mut best := &this[0]
+        mut most := key(best)
+        for i in 1..this.len {
+            x := &this[i]
+            k := key(x)
+            if k > most {
+                best = x
+                most = k
+            }
+        }
+        some(best)
+    }
+}
+
+/// New arrays made from the elements.
+impl []T {
+    /// A new growable array with the result of `f` for every element, in order: `words.map(w => w.len)`.
+    pub [U] .map[U](fn U (&T) f) { for &x in *this => f(x) }
+}
+
+/// Selecting elements.
+impl []T: Clone {
+    /// A new growable array with clones of the elements for which `pred` holds, in order: `xs.filter(x => *x > 0)`.
+    pub [T] .filter(fn u1 (&T) pred) {
+        mut out := new [T]
+        for &x in *this { if pred(x) { out.push(x.clone()) } }
+        out
+    }
 }
 
 /// The extremes, as copies.

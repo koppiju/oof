@@ -1,0 +1,14 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: the key function passed to `min` replaces the array whose elements are compared, although `min` holds links
+// to them.
+use std.io
+
+u8 main() {
+    mut [[char]] words = ["pear", "fig"]
+    shortest := words.min(w => {
+        words = ["a", "b"]
+        w.len
+    })
+    if some(w) = shortest { io::println(w) }
+    0
+}

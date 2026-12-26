@@ -1,6 +1,7 @@
 # std.slice
 
-Methods for the elements of slices and arrays: access that cannot panic, searching, sorting and reversing.
+Methods for the elements of slices and arrays: access that cannot panic, searching, sorting and reversing, and methods
+that take a [function](#functions), such as `map` and `filter`.
 
 ```oof
 use std.io
@@ -31,7 +32,8 @@ The methods need no `use`. They are declared for the slice types `[]T` and `[]mu
 arrays (`[T]`) have them too, because a call on an array uses the slice of its elements. Text is a slice of `char`, so
 `"hello".starts_with("he")` works as well; [`std.str`](str.md) adds methods that only make sense for text.
 
-The methods do not copy or move the elements, unless their description says so. None of them allocates, fails or panics.
+The methods do not copy or move the elements, unless their description says so. None of them fails or panics. Only
+`map` and `filter` allocate memory, for the array they return.
 Values to search for are passed as a link: `a.index_of(&x)`.
 
 ## Access by index
@@ -136,6 +138,123 @@ the index can be that of any of them. If the slice is not sorted, the method may
 
 A copy of the smallest and of the largest element, `none` for an empty slice. The elements must be of a
 [copy type](../../language-reference/book/ownership/copy-move.html) (`T: Ord + Copy`).
+
+The [methods with a key](#min_key) compare the elements by a value computed from them.
+
+## Methods that take a function {#functions}
+
+These methods call a function for the elements, usually a [lambda](../../language-reference/book/expr/lambdas.html):
+
+```oof
+use std.io
+
+struct User([char] name, u32 age)
+
+u8 main() {
+    users := [User("Ann", 31), User("Bo", 17), User("Cleo", 45)]
+
+    if some(u) = users.min(u => u.age) { io::println(f"{u.name} is the youngest") }
+    if some(u) = users.find(u => u.age > 30) { io::println(f"{u.name} is over 30") }
+
+    io::println(users.map(u => u.name.len))
+    io::println(users.count(u => u.age >= 18))
+    io::println(users.all(u => u.age >= 18))
+    0
+}
+```
+
+```text
+Bo is the youngest
+Ann is over 30
+[3, 2, 4]
+2
+false
+```
+
+- The function gets a link to an element, so nothing is moved: `u.age` works directly, and for a number write `*x`, as in
+  `xs.any(x => *x > 3)`.
+- It is called once for each element at most, from the first to the last.
+- The lambda may use the variables around it. It must not change the array it runs over: growing or replacing the array
+  while the method still links to its elements stops the program with a panic.
+- A [`@pure`](../../language-reference/book/items/capabilities.html) function may use the methods if the function it
+  passes has no side effects.
+
+### `any`, `all` {#any}
+
+```oof,item
+pub u1 .any(fn u1 (&T) pred)
+pub u1 .all(fn u1 (&T) pred)
+```
+
+Whether `pred` holds for at least one element, or for every element. They stop as soon as the result is known. For an
+empty slice, `any` is `false` and `all` is `true`.
+
+### `find`, `position` {#find}
+
+```oof,item
+pub ?&T .find(fn u1 (&T) pred)
+pub ?usize .position(fn u1 (&T) pred)
+```
+
+A link to the first element for which `pred` holds, or its index; `none` if there is no such element. If you already have
+the element to search for, use [`index_of`](#index_of).
+
+### `count` with a function {#count_pred}
+
+```oof,item
+pub usize .count(fn u1 (&T) pred)
+```
+
+The number of elements for which `pred` holds: `words.count(w => w.len > 4)`. The other [`count`](#count) takes a link
+to a value and counts the elements that equal it.
+
+### `min`, `max` with a key {#min_key}
+
+```oof,item
+pub ?&T .min[K: Ord](fn K (&T) key)
+pub ?&T .max[K: Ord](fn K (&T) key)
+```
+
+A link to the element with the smallest or the largest key, `none` for an empty slice. If several elements have that key,
+it is the first of them.
+
+The result is the **element**, not the key. To get the key, read it from the element with `?.`:
+
+```oof
+use std.io
+
+u8 main() {
+    [[char]] ls := ["flower", "flow", "flight"]
+    if some(word) = ls.min((e) => e.len) { io::println(word) }
+    if some(n) = ls.min((e) => e.len)?.len { io::println(n) }
+    0
+}
+```
+
+```text
+flow
+4
+```
+
+The key can be of any type that implements [`Ord`](cmp.md#Ord). To compare by text, return a slice of it:
+`users.max(u => u.name[..])`.
+
+### `map` {#map}
+
+```oof,item
+pub [U] .map[U](fn U (&T) f)
+```
+
+A new growable array with the result of `f` for every element.
+
+### `filter` {#filter}
+
+```oof,item
+pub [T] .filter(fn u1 (&T) pred)
+```
+
+A new growable array with clones of the elements for which `pred` holds: `xs.filter(x => *x > 0)`. The elements must
+implement [`Clone`](../../language-reference/book/items/traits.html#clone). The original array stays as it is.
 
 ## Reversing
 

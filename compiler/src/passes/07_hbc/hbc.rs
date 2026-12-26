@@ -153,6 +153,8 @@ use self::lifetime::{
 };
 use self::types::{TySet, TypeRel};
 
+pub use self::targets::OUTSIDE_TARGET_SET;
+
 /// Result of hybrid borrow checking.
 #[derive(Debug, Default)]
 pub struct HbcOutput {

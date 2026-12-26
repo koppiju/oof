@@ -1,0 +1,15 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: the lambda passed to `any` grows the array that `any` walks through. The elements may not move while the
+// slice of the receiver links to them, so the `push` that needs a new buffer panics.
+use std.io
+
+u8 main() {
+    mut xs := new [u32]
+    xs.push(1)
+    found := xs.any(x => {
+        for _ in 0..100 { xs.push(2) }
+        *x == 2
+    })
+    io::println(found)
+    0
+}
