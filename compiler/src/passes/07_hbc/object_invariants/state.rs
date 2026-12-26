@@ -187,8 +187,93 @@ pub(super) struct Buf {
 
 /// The scalars a path has named ([`V::Num`]) and what it knows of them: which are equal (one class), which differ,
 /// which are constants. Two scalars the path knows nothing about may or may not be equal.
+///
+/// Copy on write: a state is copied before every statement, and few statements name a scalar or learn about one,
+/// so the copies share what they know until one of them learns more.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Nums(Rc<Scalars>);
+
+impl std::fmt::Debug for Nums {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Nums {
+    /// A scalar nothing is known about.
+    pub(super) fn fresh(&mut self) -> u32 {
+        Rc::make_mut(&mut self.0).fresh()
+    }
+
+    /// The scalar with the given value.
+    pub(super) fn constant(&mut self, value: u128) -> u32 {
+        match self.0.named_constant(value) {
+            Some(n) => n,
+            None => Rc::make_mut(&mut self.0).constant(value),
+        }
+    }
+
+    /// Whether the scalar is known to have the value.
+    pub(super) fn is(&self, n: u32, value: u128) -> bool {
+        self.0.is(n, value)
+    }
+
+    /// Whether the two scalars are equal, if the path knows.
+    pub(super) fn equal(&self, a: u32, b: u32) -> Option<bool> {
+        self.0.equal(a, b)
+    }
+
+    /// Records that the two scalars are equal. `false` if they are known to differ.
+    pub(super) fn equate(&mut self, a: u32, b: u32) -> bool {
+        match self.0.equal(a, b) {
+            Some(known) => known,
+            None => Rc::make_mut(&mut self.0).equate(a, b),
+        }
+    }
+
+    /// The scalar that is the term `op(args)`: the one named before for equal arguments, or a new one.
+    pub(super) fn term(&mut self, op: Op, args: Vec<u32>) -> u32 {
+        match self.0.find(op, &args) {
+            Some(r) => r,
+            None => Rc::make_mut(&mut self.0).term(op, args),
+        }
+    }
+
+    /// The scalar of the term `op(args)`, if the path has named it.
+    pub(super) fn find(&self, op: Op, args: &[u32]) -> Option<u32> {
+        self.0.find(op, args)
+    }
+
+    /// The scalar `c - 1`, if the path has named `c` as `succ` of one.
+    pub(super) fn pred(&self, c: u32) -> Option<u32> {
+        self.0.pred(c)
+    }
+
+    /// Whether `a < b`, if the path knows.
+    pub(super) fn below(&self, a: u32, b: u32) -> Option<bool> {
+        self.0.below(a, b)
+    }
+
+    /// Records whether `a < b`. `false` if the path knows otherwise.
+    pub(super) fn order(&mut self, a: u32, b: u32, below: bool) -> bool {
+        match self.0.below(a, b) {
+            Some(known) => known == below,
+            None => Rc::make_mut(&mut self.0).order(a, b, below),
+        }
+    }
+
+    /// Records that the two scalars differ. `false` if they are known to be equal.
+    pub(super) fn separate(&mut self, a: u32, b: u32) -> bool {
+        match self.0.equal(a, b) {
+            Some(known) => !known,
+            None => Rc::make_mut(&mut self.0).separate(a, b),
+        }
+    }
+}
+
+/// What [`Nums`] knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Nums {
+pub(super) struct Scalars {
     /// the class of each scalar: a scalar that is its own parent stands for its class
     parent: Vec<u32>,
     /// pairs of classes that are known to differ
@@ -196,7 +281,7 @@ pub(super) struct Nums {
     /// the classes with a known value
     constant: BTreeMap<u32, u128>,
     /// `(operation, arguments, result)`: scalars that are terms of other scalars. Terms of equal arguments are
-    /// equal ([`Nums::close`])
+    /// equal ([`Scalars::close`])
     terms: Vec<(Op, Vec<u32>, u32)>,
     /// pairs of classes `(a, b)` with `a < b`
     less: BTreeSet<(u32, u32)>,
@@ -214,25 +299,27 @@ pub(super) enum Op {
     Call(DefId),
 }
 
-impl Nums {
-    /// A scalar nothing is known about.
-    pub(super) fn fresh(&mut self) -> u32 {
+impl Scalars {
+    fn fresh(&mut self) -> u32 {
         self.parent.push(self.parent.len() as u32);
         self.parent.len() as u32 - 1
     }
 
-    /// The scalar with the given value.
-    pub(super) fn constant(&mut self, value: u128) -> u32 {
-        if let Some((n, _)) = self.constant.iter().find(|(_, v)| **v == value) {
-            return *n;
+    /// The scalar named before with the given value.
+    fn named_constant(&self, value: u128) -> Option<u32> {
+        self.constant.iter().find(|(_, v)| **v == value).map(|(n, _)| *n)
+    }
+
+    fn constant(&mut self, value: u128) -> u32 {
+        if let Some(n) = self.named_constant(value) {
+            return n;
         }
         let n = self.fresh();
         self.constant.insert(n, value);
         n
     }
 
-    /// Whether the scalar is known to have the value.
-    pub(super) fn is(&self, n: u32, value: u128) -> bool {
+    fn is(&self, n: u32, value: u128) -> bool {
         self.constant.get(&self.class(n)) == Some(&value)
     }
 
@@ -243,8 +330,7 @@ impl Nums {
         n
     }
 
-    /// Whether the two scalars are equal, if the path knows.
-    pub(super) fn equal(&self, a: u32, b: u32) -> Option<bool> {
+    fn equal(&self, a: u32, b: u32) -> Option<bool> {
         let (a, b) = (self.class(a), self.class(b));
         if a == b {
             return Some(true);
@@ -257,8 +343,7 @@ impl Nums {
         (apart || constants).then_some(false)
     }
 
-    /// Records that the two scalars are equal. `false` if they are known to differ.
-    pub(super) fn equate(&mut self, a: u32, b: u32) -> bool {
+    fn equate(&mut self, a: u32, b: u32) -> bool {
         match self.equal(a, b) {
             Some(known) => known,
             None => {
@@ -305,8 +390,7 @@ impl Nums {
         !less.iter().any(|(a, b)| self.class(*a) == self.class(*b) || self.not_less.iter().any(|(x, y)| self.class(*x) == self.class(*a) && self.class(*y) == self.class(*b)))
     }
 
-    /// The scalar that is the term `op(args)`: the one named before for equal arguments, or a new one.
-    pub(super) fn term(&mut self, op: Op, args: Vec<u32>) -> u32 {
+    fn term(&mut self, op: Op, args: Vec<u32>) -> u32 {
         if let Some(r) = self.find(op, &args) {
             return r;
         }
@@ -320,20 +404,17 @@ impl Nums {
         r
     }
 
-    /// The scalar of the term `op(args)`, if the path has named it.
-    pub(super) fn find(&self, op: Op, args: &[u32]) -> Option<u32> {
+    fn find(&self, op: Op, args: &[u32]) -> Option<u32> {
         let same = |a: &[u32]| a.len() == args.len() && a.iter().zip(args).all(|(x, y)| self.class(*x) == self.class(*y));
         self.terms.iter().find(|(o, a, _)| *o == op && same(a)).map(|(_, _, r)| *r)
     }
 
-    /// The scalar `c - 1`, if the path has named `c` as `succ` of one.
-    pub(super) fn pred(&self, c: u32) -> Option<u32> {
+    fn pred(&self, c: u32) -> Option<u32> {
         let c = self.class(c);
         self.terms.iter().find(|(o, a, r)| *o == Op::Succ && self.class(*r) == c && a.len() == 1).map(|(_, a, _)| a[0])
     }
 
-    /// Whether `a < b`, if the path knows.
-    pub(super) fn below(&self, a: u32, b: u32) -> Option<bool> {
+    fn below(&self, a: u32, b: u32) -> Option<bool> {
         let (a, b) = (self.class(a), self.class(b));
         let has = |set: &BTreeSet<(u32, u32)>| set.iter().any(|(x, y)| self.class(*x) == a && self.class(*y) == b);
         if has(&self.less) {
@@ -348,8 +429,7 @@ impl Nums {
         }
     }
 
-    /// Records whether `a < b`. `false` if the path knows otherwise.
-    pub(super) fn order(&mut self, a: u32, b: u32, below: bool) -> bool {
+    fn order(&mut self, a: u32, b: u32, below: bool) -> bool {
         match self.below(a, b) {
             Some(known) => known == below,
             None => {
@@ -360,8 +440,7 @@ impl Nums {
         }
     }
 
-    /// Records that the two scalars differ. `false` if they are known to be equal.
-    pub(super) fn separate(&mut self, a: u32, b: u32) -> bool {
+    fn separate(&mut self, a: u32, b: u32) -> bool {
         match self.equal(a, b) {
             Some(known) => !known,
             None => {
