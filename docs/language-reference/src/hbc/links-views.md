@@ -108,6 +108,10 @@ and has not joined) and those its callers hold at the call.
   variable is checked against the task's view, so it fails before it could register or use a conflicting view.
   Helpers that the workers of a server call therefore need no checks because a request handler somewhere else
   matches a value of the same type in place.
+- *Preview.* Root types are compared by their concrete types: in a program without generic code left after
+  instantiation, no storage root has a generic type such as `[T]` or `?T`, so these stand-ins for "a generic
+  container may hold the value" do not make a view and an access meet. A view on a `Pen` held by a match arm
+  and an access to the elements of a `[Conn]` concern different roots.
 - *Preview (D243).* An access through a link parameter whose every call passes a link no view of other code covers
   is checked only against the function's own views: the parameter's target is under no *foreign* view while the
   function runs. A call passes such a link if it is a link to a variable of the caller on which the caller holds no

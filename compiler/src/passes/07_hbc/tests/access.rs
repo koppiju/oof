@@ -88,6 +88,22 @@ fn residual_details(o: &Out, f: &str) -> Vec<String> {
         .collect()
 }
 
+/// In a monomorphic program the generic stand-ins among the root types (`[T]`, `?T`, ...) are no root's type: the
+/// view of the arm in `take` lies on a `Pen`, the access in `total` in the elements of a `[C]`, so it is proven.
+/// A `Pen` read through another link while the arm runs stays checked: that root may be the matched one.
+#[test]
+fn generic_root_types_do_not_make_views_and_accesses_meet() {
+    let src = "struct C(i64 fd, ?[i64] extra)\nstruct Pen(?[C] conns, i64 n)\n\
+               i64 total(&mut [C] cs) { mut i64 n = 0\n for &c in cs { n += c.fd }\n n }\n\
+               i64 peek(&Pen q) { r := q\n r.n }\n\
+               i64 take(&mut Pen p, &Pen q) { if some(cs) = &mut p.conns { return total(&mut cs) + peek(q) }\n 0 }\n\
+               u8 main() { mut c := C(3, some(new [1i64]))\n if some(e) = &mut c.extra { e.push(2) }\n \
+               mut p := Pen(some(new [c]), 1)\n q := Pen(none, 2)\n take(&mut p, &q) as u8 }";
+    let o = run(src);
+    assert!(o.all_proven("total", RtKind::AccessCheck));
+    assert!(!o.reasons("peek", RtKind::AccessCheck).is_empty());
+}
+
 #[test]
 fn a_local_lent_to_a_running_context_stays_checked() {
     let o = run("u8 main() { mut i64 n = 1\n mut i64 m = 2\n p := thread::spawn { n + 1 }\n \
