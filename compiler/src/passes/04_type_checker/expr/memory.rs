@@ -308,11 +308,16 @@ impl<'p> Checker<'p> {
                 }
                 // a list literal expected to be a `[T]` checks its elements against `T` (as a hint: the
                 // resulting buffer is converted as a whole by the caller)
-                let arr_ex = match ex.ty().map(|t| self.kind_of(t)) {
+                let expected = ex.ty().filter(|t| matches!(self.kind_of(*t), TyKind::Buffer(_)));
+                let arr_ex = match expected.map(|t| self.kind_of(t)) {
                     Some(TyKind::Buffer(elem)) => Expect::Hint(self.types.array(elem, 0)),
                     _ => Expect::None,
                 };
                 let v = self.check_expr_kind(inner, arr_ex);
+                // `new []` takes the expected type, like `[]`
+                if let Some((empty, _)) = expected.and_then(|t| self.coerce_empty_list(v, t, true)) {
+                    return empty;
+                }
                 let vt = self.ety(v);
                 let elem = match self.kind_of(vt) {
                     TyKind::Array { elem, .. } => elem,
@@ -322,7 +327,7 @@ impl<'p> Checker<'p> {
                     let d = self
                         .err(span, "cannot infer the element type of an empty growable array; use `new [T]`")
                         .note("an empty list has no element to take the type from")
-                        .hint("write `new [T]`, or declare the type of the variable: `[T] a = new []`");
+                        .hint("write `new [T]` with the element type, or give the type at the declaration: `[u32] a = new []`");
                     self.emit(d);
                     self.common.error
                 } else {

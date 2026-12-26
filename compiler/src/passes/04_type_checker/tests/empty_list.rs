@@ -83,3 +83,12 @@ fn does_not_convert_to_other_types() {
     err_main("[u32; 2] a = []", "mismatched types: expected `[u32; 2]`, found `[u32; 0]`");
     err_main("?[]u32 o = []", "mismatched types: expected `?[]u32`, found `[never; 0]`");
 }
+
+/// `new []` takes the expected element type like `[]`, and has none without one.
+#[test]
+fn a_new_empty_list_takes_the_expected_type() {
+    ok("struct S([u32] xs)\n[u8] f([u32] _xs) { new [] }\nT id[T](T x, [T] _xs) { x }\n\
+        u8 main() {\n[u32] a = new []\nmut s := S(new [])\ns.xs = new []\ndiscard f(new [])\n\
+        discard id('c', new [])\n[u32] x = if a.len == 0 { new [] } else { [1] }\n(s.xs.len + x.len) as u8\n}\n");
+    err_main("x := new []", "cannot infer the element type of an empty growable array");
+}

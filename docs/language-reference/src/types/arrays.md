@@ -238,7 +238,8 @@ pub [u8] doubled([]u8 bytes) !HeapErr {
 
 ## The empty list
 
-`[]` is an empty sequence. It has no elements that could tell their type, so it takes the type that is expected:
+`[]` is an empty sequence. It has no elements that could tell their type, so it takes the type that is expected. For a
+growable array, `new []` means the same:
 
 ```oof
 use std.io

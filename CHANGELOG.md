@@ -136,6 +136,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   The same happened to a midpoint `lo + (hi - lo) / 2` computed in several statements if one of its parts was changed
   through a link in between, if the first statement overwrote one of its ends (`hi -= lo; mid := lo + hi / 2`), or if
   the last statement stood a second time where its operands were no parts of a midpoint any more.
+- `new []` takes the element type that is expected, like `[]`: `[u32] a = new []`, `return new []` and an argument `new []`
+  for a parameter `[u32]` were errors before, although the message suggested the first of them.
 - A name that is only used in an argument given out of order (`Pair(size: STEP, id: 1)`) is no longer reported as unused,
   and editors find it as a reference.
 - A use after free in safe code is fixed: the compiler leaves out link counts that cancel each other out, and could give
