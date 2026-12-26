@@ -2317,6 +2317,37 @@ fn asks_ownership(body: &Body, asked: &FxHashSet<InstrId>) -> bool {
     !asked.is_empty() && statements.any(|st| matches!(&st.kind, StatementKind::Rt(op) if asked.contains(&op.id)))
 }
 
+/// A solution for a program every function of which is executed as it is, with what it takes to follow a run of the
+/// program with the check ([`window::follow`]).
+pub(crate) struct Followed {
+    proven: Candidates,
+    executed: FxHashMap<DefId, through::Through>,
+}
+
+impl std::fmt::Debug for Followed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Followed").field("proven", &self.proven.set).finish_non_exhaustive()
+    }
+}
+
+impl Followed {
+    /// The solution for the program, if anything can be claimed.
+    pub(crate) fn of(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Option<Followed> {
+        let lowered = lower::Lowered::of(rel, bodies);
+        let bodies = lowered.bodies();
+        if scan::unsupported(rel, bodies) {
+            return None;
+        }
+        let Solved { proven, executed, .. } = solve(rel, bodies, false, false, trace().is_some())?;
+        Some(Followed { proven, executed })
+    }
+
+    /// The check that follows a run.
+    pub(crate) fn following<'r>(&'r self, rel: &'r TypeRel<'r>) -> window::follow::Following<'r> {
+        window::follow::Following::new(rel, &self.proven, &self.executed)
+    }
+}
+
 /// The result of the fixpoint ([`solve`]).
 struct Solved {
     /// the candidates and facts that are left, with the dropped ones for the report

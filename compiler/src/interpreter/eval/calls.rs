@@ -104,7 +104,7 @@ impl<'a> Machine<'a> {
             self.check_stack_need(BlockId(self.frame().block as u32), args)?;
         }
         // (the claims of static proofs are tested where a call enters its frame: not on the fast path)
-        if body.lending_flags.is_empty() && self.proofs.is_none() {
+        if body.lending_flags.is_empty() && self.proofs.is_none() && self.follower.is_none() {
             let caller = Rc::clone(&self.frame().layout);
             if let Some(fast_args) = &caller.fast.call_args[self.frame().block]
                 && self.fast_enter(body, fast_args, return_to)?

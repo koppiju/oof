@@ -496,6 +496,11 @@ impl Nums {
         self.0.is(n, value)
     }
 
+    /// The value of the scalar, if it is known.
+    pub(super) fn value(&self, n: u32) -> Option<u128> {
+        self.0.constant.get(&self.0.class(n)).copied()
+    }
+
     /// Whether the two scalars are equal, if the path knows.
     pub(super) fn equal(&self, a: u32, b: u32) -> Option<bool> {
         self.0.equal(a, b)
@@ -863,6 +868,9 @@ pub(super) struct State {
     pub owner_stored: bool,
     /// the statement that is executed (for [`Rare::let_go`] and [`Rare::in_cell`])
     pub at: Span,
+    /// The number of the window on the path to this point: the numbers of objects and scalars mean something else in
+    /// each.
+    pub window: u32,
 }
 
 /// An array whose contents the state follows.
@@ -1053,7 +1061,7 @@ impl State {
             exposed.insert(l);
         }
         let linked = exposed.iter().copied().chain(linker.values().copied()).collect();
-        let mut next = State { viewed: self.viewed, ..State::start((*self.holding).clone(), linked) };
+        let mut next = State { viewed: self.viewed, window: self.window + 1, ..State::start((*self.holding).clone(), linked) };
         let rare = &mut *next.rare;
         (rare.linker, rare.exposed) = (linker.into(), exposed.into());
         rare.let_go = self.rare.let_go;

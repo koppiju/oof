@@ -9,6 +9,7 @@ pub mod ir;
 pub mod layout;
 pub mod library;
 pub mod native;
+pub mod followed_run;
 pub mod proof_assertions;
 pub mod span;
 pub mod stack;

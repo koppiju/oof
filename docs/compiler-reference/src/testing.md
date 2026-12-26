@@ -55,6 +55,9 @@ The mode does not examine everything: facts about loops and about the contents o
 An object that is held only by a value in a local variable counts as held, so a wrong claim about it can be missed. In large
 programs, only a part of the calls is examined, to limit the time.
 
+[`OOFC_FOLLOW`](environment.md#oofc_follow) goes further for the proofs about linked structures: it compares every step
+of a proof with the memory, not only its result.
+
 The test `tests/interpreter.rs` runs the programs `object_invariants_*`, `ownership_*`, `owning_index_*` and `lru_*` in this
 mode, and the programs with which wrong proofs were found (`fuzz/findings/*_wrong-proof.oof`).
 

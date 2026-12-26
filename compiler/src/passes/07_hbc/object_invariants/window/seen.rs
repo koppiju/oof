@@ -92,6 +92,9 @@ fn parts(st: &State) -> (Blank, Known) {
         owner_stored,
         // (the statement being executed)
         at: _,
+        // (which window it is: only the numbers of a state with objects or scalars depend on it, and those of the
+        // scalars are compared)
+        window: _,
     } = st;
     let Rare {
         within,

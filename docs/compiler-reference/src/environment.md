@@ -77,6 +77,20 @@ mistake, so the audit only stops when a check reads a count that was below zero 
 link to a freed object. At the end it prints how many counts fell below zero. This is meant for work on the compiler; the
 tests of the compiler run every test program this way.
 
+### `OOFC_FOLLOW`
+
+Set to any value, `oofc run --interpret --assert-proofs`
+([Testing the static proofs](testing.md#testing-the-static-proofs---assert-proofs)) also checks how the proofs about linked
+structures see the memory of the program. These proofs execute every function with symbols instead of values, and keep a description of
+what each variable and field holds. The interpreter compares the description with its real memory before every statement.
+It stops with `error: wrong static proof: no state of the check of … agrees with the memory` when no description fits, for
+example because it says that two links lead to different objects and they lead to the same one. The message names the
+function, the place and the contradictions. Such a stop is a mistake of the compiler. The exit status is 123.
+
+At the end it prints how many statements it has compared, and why it stopped to follow some calls: the proofs give a function
+up when it does something they do not model, and the comparison ends there too. A program with several threads is not
+followed once a second one runs. This is meant for work on the compiler.
+
 ## Directories
 
 ### `XDG_CACHE_HOME`

@@ -33,6 +33,7 @@ mod locks;
 mod operands;
 mod parts;
 mod places;
+mod followed;
 mod proofs;
 mod rvalues;
 mod scheduler;
@@ -185,6 +186,8 @@ pub struct Machine<'a> {
     at_terminator: bool,
     /// the test of the claims of static proofs, if the run does it (`--assert-proofs`)
     pub(crate) proofs: Option<Box<proofs::Proofs>>,
+    /// the analysis that follows the run, if one does (`followed`)
+    follower: Option<&'a mut (dyn crate::datastructures::followed_run::Follower + 'a)>,
     /// the function whose conditions the run evaluates, if any
     watch: Option<Box<watch::Watch>>,
     /// the instrumentation of the program if the run audits its link counts (`audit`)
@@ -245,6 +248,7 @@ impl<'a> Machine<'a> {
             span: Span::default(),
             at_terminator: false,
             proofs: config.proofs.clone().map(|claims| Box::new(proofs::Proofs::new(claims))),
+            follower: None,
             watch: None,
             audit: config.audit_links,
             counts_below_zero: 0,
@@ -321,6 +325,9 @@ impl<'a> Machine<'a> {
             self.enter_local_root(Addr::new(self.mem.stack(), base + offset), *size, self.local_views(body, *l));
         }
         let (module, lending) = (layout.module, Vec::new());
+        if let Some(follower) = &mut self.follower {
+            follower.entered(body, return_to.is_some());
+        }
         self.frames.push(Frame { body, module, base, layout, block: 0, stmt: 0, return_to, destructor: None, lending, last_r_site: None });
         Ok(())
     }
@@ -342,6 +349,9 @@ impl<'a> Machine<'a> {
     /// Pops the current frame and releases its stack.
     fn pop_frame(&mut self) -> Frame<'a> {
         let frame = self.frames.pop().expect("a frame");
+        if let Some(follower) = &mut self.follower {
+            follower.left();
+        }
         // only the frame's own locals are roots in its part of the stack (the frames above it are gone)
         if !frame.layout.roots.is_empty() {
             self.roots.leave_frames_from(Addr::new(self.mem.stack(), frame.base));
@@ -374,6 +384,10 @@ impl<'a> Machine<'a> {
             stmt += 1;
         }
         let bb: &'a BasicBlock = &body.blocks[block];
+        if self.follower.is_some() {
+            self.span = bb.statements.get(stmt).map_or(bb.terminator.origin.span, |st| st.origin.span);
+            self.show_follower(stmt)?;
+        }
         match bb.statements.get(stmt) {
             Some(st) => {
                 self.span = st.origin.span;

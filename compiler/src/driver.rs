@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::datastructures::followed_run::Follower;
 use crate::datastructures::capabilities::{Capability, HaltsMode};
 use crate::datastructures::const_values::ConstValues;
 use crate::datastructures::dependencies::{Dependencies, package_of};
@@ -417,6 +418,7 @@ pub(crate) fn check_borrows(program: &Program, typed: &Typed, mir: &mut MirOutpu
         unread_counts: !options.no_unread_counts,
         solver: options.solver,
         keep_conditions: false,
+        follow: std::env::var_os("OOFC_FOLLOW").is_some(),
     };
     let mut hbc = timing::time("hbc", || hbc::run(program, typed, mir, settings));
     timing::time("counterexamples", || counterexamples::show(program, typed, &mut hbc, settings));
@@ -1147,9 +1149,13 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
 /// checked program ([`proof_run`]).
 fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64, assert_proofs: bool) -> i32 {
     let Ok((checked, _)) = timed(job, || check_and_report(job, job.options)) else { return 1 };
+    let mut optimized = None;
     let (checked, proofs) = match assert_proofs {
         true => match proof_run(&job.file, &job.deps, &DiskSources, job.options, &checked) {
-            Ok((full, claims)) => (full, Some(claims)),
+            Ok((full, claims)) => {
+                optimized = Some(checked);
+                (full, Some(claims))
+            }
             Err(msg) => {
                 eprintln!("{msg}");
                 return crate::interpreter::INTERPRETER_ERROR;
@@ -1166,7 +1172,12 @@ fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64, assert_proofs
     let audit_links = std::env::var_os("OOFC_AUDIT_LINKS").map(|_| instrumentation);
     let config = crate::interpreter::Config { limits, args, schedule_seed, no_error_traces, proofs, audit_links };
     let mut console = crate::interpreter::Console::default();
-    let outcome = crate::interpreter::run(&checked, &config, &mut console);
+    // (the solution to follow the run with is that of the check whose proofs are tested)
+    let followed = optimized.and_then(|o| {
+        let run = |follower: &mut dyn Follower| crate::interpreter::run_followed(&checked, &config, &mut console, follower);
+        crate::passes::hbc::follow_run(&o.program, &o.typed, &o.hbc, run)
+    });
+    let outcome = followed.unwrap_or_else(|| crate::interpreter::run(&checked, &config, &mut console));
     if let Err(stop) = &outcome.result {
         crate::interpreter::Host::write(&mut console, crate::interpreter::Stream::Stderr, stop.message().as_bytes());
     }

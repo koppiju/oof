@@ -32,6 +32,7 @@ mod cells;
 mod destroy;
 mod facts;
 mod feasible;
+pub(crate) mod follow;
 mod free;
 mod index;
 mod keyed;

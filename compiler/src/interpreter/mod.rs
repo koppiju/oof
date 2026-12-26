@@ -44,6 +44,7 @@ pub use self::eval::Broken;
 pub use self::host::{Captured, Console, Host, Sandbox, Stream};
 pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop, WRONG_PROOF_STATUS};
 
+use crate::datastructures::followed_run::Follower;
 use crate::datastructures::ir::mir::RETURN_PLACE;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::def::DefId;
@@ -94,13 +95,20 @@ impl Outcome {
 
 /// Runs the checked program `checked` (from `driver::check`), writing its output to `host`.
 pub fn run(checked: &Checked, config: &Config, host: &mut dyn Host) -> Outcome {
-    with_machine(checked, config, host, |machine| {
-        let result = match machine.run_program() {
-            Err(Stop::Exit(status)) => Ok(status),
-            other => other,
-        };
-        Outcome { result, steps: machine.steps(), counts_below_zero: machine.counts_below_zero() }
-    })
+    with_machine(checked, config, host, None, run_program)
+}
+
+/// [`run`], followed by `follower`.
+pub fn run_followed(checked: &Checked, config: &Config, host: &mut dyn Host, follower: &mut dyn Follower) -> Outcome {
+    with_machine(checked, config, host, Some(follower), run_program)
+}
+
+fn run_program(machine: &mut eval::Machine) -> Outcome {
+    let result = match machine.run_program() {
+        Err(Stop::Exit(status)) => Ok(status),
+        other => other,
+    };
+    Outcome { result, steps: machine.steps(), counts_below_zero: machine.counts_below_zero() }
 }
 
 /// A function active where a call stopped: the statement (`statement: Some(i)` of the block `block`) or the
@@ -181,7 +189,7 @@ pub fn with_caller<'a, R>(
     f: DefId,
     go: impl FnOnce(&mut Caller) -> R,
 ) -> Result<R, Stop> {
-    with_machine(checked, config, host, |machine| {
+    with_machine(checked, config, host, None, |machine| {
         machine.start_calls()?;
         Ok(go(&mut Caller { machine, f }))
     })
@@ -202,11 +210,12 @@ impl<'a> From<&'a Checked> for Parts<'a> {
     }
 }
 
-/// Runs `go` on a machine for the checked program `checked`.
+/// Runs `go` on a machine for the checked program `checked`, whose steps `follower` follows, if there is one.
 fn with_machine<'a, R>(
     checked: impl Into<Parts<'a>>,
     config: &Config,
     host: &mut dyn Host,
+    follower: Option<&mut dyn Follower>,
     go: impl FnOnce(&mut eval::Machine) -> R,
 ) -> R {
     let Parts { program, typed, mir, hbc } = checked.into();
@@ -215,6 +224,9 @@ fn with_machine<'a, R>(
     let cx = Cx::prepared(program, typed, &mir.bodies, plans, diagnostics);
     let layouts = layout::TypeLayouts::new(cx);
     let mut machine = eval::Machine::new(program, typed, &mir.bodies, layouts, &hbc.stack, host, config);
+    if let Some(follower) = follower {
+        machine.follow_with(follower);
+    }
     go(&mut machine)
 }
 
@@ -226,7 +238,7 @@ fn with_machine<'a, R>(
 /// it out (little-endian scalars).
 pub fn evaluate(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Host) -> Result<Vec<u8>, Stop> {
     let config = Config { limits, ..Config::default() };
-    with_machine(checked, &config, host, |machine| {
+    with_machine(checked, &config, host, None, |machine| {
         let (value, _) = machine.call_nested(def, Vec::new(), None)?;
         let ty = checked.mir.bodies[&def].local(RETURN_PLACE).ty;
         Ok(match value {
@@ -241,7 +253,7 @@ pub fn evaluate(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Ho
 /// read from the interpreter's memory before the machine ends. Generators (D239) return their code this way.
 pub fn evaluate_text(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Host) -> Result<Vec<u8>, Stop> {
     let config = Config { limits, ..Config::default() };
-    with_machine(checked, &config, host, |machine| {
+    with_machine(checked, &config, host, None, |machine| {
         let (value, _) = machine.call_nested(def, Vec::new(), None)?;
         let ty = checked.mir.bodies[&def].local(RETURN_PLACE).ty;
         let values::Val::Bytes(bytes) = value else {

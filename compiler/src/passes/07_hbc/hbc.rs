@@ -140,6 +140,7 @@ use crate::datastructures::instrumentation::{
     Classified, HbcMode, InstrTable, OwnershipRepr, Reason, ReasonKind, Remedy, SolverProof, SolverSettings,
     UnprovenClaim, Verdict, needed_by,
 };
+use crate::datastructures::followed_run::Follower;
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, RtKind, RtOpKind, Statement, StatementKind, TerminatorKind};
 use crate::datastructures::layout::{Metadata, MirrorPlan, MirrorTier, OwnershipPlan, RootHeaders};
 use crate::datastructures::stack::StackPlan;
@@ -159,6 +160,18 @@ use self::lifetime::{
 use self::types::{TySet, TypeRel};
 
 pub use self::targets::OUTSIDE_TARGET_SET;
+
+/// Runs `go` with the check of the object invariants that follows a run of the program ([`Settings::follow`]), and
+/// tells afterwards how much of the run it has compared.
+pub fn follow_run<R>(program: &Program, typed: &Typed, hbc: &HbcOutput, go: impl FnOnce(&mut dyn Follower) -> R) -> Option<R> {
+    let followed = hbc.followed.as_ref()?;
+    let tcx = TyCx::new(program, typed);
+    let rel = TypeRel::new(&tcx);
+    let mut following = followed.following(&rel);
+    let result = go(&mut following);
+    eprintln!("followed: {} steps compared, frames given up: {:?}", following.steps, following.unfollowed);
+    Some(result)
+}
 
 /// Result of hybrid borrow checking.
 #[derive(Debug, Default)]
@@ -184,6 +197,8 @@ pub struct HbcOutput {
     pub precondition_errors: FxHashMap<InstrId, Diag>,
     /// what the static proofs claim, for the interpreter to test (optimized mode only; `--assert-proofs`)
     pub assertions: crate::datastructures::proof_assertions::ProofAssertions,
+    /// for a run that the object invariants are to follow ([`Settings::follow`])
+    pub(crate) followed: Option<Box<object_invariants::Followed>>,
     /// the range summaries the overflow checks were proven with (optimized mode only), for the search of missing
     /// preconditions of the arithmetic checks that remain (D242), which would otherwise compute them again
     pub(crate) overflow: Option<ranges::OverflowProver>,
@@ -233,6 +248,9 @@ pub struct Settings {
     /// whether the obligations of conditions stay in the MIR, undecided, for a run that evaluates them
     /// (`crate::counterexamples`)
     pub keep_conditions: bool,
+    /// whether the check of the object invariants is to follow a run (`OOFC_FOLLOW` with `oofc run --interpret
+    /// --assert-proofs`): the output has a solution for it then
+    pub follow: bool,
 }
 
 impl Default for Settings {
@@ -254,6 +272,7 @@ impl Default for Settings {
             unread_counts: true,
             solver: SolverSettings::default(),
             keep_conditions: false,
+            follow: false,
         }
     }
 }
@@ -326,6 +345,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut locks = concurrency::locks::Lowered::default();
     let mut overflow = None;
     let mut assertions = crate::datastructures::proof_assertions::ProofAssertions::default();
+    let mut followed = None;
     let mut disabled = HashSet::new();
     // the lock order is the same in both modes: inferred before calls are resolved
     let (lock_order, order_diags) = timing::time("lock order", || concurrency::order::infer(&rel, program, &mir.bodies));
@@ -365,6 +385,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             subsumed: &mut subsumed,
             diags: &mut diags,
             solver_proofs: &mut conditions.solver_proofs,
+            followed: &mut followed,
         };
         let (counted, prover);
         (counted, locks, prover, assertions) =
@@ -448,6 +469,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         stack,
         mirrors,
         assertions,
+        followed,
         overflow,
     }
 }
@@ -502,6 +524,8 @@ struct Hbc<'h, 'r> {
     diags: &'h mut Vec<Diag>,
     /// what only the solver proved: the conditions, and the checks of phase 6 after them (D216)
     solver_proofs: &'h mut Vec<SolverProof>,
+    /// the solution for a run that is followed
+    followed: &'h mut Option<Box<object_invariants::Followed>>,
 }
 
 /// The items of the bodies, sorted (the analyses visit bodies in a deterministic order).
@@ -679,6 +703,9 @@ impl Hbc<'_, '_> {
         let mut ownership: HashMap<InstrId, Verdict> = timing::time("ownership", || {
             defs.iter().flat_map(|d| ownership::Ownership::new(rel, &mir.bodies[d], &summaries).run()).collect()
         });
+        if settings.follow {
+            *self.followed = object_invariants::Followed::of(rel, &mut mir.bodies).map(Box::new);
+        }
         // on the full instrumentation: every retain and view registration that may kill a fact is still there
         let invariants = match settings.object_invariants {
             true => timing::time("object invariants", || {
