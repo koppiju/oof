@@ -1,0 +1,27 @@
+//@ panic: runtime check L0002 in main failed
+// Two links of `v` point to `x`, and `x` links back twice. `x` is destroyed at the end of the arm while `v.f` and `v.g`
+// still point to it: the check stays, and it fails, although `v` gets links to another object afterwards.
+use std.io
+struct S(i64 a, ?&mut T b, ?&mut T c)
+impl S { @implicit pub u0 drop(Self self) { io::println(f"~S {self.a}") } }
+struct T(i64 n, ?*mut S o, ?&mut S f, ?&mut S g)
+
+u8 main() {
+    mut v := T(1, none, none, none)
+    match v.g {
+        some(_) => { }
+        none => {
+            x := new S(11, none, none)
+            v.f = some(&mut *x)
+            v.g = some(&mut *x)
+            x.b = some(&mut v)
+            x.c = some(&mut v)
+        }
+    }
+    y := new S(14, none, none)
+    v.f = some(&mut *y)
+    v.g = some(&mut *y)
+    y.b = some(&mut v)
+    y.c = some(&mut v)
+    0
+}
