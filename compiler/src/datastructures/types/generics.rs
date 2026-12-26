@@ -16,8 +16,9 @@ use std::collections::{HashMap, HashSet};
 use super::consts::{ArrayLen, ConstBound, ConstVal};
 use crate::datastructures::span::Span;
 use super::def::{DefId, ModuleId};
+use super::matching::{Found, TypeMatcher, match_type};
 use super::numeric::NumMarkers;
-use super::sigs::{ExtSig, FnSig};
+use super::sigs::FnSig;
 use super::ty::{TyId, TyKind, Types};
 use crate::datastructures::ir::hir;
 
@@ -297,6 +298,22 @@ impl GenericItems {
     }
 }
 
+/// The types of a checked program, matched as they are; `lenient`: an error type matches anything.
+struct Finished<'a> {
+    types: &'a Types,
+    lenient: bool,
+}
+
+impl TypeMatcher for Finished<'_> {
+    fn types(&self) -> &Types {
+        self.types
+    }
+
+    fn matches_all(&self, kind: &TyKind) -> bool {
+        self.lenient && matches!(kind, TyKind::Error | TyKind::Never)
+    }
+}
+
 impl Types {
     /// The types `Param 0 .. Param n` of the generics `g` (the identity substitution).
     pub fn identity_args(&mut self, g: &Generics) -> Vec<TyId> {
@@ -315,20 +332,6 @@ impl Types {
         }
         self.map_ty(ty, &mut |types, t| match types.kind(t) {
             TyKind::Param { index, .. } => args.get(*index as usize).copied(),
-            _ => None,
-        })
-    }
-
-    /// `ty` with every `ext` type replaced by its representation (with the type arguments substituted), also inside
-    /// representations. The type checker rejects `ext` types whose representation contains themselves, so this
-    /// terminates.
-    pub fn erase_exts(&mut self, exts: &HashMap<DefId, ExtSig>, ty: TyId) -> TyId {
-        self.map_ty(ty, &mut |types, t| match types.kind(t) {
-            TyKind::Ext { def, args } => {
-                let (repr, args) = (exts.get(def)?.repr, args.clone());
-                let repr = types.subst(repr, &args);
-                Some(types.erase_exts(exts, repr))
-            }
             _ => None,
         })
     }
@@ -387,7 +390,9 @@ impl Types {
                 let params = fty.params.iter().map(|p| m(self, *p)).collect();
                 let ret = m(self, fty.ret);
                 let error_ty = fty.error_ty.map(|e| m(self, e));
-                TyKind::Fn(super::ty::FnTy { params, ret, error_ty, ..fty })
+                let mut conds = fty.conds;
+                conds.iter_mut().flatten().for_each(|c| c.map_types(&mut |t| m(self, t)));
+                TyKind::Fn(super::ty::FnTy { params, ret, error_ty, conds, ..fty })
             }
             // the types without parts: a new kind of type has to be entered here or above
             TyKind::EnumSet(_)
@@ -407,83 +412,18 @@ impl Types {
     }
 
     /// The arguments of the type parameters of `pattern` (an impl's self type, `Pair[T, u8]`) for which it denotes
-    /// `actual` (`Pair[i32, u8]` gives `[i32]`; D131), or `None` if `pattern` does not cover `actual`. A parameter
-    /// occurring twice must match equal types; error types in `actual` match anything. (The type checker, whose types
-    /// may hold untyped literals, asks `Checker::instance_args`.)
-    /// Parameters that do not occur in `pattern` stay `None`.
-    pub fn instance_args(&self, pattern: TyId, actual: TyId) -> Option<Vec<Option<TyId>>> {
-        let mut args = Vec::new();
-        self.match_instance(pattern, actual, true, &mut args).then_some(args)
+    /// `actual` (`Pair[i32, u8]` gives `[i32]`; D131, [`super::matching`]), or `None` if `pattern` does not cover
+    /// `actual`. Error types in `actual` match anything. (The type checker, whose types may hold untyped literals, asks
+    /// `Checker::instance_args`.) Parameters that do not occur in `pattern` stay `None`.
+    pub fn instance_args(&self, pattern: TyId, actual: TyId) -> Option<Found> {
+        let mut found = Vec::new();
+        match_type(&mut Finished { types: self, lenient: true }, pattern, actual, &mut found).then_some(found)
     }
 
     /// [`Self::instance_args`] where error types in `actual` match only themselves.
-    pub fn exact_instance_args(&self, pattern: TyId, actual: TyId) -> Option<Vec<Option<TyId>>> {
-        let mut args = Vec::new();
-        self.match_instance(pattern, actual, false, &mut args).then_some(args)
-    }
-
-    /// Matches `pattern` against `actual`, binding the parameters of `pattern` in `args`; `lenient`: error
-    /// types in `actual` match anything.
-    fn match_instance(&self, pattern: TyId, actual: TyId, lenient: bool, args: &mut Vec<Option<TyId>>) -> bool {
-        let (pk, ak) = (self.kind(pattern), self.kind(actual));
-        if let TyKind::Param { index, .. } = pk {
-            let i = *index as usize;
-            if args.len() <= i {
-                args.resize(i + 1, None);
-            }
-            return match args[i] {
-                Some(bound) => bound == actual,
-                None => {
-                    args[i] = Some(actual);
-                    true
-                }
-            };
-        }
-        if lenient && matches!(ak, TyKind::Error | TyKind::Never) {
-            return true;
-        }
-        let mut m = |p: &TyId, a: &TyId| self.match_instance(*p, *a, lenient, args);
-        match (pk, ak) {
-            (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
-            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
-            | (TyKind::Ext { def: d1, args: a1 }, TyKind::Ext { def: d2, args: a2 }) => {
-                d1 == d2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(p, a)| m(p, a))
-            }
-            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => {
-                self.match_len(*lp, *la, lenient, args) && self.match_instance(*p, *a, lenient, args)
-            }
-            (TyKind::Tuple(ps), TyKind::Tuple(az)) => ps.len() == az.len() && ps.iter().zip(az).all(|(p, a)| m(p, a)),
-            (TyKind::Optional(p), TyKind::Optional(a))
-            | (TyKind::Buffer(p), TyKind::Buffer(a))
-            | (TyKind::Future(p), TyKind::Future(a)) => m(p, a),
-            (TyKind::Sync { writable: wp, inner: p }, TyKind::Sync { writable: wa, inner: a }) => wp == wa && m(p, a),
-            (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
-            | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
-            | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a }) => mp == ma && m(p, a),
-            (TyKind::Raw { mutable: mp, own: op, target: p }, TyKind::Raw { mutable: ma, own: oa, target: a }) => {
-                mp == ma && op == oa && m(p, a)
-            }
-            (TyKind::Fn(fp), TyKind::Fn(fa)) => {
-                fp.is_unsafe == fa.is_unsafe
-                    && fp.caps == fa.caps
-                    && fp.error_ty == fa.error_ty
-                    && fp.params.len() == fa.params.len()
-                    && m(&fp.ret, &fa.ret)
-                    && fp.params.iter().zip(&fa.params).all(|(p, a)| m(p, a))
-            }
-            _ => pattern == actual,
-        }
-    }
-
-    /// Matches the array length `pattern` against `actual`: a length that is a const parameter binds it to the
-    /// actual length as a const value ([`Types::len_type`]); other generic lengths match only themselves.
-    fn match_len(&self, pattern: ArrayLen, actual: ArrayLen, lenient: bool, args: &mut Vec<Option<TyId>>) -> bool {
-        match (pattern, actual) {
-            (ArrayLen::Generic(p), _) if matches!(self.kind(p), TyKind::Param { .. }) => {
-                self.len_type(actual).is_some_and(|a| self.match_instance(p, a, lenient, args))
-            }
-            _ => pattern == actual,
-        }
+    pub fn exact_instance_args(&self, pattern: TyId, actual: TyId) -> Option<Found> {
+        let mut found = Vec::new();
+        match_type(&mut Finished { types: self, lenient: false }, pattern, actual, &mut found).then_some(found)
     }
 
     /// The const type of the array length `len`, without interning: `None` for a number that no const argument has

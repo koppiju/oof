@@ -11,9 +11,43 @@ use super::{Checker, plural};
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::consts::ArrayLen;
+use crate::datastructures::types::matching::{Found, TypeMatcher, match_type};
+use crate::datastructures::types::ty::{TyId, TyKind, Types};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Label};
+
+/// The types of a body that is being checked, matched against the type of an impl: a literal whose type is still open
+/// matches the types that it can take.
+struct OpenTypes<'a, 'p> {
+    cx: &'a mut Checker<'p>,
+}
+
+impl TypeMatcher for OpenTypes<'_, '_> {
+    fn types(&self) -> &Types {
+        &self.cx.types
+    }
+
+    fn kind_of(&mut self, ty: TyId) -> TyKind {
+        self.cx.kind_of(ty)
+    }
+
+    fn same(&mut self, a: TyId, b: TyId) -> bool {
+        self.cx.unify(a, b, false).is_some()
+    }
+
+    fn len_type(&mut self, len: ArrayLen) -> Option<TyId> {
+        Some(self.cx.types.array_len_type(len))
+    }
+
+    fn is_unknown(&mut self, ty: TyId) -> bool {
+        self.cx.contains_never(ty) || matches!(self.cx.types.kind(ty), TyKind::Error)
+    }
+
+    fn matches_all(&self, kind: &TyKind) -> bool {
+        matches!(kind, TyKind::Error)
+    }
+}
 
 impl<'p> Checker<'p> {
     /// The type arguments of the impl of the function `f` for the instance `ty` of the impl's type (`Pair[i32, u8]`
@@ -32,17 +66,35 @@ impl<'p> Checker<'p> {
     /// `L[{integer}]` of `L(5)`, and `P[u8, u64]` no `P[{integer}, {integer}]` of one literal. The literals stay open:
     /// whoever makes a value of `pattern` from one of `ty` still has to unify the types.
     pub(super) fn instance_args(&mut self, pattern: TyId, ty: TyId, count: usize) -> Option<Vec<TyId>> {
-        let mut found = vec![None; count];
-        self.match_ty(pattern, ty, &mut found);
+        let found = self.match_impl(pattern, ty, count)?;
+        // an argument that `ty` leaves open: it is a type with an error in it, which is reported already
+        if self.leaves_open(pattern, &found) && !self.holds_error(ty) {
+            return None;
+        }
         let error = self.common.error;
-        let args: Vec<TyId> = found.iter().map(|a| a.unwrap_or(error)).collect();
-        let instance = match self.subst_known(pattern, &found) {
-            Some(instance) => instance,
-            // a type with an error in it, which is reported already
-            None if self.holds_error(ty) => self.types.subst(pattern, &args),
-            None => return None,
-        };
-        self.eq_infer(instance, ty, false).map(|_| args)
+        Some(found.into_iter().map(|a| a.unwrap_or(error)).collect())
+    }
+
+    /// The arguments of the `count` type parameters of `pattern` for which it is the type `ty`, as far as `ty` determines
+    /// them; `None` if it is not for any. The types of literals that are matched stay as they are.
+    pub(super) fn match_impl(&mut self, pattern: TyId, ty: TyId, count: usize) -> Option<Found> {
+        let mut found = vec![None; count];
+        // `P[T, T]` is no `P[u8, u64]`: a literal type that occurs twice has to match both times
+        let trial = self.infer.begin_trial();
+        let matches = match_type(&mut OpenTypes { cx: self }, pattern, ty, &mut found);
+        self.infer.end_trial(trial);
+        matches.then_some(found)
+    }
+
+    /// Whether a parameter that occurs in `pattern` has no argument in `found`.
+    pub(super) fn leaves_open(&self, pattern: TyId, found: &Found) -> bool {
+        let mut open = false;
+        self.types.visit_ty(pattern, &mut |k| {
+            if let TyKind::Param { index, .. } = k {
+                open |= found.get(*index as usize).is_none_or(Option::is_none);
+            }
+        });
+        open
     }
 
     /// Whether an error type, or the type of a value that is never made, is part of `ty`.

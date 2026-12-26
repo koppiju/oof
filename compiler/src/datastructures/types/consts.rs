@@ -135,6 +135,18 @@ impl Types {
         }
     }
 
+    /// The value of the const type `ty` with the arguments `args` of its parameters; `None` if one of them is not a value.
+    pub fn const_with(&self, ty: TyId, args: &[Option<TyId>]) -> Option<ConstVal> {
+        match self.kind(ty) {
+            TyKind::Param { index, .. } => self.const_of(args.get(*index as usize).copied().flatten()?),
+            TyKind::ConstExpr { op, lhs, rhs } => {
+                let (lhs, rhs) = (self.const_with(*lhs, args)?, self.const_with(*rhs, args)?);
+                op.apply(lhs.value, rhs.value).map(ConstVal::int)
+            }
+            _ => self.const_of(ty),
+        }
+    }
+
     /// The array length `len` (a const type): a number if it is a value that fits, else the generic length. `None`
     /// for a negative value.
     pub fn array_len_of(&self, len: TyId) -> Option<ArrayLen> {

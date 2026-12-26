@@ -634,12 +634,7 @@ impl<'p> Checker<'p> {
                 bounds
             }
             TyKind::Link { .. } | TyKind::Error => return vec![],
-            // a trait in scope brings its supertraits into scope (D-2026-12-22o)
-            _ => {
-                let mut ts: Vec<DefId> = self.traits.keys().copied().filter(|t| self.program.trait_in_scope(self.module, *t)).collect();
-                ts.sort();
-                self.with_supertraits(ts)
-            }
+            _ => self.traits_in_scope(),
         };
         let mut out = Vec::new();
         for tr in traits {
@@ -650,6 +645,14 @@ impl<'p> Checker<'p> {
             }
         }
         out
+    }
+
+    /// The traits in scope, in the order of their declaration, and their supertraits: a trait in scope brings them into
+    /// scope (D-2026-12-22o).
+    pub(super) fn traits_in_scope(&self) -> Vec<DefId> {
+        let mut traits: Vec<DefId> = self.traits.keys().copied().filter(|t| self.program.trait_in_scope(self.module, *t)).collect();
+        traits.sort();
+        self.with_supertraits(traits)
     }
 
     /// The member `name` of the trait `tr`.

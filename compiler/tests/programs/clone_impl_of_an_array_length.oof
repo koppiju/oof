@@ -1,0 +1,16 @@
+// The impl of `Clone` for arrays of every length is the one that a clone runs, also in a function that computes the length.
+use std.io
+use [T; N] as Row[T: Affine, usize N]
+struct Handle(u64 id)
+impl Handle { @implicit pub u0 drop(Self self) { io::println(f"close {self.id}") } }
+struct Job[T](T x, Handle h)
+impl Clone for Job[Row[u8, N]] { Self .clone() { Self(this.x, Handle(10 + this.x.len as u64)) } }
+u0 copied[T: Clone + Affine](T a) { b := a.clone()
+    discard b }
+u0 longer[usize N]([u8; N] _row) { copied(Job([1u8; N + 4], Handle(2))) }
+
+u8 main() {
+    copied(Job([1u8, 2], Handle(1)))
+    longer([1u8; 3])
+    0
+}

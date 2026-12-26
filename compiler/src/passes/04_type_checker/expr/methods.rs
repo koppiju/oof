@@ -187,7 +187,8 @@ impl<'p> Checker<'p> {
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { mutable: true, elem } => {
                 self.slice_with_method(kind.clone(), elem, name).map(ReceiverStep::Slice)
             }
-            // an `ext` type inherits the methods of its representation (D150)
+            // an `ext` type inherits the methods of its representation (D150), but not in place of its own ones
+            TyKind::Ext { .. } if self.unmet_trait_with_method(ty, name).is_some() => None,
             TyKind::Ext { .. } => self.ext_repr(ty).map(ReceiverStep::Repr),
             _ => None,
         }
@@ -258,7 +259,7 @@ impl<'p> Checker<'p> {
 
     /// The functions `name` of the standard library's impls of built-in types and type parameters: the methods
     /// (`methods`) or the associated functions.
-    pub(super) fn std_impl_fns_named(&self, name: &str, methods: bool) -> Vec<DefId> {
+    pub(in crate::passes::type_checker) fn std_impl_fns_named(&self, name: &str, methods: bool) -> Vec<DefId> {
         self.builtin_methods
             .iter()
             .copied()
@@ -268,7 +269,7 @@ impl<'p> Checker<'p> {
 
     /// Whether `f` belongs to a blanket impl: an impl for a type parameter bounded by traits but not by a numeric
     /// marker (`impl T: Ord + Copy`), whose methods belong to every type implementing those traits, structs included.
-    pub(super) fn is_blanket_impl_fn(&mut self, f: DefId) -> bool {
+    pub(in crate::passes::type_checker) fn is_blanket_impl_fn(&mut self, f: DefId) -> bool {
         let Some(self_ty) = self.fns.get(&f).and_then(|s| s.self_ty) else { return false };
         let TyKind::Param { index, .. } = self.kind_of(self_ty) else { return false };
         let generics = self.generics_of(f);

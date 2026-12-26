@@ -23,7 +23,7 @@
 use super::Mono;
 use crate::datastructures::ir::ast::{BinOp, NodeId};
 use crate::datastructures::ir::hir::{
-    Arm, BindingMode, Block, Body, Cond, ElemAccess, ExprId, ExprKind, ForIter, Handler, Intrinsic, Lit, LocalDecl,
+    Arm, Block, Body, Cond, ElemAccess, ExprId, ExprKind, ForIter, Handler, Intrinsic, Lit, LocalDecl,
     LocalId, LocalKind, Pat, PatId, PatKind, Stmt,
 };
 use crate::datastructures::span::Span;
@@ -110,14 +110,17 @@ impl Builder {
 
 impl Mono<'_> {
     /// The function the language provides as the implementation of the required trait member `member` for the
-    /// concrete type `self_ty` (synthesized on first use).
+    /// concrete type `self_ty` (synthesized on first use). For a type that has none, the type checker accepted an impl
+    /// that was not found here: compiling on with a function that the program does not have could copy a value that has
+    /// no copies.
     pub(super) fn intrinsic_impl(&mut self, member: DefId, self_ty: TyId) -> DefId {
         if let Some(d) = self.fn_instances.get(&(member, vec![self_ty])) {
             return *d;
         }
         let Some(sig) = self.generic.fns.get(&member).cloned() else { return member };
-        let sig = self.concrete_sig(&sig, &[self_ty]);
         let name = self.instance_name(member, Some(self_ty), &[]);
+        assert!(self.is_provided(member, self_ty), "the program calls `{name}`, but no impl of it was found");
+        let sig = self.concrete_sig(&sig, &[self_ty]);
         let ret = sig.ret;
         let params: Vec<(String, TyId)> = sig.params.iter().map(|p| (p.name.clone(), p.ty)).collect();
         let inst = self.add_fn(member, name, sig);
@@ -125,7 +128,8 @@ impl Mono<'_> {
         self.fn_instances.insert((member, vec![self_ty]), inst);
         let span = self.program.def(member).span;
         let mut b = Builder::new(inst, span);
-        let this_ty = self.typed.types.link(false, self_ty);
+        let value_ty = self.value_ty(self_ty);
+        let this_ty = self.typed.types.link(false, value_ty);
         b.param("this", this_ty, LocalKind::This);
         for (name, ty) in params {
             b.param(&name, ty, LocalKind::Param);
@@ -157,6 +161,41 @@ impl Mono<'_> {
         inst
     }
 
+    /// Whether the language provides the required trait member `member` for the type `ty` (`Checker::implements` decides
+    /// the same for the types of the program).
+    fn is_provided(&mut self, member: DefId, ty: TyId) -> bool {
+        let (lang, member) = (self.generic.lang, Some(member));
+        let kind = self.typed.types.kind(ty).clone();
+        let is_number = matches!(kind, TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Raw { .. });
+        let is_sequence = self.sequence_elem(ty).is_some();
+        if member == lang.clone_fn {
+            return match kind {
+                TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Array { .. } => true,
+                TyKind::Optional(t) if matches!(self.typed.types.kind(t), TyKind::Owner { .. }) => true,
+                _ => self.is_copy_value(ty) || self.is_tuple(ty) || self.is_declared_in(&self.generic.derived_clone, ty),
+            };
+        }
+        if member == lang.fmt_fn {
+            return match kind {
+                TyKind::Bool | TyKind::EnumSet(_) | TyKind::Optional(_) | TyKind::Owner { .. } => true,
+                TyKind::Struct { def, .. } if Some(self.generic_def(def)) == lang.range => true,
+                TyKind::Enum { def, .. } if self.wrapper_members.contains_key(&def) => true,
+                _ => is_number || is_sequence || self.is_tuple(ty) || self.is_declared_in(&self.generic.derived_fmt, ty),
+            };
+        }
+        if member == lang.eq_fn {
+            return match kind {
+                TyKind::Bool | TyKind::EnumSet(_) | TyKind::Fn(_) | TyKind::Optional(_) => true,
+                TyKind::Enum { def, .. } if self.typed.enums.get(&def).is_some_and(|e| !e.is_sum_type()) => true,
+                _ => is_number || is_sequence || self.is_derived_eq(ty),
+            };
+        }
+        if member == lang.cmp_fn {
+            return is_number || is_sequence || self.is_derived_ord(ty);
+        }
+        member == lang.hash_fn && self.is_declared_in(&self.generic.derived_hash, ty)
+    }
+
     /// `f` (implementing the member `member` of the trait `tr` for the type arguments `args`, `Self` first), or an
     /// adapter with the member's signature if `f`'s result type differs (a smaller error type).
     pub(super) fn adapt_error_ty(&mut self, tr: DefId, member: DefId, args: &[TyId], f: DefId) -> DefId {
@@ -181,7 +220,8 @@ impl Mono<'_> {
         self.fn_instances.insert(key, inst);
         let mut b = Builder::new(inst, self.program.def(f).span);
         if let Some(mutable) = receiver {
-            let this_ty = self.typed.types.link(mutable, self_ty);
+            let value_ty = self.value_ty(self_ty);
+            let this_ty = self.typed.types.link(mutable, value_ty);
             b.param("this", this_ty, LocalKind::This);
         }
         for (name, ty) in params {
@@ -200,13 +240,14 @@ impl Mono<'_> {
         inst
     }
 
-    /// `*this` and `*other` (the first two parameters).
+    /// `*this` and `*other` (the first two parameters), of the type `self_ty`.
     pub(super) fn deref_params(&mut self, b: &mut Builder, self_ty: TyId) -> (ExprId, ExprId) {
+        let value_ty = self.value_ty(self_ty);
         let (this, other) = (b.body.params[0], b.body.params[1]);
         let deref = |b: &mut Builder, l: LocalId| {
             let lt = b.body.locals[l.0 as usize].ty;
             let e = b.expr(ExprKind::Local(l), lt);
-            b.expr(ExprKind::Deref(e), self_ty)
+            b.expr(ExprKind::Deref(e), value_ty)
         };
         (deref(b, this), deref(b, other))
     }
@@ -242,43 +283,47 @@ impl Mono<'_> {
         let this = b.body.params[0];
         let lt = b.body.locals[this.0 as usize].ty;
         let e = b.expr(ExprKind::Local(this), lt);
-        b.expr(ExprKind::Deref(e), self_ty)
+        let value_ty = self.value_ty(self_ty);
+        b.expr(ExprKind::Deref(e), value_ty)
     }
 
     /// `Clone::clone(&place)` for a place of type `ty` (`link` is the link to it).
     pub(super) fn clone_call(&mut self, b: &mut Builder, ty: TyId, link: ExprId) -> ExprId {
         let (Some(clone), Some(clone_fn)) = (self.generic.lang.clone, self.generic.lang.clone_fn) else { return link };
         let callee = self.resolve_member(clone, clone_fn, ty);
-        b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![link] }, ty)
+        let value_ty = self.value_ty(ty);
+        b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![link] }, value_ty)
     }
 
-    /// A link `&place` to a place of type `ty`.
-    pub(super) fn link(&mut self, b: &mut Builder, place: ExprId, ty: TyId, mutable: bool) -> ExprId {
-        let lt = self.typed.types.link(mutable, ty);
+    /// A link `&place` to the place `place`.
+    pub(super) fn link(&mut self, b: &mut Builder, place: ExprId, mutable: bool) -> ExprId {
+        let lt = self.typed.types.link(mutable, b.expr_ty(place));
         b.expr(ExprKind::Link { mutable, place }, lt)
     }
 
     /// The clone of `*this` of type `self_ty`.
     fn clone_value(&mut self, b: &mut Builder, self_ty: TyId, ret: TyId) -> ExprId {
         let recv = self.receiver_place(b, self_ty);
-        if self.typed.is_copy(self_ty) {
+        if self.is_copy_value(self_ty) {
             return recv;
         }
         match self.typed.types.kind(self_ty).clone() {
             TyKind::Owner { target: t, .. } => {
-                let target = b.expr(ExprKind::Deref(recv), t);
-                let link = self.link(b, target, t, false);
+                let target_ty = self.value_ty(t);
+                let target = b.expr(ExprKind::Deref(recv), target_ty);
+                let link = self.link(b, target, false);
                 let value = self.clone_call(b, t, link);
                 b.expr(ExprKind::New(value), ret)
             }
             TyKind::Optional(owner) => self.clone_optional_owner(b, recv, owner, ret),
             TyKind::Array { elem, len } => {
                 let usize = self.typed.common.usize;
+                let elem_ty = self.value_ty(elem);
                 let elems = (0..len.value())
                     .map(|i| {
                         let index = b.expr(ExprKind::Lit(Lit::Int(i as u128)), usize);
-                        let place = b.expr(ExprKind::Index { base: recv, index }, elem);
-                        let link = self.link(b, place, elem, false);
+                        let place = b.expr(ExprKind::Index { base: recv, index }, elem_ty);
+                        let link = self.link(b, place, false);
                         self.clone_call(b, elem, link)
                     })
                     .collect();
@@ -286,34 +331,33 @@ impl Mono<'_> {
             }
             TyKind::Buffer(elem) => self.clone_buffer(b, recv, elem, ret),
             TyKind::Struct { def, .. } => {
-                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
-                let values = fields
-                    .iter()
+                let values = self
+                    .fields_as_written(def)
+                    .into_iter()
                     .enumerate()
-                    .map(|(i, f)| {
+                    .map(|(i, (f, written))| {
                         let place = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
-                        let link = self.link(b, place, f.ty, false);
-                        self.clone_call(b, f.ty, link)
+                        let link = self.link(b, place, false);
+                        self.clone_call(b, written, link)
                     })
                     .collect();
                 b.expr(ExprKind::StructInit { def, fields: values, clone: true }, ret)
             }
             TyKind::Enum { .. } => self.clone_enum(b, recv, self_ty),
-            // the type checker admits no other types
-            _ => recv,
+            _ => unreachable!("only the types that the language clones are cloned field by field"),
         }
     }
 
     /// `match *this { some(v) => some(new clone(*v)), none => none }` for `?*T` (`v` links to the target).
     fn clone_optional_owner(&mut self, b: &mut Builder, recv: ExprId, owner: TyId, ret: TyId) -> ExprId {
-        let TyKind::Owner { target, .. } = *self.typed.types.kind(owner) else { return recv };
-        let link_ty = self.typed.types.link(false, target);
-        let v = b.local("v", link_ty, false, LocalKind::Binding);
-        let binding = b.pat(PatKind::Binding { local: v, mode: BindingMode::Link { mutable: false, in_place: false } }, owner);
+        let TyKind::Owner { target, .. } = *self.typed.types.kind(owner) else {
+            unreachable!("the other optionals that the language clones are copied")
+        };
+        let owner_ty = self.value_ty(owner);
+        let (binding, link) = self.bind_link(b, "v", owner);
         let some_pat = b.pat(PatKind::Some(binding), ret);
-        let v_expr = b.expr(ExprKind::Local(v), link_ty);
-        let value = self.clone_call(b, target, v_expr);
-        let new = b.expr(ExprKind::New(value), owner);
+        let value = self.clone_call(b, target, link);
+        let new = b.expr(ExprKind::New(value), owner_ty);
         let some = b.expr(ExprKind::Some(new), ret);
         let none_pat = b.pat(PatKind::None, ret);
         let none = b.expr(ExprKind::None, ret);
@@ -326,10 +370,11 @@ impl Mono<'_> {
         let unit = self.typed.common.unit;
         let out = b.local("out", ret, true, LocalKind::Var);
         let empty = b.expr(ExprKind::NewBuffer, ret);
-        let elem_link = self.typed.types.link(false, elem);
+        let elem_ty = self.value_ty(elem);
+        let elem_link = self.typed.types.link(false, elem_ty);
         let e = b.local("e", elem_link, false, LocalKind::Binding);
         let out_place = b.expr(ExprKind::Local(out), ret);
-        let out_link = self.link(b, out_place, ret, true);
+        let out_link = self.link(b, out_place, true);
         let e_expr = b.expr(ExprKind::Local(e), elem_link);
         let value = self.clone_call(b, elem, e_expr);
         let push = b.expr(ExprKind::Intrinsic { kind: Intrinsic::Push, args: vec![out_link, value] }, unit);

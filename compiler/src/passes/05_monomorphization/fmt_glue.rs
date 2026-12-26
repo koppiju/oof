@@ -13,7 +13,7 @@
 use super::Mono;
 use super::glue::Builder;
 use crate::datastructures::ir::hir::{
-    Arm, BindingMode, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, Joint, Lit, LocalKind, PatKind, Stmt,
+    Arm, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, Joint, Lit, LocalKind, PatKind, Stmt,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::display::render_ty;
@@ -30,14 +30,13 @@ impl Mono<'_> {
         let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
         match self.typed.types.kind(self_ty).clone() {
             TyKind::Struct { def, .. } if self.tuple_origin.contains_key(&def) => {
-                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
                 w.pieces.push(Piece::Text(b"(".to_vec()));
-                for (i, f) in fields.iter().enumerate() {
+                for (i, (f, written)) in self.fields_as_written(def).into_iter().enumerate() {
                     if i > 0 {
                         w.pieces.push(Piece::Text(b", ".to_vec()));
                     }
                     let place = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
-                    self.write_value(b, &mut w, place, f.ty);
+                    self.write_value(b, &mut w, place, written);
                 }
                 w.pieces.push(Piece::Text(b")".to_vec()));
             }
@@ -46,13 +45,12 @@ impl Mono<'_> {
             }
             TyKind::Struct { def, .. } if self.generic.derived_fmt.contains(&self.generic_def(def)) => {
                 let name = self.program.def(self.generic_def(def)).name.clone();
-                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
                 w.pieces.push(Piece::Text(format!("{name}(").into_bytes()));
-                for (i, f) in fields.iter().enumerate() {
+                for (i, (f, written)) in self.fields_as_written(def).into_iter().enumerate() {
                     let sep = if i == 0 { "" } else { ", " };
                     w.pieces.push(Piece::Text(format!("{sep}{}: ", f.name).into_bytes()));
                     let place = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
-                    self.write_value(b, &mut w, place, f.ty);
+                    self.write_value(b, &mut w, place, written);
                 }
                 w.pieces.push(Piece::Text(b")".to_vec()));
             }
@@ -95,7 +93,7 @@ impl Mono<'_> {
                 let name = v.field_names.get(i).filter(|_| field_names).map(|n| format!("{n}: ")).unwrap_or_default();
                 w.pieces.push(Piece::Text(format!("{sep}{name}").into_bytes()));
                 let ty = this.linked_by_binding(*ty);
-                let value = b.expr(ExprKind::Deref(*link), ty);
+                let value = this.linked_place(b, *link);
                 this.write_value(b, &mut w, value, ty);
             }
             if !links.is_empty() {
@@ -114,7 +112,7 @@ impl Mono<'_> {
             let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
             for (link, ty) in links {
                 let ty = this.linked_by_binding(ty);
-                let value = b.expr(ExprKind::Deref(link), ty);
+                let value = this.linked_place(b, link);
                 this.write_value(b, &mut w, value, ty);
             }
             this.flush(b, &mut w);
@@ -133,9 +131,10 @@ impl Mono<'_> {
     fn write_value(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, ty: TyId) {
         let ch = self.typed.common.char;
         let value = match self.typed.types.kind(ty).clone() {
-            TyKind::Optional(payload) => return self.write_optional(b, w, place, ty, payload),
+            TyKind::Optional(payload) => return self.write_optional(b, w, place, payload),
             TyKind::Owner { target, .. } => {
-                let target_place = b.expr(ExprKind::Deref(place), target);
+                let target_ty = self.value_ty(target);
+                let target_place = b.expr(ExprKind::Deref(place), target_ty);
                 return self.write_value(b, w, target_place, target);
             }
             TyKind::Link { target, .. } => {
@@ -177,11 +176,19 @@ impl Mono<'_> {
         let (Some(fmt), Some(fmt_fn)) = (self.generic.lang.fmt, self.generic.lang.fmt_fn) else { return };
         self.flush(b, w);
         let callee = self.resolve_member(fmt, fmt_fn, ty);
-        let this = self.link(b, place, ty, false);
+        let this = self.link(b, place, false);
         let out = self.out_param(b);
         let unit = self.typed.common.unit;
         let call = b.expr(ExprKind::Call { callee, ty_args: vec![], args: vec![this, out] }, unit);
         w.stmts.push(Stmt::Expr(call));
+    }
+
+    /// `*link`, the place that `link` links to.
+    fn linked_place(&mut self, b: &mut Builder, link: ExprId) -> ExprId {
+        let TyKind::Link { target, .. } = *self.typed.types.kind(b.expr_ty(link)) else {
+            unreachable!("a binding by link is a link")
+        };
+        b.expr(ExprKind::Deref(link), target)
     }
 
     /// `[a, b, c]` for the sequence (array, slice or growable array) at `place` with elements of type `elem`:
@@ -204,10 +211,11 @@ impl Mono<'_> {
         let yes = b.expr(ExprKind::Lit(Lit::Bool(true)), bool_ty);
         let set_sep = b.expr(ExprKind::Assign { op: None, place: sep_place, value: yes, joint: Joint::No }, unit);
         // the element, through a link to it
-        let elem_link = self.typed.types.link(false, elem);
+        let elem_ty = self.value_ty(elem);
+        let elem_link = self.typed.types.link(false, elem_ty);
         let e = b.local("e", elem_link, false, LocalKind::Binding);
         let e_expr = b.expr(ExprKind::Local(e), elem_link);
-        let value = b.expr(ExprKind::Deref(e_expr), elem);
+        let value = b.expr(ExprKind::Deref(e_expr), elem_ty);
         let stmts = vec![Stmt::Expr(write_sep), Stmt::Expr(set_sep)];
         let mut item = FieldWriter { stmts, pieces: Vec::new(), values: Vec::new() };
         self.write_value(b, &mut item, value, elem);
@@ -221,23 +229,21 @@ impl Mono<'_> {
 
     /// `match place { some(v) => write "some(" *v ")", none => write "none" }` for the optional value at `place`;
     /// a link payload is not bound (it is written as its target's name).
-    fn write_optional(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, opt_ty: TyId, payload: TyId) {
+    fn write_optional(&mut self, b: &mut Builder, w: &mut FieldWriter, place: ExprId, payload: TyId) {
         let unit = self.typed.common.unit;
         self.flush(b, w);
+        let value_ty = b.expr_ty(place);
         let mut some = FieldWriter { stmts: Vec::new(), pieces: vec![Piece::Text(b"some(".to_vec())], values: Vec::new() };
         let binding = match self.typed.types.kind(payload) {
             TyKind::Link { .. } => {
                 self.write_value(b, &mut some, place, payload);
-                b.pat(PatKind::Wild, payload)
+                let payload_ty = self.value_ty(payload);
+                b.pat(PatKind::Wild, payload_ty)
             }
             _ => {
+                let (pat, link) = self.bind_link(b, "v", payload);
+                let value = self.linked_place(b, link);
                 let linked = self.linked_by_binding(payload);
-                let link_ty = self.typed.types.link(false, linked);
-                let v = b.local("v", link_ty, false, LocalKind::Binding);
-                let mode = BindingMode::Link { mutable: false, in_place: false };
-                let pat = b.pat(PatKind::Binding { local: v, mode }, payload);
-                let v_expr = b.expr(ExprKind::Local(v), link_ty);
-                let value = b.expr(ExprKind::Deref(v_expr), linked);
                 self.write_value(b, &mut some, value, linked);
                 pat
             }
@@ -245,11 +251,11 @@ impl Mono<'_> {
         some.pieces.push(Piece::Text(b")".to_vec()));
         self.flush(b, &mut some);
         let some_body = b.block(some.stmts, None, unit);
-        let some_pat = b.pat(PatKind::Some(binding), opt_ty);
+        let some_pat = b.pat(PatKind::Some(binding), value_ty);
         let mut none = FieldWriter { stmts: Vec::new(), pieces: vec![Piece::Text(b"none".to_vec())], values: Vec::new() };
         self.flush(b, &mut none);
         let none_body = b.block(none.stmts, None, unit);
-        let none_pat = b.pat(PatKind::None, opt_ty);
+        let none_pat = b.pat(PatKind::None, value_ty);
         let arms = vec![
             Arm { pat: some_pat, guard: None, body: some_body },
             Arm { pat: none_pat, guard: None, body: none_body },
@@ -267,14 +273,15 @@ impl Mono<'_> {
         else {
             return;
         };
-        self.write_value(b, w, lo.0, lo.1);
+        let bound = self.adt_origin.get(&def).map_or(lo.1, |(_, args)| args[0]);
+        self.write_value(b, w, lo.0, bound);
         let str_ty = self.typed.types.intern(TyKind::Slice { mutable: false, elem: self.typed.common.char });
         let then = b.expr(ExprKind::Str(b"..=".to_vec()), str_ty);
         let else_ = b.expr(ExprKind::Str(b"..".to_vec()), str_ty);
         let sep = b.expr(ExprKind::If { cond: Cond::Expr(flag.0), then, else_: Some(else_) }, str_ty);
         w.pieces.push(Piece::Nested);
         w.values.push(sep);
-        self.write_value(b, w, hi.0, hi.1);
+        self.write_value(b, w, hi.0, bound);
     }
 
     /// `if out.alt { "Name::" } else { "" }`: the qualifier of a variant of the enum `name` in the alternate form.

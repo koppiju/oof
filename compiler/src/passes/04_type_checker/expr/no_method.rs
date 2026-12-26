@@ -20,6 +20,11 @@ impl Checker<'_> {
     /// tells whether the call passes arguments.
     pub(super) fn report_no_method(&mut self, ty: TyId, name: &ast::Ident, receiver: Span, has_args: bool) {
         let ts = self.ty_str(ty);
+        if let Some(tr) = self.unmet_trait_with_method(ty, &name.name) {
+            let d = self.err(name.span, format!("the trait bound `{ts}: {}` is not satisfied", self.program.def(tr).name));
+            let d = self.unmet_trait_of_method(d, ty, tr, &name.name);
+            return self.emit(d);
+        }
         let kind = self.kind_of(ty);
         let declared = match kind {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
@@ -46,7 +51,7 @@ impl Checker<'_> {
         } else if let Some((owner, makers)) = self.made_type_with_method(ty, &name.name) {
             self.make_first_hint(d, owner, &makers, &name.name, &ts)
         } else if let Some(tr) = self.unmet_derived_with_method(ty, &name.name) {
-            self.explain_unmet_derived(d, ty, tr).unwrap_or_else(|d| d)
+            self.explain_unmet(d, ty, tr).unwrap_or_else(|d| d)
         } else if is_builtin_receiver(&kind) {
             d.note(format!(
                 "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.string`, \

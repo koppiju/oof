@@ -8,7 +8,6 @@
 //!
 //! `x` is evaluated before `c` ([`Checker::element_first`]).
 
-use super::memory::is_sequence;
 use super::methods::MemberCall;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast::{self, BinOp, CallOp, UnOp};
@@ -168,7 +167,8 @@ impl<'p> Checker<'p> {
     /// `x in c` for a collection `c`: a scan of an array, growable array or slice, or the method `c.contains(&x)`.
     fn collection_contains(&mut self, elem: &ast::Expr, seq: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let c = self.check_expr(seq, Expect::None);
-        let c = self.autoderef(c, |k| is_sequence(k) || matches!(k, TyKind::Struct { .. } | TyKind::Enum { .. }));
+        let c = self.autoderef(c, |k| !matches!(k, TyKind::Link { .. } | TyKind::Owner { .. }));
+        let c = self.container_with_contains(c);
         let ct = self.ety_default(c);
         let bool_ty = self.common.bool;
         match self.kind_of(ct) {
@@ -211,6 +211,19 @@ impl<'p> Checker<'p> {
                 self.check_expr(elem, Expect::None);
                 self.add_expr(ExprKind::Error, bool_ty, span, origin)
             }
+        }
+    }
+
+    /// The value `c`, viewed as the representation of its `ext` type unless that type has a method `contains` itself.
+    fn container_with_contains(&mut self, mut c: ExprId) -> ExprId {
+        loop {
+            let ty = self.ety_default(c);
+            let Some(repr) = self.ext_repr(ty) else { return c };
+            if self.has_method(ty, CONTAINS) {
+                return c;
+            }
+            c = self.reinterpret(c, repr);
+            c = self.autoderef(c, |k| !matches!(k, TyKind::Link { .. } | TyKind::Owner { .. }));
         }
     }
 

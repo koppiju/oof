@@ -1,0 +1,26 @@
+// The impls that the language provides for a type call those of its parts, for an `ext` type its own ones; so does a
+// destructor of a generic type.
+use std.io
+trait Show { u0 .show() }
+struct Plain(i32 n)
+impl Show for Plain { u0 .show() { io::println("plain") } }
+impl Fmt for Plain { u0 .fmt(&mut Formatter out) { out.write("plain") } }
+impl Eq for Plain { u1 .eq(&Self other) { false } }
+impl Ord for Plain { Ordering .cmp(&Self other) { Ordering::Greater } }
+ext Plain as Own
+impl Show for Own { u0 .show() { io::println("own") } }
+impl Fmt for Own { u0 .fmt(&mut Formatter out) { out.write("own") } }
+impl Eq for Own { u1 .eq(&Self other) { true } }
+impl Ord for Own { Ordering .cmp(&Self other) { Ordering::Less } }
+@impl(Fmt, Eq, Ord) struct Field(Own x)
+@impl(Fmt, Eq, Ord) enum Payload(Has(Own x), Nothing)
+struct Shown[T: Show + Affine](T x)
+impl Shown[T: Show + Affine] { @implicit pub u0 drop(Self self) { self.x.show() } }
+
+u8 main() {
+    io::println(f"{Field(Own(1))} {Payload::Has(Own(1))} {(Own(1), 2)} {[Own(1)]} {some(Own(1))} {new Own(1)}")
+    io::println(f"{Field(Own(1)) == Field(Own(2))} {Payload::Has(Own(1)) == Payload::Has(Own(2))} {(Own(1), 2) == (Own(2), 2)} {[Own(1)] == [Own(2)]}")
+    io::println(f"{Field(Own(1)) < Field(Own(2))} {Payload::Has(Own(1)) < Payload::Has(Own(2))} {[Own(1)] < [Own(2)]}")
+    _s := Shown(Own(1))
+    0
+}

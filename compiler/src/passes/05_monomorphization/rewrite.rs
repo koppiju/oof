@@ -13,6 +13,7 @@ use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 impl Mono<'_> {
     /// Rewrites `body` for the type arguments `args` of its instance (empty for a concrete function).
     pub(super) fn rewrite_body(&mut self, body: &mut Body, args: &[TyId]) {
+        let repeated = self.repeated_types(body, args);
         for i in 0..body.locals.len() {
             body.locals[i].ty = self.concrete(body.locals[i].ty, args);
             if let Some(c) = &mut body.locals[i].cond {
@@ -89,7 +90,7 @@ impl Mono<'_> {
             body.exprs[i].kind = kind;
         }
         self.adapt_functions(body);
-        self.expand_clone_repeats(body);
+        self.expand_clone_repeats(body, &repeated);
     }
 
     /// The literal of the value of the const argument `c` (a const parameter or arithmetic of them, D164) in the

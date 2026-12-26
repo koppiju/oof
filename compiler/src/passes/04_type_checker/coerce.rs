@@ -76,7 +76,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Unifies the types `a` and `b` ([`Self::eq_infer`]); without `report`, a literal that does not fit is no match.
-    fn unify(&mut self, a: TyId, b: TyId, report: bool) -> Option<u8> {
+    pub(super) fn unify(&mut self, a: TyId, b: TyId, report: bool) -> Option<u8> {
         let a = self.infer.shallow(&mut self.types, a);
         let b = self.infer.shallow(&mut self.types, b);
         if a == b {

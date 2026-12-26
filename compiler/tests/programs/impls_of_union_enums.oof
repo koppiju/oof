@@ -1,0 +1,19 @@
+// Two union enums with the same members are two types, each with an impl of its own.
+use std.io
+trait Name { u0 .name() }
+enum A(P(*u8 p), Q)
+enum B(R(*u8 p), S)
+enum U = A | B
+enum V = A | B
+struct Of[T](T x)
+impl Name for Of[&U] { u0 .name() { io::println("U") } }
+impl Name for Of[&V] { u0 .name() { io::println("V") } }
+u0 name[T: Name](T a) { a.name() }
+
+u8 main() {
+    U u := A::Q
+    V v := A::Q
+    name(Of[&U](&u))
+    name(Of[&V](&v))
+    0
+}

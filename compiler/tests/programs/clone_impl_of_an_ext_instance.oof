@@ -1,0 +1,17 @@
+// The literal of `X(3)` is an `i32`, and so the impl for `Job[X[i32]]` is the one that runs. The literal kept no type at all as a
+// part of an `ext` type, and with `3i32` the compiler gave up.
+use std.io
+struct Handle(u64 id)
+impl Handle { @implicit pub u0 drop(Self self) { io::println(f"close {self.id}") } }
+@copy struct Point[T: Copy](T q)
+ext Point[T] as X[T: Copy]
+struct Job[T](T x, Handle h)
+impl Clone for Job[X[i32]] { Self .clone() { Self(this.x, Handle(9)) } }
+u0 copied[T: Clone + Affine](T a) { b := a.clone()
+    discard b }
+
+u8 main() {
+    copied(Job(X(3), Handle(1)))
+    copied(Job(X(3i32), Handle(2)))
+    0
+}

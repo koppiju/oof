@@ -174,7 +174,8 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> (ForIter, TyId) {
         let p = self.check_expr(operand, Expect::None);
-        let p = self.autoderef(p, |k| matches!(k, TyKind::Array { .. } | TyKind::Buffer(_)));
+        let iterable = if mutable { self.lang.iter.iterable_mut } else { self.lang.iter.iterable };
+        let p = self.autoderef_to_own_impl(p, iterable, |k| matches!(k, TyKind::Array { .. } | TyKind::Buffer(_)));
         let pt = self.ety(p);
         if !matches!(self.kind_of(pt), TyKind::Array { .. } | TyKind::Buffer(_) | TyKind::Error)
             && let Some(r) = self.linked_user_iter(p, mutable, span, origin)
@@ -196,8 +197,9 @@ impl<'p> Checker<'p> {
                     .err(span, format!("cannot iterate over a link to a value of type `{}`", ts))
                     .local_label(operand.span, format!("this has type `{ts}`"))
                     .note("a `for` loop iterates by link over the elements of an array, a growable array, or a type \
-                           implementing `Iterable` (`IterableMut` for `&mut`)")
-                    .hint("link to an array, a growable array or a slice, or implement `Iterable` for the type");
+                           implementing `Iterable` (`IterableMut` for `&mut`)");
+                let hint = "link to an array, a growable array or a slice, or implement `Iterable` for the type";
+                let d = self.explain_or_hint(d, pt, iterable, hint);
                 self.emit(d);
                 (ForIter::Consume { seq: p }, self.common.error)
             }

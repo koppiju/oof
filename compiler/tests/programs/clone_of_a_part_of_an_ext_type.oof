@@ -1,0 +1,28 @@
+// An `ext` type implements `Clone` in its own way, also where it is a part of another type: a field, a payload, an element of
+// a tuple or of an array, the target of an owner, a repeated value. These clones were made from the type that it extends.
+use std.io
+struct Handle(u64 id)
+impl Handle { @implicit pub u0 drop(Self self) { io::println(f"close {self.id}") } }
+ext Handle as Own
+impl Clone for Own { Self .clone() { Own(9) } }
+@impl(Clone) struct Field(Own x)
+@impl(Clone) struct Generic[T](T x)
+@impl(Clone) enum Payload(Has(Own x), Nothing)
+@impl(Clone) enum Boxed(Has(*Own x), Nothing)
+u0 copied[T: Clone + Affine](T a) { b := a.clone()
+    discard b }
+
+u8 main() {
+    copied(Field(Own(1)))
+    copied(Generic(Own(2)))
+    copied(Payload::Has(Own(3)))
+    copied(Boxed::Has(new Own(4)))
+    copied((Own(5), 1u8))
+    copied([Own(6)])
+    copied(new Own(7))
+    mut list := new [Own]
+    list.push(Own(8))
+    copied(list)
+    _row := [Own(1); 2]
+    0
+}

@@ -387,7 +387,7 @@ impl<'p> Checker<'p> {
         };
         let msg = format!("the trait bound `{}: {}` is not satisfied", ts, tr);
         let d = Diag::error(ob.module, ob.span, msg).note(required);
-        Some(self.explain_unmet_derived(d, ob.ty, ob.trait_).unwrap_or_else(|d| d.note(note)))
+        Some(self.explain_unmet(d, ob.ty, ob.trait_).unwrap_or_else(|d| d.note(note)))
     }
 
     /// Whether `ty` implements the trait `tr`: through a bound (type parameters), intrinsically
@@ -437,9 +437,9 @@ impl<'p> Checker<'p> {
         if let Some(class) = lang.num.class_of(tr) {
             return self.implements_marker(ty, class);
         }
-        // an `ext` type inherits the impls of its representation unless it implements the trait itself (D150)
+        // an `ext` type inherits the impls of its representation unless it has one of its own (D150, `own_impls.rs`)
         if let Some(repr) = self.ext_repr(ty) {
-            return self.find_impl(ty, tr).is_some() || self.implements(repr, tr);
+            return self.find_impl(ty, tr).is_some() || !self.may_have_own_impl(ty, tr) && self.implements(repr, tr);
         }
         if Some(tr) == lang.affine {
             return self.is_affine(ty);
@@ -492,10 +492,8 @@ impl<'p> Checker<'p> {
                 continue;
             }
             let (pattern, g) = (self.trait_impls[i].self_ty, self.trait_impls[i].generics.clone());
-            let mut subst = vec![None; g.len()];
-            self.match_ty(pattern, ty, &mut subst);
-            let Some(inst) = self.subst_known(pattern, &subst) else { continue };
-            if self.eq_infer(inst, ty, false).is_none() {
+            let Some(subst) = self.match_impl(pattern, ty, g.len()) else { continue };
+            if self.leaves_open(pattern, &subst) {
                 continue;
             }
             let error = self.common.error;

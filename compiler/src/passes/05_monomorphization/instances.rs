@@ -12,11 +12,10 @@ use crate::utils::diag::Diag;
 
 impl Mono<'_> {
     /// `ty` with the type arguments `args` substituted, every `ext` type replaced by its representation and every
-    /// generic struct or enum type replaced by its instance: the types the later passes see.
+    /// generic struct or enum type replaced by its instance: the types the later passes see ([`super::value_types`]).
     pub(super) fn concrete(&mut self, ty: TyId, args: &[TyId]) -> TyId {
         let t = self.typed.types.subst(ty, args);
-        let t = self.typed.types.erase_exts(&self.typed.exts, t);
-        self.instantiate_types(t)
+        self.value_ty(t)
     }
 
     /// [`Self::concrete`] that keeps the `ext` types: the type arguments that select the functions of trait members
@@ -26,17 +25,9 @@ impl Mono<'_> {
         self.instantiate_types(t)
     }
 
-    /// The representation of the `ext` type `ty` (one level), or `None` for other types.
-    pub(super) fn ext_repr(&mut self, ty: TyId) -> Option<TyId> {
-        let TyKind::Ext { def, args } = self.typed.types.kind(ty).clone() else { return None };
-        let repr = self.typed.exts.get(&def)?.repr;
-        let repr = self.typed.types.subst(repr, &args);
-        Some(self.instantiate_types(repr))
-    }
-
     /// Replaces the generic struct and enum types in `ty` (whose type arguments are concrete) by their instances, and
     /// the tuple types by their structs ([`Self::tuple_struct`]).
-    fn instantiate_types(&mut self, ty: TyId) -> TyId {
+    pub(super) fn instantiate_types(&mut self, ty: TyId) -> TyId {
         let kind = self.typed.types.kind(ty).clone();
         let new = match kind {
             TyKind::Struct { def, args } | TyKind::Enum { def, args } if !args.is_empty() => {
@@ -53,11 +44,10 @@ impl Mono<'_> {
             TyKind::Result { ok, err } => TyKind::Result { ok: self.instantiate_types(ok), err: self.instantiate_types(err) },
             // a set holding values is its wrapper enum (D228)
             TyKind::EnumSet(set) if self.set_holds_values(&set) => {
-                let EnumSetTy { atoms, values, .. } = set;
-                let mut values: Vec<TyId> = values.iter().map(|v| self.instantiate_types(*v)).collect();
+                let mut values: Vec<TyId> = set.values.iter().map(|v| self.instantiate_types(*v)).collect();
                 values.sort();
                 values.dedup();
-                TyKind::Enum { def: self.set_wrapper(atoms, values), args: vec![] }
+                TyKind::Enum { def: self.set_wrapper(EnumSetTy { values, ..set }), args: vec![] }
             }
             TyKind::Array { elem, len } => {
                 let len = self.concrete_len(len);
@@ -79,7 +69,9 @@ impl Mono<'_> {
                 let params = f.params.iter().map(|p| self.instantiate_types(*p)).collect();
                 let ret = self.instantiate_types(f.ret);
                 let error_ty = f.error_ty.map(|e| self.instantiate_types(e));
-                TyKind::Fn(FnTy { params, ret, error_ty, ..f })
+                let mut conds = f.conds;
+                conds.iter_mut().flatten().for_each(|c| c.map_types(&mut |t| self.instantiate_types(t)));
+                TyKind::Fn(FnTy { params, ret, error_ty, conds, ..f })
             }
             _ => return ty,
         };
@@ -108,14 +100,15 @@ impl Mono<'_> {
         self.tuple_structs.insert(elems.clone(), inst);
         self.tuple_origin.insert(inst, elems.clone());
         let mut fields = Vec::new();
-        for (i, &ty) in elems.iter().enumerate() {
+        let types: Vec<TyId> = elems.iter().map(|e| self.value_ty(*e)).collect();
+        for (i, &ty) in types.iter().enumerate() {
             let name = i.to_string();
             let field = Def { kind: DefKind::Field, name: name.clone(), parent: Some(inst), ..self.program.def(inst).clone() };
             let def = self.program.defs.add(field);
             fields.push(FieldSig { def, name, ty, is_pub: true, cond: None });
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
-        let is_copy = elems.iter().all(|e| self.typed.is_copy(*e));
+        let is_copy = types.iter().all(|t| self.typed.is_copy(*t));
         self.typed.structs.insert(inst, StructSig { fields, is_copy, destructor: None, is_tuple: true });
         inst
     }
@@ -252,7 +245,7 @@ impl Mono<'_> {
         } else if let Some(sig) = self.generic_enums.get(&def).cloned() {
             self.enum_instance(inst, &sig, &args);
             // a result of copy types is a copy type itself (D228), without the provided destructor
-            if Some(def) == self.generic.lang.result && args.iter().all(|a| self.typed.is_copy(*a)) {
+            if Some(def) == self.generic.lang.result && args.iter().all(|a| self.is_copy_value(*a)) {
                 let sig = self.typed.enums.get_mut(&inst).expect("the instance");
                 (sig.is_copy, sig.destructor) = (true, None);
             }

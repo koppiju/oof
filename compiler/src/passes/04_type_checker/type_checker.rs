@@ -95,6 +95,7 @@ mod items;
 pub(crate) mod lints;
 mod named_types;
 mod open_literals;
+mod own_impls;
 mod place;
 mod purity;
 mod queries;

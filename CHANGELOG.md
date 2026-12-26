@@ -65,6 +65,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Impls that overlap are found in function types, `ext` types, results, `sync` types and arrays of a generic length too, and
   the impls of two instances may each declare a constructor with the types of the fields, which `Box[u8](5)` and
   `Box[u16](5)` call.
+- A clone runs the impl that belongs to its type. `impl Clone for Box[fn T ()]`, an impl for arrays of every length and the
+  `Clone` of an `ext` type that is a part of another type (`[Meters]`, a field) were ignored: the value was copied field by
+  field, and its destructor ran twice. The same holds for the other traits and for the functions that a destructor calls.
 - Conditions can compare with the constants of types: `u32 at(usize i: i < Ring[u8]::SIZE)`, `u8 n: n < u8::MAX`.
 - A read outside of an array in safe code is fixed, also in strict mode: the condition of a variable or field was
   believed although something that it reads had changed. It read an object behind an owner, which an older link can

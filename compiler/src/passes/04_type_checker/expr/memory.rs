@@ -111,7 +111,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Inserts dereferences of owners and links until `stop` accepts the type.
-    pub(super) fn autoderef(&mut self, mut v: ExprId, stop: impl Fn(&TyKind) -> bool) -> ExprId {
+    pub(in crate::passes::type_checker) fn autoderef(&mut self, mut v: ExprId, stop: impl Fn(&TyKind) -> bool) -> ExprId {
         loop {
             let t = self.ety(v);
             let k = self.kind_of(t);
@@ -542,7 +542,7 @@ impl<'p> Checker<'p> {
             return self.check_path_expr(&path, &type_args, ex, span, origin);
         }
         let b = self.check_expr(base, Expect::None);
-        let b = self.autoderef(b, |k| is_sequence(k) || matches!(k, TyKind::Raw { .. }));
+        let b = self.autoderef_to_own_impl(b, self.lang.index.index, |k| is_sequence(k) || matches!(k, TyKind::Raw { .. }));
         if matches!(self.kind_of(self.ety(b)), TyKind::Raw { .. }) {
             return self.check_raw_index(b, index, span, origin);
         }
@@ -586,11 +586,12 @@ impl<'p> Checker<'p> {
                     .err(span, format!("cannot index a value of type `{}`", ts))
                     .local_label(base.span, format!("this has type `{ts}`"))
                     .note("arrays, growable arrays and slices can be indexed, raw pointers (giving an address), and \
-                           values of types that implement `Index[K, V]`")
-                    .hint(format!(
-                        "index an array, a growable array or a slice, or implement `Index[K, V]` for `{ts}`; access a \
-                         struct's parts as fields (`x.f`)"
-                    ));
+                           values of types that implement `Index[K, V]`");
+                let hint = format!(
+                    "index an array, a growable array or a slice, or implement `Index[K, V]` for `{ts}`; access a \
+                     struct's parts as fields (`x.f`)"
+                );
+                let d = self.explain_or_hint(d, bt, self.lang.index.index, hint);
                 return self.reject(d, origin);
             }
         };

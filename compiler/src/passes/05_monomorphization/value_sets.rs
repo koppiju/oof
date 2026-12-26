@@ -31,14 +31,14 @@ impl Mono<'_> {
         set.holds_values(|a| self.typed.enums.get(&a).is_some_and(EnumSig::is_sum_type))
     }
 
-    /// The wrapper enum of the set of the `atoms` and the other (concrete) members `values` (created on first use):
-    /// `A | B | u32` with the variants `A(A)`, `B(B)`, `u32(u32)`.
-    pub(super) fn set_wrapper(&mut self, atoms: Vec<DefId>, values: Vec<TyId>) -> DefId {
-        let key = (atoms, values);
-        if let Some(w) = self.set_wrappers.get(&key) {
+    /// The wrapper enum of the set `set`, whose members are concrete (created on first use): `A | B | u32` with the
+    /// variants `A(A)`, `B(B)`, `u32(u32)`. The wrapper of a union enum, or of a set with `ext` types, only selects
+    /// impls: its values have that of the set of their value types ([`super::value_types`]).
+    pub(super) fn set_wrapper(&mut self, set: EnumSetTy) -> DefId {
+        if let Some(w) = self.set_wrappers.get(&set) {
             return *w;
         }
-        let (atoms, values) = key.clone();
+        let EnumSetTy { atoms, values, .. } = set.clone();
         let atom_tys = atoms.iter().map(|a| self.typed.types.intern(TyKind::Enum { def: *a, args: vec![] }));
         let members: Vec<TyId> = atom_tys.chain(values).collect();
         let names: Vec<String> = members.iter().map(|m| self.ty_display(*m)).collect();
@@ -61,14 +61,20 @@ impl Mono<'_> {
             let def = Def { kind: DefKind::Variant, name: name.clone(), parent: Some(wrapper), ..site };
             let def = self.program.defs.add(def);
             let discriminant = i as i128;
-            variants.push(VariantSig { def, name: name.clone(), fields: vec![*member], field_names: vec![], discriminant });
+            variants.push(VariantSig { def, name: name.clone(), fields: vec![self.value_ty(*member)], field_names: vec![], discriminant });
         }
         self.program.children.insert(wrapper, variants.iter().map(|v| v.def).collect());
-        let is_copy = members.iter().all(|m| self.typed.is_copy(*m));
+        let is_copy = members.iter().all(|m| self.is_copy_value(*m));
         let repr = self.typed.common.u8;
         self.typed.enums.insert(wrapper, EnumSig { variants, repr, is_copy, destructor: None });
-        self.set_wrappers.insert(key, wrapper);
+        self.set_wrappers.insert(set.clone(), wrapper);
         self.wrapper_members.insert(wrapper, members);
+        self.wrapper_sets.insert(wrapper, set.clone());
+        let set_ty = self.typed.types.intern(TyKind::EnumSet(set));
+        let value = self.value_ty(set_ty);
+        if let Some(of_values) = self.wrapper_of(value).filter(|w| *w != wrapper) {
+            self.value_wrappers.insert(wrapper, of_values);
+        }
         wrapper
     }
 

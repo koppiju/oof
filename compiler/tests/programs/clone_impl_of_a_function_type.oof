@@ -1,0 +1,25 @@
+// The impls of `Clone` for function types with a type parameter are the ones that a clone runs: it has a handle of its own.
+// They were ignored, and a clone made field by field closed the handle of its original.
+use std.io
+enum Fault(Bad)
+struct Handle(u64 id)
+impl Handle { @implicit pub u0 drop(Self self) { io::println(f"close {self.id}") } }
+struct Job[T](T run, Handle h)
+impl Clone for Job[fn T ()] { Self .clone() { Self(this.run, Handle(10)) } }
+impl Clone for Job[fn u8 (T)] { Self .clone() { Self(this.run, Handle(20)) } }
+impl Clone for Job[fn T () !Fault] { Self .clone() { Self(this.run, Handle(30)) } }
+impl Clone for Job[fn T (u8 n: n > 0)] { Self .clone() { Self(this.run, Handle(40)) } }
+u0 copied[T: Clone + Affine](T a) { b := a.clone()
+    discard b }
+u8 five() { 5 }
+u8 next(u8 n) { n +% 1 }
+u8 risky() !Fault { 5 }
+u16 above(u8 n: n > 0) { n }
+
+u8 main() {
+    copied(Job(five, Handle(1)))
+    copied(Job(next, Handle(2)))
+    copied(Job(risky, Handle(3)))
+    copied(Job(above, Handle(4)))
+    0
+}

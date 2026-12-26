@@ -1,13 +1,15 @@
 //! The concrete callee of a call: the instance of a generic function, or for a trait member the function that
 //! implements it for the `Self` type (`docs/language-reference/src/items/traits.md`): the function of the matching impl, the
 //! trait's provided function instantiated for `Self` if the impl does not override it, or, for the traits the
-//! language implements (`Clone`, `Eq`, `Ord` of primitive types), a synthesized function (`glue.rs`). An
+//! language implements (`Clone`, `Eq`, `Ord` of primitive types), a synthesized function (`glue.rs`). The type checker
+//! chose the impl by the same algorithm ([`match_type`]). An
 //! implementing function with a smaller error type than the trait's is called through an adapter with the trait's
 //! signature, so that every call keeps the result type the type checker gave it.
 
 use super::Mono;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::matching::match_type;
+use crate::datastructures::types::ty::TyId;
 
 impl Mono<'_> {
     /// The function called by a call of `callee` with the concrete type arguments `args`.
@@ -42,11 +44,11 @@ impl Mono<'_> {
                 continue;
             }
             let (pattern, n, implementing) = (imp.self_ty, imp.generics.len(), imp.members.get(&member).copied());
-            let mut subst = vec![None; n];
-            if !self.match_concrete(pattern, self_ty, &mut subst) {
+            let mut found = vec![None; n];
+            if !match_type(&mut self.written_types(), pattern, self_ty, &mut found) {
                 continue;
             }
-            let Some(impl_args) = subst.into_iter().collect::<Option<Vec<TyId>>>() else { continue };
+            let Some(impl_args) = found.into_iter().collect::<Option<Vec<TyId>>>() else { continue };
             if !self.declares_args(i, tr, &impl_args, &args[1..]) {
                 continue;
             }
@@ -74,11 +76,12 @@ impl Mono<'_> {
 
     /// Whether the impl `i` (with the type arguments `impl_args`) implements the trait `tr` with the declared
     /// arguments that `given` starts with (true if none are given).
-    fn declares_args(&self, i: usize, tr: DefId, impl_args: &[TyId], given: &[TyId]) -> bool {
+    fn declares_args(&mut self, i: usize, tr: DefId, impl_args: &[TyId], given: &[TyId]) -> bool {
         let declared = self.generic.traits.get(&tr).map_or(0, |t| t.params);
-        let mut subst: Vec<Option<TyId>> = impl_args.iter().copied().map(Some).collect();
-        let trait_args = self.generic.impls[i].trait_args.iter().take(declared);
-        trait_args.zip(given).all(|(a, g)| self.match_concrete(*a, *g, &mut subst))
+        let mut found: Vec<Option<TyId>> = impl_args.iter().copied().map(Some).collect();
+        let trait_args: Vec<TyId> = self.generic.impls[i].trait_args.iter().take(declared).copied().collect();
+        let mut types = self.written_types();
+        trait_args.iter().zip(given).all(|(a, g)| match_type(&mut types, *a, *g, &mut found))
     }
 
     /// For check instances: the member `member` of a trait for type arguments (`Self` and the trait's) that contain
@@ -94,50 +97,5 @@ impl Mono<'_> {
         let inst = self.add_fn(member, name, sig);
         self.fn_instances.insert((member, args.to_vec()), inst);
         inst
-    }
-
-    /// Matches the self type `pattern` of an impl (in terms of the impl's type parameters) against a concrete type,
-    /// binding the impl's type arguments. Instances of generic types are matched by their generic type and type
-    /// arguments.
-    fn match_concrete(&self, pattern: TyId, actual: TyId, subst: &mut [Option<TyId>]) -> bool {
-        let types = &self.typed.types;
-        match (types.kind(pattern), types.kind(actual)) {
-            (TyKind::Param { index, .. }, _) => match subst[*index as usize] {
-                Some(bound) => bound == actual,
-                None => {
-                    subst[*index as usize] = Some(actual);
-                    true
-                }
-            },
-            (TyKind::Struct { def: pd, args: pa }, TyKind::Struct { def: ad, .. })
-            | (TyKind::Enum { def: pd, args: pa }, TyKind::Enum { def: ad, .. })
-                if !pa.is_empty() =>
-            {
-                let Some((origin, aa)) = self.adt_origin.get(ad) else { return false };
-                origin == pd && pa.iter().zip(aa).all(|(p, a)| self.match_concrete(*p, *a, subst))
-            }
-            // a tuple type is matched by the elements of the struct that represents it (D153)
-            (TyKind::Tuple(pe), TyKind::Struct { def: ad, .. }) => {
-                let Some(ae) = self.tuple_origin.get(ad) else { return false };
-                pe.len() == ae.len() && pe.iter().zip(ae).all(|(p, a)| self.match_concrete(*p, *a, subst))
-            }
-            (TyKind::Ext { def: pd, args: pa }, TyKind::Ext { def: ad, args: aa }) => {
-                pd == ad && pa.iter().zip(aa).all(|(p, a)| self.match_concrete(*p, *a, subst))
-            }
-            (TyKind::Optional(p), TyKind::Optional(a))
-            | (TyKind::Buffer(p), TyKind::Buffer(a))
-            | (TyKind::Future(p), TyKind::Future(a)) => self.match_concrete(*p, *a, subst),
-            (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => {
-                lp == la && self.match_concrete(*p, *a, subst)
-            }
-            (TyKind::Owner { mutable: mp, target: p }, TyKind::Owner { mutable: ma, target: a })
-            | (TyKind::Link { mutable: mp, target: p }, TyKind::Link { mutable: ma, target: a })
-            | (TyKind::Slice { mutable: mp, elem: p }, TyKind::Slice { mutable: ma, elem: a })
-            | (TyKind::Raw { mutable: mp, own: false, target: p }, TyKind::Raw { mutable: ma, own: false, target: a })
-            | (TyKind::Raw { mutable: mp, own: true, target: p }, TyKind::Raw { mutable: ma, own: true, target: a }) => {
-                mp == ma && self.match_concrete(*p, *a, subst)
-            }
-            _ => pattern == actual,
-        }
     }
 }

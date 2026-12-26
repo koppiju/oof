@@ -1,0 +1,14 @@
+//@ compile-fail: the trait bound `X[u8]: Clone` is not satisfied
+// `X` implements `Clone` itself, for some type arguments: for the others it has no `Clone`, not even that of the type that it
+// extends. The bound was accepted by that one, and the impl ran for a type that it is not for.
+trait Extra { u0 .extra() }
+@impl(Clone) struct Point[T: Affine](T q)
+ext Point[T] as X[T: Affine]
+impl Clone for X[T: Extra + Affine] { Self .clone() { X(this.q) } }
+u0 copied[T: Clone + Affine](T a) { b := a.clone()
+    discard b }
+
+u8 main() {
+    copied(X(1u8))
+    0
+}

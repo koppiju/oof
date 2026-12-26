@@ -13,21 +13,23 @@
 //!
 //! The payload fields are bound by link (`a: &T`), so nothing is moved out of the matched values.
 
+use std::collections::HashSet;
+
 use super::Mono;
 use super::glue::{Builder, ORDER_EQUAL, ORDER_GREATER, ORDER_LESS};
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::{Arm, BindingMode, ExprId, ExprKind, Lit, LocalId, LocalKind, PatKind, Stmt};
+use crate::datastructures::ir::hir::{Arm, BindingMode, ExprId, ExprKind, Lit, LocalId, LocalKind, PatId, PatKind, Stmt};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::VariantSig;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 
-/// The body of the arm of a variant, given links to its payload fields with their types.
+/// The body of the arm of a variant, given links to its payload fields with their types as written.
 type VariantArm<'f, 'm> = dyn FnMut(&mut Mono<'m>, &mut Builder, &VariantSig, Vec<(ExprId, TyId)>) -> ExprId + 'f;
 
 impl<'m> Mono<'m> {
     /// `match place { V(a, ..) => arm(V, [a, ..]), .. }` over the variants of the enum `enum_ty`, with links to
-    /// the payload fields of each variant (to the target of an owner field) and the field types; `ty` is the type
-    /// of the arms.
+    /// the payload fields of each variant (to the target of an owner field) and the field types as written; `ty` is the
+    /// type of the arms.
     pub(super) fn match_variants(
         &mut self,
         b: &mut Builder,
@@ -37,28 +39,37 @@ impl<'m> Mono<'m> {
         arm: &mut VariantArm<'_, 'm>,
     ) -> ExprId {
         let TyKind::Enum { def, .. } = *self.typed.types.kind(enum_ty) else { return place };
-        let variants = self.typed.enums.get(&def).map(|e| e.variants.clone()).unwrap_or_default();
+        let place_ty = b.expr_ty(place);
         let mut arms = Vec::new();
-        for v in &variants {
+        for (v, written) in &self.variants_as_written(def) {
             let mut links = Vec::new();
             let pat = if v.fields.is_empty() {
-                b.pat(PatKind::Const(v.def), enum_ty)
+                b.pat(PatKind::Const(v.def), place_ty)
             } else {
                 let mut fields = Vec::new();
-                for (i, &field) in v.fields.iter().enumerate() {
-                    let linked = self.linked_by_binding(field);
-                    let link_ty = self.typed.types.link(false, linked);
-                    let local = b.local(&format!("f{i}"), link_ty, false, LocalKind::Binding);
-                    let mode = BindingMode::Link { mutable: false, in_place: false };
-                    fields.push(b.pat(PatKind::Binding { local, mode }, field));
-                    links.push((b.expr(ExprKind::Local(local), link_ty), field));
+                for (i, &field) in written.iter().enumerate() {
+                    let (pat, link) = self.bind_link(b, &format!("f{i}"), field);
+                    fields.push(pat);
+                    links.push((link, field));
                 }
-                b.pat(PatKind::Variant { def: v.def, fields }, enum_ty)
+                b.pat(PatKind::Variant { def: v.def, fields }, place_ty)
             };
             let body = arm(self, b, v, links);
             arms.push(Arm { pat, guard: None, body });
         }
         b.expr(ExprKind::Match { scrutinee: place, arms }, ty)
+    }
+
+    /// A pattern that binds a link to a part of the type `part` (as written), and the link: to the target of an owner,
+    /// else to the part itself, also if it is an `ext` type of an owner, whose impls take the part.
+    pub(super) fn bind_link(&mut self, b: &mut Builder, name: &str, part: TyId) -> (PatId, ExprId) {
+        let (linked, part_ty) = (self.linked_by_binding(part), self.value_ty(part));
+        let linked_ty = self.value_ty(linked);
+        let in_place = linked == part && matches!(self.typed.types.kind(part_ty), TyKind::Owner { .. });
+        let link_ty = self.typed.types.link(false, linked_ty);
+        let local = b.local(name, link_ty, false, LocalKind::Binding);
+        let pat = b.pat(PatKind::Binding { local, mode: BindingMode::Link { mutable: false, in_place } }, part_ty);
+        (pat, b.expr(ExprKind::Local(local), link_ty))
     }
 
     /// The type a binding by link to a part of type `ty` links to: the target of an owner, else the part itself.
@@ -71,27 +82,38 @@ impl<'m> Mono<'m> {
 
     /// The clone of the enum value at `recv` of type `enum_ty`: the same variant with clones of its payload.
     pub(super) fn clone_enum(&mut self, b: &mut Builder, recv: ExprId, enum_ty: TyId) -> ExprId {
-        self.match_variants(b, recv, enum_ty, enum_ty, &mut |this, b, v, links| {
+        let value_ty = self.value_ty(enum_ty);
+        self.match_variants(b, recv, enum_ty, value_ty, &mut |this, b, v, links| {
             let clone = |this: &mut Self, b: &mut Builder, (link, ty): (ExprId, TyId)| match *this.typed.types.kind(ty) {
                 // the binding links to the owner's target: a new owner of its clone
                 TyKind::Owner { target, .. } => {
                     let value = this.clone_call(b, target, link);
-                    b.expr(ExprKind::New(value), ty)
+                    let owner_ty = this.value_ty(ty);
+                    b.expr(ExprKind::New(value), owner_ty)
                 }
                 _ => this.clone_call(b, ty, link),
             };
             let fields = links.into_iter().map(|l| clone(this, b, l)).collect();
-            b.expr(ExprKind::VariantInit { variant: v.def, fields }, enum_ty)
+            b.expr(ExprKind::VariantInit { variant: v.def, fields }, value_ty)
         })
     }
 
-    /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Eq)`, or the struct of a tuple type (D153).
-    pub(super) fn is_derived_eq(&self, ty: TyId) -> bool {
+    /// Whether `ty` is (an instance of) a struct or enum in `derived`, those declared `@impl(..)` for some trait.
+    pub(super) fn is_declared_in(&self, derived: &HashSet<DefId>, ty: TyId) -> bool {
         match self.typed.types.kind(ty) {
-            TyKind::Struct { def, .. } if self.tuple_origin.contains_key(def) => true,
-            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.generic.derived_eq.contains(&self.generic_def(*def)),
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => derived.contains(&self.generic_def(*def)),
             _ => false,
         }
+    }
+
+    /// Whether `ty` is the struct of a tuple type (D153).
+    pub(super) fn is_tuple(&self, ty: TyId) -> bool {
+        matches!(self.typed.types.kind(ty), TyKind::Struct { def, .. } if self.tuple_origin.contains_key(def))
+    }
+
+    /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Eq)`, or the struct of a tuple type.
+    pub(super) fn is_derived_eq(&self, ty: TyId) -> bool {
+        self.is_tuple(ty) || self.is_declared_in(&self.generic.derived_eq, ty)
     }
 
     /// `Eq::eq(&*this, &*other)` field by field for a struct or enum declared `@impl(Eq)`.
@@ -100,13 +122,12 @@ impl<'m> Mono<'m> {
         let (this, other) = self.deref_params(b, self_ty);
         match self.typed.types.kind(self_ty).clone() {
             TyKind::Struct { def, .. } => {
-                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
                 let mut pairs = Vec::new();
-                for (i, f) in fields.iter().enumerate() {
+                for (i, (f, written)) in self.fields_as_written(def).into_iter().enumerate() {
                     let field = |b: &mut Builder, base| b.expr(ExprKind::Field { base, field: Some(f.def), index: i as u32 }, f.ty);
                     let (l, r) = (field(b, this), field(b, other));
-                    let (l, r) = (self.link(b, l, f.ty, false), self.link(b, r, f.ty, false));
-                    pairs.push((l, r, f.ty));
+                    let (l, r) = (self.link(b, l, false), self.link(b, r, false));
+                    pairs.push((l, r, written));
                 }
                 self.all_equal(b, pairs)
             }
@@ -120,8 +141,7 @@ impl<'m> Mono<'m> {
                     m.all_equal(b, pairs)
                 })
             }),
-            // the type checker admits no other types
-            _ => b.expr(ExprKind::Lit(Lit::Bool(false)), bool_ty),
+            _ => unreachable!("only structs and enums are declared `@impl(Eq)`"),
         }
     }
 
@@ -151,10 +171,7 @@ impl<'m> Mono<'m> {
 
     /// Whether `ty` is (an instance of) a struct or enum declared `@impl(Ord)`.
     pub(super) fn is_derived_ord(&self, ty: TyId) -> bool {
-        match self.typed.types.kind(ty) {
-            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.generic.derived_ord.contains(&self.generic_def(*def)),
-            _ => false,
-        }
+        self.is_declared_in(&self.generic.derived_ord, ty)
     }
 
     /// `Ord::cmp(&*this, &*other)` for a struct or enum declared `@impl(Ord)`: lexicographic over the fields (the
@@ -163,13 +180,12 @@ impl<'m> Mono<'m> {
         let (this, other) = self.deref_params(b, self_ty);
         match self.typed.types.kind(self_ty).clone() {
             TyKind::Struct { def, .. } => {
-                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
                 let mut pairs = Vec::new();
-                for (i, f) in fields.iter().enumerate() {
+                for (i, (f, written)) in self.fields_as_written(def).into_iter().enumerate() {
                     let field = |b: &mut Builder, base| b.expr(ExprKind::Field { base, field: Some(f.def), index: i as u32 }, f.ty);
                     let (l, r) = (field(b, this), field(b, other));
-                    let (l, r) = (self.link(b, l, f.ty, false), self.link(b, r, f.ty, false));
-                    pairs.push((l, r, f.ty));
+                    let (l, r) = (self.link(b, l, false), self.link(b, r, false));
+                    pairs.push((l, r, written));
                 }
                 self.lexicographic(b, pairs, ordering)
             }
@@ -188,8 +204,7 @@ impl<'m> Mono<'m> {
                     })
                 })
             }
-            // the type checker admits no other types
-            _ => self.ordering_const(b, ORDER_EQUAL, ordering),
+            _ => unreachable!("only structs and enums are declared `@impl(Ord)`"),
         }
     }
 
@@ -221,18 +236,15 @@ impl<'m> Mono<'m> {
     /// `Hash::hash(&*this, h)` field by field for a struct or enum declared `@impl(Hash)`: a block of calls.
     pub(super) fn hash_derived(&mut self, b: &mut Builder, self_ty: TyId) -> ExprId {
         let unit = self.typed.common.unit;
-        let (this, h) = (b.body.params[0], b.body.params[1]);
-        let this_ty = b.body.locals[this.0 as usize].ty;
-        let recv = b.expr(ExprKind::Local(this), this_ty);
-        let recv = b.expr(ExprKind::Deref(recv), self_ty);
+        let h = b.body.params[1];
+        let recv = self.receiver_place(b, self_ty);
         match self.typed.types.kind(self_ty).clone() {
             TyKind::Struct { def, .. } => {
-                let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
                 let mut calls = Vec::new();
-                for (i, f) in fields.iter().enumerate() {
+                for (i, (f, written)) in self.fields_as_written(def).into_iter().enumerate() {
                     let field = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
-                    let link = self.link(b, field, f.ty, false);
-                    calls.push(self.hash_call(b, f.ty, link, h));
+                    let link = self.link(b, field, false);
+                    calls.push(self.hash_call(b, written, link, h));
                 }
                 b.block(calls.into_iter().map(Stmt::Expr).collect(), None, unit)
             }
@@ -250,8 +262,7 @@ impl<'m> Mono<'m> {
                     b.block(calls.into_iter().map(Stmt::Expr).collect(), None, unit)
                 })
             }
-            // the type checker admits no other types
-            _ => b.block(vec![], None, unit),
+            _ => unreachable!("only structs and enums are declared `@impl(Hash)`"),
         }
     }
 

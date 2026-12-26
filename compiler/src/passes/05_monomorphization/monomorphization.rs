@@ -18,7 +18,7 @@
 //! instances (created on first use, [`instances`]) and every call by its concrete callee: the instance of a generic
 //! function, or for a trait member the implementing function selected by the `Self` type ([`resolve`]). Types
 //! created by `ext` (D150) select their own impls and are then replaced by their representations, so that the later
-//! passes never see them. Functions
+//! passes never see them ([`value_types`]). Functions
 //! the language implements (`clone` of owners, arrays and structs declared `@impl(Clone)`, `eq` and `cmp` of
 //! primitive types) get synthesized bodies ([`glue`]). A repetition `[x; n]` of a move type becomes `n - 1` clones
 //! and the value itself ([`repeat`]). Instances are created only for what is reachable from concrete code,
@@ -43,6 +43,7 @@ mod sequence_glue;
 #[cfg(test)]
 mod tests;
 mod value_sets;
+mod value_types;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -51,11 +52,12 @@ use crate::datastructures::library::LibraryFns;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::generics::GenericItems;
 use crate::datastructures::types::sigs::{EnumSig, StructSig, Typed};
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{EnumSetTy, TyId};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
 pub use self::check_instances::check_instances;
+use self::value_types::{enum_parts, struct_parts};
 
 /// An instance: the generic item and its arguments.
 type Instance = (DefId, Vec<TyId>);
@@ -100,9 +102,16 @@ struct Mono<'a> {
     tuple_origin: HashMap<DefId, Vec<TyId>>,
     /// the atoms and the other members of an enum set type that holds values → its wrapper enum (D228, D249,
     /// [`value_sets`])
-    set_wrappers: HashMap<(Vec<DefId>, Vec<TyId>), DefId>,
+    set_wrappers: HashMap<EnumSetTy, DefId>,
+    /// a wrapper enum → its set
+    wrapper_sets: HashMap<DefId, EnumSetTy>,
+    /// the wrapper enum of a set with `ext` types, or of a union enum → that of its values ([`value_types`])
+    value_wrappers: HashMap<DefId, DefId>,
     /// a wrapper enum → the types of its members, in the order of its variants (an enum type for an atom)
     wrapper_members: HashMap<DefId, Vec<TyId>>,
+    /// a struct or enum that is not generic → the types of its parts as written, if one of them has an `ext` type in it
+    /// ([`value_types`])
+    ext_parts: HashMap<DefId, Vec<TyId>>,
     /// `(generic function, type arguments)` → instance (functions synthesized for intrinsic impls included)
     fn_instances: HashMap<(DefId, Vec<TyId>), DefId>,
     /// `(function, error type)` → the adapter that calls the function and fails with that type ([`fn_adapters`])
@@ -143,6 +152,9 @@ impl<'a> Mono<'a> {
             generic_enums,
             adt_instances: HashMap::new(),
             set_wrappers: HashMap::new(),
+            wrapper_sets: HashMap::new(),
+            value_wrappers: HashMap::new(),
+            ext_parts: HashMap::new(),
             wrapper_members: HashMap::new(),
             adt_origin: HashMap::new(),
             tuple_structs: HashMap::new(),
@@ -171,6 +183,7 @@ impl<'a> Mono<'a> {
         structs.sort();
         for d in structs {
             let mut sig = self.typed.structs[&d].clone();
+            self.record_ext_parts(d, struct_parts(&sig));
             for f in &mut sig.fields {
                 f.ty = self.concrete(f.ty, &[]);
             }
@@ -180,6 +193,7 @@ impl<'a> Mono<'a> {
         enums.sort();
         for d in enums {
             let mut sig = self.typed.enums[&d].clone();
+            self.record_ext_parts(d, enum_parts(&sig));
             for v in &mut sig.variants {
                 for f in &mut v.fields {
                     *f = self.concrete(*f, &[]);

@@ -298,3 +298,18 @@ fn converted_function_pointers_need_no_adapter() {
     }
     assert_eq!(converted, [("P", "P | Q"), ("Q", "P | Q"), ("P | V", "U"), ("U", "P | V")]);
 }
+
+/// The instance of a generic type for an `ext` type is one of its own, whose functions call the impls of that type, while
+/// its fields have the types of the values.
+#[test]
+fn instances_for_ext_types_keep_their_arguments() {
+    let (p, t) = mono(
+        "struct Celsius(f64 x)\next Celsius as Kelvin\nstruct Of[T](T x)\n\
+         u8 main() { a := Of(Celsius(1.0)); b := Of(Kelvin(1.0)); 0 }",
+    );
+    let fields = |name: &str| {
+        let (_, sig) = t.structs.iter().find(|(d, _)| p.def(**d).name == name).expect("the instance");
+        sig.fields.iter().map(|f| t.types.kind(f.ty).clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(fields("Of[Celsius]"), fields("Of[Kelvin]"));
+}

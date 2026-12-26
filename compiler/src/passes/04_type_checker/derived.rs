@@ -6,7 +6,7 @@
 //! type parameter must implement it for *some* type arguments: `@impl(Fmt)` on `struct Box[T](T x)` covers the
 //! instances whose `T` implements `Fmt`, but on `struct Vec[T](#own T buf)` it would cover no instance, since a raw
 //! pointer is never formatted. At a use of an instance that the request does not cover (`Box[S]` for an `S` without
-//! `Fmt`), the diagnostics say which field is the reason ([`Checker::explain_unmet_derived`]) instead of proposing to
+//! `Fmt`), the diagnostics say which field is the reason ([`Checker::explain_unmet`]) instead of proposing to
 //! add the `@impl` that is already there.
 
 use std::collections::HashSet;
@@ -94,13 +94,16 @@ impl<'p> Checker<'p> {
             if let Some(at) = self.request_span(def, Some(tr)) {
                 d = d.local_label(at, format!("`{tn}` is requested here"));
             }
-            if generic {
-                d = d.note(format!(
+            let d = if generic {
+                d.note(format!(
                     "whatever the type arguments are, `{ts}` does not implement `{tn}`, so `@impl({tn})` would cover \
                      no instance of `{name}`"
-                ));
-            }
-            self.emit(d.hint(hint));
+                ))
+                .hint(hint)
+            } else {
+                self.explain_unmet(d, m.ty, tr).unwrap_or_else(|d| d.hint(hint))
+            };
+            self.emit(d);
         }
     }
 
@@ -192,10 +195,10 @@ impl<'p> Checker<'p> {
         derivable.into_iter().find(|tr| self.trait_member(*tr, name).is_some() && self.unmet_derived(ty, *tr).is_some())
     }
 
-    /// [`Checker::explain_unmet_derived`] for the trait `tr` if there is one, else `d` with the `hint`.
+    /// [`Checker::explain_unmet`] for the trait `tr` if there is one, else `d` with the `hint`.
     pub(super) fn explain_or_hint(&mut self, d: Diag, ty: TyId, tr: Option<DefId>, hint: impl AsRef<str>) -> Diag {
         match tr {
-            Some(tr) => self.explain_unmet_derived(d, ty, tr).unwrap_or_else(|d| d.hint(hint)),
+            Some(tr) => self.explain_unmet(d, ty, tr).unwrap_or_else(|d| d.hint(hint)),
             None => d.hint(hint),
         }
     }
@@ -211,23 +214,52 @@ impl<'p> Checker<'p> {
 
     /// Adds to `d`, an error that `ty` does not implement `tr` where it is used, why: the declaration of `ty` asks
     /// for `@impl(Tr)`, which covers only the instances whose members implement `Tr`, and the member that does not
-    /// here (labels at the `@impl` argument and at the member). `Err(d)` unchanged if that is not the reason.
-    pub(super) fn explain_unmet_derived(&mut self, d: Diag, ty: TyId, tr: DefId) -> Result<Diag, Diag> {
-        let Some(u) = self.unmet_derived(ty, tr) else { return Err(d) };
+    /// here (labels at the `@impl` argument and at the member); or a bound of its impl is not satisfied
+    /// ([`Self::explain_unmet_impl`]). For an array, an optional or a tuple, the reason is that of the part that does
+    /// not implement `tr`. `Err(d)` unchanged if neither is the reason.
+    pub(super) fn explain_unmet(&mut self, d: Diag, ty: TyId, tr: DefId) -> Result<Diag, Diag> {
+        self.explain_unmet_goal(d, ty, tr, &mut Vec::new())
+    }
+
+    /// [`Self::explain_unmet`]; the goals in `explained` are being explained already and are not the reason again.
+    pub(super) fn explain_unmet_goal(
+        &mut self,
+        d: Diag,
+        ty: TyId,
+        tr: DefId,
+        explained: &mut Vec<(TyId, DefId)>,
+    ) -> Result<Diag, Diag> {
+        let part = self.unmet_part(ty, tr);
+        if explained.contains(&(part, tr)) {
+            return Err(d);
+        }
+        explained.push((part, tr));
+        let d = match self.unmet_derived(part, tr) {
+            Some(u) => self.explain_unmet_derived(d, part, u, tr, explained),
+            None => self.explain_unmet_impl(d, part, tr, explained)?,
+        };
+        if part == self.resolve(ty) {
+            return Ok(d);
+        }
+        let (ts, ps, tn) = (self.ty_str(ty), self.ty_str(part), self.program.def(tr).name.clone());
+        Ok(d.note(format!("`{ts}` implements `{tn}` only if `{ps}` does")))
+    }
+
+    /// Adds to `d`, an error that the instance `ty` of a type declared `@impl(tr)` does not implement `tr`, the
+    /// member `u` that is the reason, and what to do about the type that misses the impl.
+    fn explain_unmet_derived(
+        &mut self,
+        d: Diag,
+        ty: TyId,
+        u: UnmetDerived,
+        tr: DefId,
+        explained: &mut Vec<(TyId, DefId)>,
+    ) -> Diag {
         let decl = self.program.def(u.def);
         let (module, name) = (decl.module, decl.name.clone());
         let tn = self.program.def(tr).name.clone();
         let (ts, ms) = (self.ty_str(ty), self.ty_str(u.ty));
         let parts = if self.enums.contains_key(&u.def) { "payloads" } else { "fields" };
-        // the innermost instance that misses `tr` for the same reason is the one to fix (`S` in `Box[Box[S]]`)
-        let mut path = vec![ty, u.ty];
-        while let Some(inner) = self.unmet_derived(path[path.len() - 1], tr)
-            && !path.contains(&inner.ty)
-        {
-            path.push(inner.ty);
-        }
-        let culprit = path[path.len() - 1];
-        let cs = self.ty_str(culprit);
         let mut d = d.note(format!(
             "`@impl({tn})` of `{name}` covers only the instances whose {parts} implement `{tn}`; {} of `{ts}` has type \
              `{ms}`, which does not",
@@ -237,10 +269,58 @@ impl<'p> Checker<'p> {
             d = d.label(module, at, format!("`{name}` asks for `{tn}` here"));
         }
         let declared = self.ty_str(u.member.ty);
-        let d = d
-            .label(module, u.member.span, format!("{} is declared with type `{declared}`", u.member.desc))
-            .hint(format!("implement `{tn}` for `{cs}`"));
-        Ok(d)
+        let d = d.label(module, u.member.span, format!("{} is declared with type `{declared}`", u.member.desc));
+        // the innermost type that misses `tr` is the one to fix (`S` in `Box[Box[S]]`)
+        let culprit = self.unmet_culprit(ty, tr, &mut Vec::new()).unwrap_or(u.ty);
+        let cs = self.ty_str(culprit);
+        self.explain_unmet_impl(d, culprit, tr, explained)
+            .unwrap_or_else(|d| d.hint(format!("implement `{tn}` for `{cs}`")))
+    }
+
+    /// The innermost part of `ty`, which does not implement `tr`, that is the reason: `S` for `[?S]`. It is `ty` itself
+    /// if the language does not implement `tr` for such a type part by part.
+    fn unmet_part(&mut self, ty: TyId, tr: DefId) -> TyId {
+        let mut ty = self.resolve(ty);
+        while let Some(part) = self.deciding_parts(ty, tr).into_iter().find(|p| !self.is_derivable_member(*p, tr)) {
+            ty = self.resolve(part);
+        }
+        ty
+    }
+
+    /// The innermost type in `ty`, also in the members of types declared `@impl(tr)`, that does not implement `tr`
+    /// although all its own parts do. `None` if every path to one leads through the types `visited`.
+    fn unmet_culprit(&mut self, ty: TyId, tr: DefId, visited: &mut Vec<TyId>) -> Option<TyId> {
+        let ty = self.resolve(ty);
+        if visited.contains(&ty) {
+            return None;
+        }
+        visited.push(ty);
+        let mut parts = match self.kind_of(ty) {
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derives(def, tr) => self.member_tys(def, &args),
+            _ => self.deciding_parts(ty, tr),
+        };
+        parts.retain(|p| !self.is_derivable_member(*p, tr));
+        match parts.is_empty() {
+            true => Some(ty),
+            false => parts.into_iter().find_map(|p| self.unmet_culprit(p, tr, visited)),
+        }
+    }
+
+    /// The parts of `ty` that decide whether the language implements `tr` for it: the elements of a sequence, the
+    /// payload of an optional or owner, the members of a tuple, the representation of an `ext` type without an impl of
+    /// its own. Empty where `ty` does not implement `tr` whatever its parts implement.
+    fn deciding_parts(&mut self, ty: TyId, tr: DefId) -> Vec<TyId> {
+        let l = self.lang;
+        let is_one_of = |traits: &[Option<DefId>]| traits.contains(&Some(tr));
+        match self.kind_of(ty) {
+            TyKind::Slice { elem, .. } if is_one_of(&[l.fmt, l.eq, l.ord]) => vec![elem],
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) if is_one_of(&[l.fmt, l.eq, l.ord, l.clone]) => vec![elem],
+            TyKind::Tuple(elems) if is_one_of(&[l.fmt, l.eq, l.clone]) => elems,
+            TyKind::Optional(payload) if is_one_of(&[l.fmt]) => vec![payload],
+            TyKind::Owner { target, .. } if is_one_of(&[l.fmt, l.clone]) => vec![target],
+            TyKind::Ext { .. } if !self.may_have_own_impl(ty, tr) => self.ext_repr(ty).into_iter().collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The traits requested with `@impl(..)` of the struct or enum `def` named `name` with the `members`, checked

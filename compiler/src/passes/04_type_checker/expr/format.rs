@@ -382,11 +382,11 @@ impl<'p> Checker<'p> {
     fn write_hole(&mut self, w: &mut Writer, e: &ast::Expr, spec: FormatSpec, span: Span, origin: ast::NodeId) {
         let v = self.check_expr(e, Expect::None);
         let mut v = self.autoderef(v, |k| !matches!(k, TyKind::Link { .. } | TyKind::Owner { .. }));
-        // an `ext` type without a `Fmt` impl of its own is written as its representation (D150); literals have their final
-        // types here, since an impl may be for some instances only
+        // an `ext` type that cannot have a `Fmt` impl of its own is written as its representation (D150); literals have
+        // their final types here, since an impl may be for some instances only
         self.ety_default(v);
         while let Some(repr) = self.ext_repr(self.ety(v))
-            && !self.lang.fmt.is_some_and(|f| self.find_impl(self.ety(v), f).is_some())
+            && !self.lang.fmt.is_some_and(|f| self.may_have_own_impl(self.ety(v), f))
         {
             v = self.reinterpret(v, repr);
         }
@@ -533,7 +533,7 @@ impl<'p> Checker<'p> {
                          arrays, slices and growable arrays of formattable elements, and the types implementing `Fmt`",
                     );
                 let explained = match self.lang.fmt {
-                    Some(fmt) => self.explain_unmet_derived(d, t, fmt),
+                    Some(fmt) => self.explain_unmet(d, t, fmt),
                     None => Err(d),
                 };
                 let d = explained.unwrap_or_else(|d| self.unformattable_hint(d, k, &ts));

@@ -89,11 +89,32 @@ Let `N` be the new type and `S` the type it is made from.
 3. **Same kind.** `N` is copied, moved or linear exactly as `S` is, and has its destructor.
 4. **Same functions.** The methods and constructors of `S` work for `N`, and `N` implements every trait that `S`
    implements. In the signatures of these functions, `Self` still means `S`: `Stamp::now()` gives an `Instant`.
-5. **More functions.** The module can write `impl` blocks for `N`. If it implements a trait that `S` implements too, as
-   `Fmt` above, its own implementation is used for `N`. A constructor `init` is not possible; use an associated
+5. **More functions.** The module can write `impl` blocks for `N`. If it implements a trait that `S` implements too,
+   as `Fmt` above, its own implementation is used for `N`. That holds wherever `N` is a part of a type (an element of
+   an array, a field of a struct declared `@impl(Fmt)`). A constructor `init` is not possible; use an associated
    function. Neither is a destructor `drop`: a value of `N` ends with the destructor of `S`.
-6. **Operators.** If `S` is a primitive type, its operators work on two values of `N` and give an `N`; comparisons
+6. **No way back.** An implementation of a trait for `N` replaces that of `S`, even if it has bounds that some type
+   arguments do not satisfy: `N` does not implement the trait for these. A method call, an operator, an f-string, a loop
+   or a derived implementation that needs the trait is an error then. It never uses the implementation of `S`.
+7. **Operators.** If `S` is a primitive type, its operators work on two values of `N` and give an `N`; comparisons
    give a `u1`. Literals can be used as values of `N`.
+
+```oof,error
+trait Show { u0 .show() }
+trait Short { }
+impl Short for u8 { }
+
+struct Pair[T: Copy](T a, T b)
+impl Show for Pair[T: Copy] { u0 .show() { } }
+
+ext Pair[T] as Point[T: Copy]
+impl Show for Point[T: Copy + Short] { u0 .show() { } }
+
+pub u0 examples() {
+    Point(1u8, 2u8).show()                       // the implementation for `Point`
+    Point(1u32, 2u32).show()                     // error: `u32` does not implement `Short`
+}
+```
 
 ## Conversions
 

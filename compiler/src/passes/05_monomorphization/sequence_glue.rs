@@ -51,6 +51,7 @@ impl Mono<'_> {
 
     /// `*this` and `*other` (the first two parameters, of the sequence type `self_ty`) as read-only slices `[]elem`.
     fn sequence_operands(&mut self, b: &mut Builder, self_ty: TyId, elem: TyId) -> Vec<ExprId> {
+        let elem = self.value_ty(elem);
         let slice = self.typed.types.intern(TyKind::Slice { mutable: false, elem });
         let kind = match *self.typed.types.kind(self_ty) {
             TyKind::Slice { mutable: false, .. } => None,

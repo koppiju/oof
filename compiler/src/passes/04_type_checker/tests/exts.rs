@@ -115,3 +115,108 @@ fn methods_of_text_ext_types_need_a_conversion() {
     assert!(converted.contains("n := (\"ab\" as Name).size()"), "{converted}");
     ok(&converted);
 }
+
+/// `G` implements `Show` itself, for the type arguments that implement `B1`; `Q`, its representation, does for all.
+const OWN_IMPL: &str = "trait Show { u0 .show() }
+trait B1 { u0 .b1() {} }
+impl B1 for u8 {}
+struct Q[T: Affine](T q)
+impl Show for Q[T: Affine] { u0 .show() {} }
+impl Fmt for Q[T: Affine] { u0 .fmt(&mut Formatter out) { out.write(\"Q\") } }
+ext Q[T] as G[T: Affine]
+impl Show for G[T: B1 + Affine] { u0 .show() {} }
+impl Fmt for G[T: B1 + Affine] { u0 .fmt(&mut Formatter out) { out.write(\"G\") } }
+";
+
+/// An impl of its own replaces that of the representation, also where a bound of it is not satisfied: no use falls back.
+#[test]
+fn uses_of_an_ext_type_never_fall_back_to_an_impl_it_replaces() {
+    let program = |body: &str| format!("{OWN_IMPL}u0 s[T: Show + Affine](T a) {{ a.show() }}\nu8 main() {{ {body}\n 0 }}");
+    ok(&program("G(1u8).show()\n s(G(1u8))\n [char] t = f\"{G(1u8)} {[G(1u8)]}\""));
+    for (body, bound) in [
+        ("G(1i32).show()", "`G[i32]: Show`"),
+        ("(&G(1i32)).show()", "`G[i32]: Show`"),
+        ("s(G(1i32))", "`G[i32]: Show`"),
+    ] {
+        let d = error_with(&program(body), &format!("the trait bound {bound} is not satisfied"));
+        let notes = d.notes.join("\n");
+        assert!(notes.contains("requires `T: B1`, and `T` is `i32` here"), "{body}: {notes}");
+        assert_eq!(d.hints(), ["implement `B1` for `i32`, or use a type argument that implements it"], "{body}");
+        assert!(d.labels.iter().any(|l| l.msg.contains("this is the impl of `Show` for `G[T]`")), "{body}: {:?}", d.labels);
+    }
+    for body in ["[char] t = f\"{G(1i32)}\"", "[char] t = f\"{[G(1i32)]}\"", "[char] t = f\"{some(G(1i32))}\""] {
+        let d = error_with(&program(body), "cannot be formatted");
+        assert_eq!(d.hints(), ["implement `B1` for `i32`, or use a type argument that implements it"], "{body}");
+    }
+}
+
+/// The bound that is not satisfied is the reason also where the value is a part of what is formatted, compared or
+/// cloned: an element, a payload, a member of a tuple, a field.
+#[test]
+fn an_unmet_impl_is_the_reason_for_the_types_that_contain_the_ext_type() {
+    let hint = "implement `B1` for `i32`, or use a type argument that implements it";
+    let only_if = |ty: &str| format!("`{ty}` implements `Fmt` only if `G[i32]` does");
+    let fields = "@impl(Fmt) struct Box[T: Affine](T x)\n";
+    for (ty, value) in [
+        ("[G[i32]; 1]", "[G(1i32)]"),
+        ("[G[i32]]", "new [G(1i32)]"),
+        ("[[G[i32]; 1]; 1]", "[[G(1i32)]]"),
+        ("?[G[i32]; 1]", "some([G(1i32)])"),
+        ("[?G[i32]; 1]", "[some(G(1i32))]"),
+        ("(u8, G[i32])", "(1u8, G(1i32))"),
+    ] {
+        let d = error_with(&format!("{OWN_IMPL}u8 main() {{ {ty} v = {value}\n [char] t = f\"{{v}}\"\n 0 }}"), "cannot be formatted");
+        assert_eq!(d.hints(), [hint], "{ty}");
+        assert!(d.notes.contains(&only_if(ty)), "{ty}: {:?}", d.notes);
+    }
+    for value in ["Box(G(1i32))", "Box([G(1i32)])", "[Box(some(G(1i32)))]", "Box(Box((1u8, G(1i32))))"] {
+        let d = error_with(&format!("{OWN_IMPL}{fields}u8 main() {{ v := {value}\n [char] t = f\"{{v}}\"\n 0 }}"), "cannot be formatted");
+        assert_eq!(d.hints(), [hint], "{value}");
+    }
+    for field in ["G[i32]", "[G[i32]]", "?G[i32]", "(u8, G[i32])"] {
+        let d = error_with(&format!("{OWN_IMPL}@impl(Fmt) struct W({field} x)\nu8 main() {{ 0 }}"), "`@impl(Fmt)` is not possible for `W`");
+        assert_eq!(d.hints(), [hint], "{field}");
+    }
+}
+
+/// Types that contain each other, and an impl whose bound leads back to the type itself: the reason is found, once.
+#[test]
+fn the_reason_of_an_unmet_impl_is_found_in_recursive_types() {
+    let show = |decl: &str| format!("{decl}struct S(u8 v)\nu0 show[T: Fmt + Affine](&T x) {{}}\nu0 f(&A[u8] a) {{ show(a) }}\nu8 main() {{ 0 }}");
+    let d = error_with(&show("@impl(Fmt) struct A[T](?*B[T] b, S s)\n@impl(Fmt) struct B[T](?*A[T] a)\n"), "`A[u8]: Fmt`");
+    assert_eq!(d.hints(), ["implement `Fmt` for `S`"]);
+    let wrapped = "struct W[T: Affine](?*T x)\nimpl Fmt for W[T: Fmt + Affine] { u0 .fmt(&mut Formatter out) {} }\n\
+                   @impl(Fmt) struct A[T](W[B[T]] b, S s)\n@impl(Fmt) struct B[T](W[A[T]] a)\n";
+    let d = error_with(&show(wrapped), "`A[u8]: Fmt`");
+    assert_eq!(d.hints().len(), 1, "{:?}", d.hints());
+}
+
+/// A generic body does not take the impl of the representation where that of the `ext` type depends on a type parameter.
+#[test]
+fn a_generic_body_needs_the_bound_of_the_impl_it_uses() {
+    let program = |bounds: &str, body: &str| format!("{OWN_IMPL}u0 gg[T: {bounds}](T a) {{ {body} }}\nu8 main() {{ gg(1u8)\n 0 }}");
+    for body in ["G(a).show()", "[char] t = f\"{G(a)}\""] {
+        let d = error_with(&program("Affine", body), "G[T]");
+        assert_eq!(d.hints(), ["add the bound to the type parameter: `T: B1`"], "{body}");
+        ok(&program("Affine + B1", body));
+    }
+    // an impl for one instance: the body can be used for it
+    let decl = "trait Show { u0 .show() }\nstruct Q[T: Affine](T q)\nimpl Show for Q[T: Affine] { u0 .show() {} }\n\
+                ext Q[T] as G[T: Affine]\nimpl Show for G[u8] { u0 .show() {} }\n";
+    let d = error_with(&format!("{decl}u0 gg[T: Affine](T a) {{ G(a).show() }}\nu8 main() {{ gg(1u8)\n 0 }}"), "`G[T]: Show`");
+    assert!(d.labels.iter().any(|l| l.msg.contains("`G[u8]`")), "{:?}", d.labels);
+    ok(&format!("{decl}u8 main() {{ G(1u16).show()\n 0 }}"));
+}
+
+/// Indexing, `in` and `for` use what the `ext` type implements itself.
+#[test]
+fn indexing_and_loops_use_the_impls_of_the_ext_type() {
+    let decl = "struct Q[T: Copy](T q)\nimpl Index[usize, T] for Q[T: Copy] { &T .index(usize k) { &this.q } }\n\
+                trait B1 {}\nimpl B1 for u8 {}\next Q[T] as G[T: Copy]\next Q[T] as P[T: Copy]\n\
+                impl Index[usize, T] for G[T: Copy + B1] { &T .index(usize k) { &this.q } }\n";
+    let program = |body: &str| format!("{decl}u8 main() {{ {body}\n 0 }}");
+    ok(&program("g := G(1u8)\n x := g[0]"));
+    ok(&program("p := P(1i32)\n x := p[0]"));
+    let d = error_with(&program("g := G(1i32)\n x := g[0]"), "`G[i32]`");
+    assert_eq!(d.hints(), ["implement `B1` for `i32`, or use a type argument that implements it"]);
+}
