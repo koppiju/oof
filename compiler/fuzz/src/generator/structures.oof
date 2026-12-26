@@ -2100,4 +2100,181 @@ u0 st_bc_put(&mut StBCache c, i64 key, i64 value) { c.put(key, value) }
 u1 st_bc_remove(&mut StBCache c, i64 key) { c.remove(key) }
 //? st_bcache_eat
 i32 st_bcache_eat(StBCache c) { c.hash() }
+//? StU::empty
+// A graph with unique ids (`add` looks the id up first): the vertices in an array of owners, every vertex with its
+// out-edges and its back edges as arrays of links. The ids are distinct, every edge leads to a vertex of the same
+// graph, and the out-edges and the back edges mirror each other; so `st_u_unlink(p.out, id)` removes exactly the
+// edge to the vertex `id`, and `remove` destroys a vertex no edge points to any more.
+struct StUV(i64 id, i64 tag, [&mut StUV] out, [&mut StUV] inc)
+struct StU([*mut StUV] verts, [*mut StUV] spare)
+u1 st_u_unlink(&mut [&mut StUV] links, i64 id) {
+    for i in 0..links.len {
+        if links[i].id == id {
+            discard links.swap_remove(i)
+            return true
+        }
+    }
+    false
+}
+impl StU {
+    Self empty() { StU(new [*mut StUV], new [*mut StUV]) }
+    ?usize .index_of(i64 id) {
+        for i in 0..this.verts.len {
+            if this.verts[i].id == id { return i }
+        }
+        none
+    }
+    u0 mut.add(i64 id, i64 tag) {
+        if some(_) = this.index_of(id) { return }
+        this.verts.push(new StUV(id, tag, new [&mut StUV], new [&mut StUV]))
+    }
+    ?&mut StUV mut.vertex(i64 id) {
+        i := this.index_of(id) else return none
+        &mut *this.verts[i]
+    }
+    u1 mut.link(i64 from, i64 to) {
+        a := this.vertex(from) else return false
+        b := this.vertex(to) else return false
+        a.out.push(b)
+        b.inc.push(a)
+        true
+    }
+    u1 mut.unlink(i64 from, i64 to) {
+        a := this.vertex(from) else return false
+        b := this.vertex(to) else return false
+        if !st_u_unlink(&mut a.out, to) { return false }
+        discard st_u_unlink(&mut b.inc, from)
+        true
+    }
+    u1 mut.remove(i64 id) {
+        i := this.index_of(id) else return false
+        v := &mut *this.verts[i]
+        while some(p) = v.inc.pop() { discard st_u_unlink(&mut p.out, id) }
+        while some(s) = v.out.pop() { discard st_u_unlink(&mut s.inc, id) }
+        discard this.verts.swap_remove(i)
+        true
+    }
+    i32 .hash() {
+        mut i64 h = this.verts.len as i64
+        for &v in this.verts {
+            for w in v.out[..] { h = (h * 31 + v.id * 10 + w.id) % 1000 }
+            for w in v.inc[..] { h = (h * 17 + w.id + v.tag) % 1000 }
+        }
+        h as i32
+    }
+    //? degree st_u_churn
+    i32 .degree(i64 id) {
+        i := this.index_of(id) else return 0
+        (this.verts[i].out.len + this.verts[i].inc.len) as i32
+    }
+    //? bk_twin_unchecked
+    // BREAKS ArrDistinct: a second vertex with the id, added without the look-up, linked from `from` before the
+    // first one; `remove(id)` then takes the edge to the twin and destroys the first vertex with its edge.
+    u0 mut.bk_twin_unchecked(i64 id, i64 from) {
+        this.add(id, 0)
+        this.add(from, 0)
+        this.verts.push(new StUV(id, 1, new [&mut StUV], new [&mut StUV]))
+        if this.verts.len > 0 { discard this.link_last(from) }
+        discard this.link(from, id)
+    }
+    //? bk_twin_unchecked bk_twin_tagged bk_twin_renamed bk_twin_restored
+    u1 mut.link_last(i64 from) {
+        a := this.vertex(from) else return false
+        if this.verts.len == 0 { return false }
+        b := &mut *this.verts[this.verts.len - 1]
+        a.out.push(b)
+        b.inc.push(a)
+        true
+    }
+    //? bk_twin_tagged
+    // BREAKS ArrDistinct: the look-up is by the tag, which the twin does not share.
+    u0 mut.bk_twin_tagged(i64 id, i64 from) {
+        this.add(id, 0)
+        this.add(from, 0)
+        for i in 0..this.verts.len {
+            if this.verts[i].tag == 7 { return }
+        }
+        this.verts.push(new StUV(id, 7, new [&mut StUV], new [&mut StUV]))
+        discard this.link_last(from)
+        discard this.link(from, id)
+    }
+    //? bk_twin_renamed
+    // BREAKS the keys: an id is written while the vertex is in the graph.
+    u0 mut.bk_twin_renamed(i64 id, i64 from) {
+        this.add(id, 0)
+        this.add(from, 0)
+        this.add(id + 100, 0)
+        discard this.link(from, id + 100)
+        discard this.link(from, id)
+        if some(v) = this.vertex(id + 100) { v.id = id }
+    }
+    //? bk_twin_restored
+    // BREAKS ArrDistinct: vertices wait in the second array and come back without the look-up.
+    u0 mut.bk_twin_restored(i64 id, i64 from) {
+        this.add(id, 0)
+        this.add(from, 0)
+        this.spare.push(new StUV(id, 2, new [&mut StUV], new [&mut StUV]))
+        while some(v) = this.spare.pop() { this.verts.push(v) }
+        discard this.link_last(from)
+        discard this.link(from, id)
+    }
+    //? bk_one_sided
+    // BREAKS ElemMirror: an edge without its back edge.
+    u0 mut.bk_one_sided(i64 from, i64 to) {
+        a := this.vertex(from) else return
+        b := this.vertex(to) else return
+        a.out.push(b)
+    }
+    //? bk_remove_by_tag
+    // BREAKS what `unlink` relies on: the edges are taken out by the tag, which a second vertex shares.
+    u1 mut.bk_remove_by_tag(i64 id, i64 from) {
+        this.add(id, 5)
+        this.add(from, 0)
+        this.add(id + 200, 5)
+        discard this.link(from, id + 200)
+        discard this.link(from, id)
+        i := this.index_of(id) else return false
+        v := &mut *this.verts[i]
+        tag := v.tag
+        while some(p) = v.inc.pop() {
+            for j in 0..p.out.len {
+                if p.out[j].tag == tag {
+                    discard p.out.swap_remove(j)
+                    break
+                }
+            }
+        }
+        while some(s) = v.out.pop() { discard st_u_unlink(&mut s.inc, id) }
+        discard this.verts.swap_remove(i)
+        true
+    }
+    //? StU::empty
+}
+//? st_u_eat
+i32 st_u_eat(StU g) { g.hash() }
+//? st_u_churn
+i32 st_u_churn(&mut StU g, i64 n, i64 m) {
+    mut i64 s = 0
+    for i in 0..n {
+        k := (i * m) % 6
+        if g.degree(k) > 2 { if g.remove(k) { s += 1 } } else { g.add(k, i % 3); discard g.link(k, (k + m) % 6) }
+    }
+    (s % 1000) as i32
+}
+//? st_u_bk_move
+// BREAKS ElemIn: a vertex moves to another graph with its edges; a new vertex with its id joins and is linked
+// from the same vertex, and removing it takes the edge to the moved one.
+i32 st_u_bk_move(&mut StU g, i64 id, i64 from) {
+    mut h := StU::empty()
+    g.add(id, 0)
+    g.add(from, 0)
+    discard g.link(from, id)
+    if some(i) = g.index_of(id) {
+        if some(v) = g.verts.swap_remove(i) { h.verts.push(v) }
+    }
+    g.add(id, 1)
+    discard g.link(from, id)
+    discard g.remove(id)
+    h.hash()
+}
 //.
