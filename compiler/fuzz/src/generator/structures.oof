@@ -2235,7 +2235,7 @@ impl StU {
         if this.verts.len > 0 { discard this.link_last(from) }
         discard this.link(from, id)
     }
-    //? bk_twin_unchecked bk_twin_tagged bk_twin_renamed bk_twin_restored
+    //? bk_twin_unchecked bk_twin_tagged bk_twin_renamed bk_twin_restored bk_add_nested
     u1 mut.link_last(i64 from) {
         a := this.vertex(from) else return false
         if this.verts.len == 0 { return false }
@@ -2276,6 +2276,46 @@ impl StU {
         discard this.link_last(from)
         discard this.link(from, id)
     }
+    //? bk_add_nested
+    // BREAKS ArrDistinct: an adder whose look-up has a loop inside its loop, and never returns what it finds.
+    ?usize .index_nested(i64 id) {
+        for i in 0..this.verts.len {
+            mut i64 s = 0
+            for _ in 0..2 { s += 1 }
+            if this.verts[i].id == id { s += 1 }
+        }
+        none
+    }
+    u0 mut.bk_add_nested(i64 id) {
+        if some(_) = this.index_nested(id) { return }
+        this.verts.push(new StUV(id, 3, new [&mut StUV], new [&mut StUV]))
+    }
+    //? st_u_bk_dtor
+    // BREAKS ArrDistinct: an adder whose look-up destroys a value, and the destructor adds the vertex it looks for
+    // (through a thread-local link to the graph); the look-up goes on without finding it.
+    ?usize .index_dropping(i64 id) {
+        for i in 0..this.verts.len {
+            if this.verts[i].id == id { return i }
+            discard StUGuard(id)
+        }
+        none
+    }
+    u0 mut.bk_add_dropping(i64 id) {
+        if some(_) = this.index_dropping(id) { return }
+        this.verts.push(new StUV(id, 4, new [&mut StUV], new [&mut StUV]))
+    }
+    // Edges from the first vertex to the last two, by position: no look-up tells the twins apart.
+    u0 mut.link_tail() {
+        n := this.verts.len
+        if n < 3 { return }
+        a := &mut *this.verts[0]
+        b := &mut *this.verts[n - 1]
+        a.out.push(b)
+        b.inc.push(a)
+        c := &mut *this.verts[n - 2]
+        a.out.push(c)
+        c.inc.push(a)
+    }
     //? bk_one_sided
     // BREAKS ElemMirror: an edge without its back edge.
     u0 mut.bk_one_sided(i64 from, i64 to) {
@@ -2307,6 +2347,19 @@ impl StU {
         true
     }
     //? StU::empty
+}
+//? st_u_bk_dtor
+struct StUGuard(i64 id)
+@tls mut ?&mut StU ST_U_SEEN = none
+impl StUGuard {
+    @implicit pub u0 drop(Self self) {
+        if some(g) = ST_U_SEEN { g.add(self.id, 5) }
+    }
+}
+u0 st_u_bk_dtor(&mut StU g, i64 id) {
+    ST_U_SEEN = g
+    g.bk_add_dropping(id)
+    ST_U_SEEN = none
 }
 //? st_u_eat
 i32 st_u_eat(StU g) { g.hash() }
