@@ -810,13 +810,11 @@ impl Facts<'_> {
     }
 }
 
-/// Whether a call of `callee` can neither register views, create links nor take locks: printing, lengths and
-/// the test whether the running task is cancelled. Every other call may run code the analyses do not see.
+/// Whether a call of `callee` can neither register views, create links nor take locks: printing, lengths, the
+/// test whether the running task is cancelled and the pure `cix` operations. Every other call may run code the
+/// analyses do not see.
 pub(crate) fn is_transparent(callee: &Callee) -> bool {
-    matches!(
-        callee,
-        Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len | Intrinsic::Cancelled, .. }
-    )
+    callee.keeps_facts() || matches!(callee, Callee::Intrinsic { kind: Intrinsic::Cancelled, .. })
 }
 
 /// The facts `Unlinked(dest)` (for a whole local `dest`), `IsNone` and `Fresh` that the move `dest = move p` carries

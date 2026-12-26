@@ -790,6 +790,19 @@ impl Callee {
         }
     }
 
+    /// Whether the call is a pure `cix` operation ([`crate::datastructures::cix::CixOp::is_pure`]): it changes no
+    /// memory and runs no code, so every fact about the caller's storage survives it.
+    pub fn is_pure_intrinsic(&self) -> bool {
+        matches!(self, Callee::Intrinsic { kind: Intrinsic::Cix(call), .. } if call.op.is_pure())
+    }
+
+    /// Whether the call leaves every fact about lengths and values of the caller's storage intact: printing, a
+    /// length, or a pure `cix` operation.
+    pub fn keeps_facts(&self) -> bool {
+        matches!(self, Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. })
+            || self.is_pure_intrinsic()
+    }
+
     /// The instrumentation sites of the call itself (see [`Callee::sites_mut`]).
     pub fn sites(&self) -> Vec<InstrId> {
         match self {

@@ -12,8 +12,7 @@ use super::preconditions::more_than;
 use super::{Bounds, Fact, State, Val};
 use crate::datastructures::instrumentation::Remedy;
 use crate::datastructures::ir::ast::BinOp;
-use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use crate::passes::mir_build::successors;
 use crate::passes::hbc::preconditions::{Advice, place_text};
 use crate::passes::hbc::versioning::assigned_locals;
@@ -108,10 +107,7 @@ impl<'b, 'r> Hints<'b, 'r> {
         around.into_iter().any(|b| {
             let bb = &body.blocks[b];
             let call = match &bb.terminator.kind {
-                TerminatorKind::Call { callee, .. } => !matches!(
-                    callee,
-                    Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
-                ),
+                TerminatorKind::Call { callee, .. } => !callee.keeps_facts(),
                 _ => false,
             };
             let write = bb.statements.iter().any(|st| {

@@ -1,0 +1,31 @@
+//@ run
+//@ report: 0 checks
+// The float methods of `std.math` (`x.sqrt()`, `a.max(b)`) are pure `cix` operations: a call of one changes no
+// memory, so the length of an array reached through `this` stays known across it and the index needs no check.
+use std.io
+
+struct Samples([f64] xs)
+
+impl Samples {
+    f64 .peak() {
+        mut s := 0.0
+        for i in 0..this.xs.len {
+            s = s.max(this.xs[i])
+        }
+        s
+    }
+
+    f64 .root_sum() {
+        mut s := 0.0
+        for i in 0..this.xs.len {
+            s += this.xs[i].sqrt()
+        }
+        s
+    }
+}
+
+u8 main() {
+    p := Samples([1.0, 4.0, 9.0])
+    io::println(f"{p.peak()} {p.root_sum()}")
+    0
+}

@@ -800,10 +800,7 @@ impl<'r> Bounds<'r> {
 
     fn terminator(&self, s: &mut State, t: &TerminatorKind) {
         if let TerminatorKind::Call { callee, args, destination, .. } = t {
-            let printing = matches!(
-                callee,
-                Callee::Intrinsic { kind: Intrinsic::Println | Intrinsic::Print | Intrinsic::Len, .. }
-            );
+            let printing = callee.keeps_facts();
             if let Some(resize) = self.lengths.resize(callee, args) {
                 let push = matches!(callee, Callee::Intrinsic { kind: Intrinsic::Push, .. });
                 self.resize(s, &resize, push, args);

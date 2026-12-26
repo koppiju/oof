@@ -329,6 +329,38 @@ impl CixOp {
         )
     }
 
+    /// Whether the operation computes its result from its operand values alone: it reads and writes no memory, runs
+    /// no code and does not stop the program (the arithmetic, bit, comparison and floating point operations, and
+    /// `expect`). A call of it changes nothing a caller can observe but its destination.
+    pub fn is_pure(self) -> bool {
+        !matches!(
+            self,
+            MemCopy
+                | MemMove
+                | MemSet
+                | AtomicLoad
+                | AtomicStore
+                | AtomicSwap
+                | AtomicCmpXchg
+                | AtomicFetchAdd
+                | AtomicFetchSub
+                | AtomicFetchAnd
+                | AtomicFetchOr
+                | AtomicFetchXor
+                | AtomicFetchMin
+                | AtomicFetchMax
+                | AtomicFence
+                | VolatileRead
+                | VolatileWrite
+                | BlackBox
+                | SpinLoop
+                | Prefetch
+                | Trap
+                | DebugTrap
+                | Unreachable
+        )
+    }
+
     /// Whether monomorphization replaces the call by a constant (the type queries of `cix.num`).
     pub fn is_type_query(self) -> bool {
         matches!(self, Bits | MinValue | MaxValue | IsSigned)
@@ -418,5 +450,15 @@ mod tests {
         assert!(CixOp::AtomicCmpXchg.ordering_error(4, Acquire, Some(AcqRel)).is_none());
         assert!(CixOp::AtomicCmpXchg.ordering_error(4, SeqCst, Some(AcqRel)).is_some());
         assert!(CixOp::AtomicFence.ordering_error(0, Relaxed, None).is_some());
+    }
+
+    #[test]
+    fn operations_that_touch_memory_or_stop_are_not_pure() {
+        assert!(CixOp::Sqrt.is_pure() && CixOp::Max.is_pure() && CixOp::AddOverflow.is_pure());
+        // every operation with a raw pointer operand accesses memory
+        assert!(CIX.iter().filter(|s| s.op.accesses_integers_only()).all(|s| !s.op.is_pure()));
+        for op in [CixOp::MemCopy, CixOp::AtomicFence, CixOp::BlackBox, CixOp::Trap, CixOp::Unreachable] {
+            assert!(!op.is_pure(), "{op:?}");
+        }
     }
 }
