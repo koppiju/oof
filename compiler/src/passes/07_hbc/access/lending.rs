@@ -168,26 +168,30 @@ impl<'b> BodyLending<'b> {
 
     /// The lender of every local that holds a lent link, given the lent parameters `params` (always or sometimes).
     fn lent_locals(&self, params: &BTreeSet<Local>) -> HashMap<Local, Lender> {
-        let fixed = |l: Local| -> Option<Stored> {
-            if let Some(id) = self.body.lenders.get(&l) {
-                return Some(Stored::Lent(Lender::View(*id)));
-            }
-            if l.0 > 0 && l.0 as usize <= self.body.arg_count {
-                return Some(if params.contains(&l) { Stored::Lent(Lender::Param(l)) } else { Stored::Other });
-            }
-            self.addressed.contains(&l).then_some(Stored::Other)
-        };
-        let get = |state: &HashMap<Local, Stored>, l: Local| fixed(l).unwrap_or(*state.get(&l).unwrap_or(&Stored::Unset));
-        let mut state: HashMap<Local, Stored> = HashMap::new();
+        // what the locals whose content no assignment decides hold: bindings, parameters and addressed locals
+        let fixed: Vec<Option<Stored>> = (0..self.body.locals.len() as u32)
+            .map(Local)
+            .map(|l| {
+                if let Some(id) = self.body.lenders.get(&l) {
+                    return Some(Stored::Lent(Lender::View(*id)));
+                }
+                if l.0 > 0 && l.0 as usize <= self.body.arg_count {
+                    return Some(if params.contains(&l) { Stored::Lent(Lender::Param(l)) } else { Stored::Other });
+                }
+                self.addressed.contains(&l).then_some(Stored::Other)
+            })
+            .collect();
+        let mut state: Vec<Stored> = fixed.iter().map(|f| f.unwrap_or(Stored::Unset)).collect();
         loop {
             let mut changed = false;
             for (d, from) in &self.derived {
-                if fixed(*d).is_some() {
+                let d = d.0 as usize;
+                if fixed[d].is_some() {
                     continue;
                 }
-                let next = get(&state, *d).join(from.map_or(Stored::Other, |x| get(&state, x)));
-                if next != get(&state, *d) {
-                    state.insert(*d, next);
+                let next = state[d].join(from.map_or(Stored::Other, |x| state[x.0 as usize]));
+                if next != state[d] {
+                    state[d] = next;
                     changed = true;
                 }
             }
@@ -195,7 +199,8 @@ impl<'b> BodyLending<'b> {
                 break;
             }
         }
-        let lent = state.into_iter().filter_map(|(l, s)| if let Stored::Lent(x) = s { Some((l, x)) } else { None });
+        let decided = state.into_iter().enumerate().filter(|(l, _)| fixed[*l].is_none());
+        let lent = decided.filter_map(|(l, s)| if let Stored::Lent(x) = s { Some((Local(l as u32), x)) } else { None });
         let mut out: HashMap<Local, Lender> = lent.collect();
         out.extend(self.body.lenders.iter().map(|(l, id)| (*l, Lender::View(*id))));
         out.extend(params.iter().map(|p| (*p, Lender::Param(*p))));
