@@ -800,7 +800,7 @@ impl LinkClasses {
 }
 
 /// A memo table.
-type Memo<K, V> = std::cell::RefCell<HashMap<K, V>>;
+type Memo<K, V> = std::cell::RefCell<crate::utils::fx_hash::FxHashMap<K, V>>;
 
 /// Answers to questions about struct types that the window check asks again and again.
 #[derive(Debug, Default)]
