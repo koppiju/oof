@@ -95,8 +95,12 @@ fn generic_tuple_aliases_and_inference() {
 fn tuples_implement_fmt_eq_and_clone_element_wise() {
     ok("use std.io\nu8 main() { t := (1, (true, 'c'))\nio::println(f\"{t} {t:#}\")\nb := t == (1, (false, 'c'))\n0 }");
     ok_main("t := (new 1u8, 2)\nu := t.clone()");
-    err_main("t := ([1], 2)\nb := t == t", "operator `==` cannot be applied to values of type `([i32; 1], i32)`");
-    err_main("t := (new [1], 2)\nb := t == t", "a tuple is compared element by element, and `[i32]` cannot be compared");
+    // a sequence element implements `Eq` when its elements do
+    ok_main("t := ([1], 2)\nb := t == t");
+    err(
+        "struct P(i32 x)\nu8 main() { t := ([P(1)], 2)\nb := t == t\n0 }",
+        "a tuple is compared element by element, and `[P; 1]` cannot be compared",
+    );
     err(
         "use std.io\nstruct S(u8 v)\nu8 main() { t := (S(1), 2)\nio::println(f\"{t}\")\n0 }",
         "a value of type `(S, i32)` cannot be formatted",

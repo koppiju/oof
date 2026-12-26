@@ -1,0 +1,9 @@
+true true true true
+Greater Less Equal
+pear [3, 1, 0] [3, 0]
+true false true
+true true true false true
+some(plum) some(fig) false some(1)
+true true true
+true false
+some(30) 2

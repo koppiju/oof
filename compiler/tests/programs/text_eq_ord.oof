@@ -1,0 +1,55 @@
+//@ run
+// Text, growable arrays, arrays and slices implement `Eq` and `Ord` when their elements do, with the results of
+// `==` and `<` (element by element, lexicographic, a prefix first): records with text fields can request
+// `@impl(Eq, Ord)`, and text satisfies the bounds `T: Eq` and `T: Ord` of generic code.
+use std.io
+use std.collections::{ Map }
+
+@impl(Eq, Ord, Fmt)
+struct Person([char] name, u32 age)
+
+@impl(Eq, Ord)
+enum Key(Name([]char text), Code([u8; 2] bytes))
+
+T larger[T: Ord](T a, T b) { if b > a { b } else { a } }
+
+u1 same[T: Eq](&T a, &T b) { *a == *b }
+
+u8 main() {
+    ann := Person("Ann", 40)
+    bob := Person("Bob", 30)
+    io::println(f"{ann < bob} {bob > ann} {ann == Person("Ann", 40)} {ann != bob}")
+    io::println(f"{ann.cmp(&Person("Ann", 39))} {ann.cmp(&Person("Annie", 1))} {bob.cmp(&bob)}")
+
+    [char] pear = "pear"
+    [char] apple = "apple"
+    [i32] short = [3, 1]
+    [i32] long = [3, 1, 0]
+    io::println(f"{larger(pear, apple)} {larger(short, long)} {larger([2, 9], [3, 0])}")
+    io::println(f"{same(&[1u8, 2], &[1u8, 2])} {same(&ann.name, &bob.name)} {same(&[ann.name[..]], &["Ann"[..]])}")
+
+    // through the provided functions of `Ord`, and in range tests
+    []char lo = "b"
+    []char hi = "d"
+    []char cat = "cat"
+    io::println(f"{cat.lt(&hi)} {cat.ge(&lo)} {cat in lo..hi} {"dog"[..] in lo..hi} {"d"[..] in lo..=hi}")
+
+    // the generic algorithms of slices
+    [[]char] names = ["kiwi", "fig", "plum"]
+    []char fig = "fig"
+    io::println(f"{names[..].max()} {names[..].min()} {names[..].is_sorted()} {names[..].index_of(&fig)}")
+
+    k := Key::Name("x")
+    io::println(f"{k < Key::Code([0, 1])} {Key::Code([1, 0]) > Key::Code([0, 9])} {k == Key::Name("x")}")
+
+    // tuples compare their sequence elements through `Eq`
+    pair := ([1, 2], cat)
+    io::println(f"{pair == ([1, 2], cat)} {pair == ([1, 2], lo)}")
+
+    // text keys of collections
+    mut Map[[char], u32] ages = [("ann", 40)]
+    discard ages.insert("bob", 30)
+    [char] who = "bob"
+    io::println(f"{ages.get_copy(&who)} {ages.len()}")
+    0
+}

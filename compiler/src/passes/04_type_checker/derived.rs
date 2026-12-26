@@ -72,6 +72,8 @@ impl<'p> Checker<'p> {
                 continue;
             }
             let ts = self.ty_str(m.ty);
+            // a sequence implements `Eq` and `Ord` when its elements do: the elements need the impl
+            let elem = if generic { None } else { self.innermost_element(m.ty, tr).map(|e| self.ty_str(e)) };
             let (msg, hint) = match generic {
                 true => (
                     format!("{} of type `{ts}` does not implement `{tn}` for any type arguments", m.desc),
@@ -79,10 +81,16 @@ impl<'p> Checker<'p> {
                 ),
                 false => (
                     format!("{} of type `{ts}` does not implement `{tn}`", m.desc),
-                    format!("implement `{tn}` for `{ts}`, or remove `{tn}` from `@impl` and write `{hand_written}`"),
+                    format!(
+                        "implement `{tn}` for `{}`, or remove `{tn}` from `@impl` and write `{hand_written}`",
+                        elem.as_ref().unwrap_or(&ts)
+                    ),
                 ),
             };
             let mut d = self.err(m.span, format!("`@impl({tn})` is not possible for `{name}`: {msg}")).note(does);
+            if let Some(es) = &elem {
+                d = d.note(format!("`{ts}` is compared element by element, and `{es}` does not implement `{tn}`"));
+            }
             if let Some(at) = self.request_span(def, Some(tr)) {
                 d = d.local_label(at, format!("`{tn}` is requested here"));
             }
@@ -94,6 +102,22 @@ impl<'p> Checker<'p> {
             }
             self.emit(d.hint(hint));
         }
+    }
+
+    /// The element type of the sequence type `ty` (arrays, growable arrays and slices, also nested) that decides
+    /// whether it implements `tr`: `Eq` and `Ord` of a sequence compare its elements. `None` for other types and
+    /// traits.
+    fn innermost_element(&mut self, ty: TyId, tr: DefId) -> Option<TyId> {
+        if ![self.lang.eq, self.lang.ord].contains(&Some(tr)) {
+            return None;
+        }
+        let mut elem = None;
+        while let TyKind::Array { elem: e, .. } | TyKind::Buffer(e) | TyKind::Slice { elem: e, .. } =
+            self.kind_of(elem.unwrap_or(ty))
+        {
+            elem = Some(e);
+        }
+        elem
     }
 
     /// Whether a field or payload of type `ty` lets the compiler implement `tr` for its struct or enum.

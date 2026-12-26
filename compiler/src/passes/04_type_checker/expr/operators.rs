@@ -1,5 +1,6 @@
 //! Unary and binary operators, assignments and `as` conversions (`docs/language-reference/src/expr/operators.md`).
 
+use super::memory::is_sequence;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast::{self, BinOp, UnOp};
 use crate::datastructures::ir::hir::{Arm, ExprId, ExprKind, Lit, PatKind};
@@ -214,7 +215,8 @@ impl<'p> Checker<'p> {
 
     /// A comparison of operands of type `t` through the traits `Eq` and `Ord` (`docs/language-reference/src/expr/operators.md`):
     /// `a == b` is `Eq::eq(&a, &b)`, `a != b` is `Eq::ne(&a, &b)`, `a < b` is `Ord::lt(&a, &b)` (likewise `le`, `gt`,
-    /// `ge`). `None` if `t` does not implement the trait.
+    /// `ge`). `None` if `t` does not implement the trait. Sequences are compared like this only where the operands
+    /// are values already (`x in lo..hi`); written operands are compared directly (`sequence_comparison`).
     pub(super) fn trait_comparison(&mut self, op: BinOp, l: ExprId, r: ExprId, t: TyId, span: Span, origin: ast::NodeId) -> Option<ExprId> {
         let (tr, member) = match op {
             BinOp::Eq => (self.lang.eq?, "eq"),
@@ -225,8 +227,10 @@ impl<'p> Checker<'p> {
             BinOp::Ge => (self.lang.ord?, "ge"),
             _ => return None,
         };
-        if !matches!(self.kind_of(t), TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Tuple(_) | TyKind::Param { .. })
-            || !self.implements(t, tr)
+        let compared = |k: &TyKind| {
+            matches!(k, TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Tuple(_) | TyKind::Param { .. }) || is_sequence(k)
+        };
+        if !compared(&self.kind_of(t)) || !self.implements(t, tr)
         {
             return None;
         }

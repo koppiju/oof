@@ -11,7 +11,10 @@ use std.cmp::{ Ordering }       // Eq, Ord and Ordering are also available throu
 call `lt`, `le`, `gt` and `ge` ([comparison operators](../../language-reference/book/expr/operators.html#comparison-operators)).
 The numbers, `u1` and `char` have these operators built in, and so do enums without payloads and enum sets
 (`==`, `!=`). Arrays, growable arrays and slices are
-compared element by element. `@impl(Eq)` lets the compiler implement `Eq` for a struct or enum, field by field,
+compared element by element, lexicographically for `<` (a prefix comes before the longer sequence); *since 0.0.9*
+they implement `Eq` and `Ord` in the same way when their elements do, so text (`[char]`, `[]char`) and bytes satisfy
+the bounds `T: Eq` and `T: Ord` and can be fields of a struct declared `@impl(Eq, Ord)`. The trait functions call
+the same code as the operators, and these implementations cannot be written by hand. `@impl(Eq)` lets the compiler implement `Eq` for a struct or enum, field by field,
 and `@impl(Ord)` (*since 0.0.9*) `Ord`, lexicographically by the fields in declaration order (an enum by its
 variant first).
 
@@ -36,7 +39,9 @@ the numbers, `char`, `u1`, and structs and enums that implement `Ord` and are `@
 module, so no `use` is needed: `3.max(7)`, `c.clamp('a', 'z')`, `v.max(w)`; in generic code they are available on a
 `T: Ord + Copy` (and on `T: int`). They are found after the type's own methods and its trait methods, so a type may
 declare its own `max`: `f32` and `f64` do ([std.math](math.md), NaN-aware). The receiver and the arguments are
-copied.
+copied. Arrays, growable arrays and slices do not get these methods even where they are ordered copy types: on them,
+`s.max()` and `s.min()` are the extreme elements ([std.slice](slice.md)); a generic `T: Ord` function compares text
+instead.
 
 | Method | Description |
 |---|---|

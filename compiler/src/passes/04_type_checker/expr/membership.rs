@@ -162,7 +162,7 @@ impl<'p> Checker<'p> {
         let bool_ty = self.common.bool;
         let x = self.check_expr(elem, Expect::Hint(et));
         let x = self.coerce(x, et);
-        let comparable = self.supports_eq(et) || self.lang.eq.is_some_and(|e| self.implements(et, e));
+        let comparable = self.compares_elements(et, false);
         let Some(scan) = self.lang.slice_contains.filter(|_| comparable) else {
             if !comparable {
                 let ts = self.ty_str(et);

@@ -34,6 +34,7 @@ mod instances;
 mod reach;
 mod resolve;
 mod rewrite;
+mod sequence_glue;
 #[cfg(test)]
 mod tests;
 mod value_sets;

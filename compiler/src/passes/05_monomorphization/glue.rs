@@ -7,9 +7,10 @@
 //!   the clones of its fields (`docs/language-reference/src/items/structs.md#impl`), for an enum the same variant
 //!   with clones of its payload (`derive_glue.rs`),
 //! - `Eq::eq` of the types with a built-in `==`: `*this == *other`; of the structs and enums declared `@impl(Eq)`
-//!   field by field (`derive_glue.rs`),
+//!   field by field (`derive_glue.rs`); of arrays, growable arrays and slices like their `==` (`sequence_glue.rs`),
 //! - `Ord::cmp` of the types with built-in `<`: `Less`, `Equal` or `Greater` by `<` and `==`; of the structs and
-//!   enums declared `@impl(Ord)` lexicographic over the fields (`derive_glue.rs`),
+//!   enums declared `@impl(Ord)` lexicographic over the fields (`derive_glue.rs`); of arrays, growable arrays and
+//!   slices lexicographic over the elements, like their `<` (`sequence_glue.rs`),
 //! - `Fmt::fmt` of numbers, `u1`, `char`, strings, optionals and owners, and of the structs declared `@impl(Fmt)`
 //!   (`fmt_glue.rs`).
 //!
@@ -123,6 +124,10 @@ impl Mono<'_> {
             self.eq_derived(&mut b, self_ty)
         } else if Some(member) == lang.cmp_fn && self.is_derived_ord(self_ty) {
             self.cmp_derived(&mut b, self_ty, ret)
+        } else if let Some(elem) = self.sequence_elem(self_ty).filter(|_| Some(member) == lang.eq_fn) {
+            self.eq_sequence(&mut b, self_ty, elem)
+        } else if let Some(elem) = self.sequence_elem(self_ty).filter(|_| Some(member) == lang.cmp_fn) {
+            self.cmp_sequence(&mut b, self_ty, elem, ret)
         } else if Some(member) == lang.hash_fn {
             self.hash_derived(&mut b, self_ty)
         } else if Some(member) == lang.eq_fn {

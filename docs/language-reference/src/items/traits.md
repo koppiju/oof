@@ -444,8 +444,10 @@ struct Document([char] title, [[char]] paragraphs)
    u1 b = Shape::Circle(9.0) < Shape::Rect(0.0, 0.0)    // true: `Circle` is declared before `Rect`
    ```
 
-   Sequences (`[char]`, `[T]`, `[]T`) compare with `<` but do not implement the trait `Ord`, so they cannot be
-   fields of a struct declared `@impl(Ord)` yet (the same holds for `@impl(Eq)`).
+   *Since 0.0.9*, sequences (`[char]`, `[T]`, `[]T`, `[T; N]`) implement `Eq` and `Ord` when their elements do
+   ([below](#comparison-traits)), so a field holding text qualifies: `@impl(Eq, Ord) struct Person([char] name, u32
+   age)` orders people by name, then by age. For a sequence field whose elements lack the trait, the error names the
+   element type.
 
 9. In general, the compiler can implement a trait for a type only if every field implements that trait. Currently
    it can implement `Clone`, `Fmt`, `Eq`, `Hash` and (*since 0.0.9*) `Ord`; other traits in `@impl` are compile
@@ -473,7 +475,9 @@ pub trait Ord {
 ```
 
 The language implements `Eq` for every type with a built-in `==` and `Ord` for every type with a built-in `<`
-(integers, floating point types, `char`, raw pointers); these implementations cannot be written by hand. It also
+(integers, floating point types, `char`, raw pointers); *since 0.0.9* also for arrays, growable arrays and slices
+whose elements implement the trait, element by element and lexicographically like their operators (a prefix first),
+so text satisfies `T: Eq` and `T: Ord`. These implementations cannot be written by hand. It also
 implements `Fmt` for numbers, `u1`, `char`, text, enums without payloads and enum sets, optionals of `Fmt` types and, *since 0.0.9* (D203),
 arrays, slices and growable arrays of `Fmt` elements (`[1, 2, 3]`), so that `show[T: Fmt](T x)` accepts a `[u32]`
 (see [Formatting](../expr/format.md#holes)). `std.cmp`
@@ -494,8 +498,8 @@ own its components:
    since `Clone` is declared by the language, it can be implemented only for structs and enums without `@copy`, in the
    module declaring the type (`Copy` and `Affine` cannot be implemented at all).
    *Since 0.0.8*, the modules of the library shipped with the compiler ([liboof](../stdlib/index.md)) may also
-   implement its traits for such types (`std.collections` implements `Eq` for text, so that only the programs using
-   collections compile that impl).
+   implement its traits for such types in any of its modules, so that only the programs using such a module
+   compile the impl.
 3. An inherent impl is allowed only in the module declaring the type, or, for a struct or enum of `sal`, in a
    module of `std` that re-exports it ([above](#rules-for-inherent-impls)). *Since
    0.0.8* (D198, D202), the built-in types (arrays, growable arrays and slices, the numbers, `char` and `u1`) are

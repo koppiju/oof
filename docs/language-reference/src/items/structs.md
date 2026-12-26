@@ -419,7 +419,8 @@ declared `@linear`; `@affine` is a compile error with a fix that deletes it.
 `Fmt`, which formats the struct as `Point(x: 1, y: -2)` (see [Formatting](../expr/format.md)), and `Eq`, which
 compares the fields in order with `==`, `Hash` (*since 0.0.8*), and `Ord` (*since 0.0.9*), which orders the values
 lexicographically by their fields in declaration order (`<`, `.max`; see
-[Compiler-implemented traits](traits.md#compiler-implemented-traits)). For `Fmt` every field must be formattable (*preview*: raw pointers too, as
+[Compiler-implemented traits](traits.md#compiler-implemented-traits)). A field of a sequence type, text included,
+implements `Eq` and `Ord` when its elements do (*since 0.0.9*). For `Fmt` every field must be formattable (*preview*: raw pointers too, as
 their address), an optional or owner of a formattable type, or a link: owned objects are written completely, links only as `&Node` (*D156*), so a doubly
 linked `struct Node(u32 v, ?*mut Node next, ?&mut Node prev)` can declare `@impl(Fmt)` (see
 [Links and owners in a derived `Fmt`](../expr/format.md#links-and-owners-in-a-derived-fmt)). Enums take `@impl` as well ([Enums](enums.md#sum-types)).
