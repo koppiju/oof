@@ -145,6 +145,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   for a parameter `[u32]` were errors before, although the message suggested the first of them.
 - A name that is only used in an argument given out of order (`Pair(size: STEP, id: 1)`) is no longer reported as unused,
   and editors find it as a reference.
+- Where an argument starts, completion offers the names of the parameters that no argument is for yet: after `draw(4, `
+  it lists `color:` and `width:`, with their declarations.
 - A use after free in safe code is fixed: the compiler leaves out link counts that cancel each other out, and could give
   back the count of one link for another. This happened where a link replaced the one it was stored through
   (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), and where a variable that is a link was changed through a

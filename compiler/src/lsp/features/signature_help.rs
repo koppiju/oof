@@ -21,19 +21,10 @@ use super::context::{Trigger, is_name_char, name_start, trigger};
 impl FileView<'_> {
     /// The signatures of the call open at `position`, with the active parameter.
     pub fn signature_help(&self, position: Position) -> Option<SignatureHelp> {
-        let offset = self.offset(position)?;
-        let source = &self.analysis.program.module(self.module).source;
-        let (open, active) = open_call(source, offset)?;
-        let name_end = source[..open].trim_end().len();
-        let start = name_start(source, name_end);
-        if start == name_end {
-            return None;
-        }
-        // `x->f(..)` passes `x` as the first parameter (D101)
-        let moves = matches!(trigger(source, start), Some((_, Trigger::Move { .. })));
-        let active = active + u32::from(moves);
-        let callees = self.callees(start, name_end).into_iter().flat_map(|id| self.constructors(id));
-        let signatures: Vec<_> = callees.filter_map(|id| signature(&self.signature(id), &self.table().symbol(id).name)).collect();
+        let call = self.open_call_at(self.offset(position)?)?;
+        let active = call.active;
+        let shown = |id| signature(&self.signature(id), &self.table().symbol(id).name);
+        let signatures: Vec<_> = self.called(&call).into_iter().filter_map(shown).collect();
         if signatures.is_empty() {
             return None;
         }
@@ -44,6 +35,26 @@ impl FileView<'_> {
             active_signature: Some(fits.unwrap_or(0) as u32),
             active_parameter: Some(active),
         })
+    }
+
+    /// The innermost call that is open at `offset`.
+    pub(super) fn open_call_at(&self, offset: usize) -> Option<OpenCall> {
+        let source = &self.analysis.program.module(self.module).source;
+        let (open, commas) = open_call(source, offset)?;
+        let name_end = source[..open].trim_end().len();
+        let start = name_start(source, name_end);
+        if start == name_end {
+            return None;
+        }
+        // `x->f(..)` passes `x` as the first parameter (D101)
+        let moves = matches!(trigger(source, start), Some((_, Trigger::Move { .. })));
+        Some(OpenCall { callee: Span::new(start, name_end), open, active: commas + u32::from(moves) })
+    }
+
+    /// The functions, structs and variants that `call` may call.
+    pub(super) fn called(&self, call: &OpenCall) -> Vec<SymbolId> {
+        let callees = self.callees(call.callee.lo, call.callee.hi).into_iter();
+        callees.flat_map(|id| self.constructors(id)).collect()
     }
 
     /// The symbols that the callee name at `start..end` may denote (several overloads of a function).
@@ -102,6 +113,35 @@ impl FileView<'_> {
     }
 }
 
+/// A call whose arguments are being written.
+pub(super) struct OpenCall {
+    /// the name of what is called
+    callee: Span,
+    /// the offset of its `(`
+    pub(super) open: usize,
+    /// the index of the parameter that the argument at the position is for, if no argument is named
+    pub(super) active: u32,
+}
+
+/// The arguments in `text`, what follows the `(` of a call, separated by commas; the last one may be unfinished.
+pub(super) fn arguments(text: &str) -> Vec<&str> {
+    let (mut depth, mut start) = (0usize, 0);
+    let mut out = Vec::new();
+    for (i, c) in outside_literals(text) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&text[start..]);
+    out
+}
+
 /// The definitions a binding denotes.
 fn binding_defs(binding: Binding) -> Vec<DefId> {
     match binding {
@@ -138,7 +178,7 @@ fn open_call(source: &str, offset: usize) -> Option<(usize, u32)> {
 
 /// The signature of the declaration `declaration` (as the symbol table spells it) of `name`, with the parameters
 /// in its first parenthesized list after the name. `None` if it has no parameter list.
-fn signature(declaration: &str, name: &str) -> Option<SignatureInformation> {
+pub(super) fn signature(declaration: &str, name: &str) -> Option<SignatureInformation> {
     let after_name = word(declaration, name).map_or(0, |i| i + name.len());
     let open = after_name + declaration[after_name..].find('(')?;
     let mut parameters = Vec::new();

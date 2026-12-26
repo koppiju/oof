@@ -2889,6 +2889,28 @@ fn default_values_are_shown_with_their_parameters() {
     client.shutdown();
 }
 
+/// Where an argument starts, completion offers the names of the parameters that no argument is for yet.
+#[test]
+fn completion_offers_the_names_of_the_parameters_left() {
+    let main = uri(&workspace("named_arguments").join("main.oof"));
+    let program = "u32 add(u32 a, u32 b = 1, u32 c: c < 9 = 2) { a + b + c }\n@copy struct Point(u32 x = 0, u32 y = 0)\n\
+                   u8 main() {\n";
+    let mut client = Client::start();
+    client.open(&main, &format!("{program}    0\n}}\n"));
+    let mut names = |version: i32, call: &str| -> Vec<String> {
+        let text = format!("{program}    {call}");
+        client.change(&main, version, &text);
+        let items = client.completions_after(&main, &text, call, 0);
+        items.into_iter().filter(|i| i.split_once(": ").is_some_and(|(name, _)| name.ends_with(':'))).collect()
+    };
+    assert_eq!(names(2, "add("), ["a:: u32 a", "b:: u32 b = 1", "c:: u32 c: c < 9 = 2"]);
+    assert_eq!(names(3, "add(1, "), ["b:: u32 b = 1", "c:: u32 c: c < 9 = 2"]);
+    assert_eq!(names(4, "add(1, c: 3, "), ["b:: u32 b = 1"]);
+    assert_eq!(names(5, "p := Point(y: 1, "), ["x:: u32 x = 0"]);
+    assert_eq!(names(6, "add(1 + "), Vec::<String>::new(), "no argument starts here");
+    client.shutdown();
+}
+
 #[test]
 fn tuple_elements_have_hover_completion_and_tokens() {
     let main = uri(&workspace("tuples").join("main.oof"));

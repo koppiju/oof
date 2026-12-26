@@ -30,6 +30,7 @@ use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, 
 use postfix::{Passing, Postfix};
 
 mod attributes;
+mod named_arguments;
 mod postfix;
 mod use_paths;
 
@@ -132,7 +133,11 @@ impl FileView<'_> {
             // `oof::E` raises an error of the enclosing function
             Trigger::Path(segments) if segments == ["oof"] => self.raised_error_items(body.as_ref()),
             Trigger::Path(segments) => self.path_items(&segments),
-            Trigger::Name { statement } => self.scope_items(body.as_ref(), start, statement),
+            Trigger::Name { statement } => {
+                let mut items = self.named_argument_items(start);
+                items.extend(self.scope_items(body.as_ref(), start, statement));
+                items
+            }
         }
     }
 
