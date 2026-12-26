@@ -121,6 +121,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   path to the place goes through a link that the old value holds, it led through freed memory: `a.items[0].up.items =
   new [Item]`, where `up` links back to `a`. The same happened with optionals and whole objects (`a.kid?!.up.kid = none`,
   `*a.items[0].up = A(..)`) and in joint assignments. The place is looked up once now.
+- A write outside of an array in safe code is fixed: the destructor of an old value ran in the middle of a joint
+  assignment (`g.a, d, g.n = new [i64], D(2), 0`), where the condition of `g` (`g.n <= g.a.len`) does not hold, but the
+  compiler relied on it in the destructor. The old values are destroyed after all places are written and all conditions
+  are checked now, also in a single assignment.
 - A write outside of an array in safe code is fixed: in a joint assignment such as `a, a[7] = new [1], 9` the index was
   checked against the old array, but the element was written into the new one. Every index is checked right before its
   place is written now, against the array as it is then.

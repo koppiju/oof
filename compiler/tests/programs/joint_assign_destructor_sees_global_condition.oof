@@ -1,0 +1,19 @@
+// The old value of `d` is destroyed after `g.n` is written: its destructor reads `g`, whose condition holds again.
+use std.io
+struct Q([i64] a, usize n)
+struct D(i64 k)
+@tls mut Q g: g.n <= g.a.len = Q(new [i64], 0)
+i64 look(usize i) { if i < g.n { return g.a[i] }
+    0 }
+impl D {
+    @implicit pub u0 drop(Self self) { if self.k == 1 { io::println(f"{look(2)}") } }
+}
+u8 main() {
+    mut v := new [i64]
+    for i in 0..3 { v.push(i as i64) }
+    if 3 <= v.len { g.a, g.n = v, 3 }
+    mut d := D(1)
+    g.a, d, g.n = new [i64], D(2), 0
+    io::println(f"{d.k}")
+    0
+}

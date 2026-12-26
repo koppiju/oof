@@ -67,7 +67,8 @@ these objects. The details are described in [Destruction](../hbc/destruction.md)
 2. the new value is stored in `p`,
 3. the old value is destroyed.
 
-So the destructor of the old value already sees the new value in `p`, never a half-destroyed one:
+So the destructor of the old value already sees the new value in `p`, never a half-destroyed one. The
+[condition](../conditions.md) of `p` is checked before step 3, so it holds when the destructor runs:
 
 ```oof
 use std.io

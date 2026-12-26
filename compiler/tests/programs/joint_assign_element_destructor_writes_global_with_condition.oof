@@ -1,0 +1,18 @@
+// As joint_assign_destructor_sees_global_condition; the destructor writes to the array and belongs to an element.
+use std.io
+struct Q([i64] a, usize n, i64 z)
+struct D(i64 k)
+@tls mut Q g: g.n <= g.a.len = Q(new [i64], 0, 0)
+impl D {
+    @implicit pub u0 drop(Self self) { if g.n > 0 { g.a[g.n - 1] = 77 } }
+}
+u0 reset(&mut [D] ds) { g.a, *ds, g.n = new [i64], new [D], 0 }
+u8 main() {
+    mut v := new [i64]
+    for i in 0..3 { v.push(i as i64) }
+    if 3 <= v.len { g.a, g.n = v, 3 }
+    mut ds := new [D(1)]
+    reset(&mut ds)
+    io::println(f"{ds.len}")
+    0
+}

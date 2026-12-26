@@ -1,0 +1,13 @@
+//@ panic: stop
+//@ warning: the variable `p` is assigned but never read
+// A destructor that panics after a joint assignment sees the new values: `g.n` is 0, so nothing is printed.
+use std.io
+struct Q([i64] a, usize n)
+struct P(i64 k)
+@tls mut Q g: g.n <= g.a.len = Q(new [5i64], 0)
+impl P { @implicit pub u0 drop(Self self) { if self.k == 1 { if g.n > 0 { io::println(f"{g.a[g.n - 1]}") }
+  oof "stop"!! } } }
+u8 main() {
+ mut p := P(1)
+ g.a, p, g.n = new [i64], P(2), 0
+ 0 }

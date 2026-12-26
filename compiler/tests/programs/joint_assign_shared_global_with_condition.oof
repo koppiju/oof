@@ -1,0 +1,12 @@
+// The condition of a shared global is checked before the old arrays are destroyed.
+use std.io
+struct Q([i64] a, [D] b, usize n)
+struct D(i64 k)
+sync Q g: g.n <= g.a.len = Q(new [i64], new [D], 0)
+@tls mut usize seen = 0
+impl D { @implicit pub u0 drop(Self self) { seen += 1 } }
+u8 main() {
+ lock g as mut q { q.a, q.b, q.n = new [i64], new [D(2)], 0 }
+ lock g as mut q { q.a, q.b, q.n = new [i64], new [D], 0 }
+ io::println(f"{seen}")
+ 0 }

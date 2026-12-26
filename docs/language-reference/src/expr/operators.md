@@ -677,10 +677,11 @@ If one of the places is a field with a condition, all of them must be different 
 
 **Old values.** An old value whose destruction runs a destructor is destroyed after the last value is stored, in the
 order of the places (see [Overwriting](../ownership/lifecycle.md#destruction)). Such a destructor therefore sees all
-places with their new values, and the conditions of the fields hold again. An old value without a destructor only
-gives its memory back, which nothing can observe; this happens when its own place is written, or at the end as well if
-an old value before it waits for the end. A link into it must be gone by then: `s.l, p = none, new Q(2)` is accepted,
-but `p, s.l = new Q(2), none` is not, since `s.l` still links into the old `p` when `p` is written.
+places with their new values, and the conditions of fields and variables hold again. An old value without a
+destructor only gives its memory back, which nothing can observe; this happens when its own place is written,
+or at the end as well if an old value before it waits for the end. A link into it must be gone by then:
+`s.l, p = none, new Q(2)` is accepted, but `p, s.l = new Q(2), none` is not, since `s.l` still links into the old
+`p` when `p` is written.
 
 ## `typeof` and `sizeof`
 

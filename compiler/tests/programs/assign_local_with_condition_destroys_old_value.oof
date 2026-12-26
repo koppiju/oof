@@ -1,0 +1,27 @@
+//@ run
+//@ report: 0 checks
+// The old value of a local variable with a condition is destroyed once the condition is established again, by a single
+// assignment and by a joint one; after it, the condition is a fact: `xs[0]` and the calls of `show` need no check.
+use std.io
+struct Log(i64 id)
+impl Log { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+struct Cursor(usize at, [i64] items, *mut Log log)
+u0 show(usize at, usize len: at <= len) { io::println(f"{at} of {len}") }
+
+u8 main() {
+    mut [i64] xs: xs.len > 0 = [1i64]
+    xs = [2i64, 3]
+    io::println(f"{xs[0]}")
+
+    mut Cursor c: c.at <= c.items.len = Cursor(0, [4i64], new Log(1))
+    c.log = new Log(2)
+    show(c.at, c.items.len)
+    c.at, c.items, c.log = 1, [5i64, 6], new Log(3)
+    show(c.at, c.items.len)
+
+    mut log := new Log(4)
+    log, c.at = new Log(5), 0
+    show(c.at, c.items.len)
+    io::println(f"{log.id}")
+    0
+}

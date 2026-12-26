@@ -65,7 +65,10 @@ impl Builder<'_, '_> {
             }
         });
         self.temp_scope(|this| this.expr_into(&Place::local(l), init));
-        self.with_origin(init, |this| this.written(&Place::local(l)));
+        self.with_origin(init, |this| {
+            let facts = this.written(&Place::local(l));
+            this.facts(&facts);
+        });
     }
 
     /// `a, _, c := value`: the fields of a struct value are moved (or copied) into new variables; ignored fields are

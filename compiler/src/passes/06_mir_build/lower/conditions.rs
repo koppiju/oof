@@ -153,30 +153,39 @@ impl Builder<'_, '_> {
     }
 
     /// The obligation of the condition of the variable that contains `place`, which was just written.
-    pub(super) fn written(&mut self, place: &Place) {
-        self.changed(place, std::slice::from_ref(place), Change::Assignment);
+    /// Returns what [`Self::changed`] does.
+    #[must_use]
+    pub(super) fn written(&mut self, place: &Place) -> Vec<CondExpr<Place>> {
+        self.written_jointly(place, std::slice::from_ref(place))
     }
 
     /// The obligation of the condition of the variable that contains `place`, which was just written together with
-    /// the places `joint` (`place` among them).
-    pub(super) fn written_jointly(&mut self, place: &Place, joint: &[Place]) {
-        self.changed(place, joint, Change::Assignment);
+    /// the places `joint` (`place` among them). Returns what [`Self::changed`] does.
+    #[must_use]
+    pub(super) fn written_jointly(&mut self, place: &Place, joint: &[Place]) -> Vec<CondExpr<Place>> {
+        self.changed(place, joint, Change::Assignment)
     }
 
     /// The obligation of the condition of the variable that contains the optional `place`, whose value was just taken.
     pub(super) fn taken(&mut self, place: &Place) {
-        self.changed(place, std::slice::from_ref(place), Change::Take);
+        let facts = self.changed(place, std::slice::from_ref(place), Change::Take);
+        self.facts(&facts);
     }
 
     /// The obligation of the condition of the variable that contains `place`, which just changed together with the
     /// places `joint` (`place` among them). None if the condition reads none of these places, since it holds as before.
     /// (Except after an assignment to a variable that is named directly: that may be the one that completes its value.)
-    fn changed(&mut self, place: &Place, joint: &[Place], change: Change) {
-        let Some((var, vc)) = self.constrained(place) else { return };
+    /// Returns the facts that hold from then on, for [`Self::facts`]: stating them ends the block, so the old values of
+    /// an assignment have to be destroyed before ([`StatementKind::OverwriteEnd`]). No destructor makes them wrong: the
+    /// condition reads only what lies in the variable itself, nothing behind a link or an owner, and nothing takes a
+    /// mutable link to the variable.
+    #[must_use]
+    fn changed(&mut self, place: &Place, joint: &[Place], change: Change) -> Vec<CondExpr<Place>> {
+        let Some((var, vc)) = self.constrained(place) else { return Vec::new() };
         let is_read = |part: Vec<PartStep>| vc.cond.expr.reads(&TermBase::Var, &part);
         let completes = vc.derefs == 0 && change == Change::Assignment;
         if !completes && !joint.iter().filter_map(|p| p.part_of(&var)).any(is_read) {
-            return;
+            return Vec::new();
         }
         let name = vc.name.clone();
         let cond = instantiate_var(&vc.cond.expr, &var);
@@ -184,10 +193,16 @@ impl Builder<'_, '_> {
         let reason = ObligationReason::Write { var: name, declared: (vc.module, vc.cond.span), change };
         let o = CondObligation { cond: cond.clone(), text, reason, written: joint.to_vec() };
         self.push(StatementKind::CondObligation(Box::new(o)));
-        if var.global.is_none() && vc.derefs == 0 {
-            for conjunct in cond.conjuncts().into_iter().filter(|c| !c.has_calls()) {
-                self.fact(conjunct);
-            }
+        if var.global.is_some() || vc.derefs > 0 {
+            return Vec::new();
+        }
+        cond.conjuncts().into_iter().filter(|c| !c.has_calls()).cloned().collect()
+    }
+
+    /// Continues only where all of `facts` hold ([`Self::fact`]).
+    pub(super) fn facts(&mut self, facts: &[CondExpr<Place>]) {
+        for fact in facts {
+            self.fact(fact);
         }
     }
 

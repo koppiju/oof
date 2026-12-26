@@ -117,15 +117,18 @@ impl Builder<'_, '_> {
     }
 
     /// `place = value` and `place op= value`, followed by the obligation of the condition of the variable written
-    /// (D148). The writes of a joint assignment are collected until its last one, which writes them all
+    /// (D148), then by the destruction of the old value: its destructor may read the variable, and takes the condition
+    /// for granted. The writes of a joint assignment are collected until its last one, which writes them all
     /// ([`Self::joint_assign`]).
     fn assign_expr(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId, joint: Joint) {
         match joint {
             Joint::No => {
-                let p = self.assign_value(op, place, value);
-                if !self.is_test_input(value) {
-                    self.written(&p);
+                let (p, released) = self.assign_value(op, place, value);
+                let facts = if self.is_test_input(value) { Vec::new() } else { self.written(&p) };
+                if let Some(released) = released {
+                    self.push(StatementKind::OverwriteEnd(vec![released]));
                 }
+                self.facts(&facts);
             }
             Joint::Member => self.joint_writes.push((place, value)),
             Joint::Last => {
@@ -143,15 +146,16 @@ impl Builder<'_, '_> {
     }
 
     /// `place = value` / `place op= value` without the obligation of a variable's condition; returns the place
-    /// written. Values that need destruction or hold owners are evaluated into a temporary first, then installed
-    /// ([`Self::install`]).
-    fn assign_value(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) -> Place {
+    /// written and, if its old value was released, the place to end the assignment with
+    /// ([`StatementKind::OverwriteEnd`]). Values that need destruction or hold owners are evaluated into a temporary
+    /// first, then installed ([`Self::install`]).
+    fn assign_value(&mut self, op: Option<BinOp>, place: ExprId, value: ExprId) -> (Place, Option<Place>) {
         let ty = self.ty(place);
         if let Some(op) = op {
             let v = self.value_before_place(value, place);
             let p = self.place(place);
             self.write_field_checked(&p, Rvalue::Binary(op, Operand::Copy(p.clone()), v), ty);
-            return p;
+            return (p, None);
         }
         if !self.releases_old_value(ty) {
             let rv = if self.place_writes(place) {
@@ -164,14 +168,14 @@ impl Builder<'_, '_> {
                 self.body.operation_spans.insert(self.origin.span, self.hir.expr(value).span);
             }
             self.write_field_checked(&p, rv, ty);
-            return p;
+            return (p, None);
         }
         // right-hand side first, into a temporary
         let src = Place::local(self.temp(ty));
         self.expr_into(&src, value);
         let p = self.place(place);
-        self.install(place, &p, src, ty);
-        p
+        let released = self.install(place, &p, src, ty);
+        (p, released)
     }
 
     /// Writes `rv` to `p` (of type `ty`), after the obligations of the conditions of the fields it lies in (D240,
@@ -194,11 +198,11 @@ impl Builder<'_, '_> {
     }
 
     /// Moves the value at `src` (of type `ty`) to the place `p` (of the place expression `place`), after
-    /// [`Self::release`] and the obligations of the conditions of the fields `p` lies in (D240), and ends the
-    /// assignment ([`StatementKind::OverwriteEnd`]). If the value may contain a part of the path to `p`, the place is
-    /// named by what the write leaves alone ([`Self::anchored`]), and the obligations, which name the fields as the
-    /// program does, come before the release.
-    fn install(&mut self, place: ExprId, p: &Place, src: Place, ty: TyId) {
+    /// [`Self::release`] and the obligations of the conditions of the fields `p` lies in (D240). If the value
+    /// may contain a part of the path to `p`, the place is named by what the write leaves alone ([`Self::anchored`]),
+    /// and the obligations, which name the fields as the program does, come before the release. Returns the place whose
+    /// old value was released, if it was.
+    fn install(&mut self, place: ExprId, p: &Place, src: Place, ty: TyId) -> Option<Place> {
         let target = self.anchored(p, &[ty]);
         let value = Operand::Move(src.clone());
         let released;
@@ -210,9 +214,7 @@ impl Builder<'_, '_> {
             released = self.release(place, &target, &src, ty);
             self.assign(target.clone(), Rvalue::Use(value));
         }
-        if released {
-            self.push(StatementKind::OverwriteEnd(vec![target]));
-        }
+        released.then_some(target)
     }
 
     /// Prepares moving the value at `src` (of type `ty`) to the place `p` (of the place expression `place`): the old
@@ -234,15 +236,14 @@ impl Builder<'_, '_> {
     /// The writes of a joint assignment (D240): each place with the temporary holding its value (the values have been
     /// computed). The places compute nothing but read their indexes (the type checker made sure), all before the first
     /// write; the obligations of the conditions of the fields they lie in, over the new values, come there too, those
-    /// of the variables written after the last. The places are written in their order, each released
-    /// ([`Self::release`]) right before its write; the old values are destroyed together after the last write, in the
-    /// order of the places ([`StatementKind::OverwriteEnd`]), so no destructor runs while the places are half written
-    /// (book: `expr/operators.md`, "Joint assignment").
-    ///
-    /// The indexes of a place are checked right before its old value is released and it is written: an earlier write
-    /// may have replaced the sequence the index leads into (`a, a[7] = new [1], 9`), under any name, so a check before
-    /// all writes says nothing about this one. (A panic between the writes shows nobody the half-written places: it
-    /// runs no destructor and ends the program.)
+    /// of the variables written after the last. The places are written in their order. Right before its write, the
+    /// indexes of a place are checked and its old value is released ([`Self::release`]): an earlier write may have
+    /// replaced the sequence the index leads into (`a, a[7] = new [1], 9`), under any name, so a check before all
+    /// writes says nothing about this one. (A panic between the writes shows nobody the half-written places: it runs
+    /// no destructor and ends the program.) The old values are destroyed together after the last write and the last
+    /// obligation, in the order of the places ([`StatementKind::OverwriteEnd`]), so no destructor runs while the
+    /// places are half written, and every condition holds when one runs (book: `expr/operators.md`, "Joint
+    /// assignment").
     ///
     /// A place is named by what its own write leaves alone ([`Self::anchored`]). The fields of a struct value with
     /// conditions are all named before the first write if one of the writes may change the path to them: the
@@ -290,13 +291,12 @@ impl Builder<'_, '_> {
             }
             self.assign(w.place, Rvalue::Use(w.value));
         }
+        let joint: Vec<Place> = all.into_iter().map(|w| w.place).collect();
+        let facts: Vec<_> = joint.iter().flat_map(|p| self.written_jointly(p, &joint)).collect();
         if !released.is_empty() {
             self.push(StatementKind::OverwriteEnd(released));
         }
-        let joint: Vec<Place> = all.into_iter().map(|w| w.place).collect();
-        for p in &joint {
-            self.written_jointly(p, &joint);
-        }
+        self.facts(&facts);
         self.origin.joint_assignment = false;
     }
 

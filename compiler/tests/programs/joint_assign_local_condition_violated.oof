@@ -1,0 +1,11 @@
+//@ compile-fail: the condition `c.at < c.count` of `c` never holds after this assignment
+// The condition of a local variable is checked after the last write, also if an old value is destroyed after it.
+struct Cursor(usize at, usize count)
+u8 main() {
+    mut Cursor c: c.at < c.count = Cursor(0, 1)
+    mut [i64] xs = [1i64]
+    c.at, xs = 1, [2i64, 3]
+    discard xs.len
+    discard c.at
+    0
+}
