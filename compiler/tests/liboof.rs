@@ -509,6 +509,45 @@ fn read_line_reads_one_line_at_a_time() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
 }
 
+/// `m.owner()` and `m.group()` give the names that `id` prints for the user who runs the test and who creates the file,
+/// for a file, a directory, a symbolic link to the file and the link itself.
+#[test]
+fn files_tell_their_owner_and_group() {
+    let source = r#"
+        use std.fs::{ File, Metadata, Path }
+        use std.io
+        u0 show(Metadata m) { io::println(f"{m.uid} {m.gid} {m.owner() else ""} {m.group() else ""}") }
+        u8 main() {
+            Path dir = "owned"
+            dir.create_dir()!!
+            Path file = "owned/file.txt"
+            Path link = "owned/link"
+            File::create(file)!!->close()
+            link.symlink_to("file.txt")!!
+            show(file.metadata()!!)
+            show(dir.metadata()!!)
+            show(link.metadata()!!)
+            show(link.symlink_metadata()!!)
+            0
+        }
+    "#;
+    let exe = build_program("file_owner", source);
+    let dir = exe.with_extension("dir");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = common::command(&exe).current_dir(&dir).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    // the group of a new file is that of its directory on some systems, so it is read from the directory
+    let gid = std::os::unix::fs::MetadataExt::gid(&std::fs::metadata(&dir).unwrap()).to_string();
+    let id = |option: &str| {
+        let out = std::process::Command::new("id").arg(option).output().expect("runs `id`");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(id("-g"), gid, "the test directory belongs to the group of the user");
+    let expected = format!("{} {gid} {} {}
+", id("-u"), id("-un"), id("-gn"));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected.repeat(4));
+}
+
 /// `io::eprint` and `io::eprintln` format like `print` and `println` and write to standard error, after what was
 /// printed before.
 #[test]

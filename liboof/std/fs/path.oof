@@ -52,8 +52,8 @@ impl Path {
         m.kind == FileKind::Symlink
     }
 
-    /// The size, kind, permissions and modification time of the file, following symbolic links. Errors: `NotFound`,
-    /// `Denied`, `NotDir`, `Invalid`, `Other`.
+    /// The size, kind, permissions, modification time, owner and group of the file, following symbolic links. Errors:
+    /// `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
     pub Metadata .metadata() !FsErr { metadata(*this)! }
 
     /// The metadata of the path itself: for a symbolic link, the link (`kind` is `Symlink`), not its target. Errors:
@@ -153,8 +153,8 @@ impl DirEntry {
         sal_fs::symlink_metadata(&this.path)!.kind
     }
 
-    /// The size, kind, permissions and modification time of the file the entry names, following symbolic links,
-    /// looked up by its path. Errors: those of `Path::metadata`.
+    /// The size, kind, permissions, modification time, owner and group of the file the entry names, following symbolic
+    /// links, looked up by its path. Errors: those of `Path::metadata`.
     pub Metadata .metadata() !FsErr { sal_fs::metadata(&this.path)! }
 
     /// The metadata of the entry itself, not following a symbolic link, looked up by its path. Errors: those of

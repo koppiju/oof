@@ -35,6 +35,11 @@ const TRUNCATE: u32 = 8;
 const APPEND: u32 = 16;
 const NEW: u32 = 32;
 
+/// The numbers of the user and the group that own every file, and their name. No other number has a name.
+pub(crate) const USER_ID: u32 = 1000;
+pub(crate) const GROUP_ID: u32 = 1000;
+pub(crate) const ACCOUNT_NAME: &str = "oof";
+
 /// The current directory of every run.
 const WORK_DIR: &str = "/work";
 
@@ -58,7 +63,8 @@ struct OpenFile {
     append: bool,
 }
 
-/// What `stat` reports: size, kind, permission bits and modification time (ns since 1970).
+/// What `stat` reports: size, kind, permission bits and modification time (ns since 1970). The owner and the group are
+/// the same for every entry ([`USER_ID`], [`GROUP_ID`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Metadata {
     pub(crate) size: u64,

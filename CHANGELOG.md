@@ -34,6 +34,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A write outside of an array in safe code is fixed: the initializer of a global variable could take a mutable link to a
   variable with a condition (`mut usize i: i < 4 = 0; bump(&mut i)`) and break the condition through it. That is an error,
   as in functions.
+- The metadata of a file tell its owner and group: `m := path.metadata()!!` has the numbers `m.uid` and `m.gid`, and
+  `m.owner()` and `m.group()` give the names, or `none` if the system knows none.
 - A read outside of an array in safe code is fixed, also in strict mode: the condition of a variable or field was
   believed although something that it reads had changed. It read an object behind an owner, which an older link can
   write (`mut W w: w.q.at <= w.kind`, `struct S(*mut Item o: value(&o) < 4)`), or a `@tls` global, which has another

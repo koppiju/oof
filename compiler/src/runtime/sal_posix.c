@@ -23,8 +23,10 @@
 #include <spawn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <limits.h>
 #include <poll.h>
+#include <pwd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -212,13 +214,15 @@ static uint8_t oofsal_kind(mode_t mode) {
     return OOFSAL_KIND_OTHER;
 }
 
-/* Stores the metadata of `st`: size in bytes, kind, permission bits and the modification time in seconds and
- * nanoseconds since 1970. */
+/* Stores the metadata of `st`: size in bytes, kind, permission bits, the modification time in seconds and
+ * nanoseconds since 1970, and the numbers of the owner and the group. */
 static void oofsal_metadata(const struct stat *st, uint64_t *size, uint8_t *kind, uint32_t *permissions,
-                            int64_t *mtime_s, uint32_t *mtime_ns) {
+                            int64_t *mtime_s, uint32_t *mtime_ns, uint32_t *uid, uint32_t *gid) {
     *size = (uint64_t)st->st_size;
     *kind = oofsal_kind(st->st_mode);
     *permissions = (uint32_t)(st->st_mode & 07777);
+    *uid = (uint32_t)st->st_uid;
+    *gid = (uint32_t)st->st_gid;
 #if defined(__APPLE__)
     *mtime_s = (int64_t)st->st_mtimespec.tv_sec;
     *mtime_ns = (uint32_t)st->st_mtimespec.tv_nsec;
@@ -230,25 +234,57 @@ static void oofsal_metadata(const struct stat *st, uint64_t *size, uint8_t *kind
 
 /* Metadata of `path` (following symbolic links unless `nofollow`), see `oofsal_metadata`. */
 int64_t oofsal_stat(const char *path, size_t len, uint8_t nofollow, uint64_t *size, uint8_t *kind,
-                    uint32_t *permissions, int64_t *mtime_s, uint32_t *mtime_ns) {
+                    uint32_t *permissions, int64_t *mtime_s, uint32_t *mtime_ns, uint32_t *uid, uint32_t *gid) {
     OOFSAL_PATH(buf, path, len);
     struct stat st;
     if ((nofollow ? lstat(buf, &st) : stat(buf, &st)) < 0) {
         return oofsal_fail();
     }
-    oofsal_metadata(&st, size, kind, permissions, mtime_s, mtime_ns);
+    oofsal_metadata(&st, size, kind, permissions, mtime_s, mtime_ns, uid, gid);
     return 0;
 }
 
 /* Metadata of the open file `fd`, see `oofsal_metadata`. */
 int64_t oofsal_fstat(int32_t fd, uint64_t *size, uint8_t *kind, uint32_t *permissions, int64_t *mtime_s,
-                     uint32_t *mtime_ns) {
+                     uint32_t *mtime_ns, uint32_t *uid, uint32_t *gid) {
     struct stat st;
     if (fstat(fd, &st) < 0) {
         return oofsal_fail();
     }
-    oofsal_metadata(&st, size, kind, permissions, mtime_s, mtime_ns);
+    oofsal_metadata(&st, size, kind, permissions, mtime_s, mtime_ns, uid, gid);
     return 0;
+}
+
+/* Moves `name`, which lies in the buffer `out` (`cap` bytes) or in memory of the C library, to the start of `out`;
+ * returns its length. `error` is the result of the lookup, `ERANGE` for a buffer that is too small. */
+static int64_t oofsal_account_name(int error, const char *name, uint8_t *out, size_t cap) {
+    if (error) {
+        return -(int64_t)(error == ERANGE ? OOFSAL_EINVALID : oofrt_error_code(error));
+    }
+    if (!name) {
+        return -(int64_t)OOFSAL_ENOT_FOUND;
+    }
+    size_t n = strlen(name);
+    if (n > cap) {
+        return -(int64_t)OOFSAL_EINVALID;
+    }
+    memmove(out, name, n);
+    return (int64_t)n;
+}
+
+/* Copies the name of the user `uid` into `out` (`cap` bytes, which the lookup uses for the whole entry); returns its
+ * length. */
+int64_t oofsal_user_name(uint32_t uid, uint8_t *out, size_t cap) {
+    struct passwd entry, *found = NULL;
+    int error = getpwuid_r((uid_t)uid, &entry, (char *)out, cap, &found);
+    return oofsal_account_name(error, found ? found->pw_name : NULL, out, cap);
+}
+
+/* Copies the name of the group `gid` into `out`, like `oofsal_user_name`. */
+int64_t oofsal_group_name(uint32_t gid, uint8_t *out, size_t cap) {
+    struct group entry, *found = NULL;
+    int error = getgrgid_r((gid_t)gid, &entry, (char *)out, cap, &found);
+    return oofsal_account_name(error, found ? found->gr_name : NULL, out, cap);
 }
 
 /* Sets the permission bits of `path` (following symbolic links) to `mode` (`07777` at most). */

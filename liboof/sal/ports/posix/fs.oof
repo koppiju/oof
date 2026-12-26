@@ -206,11 +206,27 @@ FileKind kind_of(u8 code) {
 }
 
 /// The metadata of a file: its size in bytes, its kind, its permissions (`permissions.mode()` gives the POSIX bits,
-/// e.g. `0o644`) and the time of its last modification (`modified_s` seconds and `modified_ns` nanoseconds since
-/// 1970-01-01 00:00 UTC). A copy: it does not change when the file does.
+/// e.g. `0o644`), the time of its last modification (`modified_s` seconds and `modified_ns` nanoseconds since
+/// 1970-01-01 00:00 UTC), and the numbers of its owner (`uid`) and group (`gid`) on a POSIX system. A copy: it does not
+/// change when the file does.
 @copy
 @impl(Fmt)
-pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)
+pub struct Metadata(
+    /// The size in bytes.
+    pub u64 size,
+    /// What the path names: a file, a directory, a symbolic link or something else.
+    pub FileKind kind,
+    /// Who may read, write and execute the file.
+    pub Permissions permissions,
+    /// The time of the last modification: the seconds since 1970-01-01 00:00 UTC.
+    pub i64 modified_s,
+    /// The nanoseconds after `modified_s`.
+    pub u32 modified_ns,
+    /// The number of the user who owns the file, on a POSIX system.
+    pub u32 uid,
+    /// The number of the group of the file, on a POSIX system.
+    pub u32 gid,
+)
 
 /// An open file, or one end of a pipe. Affine: a file is closed when it goes out of scope, ignoring a failure to close;
 /// `f->try_close()` closes it earlier and returns that failure (`f->close()` of `std.fs` panics on it), which matters
@@ -310,18 +326,20 @@ impl File {
         discard checked(unsafe sys::oofsal_sync(this.fd, 0))!
     }
 
-    /// The size, kind, permissions and modification time of the open file. Errors: `Other`.
+    /// The size, kind, permissions, modification time, owner and group of the open file. Errors: `Other`.
     pub Metadata .metadata() !FsErr {
         mut u64 size = 0
         mut u8 kind = 0
         mut u32 permissions = 0
         mut i64 secs = 0
         mut u32 nanos = 0
+        mut u32 uid = 0
+        mut u32 gid = 0
         discard checked(unsafe sys::oofsal_fstat(
             this.fd, &mut size as #mut u64, &mut kind as #mut u8, &mut permissions as #mut u32, &mut secs as #mut i64,
-            &mut nanos as #mut u32,
+            &mut nanos as #mut u32, &mut uid as #mut u32, &mut gid as #mut u32,
         ))!
-        Metadata(size, kind_of(kind), Permissions::from_mode(permissions), secs, nanos)
+        Metadata(size, kind_of(kind), Permissions::from_mode(permissions), secs, nanos, uid, gid)
     }
 
     /// Sets the permissions of the open file to `p`. Errors: `Denied` (not the owner), `Other`.
@@ -379,6 +397,19 @@ pub Metadata metadata([]char path) !FsErr { stat(path, 0)! }
 /// The metadata of `path` itself: for a symbolic link, the link (`kind` is `Symlink`), not its target.
 pub Metadata symlink_metadata([]char path) !FsErr { stat(path, 1)! }
 
+/// Writes the name of the user `uid` of a POSIX system into the start of `buf`; returns its length. `buf` also holds
+/// what the system reads besides the name, so 1024 bytes are a good start. The names can come from a server on the
+/// network. Errors: `NotFound` (no user has this number), `Invalid` (`buf` is too small), `Other`.
+pub usize user_name(u32 uid, []mut char buf) !FsErr {
+    checked(unsafe sys::oofsal_user_name(uid, (buf as #mut char) as #mut u8, buf.len))! as usize
+}
+
+/// Writes the name of the group `gid` of a POSIX system into the start of `buf`, like `user_name`. The system reads the
+/// members of the group too, so a large group needs a large `buf`.
+pub usize group_name(u32 gid, []mut char buf) !FsErr {
+    checked(unsafe sys::oofsal_group_name(gid, (buf as #mut char) as #mut u8, buf.len))! as usize
+}
+
 /// The metadata of `path`; of the link itself if `nofollow` is 1.
 Metadata stat([]char path, u8 nofollow) !FsErr {
     mut u64 size = 0
@@ -386,11 +417,14 @@ Metadata stat([]char path, u8 nofollow) !FsErr {
     mut u32 permissions = 0
     mut i64 secs = 0
     mut u32 nanos = 0
+    mut u32 uid = 0
+    mut u32 gid = 0
     discard checked(unsafe sys::oofsal_stat(
         path as #char, path.len, nofollow, &mut size as #mut u64, &mut kind as #mut u8,
-        &mut permissions as #mut u32, &mut secs as #mut i64, &mut nanos as #mut u32,
+        &mut permissions as #mut u32, &mut secs as #mut i64, &mut nanos as #mut u32, &mut uid as #mut u32,
+        &mut gid as #mut u32,
     ))!
-    Metadata(size, kind_of(kind), Permissions::from_mode(permissions), secs, nanos)
+    Metadata(size, kind_of(kind), Permissions::from_mode(permissions), secs, nanos, uid, gid)
 }
 
 /// Sets the permissions of `path`, following symbolic links, to `p`. Errors: `NotFound`, `Denied` (not the owner),

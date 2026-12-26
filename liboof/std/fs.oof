@@ -14,10 +14,10 @@ use std.mem::{ HeapErr }
 
 /// From `sal.fs`: `File`, an open file (`read`, `write`, `read_at`, `write_at`, `seek`, `position`, `set_len`,
 /// `sync`, `sync_data`, `metadata`, `set_permissions`, `try_clone`, `try_close` and `drop`; `close`, `clone`,
-/// `read_text`, ... are added here); `FsErr`, why a file system operation failed; `Metadata`, the `size`, `kind`, `permissions`, `modified_s`
-/// and `modified_ns` of a file; `Kind`, what a path names (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position
-/// for `File::seek`; `Permissions`, who may read, write and execute a file (`Permissions::from_mode(0o644)`,
-/// `p.readonly()`), with `Who`, the classes of users.
+/// `read_text`, ... are added here); `FsErr`, why a file system operation failed; `Metadata`, the `size`, `kind`,
+/// `permissions`, `modified_s`, `modified_ns`, `uid` and `gid` of a file (`owner` and `group` are added here); `Kind`,
+/// what a path names (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position for `File::seek`; `Permissions`, who may
+/// read, write and execute a file (`Permissions::from_mode(0o644)`, `p.readonly()`), with `Who`, the classes of users.
 pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek, Permissions, Who }
 
 /// The path type of `std.fs.path`, its separator and the entries of a directory listing. The import binds the module name `path` in this module, so the
@@ -205,4 +205,33 @@ impl OpenOptions {
     /// `TooMany`, `NoSpace`, `Invalid` (`truncate` without writing on some systems, a path too long or containing a
     /// zero byte), `Other`.
     pub File .open(Path p) !FsErr { fs::open(p, this.flags)! }
+}
+
+/// The names of the owner and the group of a file. Its `Metadata` holds only their numbers, `uid` and `gid`: those of
+/// POSIX systems.
+impl Metadata {
+    /// The name of the user who owns the file, `none` if the system knows no name for the number `uid`: the user was
+    /// deleted, or the file comes from another computer or a container. Also `none` if the system fails to look up the
+    /// name. Asks the system anew at each call, which can take a while if the names come from the network.
+    pub ?[char] .owner() { account_name(this.uid, fs::user_name) }
+
+    /// The name of the group of the file, `none` if the system knows no name for the number `gid` or fails to look it
+    /// up, like `owner`.
+    pub ?[char] .group() { account_name(this.gid, fs::group_name) }
+}
+
+/// The name that `lookup` (`user_name` or `group_name` of `sal.fs`) gives for the number `id`, if there is one. The
+/// buffer grows until everything that the system reads fits, up to 16 MiB.
+?[char] account_name(u32 id, fn usize (u32, []mut char) !FsErr lookup) {
+    mut usize size = 1024
+    for _ in 0..15 {
+        mut buf := for _ in 0..size => '\0'
+        n := lookup(id, buf[..]) catch e {
+            if e != FsErr::Invalid { return none }
+            size = size *% 2
+            continue
+        }
+        return if n <= buf.len { some(buf[..n].to_array()) } else { none }
+    }
+    none
 }

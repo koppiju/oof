@@ -451,12 +451,28 @@ What a path names. `std.fs` re-exports it as `fs::Kind`.
 
 ```oof,item
 @copy @impl(Fmt)
-pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)
+pub struct Metadata(
+    /// The size in bytes.
+    pub u64 size,
+    /// What the path names: a file, a directory, a symbolic link or something else.
+    pub FileKind kind,
+    /// Who may read, write and execute the file.
+    pub Permissions permissions,
+    /// The time of the last modification: the seconds since 1970-01-01 00:00 UTC.
+    pub i64 modified_s,
+    /// The nanoseconds after `modified_s`.
+    pub u32 modified_ns,
+    /// The number of the user who owns the file, on a POSIX system.
+    pub u32 uid,
+    /// The number of the group of the file, on a POSIX system.
+    pub u32 gid,
+)
 ```
 
 The metadata of a file: its size in bytes, its kind, its permissions (`permissions.mode()` gives the POSIX bits,
-e.g. `0o644`) and the time of its last modification (`modified_s` seconds and `modified_ns` nanoseconds since
-1970-01-01 00:00 UTC). A copy: it does not change when the file does.
+e.g. `0o644`), the time of its last modification (`modified_s` seconds and `modified_ns` nanoseconds since
+1970-01-01 00:00 UTC), and the numbers of its owner (`uid`) and group (`gid`) on a POSIX system. A copy: it does not
+change when the file does.
 
 ### `File` {#fs-File}
 
@@ -582,7 +598,7 @@ the two (Linux; macOS does not).
 pub Metadata .metadata() !FsErr
 ```
 
-The size, kind, permissions and modification time of the open file. Errors: `Other`.
+The size, kind, permissions, modification time, owner and group of the open file. Errors: `Other`.
 
 ### `File::set_permissions` {#fs-File-set_permissions}
 
@@ -662,6 +678,25 @@ pub Metadata symlink_metadata([]char path) !FsErr
 ```
 
 The metadata of `path` itself: for a symbolic link, the link (`kind` is `Symlink`), not its target.
+
+### `user_name` {#fs-user_name}
+
+```oof,item
+pub usize user_name(u32 uid, []mut char buf) !FsErr
+```
+
+Writes the name of the user `uid` of a POSIX system into the start of `buf`; returns its length. `buf` also holds what
+the system reads besides the name, so 1024 bytes are a good start. The names can come from a server on the network.
+Errors: `NotFound` (no user has this number), `Invalid` (`buf` is too small), `Other`.
+
+### `group_name` {#fs-group_name}
+
+```oof,item
+pub usize group_name(u32 gid, []mut char buf) !FsErr
+```
+
+Writes the name of the group `gid` of a POSIX system into the start of `buf`, like `user_name`. The system reads the
+members of the group too, so a large group needs a large `buf`.
 
 ### `set_permissions` {#fs-set_permissions}
 

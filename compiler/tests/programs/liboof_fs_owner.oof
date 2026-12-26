@@ -1,0 +1,37 @@
+//@ run
+// The owner and the group of a file (`Metadata`): the numbers are the same through the path, the open file, the entry
+// of its directory and for the directory itself, the owner and the group have names, and numbers that no account has
+// give `none`. A lookup reports a buffer that is too small. `tests/liboof.rs` compares them with the output of `id`.
+use sal.fs as sal_fs
+use std.fs
+use std.fs::{ File, Path }
+use std.io
+
+/// Whether `a` and `b` name the same owner and the same group.
+u1 same(&fs::Metadata a, &fs::Metadata b) { a.uid == b.uid && a.gid == b.gid }
+
+u8 main() {
+    Path dir = "owned"
+    dir.create_dir()!!
+    name := dir.join("file.txt")
+    Path path = &name
+    file := File::create(path)!!
+    m := path.metadata()!!
+    io::println(f"file {same(&m, &file.metadata()!!)}, directory {same(&m, &dir.metadata()!!)}")
+    for entry in dir.read_dir()!! { io::println(f"entry {same(&m, &entry.metadata()!!)}") }
+
+    io::println(f"names {m.owner() != none} {m.group() != none}")
+
+    // the largest number means "no user" on POSIX systems, the one before is not in use either
+    mut unknown := m
+    unknown.uid = 4_294_967_294
+    unknown.gid = 4_294_967_293
+    io::println(f"unknown {unknown.owner()} {unknown.group()}")
+
+    mut [char; 1] tiny = [' ']
+    discard sal_fs::user_name(m.uid, &mut tiny) catch e {
+        io::println(f"one byte for the name: {e}")
+        0
+    }
+    0
+}

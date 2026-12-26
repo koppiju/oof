@@ -32,8 +32,17 @@ extern "C" {
     @nopanic @noalloc @noescape pub i64 oofsal_close(i32 fd)
     @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_wait_readable(i32 a, i32 b)
     @readonly @nopanic @noalloc @noescape
-    pub i64 oofsal_stat(#char path, usize len, u8 nofollow, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s, #mut u32 mtime_ns)
-    @nopanic @noalloc @noescape pub i64 oofsal_fstat(i32 fd, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s, #mut u32 mtime_ns)
+    pub i64 oofsal_stat(
+        #char path, usize len, u8 nofollow, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s,
+        #mut u32 mtime_ns, #mut u32 uid, #mut u32 gid,
+    )
+    @nopanic @noalloc @noescape
+    pub i64 oofsal_fstat(
+        i32 fd, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s, #mut u32 mtime_ns, #mut u32 uid,
+        #mut u32 gid,
+    )
+    @nopanic @noescape pub i64 oofsal_user_name(u32 uid, #mut u8 out, usize cap)
+    @nopanic @noescape pub i64 oofsal_group_name(u32 gid, #mut u8 out, usize cap)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_set_permissions(#char path, usize len, u32 mode)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_real_path(#char path, usize len, #mut u8 out, usize cap)
     @readonly @nopanic @noalloc @noescape

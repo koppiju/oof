@@ -5,7 +5,7 @@
 //! The clock is virtual: it advances by [`NS_PER_STEP`] with every step the program executes and by the time it
 //! sleeps (a sleep returns at once). The wall clock starts at [`EPOCH_NS`].
 
-use super::files::{Code, FsResult, Metadata};
+use super::files::{ACCOUNT_NAME, Code, FsResult, GROUP_ID, Metadata, USER_ID};
 use crate::interpreter::eval::{Machine, OrFault};
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::Addr;
@@ -95,6 +95,8 @@ impl<'a> Machine<'a> {
                 let meta = self.files.fstat(fd);
                 self.store_metadata(meta, &|i| arg(i - 2))
             }
+            "oofsal_user_name" => self.account_name(arg, USER_ID),
+            "oofsal_group_name" => self.account_name(arg, GROUP_ID),
             "oofsal_set_permissions" => self.with_path(arg(0), arg(1), |m, p| m.files.set_permissions(Some(p), 0, arg(2) as u32)),
             "oofsal_set_fd_permissions" => Ok(helper(self.files.set_permissions(None, fd, arg(1) as u32))),
             "oofsal_create_dir" => self.with_path(arg(0), arg(1), |m, p| m.files.create_dir(p, m.now())),
@@ -181,8 +183,8 @@ impl<'a> Machine<'a> {
         Ok(helper(self.files.write(fd, &data, at, now)))
     }
 
-    /// `oofsal_stat` / `oofsal_fstat`: stores the metadata at the addresses `arg(3..8)` (size, kind, permissions,
-    /// modification time in seconds and nanoseconds).
+    /// `oofsal_stat` / `oofsal_fstat`: stores the metadata at the addresses `arg(3..10)` (size, kind, permissions,
+    /// modification time in seconds and nanoseconds, owner, group).
     fn store_metadata(&mut self, meta: FsResult<Metadata>, arg: &dyn Fn(usize) -> u64) -> Run<Val> {
         let meta = match meta {
             Ok(m) => m,
@@ -193,7 +195,18 @@ impl<'a> Machine<'a> {
         self.mem.write_uint(Addr(arg(5)), 4, u64::from(meta.mode)).or_fault(self)?;
         self.mem.write_uint(Addr(arg(6)), 8, meta.mtime.div_euclid(1_000_000_000) as u64).or_fault(self)?;
         self.mem.write_uint(Addr(arg(7)), 4, meta.mtime.rem_euclid(1_000_000_000) as u64).or_fault(self)?;
+        self.mem.write_uint(Addr(arg(8)), 4, u64::from(USER_ID)).or_fault(self)?;
+        self.mem.write_uint(Addr(arg(9)), 4, u64::from(GROUP_ID)).or_fault(self)?;
         Ok(Val::Scalar(0))
+    }
+
+    /// `oofsal_user_name(id, out, cap)` / `oofsal_group_name`: the name of the only account, whose number is
+    /// `known`.
+    fn account_name(&mut self, arg: &dyn Fn(usize) -> u64, known: u32) -> Run<Val> {
+        if arg(0) as u32 != known {
+            return Ok(helper(Err(Code::NotFound)));
+        }
+        self.copy_out(ACCOUNT_NAME.as_bytes(), Addr(arg(1)), arg(2))
     }
 
     fn rename(&mut self, arg: &dyn Fn(usize) -> u64) -> Run<Val> {

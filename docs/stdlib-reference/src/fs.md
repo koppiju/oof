@@ -266,7 +266,7 @@ Runs where a file goes out of scope: closes it and ignores an error. To close a 
 pub Metadata .metadata() !FsErr
 ```
 
-The size, kind, permissions and time of the last change of the open file.
+The size, kind, permissions, time of the last change, owner and group of the open file.
 
 ### `set_len` {#file-set_len}
 
@@ -552,8 +552,8 @@ pub Metadata .metadata() !FsErr
 pub Metadata .symlink_metadata() !FsErr
 ```
 
-The size, kind, permissions and time of the last change. For a symbolic link, `metadata` describes the target and
-`symlink_metadata` the link itself.
+The size, kind, permissions, time of the last change, owner and group. For a symbolic link, `metadata` describes the
+target and `symlink_metadata` the link itself.
 
 ### `canonicalize` {#path-canonicalize}
 
@@ -702,8 +702,8 @@ pub Metadata .metadata() !FsErr
 pub Metadata .symlink_metadata() !FsErr
 ```
 
-The size, kind, permissions and time of the last change. For a symbolic link, `metadata` describes the target and
-`symlink_metadata` the link itself.
+The size, kind, permissions, time of the last change, owner and group. For a symbolic link, `metadata` describes the
+target and `symlink_metadata` the link itself.
 
 ## Symbolic and hard links
 
@@ -742,11 +742,63 @@ directories (`Denied`) and for files on another file system (`Other`).
 
 ```oof,item
 @copy @impl(Fmt)
-pub struct Metadata(pub u64 size, pub FileKind kind, pub Permissions permissions, pub i64 modified_s, pub u32 modified_ns)
+pub struct Metadata(
+    /// The size in bytes.
+    pub u64 size,
+    /// What the path names: a file, a directory, a symbolic link or something else.
+    pub FileKind kind,
+    /// Who may read, write and execute the file.
+    pub Permissions permissions,
+    /// The time of the last modification: the seconds since 1970-01-01 00:00 UTC.
+    pub i64 modified_s,
+    /// The nanoseconds after `modified_s`.
+    pub u32 modified_ns,
+    /// The number of the user who owns the file, on a POSIX system.
+    pub u32 uid,
+    /// The number of the group of the file, on a POSIX system.
+    pub u32 gid,
+)
 ```
 
-What the system knows about a file: its size in bytes, its kind, its permissions, and the time of the last change in
-seconds and nanoseconds since 1 January 1970, 00:00 UTC.
+What the system knows about a file: its size in bytes, its kind, its permissions, the time of the last change in
+seconds and nanoseconds since 1 January 1970, 00:00 UTC, and its owner and group. `uid` and `gid` are the numbers that
+POSIX systems such as Linux and macOS use for users and groups.
+
+### `owner`, `group` {#metadata-owner}
+
+```oof,item
+pub ?[char] .owner()
+pub ?[char] .group()
+```
+
+The name of the user who owns the file, and the name of its group:
+
+```oof
+use std.io
+use std.fs::{ File, Path }
+
+u8 main() {
+    Path p = "notes.txt"
+    File::create(p)!!->close()
+
+    m := p.metadata()!!
+    owner := m.owner() else f"user {m.uid}".to_str()
+    group := m.group() else f"group {m.gid}".to_str()
+    io::println(owner.len > 0 && group.len > 0)
+
+    p.remove_file()!!
+    0
+}
+```
+
+```text
+true
+```
+
+The result is `none` if the system knows no name for the number. This happens if the user was deleted, or if the file
+comes from another computer or a container. It is also `none` if the system fails to look up the name. Every call asks
+the system again, which can take a while if the names come from a server on the network. For many files, keep the names
+in a [`Map`](collections.md) from `uid` to the name.
 
 ### `Kind` {#Kind}
 
