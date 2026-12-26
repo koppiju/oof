@@ -1,0 +1,23 @@
+//@ panic: runtime check L0002 in f failed: the object is destroyed or relocated while links to it still exist
+// A callee stores the list through a link that `f` finds behind its parameter: the list leaves the locals of `f`.
+// `w` links to the node that `g.next = none` destroys.
+use std.io
+struct N(i64 v, ?*mut N next)
+struct Shelf(?*mut N top)
+struct Ref(&mut Shelf to)
+u0 put(&mut Shelf s, *mut N t) { s.top = some(t) }
+u0 f(&mut Ref r) {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    g := &mut *t.next?!
+    put(&mut *r.to, t)
+    w := &*r.to.top?!.next?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    mut sh := Shelf(none)
+    mut rf := Ref(&mut sh)
+    f(&mut rf)
+    0
+}

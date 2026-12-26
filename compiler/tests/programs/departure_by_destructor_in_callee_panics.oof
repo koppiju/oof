@@ -1,0 +1,20 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// The destructor that a callee runs moves the list into a global.
+// `w` links to the node that `g.next = none` destroys.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+struct X(?*mut N part)
+impl X { @implicit pub u0 drop(Self self) { GA = self.part } }
+u0 end(*mut X x) { io::println("end") }
+u8 main() {
+    x := new X(some(new N(1, some(new N(2, some(new N(3, none)))))))
+    g := &mut *x.part?!.next?!
+    end(x)
+    w := &*GA?!.next?!.next?!
+    g.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+    0
+}

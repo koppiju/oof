@@ -156,6 +156,29 @@ fn region_summaries_list_owners_moved_through_found_links() {
     });
 }
 
+/// Storage leaves a slot unless every place it may arrive in is known: in the body, in callees, and in destructors.
+#[test]
+fn region_summaries_say_which_storage_departs() {
+    let src = "struct N(i32 v, ?*mut N next)\nstruct Shelf(?*mut N top)\nstruct Ref(&mut Shelf to)\n\
+               @tls\nmut Shelf G = Shelf(none)\n\
+               struct Bag(?*mut N it)\nimpl Bag { @implicit pub u0 drop(Self self) { G.top = self.it } }\n\
+               u0 put(&mut Shelf s, *mut N t) { s.top = some(t) }\n\
+               u0 away(*mut N t) { put(&mut G, t) }\n\
+               u0 rest(&mut N n) { G.top = replace(&mut n.next, none) }\n\
+               u0 end(*mut Bag b) { }\n\
+               u0 found(&mut Ref r) { G.top = replace(&mut r.to.top, none) }\n\
+               *mut N same(*mut N t) { t }\n\
+               u8 main() { 0 }";
+    summaries_of(src, |s| {
+        assert_eq!(s("put").departs, [false; 3], "the object arrives where the caller's link points");
+        assert!(s("away").departs[0], "which is a global here");
+        assert!(s("rest").departs[0], "a part of what the link points into");
+        assert!(s("end").departs[0], "the destructor moves the object on");
+        assert_eq!(s("found").stray_opens, [0].into(), "storage only the callers know");
+        assert_eq!(s("same").departs, [false; 2], "the result is a place of the caller");
+    });
+}
+
 /// The storage behind a parameter whose type has no place for a link (`[]char`) is no destination of the links a
 /// callee stores in what it reaches: the nodes keep slices of `src`, and the links to them stay in `reg`. The
 /// second look of the region analysis proves the checks of such a body.

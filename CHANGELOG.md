@@ -168,6 +168,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   store a link into what `x` owns, or move a linked object into it; the link then read freed memory. The check stays
   now unless every destructor of `x` leaves its value without such links. The same holds for an optional that is `none`
   before a destruction whose destructors may fill it.
+- Fixed uses after free where a function hands a structure on while its caller links into it: a function puts a list it is
+  given into a global through a link (`shelf.put(list)`), returns a link into a list it has just put away, takes a list
+  from a place that only its caller knows, or destroys a value whose destructor puts the list away. The compiler took
+  the list for one that still belongs to the caller's variables and could remove the lifetime check of a node that is
+  reached through the global as well. Now storage counts as gone unless every place it may be put in is known.
 - Fixed a use after free with two destructors in one destruction: the destructor of a value stores a link to a part of
   the value in an object it owns, and the destructor of that object then moves a linked object through this link into
   the value that is being destroyed. The compiler looked at the links from before the destruction and removed its

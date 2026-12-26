@@ -175,8 +175,8 @@ pub(crate) struct RegionSummary {
     /// of the slot.
     pub strays: BTreeSet<(usize, usize)>,
     /// the function may move into storage found behind these parameters an owning value from a region it opens
-    /// (storage of its own that a link it stored somewhere points into): the caller opens the regions it finds
-    /// there
+    /// (storage of its own that a link it stored somewhere points into), or move one from there into storage that is
+    /// no region of the caller either: the caller opens the regions it finds there
     pub stray_opens: BTreeSet<usize>,
     /// the function may move an owning value from storage found behind one of these parameters into storage found
     /// behind one of them (the same or another one): two places that may lie in two regions of the caller, which
@@ -1079,6 +1079,10 @@ impl FnRegions {
             for found in from.iter().filter(|_| !arrival).filter_map(|r| arrived_from.get(&classes.rep(*r))) {
                 shuffles.extend(behind.iter().chain(found).map(|i| *i as usize));
             }
+        }
+        // and storage that leaves such a region may have come from there: nobody can follow it any more
+        for found in departed.iter().filter_map(|r| arrived_from.get(&classes.rep(*r))) {
+            stray_opens.extend(found.iter().map(|i| *i as usize));
         }
         RegionSummary {
             class: reps.iter().map(|r| reps.iter().position(|x| x == r).expect("own class")).collect(),

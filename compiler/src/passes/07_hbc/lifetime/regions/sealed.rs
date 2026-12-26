@@ -199,8 +199,7 @@ fn walk(flow: &LinkFlow, visit: &mut dyn FnMut(&Step)) {
         }
         let at = (b, bb.statements.len());
         let (before, mut events) = (s.clone(), Vec::new());
-        flow.region_terminator(&s, &RegionPoint { block: bb, at }, &mut |e| events.push(e));
-        flow.terminator(&mut s, &bb.terminator.kind, &mut |e| events.push(e));
+        flow.terminator_with_regions(&mut s, &RegionPoint { block: bb, at }, &mut |e| events.push(e));
         let site = Site::Terminator(&bb.terminator.kind);
         visit(&Step { at, site, before: &before, after: &s, events: &events });
     }

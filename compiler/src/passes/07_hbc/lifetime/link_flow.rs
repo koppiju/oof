@@ -2213,9 +2213,16 @@ impl<'r> LinkFlow<'r> {
                 self.region_checks(&s, &at, &mut |e| ev((b, k), e));
             }
             let at = RegionPoint { block: bb, at: (b, bb.statements.len()) };
-            self.region_terminator(&s, &at, &mut |e| ev(at.at, e));
-            self.terminator(&mut s, &bb.terminator.kind, &mut |e| ev(at.at, e));
+            self.terminator_with_regions(&mut s, &at, &mut |e| ev(at.at, e));
         }
+    }
+
+    /// Transfer function of the terminator at `point`; reports the events of the region analysis, then its own.
+    pub(super) fn terminator_with_regions(&self, s: &mut Pts, point: &RegionPoint, ev: &mut dyn FnMut(Event)) {
+        let (before, mut effects) = (s.clone(), Vec::new());
+        self.terminator(s, &point.block.terminator.kind, &mut |e| effects.push(e));
+        self.region_terminator(&before, s, point, ev);
+        effects.into_iter().for_each(ev);
     }
 }
 

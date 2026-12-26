@@ -1,4 +1,4 @@
-//@ compile-fail: overwriting `g.slot` destroys the `Item` it holds, but `h` may still link into it and is used afterwards
+//@ panic: the object is destroyed or relocated while links to it still exist
 // `rearrange` is given `g` and, through the link stored in the player, the room that owns the item `g` points
 // into: it is not confined to the storage below the target of `g`, and moves the item `h` links to below it.
 use std.io

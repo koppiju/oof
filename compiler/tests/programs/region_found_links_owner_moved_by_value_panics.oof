@@ -1,4 +1,4 @@
-//@ compile-fail: overwriting `v` destroys the `Node` it holds, but `lx` may still link into it and is used afterwards
+//@ panic: the object is destroyed or relocated while links to it still exist
 // `shuffle` is given a holder of two links by value and moves the child of `*h.ly` below `*h.lv`. The trees of `v`
 // and `d` are one region after the call, so `lx` may link into what replacing `v` destroys.
 use std.io

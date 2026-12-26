@@ -1,0 +1,19 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// Two functions that call each other pass the list on until one puts it into a global and returns a link into it.
+// `w` links to the node that `h.next = none` destroys.
+use std.io
+struct N(i64 v, ?*mut N next)
+@tls
+mut ?*mut N GA = none
+&mut N ra(&mut N g, *mut N t, i64 n) { if n == 0 { GA = some(t)
+    g } else { rb(g, t, n - 1) } }
+&mut N rb(&mut N g, *mut N t, i64 n) { ra(g, t, n) }
+u8 main() {
+    t := new N(1, some(new N(2, some(new N(3, none)))))
+    h := ra(&mut *t.next?!, t, 3)
+    w := &*GA?!.next?!.next?!
+    h.next = none
+    _x := new N(77, none)
+    io::println(f"{w.v}")
+    0
+}

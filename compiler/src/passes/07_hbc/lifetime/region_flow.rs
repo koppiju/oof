@@ -2,6 +2,27 @@
 //! that own heap storage move between regions, where regions are opened, which regions the checks that read link
 //! counts of heap storage inspect, and the arguments of calls.
 //!
+//! # Storage stays only if every place it may go to is known
+//!
+//! A link keeps its label when the storage it points into moves on, so storage that leaves the regions of the
+//! function while a holder is labelled with them must be reported (`Event::Leaves`). The rule: a value that owns
+//! heap storage *leaves* the places it comes from unless every place it may arrive in is known to lie in a region
+//! of the function ([`LinkFlow::may_leave`]); storage found behind a parameter leaves in the same way, and then the
+//! callers open the regions they find there. An owning value has three ways to move:
+//!
+//! - *A statement or an intrinsic* of the body stores it: the places are those a link to the destination may point
+//!   to. Every assignment to a place that may own storage counts, whatever its right-hand side.
+//! - *A callee* has it, was given it or finds it. Its summary names the slots it may move values between (a slot it
+//!   may write into is a link argument or the result), the storage behind links it finds, and whether storage goes
+//!   anywhere else (`RegionSummary::departs`). Each place on that list is resolved in the caller; one that is not
+//!   known there is a way out for the storage of all the others. The summary is the converged result of the same
+//!   rule for the body of the callee, so it covers recursion and callees of callees; a callee without a summary (a
+//!   function pointer, a function without a body) opens everything it reaches. A context takes what it is given.
+//! - *A destructor* has it: a callee that is given the destroyed value.
+//!
+//! A callee moves storage and makes links in an order its summary does not tell. So the labels are those of the
+//! holders and carriers while it runs and after it returns, with the links it returns and stores.
+//!
 //! The events of a statement are derived from the state before it, those of a destruction from the state while its
 //! destructors run ([`LinkFlow::during_destruction`]): a destructor acts on what the ones before it left. It may move
 //! an object through a link that an outer destructor stored in its value just before, into storage that nothing in
@@ -66,10 +87,7 @@ impl LinkFlow<'_> {
         if !to.found.is_empty() {
             self.arrives_behind(&from, &to.found, ev);
         }
-        // the destination may be storage of no region of the function
-        if to.roots.is_empty() || to.foreign {
-            self.leaves(s, &from.roots, ev);
-        }
+        self.may_leave(&self.labelled(s), &from, &to, ev);
         let into = to.roots;
         if into.is_empty() {
             if !from.roots.is_empty() {
@@ -85,11 +103,25 @@ impl LinkFlow<'_> {
         self.heap_holders(s).into_iter().map(|(_, root)| root).collect()
     }
 
-    /// A value that owns heap storage may leave the regions `from` for storage that is no region of the function
-    /// (`Event::Leaves`); `s`: the state whose holders and carriers may link into it.
-    fn leaves(&self, s: &Pts, from: &BTreeSet<Root>, ev: Sink) {
-        if !from.is_empty() {
-            ev(Event::Leaves { from: from.clone(), labelled: self.labelled(s) });
+    /// A value that owns heap storage may move from the places `from` to the places `to`: it leaves the former
+    /// unless every one of the latter is known. `labelled`: the regions that the holders and carriers which may link
+    /// into the value are labelled with.
+    fn may_leave(&self, labelled: &BTreeSet<Root>, from: &Reach, to: &Reach, ev: Sink) {
+        let nowhere = to.roots.is_empty() && to.found.is_empty();
+        let roots = if to.foreign || nowhere { from.roots.clone() } else { BTreeSet::new() };
+        // (what goes from behind one parameter to behind another is the callers' to connect, `arrives_behind`)
+        let found = if to.unknown || nowhere { from.found.clone() } else { BTreeSet::new() };
+        self.leaves(labelled, &Reach { roots, found, ..Reach::default() }, ev);
+    }
+
+    /// A value that owns heap storage may leave the places `from` for storage that is no region of the function:
+    /// its regions (`Event::Leaves`), and storage found behind parameters, which the callers open.
+    fn leaves(&self, labelled: &BTreeSet<Root>, from: &Reach, ev: Sink) {
+        if !from.roots.is_empty() {
+            ev(Event::Leaves { from: from.roots.clone(), labelled: labelled.clone() });
+        }
+        if !from.found.is_empty() {
+            ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: from.found.clone() });
         }
     }
 
@@ -134,15 +166,18 @@ impl LinkFlow<'_> {
             // the regions of the slot, and whether the callee can move owning values into them
             let (here, writable) = match call.reaches.get(*slot) {
                 Some(a) => (a.reach.clone(), a.link),
-                None if *slot == result => (Reach { roots: call.dest.clone(), ..Reach::default() }, true),
+                None if *slot == result => match &call.arrival.dest {
+                    Some(dest) => (dest.clone(), true),
+                    None => continue,
+                },
                 None => continue,
             };
             if !there.found.is_empty() {
                 self.arrives_behind(&here, &there.found, ev);
             }
-            // (where the callee found that storage, the caller may know no region)
-            if there.foreign || there.unknown || !there.found.is_empty() {
-                self.leaves(call.during, &here.roots, ev);
+            self.may_leave(&call.arrival.labelled, &here, &there, ev);
+            if writable {
+                self.may_leave(&call.arrival.labelled, &there, &here, ev);
             }
             if writable && !here.found.is_empty() {
                 self.arrives_behind(&there, &here.found, ev);
@@ -160,6 +195,7 @@ impl LinkFlow<'_> {
         for arg in summary.shuffles.iter().filter_map(|behind| call.args.get(*behind)) {
             shuffled.extend(&Reach::of_targets(&self.found_through(s, arg)));
         }
+        self.may_leave(&call.arrival.labelled, &shuffled, &shuffled, ev);
         if !shuffled.found.is_empty() {
             self.arrives_behind(&shuffled, &shuffled.found, ev);
         }
@@ -183,12 +219,11 @@ impl LinkFlow<'_> {
         if let StatementKind::Assign(dest, rv) = st
             && self.owns(dest)
         {
-            // the rvalues whose value contains the values of their operands
-            let wraps = matches!(rv, Rvalue::New(_) | Rvalue::Repeat(..) | Rvalue::Aggregate(..));
-            // an error value moves into the result like a returned value (D228)
-            let carries = wraps || matches!(rv, Rvalue::Use(_) | Rvalue::Some(_) | Rvalue::Cast(..) | Rvalue::Failure(..));
-            let mut from = Reach::default();
-            for o in rv.operands().into_iter().filter(|_| carries) {
+            // (a value that owns storage has it from the operands that do; an owner made from a raw pointer comes from
+            // anywhere)
+            let made_from_raw = matches!(rv, Rvalue::Cast(o, _) if self.reads_raw(o));
+            let mut from = if made_from_raw { Reach::foreign() } else { Reach::default() };
+            for o in rv.operands() {
                 from.extend(&self.owner_source(s, o));
             }
             self.owners_into(s, dest, from, ev);
@@ -226,10 +261,15 @@ impl LinkFlow<'_> {
             if opens && !reach.found.is_empty() {
                 ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: reach.found.clone() });
             }
-            // a destructor that moves owning values through the links stored in the value
+            // a destructor that moves owning values through the links stored in the value, or out of it
             let moves = |d: &DefId| self.summaries.region(*d).is_none_or(|r| !r.keeps_found_storage());
-            if destructors.is_none_or(|ds| ds.iter().any(moves)) {
+            let departs = |d: &DefId| self.summaries.region(*d).is_none_or(|r| r.departs.first() != Some(&false));
+            let any = |what: &dyn Fn(&DefId) -> bool| destructors.as_ref().is_none_or(|ds| ds.iter().any(what));
+            if any(&moves) {
                 self.opens_found(s, &Operand::Move(p.clone()), ev);
+            }
+            if any(&moves) || any(&departs) {
+                self.leaves(&self.labelled(s), &reach, ev);
             }
         }
     }
@@ -398,8 +438,9 @@ impl LinkFlow<'_> {
         unchanged.then_some(holder)
     }
 
-    /// The region events of the terminator at `point`, in the state before it.
-    pub(super) fn region_terminator(&self, s: &Pts, point: &RegionPoint, ev: Sink) {
+    /// The region events of the terminator at `point`, in the state `s` before it; `after`: the state with all its
+    /// effects.
+    pub(super) fn region_terminator(&self, s: &Pts, after: &Pts, point: &RegionPoint, ev: Sink) {
         let TerminatorKind::Call { callee, args, destination, .. } = &point.block.terminator.kind else { return };
         // during the call the holders moved into it belong to the callee; the links in a carrier moved into it
         // still exist, and the callee does not track where they point
@@ -411,7 +452,10 @@ impl LinkFlow<'_> {
                 during.remove(&h);
             }
         }
-        let dest = if self.owns(destination) { self.place_reach(s, destination).roots } else { BTreeSet::new() };
+        // (a result without heap storage arrives in no region)
+        let dest = self.owns(destination).then(|| self.place_reach(s, destination));
+        let labelled = self.labelled(&during).into_iter().chain(self.labelled(after)).collect();
+        let arrival = Arrival { dest, labelled };
         if !matches!(callee, Callee::Intrinsic { .. }) {
             // owning values moved into the callee leave the regions of the function
             for a in args.iter().filter(|a| matches!(a, Operand::Move(_))) {
@@ -422,12 +466,12 @@ impl LinkFlow<'_> {
             }
         }
         match callee {
-            Callee::Fn(f) => self.call_events(s, &during, point, *f, dest, ev),
-            Callee::Indirect(_) => self.unknown_call(s, args, dest, ev),
+            Callee::Fn(f) => self.call_events(s, &during, point, *f, &arrival, ev),
+            Callee::Indirect(_) => self.unknown_call(s, args, &arrival, ev),
             Callee::Spawn(sp) => {
                 // what is moved into a context lives on in another thread
                 for a in args.iter().filter(|a| matches!(a, Operand::Move(_))) {
-                    self.leaves(&during, &self.owner_source(s, a).roots, ev);
+                    self.leaves(&arrival.labelled, &self.owner_source(s, a), ev);
                 }
                 self.spawn_checks(s, sp, args, point.at, ev)
             }
@@ -437,9 +481,9 @@ impl LinkFlow<'_> {
 
     /// A call of a function: by its region summary, the regions of the arguments (and of the result) that the
     /// callee may connect merge, and the ones it may open are opened.
-    fn call_events(&self, s: &Pts, during: &Pts, point: &RegionPoint, f: DefId, dest: BTreeSet<Root>, ev: Sink) {
+    fn call_events(&self, s: &Pts, during: &Pts, point: &RegionPoint, f: DefId, arrival: &Arrival, ev: Sink) {
         let TerminatorKind::Call { args, .. } = &point.block.terminator.kind else { return };
-        let Some(summary) = self.summaries.region(f) else { return self.unknown_call(s, args, dest, ev) };
+        let Some(summary) = self.summaries.region(f) else { return self.unknown_call(s, args, arrival, ev) };
         // the callee's effects are resolved in the state with the links it may park (`parked`)
         let with_parked = self.parked_state(s, f, args);
         let (before, s) = (s, with_parked.as_ref().unwrap_or(s));
@@ -459,7 +503,7 @@ impl LinkFlow<'_> {
             let mut from = Reach { foreign: opens, unknown: opens, ..Reach::default() };
             for i in members() {
                 if i == result {
-                    into.extend(dest.iter().copied());
+                    into.extend(arrival.regions());
                 } else if let Some(a) = reaches.get(i) {
                     from.extend(&a.reach);
                     if a.link {
@@ -481,10 +525,21 @@ impl LinkFlow<'_> {
                     others.extend(&a.reach);
                 }
                 if members().any(|j| j == result) {
-                    others.roots.extend(dest.iter().copied());
+                    others.roots.extend(arrival.regions());
                 }
                 if members().count() > 1 || opens {
                     self.arrives_behind(&others, &reaches[i].reach.found, ev);
+                }
+            }
+            // a member the callee can write into may be a place the caller does not know: the storage of the others
+            // may be there now
+            let written = |i: usize| match reaches.get(i) {
+                Some(a) => a.link.then_some(&a.reach),
+                None => arrival.dest.as_ref(),
+            };
+            for (i, to) in members().filter_map(|i| Some((i, written(i)?))) {
+                for from in members().filter(|j| *j != i).filter_map(|j| reaches.get(j)) {
+                    self.may_leave(&arrival.labelled, &from.reach, to, ev);
                 }
             }
         }
@@ -501,9 +556,9 @@ impl LinkFlow<'_> {
         // storage the callee may move out of what it is given, into storage that is no region of its own or of
         // this function (`RegionSummary::departs`)
         for (a, _) in reaches.iter().zip(&summary.departs).filter(|(_, departs)| **departs) {
-            self.leaves(during, &a.reach.roots, ev);
+            self.leaves(&arrival.labelled, &a.reach, ev);
         }
-        self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest, during }, summary, ev);
+        self.stray_events(s, &Call { args, reaches: &reaches, arrival }, summary, ev);
         // what the callee finds only through links it parked may be what it acts on, or not: no check on those
         // regions is proven from here on (`parked`)
         if with_parked.is_some() {
@@ -523,9 +578,8 @@ impl LinkFlow<'_> {
     }
 
     /// A call whose effects are not known: everything the callee can reach is opened.
-    fn unknown_call(&self, s: &Pts, args: &[Operand], dest: BTreeSet<Root>, ev: Sink) {
-        let mut roots = dest;
-        let mut found = BTreeSet::new();
+    fn unknown_call(&self, s: &Pts, args: &[Operand], arrival: &Arrival, ev: Sink) {
+        let Reach { mut roots, mut found, .. } = arrival.dest.clone().unwrap_or_default();
         for a in args {
             let reach = self.arg_reach(s, a).reach;
             roots.extend(reach.roots);
@@ -617,13 +671,27 @@ impl LinkFlow<'_> {
     }
 }
 
-/// A call for [`LinkFlow::stray_events`]: its arguments with what the callee reaches through them, the regions
-/// its result arrives in, and the state of the caller's holders while it runs.
+/// Where the values that a callee moves arrive in the caller.
+struct Arrival {
+    /// the places the result is stored in, if it may own heap storage
+    dest: Option<Reach>,
+    /// the regions that some holder or carrier of the caller is labelled with while the callee runs or after it
+    labelled: BTreeSet<Root>,
+}
+
+impl Arrival {
+    /// The regions the result may arrive in.
+    fn regions(&self) -> impl Iterator<Item = Root> + '_ {
+        self.dest.iter().flat_map(|d| d.roots.iter().copied())
+    }
+}
+
+/// A call for [`LinkFlow::stray_events`]: its arguments with what the callee reaches through them, and where the
+/// values it moves arrive.
 struct Call<'c> {
     args: &'c [Operand],
     reaches: &'c [ArgReach],
-    dest: &'c BTreeSet<Root>,
-    during: &'c Pts,
+    arrival: &'c Arrival,
 }
 
 /// Whether the terminator is a call whose result is stored into the whole local `l`.
