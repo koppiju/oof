@@ -509,6 +509,41 @@ another id) stays known over a call that does not write that field. Ids need not
 functions without loops are checked as a part of their callers; where every call of a function is followed that
 way, the function may return with an invariant broken that its caller restores.
 
+A structure may also find its objects through growable arrays: of links (the hash index of a cache, the out-edges
+and back edges of the vertices of a graph) and of owners (the vertices of a graph). The invariants then speak about
+the elements: the links of a cache's index point to entries of the same cache, lie in the bucket of their key, and
+the keys of a bucket are distinct; the vertices of a graph have distinct ids, an edge leads to a vertex of the same
+graph, and every out-edge has its back edge (as often as it occurs). A key is an integer field that only the
+construction of an object writes; keys are distinct where an object is added only after a search for its key found
+none:
+
+```oof
+u0 mut.add_vertex(i64 id) {
+    if some(_) = this.index_of(id) { return }        // the search found no vertex with this id
+    this.verts.push(new Vertex(id, new [&mut Vertex], new [&mut Vertex]))
+}
+
+u1 mut.remove_vertex(i64 id) {
+    i := this.index_of(id) else return false
+    v := &mut *this.verts[i]
+    while some(p) = v.inc.pop() { discard unlink(&mut p.out, id) }    // removes the edge to `v` itself
+    while some(s) = v.out.pop() { discard unlink(&mut s.inc, id) }
+    discard this.verts.swap_remove(i)                 // no edge points to `v` any more
+    true
+}
+```
+
+`unlink(&mut p.out, id)` removes the first link to a vertex with that id; since `p` and its targets are vertices of
+the same graph and ids are distinct there, that is the edge to `v`. A search loop that changes nothing but its own
+variables (`index_of`, the loop of `unlink`) does not interrupt the check of its caller: what it finds is known where
+its result is used. A loop is no such search if it writes to an object, calls a function, or destroys a value with a
+destructor (a destructor is a call, and may reach the structure through a global); a loop inside a search is judged
+as a loop of its own, and what follows it in the outer loop counts like the rest of the outer loop's body. What the
+outer loop found so far is not known past the inner one, so a look-up with a loop inside its loop keeps the check of
+the destruction even where it is right: keep such look-ups to one loop. With ids
+that may repeat (an `add_vertex` without the search, or with a search that does not return what it finds), the
+destruction keeps its check.
+
 The inference is a whole-program analysis and rests on two assumptions:
 
 - **Closed world.** An invariant is proven over the writes of the program being compiled, including the library
