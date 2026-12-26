@@ -113,7 +113,7 @@ pub fn summary(sum: &ReportSummary) -> String {
         "{}{}, {}, {}{}{}, in {}; {} of {} runtime operations eliminated statically{mode}{}\n",
         plural(sum.checks, "check", "checks"),
         breakdown(sum),
-        plural(sum.bookkeeping, "bookkeeping operation", "bookkeeping operations"),
+        plural(sum.bookkeeping, "bookkeeping operation", "bookkeeping operations") + &explicit_note(sum),
         plural(sum.unsafe_contexts, "unsafe context", "unsafe contexts"),
         optional(sum.blocking, "blocking operation", "blocking operations"),
         optional(sum.tests, "test", "tests"),
@@ -122,6 +122,15 @@ pub fn summary(sum: &ReportSummary) -> String {
         sum.instrumented,
         disabled_note(sum) + &locks_note(sum),
     )
+}
+
+/// ` (+5 for explicit operations, see --report=all)`: the bookkeeping of the operations the program writes itself
+/// that remains although the report does not list it; empty if there is none.
+fn explicit_note(sum: &ReportSummary) -> String {
+    match sum.explicit_bookkeeping {
+        0 => String::new(),
+        n => format!(" (+{n} for explicit operations, see --report=all)"),
+    }
 }
 
 /// `1 check`, `2 checks`.

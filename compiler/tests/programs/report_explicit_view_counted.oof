@@ -1,0 +1,15 @@
+// The view of the `lock` block stays registered: `add` writes the locked value through another link while the block
+// holds it. The registration is written by the program and only listed with `--report=all`, but the summary still
+// counts it, since it costs at run time like any other bookkeeping. (The call never runs: it would fail.)
+struct A(i32 t)
+
+u0 add(&mut A a) { a.t += 1 }
+
+u8 main() {
+    a := new A(0)
+    lock *a as mut v {
+        v.t += 1
+        if v.t > 1 { add(a) }
+    }
+    0
+}

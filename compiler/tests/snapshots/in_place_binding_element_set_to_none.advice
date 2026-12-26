@@ -20,4 +20,4 @@ Advice: runtime check A0004 in `f`: write to `m.slots[..]` while a view may be h
    │ Note 3: How to remove it: copy what you need out of `e` before this access, or make the access after the arm ends: the arm keeps its view of the matched value while `e` may point into it.
 ───╯
 
-1 check (1 access), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 14 of 15 runtime operations eliminated statically
+1 check (1 access), 0 bookkeeping operations (+2 for explicit operations, see --report=all), 0 unsafe contexts, in 1 function; 14 of 15 runtime operations eliminated statically

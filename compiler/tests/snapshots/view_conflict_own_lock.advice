@@ -38,4 +38,4 @@ Advice: runtime check A0002 in `twice`: write to `b.total` while a view may be h
    │ Note 3: How to remove it: access the value through the binding of the `lock` block while the block runs, not through other paths.
 ───╯
 
-2 checks (2 access), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 6 of 8 runtime operations eliminated statically
+2 checks (2 access), 0 bookkeeping operations (+2 for explicit operations, see --report=all), 0 unsafe contexts, in 1 function; 6 of 8 runtime operations eliminated statically

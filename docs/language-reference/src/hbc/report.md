@@ -168,7 +168,10 @@ so it is not an entry of the report.
 storage (`K`) and the views registered on ordinary storage (`a`) — is written by the program, as are the views of a
 match arm with in-place bindings, and the check of an [`assume`](assume.md) statement (`S`) with the bookkeeping only
 it reads. These operations are therefore not entries of the report and are not counted in its summary (also not in
-"N of M runtime operations"); `--report=all` (or `report = "all"` in `poof.toml`) lists and counts them as well. An
+"N of M runtime operations"); `--report=all` (or `report = "all"` in `poof.toml`) lists and counts them as well.
+*Preview.* The bookkeeping among them that remains at run time costs the same as any other, so the summary still
+mentions how much of it there is: `0 bookkeeping operations (+5 for explicit operations, see --report=all)` (in the
+JSON `summary`: `explicit_bookkeeping`). An
 `assume` the compiler proves still gets the warning that asks to remove it. The checks they cause elsewhere
 stay reported at their own sites: an access check (`A`) where an access may conflict with a held view, a deadlock
 check (`D`) at a `lock` that may wait while another lock is held.
