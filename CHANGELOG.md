@@ -86,6 +86,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `mut Q p: p.at < p.n` and `p.at, p.n = z, n`, the compiler compared the new `p.at` with the old `p.n`, and an index
   proven by that read out of bounds. In a joint assignment it relies on no declared condition any more until all places
   are written.
+- A use after free in safe code is fixed for lists with a second link into them, e.g. a cursor beside `tail`. If a function
+  hung a node behind the target of such a link without looking at the link, the compiler still believed that nothing
+  comes behind that target, and `c.next = none` could lose its lifetime check.
 - A use after free in safe code is fixed for objects with two links to the same other object, e.g. an item with the links
   `parent` and `window` to the panel that owns it. The compiler could take the paths on which such an item exists for
   impossible, and the lifetime check of its destruction was removed although a link to it was left.

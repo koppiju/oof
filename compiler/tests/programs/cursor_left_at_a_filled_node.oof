@@ -1,0 +1,30 @@
+//@ panic: runtime check L0001 in trim failed
+// `List.cur` links to the last node when `mark` runs. `push` hangs a node behind it and never looks at `cur`, so nothing
+// says that the target of `cur` still has no `next`: `c.next = none` destroys the node `tail` links to.
+use std.io
+struct Node(u32 id, ?*mut Node next)
+struct List(?*mut Node head, ?&mut Node tail, ?&mut Node cur)
+struct Lists([*mut List] all)
+
+u0 push(&mut List l, u32 id) {
+    n := new Node(id, none)
+    ?&mut Node t = some(&mut *n)
+    if some(old) = l.tail { old.next = some(n) } else { l.head = some(n) }
+    l.tail = t
+}
+u0 mark(&mut List l) { l.cur = l.tail }
+u0 trim(&mut List l, u32 id) {
+    if some(c) = l.cur { c.next = none }
+}
+u8 main() {
+    mut ls := Lists([])
+    ls.all.push(new List(none, none, none))
+    l := new List(none, none, none)
+    push(&mut *l, 1)
+    mark(&mut *l)
+    push(&mut *l, 2)
+    trim(&mut *l, 3)
+    _f := new Node(77, none)
+    if some(t) = l.tail { io::println(f"tail {t.id}") }
+    0
+}

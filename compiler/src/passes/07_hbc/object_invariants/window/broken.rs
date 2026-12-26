@@ -32,22 +32,26 @@ impl Window<'_> {
                     }
                 }
                 // an object whose field is no longer `none` must not be the target of an object the path has not
-                // named: it is new, or it was nobody's target, or its one holder is named
+                // named: it is new, or it was nobody's target, or the link of its one holder is known (that a
+                // holder is named says nothing about where a link of it points that the path has not read)
                 let unique = self.inv.contains(&Candidate::Unique(holder));
                 let filled = |p: Sym| st.objs[p].cur.get(&g).is_some_and(|v| *v != V::None);
-                // with `Owned`, the holder of a link to `p` owned `p` at the start: nobody, if a variable held it;
-                // else the one object of the holder's type above it, if that is named
                 let owner = |ty: TyId, i: u32| self.owner(ty, i);
+                let known_link = |x: Sym| matches!(st.val(x, holder.field), Some(V::None | V::Ptr(_)));
+                // with `Owned`, the holder of a link to `p` owned `p` at the start: nobody, if a variable held it;
+                // else the object of the holder's type above it. One that is named is the only one, for `Owned` is never
+                // proposed for a struct that can own objects of its own type (`owns_by_fields`)
                 let owned = self.inv.contains(&Candidate::Owned(holder));
-                let holder_named = |p: Sym| {
-                    st.objs[p].rooted || st.above_at_start(&owner, p).iter().any(|x| st.objs[*x].ty == holder.strukt)
+                let holder_judged = |p: Sym| {
+                    let above = st.above_at_start(&owner, p);
+                    let mut holders = above.into_iter().filter(|x| st.objs[*x].ty == holder.strukt).peekable();
+                    st.objs[p].rooted || (holders.peek().is_some() && holders.all(|x| st.objs[x].dead || known_link(x)))
                 };
                 // a holder field that owns: the one object that held `p` in it owned `p`; nothing did if a variable
                 // held `p`, and the owner the state knows is named
                 let owning = self.owner(holder.strukt, holder.field);
                 // with `OwnedIn`, a link of the holder field to `p` is that of the object whose index held `p` at the
                 // start: if that one is named and its link is known, the loop above has judged it
-                let known_link = |x: Sym| matches!(st.val(x, holder.field), Some(V::None | V::Ptr(_)));
                 let index_named = |p: Sym| {
                     self.owned_in(holder).into_iter().any(|index| {
                         live(holder.strukt).any(|x| known_link(x) && self.members_at_start(st, x, index).contains(&p))
@@ -57,7 +61,7 @@ impl Window<'_> {
                     st.objs[p].kind == Kind::New
                         || some_at_start(p, g)
                         || (unique && st.holds_at_start(holder, p))
-                        || (owned && holder_named(p))
+                        || (owned && holder_judged(p))
                         || (owning && (st.objs[p].rooted || st.parent(&owner, p, When::Start).is_some()))
                         || index_named(p)
                 };

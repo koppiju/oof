@@ -1,0 +1,50 @@
+//@ panic: runtime check L0001 in push failed
+// `grow` hangs a node behind the head without looking at `tail`, which links to the head. The target of `tail` has a
+// `next` then, and `old.next = some(n)` in `push` destroys a node that `e.at` links to.
+use std.io
+struct Node(u32 id, ?*mut Node next)
+struct List(?*mut Node head, ?&mut Node tail)
+struct Lists([*mut List] all)
+struct Eye(u32 z, ?&mut Node at)
+
+u0 push(&mut List l, u32 id, u32 d) {
+    if d > 0 {
+        push(l, id, d - 1)
+        return
+    }
+    n := new Node(id, none)
+    ?&mut Node t = some(&mut *n)
+    if some(old) = l.tail { old.next = some(n) } else { l.head = some(n) }
+    l.tail = t
+}
+u0 grow(&mut List l, u32 id, u32 d) {
+    if d > 0 {
+        grow(l, id, d - 1)
+        return
+    }
+    if some(h) = &mut l.head {
+        if h.next == none { h.next = some(new Node(id, none)) }
+    }
+}
+u0 look(&mut Eye e, &mut List l, u32 d) {
+    if d > 0 {
+        look(e, l, d - 1)
+        return
+    }
+    if some(a) = &mut l.head {
+        if some(b) = &mut a.next { e.at = some(&mut *b) }
+    }
+}
+u8 main() {
+    mut ls := Lists([])
+    ls.all.push(new List(none, none))
+    l := new List(none, none)
+    mut e := Eye(0, none)
+    push(&mut *l, 1, 1)
+    grow(&mut *l, 2, 1)
+    look(&mut e, &mut *l, 1)
+    push(&mut *l, 3, 1)
+    _f := new Node(77, none)
+    if some(x) = e.at { io::println(f"eye {x.id}") }
+    0
+}

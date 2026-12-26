@@ -1837,3 +1837,67 @@ fn an_owner_in_a_nested_optional_is_not_followed() {
     assert!(owner_kept_in(cell, "Cell[?*mut Node]", "Cell[?*mut Node](none)", "g.box.value = some(some(a))") >= 1);
     assert!(owner_kept_in("", "?(?(?*mut Node))", "none", "g.box = some(some(some(a)))") >= 1);
 }
+
+/// `push` hangs a node behind another one and does not look at every link of the list: that the list is named does not
+/// say where such a link points. The target of `cur` has a `next` then, and `trim` needs its check.
+#[test]
+fn a_filled_node_may_be_the_target_of_a_link_nobody_read() {
+    let src = r#"struct Node(u32 id, ?*mut Node next)
+struct List(?*mut Node head, ?&mut Node tail, ?&mut Node cur)
+struct Lists([*mut List] all)
+u0 push(&mut List l, u32 id) {
+    n := new Node(id, none)
+    ?&mut Node t = some(&mut *n)
+    if some(old) = l.tail { old.next = some(n) } else { l.head = some(n) }
+    l.tail = t
+}
+u0 mark(&mut List l) { l.cur = l.tail }
+u0 trim(&mut List l) {
+    if some(c) = l.cur { c.next = none }
+}
+u8 main() {
+    mut ls := Lists([])
+    ls.all.push(new List(none, none, none))
+    l := new List(none, none, none)
+    push(&mut *l, 1)
+    mark(&mut *l)
+    push(&mut *l, 2)
+    trim(&mut *l)
+    if some(t) = l.tail { discard t.id }
+    0
+}
+"#;
+    assert!(checks(&run(src), "trim") >= 1);
+}
+
+/// The invariants of a directory that owns a file and links to it, with the further fields `fields` (as `init`).
+fn file_kept_open(fields: &str, init: &str) -> Vec<String> {
+    run(&format!(
+        r#"struct File(u32 id, u32 size)
+struct Dir(u32 id, ?*mut File file, ?&mut File cur{fields})
+u0 open(&mut Dir d, u32 id) {{
+    d.cur = none
+    f := new File(id, 0)
+    ?&mut File link = some(&mut *f)
+    d.file = some(f)
+    d.cur = link
+}}
+u8 main() {{
+    d := new Dir(1, none, none{init})
+    open(&mut *d, 2)
+    if some(f) = d.cur {{ discard f.id }}
+    0
+}}
+"#
+    ));
+    last_proven()
+}
+
+/// `Owned` is not proposed for a struct that can own objects of its own type: the check of `End` takes a named holder
+/// above an object for the only one.
+#[test]
+fn a_struct_below_itself_is_not_the_one_owner() {
+    let owned = "the target of Dir.cur is owned by its holder".to_string();
+    assert!(file_kept_open("", "").contains(&owned));
+    assert!(!file_kept_open(", ?*mut Dir sub", ", none").contains(&owned));
+}

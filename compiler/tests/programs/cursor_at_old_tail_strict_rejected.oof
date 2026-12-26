@@ -1,0 +1,39 @@
+//@ compile-fail: strict mode forbids the runtime lifetime check L0001 in `after_mark`
+// Like `cursor_at_old_tail_panics`: strict mode rejects the check.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+struct L(?*mut N head, ?&mut N tail, ?&mut N cur)
+i64 push(&mut L a, i64 v) {
+    if some(t) = a.tail {
+        t.next = new N(v, none, t)
+        a.tail = t.next
+    } else {
+        a.head = new N(v, none, none)
+        a.tail = a.head
+    }
+    v
+}
+i64 mark(&mut L a) { a.cur = a.tail
+    1 }
+@strict
+i64 after_mark(&mut L a, i64 v) {
+    if some(c) = a.cur {
+        c.next = new N(v, none, c)
+        a.tail = c.next
+        a.cur = a.tail
+    }
+    v
+}
+@tls mut *mut L g = new L(none, none, none)
+u8 main() {
+    mut i64 t = push(&mut *g, 1)
+    t += mark(&mut *g)
+    t += push(&mut *g, 2)
+    if some(k) = g.tail {
+        t += after_mark(&mut *g, 3)
+        x := new N(77, none, none)
+        io::println(f"{k.v} {x.v}")
+    }
+    io::println(f"{t}")
+    0
+}
