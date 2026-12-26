@@ -18,9 +18,11 @@
 //! Whether such a store reaches `t` is a question for the regions: `regions` ignores the holders only if at every
 //! statement of [`Outside::stores`] and [`Outside::user_code`] the region of `t` is tracked, and the place stored into
 //! lies in no region of its class. A link into a tracked region is held by a holder labelled with the class, so the
-//! place would be located there if a link into `t` were on the way to it, and user code, which is given no link of the
-//! body, finds none. (A link to a local that holds links would let user code use those, so if there is one, nothing is
-//! known after user code.)
+//! place would be located there if a link into `t` were on the way to it. User code is given no variable of the body: it
+//! is the destructor of another old value, and the links it finds lie in that value (or in what they lead to). For a
+//! link of that value into a tracked region the destruction itself opens the region
+//! (`region_flow::region_statement`), so that the check stays. (A link to a local that holds links would let user code
+//! use those, so if there is one, nothing is known after user code.)
 
 use std::collections::BTreeSet;
 
