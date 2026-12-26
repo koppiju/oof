@@ -1448,13 +1448,12 @@ fn joint_writes(body: &Body) -> Vec<Place> {
         .collect()
 }
 
-/// The conditions of the locals of the body and of all globals, over their places (a link that carries the
-/// condition of its target: over the target `*l`).
+/// The conditions of the locals of the body and of all globals, over their places (a link that stands for a variable:
+/// over the variable that it leads to).
 fn axioms(rel: &TypeRel, body: &Body) -> Vec<(Place, CondExpr<Place>)> {
     let locals = body.locals.iter().enumerate().filter_map(|(i, d)| {
         let vc = d.cond.as_deref()?;
-        let place = Place::local(Local(i as u32));
-        let place = if vc.through_link { place.project(Projection::Deref) } else { place };
+        let place = Place::local(Local(i as u32)).project_all(&vec![Projection::Deref; vc.derefs]);
         Some((place, &vc.cond.expr))
     });
     let globals = rel.tcx.typed.static_conds.iter().map(|(g, c)| (Place::global(*g), &c.expr));

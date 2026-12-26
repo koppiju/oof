@@ -1,0 +1,20 @@
+//@ run
+// Lambdas may change a locked variable with a condition where the condition is shown for the new value.
+use std.io
+[i64; 4] data = [1, 2, 3, 4]
+struct P(usize at, usize other)
+sync P p: p.at < 4 = P(0, 1)
+
+u0 run(fn u0 () f) { f() }
+
+u8 main() {
+    lock p as mut v {
+        next := () => { if v.at < 3 { v.at += 1 } }
+        next()
+        run(() => run(() => { v = P(1, 9) }))
+        run(() => { v.other = 100 })
+        run(() => { lock v as mut w { w.at = 2 } })
+    }
+    lock p as v { io::println(f"{data[v.at]} {v.other}") }
+    0
+}

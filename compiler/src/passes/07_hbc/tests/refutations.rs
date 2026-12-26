@@ -138,3 +138,19 @@ fn float_statements_and_calls_show_the_overflowing_input() {
     assert!(d.msg.ends_with("does not hold here"), "{}", d.msg);
     assert!(d.notes.contains(&"it fails for y = 1e-45 (allowed by the preconditions)".to_string()), "{:#?}", d.notes);
 }
+
+/// A lambda in a `lock` block does not know that the condition held before it, so writing one of several parts is not
+/// proven there, even after a test of its own. The error says so.
+#[test]
+fn a_write_of_one_part_in_a_lambda_explains_itself() {
+    let program = |body: &str| {
+        let items = "struct Q(usize at, usize n)\nsync Q s: s.at < s.n = Q(0, 10)";
+        run_solver(&format!("{items}\nu8 main() {{\n    lock s as mut v {{ {body} }}\n    0\n}}"), true)
+    };
+    let alone = "a lambda is checked on its own";
+    let guard = "if v.at + 1 < v.n { v.at += 1 }";
+    let d = error(&program(&format!("f := () => {{ {guard} }}; f()")), "is not known to hold after this assignment");
+    assert!(hints(&d).iter().any(|h| h.starts_with(alone)), "{:#?}", d.notes);
+    assert!(program(guard).errors().is_empty());
+    assert!(program("f := () => { v = Q(5, 6) }; f()").errors().is_empty());
+}

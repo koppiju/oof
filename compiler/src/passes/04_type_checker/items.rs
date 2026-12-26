@@ -466,8 +466,8 @@ impl<'p> Checker<'p> {
     /// The finished body with the value `value`, of a function or of the initializer of a global, after the checks that
     /// need all of it.
     fn finish_checked_body(&mut self, value: hir::ExprId) -> hir::Body {
-        let body = self.finish_body(value);
-        self.check_condition_writes(&body);
+        let mut body = self.finish_body(value);
+        self.check_condition_writes(&mut body);
         self.check_field_condition_links(&body);
         self.check_intrinsic_uses(&body);
         body

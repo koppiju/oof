@@ -93,6 +93,7 @@ use crate::utils::fx_hash::FxHashMap;
 pub use crate::datastructures::instrumentation::InstrInfo;
 pub use self::generic_check::check_generic;
 pub(crate) use self::cfg::{predecessors, reachable, successors, successors_mut};
+pub(crate) use self::lambdas::is_lifted;
 pub(crate) use self::last_use::{effect_of, mentions_of_terminator};
 pub(crate) use self::open_views::{OpenView, step_views};
 pub(crate) use self::single_assignments::SingleAssignments;

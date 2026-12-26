@@ -10,7 +10,7 @@
 
 use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
-use crate::datastructures::types::conditions::{CondExpr, Condition, TermStep};
+use crate::datastructures::types::conditions::{CondExpr, PartStep, TermStep, VarCond};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
@@ -333,17 +333,6 @@ pub struct LocalDecl {
     pub cond: Option<Box<VarCond>>,
 }
 
-/// The condition of a variable with where it is declared.
-#[derive(Debug, Clone)]
-pub struct VarCond {
-    /// the name of the variable (for a link that carries the condition of its target: of the target)
-    pub name: String,
-    pub cond: Condition,
-    pub module: ModuleId,
-    /// the condition is that of the link's target (`*l`): a `lock` binding or a parameter of a lifted context
-    pub through_link: bool,
-}
-
 /// A basic block: statements executed in order, then the terminator that leaves the block.
 #[derive(Debug, Clone)]
 pub struct BasicBlock {
@@ -400,6 +389,17 @@ pub struct Place {
     pub global: Option<DefId>,
 }
 
+impl Projection {
+    /// The step as conditions tell the parts of a value apart ([`CondExpr::reads`]); `None` for a dereference.
+    pub fn part_step(&self) -> Option<PartStep> {
+        match self {
+            Projection::Field(i) => Some(PartStep::Field(*i)),
+            Projection::Deref => None,
+            _ => Some(PartStep::Inside),
+        }
+    }
+}
+
 impl Place {
     /// The local `local` itself.
     pub fn local(local: Local) -> Place {
@@ -449,6 +449,13 @@ impl Place {
     /// Whether `prefix` is this place or a place containing it (same base, leading projections).
     pub fn starts_with(&self, prefix: &Place) -> bool {
         self.local == prefix.local && self.global == prefix.global && self.projection.starts_with(&prefix.projection)
+    }
+
+    /// The part of the value at `whole` that this place is, as conditions tell parts apart (empty: all of it); `None`
+    /// if the place does not lie in it.
+    pub fn part_of(&self, whole: &Place) -> Option<Vec<PartStep>> {
+        let steps = || self.projection[whole.projection.len()..].iter().filter_map(Projection::part_step);
+        self.starts_with(whole).then(|| steps().collect())
     }
 
     /// Whether the two places may overlap: they have the same base and the projections of one are a prefix of the

@@ -582,6 +582,9 @@ pub(crate) fn capture_parameter(body: &mut hir::Body, local: LocalId, mode: Capt
     decl.mutable = mutable;
     decl.kind = LocalKind::Param;
     decl.sync = false;
+    if let Some(c) = &mut decl.cond {
+        c.derefs += usize::from(mode.by_link());
+    }
     ParamSig { name: decl.name.clone(), ty, mutable, cond: None }
 }
 

@@ -1,0 +1,11 @@
+//@ compile-fail: the condition `p.at < 4` of `p` never holds after this assignment
+// Through two lambdas, and only a part.
+struct P(usize at, usize other)
+sync P p: p.at < 4 = P(0, 1)
+
+u0 run(fn u0 () f) { f() }
+
+u8 main() {
+    lock p as mut v { run(() => run(() => { v.at = 100000000 })) }
+    0
+}

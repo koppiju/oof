@@ -59,7 +59,7 @@ pub(super) fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
 const LIFTED_NAME: &str = "lambda#";
 
 /// Whether `def` is a lifted lambda.
-pub(super) fn is_lifted(program: &Program, def: DefId) -> bool {
+pub(crate) fn is_lifted(program: &Program, def: DefId) -> bool {
     let d = program.def(def);
     d.parent.is_some() && d.name.starts_with(LIFTED_NAME)
 }

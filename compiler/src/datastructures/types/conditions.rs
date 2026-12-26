@@ -21,7 +21,7 @@ mod values;
 
 use std::hash::{Hash, Hasher};
 
-use super::def::DefId;
+use super::def::{DefId, ModuleId};
 use super::ty::TyId;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::span::Span;
@@ -213,6 +213,20 @@ pub struct Condition {
     pub span: Span,
     /// the source text (on one line)
     pub text: String,
+}
+
+/// The condition of a variable (D148) with where it is declared, as a local carries it: the variable itself, or a link
+/// that stands for it.
+#[derive(Debug, Clone)]
+pub struct VarCond {
+    /// the name of the variable
+    pub name: String,
+    pub cond: Condition,
+    /// the module that declares the variable
+    pub module: ModuleId,
+    /// how many links lead from the local to the variable: 0 for the variable itself, 1 for the binding of a `lock` of
+    /// it or a parameter that captures it by link, 2 for a captured link to such a binding
+    pub derefs: usize,
 }
 
 /// The parameter names of a function type with conditions, only for showing the conditions: they do not take part in

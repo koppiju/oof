@@ -82,9 +82,6 @@ impl Builder<'_, '_> {
             if let Some(id) = registration {
                 self.body.lenders.insert(l, id);
             }
-            if t.mutable {
-                self.carry_condition(l, &p);
-            }
         }
         self.expr_into(dest, body);
         self.pop_scope();

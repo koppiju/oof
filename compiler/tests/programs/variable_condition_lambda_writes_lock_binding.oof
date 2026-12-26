@@ -1,0 +1,11 @@
+//@ compile-fail: the condition `at < 4` of `at` never holds after this assignment
+// A lambda captures the binding of a `lock` block with the condition of the variable.
+sync usize at: at < 4 = 0
+
+u8 main() {
+    lock at as mut v {
+        set := () => { v = 100000000 }
+        set()
+    }
+    0
+}

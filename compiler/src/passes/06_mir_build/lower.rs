@@ -78,7 +78,7 @@ use super::{PTy, Sites, TyCx};
 use super::ty_cx::{TEMPORARY_VALUE, Temporaries};
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Body, CondObligation, InstrId, Local, LocalDecl, LockMode, Origin, VarCond, Place, Projection,
+    BasicBlock, BlockId, Body, CondObligation, InstrId, Local, LocalDecl, LockMode, Origin, Place, Projection,
     RETURN_PLACE, RtKind, RtOp, RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::instrumentation::SiteRole;
@@ -348,10 +348,7 @@ pub(crate) fn lower_body(
     let mut map = HashMap::new();
     for (i, p) in hir.params.iter().enumerate() {
         let d = hir.local(*p);
-        let cond = d.cond.clone().map(|cond| {
-            let through_link = matches!(tcx.kind(d.ty), TyKind::Link { .. });
-            Box::new(VarCond { name: d.name.clone(), cond, module: tcx.def_module(owner), through_link })
-        });
+        let cond = d.cond.clone();
         locals.push(LocalDecl { ty: d.ty, mutable: d.mutable, sync: false, name: Some(d.name.clone()), span: d.span, cond });
         map.insert(*p, Local(i as u32 + 1));
     }

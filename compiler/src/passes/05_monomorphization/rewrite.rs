@@ -16,7 +16,7 @@ impl Mono<'_> {
         for i in 0..body.locals.len() {
             body.locals[i].ty = self.concrete(body.locals[i].ty, args);
             if let Some(c) = &mut body.locals[i].cond {
-                self.concrete_cond(&mut c.expr, args);
+                self.concrete_cond(&mut c.cond.expr, args);
             }
         }
         for i in 0..body.exprs.len() {

@@ -118,7 +118,7 @@ impl Builder<'_, '_> {
         let d = self.hir.local(local);
         let l = self.new_local(d.ty, Some(d.name.clone()), d.mutable, d.span);
         self.body.locals[l.0 as usize].sync = d.sync;
-        self.body.locals[l.0 as usize].cond = self.var_cond(d);
+        self.body.locals[l.0 as usize].cond = d.cond.clone();
         self.locals.insert(local, l);
         self.push(StatementKind::StorageLive(l));
         self.innermost_block().locals.push(l);

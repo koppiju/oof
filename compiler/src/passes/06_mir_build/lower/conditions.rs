@@ -18,17 +18,17 @@
 //!   means the value it had then. A postcondition written with `assume` (D-2026-12-21j) is checked there instead
 //!   (`Builder::assume_with`), over the same places; its obligation is only tried (`ObligationReason::Assumed`).
 //! - After every write to a variable with a condition (D148) — an initialization, an assignment to it or to a part
-//!   of it, a write through the binding of a `lock` of it — the condition is an obligation; for a local it is then a
-//!   fact as well. The type checker makes sure there are no other writes (no mutable links to such a variable).
+//!   of it, a write through a link that stands for it (the binding of a `lock`, a capture; [`VarCond::derefs`]) — the
+//!   condition is an obligation; for a local it is then a fact as well. The type checker makes sure there are no other
+//!   writes (`Checker::check_condition_writes`).
 
 use super::Builder;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::{self, ExprId};
 use crate::datastructures::ir::mir::{
     CondObligation, Const, Local, ObligationReason, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
-    VarCond,
 };
-use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, Term, TermBase, TermStep};
+use crate::datastructures::types::conditions::{CmpOp, CondExpr, Condition, PartStep, Term, TermBase, TermStep, VarCond};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -139,39 +139,17 @@ impl Builder<'_, '_> {
         self.cur = holds;
     }
 
-    /// The condition of the HIR local `d` for its MIR local.
-    pub(super) fn var_cond(&self, d: &hir::LocalDecl) -> Option<Box<VarCond>> {
-        let through_link = matches!(self.kind(d.ty), TyKind::Link { .. });
-        let module = self.tcx.def_module(self.owner);
-        let name = d.name.clone();
-        d.cond.clone().map(|cond| Box::new(VarCond { name, cond, module, through_link }))
-    }
-
-    /// Lets the binding `l` of a mutable `lock` of `place` carry the condition of `place` if that is a variable with
-    /// a condition: the writes through the binding are checked.
-    pub(super) fn carry_condition(&mut self, l: Local, place: &Place) {
-        if let Some((var, cond)) = self.constrained(place)
-            && var == *place
-        {
-            self.body.locals[l.0 as usize].cond = Some(Box::new(VarCond { through_link: true, ..cond }));
-        }
-    }
-
     /// The variable with a condition that contains `place`, and its condition.
     fn constrained(&self, place: &Place) -> Option<(Place, VarCond)> {
         if let Some(g) = place.global {
             let cond = self.tcx.typed.static_conds.get(&g)?.clone();
             let (module, name) = (self.tcx.def_module(g), self.tcx.program.def(g).name.clone());
-            return Some((Place::global(g), VarCond { name, cond, module, through_link: false }));
+            return Some((Place::global(g), VarCond { name, cond, module, derefs: 0 }));
         }
-        let decl = self.body.locals.get(place.local.0 as usize)?;
-        let cond = decl.cond.as_deref()?.clone();
-        let var = match cond.through_link {
-            true if place.projection.first() == Some(&Projection::Deref) => Place::local(place.local).project(Projection::Deref),
-            true => return None,
-            false => Place::local(place.local),
-        };
-        Some((var, cond))
+        let cond = self.body.locals.get(place.local.0 as usize)?.cond.as_deref()?.clone();
+        let var = Place::local(place.local).project_all(&vec![Projection::Deref; cond.derefs]);
+        // (a write that ends before the variable changes the link that stands for it)
+        place.starts_with(&var).then_some((var, cond))
     }
 
     /// The obligation of the condition of the variable that contains `place`, which was just written.
@@ -180,16 +158,21 @@ impl Builder<'_, '_> {
     }
 
     /// The obligation of the condition of the variable that contains `place`, which was just written together with
-    /// the places `joint` (`place` among them).
+    /// the places `joint` (`place` among them). None if the variable is reached through links and the condition reads none
+    /// of these places: it holds as before. (A variable that is named directly may not have all of its value yet.)
     pub(super) fn written_jointly(&mut self, place: &Place, joint: &[Place]) {
         let Some((var, vc)) = self.constrained(place) else { return };
+        let is_read = |part: Vec<PartStep>| vc.cond.expr.reads(&TermBase::Var, &part);
+        if vc.derefs > 0 && !joint.iter().filter_map(|p| p.part_of(&var)).any(is_read) {
+            return;
+        }
         let name = vc.name.clone();
         let cond = instantiate_var(&vc.cond.expr, &var);
         let text = vc.cond.text.clone();
         let reason = ObligationReason::Write { var: name, declared: (vc.module, vc.cond.span) };
         let o = CondObligation { cond: cond.clone(), text, reason, written: joint.to_vec() };
         self.push(StatementKind::CondObligation(Box::new(o)));
-        if var.global.is_none() && !vc.through_link {
+        if var.global.is_none() && vc.derefs == 0 {
             for conjunct in cond.conjuncts().into_iter().filter(|c| !c.has_calls()) {
                 self.fact(conjunct);
             }

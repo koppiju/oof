@@ -24,9 +24,9 @@ use crate::datastructures::ir::ast::{self, BinOp, DeclModifier, UnOp};
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, LocalId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{
-    ArithOp, CmpOp, CondExpr, Condition, ParamNames, PartStep, Term, TermBase, TermStep,
+    ArithOp, CmpOp, CondExpr, Condition, ParamNames, PartStep, Term, TermBase, TermStep, VarCond,
 };
-use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::def::{DefId, DefKind};
 use crate::utils::diag::Label;
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
@@ -766,10 +766,7 @@ struct MutableLink {
 
 /// The variable with a condition that a place lies in.
 struct Constrained {
-    var: String,
-    cond: Condition,
-    /// the module that declares the variable
-    module: ModuleId,
+    var: VarCond,
     /// the steps from the variable to the place
     part: Vec<PartStep>,
     /// whether the place is the whole variable (not only what it owns)
@@ -778,7 +775,7 @@ struct Constrained {
 
 impl Constrained {
     fn declared(&self) -> Label {
-        Label { module: self.module, span: self.cond.span, msg: String::new() }
+        Label { module: self.var.module, span: self.var.cond.span, msg: String::new() }
     }
 }
 
@@ -788,9 +785,10 @@ type LockedPlaces = HashMap<LocalId, ExprId>;
 impl Checker<'_> {
     /// Writes to variables with conditions (D148) must be visible, so that each one can be checked: a mutable link
     /// to (a part of) such a variable — `&mut x` (also of a `sync` variable), a `mut` receiver, a mutable slice — is an error. A `lock`
-    /// of the whole variable is allowed (MIR construction checks every write through its binding), but a mutable
-    /// link to the binding's target is an error too, and so is a `lock` of a part that the condition reads.
-    pub(super) fn check_condition_writes(&mut self, body: &hir::Body) {
+    /// of the whole variable is allowed: its binding carries the condition from here on, also into the lambdas that
+    /// capture it, and MIR construction checks every write through it. A mutable link to the binding's target is an
+    /// error too, and so is a `lock` of a part that the condition reads.
+    pub(super) fn check_condition_writes(&mut self, body: &mut hir::Body) {
         use hir::ExprKind as K;
         let targets_of = |ex: &'_ hir::Expr| if let K::Lock { targets, .. } = &ex.kind { targets.clone() } else { Vec::new() };
         let targets: Vec<_> = body.exprs.iter().flat_map(targets_of).collect();
@@ -798,9 +796,11 @@ impl Checker<'_> {
         let mut found = Vec::new();
         for t in targets.iter().filter(|t| t.mutable) {
             let Some(at) = self.constrained_root(body, t.place, &locked) else { continue };
-            if !at.whole && at.cond.expr.reads(&TermBase::Var, &at.part) {
+            if at.whole {
+                body.locals[t.binding.0 as usize].cond = Some(Box::new(VarCond { derefs: 1, ..at.var }));
+            } else if at.var.cond.expr.reads(&TermBase::Var, &at.part) {
                 let (span, declared) = (body.expr(t.place).span, at.declared());
-                found.push(MutableLink { span, what: "locks a part of", var: at.var, shared: false, declared });
+                found.push(MutableLink { span, what: "locks a part of", var: at.var.name, shared: false, declared });
             }
         }
         for ex in &body.exprs {
@@ -815,7 +815,7 @@ impl Checker<'_> {
             };
             if let Some(at) = self.constrained_root(body, place, &locked) {
                 let (shared, declared) = (self.links_shared(ex.ty), at.declared());
-                found.push(MutableLink { span: ex.span, what, var: at.var, shared, declared });
+                found.push(MutableLink { span: ex.span, what, var: at.var.name, shared, declared });
             }
         }
         for m in found {
@@ -862,15 +862,15 @@ impl Checker<'_> {
         // (the steps to the place, the last one first)
         let mut part = Vec::new();
         let mut whole = true;
-        let (var, cond, module) = loop {
+        let var = loop {
             match &body.expr(cur).kind {
-                K::Local(l) => {
-                    let d = body.local(*l);
-                    break (d.name.clone(), d.cond.clone()?, self.module);
-                }
+                K::Local(l) => match locked.get(l) {
+                    Some(place) => cur = *place,
+                    None => break body.local(*l).cond.as_deref()?.clone(),
+                },
                 K::Static(g) => {
-                    let def = self.program.def(*g);
-                    break (def.name.clone(), self.static_conds.get(g)?.clone(), def.module);
+                    let (def, cond) = (self.program.def(*g), self.static_conds.get(g)?.clone());
+                    break VarCond { name: def.name.clone(), cond, module: def.module, derefs: 0 };
                 }
                 K::Field { base, index, .. } => {
                     part.push(PartStep::Field(*index));
@@ -881,11 +881,7 @@ impl Checker<'_> {
                     (cur, whole) = (*base, false);
                 }
                 K::Coerce { kind: Coercion::Reinterpret, expr } => cur = *expr,
-                K::Deref(x) if let K::Local(l) = &body.expr(*x).kind
-                    && let Some(place) = locked.get(l) =>
-                {
-                    cur = *place;
-                }
+                K::Deref(x) if matches!(&body.expr(*x).kind, K::Local(l) if locked.contains_key(l)) => cur = *x,
                 K::Deref(x) if matches!(self.types.kind(body.expr(*x).ty), TyKind::Owner { .. }) => {
                     (cur, whole) = (*x, false);
                 }
@@ -893,7 +889,7 @@ impl Checker<'_> {
             }
         };
         part.reverse();
-        Some(Constrained { var, cond, module, part, whole })
+        Some(Constrained { var, part, whole })
     }
 }
 

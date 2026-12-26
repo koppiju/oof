@@ -20,6 +20,7 @@ use crate::datastructures::types::conditions::{CondExpr, Term};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::passes::hbc::dataflow::loop_heads;
 use crate::passes::hbc::types::TypeRel;
+use crate::passes::mir_build::is_lifted;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::items::def_module;
@@ -350,10 +351,19 @@ fn unknown_hints(rel: &TypeRel, program: &Program, owner: DefId, failed: &Failed
             ));
             with_fix(d, clause_fix(*declared))
         }
-        ObligationReason::Write { var, .. } => d.hint(format!(
-            "compute the new value into a variable without a condition first, establish the condition on it (a test \
-             `if ..`{assume}) and then assign it to `{var}`"
-        )),
+        ObligationReason::Write { var, .. } => {
+            let d = d.hint(format!(
+                "compute the new value into a variable without a condition first, establish the condition on it (a test \
+                 `if ..`{assume}) and then assign it to `{var}`"
+            ));
+            match is_lifted(program, owner) {
+                true => d.hint(format!(
+                    "a lambda is checked on its own, without what is known about the other parts of `{var}`: assign the \
+                     whole value at once, or write the part outside of the lambda"
+                )),
+                false => d,
+            }
+        }
         // the error static mode reports for a precondition check (D-2026-12-22l)
         ObligationReason::Call { .. } => {
             let d = d.hint(format!(

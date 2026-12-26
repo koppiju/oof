@@ -1,0 +1,16 @@
+//@ run
+// A write of a part that the condition does not read cannot break it, also through the link of a captured variable.
+use std.io
+[i64; 4] data = [1, 2, 3, 4]
+struct P(usize at, usize other)
+
+u8 main() {
+    mut P p: p.at < 4 = P(2, 1)
+    set := () => {
+        p.other = 100
+        io::println(data[p.at])
+    }
+    set()
+    io::println(f"{data[p.at]} {p.other}")
+    0
+}

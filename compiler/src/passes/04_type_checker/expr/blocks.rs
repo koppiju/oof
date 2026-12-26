@@ -5,6 +5,7 @@ use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Intrinsic, LocalId, LocalKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::conditions::VarCond;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::type_checker::Checker;
@@ -143,7 +144,10 @@ impl<'p> Checker<'p> {
         }
         let assign = self.assign_instead(name, declared.is_none(), init, ty);
         let l = self.add_var_local(name, ty, modifier);
-        self.b.local_mut(l).cond = cond.and_then(|c| self.variable_condition(c, name, ty));
+        let cond = cond.and_then(|c| self.variable_condition(c, name, ty));
+        let module = self.module;
+        self.b.local_mut(l).cond =
+            cond.map(|cond| Box::new(VarCond { name: name.name.clone(), cond, module, derefs: 0 }));
         self.b.info_mut(l).declared_uninit = init.is_none();
         self.declare_local_or_fix(&name.name, l, name.span, assign);
         hir::Stmt::Local { local: l, init: init_id }

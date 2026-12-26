@@ -79,9 +79,6 @@ impl Builder<'_, '_> {
             self.body.sync_bindings.insert(l, p.clone());
             let depth = self.inner_depth(&p, &frame);
             self.frames.insert(l, InnerFrame { root: frame.root.clone(), depth, frame: frame.frame });
-            if t.mutable {
-                self.carry_condition(l, &p);
-            }
             self.at_span(header, |b| b.assign(Place::local(l), Rvalue::Link { mutable: t.mutable, place: p }));
         }
     }

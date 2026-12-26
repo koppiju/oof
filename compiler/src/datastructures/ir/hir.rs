@@ -12,7 +12,7 @@
 //! identifies the source construct for diagnostics and stable instrumentation ids.
 
 use crate::datastructures::cix::CixCall;
-use crate::datastructures::types::conditions::{Condition, Measure};
+use crate::datastructures::types::conditions::{Condition, Measure, VarCond};
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
@@ -285,10 +285,9 @@ pub struct LocalDecl {
     pub kind: LocalKind,
     /// declared `sync` (shared-mutable): only accessible as the target of a `lock` block
     pub sync: bool,
-    /// the condition every value of the variable satisfies (D148). Only a variable of link type carries the condition
-    /// of the link's target (a parameter of a function lifted from a `context` block that captures a variable with a
-    /// condition by link), since the condition of a variable never reads through links
-    pub cond: Option<Condition>,
+    /// the condition every value of the variable satisfies (D148), or of the variable that the local stands for as a
+    /// link: a binding of a `lock` block (`Checker::check_condition_writes`), a captured variable or binding
+    pub cond: Option<Box<VarCond>>,
     pub span: Span,
 }
 
