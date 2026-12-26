@@ -122,6 +122,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{MirOutput, TyCx, pretty};
 use crate::passes::resolver::Program;
+use crate::utils::cancel;
 use crate::utils::diag::Diag;
 use crate::utils::items::item_path;
 use crate::utils::timing;
@@ -470,6 +471,7 @@ impl Hbc<'_, '_> {
         // 1. checks other than lifetime and relocation
         let phase = timing::phase("1. ownership, bounds, access, concurrency");
         for d in &defs {
+            cancel::checkpoint();
             let body = &mir.bodies[d];
             self.verdicts.extend(ownership::Ownership::new(rel, body, &summaries).run());
             let (verdicts, subsumed) = bounds::Bounds::new(rel, body).run();
@@ -535,6 +537,7 @@ impl Hbc<'_, '_> {
         let arrays = timing::time("array parameters", || ArrayParams::compute(rel, &mir.bodies));
         let lends = |f: DefId, i: usize| !arrays.replaces(f, i);
         for d in &defs {
+            cancel::checkpoint();
             let body = &mir.bodies[d];
             let flow = LinkFlow::new(rel, body, &summaries);
             links.insert(*d, lifetime::local_links(&flow, &names));

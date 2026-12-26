@@ -859,6 +859,7 @@ fn print_report(program: &Program, instr_report: &Report, job: &Job) {
 mod tests {
     use super::*;
     use crate::passes::resolver::Overlay;
+    use crate::utils::cancel;
 
     /// The error messages of checking the single-module program `src`.
     fn errors(src: &str) -> Vec<String> {
@@ -942,6 +943,19 @@ mod tests {
         for pass in passes {
             assert!(report.lines().any(|line| line.starts_with(pass)), "{pass}:\n{report}");
         }
+    }
+
+    /// A check under a cancelled token stops at its first checkpoint; under a live one it runs to its end.
+    #[test]
+    fn a_cancelled_check_stops() {
+        let mut sources = Overlay::default();
+        let path = PathBuf::from("/virtual/main.oof");
+        sources.set(path.clone(), "u8 main() { 0 }\n".to_string());
+        let checked = || check(&path, &Default::default(), &sources, Options::default()).is_ok();
+        assert_eq!(cancel::run(cancel::Token::default(), checked), Ok(true));
+        let token = cancel::Token::default();
+        token.cancel();
+        assert_eq!(cancel::run(token, checked), Err(cancel::Cancelled));
     }
 
     #[test]
