@@ -277,6 +277,11 @@ fn check_warnings(expected: &[String], warnings: &[String]) -> Result<(), String
     }
 }
 
+/// Whether `OOF_PROGRAM` selects the program: it does if the name of the program contains it, or if it is not set.
+fn selected(program: &Path) -> bool {
+    std::env::var("OOF_PROGRAM").map_or(true, |part| program.file_stem().unwrap().to_string_lossy().contains(&part))
+}
+
 /// Builds and runs every program of `tests/programs` (checked against its directives: output, exit status, panic
 /// text, report, and the differential run with full instrumentation) with the ownership checks lowered as `repr`
 /// says, the metadata at `metadata` and the mirror tier `mirrors`. The programs run on a few threads: each build
@@ -290,8 +295,7 @@ fn run_all(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) {
         .filter(|p| p.extension().is_some_and(|e| e == "oof"))
         .collect();
     files.sort();
-    let filter = std::env::var("OOF_PROGRAM").ok();
-    files.retain(|f| filter.as_ref().is_none_or(|flt| f.file_stem().unwrap().to_string_lossy().contains(flt.as_str())));
+    files.retain(|f| selected(f));
     let results: Vec<(String, Result<(), String>)> = std::thread::scope(|scope| {
         let chunks: Vec<&[PathBuf]> = files.chunks(files.len().div_ceil(4).max(1)).collect();
         let workers: Vec<_> = chunks
@@ -359,11 +363,11 @@ fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
     files
 }
 
-/// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`, with the environment
-/// `build_env` of the compiler, e.g. `CC`) in both modes of hybrid borrow checking (only in the one its `//@ hbc`
-/// directive names, if any) and runs it in the environment `run_env`. Returns the runs that fail otherwise than their
-/// `//@ panic` / `//@ exit` directives expect or whose stderr mentions `sanitizer`, or `None` if the C compiler cannot
-/// build with the sanitizer.
+/// Builds every program of `files` that `OOF_PROGRAM` selects with the sanitizer flags `cflags` (through
+/// `OOFC_CFLAGS`, with the environment `build_env` of the compiler, e.g. `CC`) in both modes of hybrid borrow checking
+/// (only in the one its `//@ hbc` directive names, if any) and runs it in the environment `run_env`. Returns the runs
+/// that fail otherwise than their `//@ panic` / `//@ exit` directives expect or whose stderr mentions `sanitizer`, or
+/// `None` if the C compiler cannot build with the sanitizer.
 fn sanitized_failures(
     files: &[PathBuf],
     cflags: &str,
@@ -374,7 +378,7 @@ fn sanitized_failures(
     let out_dir = common::target_tmp().join(format!("programs-{}", sanitizer.to_lowercase()));
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut failures = Vec::new();
-    for f in files {
+    for f in files.iter().filter(|f| selected(f)) {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         let d = directives(&std::fs::read_to_string(f).unwrap());
         let modes = match (d.hbc_full, d.hbc_optimized) {
@@ -410,7 +414,8 @@ fn sanitized_failures(
                 None => run.status.code() == Some(d.exit.unwrap_or(0)),
             };
             if !expected || stderr.contains(sanitizer) {
-                failures.push(format!("{name} ({mode}):\n{stderr}"));
+                // (a program killed for lack of memory writes nothing: only its status says so)
+                failures.push(format!("{name} ({mode}), {}:\n{stderr}", run.status));
             }
         }
     }
