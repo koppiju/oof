@@ -1,0 +1,3 @@
+//@ compile-fail: the default value of `by` does not satisfy its condition
+u32 divide(u32 a, u32 by: by > 0 = 0) { a / by }
+u8 main() { divide(1, 1) as u8 }

@@ -55,6 +55,7 @@ mod affinity;
 mod aliases;
 mod assoc_consts;
 mod body;
+mod default_conditions;
 mod defaults;
 mod entry_hooks;
 mod exports;
@@ -197,6 +198,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.check_test_fns();
     cx.check_main();
     let typed = cx.finish();
+    default_conditions::check(program, &typed, diags);
     timing::note(|| format!("{} function bodies", typed.bodies.len()));
     typed
 }

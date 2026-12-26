@@ -77,4 +77,6 @@ fn two_overloads_that_both_need_default_values_are_ambiguous() {
 #[test]
 fn a_condition_over_other_parameters_is_left_to_the_calls() {
     accepted("u32 f(u32 lo, u32 hi: lo <= hi = 5) { hi - lo }\nu8 main() { f(9) as u8 }");
+    let text = "u32 f([]char s: s.len > 0 = \"\") { s.len as u32 }\nu8 main() { 0 }";
+    assert_eq!(check(text).unwrap_err(), ["the default value of `s` does not satisfy its condition"]);
 }
