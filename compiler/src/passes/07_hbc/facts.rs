@@ -761,10 +761,11 @@ impl Facts<'_> {
         };
         let pointed = |param: Local| {
             let link = args.get(param.0 as usize - 1)?.place()?.whole_local()?;
-            s.iter().find_map(|e| match e {
-                (None, Fact::Points(l, p)) if *l == link && stable(p) => Some(p.clone()),
+            // (the least of several, as the facts are not ordered)
+            s.iter().filter_map(|e| match e {
+                (None, Fact::Points(l, p)) if *l == link && stable(p) => Some(p),
                 _ => None,
-            })
+            }).min().cloned()
         };
         let moved = |l: Local| args.iter().any(|a| matches!(a, Operand::Move(p) if p.global.is_none() && p.local == l));
         let result = destination.whole_local();

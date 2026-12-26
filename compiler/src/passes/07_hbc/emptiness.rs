@@ -229,10 +229,11 @@ impl<'r> Emptiness<'r> {
                 // a test of a length, read before its operand (often moved) is killed
                 let length_test = match (rv, dest.whole_local()) {
                     (Rvalue::Binary(op, a, b), Some(c)) => zero_test(*op, a, b).and_then(|(n, nonzero)| {
-                        let array = s.iter().find_map(|f| match f {
-                            Fact::LenOf(m, p) if *m == n => Some(p.clone()),
+                        // (the least of several, as the facts are not ordered)
+                        let array = s.iter().filter_map(|f| match f {
+                            Fact::LenOf(m, p) if *m == n => Some(p),
                             _ => None,
-                        });
+                        }).min().cloned();
                         array.map(|p| Fact::LengthTest(c, p, nonzero))
                     }),
                     _ => None,

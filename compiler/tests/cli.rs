@@ -574,6 +574,33 @@ fn the_generated_c_is_the_same_in_every_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The report and the trace of the object-invariant inference are the same in every run, down to the reason
+/// given for each dropped invariant (several writes may break one; the first found is named, so the functions
+/// must be visited in a fixed order). The programs had varying reasons when the bodies were visited in hash order.
+#[test]
+fn the_report_and_the_invariant_trace_are_the_same_in_every_run() {
+    let programs = ["generic_stack", "list_link_escapes_unseen", "liboof_process", "generic_dlist", "ownership_descent_shapes"];
+    for name in programs {
+        let path = format!("tests/programs/{name}.oof");
+        let run = || {
+            let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
+                .args(["check", "--report=json", &path])
+                .env("OOFC_TRACE_INVARIANTS", "1")
+                .output()
+                .expect("failed to run the compiler");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            // (the line with the time the inference took is the only one allowed to differ)
+            let trace: String = stderr.lines().filter(|l| !l.starts_with("object invariants: ")).map(|l| format!("{l}\n")).collect();
+            (out.status.code(), out.stdout, trace)
+        };
+        let first = run();
+        assert!(first.2.contains("invariant dropped: "), "{name}: the trace names no dropped invariant:\n{}", first.2);
+        for _ in 0..5 {
+            assert!(run() == first, "{name}: a run printed a different report or trace than the first");
+        }
+    }
+}
+
 /// The C code of a large program is split into units that are compiled at the same time (`OOFC_C_UNITS` forces a
 /// number): they share a header, the program runs as in one unit (globals, `@tls` globals, contexts, strings), and
 /// the stack bounds stay proven over the call graph of all units. A build with fewer units removes the old ones.

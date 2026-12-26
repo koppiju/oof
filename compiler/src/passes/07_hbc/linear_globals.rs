@@ -280,10 +280,11 @@ impl Obligations<'_> {
             return Some(g);
         }
         let through_link = matches!(p.projection.first(), Some(Projection::Deref));
-        s.facts.iter().find_map(|f| match f {
+        // (the least of several, as the facts are not ordered)
+        s.facts.iter().filter_map(|f| match f {
             Fact::Alias(l, g) if *l == p.local && through_link => Some(*g),
             _ => None,
-        })
+        }).min()
     }
 
     /// The effect of block `b` (without its branch) on `s`.
@@ -353,10 +354,10 @@ impl Obligations<'_> {
             },
             (Rvalue::Len(p), Some(n)) => self.global_of(s, p).map(|g| Fact::LenOf(n, g)),
             (Rvalue::Binary(op, a, b), Some(c)) => zero_test(*op, a, b).and_then(|(n, nonzero)| {
-                s.facts.iter().find_map(|f| match f {
-                    Fact::LenOf(m, g) if *m == n => Some(Fact::LengthTest(c, *g, nonzero)),
+                s.facts.iter().filter_map(|f| match f {
+                    Fact::LenOf(m, g) if *m == n => Some(*g),
                     _ => None,
-                })
+                }).min().map(|g| Fact::LengthTest(c, g, nonzero))
             }),
             _ => None,
         };
@@ -426,10 +427,10 @@ impl Obligations<'_> {
             let p = args.get(i).and_then(Operand::place)?;
             self.global_of(s, p).or_else(|| {
                 // a link argument (`replace(&mut g, ..)`)
-                s.facts.iter().find_map(|f| match f {
+                s.facts.iter().filter_map(|f| match f {
                     Fact::Alias(l, g) if p.whole_local() == Some(*l) => Some(*g),
                     _ => None,
-                })
+                }).min()
             })
         };
         let mut emptied = None;
