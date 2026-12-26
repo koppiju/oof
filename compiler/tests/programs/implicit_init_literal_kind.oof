@@ -1,0 +1,37 @@
+//@ run
+// A literal chooses the implicit constructor (and the overload) of its own kind: an integer literal the one taking an
+// integer, a string literal the one taking `[]char` (its storage as it is) rather than `[char]` (a copy).
+use std.io
+
+enum Json(Num(f64), Int(i64), Str([char]), Null)
+
+impl Json {
+    @implicit
+    pub Self init(i64 v) { Json::Int(v) }
+    @implicit
+    pub Self init(f64 v) { Json::Num(v) }
+    @implicit
+    pub Self init([]char s) { Json::Str(f"slice {s}".to_str()) }
+    @implicit
+    pub Self init([char] s) { Json::Str(s) }
+}
+
+u0 show(Json j) {
+    match j {
+        Json::Num(x) => io::println(f"num {x}"),
+        Json::Int(x) => io::println(f"int {x}"),
+        Json::Str(s) => io::println(f"str {s}"),
+        Json::Null => io::println("null"),
+    }
+}
+
+u8 main() {
+    show(5)
+    show(2.5)
+    show("hi")
+    show(Json(7))
+    show(Json("x"))
+    [char] owned = "copy"
+    show(owned)
+    0
+}

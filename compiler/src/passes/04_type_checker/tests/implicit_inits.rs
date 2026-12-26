@@ -94,12 +94,33 @@ fn several_fitting_constructors_are_ambiguous() {
     let src = format!("{two}u8 main() {{ Big b = 1.5\n0 }}\n");
     err_labeled(
         &src,
-        "ambiguous implicit conversion from `{float}` to `Big` [oof never chooses",
+        "ambiguous implicit conversion from `{float}` to `Big` [oof chooses among implicit conversions only by",
         &["the `@implicit` constructor taking a `f64`", "the `@implicit` constructor taking a `f32`"],
     );
     assert!(fixed(&src, "ambiguous implicit conversion").contains("Big b = Big(1.5)"));
     // a value of one parameter type is not ambiguous
     ok(&format!("{two}u8 main() {{ f32 x = 1.5\nBig b = x\n0 }}\n"));
+}
+
+/// A literal chooses the constructor of its own kind: an integer literal an integer parameter, a string literal the
+/// text type that keeps its storage.
+#[test]
+fn literals_choose_the_constructor_of_their_kind() {
+    let json = "@copy enum J(I(i64), F(f64))\nimpl J {\n    @implicit pub Self init(i64 v) { J::I(v) }\n    \
+                @implicit pub Self init(f64 v) { J::F(v) }\n}\n";
+    let t = ok(&format!("{json}u8 main() {{ J a = 5\nJ b = 2.5\n0 }}\n"));
+    let params: Vec<String> = main_body(&t)
+        .exprs
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ExprKind::Call { callee, .. } => Some(ty_name(&t, t.fns[callee].params[0].ty)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(params, ["i64", "f64"]);
+    let text = "struct Name([char] s)\nimpl Name {\n    @implicit pub Self init([]char s) { Self(s.to_str()) }\n    \
+                @implicit pub Self init([char] s) { Self(s) }\n}\n";
+    ok(&format!("{text}u8 main() {{ Name n = \"ju\"\n0 }}\n"));
 }
 
 #[test]

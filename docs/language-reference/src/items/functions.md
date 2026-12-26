@@ -160,7 +160,7 @@ compile error.
 ```oof
 print(5u32)         // print(u32): exact
 print(5.0)          // print(f64): an untyped float literal takes its default type f64
-print(5)            // error: ambiguous, the literal converts to u32 and to f64 equally well
+print(5)            // print(u32): an integer literal prefers an integer type (since 0.0.9; before: ambiguous)
 ```
 
 A function name used as a value (to obtain a [function pointer](../types/functions.md)) selects the overload

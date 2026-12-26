@@ -171,7 +171,11 @@ Rules:
    converts only in its own module, a `pub` one everywhere.
 5. The conversion must be unique. Several fitting implicit constructors (`init(f64)` and `init(f32)` for `1.5`), or
    an implicit constructor competing with a built-in conversion (from an `@implicit ext` type of the struct), are
-   an error that names every candidate and proposes the explicit form `T(x)`.
+   an error that names every candidate and proposes the explicit form `T(x)`. The one exception is the kind of a
+   literal (*since 0.0.9*): an integer literal takes a constructor with an integer parameter rather than one with a
+   floating point parameter (`init(i64)` before `init(f64)` for `5`), and a string literal the text type that keeps
+   its storage rather than one that copies it (`init([]char)` before `init([char])` for `"ju"`). Among parameters of
+   the same kind (`i32` and `i64`, `f32` and `f64`) a literal does not choose.
 6. The value is passed as the argument of a written call would be: moved, or copied if it is a copy value. In
    overload resolution an implicit constructor ranks after every built-in conversion
    ([Overload resolution](../expr/calls.md#overload-resolution)).

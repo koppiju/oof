@@ -19,13 +19,15 @@ pub(super) const RANK_EXACT: u8 = 0;
 pub(super) const RANK_LINK: u8 = 1;
 /// numeric widening, an untyped literal taking a non-default type
 pub(super) const RANK_WIDEN: u8 = 2;
+/// an untyped integer literal taking a floating point type: an integer type is preferred for it
+pub(super) const RANK_INT_AS_FLOAT: u8 = 3;
 /// `T` → `?T`, `none` → `?T`
-pub(super) const RANK_WRAP: u8 = 3;
+pub(super) const RANK_WRAP: u8 = 4;
 /// `[T; N]`, `&[T; N]` → `[T]`: allocates and copies, so every other conversion is preferred
-pub(super) const RANK_ALLOC: u8 = 4;
+pub(super) const RANK_ALLOC: u8 = 5;
 /// a call of an `@implicit` constructor (`implicit_inits.rs`): runs code of its own, so every built-in conversion is
 /// preferred
-pub(super) const RANK_IMPLICIT: u8 = 5;
+pub(super) const RANK_IMPLICIT: u8 = 6;
 
 /// Whether a conversion may allocate a new growable array (`growable.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +58,8 @@ fn int_to_float_exact(a: IntTy, f: FloatTy) -> bool {
 
 impl<'p> Checker<'p> {
     /// Structural equality of two types modulo inference variables. With `commit`, variables are unified/bound.
-    /// Returns the rank of the match (`RANK_EXACT`, or `RANK_WIDEN` if a literal takes a non-default type).
+    /// Returns the rank of the match (`RANK_EXACT`; `RANK_WIDEN` if a literal takes a non-default type,
+    /// `RANK_INT_AS_FLOAT` if an integer literal takes a floating point type).
     pub(super) fn eq_infer(&mut self, a: TyId, b: TyId, commit: bool) -> Option<u8> {
         let a = self.infer.shallow(&mut self.types, a);
         let b = self.infer.shallow(&mut self.types, b);
@@ -142,10 +145,15 @@ impl<'p> Checker<'p> {
         match self.infer.can_bind(&self.types, v, number) {
             BindCheck::Ok => {
                 let default = self.infer.default_of(&mut self.types, v);
+                let int_as_float = self.infer.kind(v) == VarKind::Int && matches!(self.types.kind(number), TyKind::Float(_));
                 if commit {
                     self.infer.bind(v, ty);
                 }
-                Some(if default == ty { RANK_EXACT } else { RANK_WIDEN })
+                Some(match default == ty {
+                    true => RANK_EXACT,
+                    false if int_as_float => RANK_INT_AS_FLOAT,
+                    false => RANK_WIDEN,
+                })
             }
             BindCheck::Incompatible => None,
             BindCheck::OutOfRange { value, span } => {
