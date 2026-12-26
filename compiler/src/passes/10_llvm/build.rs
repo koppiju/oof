@@ -12,6 +12,7 @@ use std::process::Command;
 use super::LlvmProgram;
 use super::bridge::BridgeParts;
 use super::runtime_library::{self, Generate};
+use super::sanitizers::Sanitizers;
 use crate::datastructures::native::NativeLibs;
 use crate::datastructures::stack::StackUse;
 use crate::passes::c_parts::clang::{self, C_FLAGS, IR_FLAGS, Job, run};
@@ -81,14 +82,17 @@ fn compile_modules(program: &LlvmProgram, count: usize, dir: &Path, flags: &[&st
     let split = modules.len() > 1;
     let bridge = write(BRIDGE, &program.bridge.source(if split { BridgeParts::Called } else { BridgeParts::All }))?;
     let bitcode = dir.join("oof_bridge.bc");
+    let sanitizers = Sanitizers::of(flags);
     let include = [std::ffi::OsString::from("-I"), dir.as_os_str().to_owned()];
     timing::time("clang bridge", || {
-        run(Command::new(clang::program()).args(C_FLAGS).args(flags).args(&include).args(["-c", "-emit-llvm"]).arg(&bridge).arg("-o").arg(&bitcode))
+        let mut clang = Command::new(clang::program());
+        clang.args(C_FLAGS).args(flags).args(sanitizers.bridge_flags()).args(&include);
+        run(clang.args(["-c", "-emit-llvm"]).arg(&bridge).arg("-o").arg(&bitcode))
     })?;
     let link = if split { "-mlink-builtin-bitcode" } else { "-mlink-bitcode-file" };
     let mut jobs = Vec::new();
     for (k, text) in modules.iter().enumerate() {
-        let source = write(&part_name("oof_program", k, "ll"), text)?;
+        let source = write(&part_name("oof_program", k, "ll"), &sanitizers.mark(text))?;
         let mut args: Vec<std::ffi::OsString> = IR_FLAGS.iter().map(Into::into).collect();
         args.extend(["-Xclang", link, "-Xclang"].map(Into::into));
         args.push(bitcode.clone().into_os_string());

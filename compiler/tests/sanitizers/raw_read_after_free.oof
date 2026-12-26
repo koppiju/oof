@@ -1,0 +1,23 @@
+// Reads memory through a raw pointer after it is freed: AddressSanitizer must report it. The optimizer knows little about
+// `reallocarray` and the number of elements, so the reads stay in the program.
+use std.io
+
+extern "C" {
+    #mut u0 reallocarray(#mut u0 p, usize n, usize size)
+    #mut u0 memset(#mut u0 p, i32 byte, usize n)
+    u0 free(#mut u0 p)
+    i32 getpid()
+}
+
+u8 main() {
+    n := (unsafe getpid()) as usize % 5 + 3
+    mut sum := 0i64
+    unsafe {
+        p := reallocarray(0usize as #mut u0, n, 8) as #mut i64
+        discard memset(p as #mut u0, 1, n * 8)
+        free(p as #mut u0)
+        for i in 0..n { sum += *(p + i) }
+    }
+    io::println(f"{sum}")
+    0
+}

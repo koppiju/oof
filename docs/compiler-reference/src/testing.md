@@ -72,6 +72,10 @@ GCC, tests whether this is true. There are two runs:
   ones. It takes longer and must be started with the command in the table above, for example after changes to the parts for
   threads. `OOF_TSAN_CC` names another program for linking.
 
+`a_data_race_in_generated_code_is_reported` tests the opposite: a program with a data race in `unsafe` code
+(`tests/sanitizers/raw_write_race.oof`) must be reported. If it isn't, ThreadSanitizer doesn't check the code that the
+compiler generates, and the runs above say nothing.
+
 The C tests of the runtime also run with ThreadSanitizer: `cargo test --test runtime`.
 
 ## AddressSanitizer and UndefinedBehaviorSanitizer
@@ -79,3 +83,4 @@ The C tests of the runtime also run with ThreadSanitizer: `cargo test --test run
 AddressSanitizer finds wrong memory accesses and memory that is never freed. Several tests in `tests/programs.rs` use it: those
 about memory leaks, those with `unsafe` code, and `runtime_edge_cases_are_sanitizer_clean`. The last one also uses
 UndefinedBehaviorSanitizer and tests special cases such as empty slices and allocations that are too large.
+`a_use_after_free_in_generated_code_is_reported` makes sure that AddressSanitizer checks the generated code.

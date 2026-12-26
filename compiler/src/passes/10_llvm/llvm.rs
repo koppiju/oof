@@ -27,7 +27,7 @@
 //!
 //! **Files:** `ir.rs` (textual IR), `layout.rs` (layouts of the C representation), `abi.rs` (signatures, calls),
 //! `bridge.rs` (the C bridge), `body.rs` with `body/` (the code of bodies), `debug.rs` with `debug/` (debug
-//! information, D245), `build.rs` (clang, frames).
+//! information, D245), `build.rs` (clang, frames), `sanitizers.rs` (builds with a sanitizer of clang).
 
 mod abi;
 mod body;
@@ -39,6 +39,7 @@ pub(crate) mod ir;
 pub(crate) mod layout;
 mod module;
 pub mod runtime_library;
+mod sanitizers;
 pub(crate) mod type_sizes;
 
 use std::mem::take;

@@ -1,0 +1,25 @@
+// Two tasks write the same memory through raw pointers without a lock: ThreadSanitizer must report a data race.
+// `reallocarray` is a function the optimizer knows little about, so the writes stay in the program.
+use std.thread
+
+extern "C" {
+    #mut u0 reallocarray(#mut u0 p, usize n, usize size)
+    u0 free(#mut u0 p)
+}
+
+u0 fill(usize address) {
+    p := address as #mut i64
+    for i in 0..1000 {
+        unsafe { *p = i as i64 }
+    }
+}
+
+u8 main() {
+    address := unsafe reallocarray(0usize as #mut u0, 1, 8) as usize
+    a := thread::spawn { fill(address) }
+    b := thread::spawn { fill(address) }
+    a->join()
+    b->join()
+    unsafe free(address as #mut u0)
+    0
+}

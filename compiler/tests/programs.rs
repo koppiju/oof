@@ -440,6 +440,35 @@ fn concurrent_programs_are_race_free() {
     }
 }
 
+/// ThreadSanitizer sees the accesses of the program itself: the data race of `tests/sanitizers/raw_write_race.oof` is
+/// reported. Without this, `concurrent_programs_are_race_free` could pass because nothing is checked.
+#[test]
+fn a_data_race_in_generated_code_is_reported() {
+    assert_reported("raw_write_race", "-fsanitize=thread -g", "ThreadSanitizer: data race");
+}
+
+/// AddressSanitizer sees the accesses of the program itself: the reads of freed memory in
+/// `tests/sanitizers/raw_read_after_free.oof` are reported. Without this, `raw_memory_programs_are_asan_clean` and the
+/// tests for leaks could pass because nothing is checked.
+#[test]
+fn a_use_after_free_in_generated_code_is_reported() {
+    assert_reported("raw_read_after_free", "-fsanitize=address -g", "AddressSanitizer: heap-use-after-free");
+}
+
+/// Builds the program `name` of `tests/sanitizers`, which contains an error, with the sanitizer flags `cflags` and
+/// asserts that its run ends with the report `report` in both modes of hybrid borrow checking. Does nothing if the C
+/// compiler cannot build with the sanitizer.
+fn assert_reported(name: &str, cflags: &str, report: &str) {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sanitizers").join(format!("{name}.oof"));
+    if !selected(&file) {
+        return;
+    }
+    if let Some(runs) = sanitized_failures(&[file], cflags, report, &[], &[]) {
+        assert_eq!(runs.len(), 2, "{name} must fail in both modes:\n{}", runs.join("\n"));
+        assert!(runs.iter().all(|run| run.contains(report)), "no report `{report}`:\n{}", runs.join("\n"));
+    }
+}
+
 /// The routine ThreadSanitizer run (D-2026-12-21g): every `//@ run` program that starts threads or takes locks — the
 /// `concurrency_*` programs and every program mentioning `sync`, `spawn`, `context`, `lock`, `thread` or a task —
 /// built with `-fsanitize=thread` and linked by clang in both modes of hybrid borrow checking, runs without a

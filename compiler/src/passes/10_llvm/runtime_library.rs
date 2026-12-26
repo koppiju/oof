@@ -25,6 +25,7 @@ use std::sync::Mutex;
 
 use super::LlvmProgram;
 use super::bridge::BridgeParts;
+use super::sanitizers::Sanitizers;
 use crate::passes::c_parts::clang::{self, C_FLAGS, IR_FLAGS, Job, run};
 use crate::passes::c_parts::stack_usage::Frames;
 use crate::passes::c_parts::{Foreign, HEADER_FILE, compiler_identity, rt_cache, runtime_headers};
@@ -111,9 +112,10 @@ fn compile(program: &LlvmProgram, flags: &[&str], dir: &Path) -> Result<Frames, 
         write(&dir.join(name), text)?;
     }
     write(&dir.join(BRIDGE), &program.bridge.source(BridgeParts::Called))?;
-    write(&dir.join(SOURCE), &library_ir(&program.modules(1).concat()))?;
+    let sanitizers = Sanitizers::of(flags);
+    write(&dir.join(SOURCE), &sanitizers.mark(&library_ir(&program.modules(1).concat())))?;
     let mut bridge = std::process::Command::new(clang::program());
-    bridge.current_dir(dir).args(C_FLAGS).args(flags).args(["-I", ".", "-c", "-emit-llvm", BRIDGE, "-o", BRIDGE_BITCODE]);
+    bridge.current_dir(dir).args(C_FLAGS).args(flags).args(sanitizers.bridge_flags()).args(["-I", ".", "-c", "-emit-llvm", BRIDGE, "-o", BRIDGE_BITCODE]);
     run(&mut bridge)?;
     let mut args: Vec<std::ffi::OsString> = IR_FLAGS.iter().map(Into::into).collect();
     args.extend(["-Xclang", "-mlink-builtin-bitcode", "-Xclang", BRIDGE_BITCODE].map(Into::into));
