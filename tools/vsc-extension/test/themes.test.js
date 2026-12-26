@@ -34,6 +34,18 @@ test("the committed themes are the generated ones, and the extension offers them
   assert.deepStrictEqual(offered, expected);
 });
 
+test("the defaults of the extension give attributes the colour of the theme", () => {
+  // these defaults overrule the theme: they make attributes bold
+  const { "editor.semanticTokenColorCustomizations": semantic, "editor.tokenColorCustomizations": textMate } =
+    contributes.configurationDefaults;
+  for (const { label, path: file } of contributes.themes) {
+    const { attribute } = JSON.parse(fs.readFileSync(path.join(__dirname, "..", file), "utf8")).semanticTokenColors;
+    const colour = attribute.foreground ?? attribute;
+    assert.equal(semantic[`[${label}]`].rules["attribute:oof"].foreground, colour, label);
+    assert.equal(textMate[`[${label}]`].textMateRules[0].settings.foreground, colour, label);
+  }
+});
+
 test("oof files have an icon for light and dark themes", () => {
   const { icon } = contributes.languages.find((l) => l.id === "oof");
   for (const file of [icon.light, icon.dark]) {
