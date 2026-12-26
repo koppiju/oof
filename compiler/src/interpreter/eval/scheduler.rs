@@ -194,8 +194,9 @@ impl<'a> Machine<'a> {
     }
 
     /// Runs the tasks until `done` holds (checked between slices). The tasks that wait in nested runs do not run.
+    /// Afterwards the statement that waited goes on, at its own place in the source.
     pub(crate) fn run_tasks(&mut self, done: &dyn Fn(&Self) -> bool) -> Run<()> {
-        let home = self.current;
+        let (home, span) = (self.current, self.span);
         while !done(self) {
             self.start_queued();
             let Some(next) = self.pick() else { return Err(self.deadlock()) };
@@ -204,6 +205,7 @@ impl<'a> Machine<'a> {
             self.run_slice()?;
         }
         self.switch_to(home);
+        self.span = span;
         Ok(())
     }
 

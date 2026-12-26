@@ -218,9 +218,11 @@ impl<'a> Machine<'a> {
 
     /// Calls the function `def` from the runtime with the argument values `args` and runs it to its return; its
     /// result, and the state of the destructor arguments `destructor` (for an implicit destructor) at its end.
+    /// Afterwards the statement that needed the call goes on: if one of its checks fails, the message names the place
+    /// of that statement, not one in `def`.
     pub(crate) fn call_nested(&mut self, def: DefId, args: Vec<Val>, destructor: Option<DestructorArgs>) -> Run<(Val, Option<DestructorArgs>)> {
         let Some(body) = self.bodies.get(&def) else { return Err(self.unsupported("a runtime call of a function without body")) };
-        let depth = self.frames.len();
+        let (depth, span) = (self.frames.len(), self.span);
         self.enter(body, &args, None)?;
         if let Some(f) = self.frames.last_mut() {
             f.destructor = destructor;
@@ -235,6 +237,7 @@ impl<'a> Machine<'a> {
         self.tasks[task].nested -= 1;
         self.nested_runs -= 1;
         result?;
+        self.span = span;
         Ok(self.returned.take().expect("the frame returned"))
     }
 

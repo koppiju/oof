@@ -360,6 +360,36 @@ fn overflow_panics_like_native() {
     assert!(err.starts_with("panic: integer overflow\n  at "), "{err}");
 }
 
+/// The destructor stores a link that the lifetime check after it finds: the panic names the destruction, as in a
+/// native build, not the statement in the destructor that ran last.
+#[test]
+fn a_failed_lifetime_check_after_a_destructor_names_the_destruction() {
+    let src = "struct Child(i64 v)
+
+@tls
+mut ?&Child last = none
+
+struct Node(*Child child)
+
+impl Node {
+    @implicit
+    pub u0 drop(Self self) {
+        last = some(&*self.child)
+    }
+}
+
+u8 main() {
+    mut node := new Node(new Child(7))
+    node = new Node(new Child(8))
+    if some(child) = last { child.v as u8 } else { 0 }
+}
+";
+    let (_, err, code) = run_source("destruction", src);
+    assert_eq!(code, interpreter::PANIC_STATUS);
+    assert!(err.contains("while links to it still exist"), "{err}");
+    assert!(err.trim_end().ends_with("destruction.oof:17:5"), "{err}");
+}
+
 #[test]
 fn a_runaway_loop_stops_at_the_step_limit() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("interpreter-limit-{}", std::process::id()));

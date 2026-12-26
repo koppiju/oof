@@ -2047,6 +2047,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   links to the object. Another task could be in a `lock` block on it. The check now comes first, as for every other
   shared object. The last versions rejected such programs with "internal error: `*o` is used without its lock"; they
   compile again.
+- `oofc run --interpret` names the same place as a native build when a check fails after a destructor has run: the
+  destruction, for example the assignment that overwrites the owner. Before, it named the last statement that the
+  destructor ran.
 
 ## 0.0.4 — 2026-11-26
 
