@@ -45,18 +45,24 @@ hover or completion right after an edit is answered in about 75 ms (it was 380 m
 for the whole pipeline); the diagnostics follow after about 340 ms. The runtime checks shown by hover are those of
 the last completed check.
 
-*Since 0.0.9.* Typing waits for the compiler as little as possible:
+*Since 0.0.9.* Typing never waits for the compiler:
 
-- the front end of the edited text runs in the background right away, and requests wait only for it;
+- the front end of the edited text runs in the background right away; hover, completion and go to definition are
+  answered meanwhile from the last analysis if the edit cannot have moved what they ask about: only one file
+  changed, the request is about a top-level item of that file that ends before the first changed line, and the
+  answer points at no changed line. Otherwise (and for the other requests) the request waits for the analysis of the
+  edited text. An edit in another item can still change such an answer (the signature of a function declared further
+  down); it is up to date once the front end is done, a fraction of a second later;
 - the diagnostics are checked once the edits pause for the delay of the setting `diagnostics.delay` (200 ms by
   default, see below), so that a burst of keystrokes is checked once, for its last text;
 - an edit cancels the check of an older text: the passes stop at their next phase (or the next function of the
   longest analyses) and the newest text is checked instead;
 - the diagnostics of the file edited last are published first, then those of the other open files.
 
-On the generated 4,200-line module `m3.oof` of the compile-time corpus (whose check takes about 1.9 s), after a burst of
-10 keystrokes 30 ms apart the diagnostics arrive 2.2 s after the last keystroke instead of 3.4 s (a single keystroke
-waits the delay longer for its diagnostics). Once the edits pause, the diagnostics are the same as those of a server that got the last text right
+On the generated 4,200-line module `m3.oof` of the compile-time corpus (whose check takes about 1.9 s), a hover right
+after a keystroke is answered in 4 ms instead of 95 ms, and after a burst of 10 keystrokes 30 ms apart the
+diagnostics arrive 2.2 s after the last keystroke instead of 3.4 s (a single keystroke waits the delay longer for its
+diagnostics). Once the edits pause, the diagnostics are the same as those of a server that got the last text right
 away.
 
 ### Half-written code
@@ -120,7 +126,7 @@ functions and of their instances refer to the generic definitions.
 - **Document symbols** (the outline) lists the items of a file with their members: the fields of structs, the
   variants of enums and the functions of impls and traits.
 
-After an edit, a request waits at most for the front end (see above).
+After an edit, a request waits at most for the front end; hover, completion and go to definition usually do not wait at all (see above).
 
 ### Navigating into the library
 

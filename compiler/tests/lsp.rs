@@ -2464,3 +2464,39 @@ fn diagnostics_wait_for_a_pause_in_the_edits_but_requests_do_not() {
     assert_eq!(diagnostics, quiet_diagnostics(&main, edited));
     client.shutdown();
 }
+
+const STALE_PROGRAM: &str = "u32 twice(u32 x) {\n    x * 2\n}\nu8 main() {\n    y := twice(3)\n    z := thrice(y)\n    \
+    0\n}\nu32 thrice(u32 x) {\n    x * 3\n}\n";
+
+/// Right after an edit, hover, completion and go to definition answer as for the edited text: from the last
+/// analysis where the edit cannot have changed the answer, otherwise from the edited text.
+#[test]
+fn requests_right_after_an_edit_answer_for_the_edited_text() {
+    let main = uri(&workspace("stale").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, STALE_PROGRAM);
+    client.diagnostics(&main);
+    let mut version = 1;
+    let mut edit = |client: &mut Client, text: &str| {
+        version += 1;
+        client.change(&main, version, text);
+    };
+    // an edit in a later function: `main` is answered as before
+    let text = STALE_PROGRAM.replace("x * 3", "x * 4");
+    edit(&mut client, &text);
+    assert!(client.hover(&main, &text, "y", 0).unwrap().contains("u32 y"));
+    let definition = client.request("textDocument/definition", at(&main, &text, "twice", 1));
+    assert_eq!(definition["range"]["start"], position(&text, "twice", 0));
+    // a line inserted before `thrice` moves its declaration
+    let text = STALE_PROGRAM.replace("u32 thrice", "\nu32 thrice");
+    edit(&mut client, &text);
+    let definition = client.request("textDocument/definition", at(&main, &text, "thrice", 0));
+    assert_eq!(definition["range"]["start"], position(&text, "thrice", 1));
+    // an edit in `main` changes the type of `y` below it
+    let text = STALE_PROGRAM.replace("twice(3)", "7u8");
+    edit(&mut client, &text);
+    assert!(client.hover(&main, &text, "y", 1).unwrap().contains("u8 y"));
+    let items = client.completions_after(&main, &text, "thrice(y", 0);
+    assert!(items.iter().any(|i| i.starts_with("y: ")), "{items:#?}");
+    client.shutdown();
+}

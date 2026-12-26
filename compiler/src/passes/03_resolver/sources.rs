@@ -76,6 +76,11 @@ impl Overlay {
     pub fn get(&self, path: &Path) -> Option<&str> {
         self.files.get(path).map(String::as_str)
     }
+
+    /// The overlaid files with their contents, in no particular order.
+    pub fn files(&self) -> impl Iterator<Item = (&Path, &str)> {
+        self.files.iter().map(|(path, text)| (path.as_path(), text.as_str()))
+    }
 }
 
 impl SourceProvider for Overlay {

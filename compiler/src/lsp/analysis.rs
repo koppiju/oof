@@ -167,8 +167,8 @@ impl Analysis {
     }
 }
 
-/// A front-end analysis with the texts of the open documents it was made from and their generation (the server
-/// counts the edits).
+/// A front-end analysis with the texts of the open documents it was made from: the generation of the texts (the
+/// server counts the edits) and the texts themselves, which tell what an edit since changed ([`super::stale`]).
 #[derive(Debug, Default)]
 pub struct Snapshot {
     pub analysis: Analysis,
