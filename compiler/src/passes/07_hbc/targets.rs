@@ -415,14 +415,20 @@ impl<'r> Flow<'r> {
         }
     }
 
-    /// The members of the solution of `read` that fit the key.
-    fn targets(&self, read: &Option<Src>, key: &FnKey) -> BTreeSet<DefId> {
-        let fits = |f: &DefId| self.keys.get(f) == Some(key);
+    /// The solution of `read`: the functions whose address may be in the pointer read there, whatever their type
+    /// (a function converted to a type with a wider error set keeps its own key).
+    fn targets(&self, read: &Option<Src>) -> BTreeSet<DefId> {
         match read {
-            Some(Src::Fn(f)) => [*f].into_iter().filter(fits).collect(),
-            Some(Src::Slot(s)) => self.sol.get(s).into_iter().flatten().copied().filter(fits).collect(),
+            Some(Src::Fn(f)) => [*f].into(),
+            Some(Src::Slot(s)) => self.sol.get(s).into_iter().flatten().copied().collect(),
             None => BTreeSet::new(),
         }
+    }
+
+    /// Whether every one of `targets` has the type `key` of the call, so that a direct call of it is the call
+    /// through the pointer.
+    fn typed_as(&self, targets: &BTreeSet<DefId>, key: &FnKey) -> bool {
+        targets.iter().all(|f| self.keys.get(f) == Some(key))
     }
 
     /// Solves the constraints, adding those of the targets of calls through pointers as they are found.
@@ -432,9 +438,9 @@ impl<'r> Flow<'r> {
             self.propagate();
             let mut added = false;
             for k in 0..self.calls.len() {
-                let (def, b, read, key) = &self.calls[k];
+                let (def, b, read, _) = &self.calls[k];
                 let (def, b) = (*def, *b);
-                for f in self.targets(read, key) {
+                for f in self.targets(read) {
                     if !wired.insert((k, f)) {
                         continue;
                     }
@@ -471,16 +477,22 @@ pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) -> 
     let mut res = Resolution::default();
     let mut rewrites: Vec<(DefId, usize, Vec<DefId>)> = Vec::new();
     for (def, b, read, key) in &flow.calls {
-        let targets = flow.targets(read, key);
+        let targets = flow.targets(read);
         let known = !flow.foreign.contains(key) && read.is_some();
-        let fits = !targets.is_empty() && targets.len() <= MAX_TARGETS && targets.iter().all(|f| bodies.contains_key(f));
+        // an empty set is known as well: no function reaches the pointer, so the call is never executed; a target
+        // of another type (converted to the type of the pointer) is not called directly
+        let fits = targets.len() <= MAX_TARGETS
+            && flow.typed_as(&targets, key)
+            && targets.iter().all(|f| bodies.contains_key(f));
         if known && fits {
             rewrites.push((*def, *b, targets.into_iter().collect()));
             res.devirtualized += 1;
         } else {
             res.kept += 1;
-            // a call that stays may reach every function of its type whose address is taken
+            // a call that stays may reach every function of its type whose address is taken, and the functions of
+            // other types found to reach it
             res.escaping.extend(flow.keys.iter().filter(|(_, k)| *k == key).map(|(f, _)| *f));
+            res.escaping.extend(targets);
         }
     }
     // functions of a foreign type may be called by code the compiler does not see
@@ -496,7 +508,8 @@ pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) -> 
 }
 
 /// Replaces the call through a pointer that terminates block `b` by comparisons of the pointer with each of the
-/// `targets`, each followed by a direct call of that target; a pointer equal to none of them panics.
+/// `targets`, each followed by a direct call of that target; a pointer equal to none of them panics (with no
+/// target the block only panics).
 fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
     let term = body.blocks[b].terminator.clone();
     let TerminatorKind::Call { callee: Callee::Indirect(op), args, destination, target, .. } = term.kind else {
@@ -507,10 +520,15 @@ fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
         Operand::Move(p) => Operand::Copy(p),
         o => o,
     };
+    let origin = term.origin;
+    let Some(first) = targets.first() else {
+        // no function reaches the pointer: the place it is read from holds none where this call would run
+        body.blocks[b].terminator = Terminator { kind: TerminatorKind::Panic(OUTSIDE_TARGET_SET.into()), origin };
+        return;
+    };
     let span = body.span;
     let test = Local(body.locals.len() as u32);
     body.locals.push(LocalDecl { ty: bool_ty, mutable: true, sync: false, name: None, span, cond: None });
-    let origin = term.origin;
     let block = |statements: Vec<Statement>, kind: TerminatorKind| BasicBlock {
         statements,
         terminator: Terminator { kind, origin },
@@ -547,7 +565,7 @@ fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
         new_blocks.push(next);
     }
     let bb = &mut body.blocks[b];
-    bb.statements.push(compare(targets[0]));
+    bb.statements.push(compare(*first));
     bb.terminator = Terminator {
         kind: TerminatorKind::If { cond: Operand::Copy(Place::local(test)), then: call_block(0), else_: test_block(0) },
         origin,
