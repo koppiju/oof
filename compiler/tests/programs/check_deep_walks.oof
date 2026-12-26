@@ -46,9 +46,13 @@ DList list(i64 n) {
     l
 }
 
-u8 main() {
-    n := 1000000
-    mut l := list(n)
+// The depth: a walk that recurses takes at least 32 bytes a node and overflows a stack of 8 MB from 262,144 nodes on. Each
+// walk has a function of its own, so that its lists are gone before the next one (with ThreadSanitizer, a million nodes at
+// the same time took 3 GB).
+i64 depth() { 400000 }
+
+u0 owned_and_installed() {
+    mut l := list(depth())
     x := new DNode(-1, none, none)
     graft(&mut *x, &mut l)
     other := new DNode(-2, none, none)
@@ -56,18 +60,30 @@ u8 main() {
     io::println(f"owns: {owns(x, w.value)}")
     w.next = some(x)
     io::println(f"installed under the node of value {w.value}")
-    deep := list(n)
+}
+
+u0 installed_under_deep_list() {
+    deep := list(depth())
     y := new DNode(-3, none, none)
-    mut l3 := list(n)
-    graft(&mut *y, &mut l3)
+    mut l := list(depth())
+    graft(&mut *y, &mut l)
     &mut DNode last = deep.tail?!
     last.next = some(y)
     io::println(f"installed under the node of value {last.value}")
-    l2 := list(n)
+}
+
+u0 moved_into_context() {
+    l := list(depth())
     p := thread::spawn {
-        moved := l2
+        moved := l
         moved.sum()
     }
     io::println(f"sum: {Future::join(p)}")
+}
+
+u8 main() {
+    owned_and_installed()
+    installed_under_deep_list()
+    moved_into_context()
     0
 }
