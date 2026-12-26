@@ -65,7 +65,7 @@ impl<'p> Checker<'p> {
         // the elements of a literal take the slice's element type, as they would with `&` (`[u32; 2]`)
         let from = self.resolve(self.ety(e));
         if let TyKind::Array { elem: x, .. } | TyKind::Buffer(x) = self.kind_of(from) {
-            self.eq_infer(x, elem, true);
+            self.take_type_hint(x, elem);
         }
         let from = self.resolve(from);
         let (fs, ts) = (self.ty_str(from), self.ty_str(to));

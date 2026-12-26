@@ -23,11 +23,34 @@ impl<'p> Checker<'p> {
         let Some(pattern) = self.fns.get(&f).and_then(|s| s.self_ty) else { return Some(vec![]) };
         let ty = self.resolve(ty);
         let inherited = self.generics_of(f).inherited;
-        let args = self.types.instance_args(pattern, ty)?;
+        self.instance_args(pattern, ty, inherited)
+    }
+
+    /// The arguments of the `count` type parameters of `pattern` (the type of an impl, or the one an `ext` type is made
+    /// from) for which it is the type `ty`, or `None` if it is not for any (D131). A literal in `ty` whose type is still
+    /// open matches the types that it can take, every occurrence the same one: `L[Big]` does not cover the type
+    /// `L[{integer}]` of `L(5)`, and `P[u8, u64]` no `P[{integer}, {integer}]` of one literal. The literals stay open:
+    /// whoever makes a value of `pattern` from one of `ty` still has to unify the types.
+    pub(super) fn instance_args(&mut self, pattern: TyId, ty: TyId, count: usize) -> Option<Vec<TyId>> {
+        let mut found = vec![None; count];
+        self.match_ty(pattern, ty, &mut found);
         let error = self.common.error;
-        let mut args: Vec<TyId> = args.into_iter().map(|a| a.unwrap_or(error)).collect();
-        args.resize(inherited, error);
-        Some(args)
+        let args: Vec<TyId> = found.iter().map(|a| a.unwrap_or(error)).collect();
+        let instance = match self.subst_known(pattern, &found) {
+            Some(instance) => instance,
+            // a type with an error in it, which is reported already
+            None if self.holds_error(ty) => self.types.subst(pattern, &args),
+            None => return None,
+        };
+        self.eq_infer(instance, ty, false).map(|_| args)
+    }
+
+    /// Whether an error type, or the type of a value that is never made, is part of `ty`.
+    fn holds_error(&mut self, ty: TyId) -> bool {
+        let ty = self.resolve(ty);
+        let mut holds = false;
+        self.types.visit_ty(ty, &mut |k| holds |= matches!(k, TyKind::Error | TyKind::Never));
+        holds
     }
 
     /// The leading type arguments `known` of a call `T::f[..](..)` or `T[..]::f(..)` (the type's arguments first,

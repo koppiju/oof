@@ -314,9 +314,7 @@ impl<'p> Checker<'p> {
     /// The type arguments of the `ext` type `def`, made from `repr`, for which it is made from `ty`; `None` if there are
     /// none. Literals in `ty` whose type is still open get the types that `repr` has there.
     fn ext_args(&mut self, def: DefId, repr: TyId, ty: TyId) -> Option<Vec<TyId>> {
-        let args = self.types.instance_args(repr, ty)?;
-        let n = self.generics_of(def).len();
-        let args: Vec<TyId> = (0..n).map(|i| args.get(i).copied().flatten().unwrap_or(self.common.error)).collect();
+        let args = self.instance_args(repr, ty, self.generics_of(def).len())?;
         let instance = self.types.subst(repr, &args);
         self.eq_infer(instance, ty, true).map(|_| args)
     }
@@ -329,6 +327,7 @@ impl<'p> Checker<'p> {
     /// Whether a value of type `from` converts to `to` because one is an `ext` type whose representation is the
     /// other and the `ext` type allows the conversion (`explicit`: with `as`, otherwise implicitly). The module
     /// declaring an `ext` type always converts with `as`: it makes the values of the type.
+    #[must_use = "`false` means that there is no conversion"]
     pub(super) fn ext_converts(&mut self, from: TyId, to: TyId, explicit: bool, commit: bool) -> bool {
         for (ext, other) in [(from, to), (to, from)] {
             let TyKind::Ext { def, .. } = self.kind_of(ext) else { continue };

@@ -64,7 +64,7 @@ impl Checker<'_> {
         self.covering_constant(&fs, &known)
     }
 
-    /// The first of the associated constants `fs` (of one name and type) whose impl covers the type with the arguments
+    /// The one of the associated constants `fs` (of one name and type) whose impl covers the type with the arguments
     /// `known`, with the type arguments of the impl: of `impl Pair[u8]` and `impl Pair[u16]` the second one for
     /// `Pair[u16]`. Without `known` the type arguments are left open; a value that does not depend on them exists then.
     pub(super) fn covering_constant(&mut self, fs: &[DefId], known: &[TyId]) -> Option<(DefId, Vec<TyId>)> {
@@ -75,7 +75,7 @@ impl Checker<'_> {
                 _ => None,
             };
         }
-        constants.into_iter().find_map(|f| {
+        let mut covering = constants.into_iter().filter_map(|f| {
             let instance = match self.kind_of(self.fn_items.get(&f)?.self_ty?) {
                 TyKind::Struct { def, args } if args.len() == known.len() => TyKind::Struct { def, args: known.to_vec() },
                 TyKind::Enum { def, args } if args.len() == known.len() => TyKind::Enum { def, args: known.to_vec() },
@@ -83,7 +83,9 @@ impl Checker<'_> {
             };
             let instance = self.types.intern(instance);
             Some((f, self.constant_impl_args(f, instance)?))
-        })
+        });
+        let found = covering.next()?;
+        covering.next().is_none().then_some(found)
     }
 
     /// The built-in type a path names before `::` (`u32`, a type parameter, `Self` in an impl of a built-in type).
@@ -113,8 +115,8 @@ impl Checker<'_> {
     /// The type arguments of the impl of the constant `f` for the type `ty`, if the impl covers it.
     pub(super) fn constant_impl_args(&mut self, f: DefId, ty: TyId) -> Option<Vec<TyId>> {
         let pattern = self.fn_items.get(&f)?.self_ty?;
-        let args: Vec<TyId> = self.types.instance_args(pattern, ty)?.into_iter().collect::<Option<_>>()?;
         let generics = self.generics_of(f);
+        let args = self.instance_args(pattern, ty, generics.inherited)?;
         let bounds: Vec<(TyId, DefId)> = generics.params[..generics.inherited]
             .iter()
             .zip(&args)

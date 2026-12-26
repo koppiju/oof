@@ -45,7 +45,7 @@ impl<'p> Checker<'p> {
     fn take_tuple_hint(&mut self, v: ExprId, hint: TyId) -> ExprId {
         let t = self.ety(v);
         if self.is_literal_var(t) && self.eq_infer(t, hint, false).is_some() {
-            self.eq_infer(t, hint, true);
+            self.take_type_hint(t, hint);
         }
         let owned_text = matches!(self.kind_of(hint), TyKind::Buffer(c) if c == self.common.char);
         if owned_text && matches!(self.ex(v).kind, ExprKind::Str(_)) {

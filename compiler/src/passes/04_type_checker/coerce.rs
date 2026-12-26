@@ -57,10 +57,26 @@ fn int_to_float_exact(a: IntTy, f: FloatTy) -> bool {
 }
 
 impl<'p> Checker<'p> {
-    /// Structural equality of two types modulo inference variables. With `commit`, variables are unified/bound.
+    /// Structural equality of two types modulo inference variables. With `commit`, variables are unified/bound and a
+    /// literal that does not fit the type it takes is reported; without, the answer is that of a trial that is taken
+    /// back, and such a literal is no match. `None` has to be handled in both cases: the types are different then, and a
+    /// value of one must not go on as a value of the other.
     /// Returns the rank of the match (`RANK_EXACT`; `RANK_WIDEN` if a literal takes a non-default type,
     /// `RANK_INT_AS_FLOAT` if an integer literal takes a floating point type).
+    #[must_use = "`None` means that the types are different"]
     pub(super) fn eq_infer(&mut self, a: TyId, b: TyId, commit: bool) -> Option<u8> {
+        if commit {
+            return self.unify(a, b, true);
+        }
+        // `P[T, T]` is no `P[u8, u64]`: a literal type that occurs twice has to match both times
+        let trial = self.infer.begin_trial();
+        let rank = self.unify(a, b, false);
+        self.infer.end_trial(trial);
+        rank
+    }
+
+    /// Unifies the types `a` and `b` ([`Self::eq_infer`]); without `report`, a literal that does not fit is no match.
+    fn unify(&mut self, a: TyId, b: TyId, report: bool) -> Option<u8> {
         let a = self.infer.shallow(&mut self.types, a);
         let b = self.infer.shallow(&mut self.types, b);
         if a == b {
@@ -70,39 +86,37 @@ impl<'p> Checker<'p> {
         match (&ka, &kb) {
             (TyKind::Error, _) | (_, TyKind::Error) => Some(RANK_EXACT),
             (TyKind::IntVar(x) | TyKind::FloatVar(x), TyKind::IntVar(y) | TyKind::FloatVar(y)) => {
-                if commit {
-                    self.infer.union(x.0, y.0);
-                }
+                self.infer.union(x.0, y.0);
                 Some(RANK_EXACT)
             }
-            (TyKind::IntVar(x) | TyKind::FloatVar(x), _) => self.bind_var(x.0, b, commit),
-            (_, TyKind::IntVar(y) | TyKind::FloatVar(y)) => self.bind_var(y.0, a, commit),
+            (TyKind::IntVar(x) | TyKind::FloatVar(x), _) => self.bind_var(x.0, b, report),
+            (_, TyKind::IntVar(y) | TyKind::FloatVar(y)) => self.bind_var(y.0, a, report),
             (TyKind::Optional(x), TyKind::Optional(y))
             | (TyKind::Buffer(x), TyKind::Buffer(y))
-            | (TyKind::Future(x), TyKind::Future(y)) => self.eq_infer(*x, *y, commit),
+            | (TyKind::Future(x), TyKind::Future(y)) => self.unify(*x, *y, report),
             (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) if lx == ly => {
-                self.eq_infer(*x, *y, commit)
+                self.unify(*x, *y, report)
             }
             (TyKind::Sync { writable: wx, inner: x }, TyKind::Sync { writable: wy, inner: y }) if wx == wy => {
-                self.eq_infer(*x, *y, commit)
+                self.unify(*x, *y, report)
             }
             (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
             | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })
             | (TyKind::Slice { mutable: mx, elem: x }, TyKind::Slice { mutable: my, elem: y })
                 if mx == my =>
             {
-                self.eq_infer(*x, *y, commit)
+                self.unify(*x, *y, report)
             }
             (TyKind::Raw { mutable: mx, own: ox, target: x }, TyKind::Raw { mutable: my, own: oy, target: y })
                 if mx == my && ox == oy =>
             {
-                self.eq_infer(*x, *y, commit)
+                self.unify(*x, *y, report)
             }
             // so are the elements of tuples (a tuple value is converted element-wise where it is built, D153)
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.len() == ys.len() => {
                 let mut rank = RANK_EXACT;
                 for (x, y) in xs.iter().zip(ys) {
-                    rank = rank.max(self.eq_infer(*x, *y, commit)?);
+                    rank = rank.max(self.unify(*x, *y, report)?);
                 }
                 Some(rank)
             }
@@ -114,7 +128,7 @@ impl<'p> Checker<'p> {
             {
                 let mut rank = RANK_EXACT;
                 for (x, y) in a1.iter().zip(a2) {
-                    rank = rank.max(self.eq_infer(*x, *y, commit)?);
+                    rank = rank.max(self.unify(*x, *y, report)?);
                 }
                 Some(rank)
             }
@@ -125,9 +139,9 @@ impl<'p> Checker<'p> {
                     && f.error_ty == g.error_ty
                     && f.conds == g.conds =>
             {
-                let mut rank = self.eq_infer(f.ret, g.ret, commit)?;
+                let mut rank = self.unify(f.ret, g.ret, report)?;
                 for (p, q) in f.params.iter().zip(&g.params) {
-                    rank = rank.max(self.eq_infer(*p, *q, commit)?);
+                    rank = rank.max(self.unify(*p, *q, report)?);
                 }
                 Some(rank)
             }
@@ -135,20 +149,39 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// Unifies the type `ty` of a value with `hint`, the type that its context would like: literals take their types from
+    /// it. Nothing depends on the outcome: a value of another type is converted, or reported, where it is used.
+    pub(super) fn take_type_hint(&mut self, ty: TyId, hint: TyId) {
+        let _ = self.eq_infer(ty, hint, true);
+    }
+
+    /// Unifies the type `found` of the value at `span` with the type `expected`, which it was found to fit before, and
+    /// reports it if they are different types nevertheless (a literal that both hold got its type in between).
+    pub(super) fn require_same_type(&mut self, found: TyId, expected: TyId, span: Span) {
+        if self.eq_infer(found, expected, true).is_some() {
+            return;
+        }
+        let (fs, es) = (self.ty_str(found), self.ty_str(expected));
+        self.error_because(
+            span,
+            format!("mismatched types: expected `{es}`, found `{fs}`"),
+            "a literal without a type of its own takes one type for all its uses, and these uses need different ones",
+            "give the literal a type, e.g. `5u32`",
+        );
+    }
+
     /// Binds the literal variable `v` to `ty`; a literal takes an `ext` type of a number type as that number type
     /// would (D150).
-    fn bind_var(&mut self, v: u32, ty: TyId, commit: bool) -> Option<u8> {
+    fn bind_var(&mut self, v: u32, ty: TyId, report: bool) -> Option<u8> {
         if let Some(class) = self.param_num_class(ty) {
-            return self.bind_var_to_param(v, ty, class, commit);
+            return self.bind_var_to_param(v, ty, class, report);
         }
         let number = self.primitive_repr(ty).unwrap_or(ty);
         match self.infer.can_bind(&self.types, v, number) {
             BindCheck::Ok => {
                 let default = self.infer.default_of(&mut self.types, v);
                 let int_as_float = self.infer.kind(v) == VarKind::Int && matches!(self.types.kind(number), TyKind::Float(_));
-                if commit {
-                    self.infer.bind(v, ty);
-                }
+                self.infer.bind(v, ty);
                 Some(match default == ty {
                     true => RANK_EXACT,
                     false if int_as_float => RANK_INT_AS_FLOAT,
@@ -157,7 +190,7 @@ impl<'p> Checker<'p> {
             }
             BindCheck::Incompatible => None,
             BindCheck::OutOfRange { value, span } => {
-                if !commit {
+                if !report {
                     return None;
                 }
                 let t = self.ty_str(ty);
@@ -178,7 +211,7 @@ impl<'p> Checker<'p> {
                 Some(RANK_EXACT)
             }
             BindCheck::InexactInt { value, span } => {
-                if !commit {
+                if !report {
                     return None;
                 }
                 self.inexact_int_literal(value, span, number);
@@ -186,7 +219,7 @@ impl<'p> Checker<'p> {
                 Some(RANK_EXACT)
             }
             BindCheck::FloatOutOfRange { value, span } => {
-                if !commit {
+                if !report {
                     return None;
                 }
                 self.float_out_of_range(value, span, ty);
@@ -194,7 +227,7 @@ impl<'p> Checker<'p> {
                 Some(RANK_EXACT)
             }
             BindCheck::Unsigned => {
-                if !commit {
+                if !report {
                     return None;
                 }
                 let t = self.ty_str(ty);
@@ -214,18 +247,16 @@ impl<'p> Checker<'p> {
 
     /// Binds the literal variable `v` to the type parameter `param` with a marker bound of class `class`: the
     /// literal must fit every member of the class (`docs/language-reference/src/stdlib/numeric-bounds.md#literals`).
-    fn bind_var_to_param(&mut self, v: u32, param: TyId, class: NumClass, commit: bool) -> Option<u8> {
+    fn bind_var_to_param(&mut self, v: u32, param: TyId, class: NumClass, report: bool) -> Option<u8> {
         let (check, misfits) = self.literal_fits_class(v, class);
         match check {
             BindCheck::Ok => {
-                if commit {
-                    self.infer.bind(v, param);
-                }
+                self.infer.bind(v, param);
                 Some(RANK_WIDEN)
             }
             // a float literal for an integer class: an ordinary mismatch
             BindCheck::Incompatible if misfits.len() == class.members().len() => None,
-            _ if !commit => None,
+            _ if !report => None,
             _ => {
                 self.report_literal_misfit(param, class, &check, &misfits);
                 self.infer.bind(v, param);
@@ -282,6 +313,7 @@ impl<'p> Checker<'p> {
     /// Whether `from` freezes to `to`: `*mut T` → `*T` and `?*mut T` → `?*T` (`docs/language-reference/src/types/
     /// conversions.md`). Types around owners are invariant: `[*mut T]` does not convert to `[*T]`, nor
     /// `&mut *mut T` to `&mut *T` (a `*T` stored through such a link would become mutable again).
+    #[must_use = "`false` means that the types are different"]
     pub(super) fn freezes(&mut self, from: TyId, to: TyId, commit: bool) -> bool {
         match (self.kind_of(from), self.kind_of(to)) {
             (TyKind::Owner { mutable: true, target: x }, TyKind::Owner { mutable: false, target: y }) => {

@@ -1,0 +1,17 @@
+//@ compile-fail: mismatched types
+// The literal `5` can become no `Big`, so the constructor of `L[Big]` does not make the second argument: its address was read as one of `L[i32]`.
+use std.io
+
+struct Big(u64 a, u64 b, u64 c, u64 d)
+struct L[T](T x, *u64 p)
+struct Two[T](L[T] a, L[T] b)
+
+impl L[Big] {
+    @implicit pub Self init(u32 v) { Self(Big(1, 2, 3, 4), new 9u64) }
+}
+
+u8 main() {
+    t := Two(L(5, new 6u64), 7u32)
+    io::println(f"{t.b.p}")
+    0
+}

@@ -170,13 +170,31 @@ fn implicit_constructors_convert_to_their_instances() {
 /// A literal whose type is still open takes the type that the `ext` type has there, and the default type in a variable.
 #[test]
 fn open_literals_take_the_type_of_the_instance() {
-    err(
-        "struct L[T](T x, T y)\nimpl L[u8] { @implicit pub Self init(u32 v) { Self(1, 2) } }\n\
-         u8 main() { mut l := L(5, 6)\n l = 7u32\n 0 }",
-        "mismatched types: expected `L[i32]`, found `u32`",
-    );
+    let two = |arg: &str, body: &str| {
+        format!(
+            "struct Big(u64 a, u64 b)\nstruct L[T](T x)\nstruct Two[T](L[T] a, L[T] b)\n\
+             impl L[{arg}] {{ @implicit pub Self init(u32 v) {{ Self({body}) }} }}\nu8 main() {{ t := Two(L(5), 7u32)\n 0 }}"
+        )
+    };
+    let t = ok(&two("u8", "1"));
+    assert_eq!(local_args(&t, "t"), ["u8"]);
+    // the constructor of an instance that the literal cannot become
+    err(&two("Big", "Big(1, 2)"), "mismatched types: expected `L[{integer}]`, found `u32`");
     let t = ok("struct P[A, B](A a, A c, B b)\next P[u8, T] as X[T: Affine]\nu8 main() { x := X(5, 9, 2u16)\n a := x.c\n 0 }");
     assert_eq!((local_args(&t, "x"), local_ty(&t, "a").as_str()), (vec!["u16".to_string()], "u8"));
+}
+
+/// One open literal that is a type argument twice takes one type: no instance with two different ones covers it.
+#[test]
+fn a_literal_that_occurs_twice_takes_one_type() {
+    let program = |imp: &str| {
+        format!(
+            "struct P[A, B](A a, B b)\nstruct K[T](T k, P[T, T] v)\n\
+             impl {imp} {{ @implicit pub Self init(u32 v) {{ Self(1, 2) }} }}\nu8 main() {{ k := K(5, 7u32)\n 0 }}"
+        )
+    };
+    assert_eq!(local_args(&ok(&program("P[u8, u8]")), "k"), ["u8"]);
+    err(&program("P[u8, u64]"), "mismatched types");
 }
 
 /// A type has one destructor, for all its instances: an impl of some instances cannot declare it.

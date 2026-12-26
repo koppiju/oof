@@ -1,0 +1,13 @@
+//@ compile-fail: mismatched types
+// The value of the constructor of `L[Res]` was an `L[i32]` for its owner, so the destructor of `Res` never ran.
+use std.io
+struct Res(u32 id)
+impl Res { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+struct L[T](T x)
+struct Two[T](L[T] a, L[T] b)
+impl L[Res] { @implicit pub Self init(u32 v) { Self(Res(v)) } }
+u8 main() {
+    t := Two(L(5), 7u32)
+    io::println("end")
+    0
+}

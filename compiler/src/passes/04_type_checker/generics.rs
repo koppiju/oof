@@ -195,6 +195,7 @@ impl<'p> Checker<'p> {
             | (TyKind::Owner { target: p, .. }, TyKind::Owner { target: a, .. })
             | (TyKind::Buffer(p), TyKind::Buffer(a))
             | (TyKind::Future(p), TyKind::Future(a))
+            | (TyKind::Sync { inner: p, .. }, TyKind::Sync { inner: a, .. })
             | (TyKind::Link { target: p, .. }, TyKind::Link { target: a, .. } | TyKind::Owner { target: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Slice { elem: a, .. } | TyKind::Array { elem: a, .. })
             | (TyKind::Slice { elem: p, .. }, TyKind::Buffer(a))

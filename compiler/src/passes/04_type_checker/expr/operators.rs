@@ -634,7 +634,7 @@ impl<'p> Checker<'p> {
             if let Some(b) = bind_to
                 && self.eq_infer(from, b, false).is_some()
             {
-                self.eq_infer(from, b, true);
+                self.take_type_hint(from, b);
             }
             self.resolve_default(from);
         }

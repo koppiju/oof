@@ -1,0 +1,11 @@
+//@ compile-fail: mismatched types
+// Both type arguments of `P` are the type of one literal: they become `u8` or `u64`, but not each one of them.
+use std.io
+struct P[A, B](A a, B b, *u64 p)
+struct K[T](T k, P[T, T] v)
+impl P[u8, u64] { @implicit pub Self init(u32 v) { Self(1, 2, new 9u64) } }
+u8 main() {
+    k := K(5, 7u32)
+    io::println(f"{k.v.b} {k.v.p}")
+    0
+}

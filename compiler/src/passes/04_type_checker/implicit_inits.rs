@@ -207,7 +207,7 @@ impl<'p> Checker<'p> {
             }
             _ => {
                 let from = self.ety(e);
-                self.eq_infer(from, init.param, true);
+                self.require_same_type(from, init.param, self.ex(e).span);
                 e
             }
         }
@@ -240,9 +240,8 @@ impl<'p> Checker<'p> {
         let mut ty_args = init.ty_args.clone();
         self.require_bounds(init.func, &g, &mut ty_args, span);
         let built = self.types.subst(self.fns[&init.func].result, &ty_args);
-        // (an instance with a type argument that is still open, `L(5)`, is the one that the constructor builds from here on)
-        let fits = self.eq_infer(to, built, true);
-        debug_assert!(fits.is_some(), "an implicit constructor builds another instance");
+        // an instance with a type argument that is still open, `L(5)`, is the one that the constructor builds from here on
+        self.require_same_type(built, to, span);
         let call = ExprKind::Call { callee: init.func, ty_args, args: vec![arg] };
         let call = self.add_derived_expr(call, built, arg);
         self.add_derived_expr(ExprKind::Coerce { kind: Coercion::ImplicitInit, expr: call }, to, arg)

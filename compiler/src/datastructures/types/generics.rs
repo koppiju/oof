@@ -396,21 +396,22 @@ impl Types {
 
     /// The arguments of the type parameters of `pattern` (an impl's self type, `Pair[T, u8]`) for which it denotes
     /// `actual` (`Pair[i32, u8]` gives `[i32]`; D131), or `None` if `pattern` does not cover `actual`. A parameter
-    /// occurring twice must match equal types; untyped literals and error types in `actual` match anything.
+    /// occurring twice must match equal types; error types in `actual` match anything. (The type checker, whose types
+    /// may hold untyped literals, asks `Checker::instance_args`.)
     /// Parameters that do not occur in `pattern` stay `None`.
     pub fn instance_args(&self, pattern: TyId, actual: TyId) -> Option<Vec<Option<TyId>>> {
         let mut args = Vec::new();
         self.match_instance(pattern, actual, true, &mut args).then_some(args)
     }
 
-    /// [`Self::instance_args`] where untyped literals and error types in `actual` match only themselves.
+    /// [`Self::instance_args`] where error types in `actual` match only themselves.
     pub fn exact_instance_args(&self, pattern: TyId, actual: TyId) -> Option<Vec<Option<TyId>>> {
         let mut args = Vec::new();
         self.match_instance(pattern, actual, false, &mut args).then_some(args)
     }
 
-    /// Matches `pattern` against `actual`, binding the parameters of `pattern` in `args`; `lenient`: untyped
-    /// literals and error types in `actual` match anything.
+    /// Matches `pattern` against `actual`, binding the parameters of `pattern` in `args`; `lenient`: error
+    /// types in `actual` match anything.
     fn match_instance(&self, pattern: TyId, actual: TyId, lenient: bool, args: &mut Vec<Option<TyId>>) -> bool {
         let (pk, ak) = (self.kind(pattern), self.kind(actual));
         if let TyKind::Param { index, .. } = pk {
@@ -426,7 +427,7 @@ impl Types {
                 }
             };
         }
-        if lenient && matches!(ak, TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never) {
+        if lenient && matches!(ak, TyKind::Error | TyKind::Never) {
             return true;
         }
         let mut m = |p: &TyId, a: &TyId| self.match_instance(*p, *a, lenient, args);

@@ -463,7 +463,7 @@ impl<'p> Checker<'p> {
                 (None, e) if fill(i) => *s = e,
                 (Some(a), Some(e)) if self.freezes(a, e, false) => *s = Some(e),
                 (Some(a), Some(e)) if self.is_literal_var(a) && self.eq_infer(a, e, false).is_some() => {
-                    self.eq_infer(a, e, true);
+                    self.take_type_hint(a, e);
                     *s = Some(e);
                 }
                 _ => {}

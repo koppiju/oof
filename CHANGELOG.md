@@ -48,7 +48,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `m.owner()` and `m.group()` give the names, or `none` if the system knows none.
 - Reads of memory as a value of another type in safe code are fixed. With an `@implicit` constructor in `impl List[u8]`, a
   value converted to a `List[Item]` was a `List[u8]`; the same happened with constructors and variants called through an
-  `ext` type (`ext List[Item] as Items`). Only the constructors of the instance itself convert now.
+  `ext` type (`ext List[Item] as Items`), and where the type argument was that of a literal, `Two(List(5), 7u32)`. Only
+  the constructors of the instance itself convert now.
 - Functions and constants that several `impl` blocks declare for different instances of a generic type are fixed: with
   `impl Code[u8]` and `impl Code[u16]`, the constant `Code[u16]::ID`, the function value `Code[u16]::make`, a call in a
   condition and the constructor `Code[u16]()` could be those of `Code[u8]`. Names for an instance (`use Code[u16] as Wide`)

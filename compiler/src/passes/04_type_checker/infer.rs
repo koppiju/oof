@@ -70,6 +70,10 @@ pub(super) fn beyond_float_range(value: f64, f: FloatTy) -> bool {
 #[derive(Debug, Default)]
 pub(super) struct InferTable {
     vars: Vec<VarData>,
+    /// the trials under way ([`Self::begin_trial`])
+    trials: u32,
+    /// what the trials changed: each variable with its state before the change, oldest first
+    undo: Vec<(u32, VarData)>,
 }
 
 impl InferTable {
@@ -95,14 +99,37 @@ impl InferTable {
         types.intern(TyKind::FloatVar(InferVar(v)))
     }
 
+    /// Begins a trial: [`Self::end_trial`] with the returned mark takes back everything that is unified or bound until
+    /// then. Trials may be nested.
+    pub fn begin_trial(&mut self) -> usize {
+        self.trials += 1;
+        self.undo.len()
+    }
+
+    /// Ends the trial that began at `mark` and restores the variables that it changed.
+    pub fn end_trial(&mut self, mark: usize) {
+        self.trials -= 1;
+        for (v, data) in self.undo.drain(mark..).rev() {
+            self.vars[v as usize] = data;
+        }
+    }
+
+    /// The representative `root` to be changed; a trial remembers its state.
+    fn change(&mut self, root: u32) -> &mut VarData {
+        if self.trials > 0 {
+            self.undo.push((root, self.vars[root as usize].clone()));
+        }
+        &mut self.vars[root as usize]
+    }
+
     /// The representative of the variable's equivalence class (union-find).
     pub fn find(&mut self, v: u32) -> u32 {
         let mut root = v;
         while self.vars[root as usize].parent != root {
             root = self.vars[root as usize].parent;
         }
-        // path compression
-        let mut cur = v;
+        // path compression (a class that a trial made is taken back with it)
+        let mut cur = if self.trials == 0 { v } else { root };
         while self.vars[cur as usize].parent != root {
             let next = self.vars[cur as usize].parent;
             self.vars[cur as usize].parent = root;
@@ -146,7 +173,7 @@ impl InferTable {
     /// Records that the variable's literal was negated (it cannot become unsigned).
     pub fn mark_signed(&mut self, v: u32) {
         let r = self.find(v);
-        self.vars[r as usize].needs_signed = true;
+        self.change(r).needs_signed = true;
     }
 
     /// Unifies two unbound variables.
@@ -155,18 +182,17 @@ impl InferTable {
         if ra == rb {
             return;
         }
-        let lits = std::mem::take(&mut self.vars[rb as usize].lits);
-        let float_lits = std::mem::take(&mut self.vars[rb as usize].float_lits);
-        let kind_b = self.vars[rb as usize].kind;
-        let signed_b = self.vars[rb as usize].needs_signed;
-        let da = &mut self.vars[ra as usize];
+        let b = self.change(rb);
+        b.parent = ra;
+        let (lits, float_lits) = (std::mem::take(&mut b.lits), std::mem::take(&mut b.float_lits));
+        let (kind_b, signed_b) = (b.kind, b.needs_signed);
+        let da = self.change(ra);
         da.lits.extend(lits);
         da.float_lits.extend(float_lits);
         if kind_b == VarKind::Float {
             da.kind = VarKind::Float;
         }
         da.needs_signed |= signed_b;
-        self.vars[rb as usize].parent = ra;
     }
 
     /// Whether the (unbound) variable can take type `ty`.
@@ -202,7 +228,7 @@ impl InferTable {
     /// Binds the (unbound) variable to `ty`.
     pub fn bind(&mut self, v: u32, ty: TyId) {
         let r = self.find(v);
-        self.vars[r as usize].bound = Some(ty);
+        self.change(r).bound = Some(ty);
     }
 
     /// The default type of an unbound variable: `i32`, `i64` or `u64` depending on the literal values; `f64`.
