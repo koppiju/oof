@@ -7,9 +7,9 @@
 //!
 //! For a context start `σ` in a function `g`:
 //!
-//! - its **code** is every lock block in the functions reachable from the started function through calls,
-//!   destructors and further context starts, and from the initializers and destructors of the `@tls` globals,
-//!   which every context thread runs when it starts and ends;
+//! - its **code** is every lock block in the functions reachable from what the new thread runs ([`task_code`]: the
+//!   started function, and the initializers and destructors of the `@tls` globals around it) through calls,
+//!   destructors and further context starts (each with everything its thread runs);
 //! - `σ` is **bounded** if its future is joined (or cancelled) in `g` on every path — directly, by a callee that
 //!   joins its parameter, or by the end of the storage of a holder that keeps futures (they are linear: it holds
 //!   none then). It is **live** at the points of `g` between the start and the join. An unbounded start (its
@@ -42,6 +42,7 @@ use super::super::futures::{Futures, Step};
 use super::super::local_map::LocalMap;
 use super::super::sorted_defs;
 use super::super::summaries::destroyed_places;
+use super::super::task_code::task_code;
 use super::super::types::TypeRel;
 use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, LockMode, Place, RtOpKind, StatementKind, TerminatorKind,
@@ -107,8 +108,8 @@ struct BodyFacts {
     during: FxHashMap<Start, BTreeSet<Option<DefId>>>,
     /// the context starts of the body whose future the analysis loses
     lost: BTreeSet<Start>,
-    /// the functions the body starts as contexts
-    started: Vec<DefId>,
+    /// what the threads of the contexts run that the body starts ([`task_code`])
+    started: BTreeSet<DefId>,
     /// whether the lock blocks of the body are not properly nested on all paths (never the case for lowered `lock`
     /// blocks; then nothing is known)
     confused: bool,
@@ -250,13 +251,12 @@ impl BodyAnalysis<'_> {
             match &self.body.blocks[b].terminator.kind {
                 TerminatorKind::Call { callee: Callee::Fn(f), .. } => note(&mut facts, &s, Some(*f)),
                 TerminatorKind::Call { callee: Callee::Indirect(_), .. } => note(&mut facts, &s, None),
-                TerminatorKind::Call { callee: Callee::Spawn(sp), .. } => {
-                    if self.surroundings {
-                        for start in s.live_starts() {
-                            facts.during.entry(start).or_default().insert(Some(sp.func));
-                        }
+                TerminatorKind::Call { callee: Callee::Spawn(sp), .. } if self.surroundings => {
+                    let code = task_code(self.rel, sp.func);
+                    for start in s.live_starts() {
+                        facts.during.entry(start).or_default().extend(code.iter().map(|f| Some(*f)));
                     }
-                    facts.started.push(sp.func);
+                    facts.started.extend(code);
                 }
                 _ => {}
             }
@@ -320,14 +320,13 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Alivene
         return out;
     }
     let graph = Graph::new(rel, bodies, &facts);
-    let thread_code = graph.thread_blocks(rel);
     // (the blocks reachable from each function, computed once)
     let mut reached: FxHashMap<Option<DefId>, BTreeSet<InstrId>> = FxHashMap::default();
     let mut blocks_from = |f: Option<DefId>| reached.entry(f).or_insert_with(|| graph.blocks_from(f)).clone();
     for (start, (spawner, started)) in starts.iter().enumerate() {
         let f = &facts[spawner];
-        let mut code = blocks_from(Some(*started));
-        code.extend(thread_code.iter().copied());
+        let code: BTreeSet<InstrId> =
+            task_code(rel, *started).into_iter().flat_map(|f| blocks_from(Some(f))).collect();
         if f.lost.contains(&start) {
             out.unbounded += 1;
             pair(&mut out, &code, &all);
@@ -381,16 +380,6 @@ impl<'a> Graph<'a> {
             Some(f) => vec![f],
             None => self.indirect.clone(),
         }
-    }
-
-    /// The lock blocks that every context thread may run besides the code of its context: in the initializers of
-    /// the `@tls` globals and the destructors of their values.
-    fn thread_blocks(&self, rel: &TypeRel) -> BTreeSet<InstrId> {
-        let mut tls: Vec<DefId> = rel.tcx.typed.tls_statics.iter().copied().collect();
-        tls.sort();
-        let destructors = tls.iter().flat_map(|g| rel.destructors(rel.tcx.static_ty(*g)));
-        let runs: Vec<DefId> = tls.iter().copied().chain(destructors).collect();
-        runs.into_iter().flat_map(|f| self.blocks_from(Some(f))).collect()
     }
 
     /// The lock blocks in the functions reachable from `from` through calls and context starts.

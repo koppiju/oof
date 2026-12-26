@@ -450,3 +450,88 @@ u8 main() { p := thread::spawn { 1 }
     assert_eq!(erased(&o, "seed"), [false]);
     assert!(o.errors().is_empty(), "{:?}", o.errors());
 }
+
+/// `main` with `body` in it, where every thread runs `at_start` (the initializer of a `@tls` global) and `at_end` (the
+/// destructor of its value), which lock `starts` and `ends`: whether these two blocks acquire nothing.
+fn erased_around_tasks(body: &str) -> (bool, bool) {
+    let o = run(&format!(
+        "sync [i64] starts = new [i64]
+sync [i64] ends = new [i64]
+struct K(i64 v)
+i64 at_start() {{ lock starts as mut v {{ v.push(1) }}
+ 1 }}
+u0 at_end() {{ lock ends as mut v {{ v.push(1) }} }}
+impl K {{ @implicit pub u0 drop(Self self) {{ at_end() }} }}
+@tls K mine = K(at_start())
+u0 nested() {{ f := thread::spawn {{ }}
+ f->join() }}
+struct Starts(i64 v)
+impl Starts {{ @implicit pub u0 drop(Self self) {{ nested() }} }}
+u8 main() {{ {body}
+ 0 }}"
+    ));
+    assert!(o.errors().is_empty(), "{body}: {:?}", o.errors());
+    (erased(&o, "at_start")[0], erased(&o, "at_end")[0])
+}
+
+/// The thread of every task runs the initializers of the `@tls` globals and the destructors of their values: beside other
+/// tasks and beside the code that started it.
+#[test]
+fn locks_around_a_task_contend_with_everything_beside_it() {
+    for body in [
+        "f := thread::spawn { }\n g := thread::spawn { }\n f->join()\n g->join()",
+        "f := thread::spawn { }\n at_end()\n discard at_start()\n f->join()",
+        "f := thread::spawn { }\n nested()\n f->join()",
+        "f := thread::spawn { }\n { s := Starts(1)\n discard s.v }\n f->join()",
+        "p := thread::pool(2)\n f := p.spawn { }\n g := p.spawn { }\n f->join()\n g->join()",
+        "mut fs := new [Future[u0]]\n for _ in 0..2 { fs.push(thread::spawn { }) }\n for f in fs { f->join() }",
+    ] {
+        assert_eq!(erased_around_tasks(body), (false, false), "{body}");
+    }
+    for body in [
+        "",
+        "f := thread::spawn { }\n f->join()\n g := thread::spawn { }\n g->join()\n at_end()",
+        // the inner task runs both between the start and the end of the outer one
+        "f := thread::spawn nested()\n f->join()",
+    ] {
+        assert_eq!(erased_around_tasks(body), (true, true), "{body}");
+    }
+}
+
+/// A destructor of a `@tls` global that starts a task runs beside that task, whose thread runs the destructor as well.
+#[test]
+fn a_destructor_of_a_tls_global_that_starts_a_task_contends_with_itself() {
+    let o = run("sync [i64] ends = new [i64]
+struct K(i64 v)
+impl K { @implicit pub u0 drop(Self self) { f := thread::spawn { }
+ lock ends as mut v { v.push(1) }
+ f->join() } }
+@tls K mine = K(1)
+u8 main() { 0 }");
+    // (such a destructor would never end: the program may be rejected for that)
+    assert!(o.errors().iter().all(|e| e.contains("spawns a thread")), "{:?}", o.errors());
+    assert_eq!(erased(&o, "K::drop"), [false]);
+}
+
+/// The destructor of a `@tls` global runs on the thread of a serial executor's task, which must not wait there: the
+/// join is checked at run time. In a program without a serial executor it is proven.
+#[test]
+fn joins_in_destructors_of_tls_globals_are_checked_on_serial_executors() {
+    let drop_verdicts = |start: &str| {
+        let o = run(&format!(
+            "struct K(i64 v)
+impl K {{ @implicit pub u0 drop(Self self) {{ if self.v == 2 {{ f := thread::spawn {{ }}
+ f->join() }} }} }}
+@tls mut K mine = K(1)
+u8 main() {{ {start}
+ f->join()
+ 0 }}"
+        ));
+        assert!(o.errors().is_empty(), "{start}: {:?}", o.errors());
+        o.verdicts("drop", RtKind::DeadlockCheck)
+    };
+    let serial = drop_verdicts("s := thread::serial()\n f := s.spawn { mine.v = 2 }");
+    assert!(matches!(serial[..], [Verdict::Residual(_)]), "{serial:?}");
+    let parallel = drop_verdicts("f := thread::spawn { mine.v = 2 }");
+    assert!(matches!(parallel[..], [Verdict::Proven]), "{parallel:?}");
+}

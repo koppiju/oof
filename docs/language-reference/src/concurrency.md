@@ -326,7 +326,8 @@ of one thread.
 
 **Tasks of a serial executor must not wait.** A task that waited for a later task of the same executor would wait
 forever. So joining or cancelling a future in a task of a `Serial` is a compile error, or a panic where the compiler
-cannot see it (the [deadlock check](#deadlock-freedom) `D`). Spawning tasks there is fine.
+cannot see it (the [deadlock check](#deadlock-freedom) `D`). Spawning tasks there is fine. The rule also holds for the
+destructors of `@tls` variables, which run on the thread of the task when it ends.
 
 ### What a task may use
 

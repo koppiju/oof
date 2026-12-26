@@ -1,0 +1,53 @@
+//@ run
+// The thread of every task runs the initializers of the `@tls` globals when it starts and the destructors of their values
+// when it ends. Both may lock a `sync` variable while another task, or `main`, does the same: no count may be lost.
+use std.io
+use std.thread
+
+struct Count(i64 n)
+sync *mut Count starts = new Count(0)
+sync *mut Count ends = new Count(0)
+sync *mut Count both = new Count(0)
+
+i64 at_start() {
+    for _ in 0..200 { lock starts as mut c { c = new Count(c.n + 1) } }
+    1
+}
+
+u0 count_both() {
+    for _ in 0..200 { lock both as mut c { c = new Count(c.n + 1) } }
+}
+
+struct Guard(i64 v)
+impl Guard {
+    @implicit pub u0 drop(Self self) {
+        for _ in 0..200 { lock ends as mut c { c = new Count(c.n + 1) } }
+        count_both()
+    }
+}
+@tls Guard _mine = Guard(at_start())
+
+u0 nested() {
+    f := thread::spawn { }
+    f->join()
+}
+
+u8 main() {
+    pool := thread::pool(3)
+    for _ in 0..100 {
+        // beside another task, one of which starts a task itself
+        f := thread::spawn { }
+        g := thread::spawn nested()
+        // beside `main`
+        count_both()
+        f->join()
+        g->join()
+        // on the threads of a pool
+        ts := for _ in 0..4 { pool.spawn { } }
+        for t in ts { t->join() }
+    }
+    lock starts as c { io::println(f"{c.n}") }
+    lock ends as c { io::println(f"{c.n}") }
+    lock both as c { io::println(f"{c.n}") }
+    0
+}

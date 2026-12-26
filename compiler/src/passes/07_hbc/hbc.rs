@@ -123,6 +123,7 @@ pub(crate) mod subsumption;
 pub(crate) mod summaries;
 pub(crate) mod sync_moves;
 pub(crate) mod targets;
+pub(crate) mod task_code;
 pub(crate) mod teardown;
 pub(crate) mod transient_links;
 pub(crate) mod types;

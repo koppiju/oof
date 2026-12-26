@@ -32,7 +32,7 @@
 //!   global it uses, holds or reaches a raw pointer (in its value, or through the links it holds), the body calls
 //!   a function without body (foreign code) or through a function pointer, or it destroys a value whose destructors
 //!   are not known ([`may_hold_raw`]); or
-//! - it calls a writer, starts a context that runs one, or destroys a value one of whose destructors is one.
+//! - it calls a writer, starts a context whose thread runs one ([`task_code`]), or destroys a value one of whose destructors is one.
 //!
 //! In a writer, every local that a link or slice is taken of may change through it ([`SharedWrites::writable`]); in
 //! any other function only those that a `mut` link, a `mut` slice or a raw address is taken of
@@ -57,6 +57,7 @@
 //! reach none of the exposures. Programs without exposures are unaffected; std's `Atomic` is the usual exposure.
 
 use super::summaries::callees;
+use super::task_code::{around_tasks, task_code};
 use super::types::TypeRel;
 use crate::datastructures::ir::mir::{
     Body, Callee, Local, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
@@ -74,6 +75,8 @@ pub(crate) struct SharedWrites {
     with_body: FxHashSet<DefId>,
     /// whether some function of the program exposes a shared link
     any: bool,
+    /// whether the thread of every context runs a writer around it ([`around_tasks`])
+    around_tasks: bool,
 }
 
 impl SharedWrites {
@@ -82,13 +85,14 @@ impl SharedWrites {
         let with_body: FxHashSet<DefId> = bodies.keys().copied().collect();
         let any = bodies.values().any(|b| exposes(rel, b));
         if !any {
-            return SharedWrites { writers: FxHashSet::default(), with_body, any };
+            return SharedWrites { with_body, ..SharedWrites::default() };
         }
         let mut writers: FxHashSet<DefId> = bodies
             .iter()
             .filter(|(_, b)| exposes(rel, b) || may_hold_raw(rel, &with_body, b))
             .map(|(d, _)| *d)
             .collect();
+        let around = around_tasks(rel);
         let edges: Vec<(DefId, Vec<DefId>)> = bodies.iter().map(|(d, b)| (*d, called(rel, b))).collect();
         loop {
             let before = writers.len();
@@ -98,7 +102,8 @@ impl SharedWrites {
                 }
             }
             if writers.len() == before {
-                return SharedWrites { writers, with_body, any };
+                let around_tasks = around.iter().any(|f| writers.contains(f));
+                return SharedWrites { writers, with_body, any, around_tasks };
             }
         }
     }
@@ -118,7 +123,7 @@ impl SharedWrites {
     pub fn call_may_write(&self, callee: &Callee) -> bool {
         match callee {
             Callee::Fn(f) => self.may_write(*f) || (self.any && !self.with_body.contains(f)),
-            Callee::Spawn(s) => self.may_write(s.func),
+            Callee::Spawn(s) => self.around_tasks || self.may_write(s.func),
             Callee::Indirect(_) => self.any,
             Callee::Intrinsic { .. } => false,
         }
@@ -134,14 +139,14 @@ impl SharedWrites {
     }
 }
 
-/// The functions a body runs: its callees and the destructors it runs ([`callees`]), and the functions of the
-/// contexts it starts. Unknown ones are left out: [`may_hold_raw`] accounts for them.
+/// The functions a body runs: its callees and the destructors it runs ([`callees`]), and what the threads of the
+/// contexts run that it starts ([`task_code`]). Unknown ones are left out: [`may_hold_raw`] accounts for them.
 fn called(rel: &TypeRel, body: &Body) -> Vec<DefId> {
     let spawned = body.blocks.iter().filter_map(|bb| match &bb.terminator.kind {
-        TerminatorKind::Call { callee: Callee::Spawn(s), .. } => Some(s.func),
+        TerminatorKind::Call { callee: Callee::Spawn(s), .. } => Some(task_code(rel, s.func)),
         _ => None,
     });
-    callees(rel, body).into_iter().flatten().chain(spawned).collect()
+    callees(rel, body).into_iter().flatten().chain(spawned.flatten()).collect()
 }
 
 /// Whether the body exposes a shared link: it makes a raw pointer of one ([`raw_of_shared`]) that is not only

@@ -14,6 +14,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::hbc::foreign_calls::may_call_back;
 use crate::passes::hbc::summaries::{callees, destroyed_values, ended_locals};
+use crate::passes::hbc::task_code::task_code;
 use crate::passes::hbc::types::{TySet, TypeRel};
 use crate::utils::fx_hash::FxHashMap;
 
@@ -47,10 +48,12 @@ impl CallGraph {
                     None => out.unknown.push(*d),
                 }
             }
-            // (a task runs while the functions that wait for it still hold their links)
+            // (what runs on the thread of a task runs while the functions that wait for it still hold their links)
             for bb in &body.blocks {
                 if let TerminatorKind::Call { callee: Callee::Spawn(spawn), .. } = &bb.terminator.kind {
-                    out.direct.entry(spawn.func).or_default().push(*d);
+                    for f in task_code(rel, spawn.func) {
+                        out.direct.entry(f).or_default().push(*d);
+                    }
                 }
             }
         }

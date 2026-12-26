@@ -131,3 +131,13 @@ fn shared_writes_raw_pointers_in_globals() {
     let src = format!("{POKE}{globals}");
     assert_eq!(writers(&src), vec!["SLOT", "main", "poke", "store"]);
 }
+
+/// A context runs the destructors of the `@tls` globals at its end: its starter is a writer if one of them is.
+#[test]
+fn shared_writes_around_contexts() {
+    let src = format!(
+        "use std.thread\n{POKE}struct K(usize v)\nimpl K {{ @implicit pub u0 drop(Self self) {{ poke(&self.v) }} }}\n@tls K mine = K(1)\n\
+         u0 start() {{ f := thread::spawn {{ }}\n f->join() }}\nu8 main() {{ start()\n 0 }}"
+    );
+    assert_eq!(writers(&src), vec!["drop", "main", "poke", "start"]);
+}

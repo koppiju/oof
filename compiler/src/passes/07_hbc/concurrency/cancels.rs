@@ -4,17 +4,18 @@
 //! of its own, which passes the cancellation on. A task that does neither runs to its end, so the `cancel` is in
 //! effect a `join`.
 //!
-//! A `cancel` is reported when every future it may cancel comes from a context start in the same body
-//! ([`Origins`]) and no spawned function can observe the cancellation ([`Observers`]). Whatever the analysis does
-//! not see counts as observing, so that the warning has no false positives: a future that comes from a parameter,
-//! a call or storage the body links, a call through a function pointer (the check runs before devirtualization),
-//! and a function without a body (`extern`).
+//! A `cancel` is reported when every future it may cancel comes from a context start in the same body ([`Origins`]) and
+//! nothing that runs on the thread of the task ([`task_code`]) can observe the cancellation ([`Observers`]). Whatever
+//! the analysis does not see counts as observing, so that the warning has no false positives: a future that comes from
+//! a parameter, a call or storage the body links, a call through a function pointer (the check runs before
+//! devirtualization), and a function without a body (`extern`).
 
 use std::collections::BTreeSet;
 
 use super::super::call_summaries::known_calls;
 use super::super::futures::holds_futures;
 use super::super::sorted_defs;
+use super::super::task_code::task_code;
 use super::super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
@@ -42,7 +43,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
         for (cancel, holder) in body.blocks.iter().filter_map(|bb| cancelled_holder(bb).map(|h| (bb, h))) {
             let span = cancel.terminator.origin.span;
             let Some(starts) = origins.starts(holder) else { continue };
-            if starts.iter().any(|(f, _)| observers.observes(*f))
+            if starts.iter().flat_map(|(f, _)| task_code(rel, *f)).any(|f| observers.observes(f))
                 || allowed_at(program, module, span, Lint::CancelWithoutCheck)
                 || out.iter().any(|d| d.module == module && d.span == span)
             {

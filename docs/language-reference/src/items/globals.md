@@ -337,6 +337,9 @@ An initializer may start [tasks](../concurrency.md) and join them. The task runs
 initializes its `@tls` variables first. The initializer of a `@tls` variable cannot start a task: the new thread would
 run the same initializer, start another task, and so on without end.
 
+The initializers and destructors of the `@tls` variables run on the thread of each task, so several tasks can run them
+at the same time. A `sync` variable that they use is locked there like anywhere else.
+
 ## Program initialization and end
 
 A program runs in these steps:

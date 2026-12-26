@@ -12,6 +12,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::call_summaries::calls_and_destructions;
 use crate::passes::hbc::sorted_defs;
+use crate::passes::hbc::task_code::around_tasks;
 use crate::passes::hbc::types::TypeRel;
 use crate::utils::fx_hash::FxHashMap;
 
@@ -66,12 +67,9 @@ struct ThreadEdges {
 impl ThreadEdges {
     fn new(rel: &TypeRel) -> ThreadEdges {
         let typed = rel.tcx.typed;
-        let (mut tls, mut shared) = (BTreeSet::new(), BTreeSet::new());
-        for g in typed.statics.keys() {
-            let runs = rel.destructors(rel.tcx.static_ty(*g)).into_iter().chain([*g]);
-            if typed.tls_statics.contains(g) { tls.extend(runs) } else { shared.extend(runs) }
-        }
-        ThreadEdges { tls, shared, main: typed.main }
+        let shared = typed.statics.keys().filter(|g| !typed.tls_statics.contains(g));
+        let shared = shared.flat_map(|g| rel.destructors(rel.tcx.static_ty(*g)).into_iter().chain([*g])).collect();
+        ThreadEdges { tls: around_tasks(rel), shared, main: typed.main }
     }
 }
 

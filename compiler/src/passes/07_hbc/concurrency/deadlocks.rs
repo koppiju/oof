@@ -5,7 +5,9 @@
 //! analysis, per key an interval of possible counts). The *locks held at entry* of a function are those its
 //! callers may hold at their calls (or at destructions that run it), transitively; calls through function
 //! pointers pass them to every function whose address is taken. Context starts do not count as calls: the started
-//! function runs on another thread, which holds no locks.
+//! function runs on another thread, which holds no locks. A task of a serial executor holds the executor like a lock
+//! (D45), also while its thread runs the initializers and destructors of the `@tls` globals around it
+//! ([`around_tasks`]).
 //!
 //! - A **join** (or cancel) is *refuted* (a compile error) if a lock is held at it on every path, *proven* if no lock
 //!   can be held there, *residual* otherwise. A call made while a lock is definitely held to a function that may
@@ -22,6 +24,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::super::sorted_defs;
+use super::super::task_code::around_tasks;
 use super::super::types::TypeRel;
 use super::order::{Event, Explain, Held, Inferred, LockKey, ORDER_NOTE, Order, compare, events};
 use super::sites::{Location, held_lock_sites};
@@ -56,7 +59,7 @@ pub(super) fn classify(
     let events: Events =
         sorted_defs(bodies).into_iter().map(|d| (d, events(rel, &bodies[&d], order, entry(&d)))).collect();
     let checker = Checker {
-        entry: entry_locks(rel, bodies, &events),
+        entry: entry_locks(rel, bodies, &events, !serial.is_empty()),
         joins: waits::joins(rel, bodies, by_facts),
         explain: Explain { rel, program, bodies, order, locks: &waits::locks(rel, bodies, by_facts, order) },
         cyclic: &inferred.cyclic,
@@ -91,10 +94,19 @@ fn serial_tasks(bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
     spawns.collect()
 }
 
-/// The locks the callers of every function may hold when they call it (see the module documentation).
-fn entry_locks(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, events: &Events) -> HashMap<DefId, BTreeSet<LockKey>> {
+/// The locks the callers of every function may hold when they call it (see the module documentation); `serial`: whether
+/// the program spawns tasks on a serial executor.
+fn entry_locks(
+    rel: &TypeRel,
+    bodies: &FxHashMap<DefId, Body>,
+    events: &Events,
+    serial: bool,
+) -> HashMap<DefId, BTreeSet<LockKey>> {
     let address_taken = rel.called_indirectly(bodies);
     let mut out: HashMap<DefId, BTreeSet<LockKey>> = HashMap::new();
+    if serial {
+        out.extend(around_tasks(rel).into_iter().map(|f| (f, BTreeSet::from([LockKey::Executor]))));
+    }
     let defs = sorted_defs(bodies);
     loop {
         let mut changed = false;

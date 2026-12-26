@@ -1,0 +1,10 @@
+//@ run
+// The destructor of a `@tls` global runs on the thread of the task and checks the cancellation: no warning.
+use std.thread
+struct K(i64 v)
+impl K { @implicit pub u0 drop(Self self) { mut i := self.v
+ while !thread::cancelled() && i > 0 { i -= 1 } } }
+@tls K _m = K(100)
+u8 main() { f := thread::spawn { }
+ f->cancel()
+ 0 }
