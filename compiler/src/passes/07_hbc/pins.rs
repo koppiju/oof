@@ -84,7 +84,7 @@ struct Program {
     /// the root types whose counts each function may read
     observers: Observers,
     /// the root types each function with a body may destroy or relocate (`Summaries::destroys`)
-    destroys: HashMap<DefId, TySet>,
+    destroys: crate::utils::fx_hash::FxHashMap<DefId, TySet>,
     /// the types of roots that several threads may reach
     shared: HashSet<TyId>,
     /// the root types whose counts some remaining update changes: windows on other roots would net nothing

@@ -65,6 +65,7 @@
 //! the other summaries recorded from the links lodged until then stays (an over-approximation).
 
 use std::cell::{OnceCell, RefCell};
+use crate::utils::fx_hash::FxHashMap;
 use std::collections::{BTreeSet, HashMap};
 
 mod effects;
@@ -131,37 +132,37 @@ pub(crate) type Mixed = BTreeSet<Mix>;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Summaries {
     /// per function with a body: whether parameter `i` may be retained
-    pub retains: HashMap<DefId, Vec<bool>>,
+    pub retains: FxHashMap<DefId, Vec<bool>>,
     /// per function with a body: whether a link the callers stored in what parameter `i` gives access to may be
     /// kept
-    pub leaks: HashMap<DefId, Vec<bool>>,
+    pub leaks: FxHashMap<DefId, Vec<bool>>,
     /// per function with a body: the parameters behind which links given through parameter `j` may be stored
-    pub mixes: HashMap<DefId, Vec<Mixed>>,
+    pub mixes: FxHashMap<DefId, Vec<Mixed>>,
     /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
     /// its callers do not know either
-    pub departs: HashMap<DefId, bool>,
+    pub departs: FxHashMap<DefId, bool>,
     /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
     /// parameter `i` gives access to
-    pub departs_into: HashMap<DefId, Vec<bool>>,
+    pub departs_into: FxHashMap<DefId, Vec<bool>>,
     /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
     /// reached through links its callers stored
-    pub departs_found: HashMap<DefId, bool>,
+    pub departs_found: FxHashMap<DefId, bool>,
     /// per function with a body: where it may leave lodged links
-    pub lodges: HashMap<DefId, BTreeSet<Lodge>>,
+    pub lodges: FxHashMap<DefId, BTreeSet<Lodge>>,
     /// per function with a body: whether links may be stored into what parameter `i` gives access to
-    pub stores_into: HashMap<DefId, Vec<bool>>,
+    pub stores_into: FxHashMap<DefId, Vec<bool>>,
     /// per function with a body: whether it may return a link that is not derived from its parameters
-    pub returns_foreign: HashMap<DefId, bool>,
+    pub returns_foreign: FxHashMap<DefId, bool>,
     /// per function with a body: how its result may be derived from parameter `i`
-    pub returns: HashMap<DefId, Vec<Returned>>,
+    pub returns: FxHashMap<DefId, Vec<Returned>>,
     /// per function with a body: root types it may destroy or relocate (including in callees)
-    pub destroys: HashMap<DefId, TySet>,
+    pub destroys: FxHashMap<DefId, TySet>,
     /// per function with a body: whether the metadata of the root parameter `i` points into may be used (empty
     /// until [`compute_metadata_uses`] has run)
-    uses_metadata: HashMap<DefId, Vec<bool>>,
+    uses_metadata: FxHashMap<DefId, Vec<bool>>,
     /// per function with a body: its effect on the regions of its parameters and result (empty until
     /// `lifetime::regions::analyze` has run, which makes every callee unknown)
-    regions: HashMap<DefId, RegionSummary>,
+    regions: FxHashMap<DefId, RegionSummary>,
     /// the functions whose `uses_metadata` or region summaries were read since [`Summaries::record_reads`] (the
     /// summaries that change while the analyses that read them run); `None` while the reads are not recorded
     reads: RefCell<Option<Vec<DefId>>>,
@@ -379,8 +380,8 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries
         mixes: bodies.iter().map(|(d, b)| (*d, vec![Mixed::default(); b.arg_count])).collect(),
         stores_into: no_params(bodies),
         destroys: destroyed_types(rel, bodies),
-        uses_metadata: HashMap::new(),
-        regions: HashMap::new(),
+        uses_metadata: FxHashMap::default(),
+        regions: FxHashMap::default(),
         reads: RefCell::default(),
     };
     add_noescape_externs(rel, &mut sums);
@@ -468,9 +469,9 @@ fn flow_inputs(rel: &TypeRel, body: &Body) -> BTreeSet<DefId> {
 
 /// The `destroys` summaries of all functions with a body (least fixpoint): the root types a body destroys itself,
 /// and those of every function it calls. They do not depend on the link flow.
-pub(crate) fn destroyed_types(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<DefId, TySet> {
+pub(crate) fn destroyed_types(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> FxHashMap<DefId, TySet> {
     let defs = sorted_defs(bodies);
-    let mut destroys: HashMap<DefId, TySet> = defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect();
+    let mut destroys: FxHashMap<DefId, TySet> = defs.iter().map(|d| (*d, local_destroys(rel, &bodies[d]))).collect();
     // `@noescape` functions destroy nothing (`add_noescape_externs`); other functions without a body anything
     let noescape = rel.tcx.typed.fns.iter().filter(|(_, sig)| sig.noescape);
     destroys.extend(noescape.map(|(d, _)| (*d, TySet::default())));
@@ -582,7 +583,7 @@ pub(crate) fn fixpoint_by_reads(
 }
 
 /// "No effect on any parameter" for every function with a body.
-fn no_params(bodies: &HashMap<DefId, Body>) -> HashMap<DefId, Vec<bool>> {
+fn no_params(bodies: &HashMap<DefId, Body>) -> FxHashMap<DefId, Vec<bool>> {
     bodies.iter().map(|(d, b)| (*d, vec![false; b.arg_count])).collect()
 }
 

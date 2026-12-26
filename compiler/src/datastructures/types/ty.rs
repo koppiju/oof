@@ -1,9 +1,8 @@
 //! Semantic types and the type interner.
 
-use std::collections::HashMap;
-
 use super::def::DefId;
 use crate::datastructures::capabilities::Caps;
+use crate::utils::fx_hash::FxHashMap;
 use super::conditions::{CondExpr, ParamNames};
 
 /// An interned type: an index into [`Types`]; equal types have equal ids.
@@ -205,7 +204,7 @@ impl EnumSetTy {
 #[derive(Debug, Clone, Default)]
 pub struct Types {
     kinds: Vec<TyKind>,
-    map: HashMap<TyKind, TyId>,
+    map: FxHashMap<TyKind, TyId>,
 }
 
 /// Ids of frequently used types, created when the interner is created.
