@@ -1,0 +1,25 @@
+//@ panic: L0001
+// A link in an optional of an optional is a stored link.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    b := new N(2, none, none)
+    a := new N(1, some(b), none)
+    if some(n) = &mut a.next { n.prev = some(&mut *a) }
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+struct Oo[T](?T x)
+u8 main() {
+    g := make()
+    mut ?Oo[?&mut N] held = none
+    if some(n) = &mut g.next {
+        q := &mut *n
+        held = some(Oo(some(some(q))))
+    }
+    cut(&mut *g)
+    x := new N(77, none, none)
+    if some(h) = &mut held { if some(some(w)) = h.x { io::println(f"{w.v}") } }
+    io::println(f"{x.v}")
+    0
+}

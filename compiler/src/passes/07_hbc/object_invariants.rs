@@ -1086,25 +1086,9 @@ impl LinkClasses {
             if indexes.buffers.contains(&parent) || indexes.bags.of_type(parent).is_some() {
                 continue;
             }
-            let is_struct = matches!(rel.kind(parent), TyKind::Struct { .. });
-            let parts: Vec<(Option<u32>, TyId)> = match rel.kind(parent) {
-                TyKind::Struct { .. } => {
-                    (0..field_count(rel, parent)).filter_map(|i| Some((Some(i), field_ty(rel, parent, i)?))).collect()
-                }
-                TyKind::Enum { def, .. } => {
-                    let variants = rel.tcx.typed.enums.get(def).map_or(&[][..], |e| &e.variants);
-                    variants.iter().flat_map(|v| v.fields.iter().map(|f| (None, *f))).collect()
-                }
-                TyKind::Array { elem: x, .. } | TyKind::Buffer(x) | TyKind::Future(x) | TyKind::Sync { inner: x, .. } => {
-                    vec![(None, *x)]
-                }
-                TyKind::Result { ok, err } => vec![(None, *ok), (None, *err)],
-                TyKind::Optional(x) if matches!(rel.kind(*x), TyKind::Optional(_)) => vec![(None, *x)],
-                _ => Vec::new(),
-            };
-            for (field, part) in parts {
+            for (field, part) in stored_parts(rel, parent) {
                 match (rel.kind(strip(part)), field) {
-                    (TyKind::Link { target, .. }, Some(field)) if is_struct => {
+                    (TyKind::Link { target, .. }, Some(field)) => {
                         if out.link_into(rel, *target) {
                             out.fields.entry(*target).or_default().push(FieldRef { strukt: parent, field });
                         }
@@ -1260,6 +1244,44 @@ fn held_by(holders: &Holders, s: TyId) -> BTreeSet<TyId> {
         }
     }
     out
+}
+
+/// The types of the values that a value of type `t`, or the storage it alone gives access to, stores directly, each with
+/// its field if `t` is a struct. A link among them is a stored link. Every kind of type is listed: one without a case
+/// would hide the links stored in it, and the checks that they need would be removed.
+fn stored_parts(rel: &TypeRel, t: TyId) -> Vec<(Option<u32>, TyId)> {
+    let parts: Vec<TyId> = match rel.kind(t) {
+        TyKind::Struct { .. } => {
+            return (0..field_count(rel, t)).filter_map(|i| Some((Some(i), field_ty(rel, t, i)?))).collect();
+        }
+        TyKind::Enum { def, .. } => {
+            let variants = rel.tcx.typed.enums.get(def).map_or(&[][..], |e| &e.variants);
+            variants.iter().flat_map(|v| v.fields.iter().copied()).collect()
+        }
+        TyKind::EnumSet(set) => set.values.clone(),
+        TyKind::Tuple(elems) => elems.clone(),
+        TyKind::Result { ok, err } => vec![*ok, *err],
+        TyKind::Array { elem: x, .. } | TyKind::Buffer(x) | TyKind::Future(x) | TyKind::Sync { inner: x, .. } => vec![*x],
+        // (the heap object may be a link itself, `*mut &T`, that no field of a struct holds)
+        TyKind::Owner { target, .. } => vec![*target],
+        // (unsafe code may store a link in memory that no other type of the program describes)
+        TyKind::Raw { target, .. } => vec![*target],
+        // the storage of an optional link holds the link itself: it is judged with the type that stores the optional
+        TyKind::Optional(x) => match rel.kind(*x) {
+            TyKind::Optional(_) => vec![*x],
+            _ => Vec::new(),
+        },
+        // these point to storage that another type of the program describes (a variable, or one of the types above)
+        TyKind::Link { .. } | TyKind::Slice { .. } => Vec::new(),
+        // (a function pointer captures nothing, and a closure that does is never stored)
+        TyKind::Fn(_) => Vec::new(),
+        TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never => Vec::new(),
+        TyKind::ConstValue(_) | TyKind::ConstExpr { .. } => Vec::new(),
+        // (gone after type checking and monomorphization; a program with generic code left has no invariants at all:
+        // [`scan::unsupported`])
+        TyKind::Ext { .. } | TyKind::Param { .. } | TyKind::Error | TyKind::IntVar(_) | TyKind::FloatVar(_) => Vec::new(),
+    };
+    parts.into_iter().map(|part| (None, part)).collect()
 }
 
 /// The structs whose objects may live in heap storage that is no holder field ([`holder_fields`]): in elements of

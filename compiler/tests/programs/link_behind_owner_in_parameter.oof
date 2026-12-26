@@ -1,0 +1,28 @@
+//@ panic: L0001
+// Like `link_behind_owner`, held by a parameter.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    b := new N(2, none, none)
+    a := new N(1, some(b), none)
+    if some(n) = &mut a.next { n.prev = some(&mut *a) }
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+u0 use2(*mut &mut N h, &mut N g) { cut(g)
+    x := new N(5, none, none)
+    w := &**h
+    io::println(f"{w.v} {x.v}") }
+u8 main() {
+    g := make()
+    if some(n) = &mut g.next {
+        q := &mut *n
+        p := new q
+        use2(p, &mut *g)
+    }
+    cut(&mut *g)
+    x := new N(77, none, none)
+
+    io::println(f"{x.v}")
+    0
+}

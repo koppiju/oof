@@ -1,0 +1,25 @@
+//@ panic: L0001
+// Like `link_behind_owner`, with a read-only link.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    b := new N(2, none, none)
+    a := new N(1, some(b), none)
+    if some(n) = &mut a.next { n.prev = some(&mut *a) }
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+u8 main() {
+    g := make()
+    mut ?*mut &N held = none
+    if some(n) = &mut g.next {
+        q := &mut *n
+        held = some(new &*q)
+    }
+    cut(&mut *g)
+    x := new N(77, none, none)
+    if some(h) = &mut held { w := &**h
+    io::println(f"{w.v}") }
+    io::println(f"{x.v}")
+    0
+}

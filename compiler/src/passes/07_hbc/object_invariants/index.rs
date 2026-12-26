@@ -1011,6 +1011,7 @@ impl Check<'_, '_> {
                 }
                 // (a slice of buckets)
                 TyKind::Slice { elem, .. } => !self.holds_storage(*elem),
+                TyKind::Owner { target, .. } => !self.holds_storage(*target),
                 _ => true,
             };
             if !ok {
@@ -1030,7 +1031,7 @@ impl Check<'_, '_> {
         }
     }
 
-    /// Whether a value of the type holds index storage inline: it is such an array, or an optional, tuple, array or
+    /// Whether a value of the type holds index storage: it is such an array, or an optional, tuple, array, owner or
     /// result that holds one. (A struct is judged by its own fields.)
     fn holds_storage(&self, t: TyId) -> bool {
         let rel = self.rel;
@@ -1039,6 +1040,7 @@ impl Check<'_, '_> {
         }
         match rel.kind(t) {
             TyKind::Buffer(e) => self.holds_storage(*e),
+            TyKind::Owner { target, .. } => self.holds_storage(*target),
             TyKind::Optional(x) | TyKind::Array { elem: x, .. } | TyKind::Future(x) | TyKind::Sync { inner: x, .. } => self.holds_storage(*x),
             TyKind::Tuple(xs) => xs.iter().any(|x| self.holds_storage(*x)),
             TyKind::Result { ok, err } => self.holds_storage(*ok) || self.holds_storage(*err),

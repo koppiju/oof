@@ -1,0 +1,24 @@
+//@ panic: L0001
+// Like `link_behind_owner`, with a link to one field of the node.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    b := new N(2, none, none)
+    a := new N(1, some(b), none)
+    if some(n) = &mut a.next { n.prev = some(&mut *a) }
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+u8 main() {
+    g := make()
+    mut ?*mut &mut i64 held = none
+    if some(n) = &mut g.next {
+        held = some(new &mut n.v)
+    }
+    cut(&mut *g)
+    x := new N(77, none, none)
+    if some(h) = &mut held { w := &**h
+    io::println(f"{w}") }
+    io::println(f"{x.v}")
+    0
+}

@@ -87,6 +87,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   linked to it. It happened where a function moved an entry out of a structure with an index of links (`[&mut Entry]`) and
   did something else that the compiler does not follow (a `lock` block, a write through a link to an optional value),
   and where a function put an object that is still linked to into a new one (`new Holder(node)`). The program panics now.
+- A use after free in safe code is fixed: a link that is a heap object of its own (`*mut &mut T`, also in a variable, a field,
+  an array or the payload of an enum) counts as a stored link now when the compiler proves that no link points to an object
+  it destroys. Before, the check was removed although such a link still pointed there. The program panics now.
 - A use after free in safe code is fixed: what the initializer of a global variable builds counts now when the compiler proves
   that the links and owners of a data structure always match. Before, a function that only an initializer calls was left out,
   and the check whether an object still has links was removed, for example for a list in a global that its initializer
