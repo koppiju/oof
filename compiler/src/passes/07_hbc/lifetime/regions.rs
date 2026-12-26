@@ -67,7 +67,13 @@
 //! labelled with the other region then point. The summary lists these moves (`strays`), and the caller merges the
 //! region of the slot with every region it can reach through the links found behind the argument. If the moved
 //! storage comes from a region the function opened (an object of its own that a link it stored behind a parameter
-//! points to), the caller opens those regions (`stray_opens`).
+//! points to) or from storage nobody follows, the caller opens those regions (`stray_opens`). A value may also move
+//! from one such place to another (`h.lv.next = replace(&mut h.ly.next, none)`, directly, through a local or through
+//! callees): no region of the function is involved, but the two places may lie in two regions of the caller, in
+//! one of which links labelled with the other then point. The summary lists the parameters behind which such
+//! places are found (`shuffles`), and the caller treats all regions it can reach through the links behind those
+//! arguments as one. User destructors are callees like any other: they are given the destroyed value, and what
+//! they move through the links stored in it opens the regions found there.
 //!
 //! # Soundness
 //!
@@ -124,6 +130,10 @@ pub(crate) struct RegionSummary {
     /// (storage of its own that a link it stored somewhere points into): the caller opens the regions it finds
     /// there
     pub stray_opens: BTreeSet<usize>,
+    /// the function may move an owning value from storage found behind one of these parameters into storage found
+    /// behind one of them (the same or another one): two places that may lie in two regions of the caller, which
+    /// treats all regions it finds behind these arguments as one
+    pub shuffles: BTreeSet<usize>,
 }
 
 impl RegionSummary {
@@ -135,7 +145,14 @@ impl RegionSummary {
             links: vec![false; params + 1],
             strays: BTreeSet::new(),
             stray_opens: BTreeSet::new(),
+            shuffles: BTreeSet::new(),
         }
+    }
+
+    /// Whether the function moves no owning value into or out of storage it reaches through links found behind
+    /// its parameters.
+    pub(crate) fn keeps_found_storage(&self) -> bool {
+        self.strays.is_empty() && self.stray_opens.is_empty() && self.shuffles.is_empty()
     }
 
     /// Whether the function leaves the region of slot `i` alone: it merges it with no other slot, does not open it,
@@ -144,7 +161,7 @@ impl RegionSummary {
         let alone = self.class.iter().filter(|c| Some(*c) == self.class.get(i)).count() == 1;
         let strays = self.strays.iter().any(|(slot, behind)| *slot == i || *behind == i);
         let unchanged = self.open.get(i) == Some(&false) && self.links.get(i) == Some(&false);
-        alone && unchanged && !strays && !self.stray_opens.contains(&i)
+        alone && unchanged && !strays && !self.stray_opens.contains(&i) && !self.shuffles.contains(&i)
     }
 }
 
@@ -281,7 +298,10 @@ enum Step {
     /// an owning value moves between the regions `from` and storage found behind the parameters `behind`: the
     /// summary tells the callers (that storage is no region of this body)
     /// (`opened`: links nobody accounts for may point into the value)
-    Strays { from: BTreeSet<Root>, opened: bool, behind: BTreeSet<u32> },
+    /// (`arrival`: the step records storage found there arriving in `from`, not a move of the body out of it)
+    Strays { from: BTreeSet<Root>, opened: bool, behind: BTreeSet<u32>, arrival: bool },
+    /// an owning value moves between two places found behind the parameters
+    Shuffles(BTreeSet<u32>),
 }
 
 /// The classes of regions and what is open at a program point.
@@ -320,7 +340,7 @@ impl State {
                     self.forget_inheritance(*r, left);
                 }
             }
-            Step::Strays { .. } => {}
+            Step::Strays { .. } | Step::Shuffles(_) => {}
         }
     }
 
@@ -518,7 +538,8 @@ impl FnRegions {
                     // from the regions it arrives in, and the summary tells the callers to connect them with the
                     // regions it came from
                     steps.extend(into.iter().map(|r| (at, Step::Arrives(*r))));
-                    steps.push((at, Step::Strays { from: into.clone(), opened: false, behind: from.found.clone() }));
+                    let behind = from.found.clone();
+                    steps.push((at, Step::Strays { from: into.clone(), opened: false, behind, arrival: true }));
                 }
                 steps.push((
                     at,
@@ -547,7 +568,10 @@ impl FnRegions {
                 steps.extend(frames.chain(regions).map(|o| (at, step(o))));
             }
             Event::Fresh(root) => steps.push((at, Step::Fresh(root))),
-            Event::Strays { from, opened, behind } => steps.push((at, Step::Strays { from, opened, behind })),
+            Event::Strays { from, opened, behind } => {
+                steps.push((at, Step::Strays { from, opened, behind, arrival: false }))
+            }
+            Event::Shuffles(behind) => steps.push((at, Step::Shuffles(behind))),
             Event::HeapLink(roots) => heap_linked.extend(roots),
             Event::RegionCheck(c) => checks.push((at, c)),
             Event::CallSite(c) => calls.push((at, c)),
@@ -628,19 +652,45 @@ impl FnRegions {
                 Step::Arrives(r) => {
                     arrived.insert(*r);
                 }
-                Step::Open(Opened::Frame(_)) | Step::OpenHere(_) | Step::Fresh(_) | Step::Strays { .. } => {}
+                Step::Open(Opened::Frame(_))
+                | Step::OpenHere(_)
+                | Step::Fresh(_)
+                | Step::Strays { .. }
+                | Step::Shuffles(_) => {}
             }
         }
         let reps: Vec<Root> = slots.iter().map(|r| classes.rep(*r)).collect();
         let hits = |roots: &BTreeSet<Root>, c: Root| roots.iter().any(|r| classes.rep(*r) == c);
         let (mut strays, mut stray_opens) = (BTreeSet::new(), BTreeSet::new());
         let open_for_callers: BTreeSet<Root> = opened.union(&arrived).copied().collect();
+        let mut shuffles: BTreeSet<usize> = BTreeSet::new();
+        // per class of regions, the parameters behind which the storage was found that arrives in it
+        let mut arrived_from: HashMap<Root, BTreeSet<u32>> = HashMap::new();
         for (_, step) in &self.steps {
-            let Step::Strays { from, opened: by_callee, behind } = step else { continue };
+            if let Step::Strays { from, behind, arrival: true, .. } = step {
+                for r in from {
+                    arrived_from.entry(classes.rep(*r)).or_default().extend(behind);
+                }
+            }
+        }
+        for (_, step) in &self.steps {
+            let (from, by_callee, behind, arrival) = match step {
+                Step::Strays { from, opened, behind, arrival } => (from, opened, behind, arrival),
+                Step::Shuffles(behind) => {
+                    shuffles.extend(behind.iter().map(|i| *i as usize));
+                    continue;
+                }
+                _ => continue,
+            };
             let sources = reps.iter().enumerate().filter(|(_, c)| hits(from, **c)).map(|(slot, _)| slot);
             strays.extend(sources.flat_map(|slot| behind.iter().map(move |i| (slot, *i as usize))));
             if *by_callee || from.iter().any(|r| hits(&opened, classes.rep(*r))) {
                 stray_opens.extend(behind.iter().map(|i| *i as usize));
+            }
+            // a value that the body moves behind a parameter out of a region in which storage found behind a
+            // parameter arrived may be that storage: it moved from one place of the callers to another
+            for found in from.iter().filter(|_| !arrival).filter_map(|r| arrived_from.get(&classes.rep(*r))) {
+                shuffles.extend(behind.iter().chain(found).map(|i| *i as usize));
             }
         }
         RegionSummary {
@@ -649,6 +699,7 @@ impl FnRegions {
             links: reps.iter().map(|c| hits(&self.heap_linked, *c)).collect(),
             strays,
             stray_opens,
+            shuffles,
         }
     }
 }

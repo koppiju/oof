@@ -1,0 +1,19 @@
+//@ compile-fail: overwriting `v` destroys the `Node` it holds, but `lx` may still link into it and is used afterwards
+// `shuffle` is given a holder of two links by value and moves the child of `*h.ly` below `*h.lv`. The trees of `v`
+// and `d` are one region after the call, so `lx` may link into what replacing `v` destroys.
+use std.io
+
+struct Node(i64 v, ?*mut Node next)
+struct Holder(&mut Node lv, &mut Node ly)
+
+u0 shuffle(Holder h) { h.lv.next = replace(&mut h.ly.next, none) }
+
+u8 main() {
+    mut v := new Node(1, some(new Node(2, none)))
+    d := new Node(10, some(new Node(11, none)))
+    lx := &mut *d.next?!
+    shuffle(Holder(&mut *v.next?!, &mut *d))
+    v = new Node(3, none)
+    io::println(f"dangling read {lx.v}")
+    0
+}

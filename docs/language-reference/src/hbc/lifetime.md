@@ -207,7 +207,11 @@ effects are not known opens the region as described above.
 A function that moves an owned value into or out of storage it reaches through a link stored in what a parameter
 gives access to (`child := node.parent?!.detach(name)`) does not know which variable of its caller owns that
 storage. The caller does: it treats the regions it finds behind the argument and the region of the other
-argument (or of the result) as one from the call on.
+argument (or of the result) as one from the call on. The same holds for a function that moves an owned value
+from one such place to another (`h.to.next = replace(&mut h.from.next, none)` with two links stored in `h`): the
+caller treats all regions it finds behind that argument as one, because a link into the moved object now points
+into storage that the other variable owns. A destructor that moves owned values through the links stored in the
+value it destroys, and a function whose effects are not known, open the regions found there.
 
 What a parameter gives access to was built by the callers. The region of an owner parameter, and the region a link
 parameter points into, are tracked only if every call passes a tracked region into which no link variable of the

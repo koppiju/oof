@@ -56,8 +56,8 @@ impl LinkFlow<'_> {
         }
         let targets = self.link_root(s, dest);
         let to = Reach::of_targets(&targets);
-        if !to.found.is_empty() && !from.roots.is_empty() {
-            ev(Event::Strays { from: from.roots.clone(), opened: false, behind: to.found });
+        if !to.found.is_empty() {
+            self.arrives_behind(&from, &to.found, ev);
         }
         let into = to.roots;
         if into.is_empty() {
@@ -67,6 +67,22 @@ impl LinkFlow<'_> {
         } else {
             let labelled = Some(self.heap_holders(s).into_iter().map(|(_, root)| root).collect());
             ev(Event::Owners { into, from, labelled });
+        }
+    }
+
+    /// A value with the sources `from` may arrive in storage found behind the parameters `behind`: the callers
+    /// connect the regions they find there with the regions of the function the value comes from, with one another
+    /// if it comes from storage found behind a parameter as well, and open them if it comes from storage that
+    /// nobody follows.
+    fn arrives_behind(&self, from: &Reach, behind: &BTreeSet<u32>, ev: Sink) {
+        if !from.roots.is_empty() {
+            ev(Event::Strays { from: from.roots.clone(), opened: false, behind: behind.clone() });
+        }
+        if !from.found.is_empty() {
+            ev(Event::Shuffles(behind.union(&from.found).copied().collect()));
+        }
+        if from.unknown || (from.foreign && from.found.is_empty()) {
+            ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: behind.clone() });
         }
     }
 
@@ -94,8 +110,11 @@ impl LinkFlow<'_> {
                 None if *slot == result => (Reach { roots: call.dest.clone(), ..Reach::default() }, true),
                 None => continue,
             };
-            if !there.found.is_empty() && !here.roots.is_empty() {
-                ev(Event::Strays { from: here.roots.clone(), opened: false, behind: there.found.clone() });
+            if !there.found.is_empty() {
+                self.arrives_behind(&here, &there.found, ev);
+            }
+            if writable && !here.found.is_empty() {
+                self.arrives_behind(&there, &here.found, ev);
             }
             if writable && !here.roots.is_empty() {
                 ev(Event::Owners { into: here.roots.clone(), from: there.clone(), labelled: None });
@@ -103,6 +122,18 @@ impl LinkFlow<'_> {
             if !there.roots.is_empty() {
                 ev(Event::Owners { into: there.roots, from: here, labelled: None });
             }
+        }
+        // owning values the callee moves between places it finds behind these parameters: the regions found there
+        // are one from here on, and what lies behind a parameter of this function is its callers' to connect
+        let mut shuffled = Reach::default();
+        for arg in summary.shuffles.iter().filter_map(|behind| call.args.get(*behind)) {
+            shuffled.extend(&Reach::of_targets(&self.found_through(s, arg)));
+        }
+        if !shuffled.found.is_empty() {
+            self.arrives_behind(&shuffled, &shuffled.found, ev);
+        }
+        if !shuffled.roots.is_empty() {
+            ev(Event::Owners { into: shuffled.roots.clone(), from: shuffled, labelled: None });
         }
         for arg in summary.stray_opens.iter().filter_map(|behind| call.args.get(*behind)) {
             let there = Reach::of_targets(&self.found_through(s, arg));
@@ -138,15 +169,33 @@ impl LinkFlow<'_> {
         }
         if let Some((places, _)) = destroyed_places(st) {
             for p in places {
-                let opens = match self.rel.place_ty(&self.body.locals, p) {
-                    Some(t) => self.rel.destructors(t).into_iter().any(|d| self.opens_parameter(d, 0)),
-                    None => true,
-                };
-                let roots = self.place_reach(s, p).roots;
-                if opens && !roots.is_empty() {
-                    ev(Event::Opens(roots));
+                let destructors = self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.destructors(t));
+                let opens = destructors.as_ref().is_none_or(|ds| ds.iter().any(|d| self.opens_parameter(*d, 0)));
+                let reach = self.place_reach(s, p);
+                if opens && !reach.roots.is_empty() {
+                    ev(Event::Opens(reach.roots.clone()));
+                }
+                if opens && !reach.found.is_empty() {
+                    ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: reach.found.clone() });
+                }
+                // a destructor that moves owning values through the links stored in the value
+                let moves = |d: &DefId| self.summaries.region(*d).is_none_or(|r| !r.keeps_found_storage());
+                if destructors.is_none_or(|ds| ds.iter().any(moves)) {
+                    self.opens_found(s, &Operand::Move(p.clone()), ev);
                 }
             }
+        }
+    }
+
+    /// Code whose moves are not followed is given `arg`: the regions it reaches through the links stored in what
+    /// the argument gives access to are opened, here and (behind the parameters of this function) for the callers.
+    fn opens_found(&self, s: &Pts, arg: &Operand, ev: Sink) {
+        let there = Reach::of_targets(&self.found_through(s, arg));
+        if !there.found.is_empty() {
+            ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: there.found });
+        }
+        if !there.roots.is_empty() {
+            ev(Event::Opens(there.roots));
         }
     }
 
@@ -293,7 +342,21 @@ impl LinkFlow<'_> {
             // are: an argument that may lie in one of several regions (or in foreign storage) lies in one of them
             // when the call runs, and the callee moves owning values only inside that one
             if !into.is_empty() && (members().count() > 1 || opens) {
-                ev(Event::Owners { into, from, labelled: None });
+                ev(Event::Owners { into, from: from.clone(), labelled: None });
+            }
+            // the callee may also move the owning values of the class into storage that a link argument found
+            // behind a parameter of this function points into
+            for i in members().filter(|i| reaches.get(*i).is_some_and(|a| a.link && !a.reach.found.is_empty())) {
+                let mut others = Reach { foreign: opens, unknown: opens, ..Reach::default() };
+                for a in members().filter(|j| *j != i).filter_map(|j| reaches.get(j)) {
+                    others.extend(&a.reach);
+                }
+                if members().any(|j| j == result) {
+                    others.roots.extend(dest.iter().copied());
+                }
+                if members().count() > 1 || opens {
+                    self.arrives_behind(&others, &reaches[i].reach.found, ev);
+                }
             }
         }
         // links the callee may create into heap storage of the regions it is given links into
@@ -313,8 +376,15 @@ impl LinkFlow<'_> {
     /// A call whose effects are not known: everything the callee can reach is opened.
     fn unknown_call(&self, s: &Pts, args: &[Operand], dest: BTreeSet<Root>, ev: Sink) {
         let mut roots = dest;
+        let mut found = BTreeSet::new();
         for a in args {
-            roots.extend(self.arg_reach(s, a).reach.roots);
+            let reach = self.arg_reach(s, a).reach;
+            roots.extend(reach.roots);
+            found.extend(reach.found);
+            self.opens_found(s, a, ev);
+        }
+        if !found.is_empty() {
+            ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: found });
         }
         if !roots.is_empty() {
             ev(Event::HeapLink(roots.clone()));

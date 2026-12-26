@@ -1,0 +1,28 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// `shuffle` moves the child of `*h.ly` below `*h.lv`: both places are reached only through links it finds in the
+// holder. The trees of `v` and `d` are one region from the call of `mix` on, so the link `lx` to the moved node is
+// seen where `v` is replaced: the check stays and fails, instead of leaving `lx` dangling.
+use std.io
+
+struct Node(i64 v, ?*mut Node next)
+struct Holder(&mut Node lv, &mut Node ly)
+
+u0 shuffle(&mut Holder h) {
+    x := replace(&mut h.ly.next, none)
+    h.lv.next = x
+}
+
+u0 mix(&mut Node a, &mut Node b) {
+    mut h := Holder(a, b)
+    shuffle(&mut h)
+}
+
+u8 main() {
+    mut v := new Node(1, some(new Node(2, none)))       // V -> C
+    d := new Node(10, some(new Node(11, none)))         // Y -> X
+    lx := &mut *d.next?!                                // a link to X
+    mix(&mut *v.next?!, &mut *d)                        // X moves below C: V -> C -> X
+    v = new Node(3, none)                               // would destroy V, C and X
+    io::println(f"dangling read {lx.v}")
+    0
+}
