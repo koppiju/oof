@@ -1,0 +1,31 @@
+//@ run
+//@ report: 1 check (1 lifetime), 1 bookkeeping operation
+//@ report: escape_after_early_return.oof:25:1
+// A link to a local escapes only where it is handed to `Log::watch`, which keeps it. The early return before that
+// call destroys `count` while no link to it can exist: no check there. The destruction after the call keeps its
+// check (the log is cleared first, so it passes).
+use std.io
+
+struct Log(?&u32 watched)
+
+impl Log {
+    u0 mut.watch(&u32 n) { this.watched = some(n) }
+
+    u32 .peek() { if some(n) = this.watched { *n } else { 0 } }
+}
+
+u32 measure(&mut Log log, []u32 samples) {
+    mut u32 count = 0
+    for s in samples { if s > 0 { count += 1 } }
+    if count == 0 { return 0 }
+    log.watch(&count)
+    seen := log.peek()
+    log.watched = none
+    seen
+}
+
+u8 main() {
+    mut log := Log(none)
+    io::println(f"{measure(&mut log, [0, 0][..])} {measure(&mut log, [3, 0, 4][..])}")
+    0
+}

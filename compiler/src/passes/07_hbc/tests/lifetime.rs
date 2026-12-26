@@ -634,3 +634,27 @@ fn an_optional_link_keeps_its_link_where_the_test_succeeded() {
     assert!(v.iter().any(|v| *v != Verdict::Proven), "{v:?}");
 }
 
+/// A link to a local that escapes only later (`keep(&x)` after the early return) cannot exist where the local is
+/// destroyed on a path that never reaches the escape.
+#[test]
+fn an_escape_counts_only_at_the_checks_it_may_precede() {
+    let src = |body: &str| {
+        format!(
+            "@copy struct Cell(u32 v)\nstruct Holder(?&Cell link)\n\
+             u0 keep(&mut Holder h, &Cell c) {{ h.link = some(c) }}\n\
+             u32 f(&mut Holder h, u1 early) {{\n {body}\n}}\n\
+             u8 main() {{\n mut h := Holder(none)\n discard f(&mut h, false)\n h.link = none\n 0\n}}"
+        )
+    };
+    let stays = |body: &str| {
+        let o = run(&src(body));
+        o.verdicts("f", RtKind::LifetimeCheck).iter().filter(|v| **v != Verdict::Proven).count()
+    };
+    // the destruction of `x` at the early return is proven, the one after the escape stays
+    assert_eq!(stays("x := Cell(1)\n if early { return 0 }\n keep(h, &x)\n x.v"), 1);
+    // an escape before the branch reaches both destructions
+    assert_eq!(stays("x := Cell(1)\n keep(h, &x)\n if early { return 0 }\n x.v"), 2);
+    // an escape in a loop reaches the destruction in a later iteration
+    let looped = "x := Cell(1)\n mut i := 0u32\n while i < 2 {\n if early && i == 1 { return 0 }\n keep(h, &x)\n i += 1\n }\n x.v";
+    assert_eq!(stays(looped), 2);
+}
