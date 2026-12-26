@@ -1,0 +1,23 @@
+//@ panic: runtime check B0001 in at failed
+// The same statement computes a midpoint once and something else later.
+use std.io
+use std.env
+u8 at([]u8 a, usize j) {
+  lo := 0 as usize
+  hi := a.len
+  mut t := 0 as usize
+  mut h := 0 as usize
+  mut mid := 0 as usize
+  t = hi - lo
+  h = t / 2
+  mid = lo + h
+  h = j
+  mid = lo + h
+  if mid >= 1 { return a[mid - 1] }
+  0
+}
+u8 main() {
+  x := new [1u8, 2, 3]
+  io::println(f"{at(x[..], env::args().len + 5)}")
+  0
+}

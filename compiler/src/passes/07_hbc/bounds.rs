@@ -480,7 +480,7 @@ pub(crate) struct Bounds<'r> {
     /// what may change the lengths of the body's sequences
     lengths: Lengths<'r>,
     /// the midpoints of unsigned values the body computes
-    midpoints: Midpoints,
+    midpoints: Midpoints<'r>,
     /// the bindings of `lock` blocks on shared-mutable storage whose locks keep facts about the locked place while
     /// the block is open ([`Fact::Held`]), with what they keep
     holds: HashMap<Local, Hold>,
@@ -842,7 +842,7 @@ impl<'r> Bounds<'r> {
         out.extend(self.computed_facts(s, d, rv));
         // the other rules read the order of the values: they give nothing for an unsigned local without facts that
         // is neither a midpoint nor a cast (most temporaries)
-        let ordered = self.midpoints.of(d, rv).is_some()
+        let ordered = self.midpoints.of(rv).is_some()
             || matches!(rv, Rvalue::Cast(..))
             || !self.is_unsigned(d)
             || s.iter().any(|f| mentions_local(f, d));
@@ -858,7 +858,7 @@ impl<'r> Bounds<'r> {
     /// `d = rv` computes a midpoint of `lo` and `hi` ([`Midpoints`]): `lo <= d <= hi` (for `(lo + hi) / 2` only where
     /// `lo <= hi` is known), and `d < hi` where `lo < hi` is known.
     fn midpoint_facts(&self, order: &Order, d: Local, rv: &Rvalue) -> Vec<Fact> {
-        let Some(m) = self.midpoints.of(d, rv) else { return Vec::new() };
+        let Some(m) = self.midpoints.of(rv) else { return Vec::new() };
         let (lo, hi, mid) = (Val::L(m.lo), Val::L(m.hi), Val::L(d));
         let mut out = Vec::new();
         if m.form == Form::Halved || order.holds(&lo, &hi, false) {

@@ -889,6 +889,47 @@ fn an_assignment_to_a_linked_local_gives_no_fact_about_the_link_target() {
     assert_eq!(kept("i := *p\n l = i + 1\n if l <= a.len { r := a[i]\n *p = 0\n return r }"), 0);
 }
 
+/// The difference and the sum must not overwrite `lo` or `hi`: after `hi = hi - lo`, `lo + hi / 2` may lie above `hi`.
+#[test]
+fn a_midpoint_needs_its_ends_after_the_first_statement() {
+    let kept = |first: &str, mid: &str, tested: &str| {
+        let src = format!(
+            "u8 f([]u8 a, usize i, usize j) {{ mut lo := i\n mut hi := j\n if lo > hi {{ return 0 }}\n {first}\n \
+             mid := {mid}\n if {tested} < a.len {{ return a[mid] }}\n 0 }}\nu8 main() {{ 0 }}"
+        );
+        run(&src).reasons("f", RtKind::BoundsCheck).len()
+    };
+    assert_eq!(kept("t := hi - lo", "lo + t / 2", "hi"), 0);
+    assert_eq!(kept("hi = hi - lo", "lo + hi / 2", "hi"), 1);
+    assert_eq!(kept("hi -= lo", "lo + hi / 2", "hi"), 1);
+    assert_eq!(kept("lo = hi - lo", "lo + lo / 2", "hi"), 1);
+    assert_eq!(kept("s := lo + hi", "s / 2", "hi"), 0);
+    // `lo <= mid` does not hold for the average with the new `hi`: the subtraction keeps its check
+    let o = run("usize f(usize lo, usize j) { mut hi := j\n hi = lo + hi\n mid := hi / 2\n mid - lo }\nu8 main() { 0 }");
+    assert!(o.checked("f").contains(&BinOp::Sub));
+}
+
+/// The statement `mid = lo + h` computes a midpoint only where `h` is half of the distance: the same statement after
+/// `h = j` computes none, in the same block and in another branch.
+#[test]
+fn a_midpoint_is_no_property_of_the_text_of_its_statement() {
+    let kept = |halved: &str, other: &str| {
+        let src = format!(
+            "u8 f([]u8 a, usize j, u1 b) {{ lo := 0usize\n hi := a.len\n mut h := 0usize\n mut s := 0usize\n mut mid := 0usize\n \
+             if lo > hi {{ return 0 }}\n if b {{ {halved} }} else {{ {other} }}\n \
+             if mid >= 1 {{ return a[mid - 1] }}\n 0 }}\nu8 main() {{ 0 }}"
+        );
+        run(&src).reasons("f", RtKind::BoundsCheck).len()
+    };
+    let half = "t := hi - lo\n h = t / 2\n mid = lo + h";
+    assert_eq!(kept(half, half), 0);
+    assert_eq!(kept(half, "h = j\n mid = lo + h"), 1);
+    assert_eq!(kept(&format!("{half}\n h = j\n mid = lo + h"), half), 1);
+    let average = "s = lo + hi\n mid = s / 2";
+    assert_eq!(kept(average, average), 0);
+    assert_eq!(kept(average, "s = j\n mid = s / 2"), 1);
+}
+
 /// A midpoint is none if one of the values it is computed from changes in between through a link.
 #[test]
 fn a_midpoint_ends_at_a_write_through_a_link() {

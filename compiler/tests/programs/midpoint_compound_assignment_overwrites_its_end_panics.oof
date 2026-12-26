@@ -1,0 +1,16 @@
+//@ panic: runtime check B0001 in f failed
+// as `midpoint_difference_overwrites_its_end_panics`, with a compound assignment
+use std.io
+use std.env
+usize f([]u8 a, usize k) {
+  lo := k + 9
+  mut hi := k + 10
+  hi -= lo
+  mid := lo + hi / 2
+  if hi < a.len { return a[mid] as usize }
+  0 }
+u8 main() {
+  x := new [1u8, 2, 3]
+  io::println(f"{f(x[..], env::args().len)}")
+  0
+}

@@ -1,0 +1,20 @@
+//@ panic: runtime check B0001 in at failed
+// `hi = hi - lo` defines the distance and overwrites `hi`: `mid <= hi` holds for the old `hi` only
+use std.io
+use std.env
+u8 at([]u8 a, usize k) {
+  lo := k + 9
+  mut hi := k + 11
+  mut h := 0 as usize
+  mut mid := 0 as usize
+  hi = hi - lo
+  h = hi / 2
+  mid = lo + h
+  if hi < a.len { return a[mid] }
+  0
+}
+u8 main() {
+  x := new [1u8, 2, 3]
+  io::println(f"{at(x[..], env::args().len)}")
+  0
+}

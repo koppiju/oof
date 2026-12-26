@@ -1,0 +1,16 @@
+//@ panic: integer overflow
+// `hi = lo + hi`, `mid = hi / 2`: `lo <= mid` is claimed for the new `hi`; `mid - lo` wraps silently
+use std.io
+use std.env
+usize f(usize k) {
+  lo := k + 9
+  mut hi := k + 1
+  mut mid := 0 as usize
+  hi = lo + hi
+  mid = hi / 2
+  mid - lo
+}
+u8 main() {
+  io::println(f"{f(env::args().len)}")
+  0
+}

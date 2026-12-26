@@ -57,7 +57,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Reads and writes past the end of an array in safe code are fixed. After `p := &mut l` and `l = *p + 1` the compiler still
   took `*p` for the value before the write, one below `l`, and removed the bounds check of `a[*p]` after a test of `l`.
   The same happened to a midpoint `lo + (hi - lo) / 2` computed in several statements if one of its parts was changed
-  through a link in between.
+  through a link in between, if the first statement overwrote one of its ends (`hi -= lo; mid := lo + hi / 2`), or if
+  the last statement stood a second time where its operands were no parts of a midpoint any more.
 - A use after free in safe code is fixed: the compiler leaves out link counts that cancel each other out, and could give
   back the count of one link for another. This happened where a link replaced the one it was stored through
   (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), and where a variable that is a link was changed through a

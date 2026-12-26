@@ -332,7 +332,7 @@ pub(crate) struct Facts<'r> {
     /// what may change the lengths of the body's sequences (the rules of the bounds analysis)
     lengths: Lengths<'r>,
     /// the midpoints of unsigned values the body computes
-    midpoints: Midpoints,
+    midpoints: Midpoints<'r>,
     /// the conditions of the variables (D148) the body can see, each with the variable's place: they hold wherever
     /// the variable can be read, since every write establishes them
     pub axioms: Vec<(Place, CondExpr<Place>)>,
@@ -468,7 +468,7 @@ impl<'r> Facts<'r> {
     /// and `dest < hi` where the facts state `lo < hi` (`(hi - lo) / 2 <= (hi - lo) - 1` for `hi - lo >= 1`).
     /// (`(lo + hi) / 2` is between them only where `lo <= hi`, which these facts cannot decide; it gets none.)
     fn midpoint_facts(&self, s: &State, dest: &Place, rv: &Rvalue) -> Vec<Fact> {
-        let halved = dest.whole_local().and_then(|d| self.midpoints.of(d, rv)).filter(|m| m.form == Form::Halved);
+        let halved = self.midpoints.of(rv).filter(|m| m.form == Form::Halved);
         let Some(m) = halved else { return Vec::new() };
         let val = |l: Local| self.place_val(s, &Place::local(l));
         let (Some(lo), Some(hi), Some(mid)) = (val(m.lo), val(m.hi), self.place_val(s, dest)) else {

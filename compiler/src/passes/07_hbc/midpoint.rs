@@ -8,12 +8,16 @@
 //! - `lo + (hi - lo) / 2`: `hi - lo` did not panic, so `lo <= hi`, and `lo <= mid <= hi`; if `lo < hi`, `mid < hi`;
 //! - `(lo + hi) / 2`: if `lo <= hi`, `lo <= mid <= hi`; if `lo < hi`, `mid < hi`.
 //!
-//! In between, `lo`, `hi`, `t`, `h` and `s` must keep their values: nothing may assign them, nor write through a link that may lead to
-//! them.
+//! In between, `lo`, `hi`, `t`, `h` and `s` must keep their values: nothing may assign them, nor write through a link
+//! that may lead to them. The first statement must not store its result in `lo` or `hi` itself (`hi = hi - lo`).
+//!
+//! What makes `mid = lo + h` a midpoint is the statements before it, not its text: the same assignment after `h = j` is
+//! none. So a midpoint belongs to one statement of the body ([`Midpoints::of`]), also where the body has copies of it.
 //!
 //! (Mechanized as `halved_between`, `halved_below`, `averaged_between` and `averaged_below` of the bounds model.)
 
 use std::collections::HashMap;
+use std::marker::PhantomData;
 
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
@@ -37,15 +41,17 @@ pub(crate) struct Midpoint {
     pub form: Form,
 }
 
-/// The midpoints computed in a body: for each local, the assignments (by their right-hand side) that make it a
-/// midpoint.
-#[derive(Default)]
-pub(crate) struct Midpoints(HashMap<Local, Vec<(Rvalue, Midpoint)>>);
+/// The midpoints computed in a body, each by the assignment that computes it: the key is the address of its right-hand
+/// side in the body, which stays borrowed and so identifies the statement like its position.
+pub(crate) struct Midpoints<'b> {
+    computed: HashMap<usize, Midpoint>,
+    body: PhantomData<&'b Body>,
+}
 
-impl Midpoints {
-    pub fn new(rel: &TypeRel, body: &Body) -> Midpoints {
+impl<'b> Midpoints<'b> {
+    pub fn new(rel: &TypeRel, body: &'b Body) -> Midpoints<'b> {
         let unsigned = |l: Local| matches!(rel.kind(body.local(l).ty), TyKind::Int(i) if !i.is_signed());
-        let mut out: HashMap<Local, Vec<(Rvalue, Midpoint)>> = HashMap::new();
+        let mut computed = HashMap::new();
         for bb in &body.blocks {
             for (i, st) in bb.statements.iter().enumerate() {
                 if let StatementKind::Assign(dest, rv) = &st.kind
@@ -54,17 +60,23 @@ impl Midpoints {
                     && mid != m.lo
                     && mid != m.hi
                 {
-                    out.entry(mid).or_default().push((rv.clone(), m));
+                    computed.insert(address(rv), m);
                 }
             }
         }
-        Midpoints(out)
+        Midpoints { computed, body: PhantomData }
     }
 
-    /// The midpoint that `l = rv` computes, if it is one.
-    pub fn of(&self, l: Local, rv: &Rvalue) -> Option<Midpoint> {
-        self.0.get(&l)?.iter().find(|(r, _)| r == rv).map(|(_, m)| *m)
+    /// The midpoint that the assignment with the right-hand side `rv` computes, if it is one. `rv` has to be the one in
+    /// the body: an equal one elsewhere, or a copy, is not known.
+    pub fn of(&self, rv: &Rvalue) -> Option<Midpoint> {
+        self.computed.get(&address(rv)).copied()
     }
+}
+
+/// What identifies an assignment of a borrowed body.
+fn address(rv: &Rvalue) -> usize {
+    std::ptr::from_ref(rv).addr()
 }
 
 /// The midpoint `rv` computes from the statements `before` it in its block (the last of them first).
@@ -76,13 +88,13 @@ fn midpoint(before: &[Statement], rv: &Rvalue) -> Option<Midpoint> {
             let (lo, h) = (local(a)?, local(b)?);
             let (h_at, t) = halved(before, h)?;
             let (t_at, (hi, lo2)) = defined(&before[..h_at], t, BinOp::Sub)?;
-            let unchanged = !assigns(&before[t_at + 1..], &[lo, hi]);
+            let unchanged = !assigns(&before[t_at..], &[lo, hi]);
             (lo2 == lo && unchanged).then_some(Midpoint { lo, hi, form: Form::Halved })
         }
         // `mid = s / 2`, `s = lo + hi`
         BinOp::Div if is_two(b) => {
             let (s_at, (lo, hi)) = defined(before, local(a)?, BinOp::Add)?;
-            (!assigns(&before[s_at + 1..], &[lo, hi])).then_some(Midpoint { lo, hi, form: Form::Averaged })
+            (!assigns(&before[s_at..], &[lo, hi])).then_some(Midpoint { lo, hi, form: Form::Averaged })
         }
         _ => None,
     }
@@ -128,7 +140,8 @@ fn assigns(statements: &[Statement], locals: &[Local]) -> bool {
         },
         StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => locals.contains(l),
         StatementKind::Nop | StatementKind::CondObligation(_) | StatementKind::EmptyObligation(_) => false,
-        // a check changes nothing but the local its result is stored in; other threads may write while a lock is waited for
+        // a check changes nothing but the local its result is stored in; other threads may write while a lock is
+        // waited for
         StatementKind::Rt(op) => {
             let locks = matches!(op.kind, RtOpKind::AcquireLocks { .. } | RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. });
             locks || op.test.as_ref().is_some_and(|p| p.whole_local().is_none_or(|l| locals.contains(&l)))
