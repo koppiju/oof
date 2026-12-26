@@ -1,0 +1,16 @@
+//@ panic: index 1000000 out of range for length 1
+// The bounds check of `t[z]` lies between the writes of `v.at` and `v.n`, where the condition of `s` is false. The writes
+// name the binding of the `lock`, not `s`.
+struct Q(usize at, usize n)
+sync Q s: s.at < s.n = Q(0, 1)
+
+i64 go(usize z, usize n: z < n) {
+    mut [i64] t = [5]
+    lock s as mut v {
+        old := v.n
+        if t.len == old { v.at, t[z], v.n = z, 5, n }
+    }
+    t[0]
+}
+
+u8 main() { go(1000000, 1000001) as u8 }

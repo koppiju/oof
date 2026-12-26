@@ -651,7 +651,8 @@ enum Declared<'a> {
     Except(&'a [Place]),
     /// those that hold between the writes of a joint assignment, with the places that joint assignments of the body
     /// write ([`Facts::joint_writes`]): the conditions of the variables they lie in and those of struct fields may be
-    /// false there. What the state knows from before is still true, since every write ends the facts it changes
+    /// false there. A place behind a link that stands for a variable (a binding of a `lock`, a capture) lies in one that
+    /// may have other names, so no condition of a variable is a fact then. What the state knows from before is still true, since every write ends the facts it changes
     BetweenWrites(&'a [Place]),
 }
 
@@ -739,8 +740,13 @@ fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], declared: Declared) -> Vec
     };
     let written: Vec<Place> = written.iter().map(|p| cx.normalize(s, p)).collect();
     let mentioned: Vec<&Val> = s.iter().flat_map(facts::Fact::vals).chain(query.iter().copied()).collect();
+    let stands_for_variable = |p: &Place| {
+        let cond = cx.body.locals.get(p.local.0 as usize).and_then(|d| d.cond.as_deref());
+        p.global.is_none() && cond.is_some_and(|c| c.derefs > 0)
+    };
+    let axioms = if half_written.iter().any(stands_for_variable) { &[] } else { cx.axioms.as_slice() };
     let mut out = Vec::new();
-    for (declared_at, cond) in &cx.axioms {
+    for (declared_at, cond) in axioms {
         let var = cx.normalize(s, declared_at);
         let same_base = |p: &Place| (p.local, p.global) == (declared_at.local, declared_at.global);
         if written.iter().any(|w| w.starts_with(&var)) || half_written.iter().any(same_base) {

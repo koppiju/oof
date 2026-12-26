@@ -1,0 +1,15 @@
+//@ panic: index 1000000 out of range for length 1
+// The same for a local variable, through two bindings.
+struct Q(usize at, usize n)
+
+i64 go(usize z, usize n: z < n) {
+    mut [i64] t = [5]
+    sync Q s: s.at < s.n = Q(0, 1)
+    lock s as mut w { lock w as mut v {
+        old := v.n
+        if t.len == old { v.at, t[z], v.n = z, 5, n }
+    } }
+    t[0]
+}
+
+u8 main() { go(1000000, 1000001) as u8 }
