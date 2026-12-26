@@ -1,7 +1,8 @@
 //! The type parameters of an impl, introduced in its header (D122, `docs/language-reference/src/items/traits.md`):
-//! every plain name in a type-argument position of the self type (or as the element type of a sequence type) that
-//! does not resolve to anything visible in the module is a parameter, at its first occurrence; bounds are written
-//! there (`impl Vector[T: Copy + Fmt]`, `impl []T: Eq`). A bounded name may also be the whole self type
+//! every plain name in a type-argument position of the self type (or as the element type of a sequence type or the
+//! payload of an optional) that does not resolve to anything visible in the module is a parameter, at its first
+//! occurrence; bounds are written there (`impl Vector[T: Copy + Fmt]`, `impl []T: Eq`, `impl Eq for ?T: Eq`). A
+//! bounded name may also be the whole self type
 //! (`impl T: int`, for the standard library's methods of the numbers, D202).
 //! A name that resolves keeps its meaning, so a parameter can never shadow a type.
 
@@ -107,9 +108,10 @@ fn header_names<'t>(ty: &'t ast::Type, nested: bool, out: &mut Vec<&'t ast::Iden
         }
         // the elements of a tuple type are like type arguments: `impl Show for (A, B)`
         K::Path { args, .. } | K::Tuple(args) => args.iter().for_each(|a| header_names(a, true, out)),
-        // the element type of a sequence type is like a type argument: `impl []T: Eq`
-        K::Array { elem: t, .. } | K::Buffer(t) | K::Slice { elem: t, .. } => header_names(t, true, out),
-        K::Optional(t) | K::Owner { target: t, .. } | K::Link { target: t, .. } | K::Sync(t) | K::Raw { target: t, .. } => {
+        // the element type of a sequence type and the payload of an optional are like type arguments: `impl []T: Eq`,
+        // `impl Eq for ?T: Eq`
+        K::Array { elem: t, .. } | K::Buffer(t) | K::Slice { elem: t, .. } | K::Optional(t) => header_names(t, true, out),
+        K::Owner { target: t, .. } | K::Link { target: t, .. } | K::Sync(t) | K::Raw { target: t, .. } => {
             header_names(t, nested, out)
         }
         K::Fn { ret, params, .. } => {

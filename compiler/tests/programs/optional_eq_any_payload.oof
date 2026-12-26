@@ -1,0 +1,23 @@
+//@ run
+//@ report: 0 checks
+// `?T` implements `Eq` wherever `T` does (`impl Eq for ?T: Eq` in `std.cmp`): `==` on optionals of move types,
+// optional fields in `@impl(Eq)` and optionals meeting a bound `T: Eq`.
+use std.io
+
+@impl(Eq)
+struct Name(u32 id)
+
+@impl(Eq)
+struct Entry(u32 id, ?Name name)
+
+u1 same[T: Eq](&T a, &T b) { *a == *b }
+
+u8 main() {
+    ?Name a = some(Name(12))
+    ?Name b = some(Name(12))
+    ?Name c = none
+    io::println(f"{a == b} {a == c} {c == none} {a != c}")
+    io::println(f"{Entry(1, none) == Entry(1, none)} {Entry(1, some(Name(3))) == Entry(1, none)}")
+    io::println(f"{same(&a, &b)} {same(&c, &c)} {same(&b, &c)}")
+    0
+}

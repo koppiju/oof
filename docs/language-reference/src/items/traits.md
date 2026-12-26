@@ -477,7 +477,10 @@ pub trait Ord {
 The language implements `Eq` for every type with a built-in `==` and `Ord` for every type with a built-in `<`
 (integers, floating point types, `char`, raw pointers); *since 0.0.9* also for arrays, growable arrays and slices
 whose elements implement the trait, element by element and lexicographically like their operators (a prefix first),
-so text satisfies `T: Eq` and `T: Ord`. These implementations cannot be written by hand. It also
+so text satisfies `T: Eq` and `T: Ord`. These implementations cannot be written by hand. *Since 0.0.9* `std.cmp`
+also implements `Eq` for every optional whose payload implements it (`impl Eq for ?T: Eq`: both empty, or both
+holding equal payloads, compared in place), so `?Point` meets a bound `T: Eq` and an optional field takes part in
+`@impl(Eq)`. Optionals are not ordered. It also
 implements `Fmt` for numbers, `u1`, `char`, text, enums without payloads and enum sets, optionals of `Fmt` types and, *since 0.0.9* (D203),
 arrays, slices and growable arrays of `Fmt` elements (`[1, 2, 3]`), so that `show[T: Fmt](T x)` accepts a `[u32]`
 (see [Formatting](../expr/format.md#holes)). `std.cmp`
@@ -505,7 +508,8 @@ own its components:
    0.0.8* (D198, D202), the built-in types (arrays, growable arrays and slices, the numbers, `char` and `u1`) are
    treated as declared by the standard library: only the modules of `std` may write an inherent impl for them (`impl
    []char { .. }` in `std.str` gives text its methods, `s.trim()`). Such an impl may be generic: the bounds of a
-   parameter are written at its name, also when it is the element type (`impl []T: Eq`, `impl [T: Copy]`) or the
+   parameter are written at its name, also when it is the element type (`impl []T: Eq`, `impl [T: Copy]`), the
+   payload of an optional (`impl Eq for ?T: Eq`) or the
    whole self type, which must then have a numeric bound (`impl T: int` in `std.num` gives every integer type
    `T::MAX`, `T::parse(..)` and `x.checked_add(y)`). The functions and constants of a built-in type are named through
    it, `u32::parse("42")`, `u32::MAX`, also through a type parameter whose bounds admit the impl (`T::MAX` for `T:

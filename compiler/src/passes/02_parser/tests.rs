@@ -1563,6 +1563,9 @@ fn traits_and_impls() {
     assert_eq!(im.header_bounds.len(), 1);
     assert_eq!((im.header_bounds[0].name.name.as_str(), im.header_bounds[0].bounds.len()), ("T", 2));
     assert_eq!(ty_str(&im.self_ty), "Pair[T, T]");
+    // also at the payload of an optional
+    let ItemKind::Impl(im) = only_item("impl Eq for ?T: Eq { }").kind else { panic!() };
+    assert_eq!((im.header_bounds[0].name.name.as_str(), ty_str(&im.self_ty)), ("T", "?T".to_string()));
     let bound_at_owner = &module_errors("impl Eq for Box[*T: Eq] { }")[0].0;
     assert_eq!(bound_at_owner, "bounds can only be written after the name of a type parameter");
     let ItemKind::Impl(im) = only_item("impl [u8; 4] { }").kind else { panic!() };
