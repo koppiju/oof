@@ -345,3 +345,55 @@ fn libraries_are_tested_with_their_integration_tests() {
     std::fs::write(dir.join("poof.toml"), format!("{LIB_MANIFEST}root = \"main.oof\"\n")).unwrap();
     assert!(stderr(&poof(&dir, &["check"])).contains("a library names no root file"));
 }
+
+/// A library `crc` wrapping zlib's `crc32`, which declares the C library in `[native]` with the poof.toml `manifest`.
+fn crc_library(dir: &Path, manifest: &str) {
+    let lib = "extern \"C\" {\n    @noescape u64 crc32(u64 crc, #u8 buf, u32 len)\n}\n\n\
+               pub u64 of([]char text) { unsafe crc32(0, (text as #char) as #u8, text.len as u32) }\n";
+    write_files(dir, &[
+        ("crc/poof.toml", manifest),
+        ("crc/src/lib.oof", lib),
+        ("crc/tests/hello.oof", "use std.io\nuse dep.crc\n\nu8 main() {\n    io::println(f\"{crc::of(\\\"hello\\\")}\")\n    0\n}\n"),
+        ("crc/tests/hello.stdout", "907060870\n"),
+    ]);
+}
+
+/// The native libraries a package declares in `[native]` (`links`, or `pkg-config` modules) are linked into every
+/// program that depends on it, also through another package, and into the library's own tests; a library the linker
+/// does not find is an error naming the package that declares it.
+#[test]
+fn packages_link_the_native_libraries_they_declare() {
+    let dir = scratch("native");
+    crc_library(&dir, "[package]\nname = \"crc\"\nkind = \"lib\"\n\n[native]\nlinks = [\"z\"]\n");
+    write_files(&dir, &[
+        ("app/poof.toml", "[package]\nname = \"app\"\n\n[dependencies]\ncrc = { path = \"../crc\" }\n"),
+        ("app/main.oof", "use std.io\nuse dep.crc\n\nu8 main() {\n    io::println(f\"{crc::of(\"hello\")}\")\n    0\n}\n"),
+    ]);
+    let out = poof(&dir.join("app"), &["run"]);
+    assert_eq!(stdout(&out), "907060870\n", "{}", stderr(&out));
+    let out = poof(&dir.join("crc"), &["test"]);
+    assert!(out.status.success() && stdout(&out).contains("test tests/hello.oof ... ok"), "{}{}", stdout(&out), stderr(&out));
+    // pkg-config describes zlib as `-lz`; a module pkg-config does not know falls back to `links`
+    std::fs::write(dir.join("crc/poof.toml"), "[package]\nname = \"crc\"\nkind = \"lib\"\n\n[native]\npkg-config = [\"zlib\"]\n").unwrap();
+    if Command::new("pkg-config").args(["--exists", "zlib"]).status().is_ok_and(|s| s.success()) {
+        assert_eq!(stdout(&poof(&dir.join("app"), &["run"])), "907060870\n");
+    }
+    let fallback = "[package]\nname = \"crc\"\nkind = \"lib\"\n\n[native]\npkg-config = [\"oof-no-such-module\"]\nlinks = [\"z\"]\n";
+    std::fs::write(dir.join("crc/poof.toml"), fallback).unwrap();
+    let out = poof(&dir.join("app"), &["run"]);
+    assert_eq!(stdout(&out), "907060870\n", "{}", stderr(&out));
+    assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
+    // without `links` to fall back to, the unknown module is a warning (and the program misses zlib's functions)
+    let unknown = "[package]\nname = \"crc\"\nkind = \"lib\"\n\n[native]\npkg-config = [\"oof-no-such-module\"]\n";
+    std::fs::write(dir.join("crc/poof.toml"), unknown).unwrap();
+    let err = stderr(&poof(&dir.join("app"), &["build"]));
+    assert!(err.contains("warning: the native libraries of the package `crc` are unknown"), "{err}");
+    assert!(err.contains("names the pkg-config module `oof-no-such-module` in `[native]`"), "{err}");
+    std::fs::write(dir.join("crc/poof.toml"), "[package]\nname = \"crc\"\nkind = \"lib\"\n\n[native]\nlinks = [\"z\", \"oof_no_such_library\"]\n").unwrap();
+    let out = poof(&dir.join("app"), &["build"]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("error: the native library `oof_no_such_library` was not found"), "{err}");
+    assert!(err.contains("because the package `crc` (`[native]` in `"), "{err}");
+    assert!(err.contains("hint: install the development package of `liboof_no_such_library`"), "{err}");
+}

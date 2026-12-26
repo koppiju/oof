@@ -17,15 +17,18 @@ use oof::utils::suggest::closest;
 use crate::cli::{Debugger, Invocation, colors};
 use crate::deps::{self, Update};
 use crate::manifest::{DEFAULT_MODE, Kind};
+use crate::native::{self, Linking, PackageNative};
 use crate::project::Project;
 use crate::settings::Settings;
 
-/// A project with the mode a command works in, the settings of that mode and the dependencies.
+/// A project with the mode a command works in, the settings of that mode, the dependencies and the native libraries
+/// of the project and its dependencies.
 struct Context {
     project: Project,
     mode: String,
     settings: Settings,
     deps: Dependencies,
+    linking: Linking,
 }
 
 impl Context {
@@ -41,14 +44,22 @@ impl Context {
         let resolved = deps::resolve(&project, Update::Locked).map_err(|e| e.print(colors(inv))).ok()?;
         resolved.lock.write(&project.dir).map_err(|e| eprintln!("error: {e}")).ok()?;
         deps::record(&project.dir, &resolved.deps);
-        Some(Context { project, mode, settings, deps: resolved.deps })
+        let own = PackageNative {
+            name: project.manifest.name.clone(),
+            dir: project.absolute_dir(),
+            native: project.manifest.native.clone(),
+        };
+        let linking = native::collect(&[&[own][..], &resolved.native].concat());
+        Some(Context { project, mode, settings, deps: resolved.deps, linking })
     }
 
     /// The compilation job of the root file `file` in the project's mode, writing the executable `out` if given:
-    /// the settings of the mode, overridden by the compiler options of `inv`.
+    /// the native libraries of the packages and the settings of the mode, overridden by the compiler options of `inv`.
     fn job_for(&self, inv: &Invocation, file: PathBuf, out: Option<PathBuf>) -> Job {
         let mut job = Job::new(file, out);
         job.deps = self.deps.clone();
+        job.native = self.linking.libs.clone();
+        job.cflags.clone_from(&self.linking.cflags);
         self.settings.apply(&mut job);
         for flag in &inv.compiler_flags {
             // checked by `cli::parse`
