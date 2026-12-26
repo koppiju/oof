@@ -494,6 +494,10 @@ impl Hbc<'_, '_> {
             false => "the link".to_string(),
         };
         let (why, hint) = match source {
+            _ if info.id.kind == RtKind::RelocationCheck => {
+                let array = desc(source.unwrap_or(target));
+                loop_takes_elements(&holder_text, &format!("use {holder_text} only"), &array)
+            }
             Some(x) => (
                 format!("{holder_text} must end before `{}` is destroyed: the link would dangle", desc(x)),
                 format!("use {holder_text} only before this point, or keep `{}` alive until its last use", desc(x)),
@@ -524,6 +528,16 @@ impl Hbc<'_, '_> {
         );
         let module = def_module(self.program, body.owner);
         let mut d = Diag::error(module, info.origin.span, msg).local_label(info.origin.span, what);
+        let with_stores = |d: Diag| {
+            explain::stores(body, info.id, stored)
+                .into_iter()
+                .fold(d, |d, span| d.local_label(span, format!("`{holder}` links into `{name}` here")))
+        };
+        if info.id.kind == RtKind::RelocationCheck {
+            let link = format!("the link stored in `{holder}`");
+            let (why, hint) = loop_takes_elements(&link, &format!("clear `{holder}`"), &name);
+            return with_stores(d).note(why).hint(hint);
+        }
         // the place the value was moved out of, without the unwrapping of an optional (`this.head` for the binding
         // of `if some(head) = this.head`)
         let moved = explain::moved_out_of(body, target).map(|(mut from, span)| {
@@ -537,10 +551,7 @@ impl Hbc<'_, '_> {
             let from = tcx.place_desc(&body.locals, from);
             d = d.local_label(*span, format!("`{name}` takes the value out of `{from}` here (a move)"));
         }
-        for span in explain::stores(body, info.id, stored) {
-            d = d.local_label(span, format!("`{holder}` links into `{name}` here"));
-        }
-        let d = d.note(format!(
+        let d = with_stores(d).note(format!(
             "the link stored in `{holder}` lives on after `{name}` is destroyed here, so it would dangle: a value \
              moved into a variable is destroyed when the variable ends"
         ));
@@ -835,4 +846,15 @@ fn links_mutably(body: &Body, x: Local) -> bool {
         StatementKind::Assign(_, Rvalue::Link { mutable: true, place }) => place.local == x && place.global.is_none(),
         _ => false,
     })
+}
+
+/// The reason and the hint for a link into the elements of `array` that is certainly there when a loop moves them out
+/// (`for x in a`); `end_link` says how the link can end before the loop.
+fn loop_takes_elements(link: &str, end_link: &str, array: &str) -> (String, String) {
+    (
+        format!("the loop moves every element into its variable, so {link} would lead to storage without a value"),
+        format!(
+            "{end_link} before the loop, or loop over `&{array}` or `&mut {array}` if the elements may stay in the array"
+        ),
+    )
 }

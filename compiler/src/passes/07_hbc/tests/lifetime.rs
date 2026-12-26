@@ -1,6 +1,7 @@
 //! Lifetime checks (`L`): links into locals, linkable heap types, refutation.
 
 use super::*;
+use crate::utils::diag::Severity;
 
 #[test]
 fn local_link_is_uncounted() {
@@ -150,6 +151,45 @@ fn relocation_in_a_loop_under_a_live_link_is_rejected() {
     let o = run("u8 main() { mut b := new [i32]\n b.push(1)\n &i32 r = &b[0]\n mut i := 0\n \
                  while i < 3 { b.push(i)\n i = i + *r }\n 0 }");
     assert_eq!(o.errors().len(), 1, "{:?}", o.errors());
+}
+
+/// The check of a loop that moves the elements out of an array always reads the link count, so a link that is certainly
+/// there makes it fail; one whose last use lies before the loop has ended, and the check is proven.
+#[test]
+fn consuming_loop_under_a_definite_live_link_is_refuted() {
+    let program = |body: &str| {
+        run(&format!(
+            "struct Item(*mut i64 v)\nu8 main() {{ mut items := new [Item(new 1i64)]\n first := &mut items[0]\n {body}\n 0 }}"
+        ))
+    };
+    let o = program("for item in items { first.v = new 7i64 }");
+    assert_eq!(o.errors().len(), 1, "{:?}", o.errors());
+    assert!(o.errors()[0].contains("the loop moves the elements out of `items`, but `first` still links into it"));
+    let ended = program("first.v = new 7i64\n for item in items { discard item }");
+    assert!(ended.errors().is_empty(), "{:?}", ended.errors());
+    assert!(ended.all_proven("main", RtKind::RelocationCheck));
+}
+
+/// A link stored in an object is there until it is cleared, used later or not. The error is located at the array, and
+/// its hint is about the loop: the array does not end there.
+#[test]
+fn consuming_loop_under_a_definite_stored_link_is_refuted() {
+    let program = |clear: &str| {
+        format!(
+            "struct Item(*mut i64 v)\nstruct Holder(?&mut Item at)\n\
+             u8 main() {{ mut items := new [Item(new 1i64)]\n h := new Holder(none)\n h.at = some(&mut items[0])\n \
+             {clear}\n for item in items {{ discard item }}\n 0 }}"
+        )
+    };
+    let src = program("");
+    let o = run(&src);
+    assert_eq!(o.errors().len(), 1, "{:?}", o.errors());
+    let error = o.hbc.diags.iter().find(|d| d.severity == Severity::Error).unwrap();
+    assert!(error.msg.contains("the loop moves the elements out of `items`, but the link stored in `h.at`"), "{}", error.msg);
+    assert!(src[error.span.lo..].starts_with("items { discard item }"), "{:?}", error.span);
+    let hint = "hint: clear `h.at` before the loop, or loop over `&items` or `&mut items`";
+    assert!(error.notes.iter().any(|n| n.starts_with(hint)), "{:?}", error.notes);
+    assert!(run(&program("h.at = none")).errors().is_empty());
 }
 
 /// D236 through calls: a callee that may `push` onto (or `pop` from) the array it is lent, on some path of its own,

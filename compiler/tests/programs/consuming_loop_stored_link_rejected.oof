@@ -1,0 +1,14 @@
+//@ compile-fail: always fails: the loop moves the elements out of `items`, but the link stored in `h.at` still points into it
+// A link stored in an object stays there until it is cleared, so the check of the loop fails on every run, also if nothing
+// uses the link later.
+struct Item(*mut i64 v)
+struct Holder(?&mut Item at)
+
+u8 main() {
+    mut items := new [Item(new 1i64), Item(new 2i64)]
+    h := new Holder(none)
+    h.at = some(&mut items[0])
+    mut sum := 0i64
+    for item in items { sum += *item.v }
+    sum as u8
+}

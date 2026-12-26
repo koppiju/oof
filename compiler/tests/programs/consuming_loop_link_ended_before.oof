@@ -1,0 +1,14 @@
+// A link that is used for the last time before the loop does not count any more when the loop takes the elements out.
+use std.io
+
+struct Item(*mut i64 v)
+
+u8 main() {
+    mut items := new [Item(new 1i64), Item(new 2i64)]
+    first := &mut items[0]
+    first.v = new 7i64
+    mut sum := 0i64
+    for item in items { sum += *item.v }
+    io::println(f"{sum}")
+    0
+}

@@ -1,0 +1,14 @@
+//@ compile-fail: always fails: the loop moves the elements out of `items`, but `first` still links into it
+// The link is used in the loop, so it certainly exists when the loop takes the elements out of the array.
+struct Item(*mut i64 v)
+
+u8 main() {
+    mut items := new [Item(new 1i64), Item(new 2i64)]
+    first := &mut items[0]
+    mut sum := 0i64
+    for item in items {
+        sum += *item.v
+        first.v = new 7i64
+    }
+    sum as u8
+}

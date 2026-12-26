@@ -4,7 +4,8 @@
 //! object currently owned by the local owner `x` (`Owned(x)`), or into the element buffer of the local buffer `x`
 //! (`BufData(x)`)". A lifetime check that inspects such a target while the fact holds fails whenever it is executed
 //! (book: `hbc/lifetime.md`, "The rule": a program that definitely violates the rule is rejected). Relocation
-//! checks of `push` are not refuted: they run only when the array has to grow. Instead the analysis lists the link
+//! checks of `push` are not refuted: they run only when the array has to grow (that of a loop that moves the elements
+//! out of an array always runs, and is refuted like a lifetime check). Instead the analysis lists the link
 //! variables that definitely link into the elements at each relocation check ([`BufferLinks`]); one of them that is
 //! also used after the check on every path makes the program wrong whenever the array grows there (D236), which
 //! the caller reports, and the others let the report say that the link is there on every path. The same holds for a
@@ -39,7 +40,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -207,6 +209,13 @@ fn disjoint(a: &Place, b: &Place) -> bool {
         }
     }
     false
+}
+
+/// The relocation check of a loop that moves the elements out of the growable array in a local, and that local.
+fn moved_out_elements(st: &StatementKind) -> Option<(InstrId, Local)> {
+    let StatementKind::Rt(op) = st else { return None };
+    let RtOpKind::CheckBufferUnlinked { buffer } = &op.kind else { return None };
+    Some((op.id, buffer.whole_local()?))
 }
 
 /// The must analysis of one body.
@@ -417,8 +426,16 @@ impl<'r> MustLinks<'r> {
                 }
                 true
             }
+            // (it always reads the count, unlike the check of a `push`, so a definite link makes it fail)
+            StatementKind::Rt(_) => {
+                let failing = moved_out_elements(st).and_then(|(check, target)| {
+                    s.holder_of(target, |_| true).map(|holder| Refutation { check, holder, target })
+                });
+                let passes = failing.is_none();
+                failing.into_iter().for_each(refuted);
+                passes
+            }
             StatementKind::StorageLive(_)
-            | StatementKind::Rt(_)
             | StatementKind::EmptyObligation(_)
             | StatementKind::CondObligation(_)
             | StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. }

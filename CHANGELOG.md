@@ -23,6 +23,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   its lock although two tasks started or ended at the same time. The compiler only saw that a task runs them, not that
   the other one does so beside it. If such a destructor waits for a task on a serial executor (`thread::serial()`), that
   is checked at run time now, like any other wait there.
+- A `for` loop that moves the elements out of a growable array while a link variable certainly leads to one of them is a
+  compile error if the link is used later. So is a link stored in an object (`h.at = some(&mut items[0])`) that is
+  certainly there when the loop starts, also without a later use. Before, the check in front of the loop stopped the program.
 - A wrong proof in safe code is fixed: taking the value of an optional leaves `none`, but the compiler still relied on the
   condition of the variable or field (`struct S(?K o: value(&o) > 0)`, then `if some(k) = s.o { .. }`). Checks were removed
   that then failed, such as the test for a division by zero. The condition must hold for `none` now, otherwise it is an error;

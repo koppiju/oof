@@ -9,7 +9,7 @@ use super::Builder;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
 use crate::datastructures::ir::mir::{
-    Callee, InstrId, Local, Operand, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, StatementKind,
+    Callee, InstrId, Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind,
 };
 use crate::datastructures::types::ty::TyKind;
 
@@ -35,7 +35,7 @@ impl Builder<'_, '_> {
     /// first element (`seq` is the array as written). Moving the handle keeps the elements where they are, so links
     /// into them survive it; moving an element out de-initializes its storage, like `pop`. No link into the elements
     /// can appear during the loop: nothing names `taken`, and a link that leads to an element is one that the check
-    /// has seen. Elements of a copy type stay in the array and end with it.
+    /// has seen. Elements of a copy type stay in the array and end with it. The check is located at the array.
     pub(super) fn check_before_moving_elements(&mut self, taken: Local, seq: ExprId) {
         let TyKind::Buffer(elem) = *self.kind(self.body.locals[taken.0 as usize].ty) else { return };
         if self.tcx.is_copy(elem) {
@@ -46,9 +46,8 @@ impl Builder<'_, '_> {
             _ => "a growable array".to_string(),
         };
         let desc = format!("relocation check: the loop moves the elements out of {desc}");
-        let site = self.site(RtKind::RelocationCheck, desc);
         let op = RtOpKind::CheckBufferUnlinked { buffer: Place::local(taken) };
-        self.push(StatementKind::Rt(RtOp { id: site, kind: op, test: None }));
+        self.at_span(self.hir.expr(seq).span, |b| b.rt(RtKind::RelocationCheck, op, desc));
     }
 
     /// `dest = buffer_reserve(buf, n)`: room for `n` more elements. Growing relocates the element storage, so it has

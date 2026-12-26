@@ -290,7 +290,10 @@ written `a..=b`.
 uses up the array: every element moves into the variable, and `a` cannot be used afterwards. If such a loop is left
 early, the remaining elements are destroyed. For elements of a [linear type](../ownership/lifecycle.md#destructors),
 leaving early is therefore an error; take the elements out with `while some(x) = a.pop() { .. }` instead. No link into the
-elements of a growable array may exist when the loop starts ([Address stability](../hbc/address-stability.md)).
+elements of a growable array may exist when the loop starts ([Address stability](../hbc/address-stability.md)): a link
+variable that certainly leads to an element and is still used later is a compile error, and so is a link that is certainly
+stored in an object then (`h.at = some(&mut items[0])`), used later or not. Any other link is found by a check before the
+loop. If the elements may stay in the array, loop over links to them instead (`for item in &items`).
 
 **Loops that link.** While a loop holds links to the elements, the array cannot be destroyed or grow. Growing it in
 the body is a compile error or a panic (see [Address stability](../hbc/address-stability.md)):
