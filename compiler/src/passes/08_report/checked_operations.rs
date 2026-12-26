@@ -11,8 +11,10 @@
 //! - the slices as notes for editors ([`slice_notes`]; the editor shows the arithmetic ones as report entries);
 //! - as the sites of a `@nopanic` function that break it (`super::capabilities`, through [`note`]).
 //!
-//! The functions of the library are left out of the report and the notes: their files get no diagnostics in the
-//! editor, and the program cannot change their code.
+//! The library keeps integer checks only where they depend on the values of the program (the sum of `xs.sum()` in
+//! `std.slice`); the report lists them at the program's calls, like the other checks in library functions
+//! (`super::attribution`). The slices of library functions are left out of the notes: their files get no diagnostics
+//! in the editor, and the program cannot change their code.
 
 use super::capabilities::sites::{CheckedOperation, OperationCheck, Site, Sites};
 use super::capabilities::remedies::{Form, forms};
@@ -71,16 +73,14 @@ pub(super) struct CheckedEntry {
     pub condition: Option<String>,
 }
 
-/// The report entries of the integer operations whose checks remain (D-2026-12-17a) in the functions that `include`
-/// accepts.
+/// The report entries of the integer operations whose checks remain (D-2026-12-17a), in library functions too.
 pub(super) fn arithmetic_entries(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
-    include: impl Fn(DefId) -> bool,
 ) -> Vec<CheckedEntry> {
-    remaining_entries(program, typed, bodies, hbc, |f, c| c == CheckCategory::Arith && include(f))
+    remaining_entries(program, typed, bodies, hbc, |_, c| c == CheckCategory::Arith)
 }
 
 /// The entries of the integer operations and slices whose checks remain, for the functions and categories that
@@ -123,8 +123,16 @@ pub(crate) fn note(rel: &TypeRel, sites: &Sites, body: &Body, module: ModuleId, 
     Some(Operation { rel, body, module, site, op }.note(sites))
 }
 
-/// Whether `f` is one of the program's own functions (not of the library): only those are in the report and the
-/// notes.
+/// How to remove the check of an integer operation inside the library function `function`: the program can change
+/// neither the operation nor its operands.
+pub(super) fn library_hint(function: &str) -> String {
+    format!(
+        "the check is part of `{function}`: it disappears if your code calculates the value itself instead of calling \
+         this function. Where the result always fits, the check never fails, and the call is fine as written."
+    )
+}
+
+/// Whether `f` is one of the program's own functions (not of the library).
 pub(super) fn is_own(program: &Program, f: DefId) -> bool {
     !program.module(def_module(program, f)).is_library()
 }
@@ -473,5 +481,78 @@ fn or_list(items: &[String]) -> String {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::datastructures::instrumentation::Report;
+    use crate::driver::{BackEnd, Options, back_end};
+    use crate::passes::report::{Contents, build};
+    use crate::passes::resolver::{Library, load_source_with};
+    use crate::passes::type_checker::check_program;
+    use crate::utils::diag::Diags;
+
+    /// A module of the library with a function that keeps an overflow check, one that calls it, one that is called
+    /// by no program and one whose operation cannot panic.
+    const PROBE: &str = "/// a\npub u32 twice(u32 x) { x * 2 }\n/// b\npub u32 relay(u32 x) { twice(x) }\n\
+                         /// c\npub u32 unused(u32 x) { x - 1 }\n/// d\npub u32 wrapped(u32 x) { x *% 2 }\n";
+
+    /// The report of the program `src`, which may use [`PROBE`] as `std.probe`.
+    fn report(src: &str) -> Report {
+        let mut diags = Diags::default();
+        let library = Library::embedded().with_module("std.probe", PROBE);
+        let mut program = load_source_with(src, &library, &mut diags);
+        let typed = check_program(&program, &mut diags);
+        let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let BackEnd { typed, mir, hbc, .. } =
+            back_end(&mut program, typed, Vec::new(), Options::default()).unwrap_or_else(|d| panic!("{d:#?}"));
+        build(&program, &typed, &hbc, &mir.bodies, Contents { explicit: false, assumptions: false, arithmetic: true })
+    }
+
+    /// The entries of the report, each with the function it is listed in, the library function it is inside of and
+    /// the calls that reach it.
+    fn listed(report: &Report) -> Vec<(&str, Option<&str>, Vec<&str>)> {
+        report
+            .items
+            .iter()
+            .flat_map(|i| i.entries.iter().map(move |e| (i.item.as_str(), e)))
+            .map(|(item, e)| {
+                let inside = e.inside.as_ref().map(|l| l.item.as_str());
+                (item, inside, e.called_at.iter().map(|s| s.code.as_str()).collect())
+            })
+            .collect()
+    }
+    #[test]
+    fn a_check_in_a_library_function_is_listed_at_the_call() {
+        let r = report("use std.probe::{twice}\nu32 f(u32 a) { twice(a) }\nu8 main() { f(1) as u8 }");
+        assert_eq!(listed(&r), [("f", Some("probe::twice"), vec!["twice(a)"])]);
+        assert_eq!((r.summary.checks, r.summary.by_category["arithmetic"]), (1, 1), "{:?}", r.summary);
+        // the advice is about the call, not about changing the library
+        let entry = &r.items[0].entries[0];
+        assert!(entry.hints.len() == 1 && entry.hints[0].contains("part of `probe::twice`"), "{:?}", entry.hints);
+        assert!(entry.fixes.is_empty(), "{:?}", entry.fixes);
+    }
+
+    /// The check is one entry with every call of the program that leads to it: directly, or through another function
+    /// of the library, where the call in the program is listed and not the one in the library.
+    #[test]
+    fn a_check_reached_through_another_library_function_is_listed_at_the_call_of_the_program() {
+        let nested = report("use std.probe::{relay}\nu32 f(u32 a) { relay(a) }\nu8 main() { f(1) as u8 }");
+        assert_eq!(listed(&nested), [("f", Some("probe::twice"), vec!["relay(a)"])]);
+        let both = report(
+            "use std.probe::{relay, twice}\nu32 f(u32 a) { relay(a) }\nu32 g(u32 a) { twice(a) }\n\
+             u8 main() { (f(1) +% g(2)) as u8 }",
+        );
+        assert_eq!(listed(&both), [("f", Some("probe::twice"), vec!["relay(a)", "twice(a)"])]);
+        assert_eq!(both.summary.checks, 1, "{:?}", both.summary);
+    }
+
+    #[test]
+    fn library_functions_without_a_check_or_a_call_have_no_entry() {
+        let r = report("use std.probe\nu32 f(u32 a) { probe::wrapped(a) }\nu8 main() { f(1) as u8 }");
+        assert_eq!(listed(&r), []);
+        assert_eq!(r.summary.checks, 0, "{:?}", r.summary);
     }
 }

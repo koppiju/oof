@@ -94,6 +94,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   because the compiler took the branch for unreachable.
 - In conditions, a literal that is too large for `f32` or a whole number that a float cannot represent exactly is an error
   now, as it is everywhere else (`a < 1e39`, `a < 16777217`).
+- The report also lists the integer operations inside library functions that may panic, at the call in your program, for
+  example `(0..=n).len()`, where the number of values may not fit. Before, such a program had `0 checks`.
 - The types of lambdas are inferred in calls of generic functions: in `smallest(words, w => w.len)` with
   `?&T smallest[T, K: Ord]([]T xs, fn K (&T) key)`, `w` gets its type from `words` and `K` from the body of the lambda.
   Before, `w` needed a type or the call the type arguments. Lambdas are looked at after all other arguments. A type that

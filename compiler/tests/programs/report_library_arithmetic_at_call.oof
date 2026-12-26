@@ -1,0 +1,18 @@
+// An integer operation inside a library function that may panic is a check of the program: the report lists it at the
+// first call and names the library function and every call. The one of `len` runs only for inclusive ranges.
+//@ report: Called at: report_library_arithmetic_at_call.oof:16:17 `(0u64..n).len()`
+//@ report: V0001  check           arithmetic      report_library_arithmetic_at_call.oof:11:25
+//@ report: Inside: `range::Range[u64]::len`
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations, 0 unsafe contexts, in 1 function
+//@ run
+use std.io
+
+// with `last = u64::MAX`, the number of values is one more than a `usize` holds
+usize up_to(u64 last) { (0u64..=last).len() }
+
+u8 main() {
+    io::println(up_to(9))
+    n := 5u64
+    io::println((0u64..n).len())
+    0
+}

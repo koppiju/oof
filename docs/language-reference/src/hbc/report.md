@@ -153,7 +153,8 @@ How to remove it: add the precondition `rounds != 0` to the parameter `rounds` o
 
 - Operations that cannot panic have no entry: `+%`, `+|`, methods like `try_add`, and every operation whose values the
   compiler knows to be small enough, for example from a test before it or a [precondition](../conditions.md).
-- Operations inside the library are not listed, those in [dependencies](../items/modules.md#dependencies) are.
+- An operation inside the library is listed at the call in your program that leads to it, like the
+  [other checks](#checks-inside-the-library) there: `(0..=n).len()` counts one more than `n`, which may not fit.
 - If a function has several, only the first is explained. `--report=all` explains all of them.
 - `--no-arith-report` (`arith-report = false` in `poof.toml`) leaves them out.
 - [`--static=arith`](static-mode.md#categories) makes them errors. So does `--strict=arith`, which still allows the checks

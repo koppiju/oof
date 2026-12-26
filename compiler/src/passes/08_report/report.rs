@@ -139,8 +139,11 @@ pub fn build(
     add_stack_entries(program, stack_plan, &mut summary, &mut items);
     // the checks of integer operations are no instrumentation sites: they are counted among the checks only
     if contents.arithmetic {
-        let own = |f| checked_operations::is_own(program, f);
-        for a in checked_operations::arithmetic_entries(program, typed, bodies, hbc, own) {
+        for a in checked_operations::arithmetic_entries(program, typed, bodies, hbc) {
+            // a check in a library function that the program does not call is none of the program
+            if !checked_operations::is_own(program, a.item) && graph.reaching(a.item).is_empty() {
+                continue;
+            }
             summary.checks += 1;
             items.entry(a.item).or_default().push((a.key, a.entry));
         }
@@ -379,8 +382,11 @@ fn at_calls(graph: &CallGraph, f: DefId, mut e: ReportEntry, calls: &[Call]) -> 
     e.inside = Some(LibrarySite { item: library, location: e.location.clone(), site: e.site });
     e.location = e.called_at[0].location.clone();
     e.site = e.called_at[0].site;
-    // the quick fixes would edit the library
+    // the quick fixes would edit the library, and so would the hints for an integer operation
     e.fixes.clear();
+    if e.category == checked_operations::CATEGORY {
+        e.hints = vec![checked_operations::library_hint(&graph.item(f))];
+    }
     e
 }
 
