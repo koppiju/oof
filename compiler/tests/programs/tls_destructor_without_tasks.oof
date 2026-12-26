@@ -1,0 +1,27 @@
+//@ run
+// Destructors of `@tls` globals run at the end of every task. They may do anything but start a task, also in a program that
+// starts tasks elsewhere, even in the destructor of another value (`Local`).
+use std.io
+use std.thread
+sync i64 ends = 0
+struct Count(i64 n)
+impl Count {
+    @implicit pub u0 drop(Self self) { lock ends as mut e { e += self.n } }
+}
+struct Local(i64 n)
+impl Local {
+    @implicit pub u0 drop(Self self) {
+        f := thread::spawn { }
+        f->join()
+    }
+}
+
+@tls Count _mine = Count(1)
+
+u8 main() {
+    { _local := Local(1) }
+    f := thread::spawn { }
+    f->join()
+    lock ends as e { io::println(f"{e}") }
+    0
+}

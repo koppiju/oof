@@ -1,0 +1,10 @@
+//@ compile-fail: the initializer of the `@tls` global `_m` spawns a thread
+// The initializer runs a destructor that starts a task.
+use std.thread
+struct Local(i64 v)
+impl Local { @implicit pub u0 drop(Self self) { f := thread::spawn { }
+  f->join() } }
+i64 go() { _k := Local(1)
+  1 }
+@tls i64 _m = go()
+u8 main() { 0 }

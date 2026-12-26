@@ -1,0 +1,14 @@
+//@ compile-fail: the initializer of the `@tls` global `_m` spawns a thread
+// The initializer calls a function pointer, which may be `st`, and `st` starts a task.
+use std.thread
+u0 st() { f := thread::spawn { }
+  f->join() }
+sync ?fn u0 () H = none
+i64 go() { h := lock H as x { x }
+  if some(f) = h { f() }
+  1 }
+@tls i64 _m = go()
+u8 main() { lock H as mut x { x = some(st) }
+ f := thread::spawn { }
+ f->join()
+ 0 }

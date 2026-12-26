@@ -1,0 +1,21 @@
+//@ compile-fail: the destructor of the `@tls` global `mine` spawns a thread
+// The destructor calls a function pointer, which may be `flush`, and `flush` starts a task.
+use std.thread
+u0 flush() {
+    f := thread::spawn { }
+    f->join()
+}
+u0 quiet() { }
+
+struct Hook(fn u0 () run)
+impl Hook {
+    @implicit pub u0 drop(Self self) { (self.run)() }
+}
+
+@tls mut ?*mut Hook mine = none
+
+u8 main() {
+    mine = some(new Hook(quiet))
+    mine = some(new Hook(flush))
+    0
+}

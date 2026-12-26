@@ -1,0 +1,17 @@
+//@ compile-fail: the destructor of the `@tls` global `_m` spawns a thread
+// The destructor calls a C function through a pointer, which calls back a function that starts a task.
+use std.thread
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+i32 starter(#u8 a, #u8 b) { f := thread::spawn { }
+  f->join()
+  0 }
+struct K(unsafe fn u0 (#mut u8, usize, usize, usize) sort)
+impl K { @implicit pub u0 drop(Self self) {
+  mut pair := [2, 1]
+  c := Compare(starter)
+  compare := unsafe *((&c as #Compare) as #usize)
+  unsafe (self.sort)(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+} }
+@tls K _m = K(qsort)
+u8 main() { 0 }

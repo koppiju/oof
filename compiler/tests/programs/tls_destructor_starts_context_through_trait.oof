@@ -1,0 +1,20 @@
+//@ compile-fail: the destructor of the `@tls` global `mine` spawns a thread
+// The value of the global contains the one whose destructor calls the trait method that starts the task.
+use std.thread
+trait Finish { u0 finish() }
+struct Send(i64 n)
+impl Finish for Send {
+    u0 finish() {
+        f := thread::spawn { }
+        f->join()
+    }
+}
+struct Guard[T: Finish](T with)
+impl Guard[T: Finish] {
+    @implicit pub u0 drop(Self self) { T::finish() }
+}
+struct Outer(Guard[Send] guard)
+
+@tls Outer mine = Outer(Guard(Send(1)))
+
+u8 main() { 0 }

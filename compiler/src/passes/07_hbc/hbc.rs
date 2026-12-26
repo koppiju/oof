@@ -90,6 +90,7 @@ pub(crate) mod dataflow;
 pub(crate) mod elements;
 pub(crate) mod element_origins;
 pub(crate) mod emptiness;
+pub(crate) mod endless_tasks;
 pub(crate) mod entry_points;
 pub(crate) mod erase;
 pub(crate) mod facts;
@@ -306,6 +307,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
     diags.extend(timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free)));
     diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
+    diags.extend(timing::time("endless tasks", || endless_tasks::check(&rel, program, &mir.bodies)));
     diags.extend(timing::time("teardown", || teardown::check(&rel, program, &mir.bodies)));
     diags.extend(timing::time("unlocked uses", || concurrency::unlocked_uses::check(&tcx, &mir.bodies)));
     // before devirtualization: a call through a function pointer counts as code that may observe a cancellation

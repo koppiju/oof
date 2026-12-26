@@ -17,8 +17,13 @@ use crate::datastructures::types::def::DefId;
 /// The functions that the thread of every task runs besides the task: the initializers of all `@tls` globals (each is
 /// the body with the key of its global) and the destructors of their values.
 pub(crate) fn around_tasks(rel: &TypeRel) -> BTreeSet<DefId> {
-    let globals = rel.tcx.typed.tls_statics.iter().copied();
-    globals.flat_map(|g| rel.destructors(rel.tcx.static_ty(g)).into_iter().chain([g])).collect()
+    rel.tcx.typed.tls_statics.iter().flat_map(|g| around_tasks_for(rel, *g)).collect()
+}
+
+/// The part of [`around_tasks`] that is due to the `@tls` global `g`: its initializer (the body with the key `g`) and the
+/// destructors of its value.
+pub(crate) fn around_tasks_for(rel: &TypeRel, g: DefId) -> BTreeSet<DefId> {
+    rel.destructors(rel.tcx.static_ty(g)).into_iter().chain([g]).collect()
 }
 
 /// The functions that the thread of a task runs when the context `func` is started: `func` itself and what runs

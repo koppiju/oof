@@ -19,6 +19,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   What was tested before the call was believed after it, so bounds checks, divisions by zero, overflows and
   preconditions were not checked. Such a lambda now captures the variable by mutable link. It may also copy the link out of
   the variable or pass it to a function (`change(h.r)`), which was an error before.
+- The destructor of a `@tls` variable can no longer start a task: the task would destroy its own `@tls` variables at its
+  end, start another task, and so on without end. It is a compile error now, as it already was for initializers.
 - A data race in safe code is fixed: a `lock` block in the initializer or in the destructor of a `@tls` variable could lose
   its lock although two tasks started or ended at the same time. The compiler only saw that a task runs them, not that
   the other one does so beside it. If such a destructor waits for a task on a serial executor (`thread::serial()`), that

@@ -527,7 +527,8 @@ u8 main() {{ {start}
  f->join()
  0 }}"
         ));
-        assert!(o.errors().is_empty(), "{start}: {:?}", o.errors());
+        // (a task has nothing else to wait for here than one the destructor starts, which is an error of its own)
+        assert!(o.errors().iter().all(|e| e.contains("spawns a thread")), "{start}: {:?}", o.errors());
         o.verdicts("drop", RtKind::DeadlockCheck)
     };
     let serial = drop_verdicts("s := thread::serial()\n f := s.spawn { mine.v = 2 }");

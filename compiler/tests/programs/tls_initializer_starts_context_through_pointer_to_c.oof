@@ -1,0 +1,18 @@
+//@ compile-fail: the initializer of the `@tls` global `_m` spawns a thread
+// The initializer calls a C function through a pointer, which calls back a function that starts a task. The program gives
+// it to C in another place.
+use std.thread
+extern "C" { i32 atexit(usize handler)
+  u0 exit(i32 status) }
+struct Handler(fn u0 () f)
+u0 starter() { f := thread::spawn { }
+  f->join() }
+i64 via(unsafe fn u0 (i32) f) { unsafe f(0)
+  1 }
+i64 go() { via(exit) }
+@tls i64 _m = go()
+u8 main() {
+  h := Handler(starter)
+  discard unsafe atexit(unsafe *((&h as #Handler) as #usize))
+  0
+}

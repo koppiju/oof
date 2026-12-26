@@ -1,0 +1,18 @@
+//@ compile-fail: the destructor of the `@tls` global `mine` spawns a thread
+// Every thread destroys its `@tls` globals when it ends: a task started by such a destructor would run the destructor again
+// on its own thread, without end (D-2026-12-25b). A condition does not help: the compiler does not look at it.
+use std.thread
+struct Buffer(i64 n)
+impl Buffer {
+    @implicit pub u0 drop(Self self) {
+        if self.n > 0 { flush() }
+    }
+}
+u0 flush() {
+    f := thread::spawn { }
+    f->join()
+}
+
+@tls Buffer mine = Buffer(1)
+
+u8 main() { 0 }

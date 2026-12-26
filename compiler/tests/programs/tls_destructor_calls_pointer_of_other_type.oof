@@ -1,0 +1,12 @@
+//@ run
+// The destructor calls a function pointer; the function that starts a task has another type and cannot be in it.
+use std.thread
+i32 dbl(i32 x) { x * 2 }
+struct K(fn i32 (i32) f)
+impl K { @implicit pub u0 drop(Self self) { discard (self.f)(2) } }
+@tls K _m = K(dbl)
+fn u0 () RUN = go
+u0 go() { f := thread::spawn { }
+ f->join() }
+u8 main() { RUN()
+ 0 }
