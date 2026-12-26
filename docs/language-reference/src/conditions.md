@@ -197,8 +197,8 @@ Which names a condition may use depends on where it stands:
 |---|---|
 | a parameter | all parameters, also later ones, `this`, and globals that are not `sync` |
 | a parameter of a function type | the named parameters of the type |
-| a variable | the variable itself and immutable globals |
-| a field | the field and the other fields of the same value |
+| a variable | what lies in the variable itself, and immutable globals (not `@tls`) |
+| a field | what lies in the fields of the same value, and immutable globals (not `@tls`) |
 
 ### Arithmetic in preconditions
 
@@ -529,6 +529,34 @@ u8 main() {
 error: the condition `y > 3` of `y` never holds after this assignment
 ```
 
+The condition of a variable may read only what lies *in the variable itself*: numbers, fields, the length of an array.
+It cannot look through a link or an owner, or at the elements of a growable array `[T]`. Others can change what lies
+there without a write to the variable, for example through a link that is older than the variable:
+
+```oof,error
+struct Pos(usize at)
+
+u8 main() {
+    pos := new Pos(0)
+    old := &mut *pos
+    *mut Pos p: p.at < 2 = pos      // error: `p.at` does not lie in `p`
+    old.at = 99                     // no write to `p`
+    0
+}
+```
+
+```text
+error: the condition of a variable cannot read through a link or an owner
+```
+
+So a value passed to a [`@pure` function](#calls-of-pure-functions) in such a condition must hold everything itself, like
+a number, an array `[T; N]` or a struct of them. Its type decides this, not what the function does. Put a condition on
+what lies behind an owner on a field of that type (`struct Pos(usize at: at < 2)`), where every write is checked, or on a
+parameter: a precondition is checked at every call and may look through links and owners.
+
+Such a condition cannot read a `@tls` global either, because every thread has its own: the value could satisfy the
+condition on one thread and break it on another.
+
 The compiler must see every change of the variable. Therefore no mutable link to it can be created: not with `&mut x`,
 not with a method that changes it, not with a mutable slice. Copy the value into a variable without a condition,
 change it there and assign it back. `lock x as mut v { .. }` is allowed, and assignments to `v` are checked.
@@ -575,8 +603,8 @@ As for variables, the compiler must see every change. A mutable link to a field 
 (`&mut s.hi`, or `b.data.push(1)` if a condition speaks about `b.data`). Link to the whole struct instead and write
 the field through that link.
 
-A condition of a field cannot look through links or owners. [Unsafe code](unsafe.md) that writes a struct value must
-keep its conditions.
+A condition of a field reads only what lies in the value itself, like that of a [variable](#conditions-on-variables).
+[Unsafe code](unsafe.md) that writes a struct value must keep its conditions.
 
 ## The solver
 

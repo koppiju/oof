@@ -1,0 +1,19 @@
+//@ compile-fail: passes a value of type `*mut Item` to `val`
+// A method writes what the owner leads to, without a write to the field.
+use std.io
+struct Item(usize n)
+impl Item { u0 mut.grow() { this.n = 100000 } }
+@pure usize val(&*mut Item i) { i.n }
+struct S(*mut Item o: val(&o) < 4, usize z)
+i64 get(&[i64; 4] d, &*mut Item a: val(a) < 4) { m := val(a); d[m] }
+[i64; 4] data = [1, 2, 3, 4]
+S mk(*mut Item i: val(&i) < 4) { S(i, 1) }
+u8 main() {
+    i := new Item(1)
+    if val(&i) < 4 {
+        mut s := mk(i)
+        s.o.grow()
+        io::println(f"{get(&data, &s.o)}")
+    }
+    0
+}

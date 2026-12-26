@@ -1,0 +1,16 @@
+//@ panic: the precondition `o.n < 4` of `at` does not hold
+// A destructor writes the content of the owner.
+use std.io
+extern "C" { i32 abs(i32 n) }
+usize big() { unsafe { abs(-100000) as usize } }
+struct Item(usize n)
+[i64; 4] data = [1, 2, 3, 4]
+i64 at(usize i: i < 4) { data[i] }
+struct D(&mut Item l)
+impl D { @implicit pub u0 drop(Self self) { self.l.n = big() } }
+i64 f(*mut Item o: o.n < 4, D d) { { discard d }
+ at(o.n) }
+u8 main() { o := new Item(1)
+ d := D(&mut *o)
+ if o.n < 4 { io::println(f"{f(o, d)}") }
+ 0 }

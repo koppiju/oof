@@ -59,6 +59,15 @@ pub(super) struct ClaimRead {
     pub ty: TyId,
 }
 
+impl CondScope {
+    /// Whether the condition may read only what lies in the value itself and immutable globals: the conditions of
+    /// variables and fields hold from one write to the next, so nothing they read may change without a write to the
+    /// value. (Preconditions are established at each call.)
+    pub(super) fn inline_only(&self) -> bool {
+        self.globals == GlobalUse::Immutable
+    }
+}
+
 /// Which globals a condition may read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GlobalUse {
@@ -146,9 +155,9 @@ impl Checker<'_> {
         }
     }
 
-    /// The condition of the variable `name` of type `ty` (a local or a global, D148): it may read the variable (its
-    /// fields, the targets of its owners and `.len`, but not through links: a write through another link would not
-    /// check it), literals and immutable globals.
+    /// The condition of the variable `name` of type `ty` (a local or a global, D148): it may read what lies in the
+    /// variable itself (its fields and `.len`, nothing behind links and owners: a write through another link, which can
+    /// be older than the variable, would not check it), literals and immutable globals.
     pub(super) fn variable_condition(&mut self, cond: &ast::Expr, name: &ast::Ident, ty: TyId) -> Option<Condition> {
         let scope = CondScope {
             names: vec![(name.name.clone(), TermBase::Var, ty)],
@@ -555,8 +564,7 @@ impl Checker<'_> {
             K::Unary { op: UnOp::Deref, operand } => {
                 let (base, mut path, ty) = self.cond_place(operand, scope)?;
                 match self.kind_of(ty) {
-                    TyKind::Link { .. } | TyKind::Owner { .. } if !scope.fields.is_empty() => self.field_reads_through(e),
-                    TyKind::Link { .. } if base == TermBase::Var => self.reads_through_link(e),
+                    TyKind::Link { .. } | TyKind::Owner { .. } if scope.inline_only() => self.reads_elsewhere(e, scope),
                     TyKind::Link { target, .. } | TyKind::Owner { target, .. } => {
                         path.push(TermStep::Deref);
                         Ok((base, path, target))
@@ -566,12 +574,9 @@ impl Checker<'_> {
             }
             K::Field { base, name } => {
                 let (b, mut path, mut ty) = self.cond_place(base, scope)?;
-                while let kind @ (TyKind::Link { target, .. } | TyKind::Owner { target, .. }) = self.kind_of(ty) {
-                    if !scope.fields.is_empty() {
-                        return self.field_reads_through(e);
-                    }
-                    if matches!(kind, TyKind::Link { .. }) && b == TermBase::Var {
-                        return self.reads_through_link(e);
+                while let TyKind::Link { target, .. } | TyKind::Owner { target, .. } = self.kind_of(ty) {
+                    if scope.inline_only() {
+                        return self.reads_elsewhere(e, scope);
                     }
                     path.push(TermStep::Deref);
                     ty = target;
@@ -664,6 +669,10 @@ impl Checker<'_> {
                 "a write to the global would not check the condition of the variable, so the condition could stop \
                  holding",
             ),
+            (GlobalUse::Immutable, _) if self.is_tls_static(d) => Some(
+                "every thread has a `@tls` global of its own, with a value of its own: a value that satisfies the \
+                 condition on one thread may break it on another",
+            ),
             _ => None,
         };
         if let Some(why) = refusal {
@@ -672,7 +681,11 @@ impl Checker<'_> {
                 .err(span, format!("{} cannot read the global `{name}`", scope.what))
                 .with_label(label)
                 .note(why)
-                .hint("use a literal, an immutable global or a parameter instead");
+                .hint(match self.is_tls_static(d) {
+                    true => "use a literal or a global without `@tls` that is immutable, or put the condition on a \
+                             parameter, where it is checked at every call",
+                    false => "use a literal, an immutable global or a parameter instead",
+                });
             self.emit(d);
             return Err(Reported);
         }
@@ -704,24 +717,14 @@ impl Checker<'_> {
         Some(Ok((TermBase::Arg(reads.len() as u32 - 1), Vec::new(), ty)))
     }
 
-    /// Reports that the condition of a variable reads through a link at `e`.
-    fn reads_through_link<T>(&mut self, e: &ast::Expr) -> Lowered<T> {
+    /// Reports that the condition of a variable or field reads through a link or an owner at `e`.
+    fn reads_elsewhere<T>(&mut self, e: &ast::Expr, scope: &CondScope) -> Lowered<T> {
         let d = self
-            .err(e.span, "the condition of a variable cannot read through a link")
-            .note("the target of a link can change through other links without a write to the variable, so the \
-                   condition could stop holding unnoticed")
-            .hint("put the condition on the variable the link points to");
-        self.emit(d);
-        Err(Reported)
-    }
-
-    /// Reports that the field condition reads through a link or an owner at `e`.
-    fn field_reads_through<T>(&mut self, e: &ast::Expr) -> Lowered<T> {
-        let d = self
-            .err(e.span, "the condition of a field cannot read through a link or an owner")
-            .note("the target of a link or owner can change by writes that are not writes of the struct's fields, so \
-                   the condition could stop holding unnoticed")
-            .hint("put the condition on a field of the target's type");
+            .err(e.span, format!("{} cannot read through a link or an owner", scope.what))
+            .note("what a link or owner leads to can change through other links, which is no write to what has the \
+                   condition, so the condition could stop holding unnoticed")
+            .hint("put the condition on a field of the type the link or owner leads to, or on a parameter, where it is \
+                   checked at every call");
         self.emit(d);
         Err(Reported)
     }

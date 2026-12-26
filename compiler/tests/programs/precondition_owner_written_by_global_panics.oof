@@ -1,0 +1,18 @@
+//@ panic: the precondition `o.n < 4` of `at` does not hold
+// The link that writes the content of the owner lies in a global.
+use std.io
+extern "C" { i32 abs(i32 n) }
+usize big() { unsafe { abs(-100000) as usize } }
+struct Item(usize n)
+[i64; 4] data = [1, 2, 3, 4]
+i64 at(usize i: i < 4) { data[i] }
+@tls mut ?&mut Item kept = none
+u0 poke() { if some(k) = kept { k.n = big() } }
+i64 f(*mut Item o: o.n < 4) { poke()
+ at(o.n) }
+u8 main() { o := new Item(1)
+ kept = some(&mut *o)
+ r := if o.n < 4 { f(o) } else { 0 }
+ kept = none
+ io::println(f"{r}")
+ 0 }

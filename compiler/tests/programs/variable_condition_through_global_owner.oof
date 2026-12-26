@@ -1,0 +1,12 @@
+//@ compile-fail: the condition of a variable cannot read through a link or an owner
+// An immutable global holds an owner: the object behind it can still be written.
+use std.io
+struct T(usize n)
+*mut T L = new T(200)
+u8 main() {
+    xs := [1i64, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    if L.n >= 100 { usize p: p <= L.n = 100
+    L.n = 5
+    if L.n < 6 { io::println(xs[p]) } }
+    0
+}

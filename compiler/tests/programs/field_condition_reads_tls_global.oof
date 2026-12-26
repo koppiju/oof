@@ -1,0 +1,15 @@
+//@ compile-fail: the condition of a field cannot read the global `limit`
+// A struct can move to another task, where `limit` has another value.
+use std.thread
+sync usize started = 0
+usize next() { lock started as mut n { n += 1; if n == 1 { 100000 } else { 4 } } }
+@tls usize limit = next()
+struct Slot(usize at: at < limit)
+
+u8 main() {
+    if 50000 < limit {
+        s := Slot(50000)
+        thread::spawn { discard s.at }->join()
+    }
+    0
+}

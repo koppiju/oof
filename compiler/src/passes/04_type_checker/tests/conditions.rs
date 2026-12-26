@@ -124,7 +124,47 @@ fn variable_conditions_read_the_variable_literals_and_immutable_globals() {
     ok("u32 LIMIT = 3\nu32 g: g > LIMIT = 4\nu8 main() { 0 }");
     err("@tls mut u32 lim = 3\nu8 main() { u32 x: x > lim = 4\n 0 }", "the condition of a variable cannot read the global `lim`");
     err("u8 main() { a := 1\n u32 x: x > a = 4\n 0 }", "cannot find `a` in this condition");
-    err("u8 main() { a := 1u32\n &u32 r: *r > 0 = &a\n 0 }", "the condition of a variable cannot read through a link");
+    let beyond = "the condition of a variable cannot read through a link or an owner";
+    err("u8 main() { a := 1u32\n &u32 r: *r > 0 = &a\n 0 }", beyond);
+    let types = "struct Pos(usize at)\nstruct Window(usize kind, *mut Pos pos, [u32] xs)\n";
+    let declare = |cond: &str| format!("{types}u0 f(Window w) {{ Window v: {cond} = w }}\nu8 main() {{ 0 }}");
+    ok(&declare("v.kind < 2 && v.xs.len > 0"));
+    ok("struct S([u32] xs: xs.len > 0, []u32 ys: ys.len > 0)\nu0 f([]u32 a) { if a.len > 0 { []u32 s: s.len > 0 = a\n discard s.len } }\n\
+        u8 main() { sync [u32] v: v.len > 0 = [1u32]\n lock v as x { discard x.len }\n 0 }");
+    err(&declare("v.kind < 2 || v.pos.at < 2"), beyond);
+    err(&declare("(*v.pos).at < 2"), beyond);
+    err("@tls u32 lim = 3\nu8 main() { u32 x: x > lim = 4\n 0 }", "the condition of a variable cannot read the global `lim`");
+    let global = "@tls mut Window g: g.pos.at < 2 = Window(0, new Pos(0), new [u32])\nu8 main() { 0 }";
+    err(&format!("{types}{global}"), beyond);
+    err(&format!("{types}{}", global.replace("@tls mut", "sync")), beyond);
+    let limit = "*mut Pos LIMIT = new Pos(3)\n@pure usize limit() { LIMIT.at }\n";
+    err(&format!("{types}{limit}struct S(usize at: at < LIMIT.at)\nu8 main() {{ 0 }}"), "cannot read through a link or an owner");
+    err(&format!("{types}{limit}struct S(usize at: at < limit())\nu8 main() {{ 0 }}"), "this `@pure` function reads the global `LIMIT`");
+}
+
+/// What a call in the condition of a variable or a field may read lies in the value, by the types of the
+/// arguments: a link to an element of a growable array or to an owned object can be older than the variable.
+#[test]
+fn conditions_of_variables_and_fields_pass_no_pointers_to_calls() {
+    let types = "struct Pos(usize at)\nimpl Pos { @pure u1 .low() { this.at < 2 } }\nstruct Window(*mut Pos pos)\n\
+                 @pure u1 all([u32] xs) { xs.len > 0 }\n@pure u1 some_low(&?*mut Pos p) { true }\n\
+                 @pure u1 low(&Window w) { w.pos.at < 2 }\n@pure u1 few(&[u32; 3] xs) { xs[0] < 2 }\n";
+    let var = |ty: &str, cond: &str| format!("{types}u0 f({ty} a) {{ {ty} v: {cond} = a }}\nu8 main() {{ 0 }}");
+    ok(&var("[u32; 3]", "few(&v)"));
+    ok(&var("Pos", "v.low()"));
+    err(&var("Window", "low(&v)"), "the condition of a variable passes a value of type `Window`, which holds `*mut Pos`, to `low`");
+    err(&var("[u32]", "all(v)"), "the condition of a variable passes a value of type `[u32]` to `all`");
+    err(&var("?*mut Pos", "some_low(&v)"), "a value of type `?*mut Pos`, which holds `*mut Pos`, to `some_low`");
+    err(&var("*mut Pos", "v.low()"), "the condition of a variable cannot read through a link or an owner");
+    let ext = "struct Pos(usize at)\next *mut Pos as Handle\n@pure u1 good(&Handle h) { true }\n";
+    err(
+        &format!("{ext}struct S(Handle h: good(&h))\nu8 main() {{ 0 }}"),
+        "the condition of a field passes a value of type `Handle`, which holds `*mut Pos`, to `good`",
+    );
+    let field = |ty: &str, cond: &str| format!("{types}struct S({ty} v: {cond})\nu8 main() {{ 0 }}");
+    ok(&field("[u32; 3]", "few(&v)"));
+    err(&field("[u32]", "all(v)"), "the condition of a field passes a value of type `[u32]` to `all`");
+    err(&field("*mut Pos", "v.low()"), "the condition of a field cannot read through a link or an owner");
 }
 
 #[test]
@@ -196,7 +236,7 @@ fn function_types_and_variables_restrict_calls() {
     let sorted = "@pure\nu1 sorted([]u32 xs) { xs.len < 2 }\n";
     err(
         &format!("{sorted}u0 g([]u32 a) {{ []u32 s: sorted(s) = a }}\nu8 main() {{ 0 }}"),
-        "the condition of a variable passes a value holding `[]u32` to `sorted`",
+        "the condition of a variable passes a value of type `[]u32` to `sorted`",
     );
 }
 

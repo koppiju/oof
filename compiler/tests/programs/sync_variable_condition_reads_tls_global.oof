@@ -1,0 +1,23 @@
+//@ compile-fail: the condition of a variable cannot read the global `T`
+// The task that locks `s` has a `T` of its own, with another value.
+use std.io
+use std.thread
+sync usize seed = 100
+usize next() ensure next >= 5 { n := lock seed as mut s { r := s + 0
+ s = if s >= 100 { 7 } else { 100 }
+ r }
+ if n >= 5 { n } else { 5 } }
+@tls usize T = next()
+u8 main() {
+    if T > 50 {
+        sync usize s: s < T = 50
+        thread::spawn {
+            xs := [1i64, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+            lock s as v {
+                io::println(f"in {T} {v}")
+                if T <= 10 { io::println(f"{xs[v]}") }
+            }
+        }->join()
+    }
+    0
+}

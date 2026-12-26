@@ -1,0 +1,15 @@
+//@ panic: the precondition `o.n < 4` of `at` does not hold
+// The link that writes the content of the owner lies in a struct.
+use std.io
+extern "C" { i32 abs(i32 n) }
+usize big() { unsafe { abs(-100000) as usize } }
+struct Item(usize n)
+[i64; 4] data = [1, 2, 3, 4]
+i64 at(usize i: i < 4) { data[i] }
+struct H(&mut Item l)
+i64 f(*mut Item o: o.n < 4, H h) { h.l.n = big()
+ at(o.n) }
+u8 main() { o := new Item(1)
+ h := H(&mut *o)
+ if o.n < 4 { io::println(f"{f(o, h)}") }
+ 0 }

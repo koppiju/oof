@@ -1,0 +1,12 @@
+//@ compile-fail: the condition of a variable cannot read through a link or an owner
+// The method takes the object behind the owner, which `old` still writes.
+struct Pos(usize at)
+impl Pos { @pure u1 .is_low() { this.at < 2 } }
+u8 main() {
+    pos := new Pos(0)
+    old := &mut *pos
+    *mut Pos p: p.is_low() = pos
+    old.at = 99
+    discard p.at
+    0
+}

@@ -8,6 +8,12 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A read outside of an array in safe code is fixed, also in strict mode: the condition of a variable or field was
+  believed although something that it reads had changed. It read an object behind an owner, which an older link can
+  write (`mut W w: w.q.at <= w.kind`, `struct S(*mut Item o: value(&o) < 4)`), or a `@tls` global, which has another
+  value in a task. Such conditions now read only what lies in the value itself: nothing behind a link or an owner, no
+  elements of a growable array and no `@tls` global, also not in the functions they call. Declare the condition on a
+  field of the object instead, or on a parameter.
 - A use after free in safe code is fixed: an object could be destroyed without a lifetime check although a data structure still
   linked to it. It happened where a function moved an entry out of a structure with an index of links (`[&mut Entry]`) and
   did something else that the compiler does not follow (a `lock` block, a write through a link to an optional value),

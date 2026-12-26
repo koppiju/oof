@@ -1,0 +1,15 @@
+//@ compile-fail: the condition of a variable cannot read the global `limit`
+// Every task has a `limit` of its own: a value checked against one of them says nothing about the others.
+use std.io
+use std.thread
+sync usize started = 0
+usize next() { lock started as mut n { n += 1; if n == 1 { 100000 } else { 4 } } }
+@tls usize limit = next()
+
+u8 main() {
+    if 50000 < limit {
+        usize at: at < limit = 50000
+        thread::spawn { io::println(f"{at < limit}") }->join()
+    }
+    0
+}

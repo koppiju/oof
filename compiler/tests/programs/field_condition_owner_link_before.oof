@@ -1,0 +1,20 @@
+//@ compile-fail: passes a value of type `*mut Item` to `val`
+// `l` leads to the item and is older than the value with the condition.
+use std.io
+struct Item(usize n)
+@pure usize val(&*mut Item i) { i.n }
+struct S(*mut Item o: val(&o) < 4, usize z)
+i64 get(&[i64; 4] d, &*mut Item a: val(a) < 4) { m := val(a); d[m] }
+[i64; 4] data = [1, 2, 3, 4]
+u0 set(&mut Item i) { i.n = 100000 }
+S mk(*mut Item i: val(&i) < 4) { S(i, 1) }
+u8 main() {
+    i := new Item(1)
+    l := &mut *i
+    if val(&i) < 4 {
+        s := mk(i)
+        set(l)
+        io::println(f"{get(&data, &s.o)}")
+    }
+    0
+}

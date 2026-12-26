@@ -1,0 +1,16 @@
+//@ panic: the precondition `o.n < 4` of `g` does not hold
+// The precondition of `f` does not prove the one of `g` after a write through the other parameter.
+use std.io
+extern "C" { i32 abs(i32 n) }
+usize big() { unsafe { abs(-100000) as usize } }
+struct Item(usize n)
+[i64; 4] data = [1, 2, 3, 4]
+i64 at(usize i: i < 4) { data[i] }
+i64 g(&*mut Item o: o.n < 4) { at(o.n) }
+i64 f(*mut Item o: o.n < 4, &mut Item l) { x := o.n
+ l.n = big()
+ g(&o) + x as i64 }
+u8 main() { o := new Item(1)
+ l := &mut *o
+ if o.n < 4 { io::println(f"{f(o, l)}") }
+ 0 }

@@ -6,23 +6,24 @@
 //! functions are instantiated with the type arguments inferred from the arguments; monomorphization replaces them by
 //! their instances. Arguments are passed as they are: their types must be the parameter types (no conversions).
 //!
-//! The condition of a function type cannot call functions (a type cannot depend on a function), and the condition
-//! of a variable passes only values without links: a write through a link elsewhere could change what the call
-//! reads without a write to the variable, which would not check the condition.
+//! The condition of a function type cannot call functions (a type cannot depend on a function). The condition of a
+//! variable or field passes only values that hold everything themselves ([`leads_elsewhere`]): a write elsewhere could
+//! change what the call reads without a write to the variable, which would not check the condition.
 
 use super::{CondScope, GlobalUse, Lowered, Reported, is_literal, term_ty};
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{Term, TermStep};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind, Types};
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::expr::methods::MethodLookup;
 
 /// An argument of a call in a condition: a lowered term, or a literal that takes the type of its parameter.
 enum CondArg<'e> {
-    Term(Term),
+    /// with the place in the source
+    Term(Term, Span),
     Literal(&'e ast::Expr),
 }
 
@@ -48,7 +49,7 @@ impl Checker<'_> {
             K::MethodCall { receiver, op, name, type_args, args } if !op.moves => {
                 let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
                 let (callee, recv) = self.cond_method(receiver, name, &explicit, scope)?;
-                self.call_term(callee, vec![CondArg::Term(recv)], args, e.span, scope)
+                self.call_term(callee, vec![CondArg::Term(recv, receiver.span)], args, e.span, scope)
             }
             _ => self.place_term(e, scope),
         }
@@ -108,6 +109,9 @@ impl Checker<'_> {
                 return Ok((CondCallee { cands, name: name.name.clone(), method: true }, recv));
             }
             match self.kind_of(ty) {
+                TyKind::Link { .. } | TyKind::Owner { .. } if scope.inline_only() => {
+                    return self.reads_elsewhere(receiver, scope);
+                }
                 TyKind::Link { target, .. } | TyKind::Owner { target, .. } => {
                     path.push(TermStep::Deref);
                     ty = target;
@@ -159,7 +163,7 @@ impl Checker<'_> {
             }
             leading.push(match is_literal(&a.value) {
                 true => CondArg::Literal(&a.value),
-                false => CondArg::Term(self.arg_term(&a.value, scope)?),
+                false => CondArg::Term(self.arg_term(&a.value, scope)?, a.value.span),
             });
         }
         let Some((f, mut type_args)) = self.pick_candidate(&callee, &leading, span) else {
@@ -173,16 +177,16 @@ impl Checker<'_> {
         };
         self.check_cond_callee(f, &callee.name, span, scope)?;
         let ret = self.fns[&f].ret;
+        if scope.inline_only() {
+            self.check_inline_call_args(&leading, &callee.name, scope)?;
+        }
         let mut terms = Vec::new();
         for (arg, p) in leading.into_iter().zip(self.param_tys(f)) {
             let pty = self.types.subst(p, &type_args);
             terms.push(match arg {
-                CondArg::Term(t) => t,
+                CondArg::Term(t, _) => t,
                 CondArg::Literal(e) => self.literal_term(e, Some(pty))?,
             });
-        }
-        if scope.globals == GlobalUse::Immutable {
-            self.check_variable_call_args(&terms, &callee.name, span)?;
         }
         let g = self.generics_of(f);
         self.require_bounds(f, &g, &mut type_args, span);
@@ -217,7 +221,7 @@ impl Checker<'_> {
             let mut subst: Vec<Option<TyId>> = known.iter().copied().map(Some).collect();
             subst.resize(g.len().max(subst.len()), None);
             for (a, p) in args.iter().zip(&params) {
-                if let CondArg::Term(t) = a {
+                if let CondArg::Term(t, _) = a {
                     let ty = term_ty(t, self);
                     self.match_ty(*p, ty, &mut subst);
                 }
@@ -230,7 +234,7 @@ impl Checker<'_> {
             }
             let type_args: Vec<TyId> = subst.into_iter().flatten().collect();
             for (a, p) in args.iter().zip(&params) {
-                if let CondArg::Term(t) = a
+                if let CondArg::Term(t, _) = a
                     && self.types.subst(*p, &type_args) != term_ty(t, self)
                 {
                     continue 'cands;
@@ -293,46 +297,72 @@ impl Checker<'_> {
         Err(Reported)
     }
 
-    /// Reports an argument of a call in the condition of a variable whose value holds a link (or may: a type
-    /// parameter): a write through the link elsewhere could change the result without a write to the variable.
-    fn check_variable_call_args(&mut self, args: &[Term], name: &str, span: Span) -> Lowered<()> {
+    /// Reports an argument of a call in the condition of a variable or field whose value leads to storage outside of
+    /// itself ([`leads_elsewhere`]). The function may read what lies there, and others can write it without a write to
+    /// the variable. Only the type of the argument decides, not what the function does.
+    fn check_inline_call_args(&mut self, args: &[CondArg], name: &str, scope: &CondScope) -> Lowered<()> {
         for a in args {
-            let ty = match a {
+            let CondArg::Term(term, span) = a else { continue };
+            let ty = match term {
                 Term::Ref { ty, .. } => match self.kind_of(*ty) {
                     TyKind::Link { target, .. } => target,
                     _ => *ty,
                 },
                 t => term_ty(t, self),
             };
-            if let Some(link) = self.stored_link(ty) {
-                let ts = self.ty_str(link);
-                let d = self
-                    .err(span, format!("the condition of a variable passes a value holding `{ts}` to `{name}`"))
-                    .note("the target of a link can change through other links without a write to the variable, so \
-                           the condition could stop holding unnoticed")
-                    .hint("pass values without links (numbers, structs of them, owned arrays), or put the condition \
-                           on a parameter instead");
-                self.emit(d);
-                return Err(Reported);
-            }
+            let Some(found) = self.first_stored(ty, &|_, k| leads_elsewhere(k)) else { continue };
+            let (outer, inner) = (self.ty_str(ty), self.ty_str(found));
+            let what = match found == ty {
+                true => format!("a value of type `{outer}`"),
+                false => format!("a value of type `{outer}`, which holds `{inner}`,"),
+            };
+            let d = self
+                .err(*span, format!("{} passes {what} to `{name}`", scope.what))
+                .note(format!(
+                    "`{name}` could read what `{inner}` leads to; that can be changed through a link that exists \
+                     already, which is no write to what has the condition, so the condition could stop holding unnoticed"
+                ))
+                .hint("pass values that hold everything themselves (numbers, structs and arrays `[T; N]` of them) or a \
+                       `.len`, or put the condition on a parameter, where it is checked at every call");
+            self.emit(d);
+            return Err(Reported);
         }
         Ok(())
     }
+}
 
-    /// The first link, slice, raw pointer, function pointer, `sync` link or type parameter stored in a value of type
-    /// `ty`.
-    fn stored_link(&mut self, ty: TyId) -> Option<TyId> {
-        let link = |_: &Types, k: &TyKind| {
-            matches!(
-                k,
-                TyKind::Link { .. }
-                    | TyKind::Slice { .. }
-                    | TyKind::Raw { .. }
-                    | TyKind::Fn(_)
-                    | TyKind::Param { .. }
-                    | TyKind::Sync { .. }
-            )
-        };
-        self.first_stored(ty, &link)
+/// Whether a value of the kind leads to storage outside of itself, which others can write: what a condition of a
+/// variable or field must not read. A type parameter may stand for such a type.
+fn leads_elsewhere(k: &TyKind) -> bool {
+    match k {
+        TyKind::Owner { .. }
+        | TyKind::Buffer(_)
+        | TyKind::Link { .. }
+        | TyKind::Slice { .. }
+        | TyKind::Raw { .. }
+        | TyKind::Fn(_)
+        | TyKind::Future(_)
+        | TyKind::Sync { .. }
+        | TyKind::Param { .. } => true,
+        // (the parts of the others are looked at one by one)
+        TyKind::Unit
+        | TyKind::Bool
+        | TyKind::Char
+        | TyKind::Int(_)
+        | TyKind::Float(_)
+        | TyKind::Struct { .. }
+        | TyKind::Enum { .. }
+        | TyKind::Ext { .. }
+        | TyKind::EnumSet(_)
+        | TyKind::Result { .. }
+        | TyKind::Array { .. }
+        | TyKind::Tuple(_)
+        | TyKind::Optional(_)
+        | TyKind::ConstValue(_)
+        | TyKind::ConstExpr { .. }
+        | TyKind::Never
+        | TyKind::IntVar(_)
+        | TyKind::FloatVar(_)
+        | TyKind::Error => false,
     }
 }

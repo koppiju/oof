@@ -176,6 +176,14 @@ impl Checker<'_> {
                     let members = self.member_tys(def, &args);
                     pending.extend(members);
                 }
+                TyKind::Ext { .. } => pending.extend(self.ext_repr(t)),
+                TyKind::EnumSet(set) => {
+                    pending.extend(set.values);
+                    for atom in set.atoms {
+                        let members = self.member_tys(atom, &[]);
+                        pending.extend(members);
+                    }
+                }
                 _ => {}
             }
         }

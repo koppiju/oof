@@ -1,0 +1,17 @@
+//@ compile-fail: the condition of a field passes a value of type `[usize]` to `first`
+// The link to the element is older than the struct value: moving the array moves neither the elements nor the link.
+use std.io
+@pure usize first(&[usize] xs) { if xs.len > 0 { xs[0] } else { 0 } }
+struct Table([usize] xs: first(&xs) < 2)
+[i64; 2] data = [1, 2]
+i64 pick(&[usize] xs: first(xs) < 2) { i := first(xs); data[i] }
+u8 main() {
+    mut xs := new [1usize]
+    old := &mut xs[0]
+    if first(&xs) < 2 {
+        t := Table(xs)
+        *old = 100000
+        io::println(f"{pick(&t.xs)}")
+    }
+    0
+}

@@ -1,0 +1,15 @@
+//@ compile-fail: the condition of a variable cannot read through a link or an owner
+// The older link writes the object after a test has narrowed `w.kind`: nothing would check the index.
+use std.io
+struct Pos(usize at)
+struct W(usize kind, *mut Pos q)
+u8 main() {
+    xs := [1i64, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    pos := new Pos(3)
+    old := &mut *pos
+    mut W w: w.q.at <= w.kind = W(usize::MAX, pos)
+    if w.q.at <= 5 { w.kind = 5 }
+    old.at = 99999
+    if w.kind == 5 { io::println(xs[w.q.at]) }
+    0
+}

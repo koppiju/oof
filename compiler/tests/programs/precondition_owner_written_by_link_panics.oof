@@ -1,0 +1,14 @@
+//@ panic: the precondition `o.n < 4` of `at` does not hold
+// A precondition may read what an owner leads to. Here it is written through a link that is older than the call.
+use std.io
+extern "C" { i32 abs(i32 n) }
+usize big() { unsafe { abs(-100000) as usize } }
+struct Item(usize n)
+[i64; 4] data = [1, 2, 3, 4]
+i64 at(usize i: i < 4) { data[i] }
+i64 f(*mut Item o: o.n < 4, &mut Item l) { l.n = big()
+ at(o.n) }
+u8 main() { o := new Item(1)
+ l := &mut *o
+ if o.n < 4 { io::println(f"{f(o, l)}") }
+ 0 }
