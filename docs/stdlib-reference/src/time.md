@@ -25,8 +25,8 @@ true
 There are two clocks:
 
 - `Instant` uses a clock that only runs forward. Use it to measure how long something takes.
-- `time::unix_secs()` and `time::unix_nanos()` tell the time of day. This clock can jump when the system time is set, so
-  use it for timestamps, not for measuring.
+- `time::now()` tells the date and the time of day, `time::unix_secs()` and `time::unix_nanos()` the same as a number.
+  This clock can jump when the system time is set, so use it for timestamps, not for measuring.
 
 No function of this module fails. A duration that would be too long becomes the longest one, about 584 years.
 
@@ -134,7 +134,73 @@ pub Duration .since(Instant earlier)
 
 The time from `earlier` to `this`, or a duration of 0 if `earlier` is the later one.
 
-## The time of day
+## The date and the time of day
+
+```oof
+use std.io
+use std.time::{ DateTime }
+use std.time
+
+u8 main() {
+    io::eprintln(f"{time::now()} server started")     // 2026-12-24 20:53:48 server started
+
+    t := DateTime::from_unix(951_782_400)
+    io::println(t)
+    io::println(f"{t.day}.{t.month}.{t.year}")
+    io::println(t < time::now())
+    0
+}
+```
+
+```text
+2000-02-29 00:00:00
+29.2.2000
+true
+```
+
+### `DateTime` {#DateTime}
+
+```oof,item
+@copy @impl(Eq, Ord)
+pub struct DateTime(
+    pub i64 year,
+    pub u8 month,
+    pub u8 day,
+    pub u8 hour,
+    pub u8 minute,
+    pub u8 second,
+    pub u32 nanos,
+)
+```
+
+A date and time of day in UTC. The library knows no time zones, so this is not the local time. Months and days count
+from 1. Printed with `{t}`, it looks like `2026-12-24 20:53:48`; `nanos`, the nanoseconds of the second, are left out.
+Earlier times are less than later ones.
+
+### `now` {#now}
+
+```oof,item
+pub DateTime now()
+```
+
+The current date and time in UTC.
+
+### `DateTime::from_unix` {#datetime-from_unix}
+
+```oof,item
+pub DateTime from_unix(i64 secs)
+```
+
+The date and time a number of seconds after 1 January 1970, 00:00 UTC, or before it if the number is negative. The
+calendar is the Gregorian one for all years, and there are no leap seconds.
+
+### `unix_secs` of a date {#datetime-unix_secs}
+
+```oof,item
+pub i64 .unix_secs()
+```
+
+The reverse: the seconds from 1 January 1970, 00:00 UTC to this time.
 
 ### `unix_secs`, `unix_nanos` {#unix_secs}
 

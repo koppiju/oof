@@ -94,6 +94,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   because the compiler took the branch for unreachable.
 - In conditions, a literal that is too large for `f32` or a whole number that a float cannot represent exactly is an error
   now, as it is everywhere else (`a < 1e39`, `a < 16777217`).
+- `time::now()` gives the current date and time in UTC, a `DateTime`, which formats as `2026-12-24 20:53:48`.
+  `DateTime::from_unix(secs)` and `.unix_secs()` convert it from and to seconds since 1970.
 - More types of the standard library can be formatted: `Instant`, `process::Output` and `Code` of `std.meta`.
 - `xs.sort_by(x => key)` sorts by a key, which is computed once per element, and `xs.keep(x => cond)` removes the other
   elements from a growable array.

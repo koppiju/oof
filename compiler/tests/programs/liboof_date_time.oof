@@ -1,0 +1,35 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// `DateTime` of `std.time`: known dates in UTC (`date -u -d @N`), leap days, the turn of a century without one, times
+// before 1970, the year 0, years above 9999 and the limits of `i64`; `unix_secs` is the reverse of `from_unix`.
+use std.io
+use std.time::{ DateTime }
+use std.time
+
+u8 main() {
+    known := [
+        0i64, -1, 951_782_400, 1_709_164_800, 1_798_145_628, 4_107_542_399, 4_107_542_400, 253_402_300_799,
+        253_402_300_800, -62_167_219_200, -62_167_219_201, i64::MIN, i64::MAX,
+    ]
+    for secs in known {
+        t := DateTime::from_unix(secs)
+        io::println(f"{secs}: {t} {t.unix_secs() == secs}")
+    }
+    // the days of 2099 to 2104, with and without a 29 February: the dates follow each other
+    mut last := DateTime::from_unix(4_070_908_801)
+    mut wrong := 0u32
+    for day in 1i64..2_000 {
+        t := DateTime::from_unix(4_070_908_801 +% day *% 86_400)
+        next := t.day == last.day +% 1 && t.month == last.month
+        first := t.day == 1 && last.day >= 28 && t.month == last.month % 12 +% 1
+        if t <= last || !(next || first) || t.unix_secs() != 4_070_908_801 +% day *% 86_400 { wrong +%= 1 }
+        last = t
+    }
+    io::println(f"{last}, {wrong} wrong")
+    // fields out of range give no panic
+    io::println(DateTime(i64::MAX, 255, 255, 255, 255, 255, 0).unix_secs() == i64::MAX)
+    io::println(DateTime(i64::MIN, 0, 0, 0, 0, 0, 0).unix_secs() == i64::MIN)
+    now := time::now()
+    io::println(now > DateTime(2026, 1, 1, 0, 0, 0, 0) && now.nanos < 1_000_000_000)
+    0
+}

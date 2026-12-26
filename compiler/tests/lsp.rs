@@ -1365,7 +1365,7 @@ fn definitions_lead_into_the_library_sources() {
     client.open(&main, text);
     let library = |file: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof").join(file)).unwrap();
     let cases = [
-        ("unix_secs", 1, "std/time.oof", "unix_secs", 0),
+        ("unix_secs", 1, "std/time.oof", "unix_secs() { time::", 0),
         ("Duration", 1, "std/time.oof", "Duration(pub", 0),
         ("as_millis", 0, "std/time.oof", "as_millis", 0),
         ("popcount", 0, "cix/bits.oof", "popcount", 0),

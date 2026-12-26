@@ -1,4 +1,5 @@
-// Durations, the monotonic clock (`Instant`), the wall clock and sleeping (`d.sleep()`). Built on `sal.time`.
+// Durations, the monotonic clock (`Instant`), the wall clock as a date (`time::now()`) or as a number, and sleeping
+// (`d.sleep()`). Built on `sal.time`.
 
 use sal.time
 
@@ -73,6 +74,100 @@ impl Instant {
         // the difference of two `i64` may exceed `i64`, but always fits `u64`: wrapping keeps its bits
         Duration((this.ns -% earlier.ns) as u64)
     }
+}
+
+/// A date and time of day in UTC (never the local time), from `time::now()` or `DateTime::from_unix`. Formats as
+/// `2026-12-24 20:53:48`, without the nanoseconds. A copy type; an earlier time is less than a later one.
+@copy
+@impl(Eq, Ord)
+pub struct DateTime(
+    /// The year of the Gregorian calendar, also before its introduction; the year 0 is 1 BC.
+    pub i64 year,
+    /// 1 to 12
+    pub u8 month,
+    /// 1 to 31
+    pub u8 day,
+    /// 0 to 23
+    pub u8 hour,
+    /// 0 to 59
+    pub u8 minute,
+    /// 0 to 59: leap seconds are not counted
+    pub u8 second,
+    /// the nanoseconds of the second, 0 to 999999999
+    pub u32 nanos,
+)
+
+/// The seconds of a day.
+i64 DAY = 86_400
+/// The days of 400 years, after which the calendar repeats.
+i64 ERA = 146_097
+/// The days from 0000-03-01 to 1970-01-01.
+i64 EPOCH = 719_468
+
+impl DateTime {
+    /// The date and time `secs` seconds after 1970-01-01 00:00 UTC, or before it if `secs` is negative.
+    pub DateTime from_unix(i64 secs) { date_time(secs, 0) }
+
+    /// The seconds from 1970-01-01 00:00 UTC to this time, without the nanoseconds; negative before 1970. The reverse of
+    /// `from_unix`. A time out of the range of `i64` (about 292 billion years) gives its nearest limit.
+    pub i64 .unix_secs() {
+        // years that begin in March, so that a leap day is the last day of its year
+        y := if this.month <= 2 { this.year -| 1 } else { this.year }
+        year := floor_rem(y, 400)
+        month := if this.month > 2 { this.month as i64 - 3 } else { this.month as i64 + 9 }
+        day := (153 * month + 2) / 5 + this.day as i64 - 1
+        // about the days of 400 years at most, so nothing wraps
+        day_of_era := 365 *% year +% year / 4 -% year / 100 +% day
+        days := floor_div(y, 400).saturating_mul(ERA) +| (day_of_era -% EPOCH)
+        rest := this.hour as i64 * 3_600 + this.minute as i64 * 60 + this.second as i64
+        if days >= 0 { return days.saturating_mul(DAY) +| rest }
+        // the first day of the range of `i64` is not complete: its start is out of range, its end is not
+        (days +% 1).saturating_mul(DAY) +| (rest - DAY)
+    }
+}
+
+impl Fmt for DateTime {
+    u0 .fmt(&mut Formatter f) {
+        f.write(f"{this.year:04}-{this.month:02}-{this.day:02} {this.hour:02}:{this.minute:02}:{this.second:02}")
+    }
+}
+
+/// `a / b` rounded down.
+i64 floor_div(i64 a, i64 b: b > 1) {
+    if a % b < 0 { a / b -% 1 } else { a / b }
+}
+
+/// The rest of `a / b` rounded down: 0 to `b - 1`.
+i64 floor_rem(i64 a, i64 b: b > 1) {
+    if a % b < 0 { a % b +% b } else { a % b }
+}
+
+/// The date and time `secs` seconds and `nanos` nanoseconds after 1970-01-01 00:00 UTC.
+DateTime date_time(i64 secs, u32 nanos) {
+    days := floor_div(secs, DAY) +% EPOCH
+    rest := floor_rem(secs, DAY)
+    // nothing below wraps: `day` counts the days of 400 years, and the year of a time in the range of `i64` fits too
+    day := floor_rem(days, ERA)
+    // years that begin in March, so that a leap day is the last day of its year
+    year := (day -% day / 1_460 +% day / 36_524 -% day / 146_096) / 365
+    day_of_year := day -% (365 *% year +% year / 4 -% year / 100)
+    month := (5 *% day_of_year +% 2) / 153
+    DateTime(
+        floor_div(days, ERA) *% 400 +% year +% (if month >= 10 { 1 } else { 0 }),
+        (if month < 10 { month +% 3 } else { month -% 9 }) as u8,
+        (day_of_year -% (153 *% month +% 2) / 5 +% 1) as u8,
+        (rest / 3_600) as u8,
+        (rest / 60 % 60) as u8,
+        (rest % 60) as u8,
+        nanos,
+    )
+}
+
+/// The current date and time in UTC by the wall clock, which may jump when the system time is set:
+/// `io::println(time::now())`. For measuring durations, use `Instant::now()`.
+pub DateTime now() {
+    ns := time::wall_ns()
+    date_time(floor_div(ns, 1_000_000_000), floor_rem(ns, 1_000_000_000) as u32)
 }
 
 /// Nanoseconds since 1970-01-01 00:00 UTC by the wall clock, which may jump when the system time is set: for
