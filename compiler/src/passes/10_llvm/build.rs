@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::LlvmProgram;
+use crate::datastructures::native::NativeLibs;
 use crate::datastructures::stack::StackUse;
 use crate::passes::codegen::stack_usage::{Frames, POINTER_CALL, Symbols};
 use crate::passes::codegen::{Foreign, build_with_foreign};
@@ -34,12 +35,20 @@ fn clang() -> String {
     std::env::var(CLANG_VAR).ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| CLANG.to_string())
 }
 
-/// Builds the executable `out` from `program` with the C compiler flags `flags` (which clang gets too) and returns
-/// the stack bounds, as [`crate::passes::codegen::build_with_stack_bounds`] does for the C backend.
-pub fn build(program: &LlvmProgram, units: usize, out: &Path, flags: &[&str], symbols: &Symbols) -> Result<Option<StackUse>, String> {
+/// Builds the executable `out` from `program` with the C compiler flags `flags` (which clang gets too), linking the
+/// native libraries `native`, and returns the stack bounds, as [`crate::passes::codegen::build_with_stack_bounds`]
+/// does for the C backend.
+pub fn build(
+    program: &LlvmProgram,
+    units: usize,
+    out: &Path,
+    flags: &[&str],
+    native: &NativeLibs,
+    symbols: &Symbols,
+) -> Result<Option<StackUse>, String> {
     let sources = program.c.without_bodies(units);
     let foreign = |dir: &Path, frames: bool| compile_module(program, dir, flags, frames);
-    build_with_foreign(&sources, out, flags, symbols, &foreign)
+    build_with_foreign(&sources, out, flags, native, symbols, &foreign)
 }
 
 /// Compiles the bridge and the IR module in the build directory `dir` into one object; with `frames`, also reads

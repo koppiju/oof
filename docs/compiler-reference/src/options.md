@@ -1,12 +1,15 @@
 # Options
 
 Options of `oofc build`, `oofc check` and `oofc test`; they may appear before or after the file. Each option is
-written as one argument (`--report=json`, not `--report json`), except `-o <output>` and `--dep <name>=<dir>`.
+written as one argument (`--report=json`, not `--report json`), except `-o <output>`, `--dep <name>=<dir>`,
+`--link-lib <name>` and `--link-search <dir>` (which have the forms with `=` as well).
 
 | Option | Commands | Effect | Default |
 |---|---|---|---|
 | `-o <output>` | build | path of the executable | root file without extension |
 | `--dep <name>=<dir>`, `--dep=<name>=<dir>` | build, check, test | *preview (D237)*: the program depends on the library in `<dir>` (the directory holding its `poof.toml` and `src/lib.oof`) under the name `<name>`: `use dep.<name>` names its root module ([dependencies](../../language-reference/book/items/modules.html#dependencies)). `--dep <package>/<name>=<dir>` declares a dependency of the dependency `<package>` instead (each package may use only those it declares). Repeat it once per dependency; `poof` passes them from `poof.toml` and `poof.lock` | none |
+| `--link-lib <name>`, `--link-lib=<name>` | build, test | *preview (D247)*: link the native (C) library `<name>` into the executable, as the C compiler's `-l<name>` (`ssl` for `libssl.so`), after the program's objects; with both [backends](#backends). The program declares the library's functions in [`extern` blocks](../../language-reference/book/items/extern.html). Repeat it once per library; `poof` passes those of the `[native]` tables of the project and its dependencies. A library the linker does not find is an error that names the library, who asks for it and the system package that usually provides it | only the C library (and `libm`) |
+| `--link-search <dir>`, `--link-search=<dir>` | build, test | *preview (D247)*: search `<dir>` for the native libraries (`-L<dir>`); the executable also looks there for shared libraries when it starts (its run path), so a library outside the system's directories needs no `LD_LIBRARY_PATH` | the system's library directories |
 | `--report`, `--report=text` | build, check | print the instrumentation report in readable form | no report |
 | `--report=json` | build, check | print the instrumentation report as JSON | no report |
 | `--report=all` | build, check | *since 0.0.7*: the text report including the operations the program writes explicitly (acquiring and releasing the locks and views of `lock` blocks and of match arms with in-place bindings, D141; the checks of `assume` statements and the bookkeeping only they read, D157), which are not listed or counted otherwise | no report |
