@@ -1997,6 +1997,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   same advice for overflows, divisions and shifts. A precondition is suggested only if the analysis proves the
   check with it assumed. The other bounds hints now say in "why" what is missing (a bound not tied to the length,
   an index read from memory, a repeated index expression).
+- A read of freed memory in safe code is fixed. If the owner of a shared object (`*mut sync T o`) was moved on some paths
+  only, the end of its scope or an assignment to `o` ran the destructors of the object's parts before it checked for
+  links to the object. Another task could be in a `lock` block on it. The check now comes first, as for every other
+  shared object. The last versions rejected such programs with "internal error: `*o` is used without its lock"; they
+  compile again.
 
 ## 0.0.4 — 2026-11-26
 

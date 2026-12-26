@@ -1,0 +1,64 @@
+// The owner of a shared object with heap storage is moved on some paths only: the end of its scope destroys the object
+// without a lock.
+use std.io
+
+struct Counter(i64 value, [i64] steps)
+
+struct Named(*mut sync Counter counter, i64 id)
+
+u0 raise(&mut sync Counter counter) {
+    lock counter as mut c { c.value += 1 }
+}
+
+u0 consume(*mut sync Counter counter) {
+    lock *counter as c { io::println(f"consumed {c.value}") }
+}
+
+u0 lent(u1 hand_over) {
+    *mut sync Counter counter = new Counter(1, [1])
+    raise(&mut *counter)
+    if hand_over { consume(counter) }
+}
+
+u0 locked(u1 hand_over) {
+    *mut sync Counter counter = new Counter(10, [10])
+    lock *counter as mut c { c.value += 1 }
+    if hand_over { consume(counter) }
+}
+
+u0 in_field(u1 hand_over) {
+    *mut sync Counter counter = new Counter(20, [20])
+    named := Named(counter, 7)
+    raise(&mut *named.counter)
+    if hand_over { consume(named.counter) }
+}
+
+u0 in_optional(u1 hand_over) {
+    *mut sync Counter counter = new Counter(30, [30])
+    ?*mut sync Counter slot = some(counter)
+    if some(c) = slot {
+        raise(&mut *c)
+        if hand_over { consume(c) }
+    }
+}
+
+u0 replaced(u1 hand_over) {
+    *mut sync Counter counter = new Counter(40, [40])
+    mut current := counter
+    raise(&mut *current)
+    if hand_over { consume(current) }
+    current = new Counter(50, [50])
+    raise(&mut *current)
+    consume(current)
+}
+
+u8 main() {
+    for hand_over in [false, true] {
+        lent(hand_over)
+        locked(hand_over)
+        in_field(hand_over)
+        in_optional(hand_over)
+        replaced(hand_over)
+    }
+    0
+}

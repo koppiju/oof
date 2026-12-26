@@ -510,7 +510,9 @@ impl<'a> TyCx<'a> {
     }
 
     /// Number of leading projections of `place` that keep it inside storage whose state is tracked statically:
-    /// fields of structs and targets of owners (book: `hbc/destruction.md`, "Partially moved objects").
+    /// fields of structs and targets of owners (book: `hbc/destruction.md`, "Partially moved objects"). The target of an
+    /// owner of a `sync` object is not tracked: nothing can be moved out of it but with its owner, and the destruction
+    /// must see the whole object to check it before the destructors of its parts run.
     pub fn tracked_prefix_len(&self, locals: &[mir::LocalDecl], place: &Place) -> usize {
         self.tracked_projections(locals[place.local.0 as usize].ty, &place.projection)
     }
@@ -521,7 +523,10 @@ impl<'a> TyCx<'a> {
         for (i, p) in projections.iter().enumerate() {
             let tracked = match (p, t) {
                 (Projection::Field(_), PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Struct { .. }),
-                (Projection::Deref, PTy::Ty(ty)) => matches!(self.kind(ty), TyKind::Owner { .. }),
+                (Projection::Deref, PTy::Ty(ty)) => match self.kind(ty) {
+                    TyKind::Owner { target, .. } => !matches!(self.kind(*target), TyKind::Sync { .. }),
+                    _ => false,
+                },
                 _ => false,
             };
             if !tracked {

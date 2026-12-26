@@ -105,3 +105,29 @@ fn whole_storage_is_set_up_and_lent_without_a_lock() {
         assert_eq!(unlocked(src, |_| {}), Vec::<String>::new(), "{src}");
     }
 }
+
+/// A shared object is destroyed with its owner as a whole, which needs no lock, also if the owner is moved on some paths
+/// only.
+#[test]
+fn an_owner_that_is_moved_on_some_paths_is_destroyed_without_a_lock() {
+    let types = "struct P(*mut sync S a, i64 k)\nu0 look(&mut sync S l) { lock l as v { x := v.n } }\nu0 take(*mut sync S o) { }\n";
+    for main in [
+        "*mut sync S o = new S(new K(1), 2)\n look(&mut *o)\n if go { take(o) }",
+        "*mut sync S o = new S(new K(1), 2)\n lock *o as mut v { v.n = 3 }\n if go { take(o) }",
+        "*mut sync S o = new S(new K(1), 2)\n p := P(o, 2)\n look(&mut *p.a)\n if go { take(p.a) }",
+        "*mut sync S o = new S(new K(1), 2)\n mut p := o\n look(&mut *p)\n if go { take(p) }\n p = new S(new K(3), 4)",
+    ] {
+        let src = format!("{types}u0 f(u1 go) {{ {main} }}\nu8 main() {{ f(true)\n 0 }}");
+        assert_eq!(unlocked(&src, |_| {}), Vec::<String>::new(), "{src}");
+    }
+}
+
+/// Reading the object on the path where its owner was not moved needs the lock as anywhere else.
+#[test]
+fn an_owner_that_is_moved_on_some_paths_is_read_under_the_lock() {
+    let src = "u0 take(*mut sync S o) { }
+u0 f(u1 go) { *mut sync S o = new S(new K(1), 2)\n if go { take(o) } else { lock *o as v { x := v.n } } }
+u8 main() { f(true)\n 0 }";
+    assert_eq!(unlocked(src, |_| {}), Vec::<String>::new());
+    assert_eq!(unlocked(src, without_locks), ["internal error: `*o` is used without its lock"]);
+}

@@ -1,0 +1,30 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The owner of the shared object is moved on some paths only. The object is still checked as a whole before the destructor
+// of its part runs: another task could be in a `lock` block on it.
+use std.io
+
+struct Part(i64 v)
+
+impl Part {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"destroy part {self.v}") }
+}
+
+struct Shared([i64] items, Part part)
+
+u0 consume(*mut sync Shared s) {}
+
+@tls
+mut ?&mut sync Shared other = none
+
+u0 f(u1 go) {
+    *mut sync Shared s = new Shared([1], Part(2))
+    other = some(&mut *s)
+    if go { consume(s) }
+    io::println("end of the scope")
+}
+
+u8 main() {
+    f(false)
+    0
+}
