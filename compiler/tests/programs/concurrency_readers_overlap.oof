@@ -1,0 +1,39 @@
+//@ run
+// A task that reads a variable by link may start while another task reading the same variable holds a link into the
+// storage it owns: the first task's shared view rules out mutable links into that storage from outside, so the
+// isolation check of the second start passes, whatever the first task is doing at that moment.
+use std.io
+use std.thread
+
+struct Item(i64 weight)
+
+i64 total(&[Item] items) {
+    mut i64 n = 0
+    for &it in items { n += it.weight }
+    n
+}
+
+u8 main() {
+    items := new [Item(3), Item(4)]
+    sync inside := false
+    sync go := false
+    first := thread::spawn {
+        mut i64 n = 0
+        for &it in items {
+            // holds the link `it` into the elements until the second task has started
+            lock inside as mut i { i = true }
+            mut waiting := true
+            while waiting { lock go as g { waiting = !g } }
+            n += it.weight
+        }
+        n
+    }
+    mut started := false
+    while !started { lock inside as i { started = i } }
+    second := thread::spawn total(&items)
+    lock go as mut g { g = true }
+    a := first->join()
+    b := second->join()
+    io::println(f"{a} {b}")
+    0
+}

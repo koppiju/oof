@@ -815,7 +815,8 @@ bool oofrt_cancelled(void);
  * heap root of the value's ownership subtree (`oofrt_iso_root`) and the root of every link stored in it
  * (`oofrt_iso_link`); `oofrt_iso_finish` then checks that no counted link from outside points into a heap root of
  * the subtree and that no stored link points outside of it, except into shared-mutable storage, into `self` (the
- * frame root of a value used by link, which the context's view protects) and links without root (static data). */
+ * frame root of a value used by link, which the context's view protects) and links without root (static data).
+ * Links from outside are not counted while running tasks hold shared views on `self` (see `oofrt_iso_finish`). */
 typedef struct oofrt_iso {
     oofrt_header *self;
     oofrt_header **roots;

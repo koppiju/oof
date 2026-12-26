@@ -307,6 +307,12 @@ no link inside it points to storage outside of it (except to `sync` storage and 
 objects inside the value — including cycles — are allowed. A `mut` variable can therefore be moved into a task
 only if no link to it exists. The same holds for the objects owned by a variable a task uses by link: no link from
 outside may point into them (links into the variable's own storage are allowed: the task's view protects it).
+While other tasks that read the variable run, the check does not count links from outside at all: their shared
+views already rule out mutable links into its objects (they were checked when the first of them started, and writes
+through the variable conflict with the views since), so such links can only read. A new task that reads the
+variable is not disturbed by them; a new task that writes it is refused before, by the access check of its mutable
+link, which conflicts with the readers' views. Counting the links would make the start fail or pass depending on
+whether a running reader holds a link at that moment.
 
 Isolation is proven statically where possible: when the value's type stores no links (except to shared-mutable
 storage) and owns no objects of a type that any link of the program points into; or when the value is a variable

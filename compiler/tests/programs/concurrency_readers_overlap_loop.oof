@@ -1,0 +1,38 @@
+//@ run
+// Readers take and drop links into the elements of a variable and into the objects they own all the time, while the
+// enclosing code starts further readers (whose isolation checks walk the value but do not count links from outside)
+// and holds read links of its own across the starts. Built with ThreadSanitizer by the race test.
+use std.io
+use std.thread
+
+struct Leaf(i64 v)
+struct Item(i64 weight, *mut Leaf leaf, [i64] xs)
+
+i64 total(&[Item] items) {
+    mut i64 n = 0
+    for _ in 0..200 {
+        for &it in items {
+            &Leaf l = &*it.leaf
+            &[i64] xs = &it.xs
+            n += it.weight + l.v + xs[0]
+        }
+    }
+    n
+}
+
+u8 main() {
+    mut items := new [Item(3, new Leaf(1), new [1, 2]), Item(4, new Leaf(2), new [3])]
+    mut i64 sum = 0
+    for _ in 0..20 {
+        first := thread::spawn total(&items)
+        &Item r = &items[0]
+        &Leaf rl = &*items[1].leaf
+        workers := for _ in 0..4 { thread::spawn total(&items) }
+        sum += r.weight + rl.v
+        sum += first->join()
+        for w in workers { sum += w->join() }
+    }
+    items.push(Item(5, new Leaf(3), new [4]))
+    io::println(f"{sum} {items.len}")
+    0
+}

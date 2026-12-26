@@ -1,0 +1,31 @@
+//@ run
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The enclosing code takes a read link into the elements of a variable between two tasks that read it: the second
+// start passes its isolation check (the first task's shared view rules out mutable links from outside), but the
+// link is still counted, so growing the array after the joins while the link lives is caught by the relocation check.
+use std.io
+use std.thread
+
+struct Item(i64 weight)
+
+i64 total(&[Item] items) {
+    mut i64 n = 0
+    for _ in 0..200 {
+        for &it in items { n += it.weight }
+    }
+    n
+}
+
+u8 main() {
+    mut items := new [Item(3), Item(4)]
+    first := thread::spawn total(&items)
+    &Item r = &items[0]
+    second := thread::spawn total(&items)
+    mut i64 seen = 0
+    for _ in 0..200 { seen += r.weight }
+    a := first->join()
+    b := second->join()
+    for i in 0..1000 { items.push(Item(i as i64)) }
+    io::println(f"{a} {b} {seen} {r.weight}")
+    0
+}
