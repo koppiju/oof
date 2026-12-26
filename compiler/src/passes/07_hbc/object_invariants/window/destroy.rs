@@ -31,7 +31,7 @@ impl<'r> Exec<'_, 'r> {
                 _ => {}
             },
             Loc::Obj(o) => self.kill(o),
-            Loc::Unmodeled | Loc::Elem(_) | Loc::Ix(..) => {}
+            Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) => {}
         }
     }
 
@@ -159,7 +159,8 @@ impl<'r> Exec<'_, 'r> {
         // the links held by the locals of this function
         for &l in &st.holding {
             let ty = self.w.body.locals[l.0 as usize].ty;
-            if !rel.is_linkish(ty) {
+            // (an array of index links in a variable — a bag — holds links too)
+            if !rel.is_linkish(ty) && !inv.indexes.buffers.contains(&ty) {
                 continue;
             }
             let apart = match st.locals.get(&l) {
@@ -199,7 +200,7 @@ impl<'r> Exec<'_, 'r> {
                 owners.extend(bound?);
             }
             for k in inv.indexes.linking_into(*r) {
-                let bound = self.bounded_index(k, &group);
+                let bound = self.bounded_index(k, &group).or_else(|e| self.bounded_mirror(k, &group).map_err(|_| e));
                 if bound.is_err() && super::super::trace() == Some(3) {
                     eprintln!("-- the links of index field {k} may point into the group");
                 }

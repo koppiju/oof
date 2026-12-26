@@ -557,7 +557,8 @@ u8 main() {
 
 /// D187: a lifetime check on an object removed from a structure that stays alive (popped from an array, replaced in
 /// an element) that stays only because of stored links states an invariant of the data: it gets the reason
-/// `Removal`. An overwrite of an optional that may not be `none` and the end of the whole structure do not.
+/// `Removal`. An overwrite of an optional that may not be `none` and the end of the whole structure do not. (The
+/// popped unit is linked by the first one, the replaced first one by the second, the spare by the first.)
 #[test]
 fn removals_that_stored_links_may_reach_are_invariants() {
     let o = run("struct Unit(u32 id, ?&Unit target)\nstruct World([*mut Unit] units, ?*mut Unit spare)\n\
@@ -566,8 +567,10 @@ fn removals_that_stored_links_may_reach_are_invariants() {
          u0 bury(&mut World w) { discard w.units.pop() }\n\
          u0 renew(&mut World w) { if w.units.len > 0 { w.units[0] = new Unit(3, none) } }\n\
          u0 refill(&mut World w) { w.spare = some(new Unit(2, none)) }\n\
-         u8 main() { mut w := World(new [new Unit(1, none), new Unit(2, none)], none)\n \
-         if w.units.len > 1 { aim(&mut w, 1, 0) }\n renew(&mut w)\n refill(&mut w)\n refill(&mut w)\n bury(&mut w)\n 0 }");
+         u0 point(&mut World w) { if some(s) = &mut w.spare { if w.units.len > 0 { w.units[0].target = some(&*s) } } }\n\
+         u8 main() { mut w := World(new [new Unit(1, none), new Unit(2, none), new Unit(4, none)], none)\n \
+         if w.units.len > 2 { aim(&mut w, 0, 2)\n aim(&mut w, 1, 0) }\n bury(&mut w)\n renew(&mut w)\n \
+         refill(&mut w)\n point(&mut w)\n refill(&mut w)\n 0 }");
     assert!(o.reasons("bury", RtKind::LifetimeCheck).contains(&ReasonKind::Removal), "the popped unit");
     assert!(o.reasons("renew", RtKind::LifetimeCheck).contains(&ReasonKind::Removal), "the replaced unit");
     let refill = o.reasons("refill", RtKind::LifetimeCheck);

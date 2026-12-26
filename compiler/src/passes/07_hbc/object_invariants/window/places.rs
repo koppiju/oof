@@ -176,6 +176,49 @@ impl<'r> Exec<'_, 'r> {
         Err(Stop::Fork(states))
     }
 
+    /// A case split on the link in `slot` to a bucket (of type `target`, a flat array of links) whose value the
+    /// window does not know — a bucket parameter, or a link to a bucket taken before the window started
+    /// ([`super::super::index`]): a bucket of an index field of that type of a named object, or of one not named so
+    /// far. (Every such link points to a bucket of an index field: the index check refuses any other.)
+    pub(super) fn split_bucket<T>(&self, slot: Slot, target: TyId) -> Res<T> {
+        let pre = self.pre;
+        if pre.get(slot) != self.st.get(slot) || pre.is_unwritten(slot) != self.st.is_unwritten(slot) {
+            return Err(Stop::GiveUp("a value changed and read by one statement"));
+        }
+        let from_start = pre.is_unwritten(slot);
+        let rel = self.w.rel;
+        let mut states = Vec::new();
+        for f in &self.w.inv.indexes.fields {
+            let Some(ty) = field_ty(rel, f.field.strukt, f.field.field) else { continue };
+            let bucket_ty = match rel.kind(ty) {
+                TyKind::Buffer(inner) if f.nested => *inner,
+                _ => ty,
+            };
+            if bucket_ty != target {
+                continue;
+            }
+            let fresh = {
+                let mut s = pre.clone();
+                let n = s.add(f.field.strukt, if from_start { Kind::Old } else { Kind::Any });
+                (s, n)
+            };
+            let named = pre.may_be(f.field.strukt, from_start).into_iter().map(|h| (pre.clone(), h));
+            for (s, holder) in named.chain([fresh]) {
+                let mut exec = Exec { w: self.w, pre: &s, st: s.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                let x = exec.ix_at(holder, f.field.field);
+                let bucket = f.nested.then(|| exec.st.nums.fresh());
+                let mut s = exec.st;
+                if s.refine(self.w.inv, slot, V::Bucket(x, bucket)) {
+                    states.push(s);
+                }
+            }
+        }
+        if states.is_empty() {
+            return Err(Stop::GiveUp("a link to index storage that is no bucket"));
+        }
+        Err(Stop::Fork(states))
+    }
+
     /// A case split on the struct value in `slot`: a named object it may be, or one not named so far.
     pub(super) fn split_value<T>(&self, slot: Slot, ty: TyId) -> Res<T> {
         let (pre, inv) = (self.pre, self.w.inv);
@@ -253,7 +296,7 @@ impl<'r> Exec<'_, 'r> {
                 _ if self.st.lost.contains(&s) => self.found(ty),
                 _ => self.split_value(s, ty),
             },
-            Loc::Unmodeled | Loc::Elem(_) | Loc::Ix(..) => self.found(ty),
+            Loc::Unmodeled | Loc::Elem(..) | Loc::Ix(..) => self.found(ty),
         }
     }
 
@@ -280,8 +323,11 @@ impl<'r> Exec<'_, 'r> {
                 Loc::Slot(s) => match (self.st.get(s), target) {
                     (Some(V::At(to)), _) => (Loc::Slot(to), after),
                     (Some(V::Bucket(x, b)), _) => (Loc::Ix(x, Part::Bucket(b)), after),
-                    (Some(V::Elem(k)), _) => (Loc::Elem(k), after),
+                    (Some(V::Elem(k)), _) => (Loc::Elem(k, None), after),
                     (Some(V::None), _) => return Err(Stop::Infeasible),
+                    (None | Some(V::Unknown), Some(t)) if !self.st.lost.contains(&s) && self.w.inv.indexes.buffers.contains(&t) => {
+                        return self.split_bucket(s, t);
+                    }
                     // (storage of a type that contains a field's type, or is a part of one, is not followed: a link
                     // to it and a link to that field could name the same storage twice)
                     (None | Some(V::Unknown | V::Some), Some(t)) if !self.st.lost.contains(&s) && !self.overlaps_field(t) => {
@@ -302,7 +348,7 @@ impl<'r> Exec<'_, 'r> {
             },
             Loc::Obj(_) => return Err(Stop::GiveUp("a pointer is expected")),
             Loc::Ix(..) => Loc::Unmodeled,
-            Loc::Elem(k) => match self.elem(k, false, false)? {
+            Loc::Elem(k, pos) => match self.elem(k, pos, false, false)? {
                 Some(e) => Loc::Obj(e),
                 None => return Err(Stop::Infeasible),
             },
@@ -373,10 +419,15 @@ impl<'r> Exec<'_, 'r> {
                             let Some(V::Bucket(x, b)) = self.st.get(s) else { unreachable!() };
                             Loc::Ix(x, Part::Elem(b, self.position(p)))
                         }
-                        Loc::Elem(k) => Loc::Elem(k),
+                        Loc::Elem(k, _) => Loc::Elem(k, None),
+                        // (an element of a slice of the array: its position in the array is not known)
                         Loc::Slot(s) => match self.st.get(s) {
-                            Some(V::Buf(k) | V::Elem(k)) => Loc::Elem(k),
-                            _ => self.buf_at(s, ty).map_or(Loc::Unmodeled, Loc::Elem),
+                            Some(V::Elem(k)) => Loc::Elem(k, None),
+                            Some(V::Buf(k)) => Loc::Elem(k, Some(self.position(p))),
+                            _ => match self.buf_at(s, ty) {
+                                Some(k) => Loc::Elem(k, Some(self.position(p))),
+                                None => Loc::Unmodeled,
+                            },
                         },
                         _ => Loc::Unmodeled,
                     };
@@ -472,7 +523,7 @@ impl<'r> Exec<'_, 'r> {
                     Slot::Field(o, i) => Some((o, i)),
                     Slot::Local(_) => None,
                 };
-                let k = self.st.add_buf(Buf { ty: elem, start_of, all_known: false, now: Vec::new(), start: Vec::new(), tainted: false });
+                let k = self.st.add_buf(Buf::new(elem, start_of, false));
                 self.st.refine(self.w.inv, slot, V::Buf(k));
                 Some(k)
             }
@@ -510,8 +561,17 @@ impl<'r> Exec<'_, 'r> {
     /// An element of the array `k`: one that is known, or (unless all are known) an object that may be one the path
     /// has not seen there. With `remove` the element is taken out of the array; with `none` the array may also be
     /// empty (`None`; all its elements are known then).
-    pub(super) fn elem(&mut self, k: usize, remove: bool, none: bool) -> Res<Option<Sym>> {
+    pub(super) fn elem(&mut self, k: usize, pos: Option<u32>, remove: bool, none: bool) -> Res<Option<Sym>> {
         let buf = self.st.bufs[k].clone();
+        // (the element read before at the position)
+        let known = pos.and_then(|p| buf.reads.iter().find(|(q, _)| self.st.nums.equal(*q, p) == Some(true)).map(|(_, e)| *e));
+        if let Some(e) = known {
+            if remove {
+                self.st.moved(e);
+                self.st.bufs[k].reordered();
+            }
+            return Ok(Some(e));
+        }
         let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
         let mut named = buf.now.clone();
         let mut fresh = None;
@@ -547,21 +607,37 @@ impl<'r> Exec<'_, 'r> {
         }
         if remove {
             self.st.moved(e);
+            self.st.bufs[k].reordered();
+        } else if let Some(p) = pos {
+            self.st.bufs[k].reads.push((p, e));
         }
         Ok(Some(e))
     }
 
-    /// Stores `v` as an element of the array `k`. (An object is never an element of its own array: the ownership
-    /// check of the store fails, or is proven not to.)
-    pub(super) fn push(&mut self, k: usize, v: V) -> Res<()> {
+    /// Stores `v` as an element of the array `k`: at its end (`append`), or at a position the path does not know.
+    /// (An object is never an element of its own array: the ownership check of the store fails, or is proven not
+    /// to.) What is stored is recorded with the keys no element had then ([`State::bufs`], `fresh`).
+    pub(super) fn push(&mut self, k: usize, v: V, append: bool) -> Res<()> {
         if let V::Ptr(m) = v
             && (0..field_count(self.rel(), self.st.objs[m].ty)).any(|i| self.st.val(m, i) == Some(V::Buf(k)))
         {
             return Err(Stop::Infeasible);
         }
         match v {
-            V::Ptr(m) if !self.st.bufs[k].now.contains(&m) => self.st.bufs[k].now.push(m),
-            V::Ptr(_) => {}
+            V::Ptr(m) => {
+                let fresh = if append { self.fresh_keys(k, m) } else { Vec::new() };
+                let buf = &mut self.st.bufs[k];
+                if !buf.now.contains(&m) {
+                    buf.now.push(m);
+                }
+                buf.fresh.push((m, fresh));
+                if append {
+                    let len = self.st.bufs[k].len;
+                    self.st.bufs[k].len = len.map(|n| self.st.nums.term(super::super::state::Op::Succ, vec![n]));
+                } else {
+                    self.st.bufs[k].reordered();
+                }
+            }
             _ => {
                 self.st.bufs[k].tainted = true;
                 self.escape(v);
@@ -602,7 +678,7 @@ impl<'r> Exec<'_, 'r> {
         if kind == Intrinsic::Push {
             let v = self.operand(&args[1])?;
             match buf {
-                Some(k) => self.push(k, v)?,
+                Some(k) => self.push(k, v, true)?,
                 None => {
                     if blind {
                         self.st.blind.push((elem, v));
@@ -613,7 +689,7 @@ impl<'r> Exec<'_, 'r> {
             return self.store(destination, V::Unknown);
         }
         let v = match buf {
-            Some(k) => self.elem(k, true, true)?.map_or(V::None, V::Ptr),
+            Some(k) => self.elem(k, None, true, true)?.map_or(V::None, V::Ptr),
             None if blind => {
                 let named = self.st.may_be(elem, false);
                 match self.pick(named, Some((elem, Kind::Any)), true)? {

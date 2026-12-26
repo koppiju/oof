@@ -37,6 +37,8 @@ pub(super) enum V {
     /// a scalar the path has named ([`Nums`]): the value of a scalar field or variable, which the path may know to
     /// be equal to or different from other named scalars
     Num(u32),
+    /// an optional scalar that is not `none`, with its payload (the position a search returns)
+    SomeNum(u32),
     /// the value of an index field (index into [`State::ixs`]): it stays with its holder
     Ix(usize),
     /// a link to a bucket of the index (or to the array of a flat index), or a read-only slice of all of it
@@ -46,7 +48,7 @@ pub(super) enum V {
 impl V {
     /// Whether the value is known not to be `none`.
     pub(super) fn is_some(self) -> bool {
-        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..))
+        matches!(self, V::Some | V::Ptr(_) | V::Agg(_) | V::At(_) | V::Buf(_) | V::Elem(_) | V::Ix(_) | V::Bucket(..) | V::SomeNum(_))
     }
 }
 
@@ -87,6 +89,9 @@ pub(super) struct Ix {
     pub outer: Option<u32>,
     /// the index was written in a way the state does not follow
     pub tainted: bool,
+    /// objects that a link of the index pointed to at the start of the window (known from an
+    /// [`super::Candidate::ElemMirror`] partner): such an object is in the index now unless a link to it was taken out
+    pub held_at_start: Vec<Sym>,
 }
 
 /// A link stored into an index in the current window ([`Ix::added`]).
@@ -119,6 +124,7 @@ impl Ix {
             lens: Vec::new(),
             outer: None,
             tainted: false,
+            held_at_start: Vec::new(),
         }
     }
 }
@@ -183,6 +189,42 @@ pub(super) struct Buf {
     pub start: Vec<Sym>,
     /// an owner the state does not know was stored as an element in this window
     pub tainted: bool,
+    /// `(position, object)`: the elements read at known positions, as long as the array keeps its order
+    pub reads: Vec<(u32, Sym)>,
+    /// the number of elements, while the path knows it
+    pub len: Option<u32>,
+    /// `(counter, key field, key)`: no element at a position below `counter` owns an object whose key field holds
+    /// `key` (a search loop), as long as the array keeps its order
+    pub scanned: Vec<(u32, u32, u32)>,
+    /// `(object, key fields)`: the objects stored in this window, with the key fields whose value no element had
+    /// when it was stored ([`super::Candidate::ArrDistinct`])
+    pub fresh: Vec<(Sym, Vec<u32>)>,
+}
+
+impl Buf {
+    /// An array of owners of `ty` objects of which nothing is known yet (or, `all_known`, which is empty).
+    pub(super) fn new(ty: TyId, start_of: Option<(Sym, u32)>, all_known: bool) -> Buf {
+        Buf {
+            ty,
+            start_of,
+            all_known,
+            now: Vec::new(),
+            start: Vec::new(),
+            tainted: false,
+            reads: Vec::new(),
+            len: None,
+            scanned: Vec::new(),
+            fresh: Vec::new(),
+        }
+    }
+
+    /// The order of the elements changed (or an element was stored at a position the path does not know): what
+    /// depends on positions and on the length is forgotten.
+    pub(super) fn reordered(&mut self) {
+        self.reads.clear();
+        self.scanned.clear();
+        self.len = None;
+    }
 }
 
 /// The scalars a path has named ([`V::Num`]) and what it knows of them: which are equal (one class), which differ,
@@ -579,9 +621,14 @@ pub(super) struct State {
     /// the start part of a state that was found feasible, for states that copied it (most statements leave the
     /// start part as it is: [`StartPart`])
     pub feasible_start: Option<Rc<StartPart>>,
+    /// the block the path came from when it arrived at the block it is in (a quiet loop head tells its entry from a
+    /// way round by it, [`super::through::quiet_heads`])
+    pub came_from: Option<usize>,
+    /// a statement of the window has run: what is assumed now is no longer known of the start of the window
+    pub started: bool,
 }
 
-/// What the feasibility of a state depends on (`Window::feasible`): the objects — their types, whether a variable
+/// What the feasibility of a state depends on (`Window::feasible_start`): the objects — their types, whether a variable
 /// held them, their fields at the start of the window —, the arrays of owners that were fields at the start, and
 /// the ownership facts of the start.
 #[derive(Debug)]
@@ -961,6 +1008,7 @@ impl State {
         self.obj_mut(o).moved = true;
         for buf in &mut self.bufs {
             buf.now.retain(|e| *e != o);
+            buf.reads.retain(|(_, e)| *e != o);
         }
     }
 

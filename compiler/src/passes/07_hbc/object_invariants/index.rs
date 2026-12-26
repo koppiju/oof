@@ -10,9 +10,19 @@
 //! [`super::Candidate::ElemPlaced`] and [`super::Candidate::ElemDistinct`] are generated, and the window check
 //! models their contents ([`super::state::Ix`]).
 //!
+//! A function may take a link to a bucket as a parameter (a *bucket parameter*, `&mut [&mut T] links`) if only the
+//! bodies call it and every call passes a link to a bucket of an index field; a growable array of links in a
+//! variable may hold links if it is only pushed to, read element by element and destroyed with its variable (a
+//! *bag*: the queue of a breadth-first search) — its links count as links held by a variable of the function.
+//!
 //! It also finds the *stable* functions: functions whose result depends only on their scalar arguments and on the
 //! outer lengths of index fields that never change after construction. A call of one is a term of its arguments
 //! for the window check ([`super::state::Nums`]), not a sync point.
+//!
+//! Besides, it collects the fields that hold growable arrays of owners (`[*mut T] verts`, [`ArrayField`]) with the
+//! keys of their elements, for [`super::Candidate::ArrDistinct`] and [`super::Candidate::ElemIn`]; the facts about
+//! them at loop heads (a search over such an array, the element at a position a variable points to) and about single
+//! objects (a key equal to a variable, an empty index) are generated here too.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -43,10 +53,24 @@ pub(crate) struct IndexField {
     pub outer_fixed: bool,
 }
 
+/// A field of a struct whose value is a growable array of owners of objects of a struct (`[*mut T] verts`): the
+/// window check follows its elements ([`super::state::Buf`]); with the keys of `T` it may have distinct keys
+/// ([`super::Candidate::ArrDistinct`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ArrayField {
+    pub field: FieldRef,
+    /// the struct the elements own
+    pub target: TyId,
+    /// the integer fields of the target that no statement writes once an object is built
+    pub keys: Vec<u32>,
+}
+
 /// The index fields of a program that the window check follows, and what goes with them.
 #[derive(Debug, Default)]
 pub(crate) struct Indexes {
     pub fields: Vec<IndexField>,
+    /// the fields of the program that hold growable arrays of owners
+    pub arrays: Vec<ArrayField>,
     /// the functions whose result depends only on their scalar arguments and on the lengths of the fixed outer
     /// arrays of index fields of the objects their link arguments point to
     pub stable: BTreeSet<DefId>,
@@ -66,6 +90,30 @@ impl Indexes {
         self.fields.iter().position(|x| x.field == f)
     }
 
+    /// The flat index fields whose array the type links to (the type of a bucket parameter).
+    pub(crate) fn flat_indexes_of_link<'s>(&'s self, rel: &'s TypeRel, ty: TyId) -> impl Iterator<Item = usize> + 's {
+        let target = match rel.kind(ty) {
+            TyKind::Link { target, .. } => Some(*target),
+            _ => None,
+        };
+        (0..self.fields.len()).filter(move |k| {
+            let f = &self.fields[*k];
+            !f.nested && target.is_some() && field_ty(rel, f.field.strukt, f.field.field) == target
+        })
+    }
+
+    /// The array field ([`Indexes::arrays`]) of the field `f`, if it is one.
+    pub(crate) fn of_array(&self, f: FieldRef) -> Option<usize> {
+        self.arrays.iter().position(|x| x.field == f)
+    }
+
+    /// The keys of objects of the struct: the integer fields only its construction writes.
+    pub(crate) fn keys_of(&self, strukt: TyId) -> &[u32] {
+        let of_index = self.fields.iter().find(|f| f.target == strukt).map(|f| &f.keys[..]);
+        let of_array = self.arrays.iter().find(|a| a.target == strukt).map(|a| &a.keys[..]);
+        of_index.or(of_array).unwrap_or(&[])
+    }
+
     /// Whether the field is a key of the target of an index field: written by no statement but the construction of
     /// its object.
     pub(crate) fn is_key(&self, strukt: TyId, field: u32) -> bool {
@@ -78,7 +126,7 @@ impl Indexes {
     }
 
     /// Finds the index fields of the program that the window check can follow (see the module documentation).
-    pub(crate) fn of(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Indexes {
+    pub(crate) fn of(rel: &TypeRel, bodies: &HashMap<DefId, Body>, entries: Option<&BTreeSet<DefId>>) -> Indexes {
         let swap_remove = swap_remove_instances(rel, bodies);
         let mut fields = Vec::new();
         for strukt in super::scan::structs(rel, bodies) {
@@ -95,17 +143,27 @@ impl Indexes {
         let mut kept = Vec::new();
         for target in targets {
             let mut group: Vec<IndexField> = fields.iter().filter(|f| f.target == target).cloned().collect();
-            let mut check = Check { rel, bodies, swap_remove: &swap_remove, fields: &mut group, ok: true };
+            let mut check = Check { rel, bodies, swap_remove: &swap_remove, fields: &mut group, entries, bucket_params: HashMap::new(), ok: true };
             check.program();
             if check.ok {
                 kept.extend(group);
             }
         }
-        let mut out = Indexes { fields: kept, stable: BTreeSet::new(), swap_remove, buffers: BTreeSet::new(), growing: HashMap::new() };
+        let mut arrays = Vec::new();
+        for strukt in super::scan::structs(rel, bodies) {
+            for i in 0..field_count(rel, strukt) {
+                if let Some((_, target)) = field_ty(rel, strukt, i).and_then(|t| super::owner_array(rel, t)) {
+                    arrays.push(ArrayField { field: FieldRef { strukt, field: i }, target, keys: keys(rel, bodies, target) });
+                }
+            }
+        }
+        let mut out = Indexes { fields: kept, arrays, stable: BTreeSet::new(), swap_remove, buffers: BTreeSet::new(), growing: HashMap::new() };
         for f in &out.fields {
             let ty = field_ty(rel, f.field.strukt, f.field.field).expect("an index field has a type");
             out.buffers.insert(ty);
-            if let TyKind::Buffer(inner) = rel.kind(ty) {
+            if let TyKind::Buffer(inner) = rel.kind(ty)
+                && f.nested
+            {
                 out.buffers.insert(*inner);
             }
         }
@@ -205,6 +263,19 @@ impl Indexes {
                 out.extend(f.placements.iter().map(|(place, ..)| super::Candidate::ElemPlaced { index: f.field, key, place: *place }));
             }
         }
+        for a in &self.arrays {
+            out.extend(a.keys.iter().map(|key| super::Candidate::ArrDistinct { array: a.field, key: *key }));
+        }
+        for f in self.fields.iter().filter(|f| !f.nested) {
+            // the edges of an element lead to elements of an array of the same holder
+            for a in self.arrays.iter().filter(|a| a.target == f.field.strukt) {
+                let into = self.arrays.iter().filter(|b| b.field.strukt == a.field.strukt && b.target == f.target);
+                out.extend(into.map(|b| super::Candidate::ElemIn { index: f.field, array: a.field, into: b.field }));
+            }
+            // the back edges of the targets
+            let back = self.fields.iter().filter(|g| !g.nested && g.field.strukt == f.target && g.target == f.field.strukt && f.field <= g.field);
+            out.extend(back.map(|g| super::Candidate::ElemMirror { fwd: f.field, back: g.field }));
+        }
         out
     }
 
@@ -239,7 +310,14 @@ impl Indexes {
     pub(crate) fn head_facts(&self, rel: &TypeRel, body: &Body, heads: &[bool]) -> Vec<(usize, super::IxFact)> {
         use super::IxFact;
         let mut out = Vec::new();
-        if self.fields.is_empty() || !heads.contains(&true) {
+        if !heads.contains(&true) {
+            return out;
+        }
+        out.extend(self.array_head_facts(rel, body, heads));
+        out.extend(self.object_head_facts(rel, body, heads));
+        if self.fields.is_empty() {
+            out.sort();
+            out.dedup();
             return out;
         }
         let root = copy_roots(body);
@@ -256,7 +334,7 @@ impl Indexes {
             })
             .collect();
         for (h, _) in heads.iter().enumerate().filter(|(_, h)| **h) {
-            let blocks = loop_blocks(body, h);
+            let blocks = super::through::loop_blocks(body, &[], h);
             // the counter and the length the head compares
             let bounds: Vec<(Local, Local)> = body.blocks[h]
                 .statements
@@ -288,6 +366,12 @@ impl Indexes {
                         _ => {
                             if let Some((obj, k, b)) = slices.get(&p.local) {
                                 reads.insert((*obj, *k, *b, Some(p.local)));
+                            }
+                            // an element of the bucket a link local points to (a bucket parameter): the local stands
+                            // for the holder in the facts ([`Indexes::bucket_index`])
+                            if matches!(p.projection[..], [Projection::Deref, Projection::Index(_) | Projection::ConstIndex(_), ..]) {
+                                let ty = body.locals[p.local.0 as usize].ty;
+                                reads.extend(self.flat_indexes_of_link(rel, ty).map(|k| (p.local, k, None, None)));
                             }
                         }
                     }
@@ -336,6 +420,128 @@ impl Indexes {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// The facts about arrays of owners the loop heads of the body may have: of a search over an array (its length,
+    /// the prefix without a key) and of the element at a position that a variable points to.
+    fn array_head_facts(&self, rel: &TypeRel, body: &Body, heads: &[bool]) -> Vec<(usize, super::IxFact)> {
+        use super::IxFact;
+        let mut out = Vec::new();
+        if self.arrays.is_empty() {
+            return out;
+        }
+        let root = copy_roots(body);
+        let named = |l: &Local| body.locals[l.0 as usize].name.is_some() || (1..=body.arg_count as u32).contains(&l.0);
+        let locals: Vec<Local> = (0..body.locals.len() as u32).map(Local).filter(named).collect();
+        // (the named locals that stand for the same value as `l`)
+        let named_as = |l: Local| -> Vec<Local> { locals.iter().copied().filter(|n| *n == l || root(*n) == root(l)).collect() };
+        // the element links of the body: `elem = &*obj.array[pos]`
+        let mut at: BTreeSet<(Local, u16, Local, Local)> = BTreeSet::new();
+        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+            let StatementKind::Assign(dest, Rvalue::Link { place, .. }) = &st.kind else { continue };
+            let Some(dest) = dest.whole_local() else { continue };
+            let Some((a, Some(pos), true)) = reach_array(rel, &self.arrays, body, place) else { continue };
+            for obj in named_as(place.local) {
+                for p in named_as(pos) {
+                    for e in named_as(dest) {
+                        at.insert((obj, a as u16, p, e));
+                    }
+                }
+            }
+        }
+        for (h, _) in heads.iter().enumerate().filter(|(_, h)| **h) {
+            out.extend(at.iter().map(|&(obj, array, pos, elem)| (h, IxFact::ArrAt { obj, array, pos, elem })));
+            let blocks = super::through::loop_blocks(body, &[], h);
+            let statements = || blocks.iter().flat_map(|b| &body.blocks[*b].statements);
+            let bounds: Vec<(Local, Local)> = statements()
+                .filter_map(|st| match &st.kind {
+                    StatementKind::Assign(_, Rvalue::Binary(crate::datastructures::ir::ast::BinOp::Lt, Operand::Copy(c), Operand::Copy(l))) => {
+                        Some((c.whole_local()?, l.whole_local()?))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut reads: BTreeSet<(Local, usize)> = BTreeSet::new();
+            let mut keys: BTreeSet<(u32, Local)> = BTreeSet::new();
+            for st in statements() {
+                let StatementKind::Assign(_, rv) = &st.kind else { continue };
+                for o in rv.operands() {
+                    let (Operand::Copy(p) | Operand::Move(p)) = o else { continue };
+                    if let Some((a, Some(_), _)) = reach_array(rel, &self.arrays, body, p) {
+                        reads.insert((p.local, a));
+                    }
+                }
+                if let Rvalue::Binary(crate::datastructures::ir::ast::BinOp::Eq | crate::datastructures::ir::ast::BinOp::Ne, x, y) = rv {
+                    for (x, y) in [(x, y), (y, x)] {
+                        let (Operand::Copy(px), Operand::Copy(py)) = (x, y) else { continue };
+                        let Some(Projection::Field(g)) = px.projection.last() else { continue };
+                        if let Some(v) = py.whole_local() {
+                            keys.insert((*g, v));
+                        }
+                    }
+                }
+            }
+            for &(obj, a) in &reads {
+                let array = a as u16;
+                for &(counter, len) in &bounds {
+                    for obj in named_as(obj) {
+                        for len in [len].into_iter().chain(named_as(len)) {
+                            out.push((h, IxFact::ArrLen { obj, array, len }));
+                        }
+                        for &(key, value) in keys.iter().filter(|(g, _)| self.arrays[a].keys.contains(g)) {
+                            for value in [value].into_iter().chain(named_as(value)) {
+                                out.push((h, IxFact::ArrScanned { obj, array, counter, key, value }));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The facts about single objects the loop heads of the body may have: a variable's object has a key equal to a
+    /// scalar variable that the body compares with that key somewhere (a search found the object by it), or an
+    /// empty (flat) index that the body pops elements from.
+    fn object_head_facts(&self, rel: &TypeRel, body: &Body, heads: &[bool]) -> Vec<(usize, super::IxFact)> {
+        use super::IxFact;
+        let root = copy_roots(body);
+        let named = |l: &Local| body.locals[l.0 as usize].name.is_some() || (1..=body.arg_count as u32).contains(&l.0);
+        let locals: Vec<Local> = (0..body.locals.len() as u32).map(Local).filter(named).collect();
+        // `(key field, scalar)` compared somewhere, and `(holder, index field)` popped from
+        let mut compared: BTreeSet<(u32, Local)> = BTreeSet::new();
+        let mut popped: BTreeSet<(Local, usize)> = BTreeSet::new();
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                if let StatementKind::Assign(_, Rvalue::Binary(crate::datastructures::ir::ast::BinOp::Eq | crate::datastructures::ir::ast::BinOp::Ne, x, y)) = &st.kind {
+                    for (x, y) in [(x, y), (y, x)] {
+                        let (Operand::Copy(px), Operand::Copy(py)) = (x, y) else { continue };
+                        if let (Some(Projection::Field(g)), Some(v)) = (px.projection.last(), py.whole_local()) {
+                            compared.insert((*g, root(v)));
+                        }
+                    }
+                }
+            }
+            if let TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Pop, .. }, args, .. } = &bb.terminator.kind
+                && let Some(Operand::Copy(p) | Operand::Move(p)) = args.first()
+                && let Some((k, Reach::Bucket)) = reach(rel, &self.fields, body, p)
+            {
+                popped.insert((root(p.local), k));
+            }
+        }
+        let mut facts = Vec::new();
+        for &obj in &locals {
+            let ty = body.locals[obj.0 as usize].ty;
+            let Some(strukt) = super::pointee(rel, ty).filter(|_| rel.is_linkish(ty)) else { continue };
+            for &key in self.keys_of(strukt) {
+                let key_ty = field_ty(rel, strukt, key);
+                let values = locals.iter().filter(|v| Some(body.locals[v.0 as usize].ty) == key_ty && compared.contains(&(key, root(**v))));
+                facts.extend(values.map(|value| IxFact::KeyIs { obj, key, value: *value }));
+            }
+            let emptied = popped.iter().filter(|(o, k)| *o == root(obj) && self.fields[*k].field.strukt == strukt && !self.fields[*k].nested);
+            facts.extend(emptied.map(|(_, k)| IxFact::Empty { obj, index: *k as u16 }));
+        }
+        heads.iter().enumerate().filter(|(_, h)| **h).flat_map(|(h, _)| facts.iter().map(move |f| (h, *f))).collect()
     }
 
     /// Whether the body computes its scalar result from its scalar parameters and the lengths of fixed outer arrays
@@ -449,32 +655,6 @@ fn copy_roots(body: &Body) -> impl Fn(Local) -> Local + '_ {
     }
 }
 
-/// The blocks of the loop with head `h`: those reachable from it that reach it again.
-fn loop_blocks(body: &Body, h: usize) -> Vec<usize> {
-    let succ = |b: usize| -> Vec<usize> { crate::passes::mir_build::successors(&body.blocks[b].terminator.kind).into_iter().map(|t| t.0 as usize).collect() };
-    let mut forward = BTreeSet::from([h]);
-    let mut work = vec![h];
-    while let Some(b) = work.pop() {
-        for t in succ(b) {
-            if forward.insert(t) {
-                work.push(t);
-            }
-        }
-    }
-    // (those of them from which the head is reachable)
-    let mut back = BTreeSet::from([h]);
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &b in &forward {
-            if !back.contains(&b) && succ(b).iter().any(|t| back.contains(t)) {
-                back.insert(b);
-                changed = true;
-            }
-        }
-    }
-    back.into_iter().collect()
-}
 
 /// `Some((T, nested))` if the type is `[&T]` / `[&mut T]` (`nested == false`) or `[[&T]]` / `[[&mut T]]` with a
 /// struct `T`.
@@ -606,18 +786,75 @@ fn reach(rel: &TypeRel, fields: &[IndexField], body: &Body, place: &Place) -> Op
     at.map(|(k, r)| (k, if r == Reach::Whole && !fields[k].nested { Reach::Bucket } else { r }))
 }
 
+/// The array field (by position in `arrays`) a place reaches, the position local if the place reaches an element
+/// (or a place through it), and whether the place goes through the element's target (`*obj.array[pos]`, or a part).
+fn reach_array(rel: &TypeRel, arrays: &[ArrayField], body: &Body, place: &Place) -> Option<(usize, Option<Local>, bool)> {
+    let tcx = rel.tcx;
+    let mut ty = PTy::Ty(tcx.base_ty(&body.locals, place));
+    let mut at: Option<(usize, Option<Local>, bool)> = None;
+    for p in &place.projection {
+        match (at, p) {
+            (Some((a, None, _)), Projection::Index(l)) => at = Some((a, Some(*l), false)),
+            (Some((_, None, _)), Projection::Deref) => {}
+            (Some((_, None, _)), _) => return None,
+            (Some((a, Some(l), _)), _) => at = Some((a, Some(l), true)),
+            (None, Projection::Field(i)) => {
+                if let PTy::Ty(t) = ty
+                    && let Some(strukt) = struct_behind(rel, t)
+                    && let Some(a) = arrays.iter().position(|x| x.field == FieldRef { strukt, field: *i })
+                {
+                    at = Some((a, None, false));
+                }
+            }
+            (None, _) => {}
+        }
+        ty = tcx.project_ty(ty, p);
+    }
+    at
+}
+
 /// The check of one target's index fields over the program ([`Indexes::of`]).
 struct Check<'a, 'r> {
     rel: &'r TypeRel<'r>,
     bodies: &'a HashMap<DefId, Body>,
     swap_remove: &'a BTreeSet<DefId>,
     fields: &'a mut Vec<IndexField>,
+    /// the functions that are called from outside the bodies ([`super::entries`]; `None`: any may be)
+    entries: Option<&'a BTreeSet<DefId>>,
+    /// the positions (from 1) of the bucket parameters of each function ([`Check::bucket_params`])
+    bucket_params: HashMap<DefId, BTreeSet<usize>>,
     ok: bool,
 }
 
 impl Check<'_, '_> {
-    fn reject(&mut self) {
+    /// Refuses the fields; the reason is traced.
+    fn reject(&mut self, why: &str, body: Option<&Body>) {
+        if super::trace().is_some() && self.ok {
+            let names: Vec<String> = self.fields.iter().map(|f| format!("{}.{}", self.rel.name(f.field.strukt), super::field_name(self.rel, f.field))).collect();
+            let at = body.map_or(String::new(), |b| format!(" in {}", self.rel.tcx.program.def(b.owner).name));
+            eprintln!("index fields {names:?} refused: {why}{at}");
+        }
         self.ok = false;
+    }
+
+    /// Whether the type is a link to one flat array of links to the target (a bucket of a nested index, or the
+    /// array of a flat one): the type of a *bucket parameter*, which every call passes a link to a bucket.
+    fn is_bucket_link(&self, t: TyId) -> bool {
+        let rel = self.rel;
+        let TyKind::Link { target, .. } = rel.kind(t) else { return false };
+        self.storage().contains(target) && index_shape(rel, *target) == Some((self.fields[0].target, false))
+    }
+
+    /// The bucket parameters of every body (by position, from 1), if the function is called by the bodies only.
+    fn bucket_params(&self) -> HashMap<DefId, BTreeSet<usize>> {
+        let mut out = HashMap::new();
+        for (d, body) in self.bodies {
+            let params: BTreeSet<usize> = (1..=body.arg_count).filter(|i| self.is_bucket_link(body.locals[*i].ty)).collect();
+            if !params.is_empty() {
+                out.insert(*d, params);
+            }
+        }
+        out
     }
 
     /// The array types of the index storage of the target: `[&T]`-like inner arrays and `[[&T]]`-like outer ones.
@@ -626,7 +863,10 @@ impl Check<'_, '_> {
         for f in self.fields.iter() {
             let Some(ty) = field_ty(self.rel, f.field.strukt, f.field.field) else { continue };
             out.insert(ty);
-            if let TyKind::Buffer(inner) = self.rel.kind(ty) {
+            // (the inner arrays of a nested index; those of a flat one are its links)
+            if let TyKind::Buffer(inner) = self.rel.kind(ty)
+                && f.nested
+            {
                 out.insert(*inner);
             }
         }
@@ -652,12 +892,13 @@ impl Check<'_, '_> {
                 _ => true,
             };
             if !ok {
-                return self.reject();
+                return self.reject(&format!("index storage is held outside an index field, in {} {:?}", rel.name(t), rel.kind(t)), None);
             }
         }
         if rel.tcx.typed.statics.values().any(|(ty, _)| self.holds_storage(*ty)) {
-            return self.reject();
+            return self.reject("a global holds index storage", None);
         }
+        self.bucket_params = self.bucket_params();
         let defs: Vec<DefId> = self.bodies.keys().copied().filter(|d| !self.swap_remove.contains(d)).collect();
         for d in defs {
             self.body(&self.bodies[&d]);
@@ -707,16 +948,43 @@ impl Check<'_, '_> {
         (0..body.locals.len() as u32).map(Local).filter(|l| self.special_ty(body.locals[l.0 as usize].ty)).collect()
     }
 
+    /// The flat arrays of links in variables that links are pushed into (*bags*: a queue of objects to visit). A bag
+    /// is new, takes pushes of links, is read element by element, and is destroyed with its variable; it is never
+    /// moved, so its links stay links held by a variable of the function.
+    fn bags(&self, body: &Body, special: &BTreeSet<Local>) -> BTreeSet<Local> {
+        let flat = |l: Local| index_shape(self.rel, body.locals[l.0 as usize].ty) == Some((self.fields[0].target, false));
+        let empty_array = |o: &Operand| matches!(o, Operand::Move(p) if p.whole_local().is_some_and(|l| special.contains(&l)));
+        body.blocks
+            .iter()
+            .filter_map(|bb| match &bb.terminator.kind {
+                TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, .. }, args, .. } => match (args.first(), args.get(1)) {
+                    (Some(Operand::Copy(p) | Operand::Move(p)), Some(v)) if !empty_array(v) => {
+                        p.whole_local().filter(|l| special.contains(l) && flat(*l))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
     fn body(&mut self, body: &Body) {
         let rel = self.rel;
         let special = self.special(body);
-        // (a parameter or result of such a type: what callers pass is not followed)
-        if special.iter().any(|l| l.0 == 0 || (l.0 as usize) <= body.arg_count) {
-            return self.reject();
+        // (a parameter or result of such a type: what callers pass is not followed — but for a bucket parameter of a
+        // function that only the bodies call, each of which passes a link to a bucket, [`Check::call`])
+        let params = self.bucket_params.get(&body.owner).cloned().unwrap_or_default();
+        if special.iter().any(|l| l.0 == 0 || ((l.0 as usize) <= body.arg_count && !params.contains(&(l.0 as usize)))) {
+            return self.reject("a parameter or the result holds index storage", Some(body));
+        }
+        if !params.is_empty() && self.entries.is_none_or(|e| e.contains(&body.owner)) {
+            return self.reject("a function with a bucket parameter may be called from outside the program", Some(body));
         }
         // what each special local is, from its assignments
-        let mut kinds: HashMap<Local, LocalKind> = HashMap::new();
-        let mut note = |l: Local, k: LocalKind, ok: &mut bool| match kinds.insert(l, k) {
+        let mut kinds: HashMap<Local, LocalKind> = params.iter().map(|i| (Local(*i as u32), LocalKind::Taken)).collect();
+        // (a flat array in a variable that links are pushed into is a bag)
+        let bags = self.bags(body, &special);
+        let note = |kinds: &mut HashMap<Local, LocalKind>, l: Local, k: LocalKind, ok: &mut bool| match kinds.insert(l, k) {
             Some(old) if old != k => *ok = false,
             _ => {}
         };
@@ -726,6 +994,7 @@ impl Check<'_, '_> {
                 let StatementKind::Assign(dest, rv) = &st.kind else { continue };
                 let Some(l) = dest.whole_local().filter(|l| special.contains(l)) else { continue };
                 let kind = match rv {
+                    Rvalue::NewBuffer if bags.contains(&l) => LocalKind::Bag,
                     Rvalue::NewBuffer => LocalKind::Empty,
                     Rvalue::Use(Operand::Move(p)) if p.whole_local().is_some() => LocalKind::Empty,
                     Rvalue::Use(Operand::Move(p)) if self.reach(body, p).is_some_and(|(_, r)| matches!(r, Reach::Whole | Reach::Bucket)) => {
@@ -740,12 +1009,22 @@ impl Check<'_, '_> {
                     }
                     Rvalue::SliceOf { mutable: false, place, .. } if self.reach(body, place).is_some_and(|(_, r)| r == Reach::Bucket) => LocalKind::Slice,
                     Rvalue::Link { mutable: true, place } if self.reach(body, place).is_some_and(|(_, r)| r == Reach::Bucket) => LocalKind::Taken,
+                    // a link to the bucket a bucket parameter or a taken link points to
+                    Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.whole_local().is_some_and(|q| kinds.get(&q) == Some(&LocalKind::Taken)) => {
+                        LocalKind::Taken
+                    }
+                    Rvalue::Link { mutable: true, place } if place.projection[..] == [Projection::Deref] && kinds.get(&place.local) == Some(&LocalKind::Taken) => {
+                        LocalKind::Taken
+                    }
                     _ => {
+                        if super::trace().is_some() {
+                            eprintln!("index storage in {l:?} = {rv:?}");
+                        }
                         ok = false;
                         LocalKind::Empty
                     }
                 };
-                note(l, kind, &mut ok);
+                note(&mut kinds, l, kind, &mut ok);
             }
             if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind
                 && special.contains(&destination.local)
@@ -754,7 +1033,7 @@ impl Check<'_, '_> {
             }
         }
         if !ok || special.iter().any(|l| !kinds.contains_key(l)) {
-            return self.reject();
+            return self.reject("a variable holds index storage of an unknown kind", Some(body));
         }
         // (a local that is moved into an empty one is empty too)
         let moved_in = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
@@ -762,7 +1041,7 @@ impl Check<'_, '_> {
             _ => None,
         });
         if moved_in.filter(|(d, _)| kinds.get(d) == Some(&LocalKind::Empty)).any(|(_, src)| kinds.get(&src) != Some(&LocalKind::Empty)) {
-            return self.reject();
+            return self.reject("an array with links is moved into an empty one", Some(body));
         }
         // every use of a special local and of a place that reaches an index field
         for bb in &body.blocks {
@@ -770,18 +1049,18 @@ impl Check<'_, '_> {
                 match &st.kind {
                     StatementKind::Assign(dest, rv) => {
                         if !self.assignment(body, &kinds, dest, rv) {
-                            return self.reject();
+                            return self.reject(&format!("an assignment to {dest:?} that is no recognised form: {rv:?}"), Some(body));
                         }
                     }
                     StatementKind::SetNone(p) | StatementKind::Drop(p) => {
                         if self.reach(body, p).is_some_and(|(_, r)| r != Reach::Through) || matches!(st.kind, StatementKind::SetNone(_)) && kinds.contains_key(&p.local) {
-                            return self.reject();
+                            return self.reject("index storage is dropped", Some(body));
                         }
                     }
                     StatementKind::DestroyGroup { places, .. }
                         if places.iter().any(|p| self.reach(body, p).is_some_and(|(_, r)| r != Reach::Through)) =>
                     {
-                        return self.reject();
+                        return self.reject("index storage is destroyed", Some(body));
                     }
                     _ => {}
                 }
@@ -789,11 +1068,11 @@ impl Check<'_, '_> {
             match &bb.terminator.kind {
                 TerminatorKind::Call { callee, args, destination, .. } => {
                     if !self.call(body, &kinds, callee, args, destination) {
-                        return self.reject();
+                        return self.reject(&format!("a call that is no recognised form: {callee:?} {args:?}"), Some(body));
                     }
                 }
                 TerminatorKind::If { cond: o, .. } | TerminatorKind::Switch { value: o, .. } if !self.read(body, &kinds, o) => {
-                    return self.reject();
+                    return self.reject("a branch on index storage", Some(body));
                 }
                 _ => {}
             }
@@ -812,9 +1091,14 @@ impl Check<'_, '_> {
             Some(_) => false,
             None => match kinds.get(&p.local) {
                 // an element of a slice, or a place through it
-                Some(LocalKind::Slice) => {
+                Some(LocalKind::Slice | LocalKind::Bag) => {
                     let elem = matches!(p.projection.first(), Some(Projection::Index(_) | Projection::ConstIndex(_)));
                     elem && (!moved || p.projection.len() > 1)
+                }
+                // an element of the bucket a bucket parameter or a taken link points to, or a place through it
+                Some(LocalKind::Taken) => {
+                    let elem = matches!(p.projection[..], [Projection::Deref, Projection::Index(_) | Projection::ConstIndex(_), ..]);
+                    elem && (!moved || p.projection.len() > 2)
                 }
                 Some(_) => false,
                 None => true,
@@ -869,8 +1153,13 @@ impl Check<'_, '_> {
                 })
             }
             Rvalue::Len(p) => {
+                let length_of = |k: &LocalKind| match k {
+                    LocalKind::Slice | LocalKind::Empty | LocalKind::Bag => p.projection.is_empty(),
+                    LocalKind::Taken => p.projection[..] == [Projection::Deref],
+                    LocalKind::Dropped => false,
+                };
                 matches!(self.reach(body, p), None | Some((_, Reach::Whole | Reach::Bucket | Reach::Through)))
-                    && kinds.get(&p.local).is_none_or(|k| matches!(k, LocalKind::Slice | LocalKind::Empty) && p.projection.is_empty())
+                    && kinds.get(&p.local).is_none_or(length_of)
             }
             Rvalue::SliceOf { place, lo, hi, .. } => {
                 let ok_place = match self.reach(body, place) {
@@ -882,7 +1171,15 @@ impl Check<'_, '_> {
                 ok_place && self.read(body, kinds, lo) && hi.as_ref().is_none_or(|h| self.read(body, kinds, h))
             }
             Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } => match self.reach(body, place) {
-                None => !kinds.contains_key(&place.local) || kinds.get(&place.local) == Some(&LocalKind::Slice) && place.projection.len() > 1,
+                None => match kinds.get(&place.local) {
+                    None => true,
+                    Some(LocalKind::Slice) => place.projection.len() > 1,
+                    // a link to the bucket a taken link points to (checked as the assignment of a special local), or
+                    // to the target of one of its elements
+                    Some(LocalKind::Taken) => (special_dest && place.projection[..] == [Projection::Deref]) || place.projection.len() > 2,
+                    Some(LocalKind::Bag) => place.projection.len() > 1,
+                    Some(_) => false,
+                },
                 Some((_, Reach::Through)) => matches!(rv, Rvalue::Link { .. }),
                 Some((_, Reach::Bucket)) => special_dest && matches!(rv, Rvalue::Link { mutable: true, .. }),
                 Some(_) => false,
@@ -910,7 +1207,7 @@ impl Check<'_, '_> {
                 let Some(p) = arg_place(a) else { return true };
                 match self.reach(body, &p) {
                     Some((_, r)) => matches!(r, Reach::Whole | Reach::Bucket | Reach::Through),
-                    None => kinds.get(&p.local).is_none_or(|k| matches!(k, LocalKind::Slice | LocalKind::Empty)),
+                    None => kinds.get(&p.local).is_none_or(|k| matches!(k, LocalKind::Slice | LocalKind::Empty | LocalKind::Bag | LocalKind::Taken)),
                 }
             }),
             Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => {
@@ -926,6 +1223,12 @@ impl Check<'_, '_> {
                             let outer = matches!(self.rel.kind(body.locals[first.local.0 as usize].ty), TyKind::Buffer(e) if matches!(self.rel.kind(*e), TyKind::Buffer(_)));
                             outer && matches!(args.get(1), Some(Operand::Move(p)) if p.whole_local().is_some_and(|l| kinds.get(&l) == Some(&LocalKind::Empty)))
                         }
+                        // a link pushed into a bag, or one popped from it
+                        Some(LocalKind::Bag) if first.projection.is_empty() => args[1..].iter().all(|a| self.read(body, kinds, a)),
+                        // into (or from) the bucket a bucket parameter or a taken link points to
+                        Some(LocalKind::Taken) if first.projection.is_empty() || first.projection[..] == [Projection::Deref] => {
+                            args[1..].iter().all(|a| self.read(body, kinds, a))
+                        }
                         Some(_) => false,
                         None => args[1..].iter().all(|a| self.read(body, kinds, a)),
                     },
@@ -938,10 +1241,22 @@ impl Check<'_, '_> {
                 let other = first.is_some_and(|p| !kinds.contains_key(&p.local) && self.reach(body, &p).is_none());
                 (taken || other) && args[1..].iter().all(|a| self.read(body, kinds, a))
             }
-            _ => args.iter().all(|a| {
-                let special = matches!(a, Operand::Copy(p) | Operand::Move(p) if kinds.contains_key(&p.local));
-                !special && self.read(body, kinds, a)
-            }),
+            _ => {
+                // (a bucket parameter of the callee takes a link to a bucket)
+                let params = match callee {
+                    Callee::Fn(f) => self.bucket_params.get(f),
+                    _ => None,
+                };
+                args.iter().enumerate().all(|(i, a)| {
+                    let taken = matches!(a, Operand::Copy(p) | Operand::Move(p)
+                        if p.projection.is_empty() && kinds.get(&p.local) == Some(&LocalKind::Taken));
+                    if params.is_some_and(|ps| ps.contains(&(i + 1))) {
+                        return taken;
+                    }
+                    let special = matches!(a, Operand::Copy(p) | Operand::Move(p) if kinds.contains_key(&p.local));
+                    !special && self.read(body, kinds, a)
+                })
+            }
         }
     }
 }
@@ -955,6 +1270,8 @@ enum LocalKind {
     Dropped,
     /// a read-only slice of a bucket
     Slice,
-    /// a link to a bucket, which is passed to `swap_remove`
+    /// a link to a bucket, which is passed to `swap_remove` or to a bucket parameter (a bucket parameter is one)
     Taken,
+    /// a flat array of links that are pushed into it, read and destroyed with the variable ([`Check::bags`])
+    Bag,
 }

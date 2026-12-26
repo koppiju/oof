@@ -4,23 +4,29 @@
 use super::*;
 
 impl Window<'_> {
-    /// [`Self::feasible`], known without the check for a state whose start part is that of a state found feasible
-    /// before (the check depends on nothing else); a feasible state remembers its start part.
+    /// Whether the state is possible: by its start part ([`Self::feasible_start`]), which is known without the check
+    /// for a state whose start part is that of a state found feasible before (a feasible state remembers its start
+    /// part), and by the candidates about keys ([`Self::feasible_keyed`]): what they rule out depends on scalars and
+    /// on the contents of indexes too, and is always checked.
     pub(super) fn feasible_known(&self, st: &mut State) -> bool {
+        if self.inv.keyed_start && !self.feasible_keyed(st) {
+            return false;
+        }
         if st.feasible_start.as_ref().is_some_and(|part| part.matches(st)) {
             return true;
         }
-        let feasible = self.feasible(st);
+        let feasible = self.feasible_start(st);
         if feasible {
             st.feasible_start = Some(std::rc::Rc::new(StartPart::of(st)));
         }
         feasible
     }
 
-    /// Whether the state is possible, by what ownership through a single chain of owner fields implies: an object
+    /// Whether the start part of the state is possible, by what ownership through a single chain of owner fields
+    /// implies: an object
     /// below another one is reached through that one's owner field, which is then not `none`; and of two objects of
     /// one chain, one is below the other, so they cannot both end the chain.
-    pub(super) fn feasible(&self, st: &State) -> bool {
+    fn feasible_start(&self, st: &State) -> bool {
         // ownership is a forest: at the start no object was owned twice, by itself or by an object it owned
         let owner = |ty: TyId, i: u32| self.owner(ty, i);
         let mut owned: Vec<Sym> = Vec::new();
