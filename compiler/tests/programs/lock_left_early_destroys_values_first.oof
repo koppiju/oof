@@ -1,0 +1,124 @@
+//@ run
+// A `lock` block left early destroys its values before it releases the lock, like at its normal end: the destructor of
+// `last` replaces the entry in the locked storage, for every kind of exit, also out of nested blocks and inner locks.
+use std.io
+use std.thread
+
+struct Entry(i64 by)
+struct Slot(i64 writes, *mut Entry entry)
+struct Table(Slot first, Slot second)
+struct Target(&mut Slot slot)
+struct Writer(i64 by, ?&mut Target target)
+@copy enum Error(FULL)
+
+impl Writer {
+    @implicit pub u0 drop(Self self) {
+        if some(t) = self.target {
+            t.slot.writes += 1
+            t.slot.entry = new Entry(self.by)
+        }
+    }
+}
+
+sync i64 order = 0
+
+u0 fail_if(u1 full) !Error { if full { oof::FULL } }
+
+?i64 even(i64 n) { if n % 2 == 0 { some(n) } else { none } }
+
+u0 by_return(&mut sync Table table, i64 by) {
+    lock *table as mut t {
+        mut target := Target(&mut t.first)
+        mut last := Writer(by, none)
+        last.target = some(&mut target)
+        if by > 0 { return }
+    }
+}
+
+u0 by_else(&mut sync Table table, i64 by) {
+    lock *table as mut t {
+        mut target := Target(&mut t.first)
+        mut last := Writer(by, none)
+        last.target = some(&mut target)
+        n := even(by * 2 + 1) else return
+        t.first.writes += n
+    }
+}
+
+u0 by_error(&mut sync Table table, i64 by) !Error {
+    lock *table as mut t {
+        mut target := Target(&mut t.first)
+        mut last := Writer(by, none)
+        last.target = some(&mut target)
+        fail_if(by > 0)!
+    }
+}
+
+u0 out_of_loop(&mut sync Table table, i64 by) {
+    for i in 0..2 {
+        lock *table as mut t {
+            mut outer := Target(&mut t.first)
+            mut before := Writer(by, none)
+            before.target = some(&mut outer)
+            if by > 0 {
+                mut inner := Target(&mut t.second)
+                mut last := Writer(by, none)
+                last.target = some(&mut inner)
+                if i == 0 { continue }
+                break
+            }
+        }
+    }
+}
+
+// the values of the block of `order` are destroyed under both locks, `last` still under the lock of `order`
+u0 out_of_nested_locks(&mut sync Table table, i64 by) {
+    lock order as mut o {
+        mut own := Slot(0, new Entry(0))
+        mut target := Target(&mut own)
+        mut last := Writer(by, none)
+        last.target = some(&mut target)
+        lock *table as mut t {
+            mut inner := Target(&mut t.second)
+            mut first := Writer(by, none)
+            first.target = some(&mut inner)
+            o += 1
+            if by > 0 { return }
+        }
+    }
+}
+
+u0 out_of_inner_lock(&mut sync Table table, i64 by) {
+    lock *table as t {
+        lock t.second as mut s {
+            mut target := Target(&mut s)
+            mut last := Writer(by, none)
+            last.target = some(&mut target)
+            if by > 0 { return }
+        }
+    }
+}
+
+u0 work(&mut sync Table table, i64 by) {
+    for _ in 0..2000 {
+        by_return(table, by)
+        by_else(table, by)
+        by_error(table, by) catch _ {}
+        out_of_loop(table, by)
+        out_of_nested_locks(table, by)
+        out_of_inner_lock(table, by)
+    }
+}
+
+u8 main() {
+    *mut sync Table table = new Table(Slot(0, new Entry(0)), Slot(0, new Entry(0)))
+    shared := &mut *table
+    f := thread::spawn work(shared, 1)
+    work(shared, 1)
+    f->join()
+    lock *shared as t {
+        io::println(f"{t.first.writes} by {t.first.entry.by}, {t.second.writes} by {t.second.entry.by}")
+    }
+    lock order as o { io::println(f"{o}") }
+    0
+}

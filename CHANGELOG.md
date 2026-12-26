@@ -17,6 +17,14 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   replace the array after the first element, while the bounds check was left out as proven. The program could read or write
   freed memory. And if the nested blocks locked parts of two different `sync` variables, a lock could stay behind for ever, so
   that the program hung. One inner lock without another one inside of it was not affected.
+- A data race in safe code is fixed: if `return`, `break`, `continue`, `else return` or an error left a `lock` block, the
+  lock was released before the values declared in the block were destroyed. A destructor that writes the locked storage
+  through a link ran without the lock, so it could use freed memory. The values are now destroyed first, however the block
+  is left.
+- **Changed:** leaving a `lock` block early is now as strict as its normal end, so some programs that ran before are
+  rejected or stop with a check. A destructor of a value in the block can't lock the same storage again or wait for a task:
+  declare that value outside of the block. A link from a variable outside of the block to a value in it, or to the locked
+  storage if a destructor runs after the release, is reported: declare the variable that holds the link in the block, too.
 - A read outside of an array in safe code is fixed: the compiler believed that a field holds only the values that the
   program itself stores in it. The operations `add_overflow`, `sub_overflow` and `mul_overflow` of `cix.arith` (also as
   `x.overflowing_add(y)` and so on) and `compare_exchange` of `cix.atomic` return a struct that they fill themselves. If

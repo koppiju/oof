@@ -650,6 +650,8 @@ lock wallet as w { io::println(f"{w.balance}") }
 ```
 
 - If another thread holds a conflicting lock, the block waits until that thread leaves its block.
+- The lock is released when the block ends, after the values declared in it have been destroyed: their destructors still
+  run under the lock. This is the same however the block is left, also by `return`, `break`, `continue` or an error.
 - A block that needs several locks takes them together. Two blocks that name the same places in a different order
   cannot block each other (see [Deadlock freedom](#deadlock-freedom)).
 - A thread that locks what it has already locked would wait for itself. This is a compile error or a panic.

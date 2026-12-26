@@ -19,8 +19,8 @@
 //!
 //! - escape the holders of the function (stored into a global, into storage a parameter gives access to, returned,
 //!   passed to a function that may keep it, given to a task), or
-//! - be held by any holder or carrier when the block releases its lock, except a local of the block that dies in
-//!   the same exit and whose destruction runs no destructor that could read it.
+//! - be held by any holder or carrier when the block releases its lock, except a local that dies in the same exit
+//!   before any destructor runs: a destructor of another local could read the link through that one.
 //!
 //! Where the analysis cannot tell (a link of several possible origins), it assumes the link may be tracked: the
 //! check rejects rather than accepts. Checked in every mode; not in the instrumentation table.
@@ -184,10 +184,10 @@ impl<'c> BodyCheck<'c> {
         if released.is_empty() {
             return Vec::new();
         }
-        let dying = self.dying_after(at);
+        let (ended, _) = self.after_release(at);
         let span = self.body.blocks[at.0].statements[at.1].origin.span;
         let mut out = Vec::new();
-        for (h, ts) in s.iter().filter(|(h, _)| *h != RETURN_PLACE && !dying.contains(h)) {
+        for (h, ts) in s.iter().filter(|(h, _)| *h != RETURN_PLACE && !ended.contains(h)) {
             for binding in self.tracked(ts).into_iter().filter(|b| released.contains(b) && *b != h) {
                 out.push(Found { binding, span, leak: Leak::Held { holder: h, release: at } });
             }
@@ -195,23 +195,29 @@ impl<'c> BodyCheck<'c> {
         out
     }
 
-    /// The locals the exit of a block destroys right after the statement at `at` (its destruction groups and
-    /// storage ends), whose destruction runs no destructor that could read the links they hold.
-    fn dying_after(&self, at: Location) -> BTreeSet<Local> {
-        let mut out = BTreeSet::new();
+    /// What the exit of a block does right after the release at `at`: the locals that end before any destructor runs,
+    /// and the first local whose destruction runs one. The destructors of a group run before the links of its members
+    /// end, so none of its members ends before them.
+    fn after_release(&self, at: Location) -> (BTreeSet<Local>, Option<Local>) {
+        let destructs = |p: &&Place| !self.flow.rel.place_destructors(&self.body.locals, p).is_empty();
+        let mut ended = BTreeSet::new();
         for st in &self.body.blocks[at.0].statements[at.1 + 1..] {
-            match &st.kind {
-                StatementKind::DestroyGroup { places, .. } => out.extend(places.iter().filter_map(|p| p.whole_local())),
-                StatementKind::Drop(p) => out.extend(p.whole_local()),
+            let places = match &st.kind {
+                StatementKind::DestroyGroup { places, .. } => places.as_slice(),
+                StatementKind::Drop(p) => std::slice::from_ref(p),
                 StatementKind::StorageDead(l) => {
-                    out.insert(*l);
+                    ended.insert(*l);
+                    continue;
                 }
-                StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => {}
+                StatementKind::ReleaseLocks { .. } | StatementKind::ReleaseInner { .. } => continue,
                 _ => break,
+            };
+            if let Some(p) = places.iter().find(destructs) {
+                return (ended, Some(p.local));
             }
+            ended.extend(places.iter().filter_map(Place::whole_local));
         }
-        out.retain(|l| self.flow.rel.destructors(self.body.local(*l).ty).is_empty());
-        out
+        (ended, None)
     }
 
     /// The first use of `holder` after the statement at `at`, on some path (`None` if it is defined again or ends
@@ -328,7 +334,14 @@ impl<'c> BodyCheck<'c> {
         }
         match self.later_use(holder, release) {
             Some(used) => d.local_label(used, format!("{name} is used here, after the lock is released")),
-            None => d,
+            None => match self.after_release(release).1 {
+                Some(l) => {
+                    let destroyed = self.name(l);
+                    let why = format!("the destructor of {destroyed} runs after the lock is released and may read the link");
+                    d.local_label(self.body.local(l).span, why)
+                }
+                None => d,
+            },
         }
     }
 }

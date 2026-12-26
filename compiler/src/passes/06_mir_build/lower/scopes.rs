@@ -3,7 +3,8 @@
 //! Every local lives in a scope: the locals of a block in its block scope, temporaries in the temp scope of the
 //! enclosing statement. Leaving scopes (normally, or by `break`, `continue`, `return` or a failed pattern) emits
 //! their exit: the release of held views and locks, one unelaborated destruction group of all their locals (book:
-//! `hbc/destruction.md`, "Destruction groups") and the `StorageDead`s.
+//! `hbc/destruction.md`, "Destruction groups") and the `StorageDead`s. A scope that holds views or locks is left on its
+//! own, after the scopes inside it: their destructors still run under its locks, like at the normal end of the block.
 
 use std::rc::Rc;
 
@@ -75,6 +76,14 @@ pub(super) struct LoopCx {
     pub depth: usize,
     /// the loop's invariant (D215): an obligation on every path into the next iteration
     pub invariant: Option<Rc<LoopInvariant>>,
+}
+
+impl Scope {
+    /// Whether leaving the scope gives something back before its locals are destroyed: views, locks, or the elements
+    /// that a consuming loop has not reached.
+    fn gives_back(&self) -> bool {
+        !self.views.is_empty() || !self.locks.is_empty() || self.inner.is_some() || !self.consumed.is_empty()
+    }
 }
 
 impl Builder<'_, '_> {
@@ -157,70 +166,83 @@ impl Builder<'_, '_> {
         self.pop_scope();
     }
 
-    /// Emits the exit of `scopes[from..]` (innermost first) without popping them: released views, one destruction
-    /// group of all their locals (reverse declaration order) and the `StorageDead`s. The scope of a consuming loop
-    /// left from inside its body splits the exit: the scopes inside it are exited first, then the elements not
-    /// reached yet are destroyed (D94).
+    /// Emits the exit of `scopes[from..]` (innermost first) without popping them. A scope that gives something back
+    /// ([`Scope::gives_back`]) is left as at its normal end ([`Self::pop_scope`]): the scopes inside it are exited first,
+    /// so that their destructors run while it still holds its locks and views, then the scope itself, then those around
+    /// it.
+    ///
+    /// Neighbouring scopes that only have locals end together, in one destruction group: their destructors run in the
+    /// same order as one scope after the other, and links between their locals need not end first.
     pub(super) fn cleanup(&mut self, from: usize) {
         let mut end = self.scopes.len();
         for k in (from..end).rev() {
-            if !self.scopes[k].consumed.is_empty() {
-                self.exit_scopes(k + 1, end);
-                for seq in self.scopes[k].consumed.clone() {
-                    self.leave_consumed(&seq);
-                }
-                end = k + 1;
+            if self.scopes[k].gives_back() {
+                self.destroy_scopes(k + 1, end);
+                self.give_back(k);
+                self.destroy_scopes(k, k + 1);
+                end = k;
             }
         }
-        self.exit_scopes(from, end);
+        self.destroy_scopes(from, end);
     }
 
-    /// The exit of `scopes[from..to]` (see [`Self::cleanup`]).
-    fn exit_scopes(&mut self, from: usize, to: usize) {
-        let mut views = Vec::new();
-        let mut releases = Vec::new();
-        let mut places = Vec::new();
-        // the bindings of `lock` blocks on shared-mutable globals: their links end while the locks are still held,
-        // so they are not held across the release (links held across it must stay counted, `hbc::uncounted`).
-        // Only for globals, which are never destroyed while the program runs: the lifetime check of other
-        // shared-mutable storage reads the counts of all links into it
-        let mut bindings = Vec::new();
-        let mut dead = Vec::new();
-        for s in self.scopes[from..to].iter().rev() {
-            views.extend(s.views.iter().rev().map(|v| (v.place.clone(), v.of.clone(), v.mutable, v.arm, v.span)));
-            if !s.locks.is_empty() {
-                releases.push(StatementKind::ReleaseLocks { targets: s.locks.clone() });
-            }
-            if let Some((root, frame, places)) = &s.inner {
-                let (root, frame, places) = (root.clone(), *frame, places.clone());
-                releases.push(StatementKind::ReleaseInner { root, frame, places });
-            }
-            for l in s.locals.iter().rev() {
-                let global = |p: &Place| p.global.is_some() && !p.has_explicit_deref();
-                let globals = !s.locks.is_empty() && s.locks.iter().all(|(p, _)| global(p));
-                // likewise the bindings of inner locks (D142): the root outlives them under its frame lock, and a
-                // thread that gets the place next may relocate it
-                let binding = (globals || s.inner.is_some()) && self.lock_bindings.contains(l);
-                if binding { &mut bindings } else { &mut places }.push(Place::local(*l));
-                dead.push(*l);
-            }
+    /// Gives back what `scopes[k]` holds: destroys the elements that its consuming loop has not reached (D94), then
+    /// releases its views and locks.
+    fn give_back(&mut self, k: usize) {
+        for seq in self.scopes[k].consumed.clone() {
+            self.leave_consumed(&seq);
         }
+        let scope = &self.scopes[k];
+        let views: Vec<_> =
+            scope.views.iter().rev().map(|v| (v.place.clone(), v.of.clone(), v.mutable, v.arm, v.span)).collect();
+        let bindings: Vec<Place> =
+            scope.locals.iter().rev().filter(|l| self.ends_before_release(scope, **l)).map(|l| Place::local(*l)).collect();
+        let locks = (!scope.locks.is_empty()).then(|| StatementKind::ReleaseLocks { targets: scope.locks.clone() });
+        let inner = scope.inner.clone().map(|(root, frame, places)| StatementKind::ReleaseInner { root, frame, places });
         for (place, of, mutable, arm, span) in views {
             let view = if arm { "the view of a match arm on" } else { "the view of" };
             let desc = format!("held view: release {view} `{of}`");
             self.explicit_rt(RtKind::ViewRegistration, RtOpKind::ExitView { place, mutable }, desc, span);
         }
-        if !bindings.is_empty() {
-            self.push(StatementKind::DestroyGroup { places: bindings, partial: Vec::new(), check: None });
-        }
-        for release in releases {
+        self.destroy_group(bindings);
+        for release in locks.into_iter().chain(inner) {
             self.push(release);
         }
-        if !places.is_empty() {
-            self.push(StatementKind::DestroyGroup { places, partial: Vec::new(), check: None });
+    }
+
+    /// Whether the local `l` of `scope` is a binding whose link ends while the locks of the scope are still held, so
+    /// that it is not held across the release (links held across it must stay counted, `hbc::uncounted`): a binding of
+    /// a `lock` block on shared-mutable globals, or of inner locks (D142), whose root outlives them under its frame
+    /// lock while a thread that gets the place next may relocate it. Not on other shared-mutable storage, which may be
+    /// destroyed while the program runs: its lifetime check reads the counts of all links into it.
+    fn ends_before_release(&self, scope: &Scope, l: Local) -> bool {
+        let global = |p: &Place| p.global.is_some() && !p.has_explicit_deref();
+        let globals = !scope.locks.is_empty() && scope.locks.iter().all(|(p, _)| global(p));
+        (globals || scope.inner.is_some()) && self.lock_bindings.contains(&l)
+    }
+
+    /// Destroys the locals of `scopes[from..to]` in one group, in reverse order of their declaration, and ends their
+    /// storage.
+    fn destroy_scopes(&mut self, from: usize, to: usize) {
+        let mut places = Vec::new();
+        let mut dead = Vec::new();
+        for scope in self.scopes[from..to].iter().rev() {
+            for l in scope.locals.iter().rev() {
+                if !self.ends_before_release(scope, *l) {
+                    places.push(Place::local(*l));
+                }
+                dead.push(*l);
+            }
         }
+        self.destroy_group(places);
         for l in dead {
             self.push(StatementKind::StorageDead(l));
+        }
+    }
+
+    fn destroy_group(&mut self, places: Vec<Place>) {
+        if !places.is_empty() {
+            self.push(StatementKind::DestroyGroup { places, partial: Vec::new(), check: None });
         }
     }
 

@@ -1,0 +1,28 @@
+//@ compile-fail: a link into the storage locked as `n` outlives its `lock` block: `target` still holds it when the block ends
+// `target` ends in the same exit as the block and has no destructor, but the destructor of `last` runs after the
+// release and writes through it.
+sync i64 total = 0
+
+struct Target(?&mut i64 n)
+struct Writer(?&mut Target target)
+
+impl Writer {
+    @implicit pub u0 drop(Self self) {
+        if some(t) = self.target { if some(n) = t.n { *n += 1 } }
+    }
+}
+
+u0 count() {
+    mut target := Target(none)
+    mut last := Writer(none)
+    last.target = some(&mut target)
+    lock total as mut n {
+        target.n = some(&mut n)
+        return
+    }
+}
+
+u8 main() {
+    count()
+    0
+}

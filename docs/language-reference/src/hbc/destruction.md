@@ -36,6 +36,9 @@ back before all destructors have run.
 
 - At the end of a scope, all local variables of the scope that still hold a value form one group, with everything they
   own.
+- If `return`, `break`, `continue` or an error leaves several scopes at once, their variables form one group too, with
+  those of the innermost scope destroyed first. A `lock` block is left on its own, like at its normal end: the variables
+  in it are destroyed, then its lock or view is released, then the variables around it are destroyed.
 - If an owner is overwritten or destroyed on its own, the object it owns forms a group, with everything that object
   owns.
 

@@ -1,0 +1,22 @@
+//@ compile-fail: potential deadlock: `hits` is locked while it is already held
+// A block left by `return` still holds its lock while its values are destroyed: a destructor cannot take it again.
+sync i64 hits = 0
+
+struct Visit(i64 id)
+
+impl Visit {
+    @implicit pub u0 drop(Self self) { lock hits as mut h { h += self.id } }
+}
+
+u0 count() {
+    lock hits as mut h {
+        h += 1
+        _visit := Visit(1)
+        return
+    }
+}
+
+u8 main() {
+    count()
+    0
+}

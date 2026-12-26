@@ -155,3 +155,40 @@ fn links_through_generic_callees_and_several_targets_are_errors() {
         ["a link into the storage locked as `y` outlives its `lock` block: `keep` still holds it when the block ends"]
     );
 }
+
+/// `Reader` holds a link to a `Holder` of a link, which its destructor follows.
+const READER: &str = "struct Holder(?&mut i64 r)
+                      struct Reader(?&mut Holder h)
+                      impl Reader { @implicit pub u0 drop(Self self) { if some(h) = self.h { if some(r) = h.r { *r += 1 } } } }\n";
+
+#[test]
+fn an_early_exit_destroys_the_values_of_the_block_before_the_release() {
+    for exit in ["return", "break", "continue", "q := o else return\n discard q", "if x.n > 1 { return }"] {
+        let src = main_with(&format!(
+            "{READER}u0 peek(&mut sync World w) {{ mut ?i64 o = none\n for _ in 0..2 {{ lock *w as mut x {{
+             mut h := Holder(some(&mut x.n))\n mut r := Reader(none)\n r.h = some(&mut h)\n {exit} }} }} }}"
+        ))
+        .replace("peek(&w)", "peek(&mut w)");
+        assert_eq!(run(&format!("{WORLD}{src}")).errors(), Vec::<String>::new(), "{exit}");
+    }
+}
+
+#[test]
+fn a_link_that_a_later_destructor_may_read_outlives_the_block() {
+    let peek = |values: &str, exit: &str| {
+        main_with(&format!(
+            "{READER}u0 peek(&mut sync World w) {{ {values}
+             lock *w as mut x {{ h.r = some(&mut x.n)\n {exit} }} }}"
+        ))
+        .replace("peek(&w)", "peek(&mut w)")
+    };
+    // `h` has no destructor, but that of `r` reads the link through it, whichever is destroyed first
+    let values = "mut h := Holder(none)\n mut r := Reader(none)\n r.h = some(&mut h)";
+    assert_eq!(leaks(&peek(values, "return")).len(), 1);
+    assert_eq!(leaks(&peek(values, "")).len(), 1);
+    let labels = labels(&peek(values, "return"));
+    let expected = "the destructor of `r` runs after the lock is released and may read the link";
+    assert!(labels.iter().any(|l| l == expected), "{labels:?}");
+    // without a destructor, `h` ends right after the release
+    assert_eq!(leaks(&peek("mut h := Holder(none)", "return")), Vec::<String>::new());
+}
