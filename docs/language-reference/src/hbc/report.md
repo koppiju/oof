@@ -465,6 +465,7 @@ in `if i < ps.len { .. }`.
 | the index is below a local bound that is not the length (`n := 3; for i in 0..n { a[i] }`), and nothing in the loop around the check may change the length | why: "the index is below `n`, which is not known to be at most `a.len`"; how: "iterate with `for i in 0..a.len`, or test `n <= a.len` before the index is used" |
 | the same index expression was checked before (`p.nodes[first as usize]` twice) | "bind `first as usize` to a variable once and index with it" |
 | the index is read from memory (`p.nodes[p.free]`), returned by a call, a remainder, or a constant | why: "the index `p.free` is read from memory, and nothing compares it with `p.nodes.len`"; how: "test `p.free < p.nodes.len` before indexing, or use `p.nodes.get(p.free)`, which returns `none` instead of panicking" ([`get`](../../../stdlib-reference/book/slice.html)) |
+| a loop over the length (`for x in p.nodes`, `for i in 0..a.len`) calls a function that may resize or replace arrays of the array's type reached through links, or writes through a link (*since 0.0.9*) | why: "the loop calls `Log::note`, which may change the length of `p.nodes` .."; how: "keep calls that resize or replace arrays of the type of `p.nodes` out of the loop, or index a slice of `p.nodes` taken before the loop: no call changes the length of a slice" |
 
 Otherwise the advice is the general one ("iterate with `for x in a` or `for i in 0..a.len`, or index with
 constants"). A precondition moves the obligation to the callers, which must show it where they call the function

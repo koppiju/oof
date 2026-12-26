@@ -1,34 +1,41 @@
-at (bounds_hints.oof:9)
-  B0001  check           bounds          bounds_hints.oof:9:28
+at (bounds_hints.oof:10)
+  B0001  check           bounds          bounds_hints.oof:10:28
          index into `a`, and the compiler cannot prove that the index is smaller than the length
          What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
          Why it can't be proven: `i` is a parameter, and nothing in `at` compares it with `a.len`: the check fails for calls with `i >= a.len`.
          How to remove it: add the precondition `i < a.len` to the parameter `i` of `at` (`usize i: i < a.len`); the callers then show it where they call `at`. Or, if callers may pass `i >= a.len`, return an optional (`?i64`): test `i < a.len` and return `none` otherwise.
 
-first_three (bounds_hints.oof:11)
-  B0001  check           bounds          bounds_hints.oof:14:26
+first_three (bounds_hints.oof:12)
+  B0001  check           bounds          bounds_hints.oof:15:26
          index into `a`, and the compiler cannot prove that the index is smaller than the length
          What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
          Why it can't be proven: the index is below `n`, which is not known to be at most `a.len`.
          How to remove it: iterate with `for i in 0..a.len`, or test `n <= a.len` before the index is used.
 
-twice (bounds_hints.oof:18)
-  B0001  check           bounds          bounds_hints.oof:18:29
+twice (bounds_hints.oof:19)
+  B0001  check           bounds          bounds_hints.oof:19:29
          index into `a`, and the compiler cannot prove that the index is smaller than the length
          What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
          Why it can't be proven: the index is computed at run time and not known to be smaller than the length.
          How to remove it: iterate with `for x in a` or `for i in 0..a.len`, or index with constants.
-  B0002  check           bounds          bounds_hints.oof:18:45
+  B0002  check           bounds          bounds_hints.oof:19:45
          index into `a`, and the compiler cannot prove that the index is smaller than the length
          What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
          Why it can't be proven: `k as usize` is computed again here, and the compiler does not see that it equals the index checked before.
          How to remove it: bind `k as usize` to a variable once and index with it: the earlier bounds check of the same index then covers this one.
 
-next_free (bounds_hints.oof:20)
-  B0001  check           bounds          bounds_hints.oof:20:26
+next_free (bounds_hints.oof:21)
+  B0001  check           bounds          bounds_hints.oof:21:26
          index into `p.nodes`, and the compiler cannot prove that the index is smaller than the length
          What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
          Why it can't be proven: the index `p.free` is read from memory, and nothing compares it with `p.nodes.len`.
          How to remove it: read `p.free` into a variable, then test it before indexing (`k := p.free`, `if k < p.nodes.len { .. p.nodes[k] .. }`), or use `p.nodes.get(p.free)`, which returns `none` instead of panicking.
 
-5 checks (5 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 4 functions; 5 of 10 runtime operations eliminated statically
+note_all (bounds_hints.oof:29)
+  B0001  check           bounds          bounds_hints.oof:30:5
+         element of `p.nodes`, and the compiler cannot prove that the index is smaller than the length
+         What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
+         Why it can't be proven: the loop calls `Log::note`, which may change the length of `p.nodes` (it may resize or replace arrays of its type that it reaches through links), so the length known before does not hold at the access.
+         How to remove it: keep calls that resize or replace arrays of the type of `p.nodes` out of the loop, or index a slice of `p.nodes` taken before the loop: no call changes the length of a slice.
+
+6 checks (6 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 5 functions; 9 of 15 runtime operations eliminated statically
