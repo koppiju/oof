@@ -273,11 +273,19 @@ impl<'a> TyCx<'a> {
     /// `types/indirection.md`, "Frozen values"): the last one dereferenced on its path. Freezing is deep, also
     /// through mutable links; only links to shared-mutable storage and mutable raw pointers (`unsafe`) end it.
     pub fn freezing_ty(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
+        self.freezing_ty_behind(locals, place, 0)
+    }
+
+    /// As [`Self::freezing_ty`], but what the first `ignored` projections of `place` (with every dereference explicit) go
+    /// through does not freeze it.
+    pub fn freezing_ty_behind(&self, locals: &[mir::LocalDecl], place: &Place, ignored: usize) -> Option<TyId> {
         let p = self.explicit_derefs(locals, place);
         let mut t = PTy::Ty(self.base_ty(locals, &p));
         let mut frozen = None;
-        for proj in &p.projection {
-            if let (Projection::Deref, PTy::Ty(ty)) = (proj, t) {
+        for (i, proj) in p.projection.iter().enumerate() {
+            if let (Projection::Deref, PTy::Ty(ty)) = (proj, t)
+                && i >= ignored
+            {
                 match self.kind(ty) {
                     TyKind::Owner { target, .. } | TyKind::Link { target, .. }
                         if matches!(self.kind(*target), TyKind::Sync { .. }) =>
@@ -295,6 +303,17 @@ impl<'a> TyCx<'a> {
             t = self.project_ty(t, proj);
         }
         frozen
+    }
+
+    /// `the read-only owner `*T``, `the immutable link `&T``, ...: what freezes a place (see [`Self::freezing_ty`]).
+    pub fn describe_freezer(&self, ty: TyId) -> String {
+        let what = match self.kind(ty) {
+            TyKind::Owner { .. } => "the read-only owner",
+            TyKind::Slice { .. } => "the immutable slice",
+            TyKind::Raw { .. } => "the immutable raw pointer",
+            _ => "the immutable link",
+        };
+        format!("{what} `{}`", self.ty_str(ty))
     }
 
     /// Whether destroying a value of the type does nothing but release links: it stores links (inline), but no

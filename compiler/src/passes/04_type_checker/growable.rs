@@ -26,7 +26,7 @@ pub(super) enum GrowableSource {
 
 impl<'p> Checker<'p> {
     /// Whether `e` (of type `from`) converts to the growable array type `[elem]`, and from what. With `commit`,
-    /// inference variables are bound.
+    /// inference variables are bound. Elements that leave a frozen array stay frozen.
     pub(super) fn growable_source(
         &mut self,
         e: ExprId,
@@ -36,11 +36,12 @@ impl<'p> Checker<'p> {
     ) -> Option<GrowableSource> {
         match self.kind_of(from) {
             TyKind::Array { elem: x, .. } => {
-                let x = self.moved_elem_ty(e, x);
+                let x = self.part_ty(e, x);
                 self.eq_infer(x, elem, commit).map(|_| GrowableSource::Array)
             }
-            TyKind::Link { target, .. } => match self.kind_of(target) {
+            TyKind::Link { mutable, target } => match self.kind_of(target) {
                 TyKind::Array { elem: x, .. } if self.is_copy(x) => {
+                    let x = self.linked_part_ty(e, mutable, x);
                     self.eq_infer(x, elem, commit).map(|_| GrowableSource::ArrayLink { target })
                 }
                 _ => None,
@@ -105,12 +106,6 @@ impl<'p> Checker<'p> {
     fn copies_elements(&mut self, e: ExprId) -> bool {
         let TyKind::Array { elem, .. } = self.kind_of(self.ety(e)) else { return false };
         self.is_copy(elem) && self.place_mut(e).is_some()
-    }
-
-    /// The type of the elements of type `elem` of the array `e` once converted: elements moved out of a frozen place
-    /// stay frozen.
-    fn moved_elem_ty(&mut self, e: ExprId, elem: TyId) -> TyId {
-        if self.copies_elements(e) { elem } else { self.part_ty(e, elem) }
     }
 
     /// Why `from` does not convert to the growable array type `to`, if it is a sequence that one might expect to

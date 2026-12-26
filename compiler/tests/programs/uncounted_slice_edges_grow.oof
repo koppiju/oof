@@ -9,7 +9,8 @@ struct Vertex(i64 id, [&mut Vertex] out, i64 mark)
 i64 grow(&mut Vertex v, &mut Vertex same, &mut Vertex x) {
     mut i64 n = 0
     mut work := new [&mut Vertex]
-    for w in v.out[..] {
+    []mut &mut Vertex edges = v.out[..]
+    for w in edges {
         n += w.id
         work.push(w)
         if n < 100 { for _ in 0..40 { same.out.push(x) } }

@@ -165,7 +165,7 @@ fn a_slice_held_while_a_work_list_of_its_type_grows_is_uncounted() {
     // `work` is an array of the type of the edges, but nothing links into it: its growth relocates no buffer the
     // slice may point into, so the slice needs no count and the edge arrays no relocation check
     let o = run(&format!(
-        "{EDGES}i64 reach(&mut V v) {{ mut work := new [&mut V]\n mut i64 n = 0\n s := v.out[..]\n \
+        "{EDGES}i64 reach(&mut V v) {{ mut work := new [&mut V]\n mut i64 n = 0\n []mut &mut V s = v.out[..]\n \
          for w in s {{ n += w.id\n work.push(w) }}\n n + work.len as i64 }}\n\
          u8 main() {{ {TWO_VERTICES} discard reach(&mut *a)\n 0 }}"
     ));
@@ -190,7 +190,7 @@ fn a_slice_held_while_the_array_that_took_its_buffer_grows_is_counted() {
 fn a_slice_held_while_edges_of_another_vertex_grow_is_counted() {
     // the other vertex may be the one whose edges the slice points into
     let o = run(&format!(
-        "{EDGES}i64 copy(&mut V v, &mut V to) {{ mut i64 n = 0\n s := v.out[..]\n \
+        "{EDGES}i64 copy(&mut V v, &mut V to) {{ mut i64 n = 0\n []mut &mut V s = v.out[..]\n \
          for w in s {{ n += w.id\n to.out.push(w) }}\n n }}\n\
          u8 main() {{ {TWO_VERTICES} discard copy(&mut *a, &mut *b)\n 0 }}"
     ));

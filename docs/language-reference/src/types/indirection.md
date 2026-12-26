@@ -103,6 +103,32 @@ pub i32 peek(&Cursor c) {
 }
 ```
 
+A copy would be a way around this, so a value that stores `&mut` links cannot be copied out of a frozen place, wherever the
+copy is made: in an assignment, as an argument, as an element of another value or by a `for` loop. Link to the value
+instead:
+
+```oof,error
+@copy
+struct Cursor(&mut i32 position)
+
+u0 reset([]Cursor cs) {
+    for c in cs { *c.position = 0 }      // error: `c` would be a copy that can write
+}
+```
+
+```oof
+@copy
+struct Cursor(&mut i32 position)
+
+i32 total([]Cursor cs) {
+    mut sum := 0
+    for &c in cs { sum += *c.position }  // `c` is a link and only reads
+    sum
+}
+```
+
+A `&mut` link on its own is read as `&` when it is copied: in `for l in ls` over a `[]&mut i32`, `l` is a `&i32`.
+
 Two things can be written in spite of this: [`sync` storage](../concurrency.md#shared-variables) in a `lock` block,
 and the targets of `#mut` raw pointers in `unsafe` code.
 

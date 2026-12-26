@@ -790,6 +790,71 @@ fn moving_out_of_frozen_values() {
     assert!(ok.errors().is_empty(), "{:?}", ok.errors());
 }
 
+/// Nothing that gives write access leaves a frozen value, whichever construct copies or links.
+#[test]
+fn write_access_does_not_leave_a_frozen_value() {
+    let decls = "struct Leaf(i32 v)\n@copy struct Cell(&mut Leaf l)\n\
+                 @copy enum Way(To(&mut Leaf l), Out)\n\
+                 u0 put(Cell c) { c.l.v = 1 }\n\
+                 u0 fill([]mut i32 s) { s[0] = 1 }\n";
+    let program = |params: &str, body: &str| format!("{decls}u0 f({params}) {{ {body} }}\nu8 main() {{ 0 }}");
+    let taken = [
+        ("[]Cell s", "for c in s { c.l.v = 1 }"),
+        ("&[Cell] s", "for c in s { c.l.v = 1 }"),
+        ("&[Cell; 2] s", "for c in *s { put(c) }"),
+        ("[]Cell s", "x := for c in s { c }"),
+        ("[]Cell s", "put(s[0])"),
+        ("[]Cell s", "x := some(s[0])"),
+        ("[]Cell s", "x := [s[0], s[1]]"),
+        ("[]Cell s", "x := new s[0]"),
+        ("[]Cell s", "g := () => put(s[0])\n g()"),
+        ("&Way w", "x := *w"),
+        ("& &mut Leaf l", "discard replace(*l, Leaf(2))"),
+        ("& &mut Leaf l", "mut x := Leaf(2)\n swap(*l, &mut x)"),
+        ("& &mut Leaf l", "mut x := Leaf(2)\n swap(&mut x, *l)"),
+        ("& &mut [i32; 2] a", "fill(*a)"),
+        ("& &mut [i32; 2] a", "for &mut x in *a { *x = 1 }"),
+        ("& []mut i32 s", "fill(s[0..1])"),
+        ("& []mut i32 s", "for &mut x in *s { *x = 1 }"),
+        ("& &mut Leaf l", "p := *l as #mut Leaf"),
+        ("& []mut i32 s", "p := *s as #mut i32"),
+    ];
+    for (params, body) in taken {
+        let errors = rejected(&program(params, body));
+        assert!(errors.iter().any(|e| e.contains("frozen")), "{params}: {body}: {errors:?}");
+    }
+    let reads = [
+        ("[]&mut Leaf s", "mut n := 0\n for l in s { n += l.v }"),
+        ("&[&mut Leaf; 2] s", "mut n := 0\n for l in *s { n += l.v }"),
+        ("[]Cell s", "mut n := 0\n for &c in s { n += c.l.v }"),
+        ("& &mut [i32; 2] a", "mut n := 0\n for &x in *a { n += *x }"),
+        ("& []mut i32 s", "[]i32 part = s[0..1]"),
+        ("& &mut Leaf l", "p := *l as #Leaf"),
+        // an inner lock for writing in a block that only reads
+        ("&mut sync [Leaf] s", "lock s as v { lock v[0] as mut l { l.v = 1 } }"),
+        ("&mut sync [[Leaf]] s", "lock s as v { lock v[0] as w { lock w[0] as mut l { l.v = 1 } } }"),
+        ("[]mut Cell s", "for c in s { c.l.v = 1 }"),
+        ("&mut Cell c", "put(*c)"),
+    ];
+    for (params, body) in reads {
+        let errors = rejected(&program(params, body));
+        assert!(errors.is_empty(), "{params}: {body}: {errors:?}");
+    }
+}
+
+/// The errors of the front end and of MIR construction for `src`.
+fn rejected(src: &str) -> Vec<String> {
+    let mut diags = Diags::default();
+    let mut program = load_source(src, &mut diags);
+    let mut typed = check_program(&program, &mut diags);
+    let mut errors: Vec<String> = diags.errors().map(|d| d.msg.clone()).collect();
+    if errors.is_empty() {
+        errors.extend(mir_build::lift(&mut program, &mut typed).into_iter().map(|d| d.msg));
+        errors.extend(mir_build::build(&program, &typed).diags.into_iter().map(|d| d.msg));
+    }
+    errors
+}
+
 /// D14: a non-optional value cannot be moved out through a link, not even a mutable one, and neither can a
 /// non-optional field (since 0.0.6, Q35); optionals are taken (leaving `none`).
 #[test]

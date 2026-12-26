@@ -50,6 +50,7 @@
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
 //!   `instrumentation`, `expr`, `statements`, `control_flow`, `loops`, `patterns`, `calls`, `errors` (handled
 //!   calls of fallible functions, `oof`), `access` and `receiver_moves`,
+//! - `write_access.rs`: the errors for copies and links that take write access out of a frozen value,
 //! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
 //!   `diagnostics`, `plan` and `rewrite`,
 //! - `generic_check.rs`: the errors of generic items found once, at their definition, on their check instances,
@@ -77,6 +78,7 @@ mod sites;
 mod ty_cx;
 mod view_links;
 mod viewed_globals;
+mod write_access;
 
 use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::ir::hir;

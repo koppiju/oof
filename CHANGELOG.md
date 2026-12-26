@@ -74,6 +74,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The proofs about linked structures (lists, trees with parent links) had the same fault: after a store through a link that
   is replaced by the store (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), the compiler lost track of the
   object the link still led to if it was created in the same function, and could remove the lifetime check of `n`.
+- Read-only links and slices could be used to write: `for c in s` over a `[]Cursor` copied values that store `&mut` links,
+  and writing through the copy was accepted. The same held for the conversion of such an array to a growable one, and for
+  a `&mut` link behind another link as an argument of `replace` and `swap`, as a slice (`fill(*a)`, `s[0..1]`) and in
+  `for &mut x in *a`. All of these are errors now; `for l in s` over a `[]&mut T` gives a `&T`.
 - A use after free in safe code is fixed: a link stored in a `sync` variable inside of a `lock` block (`lock links as mut v
   { v.push(&*job) }`) was treated as gone when the block ended. The object it points to could then be destroyed without
   a lifetime check. The destruction is checked now, and panics if the link still exists.

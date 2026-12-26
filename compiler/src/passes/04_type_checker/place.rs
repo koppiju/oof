@@ -367,6 +367,12 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// The type of a copied part of type `ty` of what the link or slice `link` leads to (or of the place `*link`): frozen
+    /// if the link gives read access only (not `mutable`) or is itself frozen.
+    pub(super) fn linked_part_ty(&mut self, link: ExprId, mutable: bool, ty: TyId) -> TyId {
+        if mutable && self.frozen(link).is_none() { ty } else { self.freeze_ty(ty, false) }
+    }
+
     /// The frozen form of `ty`: `&mut U` is `&U`, `[]mut U` is `[]U`, with `owners` also `*mut U` is `*U`, and the
     /// same inside an optional (`?&mut U` is `?&U`). Other types are unchanged; if they store mutable owners or
     /// links inline (a struct with a `*mut U` or `&mut U` field, `[*mut U]`), a value of them cannot be moved or

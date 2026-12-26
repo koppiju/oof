@@ -260,9 +260,9 @@ impl<'p> Checker<'p> {
                 (ForIter::Elements { seq, access: ElemAccess::Link { mutable } }, self.types.link(mutable, elem))
             }
             None if self.is_copy(elem) && self.place_mut(seq).is_some() => {
-                (ForIter::Elements { seq, access: ElemAccess::Copy }, elem)
+                (ForIter::Elements { seq, access: ElemAccess::Copy }, self.part_ty(seq, elem))
             }
-            // elements moved out of a frozen container stay frozen
+            // elements that leave a frozen container stay frozen
             None => (ForIter::Consume { seq }, self.part_ty(seq, elem)),
         }
     }
@@ -283,7 +283,9 @@ impl<'p> Checker<'p> {
                 false
             }
             Some(mutable) => mutable,
-            None if self.is_copy(elem) => return (ForIter::Elements { seq, access: ElemAccess::Copy }, elem),
+            None if self.is_copy(elem) => {
+                return (ForIter::Elements { seq, access: ElemAccess::Copy }, self.linked_part_ty(seq, mutable, elem));
+            }
             None => {
                 self.report_moved_elements(f, seq, elem);
                 false

@@ -29,6 +29,7 @@
 
 use super::Builder;
 use super::guards::GuardAccess;
+use super::super::write_access::{HINT_FROZEN_VALUE, WHY_FROZEN_VALUE};
 use super::patterns::Bind;
 use crate::datastructures::ir::hir::BindingMode;
 use crate::datastructures::ir::mir::{Local, Operand, Place, Projection, Rvalue, StatementKind};
@@ -96,11 +97,6 @@ const HINT_WHOLE_RECEIVER: &str = "use `self` in place: read its fields, link to
 const WHY_FROZEN_LINKED: &str = "everything reached from a frozen value is read-only, also through its `&mut` links; \
                                  moving a value out (or taking an optional, which leaves `none`) would change it";
 const HINT_FROZEN_LINKED: &str = "link to the value instead, or reach it through a `*mut T` owner and mutable links";
-const WHY_FROZEN_VALUE: &str = "the parts of a frozen value stay frozen when they leave it, but a value that stores \
-                                a `*mut U` owner or a `&mut U` link would give write access to what it reaches";
-const HINT_FROZEN_VALUE: &str = "take out its parts instead (unpack it, or one field at a time: an owner `*mut U` \
-                                 comes out as `*U`, a link `&mut U` as `&U`), link to it, or declare the owners and \
-                                 links in it read-only";
 const WHY_GLOBAL: &str = "a global variable lives for the whole program and always holds a value";
 const HINT_GLOBAL: &str = "empty an optional global with `replace`";
 
@@ -119,9 +115,7 @@ impl Builder<'_, '_> {
             return Operand::Move(p);
         }
         if self.tcx.is_copy(ty) {
-            if let Some(f) = self.frozen_copy(&p, ty) {
-                self.report_forbidden(&p, f);
-            }
+            // whether the copy may leave the place is judged on the lowered body (`write_access`)
             return Operand::Copy(p);
         }
         self.check_guard_access(&p, GuardAccess::Move);
@@ -259,33 +253,6 @@ impl Builder<'_, '_> {
         self.emit(d);
     }
 
-    /// Why the value of the copy type `ty` cannot be copied out of `p`: `p` is frozen and the value stores mutable
-    /// links, which would give write access to what the frozen value reaches.
-    fn frozen_copy(&self, p: &Place, ty: TyId) -> Option<Forbidden> {
-        let frozen = self.tcx.freezing_ty(&self.body.locals, p)?;
-        if !self.tcx.stores_mutable_handles(ty) {
-            return None;
-        }
-        let msg = format!(
-            "cannot copy the value of type `{}` out of `{}`: it is frozen by {} but stores mutable links",
-            self.tcx.ty_str(ty),
-            self.desc(p),
-            self.freezer(frozen)
-        );
-        Some(Forbidden::new(msg, WHY_FROZEN_VALUE, HINT_FROZEN_VALUE))
-    }
-
-    /// `the read-only owner `*T``, `the immutable link `&T``, ...: what freezes a place (see [`TyCx::freezing_ty`]).
-    fn freezer(&self, ty: TyId) -> String {
-        let what = match self.kind(ty) {
-            TyKind::Owner { .. } => "the read-only owner",
-            TyKind::Slice { .. } => "the immutable slice",
-            TyKind::Raw { .. } => "the immutable raw pointer",
-            _ => "the immutable link",
-        };
-        format!("{what} `{}`", self.tcx.ty_str(ty))
-    }
-
     /// Reports a move out of a place overlapping a place locked by an enclosing `lock` block: the lock binding links
     /// to the locked place until the end of the block (book: `hbc/links-views.md`, "Held views"). The places are
     /// compared as the source writes them: `*o` overlaps the owner `o`, a link saved for the view does not.
@@ -326,7 +293,7 @@ impl Builder<'_, '_> {
             return Err(Forbidden::new(msg, WHY_IMMUTABLE, if returned { HINT_RETURNED_LINK } else { HINT_IMMUTABLE }));
         }
         if let Some(frozen) = self.tcx.freezing_ty(locals, p) {
-            let by = self.freezer(frozen);
+            let by = self.tcx.describe_freezer(frozen);
             if link.is_some() {
                 let msg = format!("{}: it is reached through a value frozen by {by}", what());
                 return Err(Forbidden::new(msg, WHY_FROZEN_LINKED, HINT_FROZEN_LINKED));

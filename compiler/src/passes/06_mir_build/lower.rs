@@ -428,6 +428,7 @@ pub(crate) fn lower_body(
     if !b.held.all.is_empty() {
         b.access_checks();
     }
+    b.errors.extend(super::write_access::taken_from_frozen(tcx, &b.body));
     super::last_use::end_links_at_last_use(tcx, &mut b.body, &b.lock_bindings, is_destructor);
     b.describe_temporaries();
     (b.body, b.errors)
